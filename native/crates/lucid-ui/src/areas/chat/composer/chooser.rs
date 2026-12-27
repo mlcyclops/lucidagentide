@@ -89,6 +89,8 @@ impl ChatArea {
         let Some(text) = self.chooser.take() else {
             return;
         };
+        // The buttons go with the chooser: the focus returns to the field.
+        self.focus_composer = true;
         // The turn may have ended while the chooser sat open: then it is a plain send.
         if !running {
             self.restage_before = None;
@@ -133,6 +135,7 @@ impl ChatArea {
             Err(e) => {
                 self.composer.tray_mut().restore(&files);
                 self.chooser = Some(text);
+                self.focus_composer = false;
                 warn(ctx, "Not staged", format!("{e}."));
             }
         }

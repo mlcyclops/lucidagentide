@@ -171,7 +171,7 @@ Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth
 
 The adapter:
 
-- Opens one connection per call with `SQLITE_OPEN_NO_MUTEX`: `rows`, `active_oauth` and `prints` read-only (closing then never checkpoints a WAL into `agent.db`), the writes read-write. Neither creates a missing file. `busy_timeout` is 2000 ms on each.
+- Opens one connection per call with `SQLITE_OPEN_NO_MUTEX`: `rows`, `active_oauth` and `prints` read-only (closing then never checkpoints a WAL into `agent.db`), the writes read-write. Neither creates a missing file. A call waits 2000 ms for a lock on each, measured on the clock by a busy handler of its own: SQLite's `busy_timeout` adds up the pauses it asked for, and waited 6 s where every pause took three times as long.
 - The bundled SQLite is built with `SQLITE_USE_URI`, so a path starting with `file:` is read as a URI. `vault_path` gives an absolute path.
 - `update` and `update_active` read, plan and write inside `BEGIN IMMEDIATE`; any failure rolls back. `delete_oauth` is one `delete` statement with `secure_delete` on.
 - Every function blocks (up to 2 s per lock wait, and two opens in `clear_disabled_credential` and `enforce_one_active_oauth`): a caller runs it off the UI thread. Check this when it is wired in.
@@ -257,10 +257,11 @@ The file format, who holds which key, the locks and what a crash leaves at each 
 - `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when a later step of the write failed (`stored` says whether the new secrets are in the vault); the caller must show it.
 - `status()` names every file that was set aside (`VaultStatus::set_aside_files`), so it is also heard of after a write that never returned.
 - A dead owner's lock is taken over after 30 s, and a writer waits up to 45 s for a lock.
-- The lock's body has a fourth field, `start`: when its holder started, in a form each engine writes alike (`src/engine_vault/start_mark.rs`). The owner is the live process with that pid and that start. A lock without a `start` is judged by its age. On Linux a process that ended and whose parent has not waited for it yet owns none; whoever starts an engine waits for it.
+- The lock's body has a fourth field, `start`: when its holder started, in a form each engine writes alike (`src/engine_vault/start_mark.rs`). The owner is the live process with that pid and that start. A live pid loses a lock only when both starts can be read and show two processes: a start that cannot be read now, or that is within a second (macOS) or a millisecond (Windows) of the lock's, is the owner's. A lock without a `start`, or with a text that is no start of the form read now, is judged by its age. On Linux a process that ended and whose parent has not waited for it yet owns none; whoever starts an engine waits for it.
 - One vault folder is used from one machine and one process namespace: a pid in a lock is a pid of that view.
 - A write removes temporary files of the vault that are older than 30 s.
 - An entry has the field `host`: the host, with its port, that a git token was saved for. Every write of the same token, a rotation and a restore keep it. `VaultPut::host` sets it.
+- A `kind`, `source` or `scope` that another build stored with a value this one does not know is in `VaultEntry::other` under its name and is written back as it was while the entry's value stays; `meta` has this build's default for it. A write that sets the field drops the stored value. A backup has the entry as this build reads it. `desktop/engine_vault.ts` does the same (`unknownFields`, `asRead`).
 - `status()` says the vault's folder (`VaultStatus::vault_dir`).
 - `VaultMetaPatch` is typed. A stored field of the wrong type reads as in TS (present, not valid).
 - Not `unavailable` outside Bun: there is no Electron-main case here.

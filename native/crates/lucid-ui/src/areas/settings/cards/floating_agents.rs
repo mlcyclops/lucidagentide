@@ -2,49 +2,53 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The "Floating Agents" card (`secFloatingAgents` in `desktop/renderer/app.ts`). Both switches
-//! default on (`readBuddySettings`); the original keeps them in localStorage
-//! (`lucid.buddies.settings.v1`), here they live in the card's memory (no prefs store yet).
+//! default on (`readBuddySettings`) and are kept in the UI preferences under the original's key.
 
 use egui::Ui;
+use serde_json::{Value, json};
 
 use super::super::form::{lead, note};
 use super::notifications::switch;
-use super::{Card, CardReq};
+use super::{Card, CardReq, keep};
 use crate::areas::AreaCtx;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
-    Box::new(FloatingAgents {
-        show: true,
-        auto: true,
-    })
+    Box::new(FloatingAgents)
 }
+
+/// `agent_buddy.ts`: `{show, auto}`.
+const KEY: &str = "lucid.buddies.settings.v1";
 
 #[derive(Debug)]
-struct FloatingAgents {
-    show: bool,
-    auto: bool,
-}
+struct FloatingAgents;
 
 impl Card for FloatingAgents {
-    fn reopen(&mut self) -> bool {
-        true
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        let kept: Value = ctx
+            .prefs()
+            .get(KEY)
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        // Off only on an explicit false.
+        let mut show = kept["show"] != false;
+        let mut auto = kept["auto"] != false;
         lead(ui);
-        switch(
+        let mut flipped = switch(
             ui,
-            &mut self.show,
+            &mut show,
             "Show floating Agents",
             "a small Agent in its folder's color floats over the main composer, each Fleet card and each agent in Agent Worlds. Drag it anywhere; a double-click puts it back. Click it for ideas.",
         );
-        switch(
+        flipped |= switch(
             ui,
-            &mut self.auto,
+            &mut auto,
             "Suggest ideas after each turn",
             "when an agent finishes a turn, its buddy asks for a few ideas on its own, at most every 3 minutes per agent.",
         );
+        if flipped {
+            keep(ctx, KEY, &json!({ "show": show, "auto": auto }).to_string());
+        }
         note(
             ui,
             "Ideas come from a smaller model and cost a little each time they are made.",

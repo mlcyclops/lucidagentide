@@ -1,0 +1,574 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Puts the pages of [`Views`] into the app's window as native child views (ADR-R002).
+//!
+//! Every view holds one page of ours, `frame.html`, with the content in a sandboxed `iframe` inside
+//! it, as the Electron app has it. The browser engine itself then gives the content an origin of its
+//! own and keeps it from navigating anything but its frame; [`crate::nav::NavGate`] and the frame's
+//! `frame-src` hold that frame to what the app loaded.
+
+use std::sync::Arc;
+
+use raw_window_handle::HasWindowHandle;
+
+use crate::geom::Bounds;
+use crate::views::{ViewId, Views};
+
+/// Asks the app for another frame.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// How UI points become the web view's own pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    /// Physical pixels in one UI point.
+    pub pixels_per_point: f64,
+    /// Physical pixels in one point of the window system.
+    pub native_pixels_per_point: f64,
+}
+
+/// Call first in `main`, before any thread or window: a view cannot be placed in a Wayland window, so
+/// where `XWayland` is there the whole app uses it.
+pub fn prepare() {
+    #[cfg(target_os = "linux")]
+    let pages = cfg!(web_host) || on_demand();
+    #[cfg(target_os = "linux")]
+    if pages && std::env::var_os("DISPLAY").is_some() {
+        for name in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"] {
+            // SAFETY: the caller has started no thread yet, so nothing reads the environment meanwhile.
+            unsafe { std::env::remove_var(name) };
+        }
+    }
+}
+
+/// Whether a library beside the app brings the web view ([`crate::library`]).
+#[cfg(target_os = "linux")]
+fn on_demand() -> bool {
+    #[cfg(web_host)]
+    return false;
+    #[cfg(not(web_host))]
+    crate::library::exists()
+}
+
+/// The native views of one window.
+pub struct Host {
+    #[cfg(web_host)]
+    inner: native::Native,
+    #[cfg(all(target_os = "linux", not(web_host)))]
+    inner: crate::library::Host,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host").finish_non_exhaustive()
+    }
+}
+
+#[cfg(web_host)]
+impl Host {
+    /// A host for `views`, or `None` in a build that has no system web view. Starts nothing.
+    #[must_use]
+    pub fn new(views: Views, wake: Wake) -> Option<Self> {
+        Some(Self {
+            inner: native::Native::new(views, wake),
+        })
+    }
+
+    /// Does what the panels asked for. Call it once a frame with the window.
+    pub fn run<W: HasWindowHandle>(&mut self, window: &W) {
+        self.inner.run(window);
+    }
+
+    /// Moves the views to where `place` has them this frame. One without a place is hidden, and all
+    /// are closed when no panel was drawn.
+    pub fn place(&mut self, place: impl Fn(ViewId) -> Option<Bounds>, scale: Scale) {
+        self.inner.place(place, scale);
+    }
+
+    /// Whether the window system needs the app's frames to keep the views alive: GTK has no loop of
+    /// its own in this process.
+    pub fn needs_frames(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.inner.turns();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+}
+
+/// Without `web_host` a Linux app may have the web view as a library that loads with the first page.
+#[cfg(all(target_os = "linux", not(web_host)))]
+impl Host {
+    /// A host for `views`, or `None` in an app without the library. Starts nothing.
+    #[must_use]
+    pub fn new(views: Views, wake: Wake) -> Option<Self> {
+        crate::library::Host::new(views, wake).map(|inner| Self { inner })
+    }
+
+    /// Does what the panels asked for. Call it once a frame with the window.
+    pub fn run<W: HasWindowHandle>(&mut self, window: &W) {
+        self.inner.run(window);
+    }
+
+    /// Moves the views to where `place` has them this frame. One without a place is hidden, and all
+    /// are closed when no panel was drawn.
+    pub fn place(&mut self, place: impl Fn(ViewId) -> Option<Bounds>, scale: Scale) {
+        self.inner.place(place, scale);
+    }
+
+    /// Whether GTK, which has no loop of its own in this process, needs the app's frames.
+    pub fn needs_frames(&self) -> bool {
+        self.inner.needs_frames()
+    }
+}
+
+#[cfg(not(any(web_host, target_os = "linux")))]
+impl Host {
+    /// A host for `views`, or `None` in a build that has no system web view, as this one.
+    #[must_use]
+    pub fn new(_views: Views, _wake: Wake) -> Option<Self> {
+        None
+    }
+
+    /// Does nothing here.
+    pub fn run<W: HasWindowHandle>(&mut self, _window: &W) {}
+
+    /// Does nothing here.
+    pub fn place(&mut self, _place: impl Fn(ViewId) -> Option<Bounds>, _scale: Scale) {}
+
+    /// Never here.
+    pub fn needs_frames(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(web_host)]
+mod native {
+    use std::borrow::Cow;
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use raw_window_handle::HasWindowHandle;
+    use serde_json::{Value, json};
+    use wry::dpi::{PhysicalPosition, PhysicalSize};
+    use wry::http::{Response, header};
+    use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebView, WebViewBuilder};
+
+    use super::{Scale, Wake};
+    use crate::geom::Bounds;
+    use crate::message;
+    use crate::nav::{NavDecision, NavGate};
+    use crate::policy::{self, ORIGIN, SCHEME};
+    use crate::views::{Command, Event, Source, ViewId, Views};
+
+    /// The largest message a page may send.
+    const MESSAGE_MAX: usize = 32 * 1024 * 1024;
+
+    /// The document the scheme serves now, under its path.
+    type Served = Arc<Mutex<Option<(String, &'static str, Vec<u8>)>>>;
+
+    fn lock(served: &Served) -> std::sync::MutexGuard<'_, Option<(String, &'static str, Vec<u8>)>> {
+        served.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    struct Open {
+        web: WebView,
+        gate: Rc<NavGate>,
+        served: Served,
+        /// Our own page runs, so calls reach it.
+        ready: Rc<Cell<bool>>,
+        /// Calls for our own page once it runs, and the address each one makes the frame load.
+        waiting: Vec<(Option<String>, String)>,
+        /// The calls a restarted view needs again.
+        layout: Option<Value>,
+        pan: Option<Value>,
+        /// The `frame-src` this view was built with.
+        allowed: String,
+        loads: u64,
+        bounds: Option<Bounds>,
+        zoom: f64,
+    }
+
+    impl Open {
+        fn call(&mut self, call: &Value) {
+            self.send(None, call);
+        }
+
+        fn send(&mut self, loads: Option<String>, call: &Value) {
+            // JSON is a JavaScript expression, so what it holds cannot leave the call.
+            self.waiting.push((loads, format!("lucidView({call})")));
+            self.flush();
+        }
+
+        fn flush(&mut self) {
+            if self.ready.get() {
+                for (loads, script) in self.waiting.drain(..) {
+                    // Announced only now: the gate knows one address at a time, and before this it was our own page's.
+                    if let Some(src) = loads {
+                        self.gate.host_load(&src);
+                    }
+                    // A script that cannot run any more belongs to a page that is gone.
+                    let _ = self.web.evaluate_script(&script);
+                }
+            }
+        }
+
+        fn load(&mut self, source: Source) {
+            self.loads += 1;
+            let (src, sandbox) = match source {
+                Source::Document {
+                    mime,
+                    body,
+                    sandbox,
+                } => {
+                    let path = format!("/{}", self.loads);
+                    let src = format!("{ORIGIN}{path}");
+                    *lock(&self.served) = Some((path, mime, body));
+                    (src, sandbox)
+                }
+                Source::Remote { url, sandbox } => (url, Some(sandbox)),
+            };
+            let call = json!({ "frame": { "src": src, "sandbox": sandbox } });
+            self.send(Some(src), &call);
+        }
+    }
+
+    /// How long GTK still gets its turns after the last view closed. The end of a view's processes is work for its
+    /// loop, and it is done well before this.
+    #[cfg(target_os = "linux")]
+    const LAST_TURNS: std::time::Duration = std::time::Duration::from_secs(3);
+
+    pub(super) struct Native {
+        views: Views,
+        wake: Wake,
+        open: BTreeMap<ViewId, Open>,
+        /// GTK gets its turns until then.
+        #[cfg(target_os = "linux")]
+        turns_until: Option<std::time::Instant>,
+    }
+
+    impl Native {
+        pub(super) fn new(views: Views, wake: Wake) -> Self {
+            Self {
+                views,
+                wake,
+                open: BTreeMap::new(),
+                #[cfg(target_os = "linux")]
+                turns_until: None,
+            }
+        }
+
+        /// Whether GTK has work: for the open views, or for the end of the last one.
+        #[cfg(target_os = "linux")]
+        pub(super) fn turns(&self) -> bool {
+            !self.open.is_empty() || self.turns_until.is_some()
+        }
+
+        #[cfg(target_os = "linux")]
+        fn turn(&mut self) {
+            if !self.open.is_empty() {
+                self.turns_until = Some(std::time::Instant::now() + LAST_TURNS);
+            } else if self
+                .turns_until
+                .is_some_and(|t| t <= std::time::Instant::now())
+            {
+                self.turns_until = None;
+            }
+            if self.turns() {
+                // Bounded, so a busy page cannot hold the app's frame.
+                for _ in 0..200 {
+                    if !gtk::events_pending() {
+                        break;
+                    }
+                    gtk::main_iteration_do(false);
+                }
+            }
+        }
+
+        pub(super) fn run<W: HasWindowHandle>(&mut self, window: &W) {
+            #[cfg(target_os = "linux")]
+            self.turn();
+            for command in self.views.take_commands() {
+                match command {
+                    Command::Load(id, source) => self.load(window, id, source),
+                    Command::Call(id, call) => {
+                        if let Some(open) = self.open.get_mut(&id) {
+                            open.call(&call);
+                            if call.get("layout").is_some() {
+                                open.layout = Some(call);
+                            } else if call.get("pan").is_some() {
+                                open.pan = Some(call);
+                            }
+                        }
+                    }
+                    Command::Shot(id) => self.shot(id),
+                    Command::Close(id) => {
+                        self.open.remove(&id);
+                    }
+                }
+            }
+            for open in self.open.values_mut() {
+                open.flush();
+            }
+        }
+
+        fn load<W: HasWindowHandle>(&mut self, window: &W, id: ViewId, source: Source) {
+            let allowed = policy::frame_src(&source);
+            let old = self.open.remove(&id);
+            let mut open = match old {
+                Some(open) if open.allowed == allowed => open,
+                old => {
+                    let (layout, pan) = old.map_or((None, None), |o| (o.layout, o.pan));
+                    match self.start(window, id, allowed) {
+                        Ok(mut open) => {
+                            for call in [&layout, &pan].into_iter().flatten() {
+                                open.call(call);
+                            }
+                            (open.layout, open.pan) = (layout, pan);
+                            open
+                        }
+                        Err(why) => {
+                            self.views.push(id, Event::Failed(why));
+                            (self.wake)();
+                            return;
+                        }
+                    }
+                }
+            };
+            open.load(source);
+            self.open.insert(id, open);
+        }
+
+        fn start<W: HasWindowHandle>(
+            &self,
+            window: &W,
+            id: ViewId,
+            allowed: String,
+        ) -> Result<Open, String> {
+            #[cfg(target_os = "linux")]
+            gtk::init().map_err(|e| format!("GTK could not start: {e}"))?;
+            let gate = Rc::new(NavGate::new());
+            let served = Served::default();
+            let ready = Rc::new(Cell::new(false));
+            let own = format!("{ORIGIN}/");
+            gate.host_load(&own);
+            let web = {
+                let (gate, served, allowed) =
+                    (Rc::clone(&gate), Arc::clone(&served), allowed.clone());
+                let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
+                let (is_ready, loaded) = (Rc::clone(&ready), Rc::clone(&gate));
+                WebViewBuilder::new()
+                    .with_url(format!("{SCHEME}://localhost/"))
+                    .with_incognito(true)
+                    .with_focused(false)
+                    .with_hotkeys_zoom(false)
+                    .with_back_forward_navigation_gestures(false)
+                    // Out of sight until it has its place, and not hidden: a view that starts hidden stays black in
+                    // WebKitGTK.
+                    .with_bounds(rect(Bounds {
+                        x: -1,
+                        y: -1,
+                        w: 1,
+                        h: 1,
+                    }))
+                    .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
+                        serve(request.uri().path(), &allowed, &served)
+                    })
+                    .with_navigation_handler(move |to| gate.navigate(&to) == NavDecision::Allow)
+                    .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+                    .with_download_started_handler(|_, _| false)
+                    .with_permission_handler(|_| PermissionResponse::Deny)
+                    .with_on_page_load_handler(move |event, _| {
+                        if matches!(event, PageLoadEvent::Started) {
+                            loaded.committed();
+                        }
+                    })
+                    .with_ipc_handler(move |request| {
+                        if request.body().len() > MESSAGE_MAX {
+                            return;
+                        }
+                        let Ok(message) = message::parse(request.body()) else {
+                            return;
+                        };
+                        match message.kind.as_str() {
+                            "host-ready" => is_ready.set(true),
+                            "host-loaded" => views.push(id, Event::Loaded),
+                            _ => views.push(id, Event::Message(message)),
+                        }
+                        wake();
+                    })
+                    .build_as_child(window)
+                    .map_err(|e| format!("the system web view could not start: {e}"))?
+            };
+            Ok(Open {
+                web,
+                gate,
+                served,
+                ready,
+                waiting: Vec::new(),
+                layout: None,
+                pan: None,
+                allowed,
+                loads: 0,
+                bounds: None,
+                zoom: 1.0,
+            })
+        }
+
+        pub(super) fn place(&mut self, place: impl Fn(ViewId) -> Option<Bounds>, scale: Scale) {
+            if !self.views.take_shown() {
+                for id in std::mem::take(&mut self.open).into_keys() {
+                    self.views.push(id, Event::Closed);
+                }
+                return;
+            }
+            for (id, open) in &mut self.open {
+                let want = place(*id);
+                if let Some(bounds) = want
+                    && open.bounds != want
+                {
+                    let zoom = own_zoom(&open.web, scale);
+                    if (zoom - open.zoom).abs() > 0.001 {
+                        open.zoom = zoom;
+                        let _ = open.web.zoom(zoom);
+                    }
+                    let _ = open.web.set_bounds(rect(bounds));
+                }
+                if want.is_some() != open.bounds.is_some() {
+                    let _ = open.web.set_visible(want.is_some());
+                }
+                open.bounds = want;
+            }
+        }
+
+        fn shot(&self, id: ViewId) {
+            let Some(open) = self.open.get(&id) else {
+                return;
+            };
+            let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
+            photograph(
+                &open.web,
+                Box::new(move |png| {
+                    views.push(id, Event::Shot(png));
+                    wake();
+                }),
+            );
+        }
+    }
+
+    fn rect(b: Bounds) -> wry::Rect {
+        wry::Rect {
+            position: PhysicalPosition::new(b.x, b.y).into(),
+            size: PhysicalSize::new(b.w, b.h).into(),
+        }
+    }
+
+    /// The zoom at which one pixel of our own page is one UI point.
+    #[cfg(target_os = "linux")]
+    fn own_zoom(web: &WebView, scale: Scale) -> f64 {
+        use gtk::prelude::WidgetExt as _;
+        use wry::WebViewExtUnix as _;
+        // GTK scales by whole numbers of its own.
+        scale.pixels_per_point / f64::from(web.webview().scale_factor().max(1))
+    }
+
+    /// The zoom at which one pixel of our own page is one UI point.
+    #[cfg(not(target_os = "linux"))]
+    fn own_zoom(_web: &WebView, scale: Scale) -> f64 {
+        scale.pixels_per_point / scale.native_pixels_per_point.max(0.1)
+    }
+
+    /// Answers the view's own scheme: our page at `/`, else the document shown now.
+    fn serve(path: &str, allowed: &str, served: &Served) -> Response<Cow<'static, [u8]>> {
+        let answer = |status, mime, csp: &str, body| {
+            Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_SECURITY_POLICY, csp)
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .body(body)
+                .unwrap_or_default()
+        };
+        if path == "/" {
+            let page = Cow::Borrowed(policy::FRAME_PAGE.as_bytes());
+            return answer(
+                200,
+                "text/html; charset=utf-8",
+                &policy::own_csp(allowed),
+                page,
+            );
+        }
+        match &*lock(served) {
+            Some((at, mime, body)) if at == path => answer(
+                200,
+                mime,
+                policy::content_csp(mime),
+                Cow::Owned(body.clone()),
+            ),
+            _ => answer(404, "text/plain", "default-src 'none'", Cow::Borrowed(b"")),
+        }
+    }
+
+    type Done = Box<dyn FnOnce(Result<Vec<u8>, String>)>;
+
+    #[cfg(target_os = "linux")]
+    fn photograph(web: &WebView, done: Done) {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt as _};
+        use wry::WebViewExtUnix as _;
+        web.webview().snapshot(
+            SnapshotRegion::Visible,
+            SnapshotOptions::NONE,
+            None::<&gtk::gio::Cancellable>,
+            move |surface| done(surface.map_err(|e| e.to_string()).and_then(encode)),
+        );
+    }
+
+    /// A cairo picture as PNG.
+    #[cfg(target_os = "linux")]
+    fn encode(surface: gtk::cairo::Surface) -> Result<Vec<u8>, String> {
+        use gtk::cairo::{Format, ImageSurface};
+        let mut image = ImageSurface::try_from(surface).map_err(|_| "no picture".to_owned())?;
+        if !matches!(image.format(), Format::ARgb32 | Format::Rgb24) {
+            return Err("an unknown picture format".to_owned());
+        }
+        let size = |n: i32| u32::try_from(n).ok().filter(|n| *n > 0);
+        let (Some(w), Some(h), Ok(stride)) = (
+            size(image.width()),
+            size(image.height()),
+            usize::try_from(image.stride()),
+        ) else {
+            return Err("an empty picture".to_owned());
+        };
+        let data = image.data().map_err(|e| e.to_string())?;
+        let mut rgb = Vec::new();
+        for row in data.chunks_exact(stride) {
+            // Native-endian `0xAARRGGBB`; a page is opaque, so the alpha says nothing.
+            for px in row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(w.try_into().unwrap_or(0))
+            {
+                rgb.extend_from_slice(&u32::from_ne_bytes(*px).to_be_bytes()[1..]);
+            }
+        }
+        let mut out = Vec::new();
+        let mut png = png::Encoder::new(&mut out, w, h);
+        png.set_color(png::ColorType::Rgb);
+        png.set_compression(png::Compression::Fast);
+        png.write_header()
+            .and_then(|mut p| p.write_image_data(&rgb))
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// wry has no call for it on this system, and the panel says so.
+    #[cfg(not(target_os = "linux"))]
+    fn photograph(_web: &WebView, done: Done) {
+        done(Err(
+            "this system's web view cannot be photographed yet".to_owned()
+        ));
+    }
+}

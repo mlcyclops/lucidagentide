@@ -90,12 +90,10 @@ const ITEMS: &[Item] = &[
         "Trainer|Extract expert know-how into the coverage map, then drill it with lesson-based mini-games",
         Press::Later,
     ),
-    // ponytail: opens Fleet, whose head has the builder; its own side panel needs a deep link
-    // into the fleet area.
     item(
         "spark",
         "Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you",
-        Press::Open(AreaId::Fleet),
+        Press::Open(AreaId::AgentBuilder),
     ),
     item(
         "bulb",

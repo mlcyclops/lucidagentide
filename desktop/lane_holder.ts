@@ -387,6 +387,8 @@ export interface HeldLaneRecord {
   cwd: string;
   model: string;
   sessionId: string | null;
+  /** The session's extensions reported to the engine that opened it (session_start.ts). */
+  started?: boolean;
   canLoadSession: boolean;
   turns: number;
   transcript: LaneTurnRecord[];

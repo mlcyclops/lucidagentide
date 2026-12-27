@@ -36,6 +36,37 @@ fn an_authority_over_1024_characters_has_no_host_and_a_long_path_or_query_does_n
 }
 
 #[test]
+fn answers_given_at_the_same_time_are_all_saved() {
+    const EACH: usize = 40;
+    let dir = std::env::temp_dir().join(format!("lucid-answers-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a folder");
+    let (egress, whitelist) = (dir.join("egress.json"), dir.join("netwl.json"));
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let (egress, whitelist) = (&egress, &whitelist);
+            scope.spawn(move || {
+                for n in 0..EACH {
+                    let url = format!("https://t{thread}n{n}.example/");
+                    let choice = if n % 2 == 0 {
+                        EgressChoice::AskSite
+                    } else {
+                        EgressChoice::AllowSite
+                    };
+                    record_egress_at(egress, whitelist, &url, choice);
+                }
+            });
+        }
+    });
+    let store = load_egress(&egress);
+    fs::remove_dir_all(&dir).expect("removed");
+    assert!(!store.unreadable);
+    assert_eq!(
+        (store.always_ask_hosts.len(), store.allow_hosts.len()),
+        (8 * EACH / 2, 8 * EACH / 2)
+    );
+}
+
+#[test]
 fn long_input_is_read_in_one_pass() {
     const N: usize = 100_000;
     let dots = ".".repeat(N);

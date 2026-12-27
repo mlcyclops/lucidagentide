@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 
@@ -549,8 +549,13 @@ pub fn record_egress(url: &str, choice: EgressChoice) {
     }
 }
 
+/// Held by [`record_egress_at`] from its load to its write, or two answers at once each drop the other's. It is taken
+/// before the whitelist's own. Another process is not kept out.
+static ONE_ANSWER: Mutex<()> = Mutex::new(());
+
 /// [`record_egress`] on the given files. When the egress file cannot be read its always-ask pins are not known:
-/// allow-all is turned off first and "danger" is saved for this one site.
+/// allow-all is turned off first and "danger" is saved for this one site. The file is loaded, changed and saved as one
+/// step within this process.
 ///
 /// The egress file has no other public writer: a choice is folded into the store as it is loaded here.
 ///
@@ -561,6 +566,7 @@ pub fn record_egress_at(egress: &Path, whitelist: &Path, url: &str, choice: Egre
     if matches!(choice, EgressChoice::AllowOnce | EgressChoice::Deny) {
         return;
     }
+    let _one = ONE_ANSWER.lock().unwrap_or_else(PoisonError::into_inner);
     let store = load_egress(egress);
     let mut choice = choice;
     if store.unreadable {

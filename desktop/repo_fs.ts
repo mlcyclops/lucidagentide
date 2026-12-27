@@ -23,9 +23,10 @@
 // legacy .git/remotes files are ignored, and a reftable repo reports no branch or head (its refs are a
 // binary format; spawning git for them would defeat the point).
 
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseGitConfigZ, pushFrom, pushTarget, PUSH_CONFIG_REGEXP, type RepoView } from "./repo_identity.ts";
 
 /** Case-folded on Windows, where `C:\X` and `c:\x` are one folder. */
@@ -38,8 +39,18 @@ const KEY_CHAR = /[A-Za-z0-9-]/;
 const SPACE = /[ \t\r\n]/;
 const PUSH_KEYS = new RegExp(PUSH_CONFIG_REGEXP);
 
-async function readText(p: string): Promise<string | null> {
-  try { return await readFile(p, "utf8"); } catch { return null; }
+const MAX_REPO_FILE = 64 * 1024 * 1024; // a packed-refs with half a million branches is about this large
+
+/** The text of a file in a repository, or null when it is not there, is not a regular file (through a link too) or is
+ *  over MAX_REPO_FILE. Never waits for a pipe or a device. */
+export async function readRepoFile(p: string): Promise<string | null> {
+  try {
+    const f = await open(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0), 0o600);
+    try {
+      const st = await f.stat();
+      return st.isFile() && st.size <= MAX_REPO_FILE ? await f.readFile("utf8") : null;
+    } finally { await f.close(); }
+  } catch { return null; }
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -186,15 +197,21 @@ export function pushConfigZ(entries: GitConfigEntry[]): string {
   return out;
 }
 
-/** Rewrite `url` by the longest matching prefix among `url.<base>.<variable>` entries. On a tie the
- *  first one read wins, as in git's remote.c. null when nothing matches. */
-function aliasUrl(url: string, entries: GitConfigEntry[], variable: "insteadof" | "pushinsteadof"): string | null {
+/** The `url.<base>.<variable>` entry git applies to `url`: the longest matching prefix, and on a tie the first one
+ *  read, as in git's remote.c. `len` is the prefix `base` replaces. null when nothing matches. */
+export function aliasRule(url: string, entries: GitConfigEntry[], variable: "insteadof" | "pushinsteadof"): { base: string; len: number } | null {
   let best: { base: string; len: number } | null = null;
   for (const e of entries) {
     if (e.section !== "url" || e.sub === null || e.name !== variable || e.value === null) continue;
     if (url.startsWith(e.value) && (!best || e.value.length > best.len)) best = { base: e.sub, len: e.value.length };
   }
-  return best ? best.base + url.slice(best.len) : null;
+  return best;
+}
+
+/** `url` rewritten by aliasRule, or null when nothing matches. */
+export function aliasUrl(url: string, entries: GitConfigEntry[], variable: "insteadof" | "pushinsteadof"): string | null {
+  const rule = aliasRule(url, entries, variable);
+  return rule && rule.base + url.slice(rule.len);
 }
 
 /** The URL `git remote get-url --push <remote>` prints: the first pushurl (insteadOf applied); without
@@ -229,13 +246,13 @@ async function resolveRef(gitDir: string, common: string, ref: string): Promise<
   let packed: string | null | undefined;
   for (let depth = 0; depth < 5; depth++) {
     if (!ref.startsWith("refs/") || ref.includes("..")) return "";
-    const loose = (await readText(join(PER_WORKTREE_REF.test(ref) ? gitDir : common, ref)))?.trim();
+    const loose = (await readRepoFile(join(PER_WORKTREE_REF.test(ref) ? gitDir : common, ref)))?.trim();
     if (loose) {
       const sym = /^ref:\s*(\S+)$/.exec(loose);
       if (sym) { ref = sym[1]!; continue; }
       return SHA.test(loose) ? loose : "";
     }
-    if (packed === undefined) packed = await readText(join(common, "packed-refs"));
+    if (packed === undefined) packed = await readRepoFile(join(common, "packed-refs"));
     for (const line of (packed ?? "").split(/\r?\n/)) {
       if (!line || line.startsWith("#") || line.startsWith("^")) continue;
       const sp = line.indexOf(" ");
@@ -255,13 +272,73 @@ export interface RepoFsOptions {
 
 /** The git dir for a work tree root: the `.git` folder, or the target of a `.git` file's `gitdir:` line
  *  (a relative path resolves against the folder holding the file). null when there is neither. */
-async function gitDirOf(root: string): Promise<string | null> {
+export async function gitDirOf(root: string): Promise<string | null> {
   const dotGit = join(root, ".git");
   try {
     if ((await stat(dotGit)).isDirectory()) return dotGit;
   } catch { return null; }
-  const m = /^gitdir:\s*(.+?)\s*$/.exec((await readText(dotGit))?.split("\n")[0] ?? "");
+  const m = /^gitdir:\s*(.+?)\s*$/.exec((await readRepoFile(dotGit))?.split("\n")[0] ?? "");
   return m ? resolve(root, m[1]!) : null;
+}
+
+/** What the Reports panel and the report read of a repository's settings without starting git. */
+export interface RepoOrigin {
+  /** The common git dir (where `objects`, the branches and `shallow` live). */
+  common: string;
+  /** The `remote.origin.url` git fetches from (the first one; an empty value drops those before it), as the repository
+   *  writes it; "" without one. */
+  rawUrl: string;
+  /** `rawUrl` with the user's own (global) insteadOf applied, included files left out. An insteadOf of the repository's
+   *  is never applied. */
+  url: string;
+  sha256: boolean;
+  /** The branches are kept in the binary reftable format, which branchTips does not read. */
+  reftable: boolean;
+  /** A partial clone: some of its objects are only at its remote. */
+  partial: boolean;
+}
+
+/** The origin of the repository at `root` (its own `.git`, never a parent's), or null when there is none to read. */
+export async function readRepoOrigin(root: string, opts: RepoFsOptions = {}): Promise<RepoOrigin | null> {
+  const gitDir = await gitDirOf(root);
+  if (!gitDir) return null;
+  const commonText = await readRepoFile(join(gitDir, "commondir"));
+  const common = commonText?.trim() ? resolve(gitDir, commonText.trim()) : gitDir;
+  const [text, ...globals] = await Promise.all([join(common, "config"), ...(opts.globalConfigs ?? globalConfigPaths())].map(readRepoFile));
+  if (text == null) return null;
+  const local = parseGitConfig(text);
+  const urls = local.filter((e) => e.section === "remote" && e.sub === "origin" && e.name === "url" && e.value !== null).map((e) => e.value!);
+  const url = urls[urls.lastIndexOf("") + 1] ?? "";
+  const extension = (name: string): string => local.findLast((e) => e.section === "extensions" && e.sub === null && e.name === name)?.value?.toLowerCase() ?? "";
+  return {
+    common,
+    rawUrl: url,
+    url: aliasUrl(url, globals.flatMap((t) => (t === null ? [] : parseGitConfig(t))), "insteadof") ?? url,
+    sha256: extension("objectformat") === "sha256",
+    reftable: extension("refstorage") === "reftable",
+    partial: local.some((e) => (e.section === "extensions" && e.name === "partialclone") || (e.section === "remote" && e.name === "promisor")),
+  };
+}
+
+/** The commit of every local and remote-tracking branch, from the loose ref files and packed-refs (not for a reftable
+ *  repository). Only regular files are read, and only object ids are returned. */
+export async function branchTips(common: string): Promise<string[]> {
+  const tips = new Map<string, string>();
+  for (const line of ((await readRepoFile(join(common, "packed-refs"))) ?? "").split("\n")) {
+    const m = /^([0-9a-f]+) (refs\/(?:heads|remotes)\/.+?)\r?$/.exec(line);
+    if (m && SHA.test(m[1]!)) tips.set(m[2]!, m[1]!);
+  }
+  await Promise.all(["heads", "remotes"].map(async (kind) => {
+    const base = join(common, "refs", kind);
+    const files = await readdir(base, { recursive: true, withFileTypes: true }).catch(() => []);
+    await Promise.all(files.map(async (f) => {
+      if (!f.isFile()) return;
+      const path = join(f.parentPath, f.name);
+      const id = (await readRepoFile(path))?.trim() ?? "";
+      if (SHA.test(id)) tips.set(`refs/${kind}/${relative(base, path).replaceAll("\\", "/")}`, id);
+    }));
+  }));
+  return [...new Set(tips.values())];
 }
 
 /** A repo's view from its files alone (no process). null when `root` is not a work tree root with a
@@ -269,21 +346,21 @@ async function gitDirOf(root: string): Promise<string | null> {
 export async function readRepoView(root: string, opts: RepoFsOptions = {}): Promise<RepoView | null> {
   const gitDir = await gitDirOf(root);
   if (!gitDir) return null;
-  const [headText, commonText] = await Promise.all([readText(join(gitDir, "HEAD")), readText(join(gitDir, "commondir"))]);
+  const [headText, commonText] = await Promise.all([readRepoFile(join(gitDir, "HEAD")), readRepoFile(join(gitDir, "commondir"))]);
   if (headText === null) return null;
   const common = commonText?.trim() ? resolve(gitDir, commonText.trim()) : gitDir;
   const worktree = keyOf(resolve(gitDir)) !== keyOf(resolve(common));
 
   const globals = opts.globalConfigs ?? globalConfigPaths();
   const [globalTexts, localText, reftableDir] = await Promise.all([
-    Promise.all(globals.map(readText)),
-    readText(join(common, "config")),
+    Promise.all(globals.map(readRepoFile)),
+    readRepoFile(join(common, "config")),
     exists(join(common, "reftable")),
   ]);
   const local = parseGitConfig(localText ?? "");
   const wtc = local.findLast((e) => e.section === "extensions" && e.sub === null && e.name === "worktreeconfig");
   const worktreeOn = !!wtc && (wtc.value === null || /^(?:true|yes|on|1)$/i.test(wtc.value));
-  const worktreeEntries = worktreeOn ? parseGitConfig((await readText(join(gitDir, "config.worktree"))) ?? "") : [];
+  const worktreeEntries = worktreeOn ? parseGitConfig((await readRepoFile(join(gitDir, "config.worktree"))) ?? "") : [];
   // git's precedence order: global (XDG, then ~/.gitconfig), local, worktree. Later wins for single keys.
   const entries = [...globalTexts.flatMap((t) => (t === null ? [] : parseGitConfig(t))), ...local, ...worktreeEntries];
 

@@ -4,8 +4,8 @@
 // harness/scripts/demo_p_agent_4_live.ts
 //
 // P-AGENT.4-live (ADR-0133): run a BUILT agent against a REAL Claude model (Haiku — the right size to test
-// with). Proves the whole pipeline end-to-end: spec -> compile -> materialize -> spawn omp with the generated
-// allow-list extension + the compiled system prompt -> a live model follows the agent's spec.
+// with). Proves the whole pipeline end-to-end: spec -> compile -> materialize -> spawn omp with the agent's
+// tool list + the compiled system prompt -> a live model follows the agent's spec.
 //
 // Requires a reachable Claude model (ANTHROPIC_AUTH_TOKEN / API key in env) + network. Not part of `make test`
 // (that stays hermetic). Run: bun run harness/scripts/demo_p_agent_4_live.ts
@@ -33,7 +33,7 @@ const spec: AgentSpec = {
   description: "answers tersely",
   persona: `You are TerseBot. Answer in ONE short sentence, then on a new line output the exact marker: ${MARKER}`,
   mode: "built-agent",
-  tools: [], // no tools — pure reasoning; the generated allow-list still loads (fail-soft) and blocks everything
+  tools: [], // no tools, pure reasoning; the tool list still loads and blocks everything
   egress: [],
   selfEdit: "individual",
   nodes: [{ id: "a", kind: "prompt", label: "Answer", prompt: "Answer the user's question directly." }],
@@ -48,12 +48,12 @@ const dir = mkdtempSync(join(tmpdir(), "agent-live-"));
 try {
   const bundle = buildAgent(spec);
   const run = materializeBundle(bundle, join(dir, "run"));
-  console.log(`built + materialized "${bundle.name}" -> ${run.extensionPath}`);
+  console.log(`built + materialized "${bundle.name}" -> ${run.runDir}`);
   console.log(`system prompt (first 3 lines):\n${bundle.systemPrompt.split("\n").slice(0, 3).join("\n")}\n`);
 
   const args = [
-    "-p", "--model", "haiku", "--no-tools", "--no-lsp", "--no-skills", "--no-session",
-    ...run.ompExtensionArgs, // the generated allow-list extension (loads fail-soft even with --no-tools)
+    "-p", "--model", "haiku", "--no-lsp", "--no-skills", "--no-session",
+    "-e", join(import.meta.dir, "..", "omp", "agent_tools_extension.ts"), `--lucid-agent-tools=${spec.tools.join(",")}`, // the tool list alone
     "--append-system-prompt", run.systemPrompt,
     "What is the capital of France?",
   ];
@@ -70,7 +70,7 @@ try {
   if (!out.includes(MARKER)) fail(`the compiled persona didn't reach the model (missing marker "${MARKER}")`);
 
   console.log(`\ndemo_p_agent_4_live OK — the BUILT agent ran on live Haiku, answered correctly, AND followed`);
-  console.log(`its compiled spec (persona marker "${MARKER}" present). The generated allow-list extension loaded`);
+  console.log(`its compiled spec (persona marker "${MARKER}" present). The tool list loaded`);
   console.log(`without breaking the run (fail-soft).`);
 } finally {
   rmSync(dir, { recursive: true, force: true });

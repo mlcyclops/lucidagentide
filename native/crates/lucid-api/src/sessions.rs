@@ -121,6 +121,9 @@ pub struct Message {
     /// 1-based ordinal of a user message.
     #[serde(default)]
     pub turn: Option<u32>,
+    /// A line of LUCID's that stands in front of this message (the agent's process was replaced).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A transcript page (`/api/session?id=`). `limit` 0 means the whole transcript.

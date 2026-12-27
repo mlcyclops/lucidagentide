@@ -1403,7 +1403,7 @@ impl Attach {
             for a in &mut self.images {
                 ui.horizontal(|ui| {
                     thumb(ui, a, 44.0);
-                    if icon_button(ui, "\u{d7}", REMOVE_IMAGE).clicked() {
+                    if clicked_once(&icon_button(ui, "\u{d7}", REMOVE_IMAGE)) {
                         drop_image = Some(a.id.clone());
                     }
                 });

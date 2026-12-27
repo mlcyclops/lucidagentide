@@ -4,7 +4,14 @@
 //! The rows every settings card is built from (`.set-note`, `.voice-row`, `.goal-row`, `.prov-grid`,
 //! `.prov`), drawn with the kit's parts. The vault cards use them too.
 
-use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::panic::Location;
+
+use egui::{
+    Align, Context, Event, Id, Key, Layout, Pos2, Rect, Response, Role, Sense, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
+};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::form::{Span, check, field_label, link, note_rich, rich, select};
@@ -312,6 +319,34 @@ pub(crate) fn split_row(
     });
 }
 
+/// [`split_row`] for a row with controls on both sides: the room for `trail`, `width` wide and drawn
+/// left to right, is set aside first and `trail` drawn after `lead`, so Tab walks the row as it reads.
+pub(crate) fn split_row_in_order(
+    ui: &mut Ui,
+    height: f32,
+    width: f32,
+    trail: impl FnOnce(&mut Ui),
+    lead: impl FnOnce(&mut Ui),
+) {
+    let at = Cell::new(Rect::NOTHING);
+    split_row(
+        ui,
+        height,
+        |ui| {
+            let (room, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            at.set(room);
+        },
+        |ui| {
+            lead(ui);
+            let order = Layout::left_to_right(Align::Center);
+            ui.scope_builder(UiBuilder::new().max_rect(at.get()).layout(order), |ui| {
+                ui.spacing_mut().item_spacing.x = COL_GAP;
+                trail(ui);
+            });
+        },
+    );
+}
+
 /// The height of [`name_lines`] with `subs` lines under the name.
 pub(crate) fn name_lines_height(subs: u8) -> f32 {
     NOTE.line_px() + f32::from(subs) * (LABEL.line_px() + 2.0)
@@ -469,6 +504,12 @@ pub(crate) fn on_badge(ui: &mut Ui, row: &serde_json::Value) {
     }
 }
 
+/// Says which entry a button or link is for: a screen reader hears `name`, the label stays as painted.
+pub(crate) fn said_as(r: Response, name: String) -> Response {
+    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name));
+    r
+}
+
 /// What a press on [`toggle_remove`] asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowPress {
@@ -476,19 +517,186 @@ pub(crate) enum RowPress {
     Remove,
 }
 
-/// A press that is not the second or third of a double click. A list closes up when a row leaves, so the
-/// next press at the same place meets the next row.
+/// Where [`clicked_once`] is called from: the rows of one list share it.
+type Site = &'static Location<'static>;
+
+/// The buttons one [`Site`] has drawn: in this pass so far, and in the whole pass before.
+#[derive(Clone, Copy, Debug, Default)]
+struct Drawn {
+    pass: u64,
+    seen: usize,
+    last: usize,
+}
+
+/// A press on the focused button of a row: the keyboard goes to the row that takes its place.
+#[derive(Clone, Copy, Debug)]
+struct Handoff {
+    from: Site,
+    pressed: Id,
+    /// Which button of its list was pressed, and how many the list had.
+    index: usize,
+    rows: usize,
+    at: Pos2,
+    time: f64,
+    /// The [`after_last_row`] button that got the focus: its id, its distance and the pass.
+    given: Option<(Id, f32, u64)>,
+}
+
+/// Seconds a [`Handoff`] waits for its row to leave.
+const HANDOFF_S: f64 = 10.0;
+
+#[derive(Clone, Debug, Default)]
+struct Lists {
+    drawn: HashMap<Site, Drawn>,
+    handoff: Option<Handoff>,
+    /// When a key last pressed a [`clicked_once`] button.
+    key_press: Option<f64>,
+}
+
+/// Runs `f` on the lists of this window with the focused widget, the time and the pass. A handoff ends
+/// here once the user went elsewhere: a focus of their own, a pointer press, or ten seconds.
+fn lists<R>(ctx: &Context, f: impl FnOnce(&mut Lists, Option<Id>, f64, u64) -> R) -> R {
+    let focused = ctx.memory(egui::Memory::focused);
+    let (now, pointer) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let l = d.get_temp_mut_or_default::<Lists>(Id::NULL);
+        l.handoff = l.handoff.filter(|h| {
+            let ours = |f| f == h.pressed || h.given.is_some_and(|g| g.0 == f);
+            !pointer
+                && now - h.time < HANDOFF_S
+                && focused.is_none_or(ours)
+                && h.given.is_none_or(|g| g.2 == pass)
+        });
+        f(l, focused, now, pass)
+    })
+}
+
+/// What Enter and Space did in this pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyPress {
+    None,
+    /// A press of its own.
+    Fresh,
+    /// Only repeats: the key is still down from an earlier press.
+    Held,
+}
+
+fn key_press(ctx: &Context) -> KeyPress {
+    ctx.input(|i| {
+        let mut repeats = i.events.iter().filter_map(|e| match e {
+            Event::Key {
+                key: Key::Enter | Key::Space,
+                pressed: true,
+                repeat,
+                ..
+            } => Some(*repeat),
+            _ => None,
+        });
+        match repeats.next() {
+            None => KeyPress::None,
+            Some(first) if first && repeats.all(|r| r) => KeyPress::Held,
+            Some(_) => KeyPress::Fresh,
+        }
+    })
+}
+
+/// The press on a button that takes its row out of a list. The list closes up, so nothing may press the
+/// button that moves into its place: the second and third click of a double click are not presses, nor
+/// are the repeats of a key that is held down, nor a second press of the key within the double-click
+/// time. A slower press is a press of its own. The keyboard stays on the list: once the row has left,
+/// the focus is on the next row's button, else on the one before, else on [`after_last_row`].
+#[track_caller]
 pub(crate) fn clicked_once(r: &Response) -> bool {
-    r.clicked() && !r.double_clicked() && !r.triple_clicked()
+    clicked_once_at(Location::caller(), r)
+}
+
+/// [`clicked_once`] for a list whose rows are drawn by a shared function: `from` is the list.
+fn clicked_once_at(from: Site, r: &Response) -> bool {
+    let key = key_press(&r.ctx);
+    let quick = r.ctx.options(|o| o.input_options.max_double_click_delay);
+    let clicked =
+        r.clicked() && !r.double_clicked() && !r.triple_clicked() && key != KeyPress::Held;
+    let mut pressed = clicked;
+    let takes_focus = lists(&r.ctx, |l, focused, now, pass| {
+        if clicked && key == KeyPress::Fresh {
+            pressed = l.key_press.is_none_or(|at| now - at >= quick);
+            if pressed {
+                l.key_press = Some(now);
+            }
+        }
+        let d = l.drawn.entry(from).or_default();
+        if d.pass != pass {
+            d.last = if d.pass + 1 == pass { d.seen } else { 0 };
+            d.seen = 0;
+            d.pass = pass;
+        }
+        let (index, last) = (d.seen, d.last);
+        d.seen += 1;
+        if pressed {
+            l.handoff = (focused == Some(r.id)).then(|| Handoff {
+                from,
+                pressed: r.id,
+                index,
+                rows: last.max(index + 1),
+                at: r.rect.center(),
+                time: now,
+                given: None,
+            });
+            return false;
+        }
+        let Some(h) = l.handoff.filter(|h| h.from == from && last > 0) else {
+            return false;
+        };
+        // The row has left, or the focus was dropped under a button that was disabled meanwhile.
+        let takes =
+            index == h.index.min(last - 1) && r.enabled() && (focused.is_none() || last < h.rows);
+        if takes {
+            l.handoff = None;
+        }
+        takes
+    });
+    if takes_focus {
+        r.request_focus();
+    }
+    pressed
+}
+
+/// The button that adds to a list whose rows leave by [`clicked_once`]: it takes the keyboard when the
+/// last row left under it. Of several such buttons, the nearest to where the row was.
+pub(crate) fn after_last_row(r: Response) -> Response {
+    let takes_focus = lists(&r.ctx, |l, focused, _, pass| {
+        let Some(h) = l.handoff.as_mut() else {
+            return false;
+        };
+        let empty = l.drawn.get(h.from).is_some_and(|d| d.pass + 2 == pass);
+        let far = r.rect.center().distance(h.at);
+        let takes = empty
+            && r.enabled()
+            && (focused.is_none() || h.given.is_some())
+            && h.given.is_none_or(|g| far < g.1);
+        if takes {
+            h.given = Some((r.id, far, pass));
+        }
+        takes
+    });
+    if takes_focus {
+        r.request_focus();
+    }
+    r
 }
 
 /// The Disable/Enable and Remove buttons of a saved connection.
+#[track_caller]
 pub(crate) fn toggle_remove(ui: &mut Ui, row: &serde_json::Value) -> Option<RowPress> {
+    let list = Location::caller();
     ui.horizontal(|ui| {
         let on = super::fetch::b(row, "enabled");
-        let toggle = Button::new(if on { "Disable" } else { "Enable" });
-        let toggle = ui.add(toggle).clicked();
-        if clicked_once(&icon_btn(ui, "close", "Remove", ButtonKind::Danger)) {
+        let name = super::fetch::s(row, "name");
+        let verb = if on { "Disable" } else { "Enable" };
+        let toggle = said_as(ui.add(Button::new(verb)), format!("{verb} {name}")).clicked();
+        let away = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
+        if clicked_once_at(list, &said_as(away, format!("Remove {name}"))) {
             return Some(RowPress::Remove);
         }
         toggle.then_some(RowPress::Toggle)

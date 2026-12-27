@@ -14,21 +14,23 @@
 
 use std::collections::BTreeMap;
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
-    Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    Align, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, Response, RichText, Sense,
+    Stroke, StrokeKind, Ui, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix};
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, pill, section_sub, stat_chip,
+    Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, keyed, pill, section_sub,
+    settling, stat_chip,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::format::{load_color, pct};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::paint::color;
-use crate::areas::chat::parts::retry_released::BlockReleased;
+use crate::areas::chat::parts::retry_released::{BlockReleased, ReleaseAsked};
 use crate::areas::repo_git::sessions::rel_time;
 use crate::areas::settings::fetch::{Call, Fetch, Load};
 use crate::areas::settings::security::sandbox_panel::SandboxPanel;
@@ -148,8 +150,12 @@ fn age(at: &str) -> String {
 }
 
 /// One line, cut with an ellipsis (the whole text on hover).
-fn cut(ui: &mut Ui, t: RichText) {
-    ui.add(Label::new(t).truncate().show_tooltip_when_elided(true));
+pub(super) fn cut(ui: &mut Ui, t: RichText) {
+    cut_label(ui, t);
+}
+
+fn cut_label(ui: &mut Ui, t: RichText) -> Response {
+    ui.add(Label::new(t).truncate().show_tooltip_when_elided(true))
 }
 
 /// What a live-block button of this frame asked for.
@@ -231,6 +237,9 @@ impl SecurityPanel {
             Act::Dismiss(id) => EngineCall::post(DISMISS, json!({ "id": id }).to_string()),
             Act::DismissAll => EngineCall::post(DISMISS_ALL, "{}"),
         };
+        if matches!(act, Act::Approve(_)) {
+            ctx.raise(ShellEvent::of(ReleaseAsked));
+        }
         self.acting = Some(act);
         self.act.send(ctx, call);
         ui.ctx().request_repaint();
@@ -447,7 +456,9 @@ impl SecurityPanel {
                     );
                 }
                 for b in active {
-                    panel.block(ui, p, b, true, &mut pressed);
+                    keyed(ui, ("live-block", str_of(b, "id")), |ui| {
+                        panel.block(ui, p, b, true, &mut pressed);
+                    });
                 }
                 if !approved.is_empty() {
                     let n = approved.len();
@@ -467,7 +478,9 @@ impl SecurityPanel {
                         .id_salt("dismissed")
                         .show(ui, |ui| {
                             for b in dismissed {
-                                panel.block(ui, p, b, false, &mut pressed);
+                                keyed(ui, ("live-block", str_of(b, "id")), |ui| {
+                                    panel.block(ui, p, b, false, &mut pressed);
+                                });
                             }
                         });
                 }
@@ -562,38 +575,44 @@ impl SecurityPanel {
                 if own_line {
                     cut(ui, meta.clone());
                 }
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if active {
-                            let dismiss = Button::new("Dismiss").icon("close").tip(
-                                "Dismiss|Acknowledge this block and move it to the Dismissed \
-                                 section. The call STAYS blocked - this only clears it from the \
-                                 active queue. The audit record is kept.",
-                            );
-                            if self.button(ui, dismiss) && !id.is_empty() {
+                // A new block comes first and moves the others: a press meant for another one answers nothing.
+                let rule = settling(ui.ctx(), Id::unique(("live-block", &id)), ());
+                rule.answers(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if active {
+                                let dismiss = Button::new("Dismiss").icon("close").tip(
+                                    "Dismiss|Acknowledge this block and move it to the Dismissed \
+                                     section. The call STAYS blocked - this only clears it from the \
+                                     active queue. The audit record is kept.",
+                                );
+                                if clicked_once(&ui.add_enabled(!self.busy(), dismiss))
+                                    && !id.is_empty()
+                                {
+                                    *pressed = Some(Pressed {
+                                        act: Act::Dismiss(id.clone()),
+                                    });
+                                }
+                            }
+                            let approve = Button::new("Approve & retry")
+                                .kind(ButtonKind::Ok)
+                                .icon("check")
+                                .tip(
+                                    "Approve & retry|Release this one blocked call (audited) and \
+                                     re-send your last message so the agent can try again. Use only \
+                                     if you're sure it was a false positive.",
+                                );
+                            if self.button(ui, approve) && !id.is_empty() {
                                 *pressed = Some(Pressed {
-                                    act: Act::Dismiss(id.clone()),
+                                    act: Act::Approve(id.clone()),
                                 });
                             }
-                        }
-                        let approve = Button::new("Approve & retry")
-                            .kind(ButtonKind::Ok)
-                            .icon("check")
-                            .tip(
-                                "Approve & retry|Release this one blocked call (audited) and \
-                                 re-send your last message so the agent can try again. Use only \
-                                 if you're sure it was a false positive.",
-                            );
-                        if self.button(ui, approve) && !id.is_empty() {
-                            *pressed = Some(Pressed {
-                                act: Act::Approve(id.clone()),
-                            });
-                        }
-                        if !own_line {
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                cut(ui, meta);
-                            });
-                        }
+                            if !own_line {
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    cut(ui, meta);
+                                });
+                            }
+                        });
                     });
                 });
             });
@@ -898,48 +917,86 @@ fn gauge(ui: &mut Ui, p: &Palette, blocked: f64, promoted: f64) {
                     .strong()
                     .color(ink),
             );
-            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
-            ui.painter().rect_filled(bar, 7, color(p, "bg-sunk"));
-            if percent > 0 {
-                let w = bar.width() * f32::from(percent) / 100.0;
-                let fill = egui::Rect::from_min_size(bar.min, vec2(w, bar.height()));
-                ui.painter().rect_filled(fill, 7, ink);
-            }
+            bar(ui, p, percent, ink);
         });
     });
 }
 
+/// `.gbar`: the room left, filled to `percent`.
+pub(super) fn bar(ui: &mut Ui, p: &Palette, percent: u8, ink: Color32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
+    ui.painter().rect_filled(bar, 7, color(p, "bg-sunk"));
+    if percent > 0 {
+        let w = bar.width() * f32::from(percent) / 100.0;
+        let fill = egui::Rect::from_min_size(bar.min, vec2(w, bar.height()));
+        ui.painter().rect_filled(fill, 7, ink);
+    }
+}
+
 /// How wide a column of [`table`] is.
 #[derive(Debug, Clone, Copy)]
-enum Width {
+pub(super) enum Width {
     Fixed(f32),
     /// An equal share of what is left.
     Flex,
+    /// This many shares of what is left.
+    Share(f32),
+}
+
+/// How the cells of a column are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cell {
+    Text,
+    /// In the mono font.
+    Mono,
+    Pill,
+    /// A figure at the right edge, in this token's color.
+    Figure(&'static str),
+    /// `+added -removed` at the right edge, green and red.
+    Diff,
 }
 
 /// A column of [`table`] (`Col`, dom.ts).
 #[derive(Debug, Clone, Copy)]
-struct Col {
+pub(super) struct Col {
     key: &'static str,
     label: &'static str,
     width: Width,
-    pill: bool,
+    cell: Cell,
+    /// The key of the row's tip for this cell.
+    tip: Option<&'static str>,
 }
 
 impl Col {
-    fn new(key: &'static str, label: &'static str, width: Width) -> Self {
+    pub(super) fn new(key: &'static str, label: &'static str, width: Width) -> Self {
         Self {
             key,
             label,
             width,
-            pill: false,
+            cell: Cell::Text,
+            tip: None,
         }
     }
 
-    fn pill(key: &'static str, label: &'static str, width: f32) -> Self {
+    pub(super) fn pill(key: &'static str, label: &'static str, width: f32) -> Self {
+        Self::new(key, label, Width::Fixed(width)).cell(Cell::Pill)
+    }
+
+    pub(super) fn cell(self, cell: Cell) -> Self {
+        Self { cell, ..self }
+    }
+
+    pub(super) fn tip(self, key: &'static str) -> Self {
         Self {
-            pill: true,
-            ..Self::new(key, label, Width::Fixed(width))
+            tip: Some(key),
+            ..self
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        match self.cell {
+            Cell::Figure(_) | Cell::Diff => Layout::right_to_left(Align::Center),
+            Cell::Text | Cell::Mono | Cell::Pill => Layout::left_to_right(Align::Center),
         }
     }
 }
@@ -955,6 +1012,7 @@ fn widths(all: f32, cols: &[Col], action: f32) -> (f32, f32) {
     let (fixed, flex) = cols.iter().fold((0.0, 0.0), |(w, n), c| match c.width {
         Width::Fixed(x) => (w + x, n),
         Width::Flex => (w, n + 1.0),
+        Width::Share(x) => (w, n + x),
     });
     let gaps = CELL_GAP * f32::from(u8::try_from(cols.len()).unwrap_or(u8::MAX));
     let share = |action: f32| (all - fixed - action - gaps) / f32::max(flex, 1.0);
@@ -975,9 +1033,9 @@ fn cells(ui: &mut Ui, cols: &[Col], action: f32, mut cell: impl FnMut(&mut Ui, O
             let w = match c.width {
                 Width::Fixed(x) => x,
                 Width::Flex => share,
+                Width::Share(x) => share * x,
             };
-            let layout = Layout::left_to_right(Align::Center);
-            ui.allocate_ui_with_layout(vec2(w, 18.0), layout, |ui| {
+            ui.allocate_ui_with_layout(vec2(w, 18.0), c.layout(), |ui| {
                 ui.set_width(w);
                 cell(ui, Some(c));
             });
@@ -1001,7 +1059,7 @@ fn header(ui: &mut Ui, p: &Palette, cols: &[Col], action: f32) {
     rule(ui, color(p, "line-strong"));
 }
 
-fn rule(ui: &mut Ui, ink: Color32) {
+pub(super) fn rule(ui: &mut Ui, ink: Color32) {
     let (at, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(at, 0, ink);
 }
@@ -1022,12 +1080,33 @@ fn record(
             return;
         };
         let v = text(row, c.key);
-        if c.pill {
-            if !v.is_empty() {
-                pill(ui, &v, tone(&v));
+        let line = |ui: &mut Ui, v: &str, token: &str| {
+            cut_label(ui, RichText::new(v).size(11.5).color(color(p, token)))
+        };
+        let shown = match c.cell {
+            Cell::Pill => {
+                if !v.is_empty() {
+                    pill(ui, &v, tone(&v));
+                }
+                return;
             }
-        } else {
-            cut(ui, RichText::new(v).size(11.5).color(color(p, "txt-2")));
+            Cell::Text => line(ui, &v, "txt-2"),
+            Cell::Mono => cut_label(
+                ui,
+                RichText::new(v)
+                    .monospace()
+                    .size(11.5)
+                    .color(color(p, "txt-2")),
+            ),
+            Cell::Figure(token) => line(ui, &v, token),
+            Cell::Diff => {
+                let (added, removed) = v.split_once(' ').unwrap_or((&v, ""));
+                line(ui, removed, "red");
+                line(ui, added, "green")
+            }
+        };
+        if let Some(key) = c.tip {
+            tooltip(shown, &text(row, key));
         }
     });
     if below {
@@ -1039,7 +1118,7 @@ fn record(
 }
 
 /// Read-only rows under their header.
-fn table(ui: &mut Ui, p: &Palette, cols: &[Col], rows: &[&Value], empty: &str) {
+pub(super) fn table(ui: &mut Ui, p: &Palette, cols: &[Col], rows: &[&Value], empty: &str) {
     if rows.is_empty() {
         empty_state(ui, empty);
         return;

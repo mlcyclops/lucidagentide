@@ -10,9 +10,13 @@ use std::time::{Duration, Instant};
 
 use lucid_policy::exec_policy::*;
 use lucid_policy::json::Value;
-use lucid_policy::managed_config::RiskTier;
+use lucid_policy::managed_config::{ManagedExecPolicy, PolicyList, RiskTier};
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
+    (
+        "program_lists",
+        include_str!("../../../fixtures/policy_cases/program_lists.json"),
+    ),
     (
         "commands",
         include_str!("../../../fixtures/policy_cases/commands.json"),
@@ -300,6 +304,45 @@ fn command_ask(command: &str) -> Value {
         r#"{{"kind":"execute","rawInput":{{"command":{quoted}}}}}"#
     ))
     .expect("JSON")
+}
+
+#[test]
+fn a_denylist_entry_names_its_program_however_many_suffixes_it_has() {
+    let cases = file("program_lists");
+    let cases = at(&cases, "denylist");
+    let failed: Vec<String> = cases
+        .iter()
+        .filter(|case| {
+            let policy = ManagedExecPolicy {
+                denylist: PolicyList::Strings(vec![text(case, "entry").to_owned()]),
+                ..ManagedExecPolicy::default()
+            };
+            // Once as the user's own file holds it, and once as the organization's policy puts it there.
+            let own = ExecStore {
+                danger_mode: true,
+                deny_programs: vec![text(case, "entry").to_owned()],
+                ..ExecStore::default()
+            };
+            let danger = ExecStore {
+                danger_mode: true,
+                ..ExecStore::default()
+            };
+            let managed = clamp_exec(&danger, Some(&policy));
+            let cls = classify_command(text(case, "command"));
+            let want = case.get("denied").and_then(Value::as_bool) == Some(true);
+            [own, managed].iter().any(|store| {
+                (exec_verdict(store, &cls, INTERACTIVE) == ExecVerdict::Prompt) != want
+            })
+        })
+        .map(|case| text(case, "id").to_owned())
+        .collect();
+    none_failed(&failed, cases.len());
+}
+
+#[test]
+fn a_short_name_between_percent_signs_is_a_variable_in_a_line_with_a_quote() {
+    let cases = file("program_lists");
+    check_commands(at(&cases, "commands"));
 }
 
 #[test]

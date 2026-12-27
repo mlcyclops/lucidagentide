@@ -9,6 +9,8 @@
 mod chat_fake;
 mod lockdown_off;
 
+mod double_press;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -424,6 +426,36 @@ fn website_radar_opens_through_open_external() {
 }
 
 #[test]
+fn a_note_of_the_engine_is_kept_in_the_transcript() {
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"note","text":"The agent process was restarted after an idle time."}"#,
+        "\n",
+        r#"{"type":"note","text":""}"#,
+        "\n",
+        r#"{"type":"token","text":"went on"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "hi");
+    assert!(has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
+    assert_eq!(h.query_all_by_label("Dismiss this note").count(), 1);
+    h.get_by_label("Dismiss this note").click();
+    h.run();
+    assert!(!has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
+}
+
+#[test]
 fn no_response_card_and_health_note_with_dismiss() {
     // APPA-289, APPA-307, APPA-386
     const BODY: &str = concat!(
@@ -511,6 +543,48 @@ fn a_refused_prompt_survives_a_folder_change() {
         h.get_by_role(Role::MultilineTextInput).value().as_deref(),
         Some("second prompt")
     );
+}
+
+/// What the engine sends for a prompt when a part of LUCID is missing, taken from a run without
+/// `harness/omp/checkin_extension.ts`. A reader may stop at the error, so `done` may be missing.
+const NOT_STARTED: &str = concat!(
+    r#"{"type":"turn-snapshot","snapshot":{"turnId":"1600da97be16e0d9","sessionId":null,"startedAt":1798084824824,"running":true,"prompt":"What does this project do?","text":"","pending":[]}}"#,
+    "\n",
+    r#"{"type":"error","message":"LUCID did not start this session: a part that protects it did not load: the check-in with other agents (checkin_extension). Reinstall LUCID to repair it: your settings and sessions stay."}"#,
+    "\n",
+    r#"{"type":"done","text":""}"#,
+    "\n"
+);
+
+#[test]
+fn a_session_that_did_not_start_ends_the_turn_and_the_next_prompt_goes_out() {
+    const ANSWER: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t2","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"done","text":"here again"}"#,
+        "\n"
+    );
+    let cut = NOT_STARTED.find(r#"{"type":"done""#).expect("done");
+    for stream in [NOT_STARTED, &NOT_STARTED[..cut]] {
+        let engine = Script::default()
+            .on("/api/chat", Reply::Body(stream))
+            .on("/api/chat", Reply::Body(ANSWER));
+        let mut h = direct(engine.clone());
+        send(&mut h, "What does this project do?");
+        assert!(has(&h, "The agent did not start"));
+        assert!(
+            h.query_all_by_label_contains("(checkin_extension). Reinstall LUCID")
+                .count()
+                == 1,
+            "the reason, once"
+        );
+        for gone in [CONNECTION_LOST, MAY_STILL_RUN, "Stop"] {
+            assert!(!has(&h, gone), "{gone}");
+        }
+        send(&mut h, "again");
+        assert_eq!(engine.calls_to("/api/chat").len(), 2, "sent, not queued");
+        assert!(has(&h, "here again"));
+    }
 }
 
 #[test]
@@ -967,9 +1041,9 @@ fn a_report_names_the_model_that_answered() {
     assert!(body.contains(r#""model":"first/model""#), "{body}");
 }
 
-/// A second Enter on Remove does not take away the prompt that moved up.
+/// Enter held down on Remove does not take away the prompt that moved up; the next Enter does.
 #[test]
-fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
+fn a_held_enter_removes_one_staged_prompt() {
     const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
     let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
     let mut h = direct(engine);
@@ -993,10 +1067,71 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
         .expect("Remove")
         .focus();
     h.run();
-    h.key_press(Key::Enter);
+    h.key_down(Key::Enter);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
-    h.key_press(Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
+    h.key_up(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        staged(&h),
+        ["third"],
+        "the keyboard is on the prompt that moved up"
+    );
+}
+
+/// The stack of staged prompts closes up when one leaves: a double click on a pill's cross must not take
+/// the pill that moves into its place.
+#[test]
+fn a_double_click_takes_one_staged_prompt() {
+    const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
+    let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
+    let mut h = direct(engine);
+    send(&mut h, "go");
+    for text in ["first", "second", "third"] {
+        send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
+    }
+    let label = "Remove staged prompt";
+    let at = h.query_all_by_label(label).next().expect(label).rect();
+    double_press::double_click(&mut h, at.center());
+    let staged = h.state().area.staged();
+    let staged: Vec<&str> = staged.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(staged, ["second", "third"]);
+}
+
+/// Two notes: a double click dismisses the one under the pointer and leaves the one that moves up, and
+/// so do two Enters.
+#[test]
+fn a_second_press_on_dismiss_leaves_the_next_note() {
+    const BODY: &str = concat!(
+        r#"{"type":"health","action":"recover","reason":"run 1","needsUser":true}"#,
+        "\n",
+        r#"{"type":"health","action":"recover","reason":"run 2","needsUser":true}"#,
+        "\n",
+        r#"{"type":"done","text":"ok"}"#,
+        "\n"
+    );
+    for mouse in [true, false] {
+        let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+        let mut h = direct(engine);
+        send(&mut h, "hi");
+        let first = h.query_all_by_label("Dismiss this note").next();
+        let first = first.expect("a note");
+        if mouse {
+            let at = first.rect().center();
+            double_press::double_click(&mut h, at);
+        } else {
+            first.focus();
+            h.run_steps(2);
+            double_press::enter_held(&mut h);
+        }
+        assert!(!has(&h, "The session was restarted: run 1"), "{mouse}");
+        assert!(has(&h, "The session was restarted: run 2"), "{mouse}");
+    }
 }

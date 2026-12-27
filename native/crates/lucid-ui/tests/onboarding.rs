@@ -435,7 +435,8 @@ fn onboarding_search_mode_shows_the_engine_answer() {
     press(&mut h, "No - enable Search");
     assert_eq!(
         fake.posts("/api/session-mode"),
-        [json!({ "mode": "search" })]
+        [json!({ "mode": "search", "id": "s1" })],
+        "the change names the session it was asked for"
     );
     assert!(!has(&h, "CUI MODE - Controlled"));
     // After a refused change back, the banner waits for the engine.
@@ -617,7 +618,10 @@ fn onboarding_the_last_of_two_mode_changes_holds() {
     h.run_steps(4);
     assert_eq!(
         fake.posts("/api/session-mode"),
-        [json!({ "mode": "search" }), json!({ "mode": "cui" })]
+        [
+            json!({ "mode": "search", "id": "s1" }),
+            json!({ "mode": "cui", "id": "s1" })
+        ]
     );
     fake.release(1);
     h.run_steps(4);

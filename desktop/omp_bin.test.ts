@@ -44,6 +44,17 @@ describe("ompCandidates", () => {
     expect(resolveOmpBin(input({ pathBin: null }), () => false).bin).toBe("/home/n/.bun/bin/omp");
   });
 
+  test("LUCID_OMP_ONLY leaves that one omp and no fallback; without it nothing changes", () => {
+    const all = input({ envBin: "/opt/omp", installed: ["/x/omp"] });
+    expect(ompCandidates({ ...all, only: " /pkg/omp " })).toEqual(["/pkg/omp"]);
+    expect(resolveOmpBin({ ...all, only: "/pkg/omp" }, () => false)).toMatchObject({ bin: "/pkg/omp", proven: false });
+    for (const only of [undefined, "", "  "]) expect(ompCandidates({ ...all, only })).toEqual(ompCandidates(all));
+    const before = process.env.LUCID_OMP_ONLY;
+    process.env.LUCID_OMP_ONLY = "/pkg/omp";
+    try { expect(ompCandidates(all)).toEqual(["/pkg/omp"]); }
+    finally { if (before === undefined) delete process.env.LUCID_OMP_ONLY; else process.env.LUCID_OMP_ONLY = before; }
+  });
+
   test("the env binary is trimmed, because an env var picks up stray whitespace", () => {
     expect(ompCandidates(input({ envBin: "  /opt/omp  " }))[0]).toBe("/opt/omp");
   });

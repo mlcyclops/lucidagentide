@@ -13,13 +13,16 @@
 //     recorded session from the ledger), then prompted;
 //   - a target whose folder no longer exists SUSPENDS the job with the reason (never retargeted);
 //   - the job's autoApprove snapshot is applied for the run and the lane's previous value restored after;
-//   - `maxMinutes` cancels the lane's turn and records `timeout`.
+//   - `maxMinutes` cancels the lane's turn and records `timeout`;
+//   - a job with a `model` runs on it and the lane gets its own back after; a job with `report` leaves an HTML page of
+//     the run (job_report.ts) whose path is on the run's history row (ADR-0860).
 // Runs are recorded in the job's history and as SecurityEvents (category exec, type scheduled_job), so
 // overnight work sits in the same audit as daytime work.
 
 import { existsSync } from "node:fs";
 import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
 import { snapshotState, type SnapshotState } from "./job_wake.ts";
+import { ANSWER_MAX, reportInstructions } from "./job_report.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
 export interface LedgerHit { laneId: string; name: string; cwd: string; model?: string; sessionId?: string }
@@ -28,12 +31,18 @@ export interface JobSchedulerDeps {
   lanes: () => Promise<SchedulerLaneView[]>;
   laneBusy: (laneId: string) => boolean | null;
   /** Resolves when the lane's turn ends; the sink sees the lane's events. */
-  prompt: (laneId: string, text: string, sink: (e: { type: string; message?: string }) => void) => Promise<void>;
+  prompt: (laneId: string, text: string, sink: (e: { type: string; message?: string; text?: string }) => void) => Promise<void>;
   /** Bring a recorded lane back (name, cwd, model, session). */
   recover: (hit: LedgerHit) => Promise<{ ok: boolean; lane?: SchedulerLaneView; reason?: string }>;
   /** Newest ledger line for a lane id, else for a name + cwd. */
   ledgerLookup: (target: { laneId?: string; name: string; cwd: string }) => LedgerHit | null;
   setAuto: (laneId: string, on: boolean) => void;
+  /** P-SCHED.MODEL1 (ADR-0860): switch a live lane's model for a run (and back). */
+  setModel: (laneId: string, model: string) => Promise<{ ok: boolean; reason?: string }>;
+  /** P-SCHED.REPORT1 (ADR-0860): write the run's HTML report and open it; the file's path and headline. */
+  report?: (job: ScheduledJob, run: { startedAt: number; endedAt: number; outcome: RunOutcome; error?: string; model: string }, answer: string) => { path: string; headline: string };
+  /** The HTML report the run itself left in the Agent's folder, if any (a job without `report`). */
+  ownReport?: (folder: string, since: number) => string | null;
   cancel: (laneId: string) => void;
   /** P-WAKE.1 (ADR-0483 item 6): managed `jobs.enabled: false` stops the scheduler firing anything. */
   enabled?: () => boolean;
@@ -189,7 +198,7 @@ export class JobScheduler {
     }
     if (!lane) {
       const hit = this.deps.ledgerLookup({ laneId: target.laneId, name: target.name, cwd: target.cwd }) ?? { laneId: "", name: target.name, cwd: target.cwd, model: target.model };
-      const r = await this.deps.recover({ ...hit, model: hit.model ?? target.model });
+      const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
         this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: r.reason });
@@ -198,6 +207,19 @@ export class JobScheduler {
       lane = r.lane;
     }
     const laneId = lane.id;
+    // P-SCHED.MODEL1: the picked model or nothing. Running on another one could send the work to a provider the user
+    // did not choose, so a switch that fails ends the run here.
+    const laneModel = lane.model;
+    const switched = !!job.model && laneModel !== job.model;
+    if (switched) {
+      const r = await this.deps.setModel(laneId, job.model!);
+      if (!r.ok) {
+        const note = `could not switch the agent to ${job.model}: ${r.reason ?? "unknown"}`;
+        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", laneId, note }, fireAt));
+        this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", laneId, note });
+        return;
+      }
+    }
     const auto = job.autoApprove && this.deps.autoAllowed?.() !== false;
     const restoreAuto = lane.autoApprove === auto ? null : lane.autoApprove;
     if (restoreAuto !== null) this.deps.setAuto(laneId, auto);
@@ -210,18 +232,33 @@ export class JobScheduler {
     this.#inFlight.set(job.id, flight);
     let error: string | null = null;
     let sawError = false;
+    let answer = "";
     try {
-      await this.deps.prompt(laneId, job.prompt, (e) => { if (e.type === "error") { sawError = true; error = e.message ?? "error"; } });
+      await this.deps.prompt(laneId, job.report ? job.prompt + reportInstructions() : job.prompt, (e) => {
+        if (e.type === "error") { sawError = true; error = e.message ?? "error"; }
+        else if (job.report && e.type === "token" && e.text) { answer += e.text; if (answer.length > 2 * ANSWER_MAX) answer = answer.slice(-ANSWER_MAX); }
+      });
     } catch (e) { sawError = true; error = e instanceof Error ? e.message : String(e); }
     finally {
       clearTimeout(timer);
       this.#inFlight.delete(job.id);
       if (restoreAuto !== null) this.deps.setAuto(laneId, restoreAuto);
+      if (switched) await this.deps.setModel(laneId, laneModel).catch(() => { /* the lane keeps the job's model; its card shows it */ });
     }
     const endedAt = this.#now();
     const timedOut = endedAt - startedAt >= job.maxMinutes * 60_000 - 1000;
     const outcome: RunOutcome = timedOut ? "timeout" : sawError ? "error" : "ok";
-    this.#patch(job.id, (j) => ({ ...j, lastOutcome: outcome, history: j.history.map((h, i) => (i === 0 && h.startedAt === startedAt ? { ...h, endedAt, outcome, note: timedOut ? `canceled after ${job.maxMinutes} min` : (error ?? undefined) } : h)) }));
+    const why: string | undefined = timedOut ? `canceled after ${job.maxMinutes} min` : (error ?? undefined);
+    let report: string | undefined;
+    let note = why;
+    try {
+      if (job.report && this.deps.report) {
+        const r = this.deps.report(job, { startedAt, endedAt, outcome, error: why, model: job.model || laneModel }, answer);
+        report = r.path;
+        note ??= r.headline;
+      } else report = this.deps.ownReport?.(target.cwd, startedAt) ?? undefined;
+    } catch (e) { note = `${why ? `${why}; ` : ""}the report was not written: ${e instanceof Error ? e.message : String(e)}`; }
+    this.#patch(job.id, (j) => ({ ...j, lastOutcome: outcome, history: j.history.map((h, i) => (i === 0 && h.startedAt === startedAt ? { ...h, endedAt, outcome, note, ...(report ? { report } : {}) } : h)) }));
     this.deps.audit({ jobId: job.id, name: job.name, outcome, laneId, note: error ?? undefined });
   }
 
