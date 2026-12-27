@@ -98,6 +98,8 @@ enum Shape {
 pub(super) struct Asked {
     shape: Shape,
     pub(super) tool: Option<String>,
+    /// Every name the request goes by, also when they differ.
+    pub(super) names: Vec<String>,
     pub(super) kind: Option<String>,
     /// Whether omp announced this very call.
     pub(super) announced: bool,
@@ -265,12 +267,23 @@ impl Asked {
             .collect();
         let description = Some(description.join("\n")).filter(|d| !is_blank(d));
         let described = description.as_deref().and_then(described_tool);
-        let tool = match (known.and_then(|k| k.name.clone()), described) {
-            // Two names: neither is certain.
-            (Some(name), Some(other)) if name != other => None,
-            (Some(name), _) | (None, Some(name)) => Some(name),
-            (None, None) => None,
-        };
+        // Every name the request goes by, as `askToolName` reads them.
+        let names: Vec<String> = [
+            known.and_then(|k| k.name.clone()),
+            described,
+            seen(&call["name"]),
+            seen(&call["toolName"]),
+            seen(&params["tool"]),
+            seen(&params["toolName"]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        // Two names: neither is certain.
+        let tool = names
+            .first()
+            .filter(|first| names.iter().all(|n| n == *first))
+            .cloned();
         let title = seen(&call["title"]);
         let arguments = [Some(raw_input(call)), known.map(|k| &k.arguments)]
             .into_iter()
@@ -280,6 +293,7 @@ impl Asked {
         Ok(Self {
             shape: Shape::Permission(options),
             tool,
+            names,
             kind: seen(&call["kind"]).or_else(|| known?.kind.clone()),
             announced: known.is_some(),
             omps_title: title.is_some(),
@@ -323,6 +337,7 @@ impl Asked {
             .filter(|first| calls.iter().all(|c| c.arguments == first.arguments));
         Ok(Self {
             shape: Shape::Form(labels),
+            names: tool.iter().cloned().collect(),
             tool,
             kind: call.and_then(|c| c.kind.clone()),
             announced: call.is_some(),
@@ -527,5 +542,43 @@ pub(super) fn refusal(method: &str) -> Option<Value> {
         "session/request_permission" => Some(cancelled()),
         "elicitation/create" => Some(declined()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool_of(params: &Value) -> Option<String> {
+        let options = json!([{ "optionId": "o", "name": "Allow once", "kind": "allow_once" }]);
+        let mut params = params.clone();
+        params["options"] = options;
+        Asked::read("session/request_permission", &params, &HashMap::new())
+            .expect("asked")
+            .tool
+    }
+
+    #[test]
+    fn a_tool_name_in_the_request_itself_is_read() {
+        let call = json!({ "toolCallId": "c1", "kind": "search", "rawInput": { "query": "x" } });
+        let named = |name: &str, value: &str| {
+            let mut call = call.clone();
+            call[name] = json!(value);
+            json!({ "toolCall": call })
+        };
+        assert_eq!(
+            tool_of(&named("name", "web_search")).as_deref(),
+            Some("web_search")
+        );
+        assert_eq!(
+            tool_of(&named("toolName", "web_search")).as_deref(),
+            Some("web_search")
+        );
+        let beside = |name: &str| json!({ "toolCall": call, name: "web_search" });
+        assert_eq!(tool_of(&beside("tool")).as_deref(), Some("web_search"));
+        assert_eq!(tool_of(&beside("toolName")).as_deref(), Some("web_search"));
+        // Two names: neither is certain.
+        let both = json!({ "toolCall": named("name", "read")["toolCall"], "tool": "web_search" });
+        assert_eq!(tool_of(&both), None);
     }
 }

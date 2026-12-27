@@ -21,12 +21,18 @@ use serde_json::{Value, json};
 
 /// The rules of one test.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per rule of a test"
+)]
 struct Desk {
     commands: ExecStore,
     /// Hosts the user allowed for good.
     allowed: Vec<String>,
     managed: Option<ManagedEgressPolicy>,
     no_search: bool,
+    /// `lucid-egress.json` cannot be read.
+    hosts_unreadable: bool,
     /// The session `cui` reaches no public site, but these hosts.
     inside: Option<BTreeSet<String>>,
     nobody: bool,
@@ -60,6 +66,7 @@ impl Policy for Desk {
             whitelist,
             hosts: EgressStore {
                 allow_hosts: self.allowed.clone(),
+                unreadable: self.hosts_unreadable,
                 ..EgressStore::default()
             },
         }
@@ -446,6 +453,12 @@ fn a_web_search_goes_by_its_switch() {
         "web-search",
         &query
     )));
+    // While a file about sites cannot be read, the switch does not count.
+    let damaged = Desk {
+        hosts_unreadable: true,
+        ..Desk::default()
+    };
+    assert_eq!(says(damaged, "web_search", &query), Verdict::Ask);
 }
 
 #[test]
@@ -518,6 +531,17 @@ fn a_session_that_must_reach_no_public_site_opens_none() {
     let page = |url: &str| json!({ "url": url });
     let confined = |tool: &str, arguments: Value| in_session(cui(), "cui", Some(tool), &arguments);
     assert!(refused(&confined("web_search", json!({ "query": "x" }))));
+    // omp names two tools, one of them a search: no name decides, and the session stays in.
+    for names in [["web_search", "read"], ["read", "web_search"]] {
+        let names = names.map(str::to_owned);
+        let query = json!({ "query": "x" });
+        let mut request = Request::new("cui");
+        request.names = &names;
+        request.kind = Some("search");
+        request.announced = true;
+        request.arguments = Some(&query);
+        assert!(refused(&Rules(cui()).judge(request)), "{names:?}");
+    }
     assert!(refused(&confined(
         "fetch",
         page("https://docs.example.com/a")

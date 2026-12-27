@@ -373,6 +373,17 @@ impl<P: Policy> Rules<P> {
 
     /// A call that reaches out; None when it does not.
     fn outside(&self, request: &Request<'_>, class: Class) -> Option<Verdict> {
+        // Names that differ decide nothing, but one that reaches out is enough to keep a confined
+        // session in.
+        let reaching = request
+            .names
+            .iter()
+            .any(|n| matches!(class_of(Some(n), None), Class::Search | Class::Network));
+        if request.tool.is_none() && reaching && self.0.confined(request.session).is_some() {
+            return Some(refuse(
+                "web access is blocked: this session must reach no public site",
+            ));
+        }
         let places_tool = matches!(class, Class::Look | Class::Change | Class::Removal);
         let addresses: Vec<Address> = match (class, request.arguments) {
             (Class::Search, _) => Vec::new(),
@@ -416,8 +427,10 @@ impl<P: Policy> Rules<P> {
         }
         let network = self.0.network();
         if class == Class::Search {
-            // A query is no host, so no site decision applies to it.
-            return Some(if network.whitelist.posture.allow_web_search {
+            // A query is no host, so no site decision applies to it. While a file about sites
+            // cannot be read, the switch does not count.
+            let readable = !network.whitelist.unreadable && !network.hosts.unreadable;
+            return Some(if readable && network.whitelist.posture.allow_web_search {
                 allow("web search is switched on")
             } else {
                 ask

@@ -76,6 +76,8 @@ pub struct Request<'a> {
     pub session: &'a str,
     /// The exact name of the tool; None when omp does not say it, or says two.
     pub tool: Option<&'a str>,
+    /// Every name omp gives the tool, also when they differ.
+    pub names: &'a [String],
     /// omp's kind of the tool.
     pub kind: Option<&'a str>,
     /// Whether omp announced this call before it asked. Not so for a call another tool makes.
@@ -94,6 +96,7 @@ impl<'a> Request<'a> {
         Self {
             session,
             tool: None,
+            names: &[],
             kind: None,
             announced: false,
             arguments: None,
@@ -508,6 +511,7 @@ impl Inner {
         match self.judge.judge(Request {
             session,
             tool: asked.tool.as_deref(),
+            names: &asked.names,
             kind: asked.kind.as_deref(),
             announced: asked.announced,
             arguments: asked.arguments.as_ref(),
