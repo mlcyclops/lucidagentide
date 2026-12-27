@@ -367,6 +367,9 @@ fn voice_shows_key_engines_whisper_and_voices() {
 fn turning_auto_speak_off_clears_conversation() {
     let e = voice_engine().post("/api/voice-settings", &kv("voice-settings-dots.json"));
     let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud")
+        .scroll_to_me();
+    h.run();
     h.get_by_label_contains("Read every reply aloud").click();
     h.run();
     let b = body(&h, "/api/voice-settings");
@@ -513,6 +516,8 @@ fn pasted_endpoint_imports_or_is_rejected() {
     ] {
         let e = dots_engine().post("/api/voice/endpoints/import", &kv(fx));
         let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+        h.get_by_label("Endpoint JSON").scroll_to_me();
+        h.run();
         h.get_by_label("Endpoint JSON").click();
         h.get_by_label("Endpoint JSON")
             .type_text("{\"id\":\"dgx-b\"}");

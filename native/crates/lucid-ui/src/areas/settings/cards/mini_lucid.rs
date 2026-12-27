@@ -11,8 +11,9 @@
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, ready};
-use super::notifications::{group, note, radio, switch, ui_pref};
+use super::super::fetch::{Call, Fetch, ready, refusal};
+use super::super::form::{lead, note};
+use super::notifications::{group, radio, switch, ui_pref};
 use super::{Card, CardReq};
 use crate::areas::ask_lucid::screen::{PICTURE_KEY, picture_enabled};
 use crate::areas::{AreaCtx, EngineCall};
@@ -84,13 +85,17 @@ impl Card for MiniLucid {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(Err(why)) = self.save.poll() {
+        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+            // Back to what the engine has.
+            self.suggest = None;
+            self.prefs.reload(ctx);
             ctx.toast(
                 lucid_ui_kit::widgets::ToastOpts::new("Could not save the suggestion setting", why)
                     .tone(lucid_ui_kit::widgets::ToastTone::Warn)
                     .timeout(4000.0),
             );
         }
+        lead(ui);
         switch(
             ui,
             &mut self.shown,

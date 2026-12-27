@@ -1,0 +1,342 @@
+{
+ "id": "C01",
+ "title": "Conversation with tool calls",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-TURN-SETTLED"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Sessions panel"
+    }
+   },
+   {
+    "click": {
+     "label": "Show Agents"
+    }
+   },
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "Write the release notes and changelog"
+   },
+   {
+    "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Conversation"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "chip.0",
+   "old": {
+    "css": ".tchip",
+    "text": "write docs/releases/2.4.0.md"
+   },
+   "new": {
+    "contains": "write docs/releases/2.4.0.md"
+   }
+  },
+  {
+   "name": "chip.1",
+   "old": {
+    "css": ".tchip",
+    "text": "bun test && bun run scan:sast"
+   },
+   "new": {
+    "contains": "bun test && bun run scan:sast"
+   }
+  },
+  {
+   "name": "chip.2",
+   "old": {
+    "css": ".tchip",
+    "text": "docs:lint -- CHANGELOG"
+   },
+   "new": {
+    "contains": "docs:lint -- CHANGELOG"
+   }
+  },
+  {
+   "name": "chip.3",
+   "old": {
+    "css": ".tchip",
+    "text": "git tag -s v2.4.0"
+   },
+   "new": {
+    "contains": "git tag -s v2.4.0"
+   }
+  },
+  {
+   "name": "chip.k",
+   "old": {
+    "css": ".tchip .k",
+    "text": "tool"
+   },
+   "new": null
+  },
+  {
+   "name": "chip.d",
+   "old": {
+    "css": ".tchip .d",
+    "text": "write docs"
+   },
+   "new": null
+  },
+  {
+   "name": "chip.add",
+   "old": {
+    "css": ".tchip .add"
+   },
+   "new": null
+  },
+  {
+   "name": "chip.rule",
+   "old": {
+    "css": ".tinline",
+    "nth": 0
+   },
+   "new": null
+  },
+  {
+   "name": "answer.intro",
+   "old": {
+    "css": ".msg.assistant .text p",
+    "text": "Release 2.4.0 is written"
+   },
+   "new": {
+    "label": "Release 2.4.0 is written up:"
+   }
+  },
+  {
+   "name": "answer.li1",
+   "old": {
+    "css": ".msg.assistant .text li",
+    "text": "Added (6)"
+   },
+   "new": {
+    "contains": "Added (6)"
+   }
+  },
+  {
+   "name": "answer.li2",
+   "old": {
+    "css": ".msg.assistant .text li",
+    "text": "highlights, a security"
+   },
+   "new": {
+    "contains": "highlights, a security"
+   }
+  },
+  {
+   "name": "answer.li3",
+   "old": {
+    "css": ".msg.assistant .text li",
+    "text": "412/412"
+   },
+   "new": {
+    "contains": "412/412"
+   }
+  },
+  {
+   "name": "answer.bold",
+   "old": {
+    "css": ".msg.assistant .text li strong",
+    "text": "CHANGELOG"
+   },
+   "new": null
+  },
+  {
+   "name": "answer.ul",
+   "old": {
+    "css": ".msg.assistant .text ul",
+    "text": "CHANGELOG"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation",
+   "old": {
+    "css": ".subagent"
+   },
+   "new": {
+    "contains": "Delegated to",
+    "frame": 1
+   }
+  },
+  {
+   "name": "delegation.head",
+   "old": {
+    "css": ".subagent-head"
+   },
+   "new": {
+    "contains": "Delegated to",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "delegation.cur",
+   "old": {
+    "css": ".subagent-cur"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.run1",
+   "old": {
+    "css": ".sa-run",
+    "nth": 0
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.run1.head",
+   "old": {
+    "css": ".sa-run-head",
+    "nth": 0
+   },
+   "new": {
+    "contains": "SecurityNotes",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "delegation.name",
+   "old": {
+    "css": ".sa-name"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.now",
+   "old": {
+    "css": ".sa-now"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.eta",
+   "old": {
+    "css": ".sa-eta"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.meta",
+   "old": {
+    "css": ".sa-meta"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.dot",
+   "old": {
+    "css": ".sa-dot"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation.run2.head",
+   "old": {
+    "css": ".sa-run-head",
+    "nth": 1
+   },
+   "new": {
+    "contains": "UpgradeGuide",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "hud",
+   "old": {
+    "css": ".hud"
+   },
+   "new": null
+  },
+  {
+   "name": "hud.clock",
+   "old": {
+    "css": ".hud-t"
+   },
+   "new": {
+    "contains": "00:0"
+   }
+  },
+  {
+   "name": "hud.phase",
+   "old": {
+    "css": ".hud-phase"
+   },
+   "new": {
+    "label": "Done"
+   }
+  },
+  {
+   "name": "hud.out",
+   "old": {
+    "css": ".hud-tps"
+   },
+   "new": {
+    "contains": "tokens out"
+   }
+  },
+  {
+   "name": "hud.meta",
+   "old": {
+    "css": ".hud-meta"
+   },
+   "new": {
+    "contains": "context"
+   }
+  },
+  {
+   "name": "runfoot",
+   "old": {
+    "css": ".runfoot"
+   },
+   "new": null
+  },
+  {
+   "name": "runfoot.meta",
+   "old": {
+    "css": ".runmeta"
+   },
+   "new": {
+    "contains": "12 steps"
+   }
+  },
+  {
+   "name": "runfoot.report",
+   "old": {
+    "css": ".report-cta"
+   },
+   "new": {
+    "contains": "engineering report",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "composer.box",
+   "old": {
+    "css": "div.composer"
+   },
+   "new": null
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  }
+ ]
+}

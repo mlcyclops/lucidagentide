@@ -11,9 +11,9 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _setVaultBackendForTest, openSealed, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
+import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
 import {
-  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, keyVaultStatus, listMcpServers, load, providerAccounts, save,
+  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, providerAccounts, save,
   setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
 } from "./settings_store.ts";
 
@@ -270,5 +270,41 @@ describe("plaintext copies after a migration", () => {
     writeFileSync(corrupt, torn);
     quiet(() => load());
     expect(readFileSync(corrupt, "utf8")).toBe(torn.replace(SECRET.key, "[moved to OS vault]").replace(SECRET.mcp, "[moved to OS vault]"));
+  });
+});
+
+describe("settings loaded while the keyring is silent", () => {
+  for (const owned of [false, true]) {
+    test(`a save after it has answered keeps the secrets the object never showed${owned ? " (one owner of the file)" : ""}`, async () => {
+      const { file, vault } = scratch();
+      const store = useFakeStore();
+      try {
+        const s = load();
+        s.mcpServers = [{ id: "mcp-1", name: "Docs", transport: "http", url: "https://mcp.example.com", token: SECRET.mcp, enabled: true }];
+        save(s); // under the name a secret has without an owner
+        if (owned) configureSettingsPath({ role: "owner", token: "t".repeat(32) });
+        const key = store.read() as Buffer;
+        const answer = Promise.withResolvers<Buffer>();
+        _setVaultBackendForTest(() => ({ ...store, readLater: () => answer.promise }));
+        readKeyringInBackground(() => {});
+        const early = quiet(() => load());
+        expect(early.mcpServers![0]!.token).toBeUndefined();
+        early.username = "operator";
+        answer.resolve(key);
+        expect(await keyringAnswered(vault, 1000)).toBe(true);
+        save(early);
+        expect(load()).toMatchObject({ username: "operator", mcpServers: [{ id: "mcp-1", token: SECRET.mcp }] });
+        expect(readFileSync(file, "utf8")).not.toContain(SECRET.mcp);
+      } finally { configureSettingsPath(null); }
+    });
+  }
+
+  test("saving a key meanwhile gives the reason", () => {
+    const { file } = scratch();
+    _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => ({ missing: "unreadable", slow: true, detail: "The keyring has not answered yet" }), create: () => { throw new Error("no key may be made"); } }));
+    const s = load();
+    s.keys = { LUCID_VAULT_TEST_KEY: SECRET.key };
+    expect(() => save(s)).toThrow(/has not answered yet/);
+    expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain(SECRET.key);
   });
 });

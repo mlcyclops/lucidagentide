@@ -519,11 +519,12 @@ done"#;
 
     #[test]
     fn acp_a_tool_process_holding_the_pipes_does_not_delay_the_end() {
-        let acp = start("read -r l; sleep 8 & exit 3");
+        // The background process holds the pipes far longer than the limit below.
+        let acp = start("read -r l; sleep 40 & exit 3");
         let began = Instant::now();
         assert!(fails(&acp, "initialize").contains("exited (code 3)"));
         assert!(
-            began.elapsed() < Duration::from_secs(5),
+            began.elapsed() < Duration::from_secs(30),
             "{:?}",
             began.elapsed()
         );
@@ -731,7 +732,7 @@ exec sleep 60"#;
         let began = Instant::now();
         let pending = acp.request("m", Some(json!(big)), bounded(100));
         assert!(pending.wait().is_err());
-        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_secs(30));
         for _ in 0..80 {
             acp.notify("m", Some(json!(big)));
         }

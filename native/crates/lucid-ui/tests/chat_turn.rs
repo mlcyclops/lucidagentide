@@ -842,3 +842,144 @@ fn a_finished_turn_raises_turn_ended_once() {
     let ended = h.state().requests.take_events();
     assert_eq!(ended, [lucid_ui::areas::ShellEvent::TurnEnded]);
 }
+
+/// `n` command asks with four answers each.
+fn asks(n: usize, command: &str, reason: &str) -> &'static str {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    for i in 0..n {
+        let _ = write!(
+            out,
+            r#"{{"type":"permission","id":"c{i}","tool":"bash","detail":"{command}","exec":true,"program":"python3","reason":"{reason}","options":[{{"optionId":"once","name":"Run once","kind":"allow_once"}},{{"optionId":"session","name":"Allow this session","kind":"allow_always"}},{{"optionId":"program","name":"Always allow this program","kind":"allow_always"}},{{"optionId":"deny","name":"Block","kind":"reject_once"}}]}}"#
+        );
+        out.push('\n');
+    }
+    out.leak()
+}
+
+#[test]
+fn approvals_leave_stop_and_the_message_box_in_the_window() {
+    let command =
+        "python3 tools/rename_everything.py --root src --from old_name --to new_name && ".repeat(8);
+    let reason = "It changes many files at once and cannot be taken back without git. ".repeat(6);
+    let long = (command.as_str(), reason.as_str());
+    let short = ("ls", "not on the list");
+    // The app draws "100%" at 1.08 pixels per point, so a window holds that much less.
+    for size in [NARROW, WIDE] {
+        for (n, (command, reason)) in [
+            (1, short),
+            (1, long),
+            (2, short),
+            (2, long),
+            (3, short),
+            (3, long),
+        ] {
+            let what = format!("{n} asks of {} letters at {size}", command.len());
+            let engine = Script::default().on("/api/chat", Reply::Body(asks(n, command, reason)));
+            let mut shell = Shell::new(Box::new(engine.clone()));
+            shell.set_theme("lucid-dark");
+            let mut h = Harness::builder()
+                .with_size(size / 1.08)
+                .with_pixels_per_point(1.08)
+                .with_max_steps(40)
+                .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+            h.run();
+            send(&mut h, "clean up");
+            let window = h.ctx.content_rect();
+            let field = h.get_by_role(Role::MultilineTextInput).rect();
+            let stop = h
+                .query_all_by_label("Stop")
+                .find(|n| n.accesskit_node().role() == Role::Button)
+                .expect("Stop")
+                .rect();
+            assert!(
+                window.contains_rect(field),
+                "{what}: the message box at {field:?}"
+            );
+            assert!(window.contains_rect(stop), "{what}: Stop at {stop:?}");
+            let blocks: Vec<_> = h.query_all_by_label("Block").map(|b| b.rect()).collect();
+            assert_eq!(blocks.len(), n);
+            assert!(
+                blocks[0].bottom() <= field.top() && blocks[0].top() > 0.0,
+                "{what}: the first Block at {:?}, the message box at {field:?}",
+                blocks[0]
+            );
+            // The last ask is reached by the keyboard, answered, and leaves.
+            h.query_all_by_label("Block").last().expect("Block").focus();
+            for _ in 0..6 {
+                h.step();
+            }
+            let last = h.query_all_by_label("Block").last().expect("Block").rect();
+            assert!(
+                last.bottom() <= field.top(),
+                "{what}: the last Block at {last:?}"
+            );
+            h.query_all_by_label("Block").last().expect("Block").click();
+            h.run();
+            let sent = engine.calls_to("/api/chat/permission");
+            let want = format!(r#"{{"id":"c{}","optionId":"deny"}}"#, n - 1);
+            assert_eq!(sent.len(), 1, "{what}");
+            assert_eq!(sent[0].body.as_deref(), Some(want.as_str()), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_report_names_the_model_that_answered() {
+    let turn = |model: &str| -> &'static str {
+        format!(
+            "{}\n{}\n{}\n",
+            r#"{"type":"tool","id":"c1","name":"read","detail":"read src/a.ts"}"#,
+            r#"{"type":"token","text":"Read."}"#,
+            format_args!(r#"{{"type":"done","model":"{model}"}}"#),
+        )
+        .leak()
+    };
+    let engine = Script::default()
+        .on("/api/chat", Reply::Body(turn("first/model")))
+        .on("/api/chat", Reply::Body(turn("second/model")));
+    let mut h = direct(engine.clone());
+    send(&mut h, "one");
+    send(&mut h, "two");
+    h.query_all_by_label("Generate engineering report")
+        .next()
+        .expect("the report of the first turn")
+        .click();
+    h.run();
+    let sent = engine.calls_to("/api/eval/report");
+    let body = sent[0].body.as_deref().unwrap_or_default();
+    assert!(body.contains(r#""model":"first/model""#), "{body}");
+}
+
+/// A second Enter on Remove does not take away the prompt that moved up.
+#[test]
+fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
+    const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
+    let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
+    let mut h = direct(engine);
+    send(&mut h, "go");
+    for text in ["first", "second", "third"] {
+        send(&mut h, text);
+    }
+    let staged = |h: &Harness<'static, Direct>| -> Vec<String> {
+        h.state()
+            .area
+            .staged()
+            .iter()
+            .map(|q| q.text.clone())
+            .collect()
+    };
+    assert_eq!(staged(&h), ["first", "second", "third"]);
+    h.query_all_by_label("Remove staged prompt")
+        .next()
+        .expect("Remove")
+        .focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(staged(&h), ["second", "third"]);
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(staged(&h), ["second", "third"]);
+}

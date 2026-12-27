@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::process::{Child, ChildStderr, ChildStdout, Command};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 use crate::leftover_reaper::ProcRow;
 
@@ -54,6 +54,11 @@ impl OwnedChild {
     /// Its process id.
     pub fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Its stdin, once, when that was piped.
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
     }
 
     /// Its stdout, once, when that was piped.

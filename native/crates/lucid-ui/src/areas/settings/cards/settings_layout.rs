@@ -4,7 +4,8 @@
 //! The "Settings window" card (`secSettingsLayout` in `desktop/renderer/app.ts`): two radios,
 //! window or side panel. Picking one switches the layout at once, as the header button does.
 
-use egui::{Label, RadioButton, RichText, Ui};
+use egui::Ui;
+use lucid_ui_kit::parts::form::{Span, choice};
 
 use super::super::nav::SettingsLayout;
 
@@ -26,10 +27,9 @@ pub(in crate::areas::settings) fn draw(
             "a full-height panel on the right, over the other panels",
         ),
     ] {
-        if ui.add(RadioButton::new(layout == v, label)).clicked() {
+        if choice(ui, layout == v, label, &[Span::T(d)]).clicked() {
             picked = Some(v);
         }
-        ui.add(Label::new(RichText::new(d).weak()).truncate());
     }
     picked
 }

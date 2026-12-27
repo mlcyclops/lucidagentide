@@ -3,8 +3,8 @@
 
 //! The way to the engine: the socket file it listens on, and connecting to it.
 //!
-//! Linux, macOS and Windows all have socket files, and all tell a client which process listens on one. So a connection
-//! says by itself whether it leads to the engine that was started (`docs/parity/engine-start-line.md`).
+//! Linux, macOS and Windows all have socket files, and all tell a client which process listens on one. A connection to
+//! another process than the engine that was started is sent nothing (`docs/parity/engine-start-line.md`).
 
 use std::io;
 use std::net::SocketAddr;
@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+
+use crate::proof::random_hex;
 
 /// Where an engine takes connections.
 #[derive(Debug, Clone)]
@@ -60,14 +62,28 @@ async fn connect_to_file(path: &Path) -> io::Result<(Stream, Option<u32>)> {
 
 /// tokio has no socket files on Windows. To everything a connection is used for here they are like any other socket.
 #[cfg(windows)]
-#[expect(clippy::unused_async, reason = "the same call on every system")]
 async fn connect_to_file(path: &Path) -> io::Result<(Stream, Option<u32>)> {
     use socket2::{Domain, SockAddr, Socket, Type};
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
-    // Taken or refused at once: nothing on this machine has to answer first.
-    socket.connect(&SockAddr::unix(path)?)?;
-    let listener = listener(&socket)?;
-    socket.set_nonblocking(true)?;
+    use windows_sys::Win32::Networking::WinSock::WSAENOBUFS;
+    let (socket, listener) = loop {
+        let path = path.to_owned();
+        // On a thread for calls that may wait.
+        let connect = move || {
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+            socket.connect(&SockAddr::unix(path)?)?;
+            let listener = listener(&socket)?;
+            socket.set_nonblocking(true)?;
+            Ok::<_, io::Error>((socket, listener))
+        };
+        let connected = tokio::task::spawn_blocking(connect).await;
+        match connected.map_err(io::Error::other)? {
+            // The engine's queue is full.
+            Err(e) if e.raw_os_error() == Some(WSAENOBUFS) => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            done => break done?,
+        }
+    };
     Ok((
         Box::new(TcpStream::from_std(socket.into())?),
         Some(listener),
@@ -140,7 +156,7 @@ impl SocketFolder {
             folder: if fits {
                 folder
             } else {
-                std::env::temp_dir().join(format!("lucid-{}", random_name()?))
+                std::env::temp_dir().join(format!("lucid-{}", random_hex::<4>()?))
             },
             temporary: !fits,
         })
@@ -155,7 +171,7 @@ impl SocketFolder {
                 let _ = std::fs::remove_file(old);
             }
         }
-        let path = self.folder.join(format!("{}.sock", random_name()?));
+        let path = self.folder.join(format!("{}.sock", random_hex::<4>()?));
         if path.to_str().is_none_or(|p| p.len() > LONGEST) {
             return Err(io::Error::other(format!(
                 "the path of its socket file is too long: {}",
@@ -172,12 +188,6 @@ impl Drop for SocketFolder {
             let _ = std::fs::remove_dir_all(&self.folder);
         }
     }
-}
-
-fn random_name() -> io::Result<String> {
-    let mut bytes = [0; 4];
-    getrandom::fill(&mut bytes)?;
-    Ok(format!("{:08x}", u32::from_be_bytes(bytes)))
 }
 
 #[cfg(unix)]

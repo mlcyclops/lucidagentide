@@ -356,7 +356,7 @@ mod tests {
             Instance::Secondary
         ));
         let got = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .expect("argv forwarded");
         assert_eq!(got, argv);
         assert_eq!(

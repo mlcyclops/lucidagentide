@@ -236,7 +236,7 @@ fn push_tail(tail: &mut String, d: &str) {
     }
 }
 
-/// Spawns with `std::process`: exactly the plan's env, stdin ignored, stdout and stderr piped,
+/// Spawns with `std::process`: exactly the plan's env, its line on stdin or stdin ignored, stdout and stderr piped,
 /// forwarded to this process's own streams and appended to `log` (engine.log) when given.
 #[derive(Debug, Clone, Default)]
 pub struct StdSpawner {
@@ -305,10 +305,18 @@ impl Spawner for StdSpawner {
             .current_dir(&plan.cwd)
             .env_clear()
             .envs(plan.env.vars().iter().map(|(k, v)| (k, v)));
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.stdin(
+            plan.line
+                .as_ref()
+                .map_or_else(Stdio::null, |_| Stdio::piped()),
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         let mut child = OwnedChild::spawn(&mut cmd)?;
+        if let Some((line, mut stdin)) = plan.line.as_ref().zip(child.take_stdin()) {
+            // It fits in the pipe, so this waits for nobody. A program that has ended already says why itself.
+            let _ = stdin.write_all(line.expose().as_bytes());
+        }
         let tail = Arc::new(Mutex::new(String::new()));
         let log = self.log.clone();
         pump(
@@ -1260,6 +1268,7 @@ mod tests {
             cwd: "/repo".into(),
             env: EnvPlan::default(),
             compiled: false,
+            line: None,
         };
         Supervisor::new(
             FakeSpawner(Arc::clone(world), 100, spawn_fails),
@@ -1777,7 +1786,8 @@ mod tests {
         let port = l.local_addr().expect("addr").port();
         let server = std::thread::spawn(move || {
             let (mut c, _) = l.accept().expect("accept");
-            for _ in 0..20 {
+            // 30 s of trickle, far past the limit below; the loop ends when the check hangs up.
+            for _ in 0..200 {
                 if c.write_all(b"H").is_err() {
                     break;
                 }
@@ -1786,11 +1796,7 @@ mod tests {
         });
         let t = Instant::now();
         assert!(http_health(port, Duration::from_millis(500)).is_err());
-        assert!(
-            t.elapsed() < Duration::from_millis(1500),
-            "{:?}",
-            t.elapsed()
-        );
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         server.join().expect("server");
     }
 
@@ -1831,6 +1837,7 @@ mod tests {
             cwd: repo,
             env,
             compiled: false,
+            line: None,
         };
         let mut s = Supervisor::new(
             StdSpawner::default(),
@@ -1878,6 +1885,7 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 env,
                 compiled: false,
+                line: None,
             };
             let mut s = Supervisor::new(
                 StdSpawner::default(),

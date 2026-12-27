@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Asking an engine who it is: `GET /api/health` answers with the nonce its start gave it (ADR-0305).
+//! Asking an engine who it is: `GET /api/health` answers with the nonce its start gave it (ADR-0305), and to a question
+//! with a challenge with its proof ([`crate::proof`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use tokio::time::timeout;
 
 use crate::link::{self, Place, Stream};
+use crate::proof::{CHALLENGE_HEADER, Secret, random_hex};
 
 /// An engine whose queue is full.
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
@@ -34,29 +36,51 @@ pub(crate) enum Asked {
     Answered(HealthVerdict),
 }
 
-/// Who an engine must be: the port it expects in `Host`, and the nonce it was given.
+/// Who an engine must be.
 #[derive(Debug, Clone)]
-pub(crate) struct Identity {
-    pub(crate) public_port: u16,
-    pub(crate) nonce: Arc<str>,
+pub struct Identity {
+    /// The port it expects in `Host`.
+    pub public_port: u16,
+    /// The nonce it was given, for everybody to read.
+    pub nonce: Arc<str>,
+    /// What it proves itself with. `None` for the engine of an earlier start, which is sent nothing but the question.
+    pub secret: Option<Secret>,
 }
 
 /// Asks on a connection that stands. `None` when it ends without an answer.
-async fn verdict<B: Body + 'static>(
+pub(crate) async fn verdict<B: Body + 'static>(
     sender: &mut SendRequest<B>,
     nothing: B,
     who: &Identity,
 ) -> Option<HealthVerdict> {
-    let request = Request::get("/api/health")
-        .header(header::HOST, format!("127.0.0.1:{}", who.public_port))
-        .body(nothing)
-        .ok()?;
+    let mut request =
+        Request::get("/api/health").header(header::HOST, format!("127.0.0.1:{}", who.public_port));
+    let asked = match &who.secret {
+        Some(secret) => Some((secret, random_hex::<32>().ok()?)),
+        None => None,
+    };
+    if let Some((_, challenge)) = &asked {
+        request = request.header(CHALLENGE_HEADER, challenge);
+    }
+    let request = request.body(nothing).ok()?;
     let response = sender.send_request(request).await.ok()?;
     let ok = response.status().is_success();
     let body = Limited::new(response.into_body(), ANSWER_MAX);
     let body = body.collect().await.ok()?.to_bytes();
-    let body = serde_json::from_slice(&body).ok();
-    Some(health_verdict(&who.nonce, ok, body.as_ref()))
+    let body: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+    let verdict = health_verdict(&who.nonce, ok, body.as_ref());
+    if verdict != HealthVerdict::Ours {
+        return Some(verdict);
+    }
+    let proven = asked.is_none_or(|(secret, challenge)| {
+        let answer = body.as_ref().and_then(|b| b["proof"].as_str());
+        answer.is_some_and(|answer| secret.proves(&challenge, answer))
+    });
+    Some(if proven {
+        verdict
+    } else {
+        HealthVerdict::ForeignWrongNonce
+    })
 }
 
 /// Asks whoever listens at `place`, or only process `pid`, and waits for the answer no longer than `wait`.
@@ -97,6 +121,7 @@ mod tests {
         let who = Identity {
             public_port: 1,
             nonce: "n".into(),
+            secret: None,
         };
         let place = Place::Socket(file.as_path().into());
         let own = std::process::id();

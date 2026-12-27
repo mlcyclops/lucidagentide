@@ -293,7 +293,7 @@ fn load_failure_is_shown() {
         )
         .fail(lucid_ui::areas::Method::Get, "/api/whitelist", "boom");
     let h = open(lucid_dark(), WIDE, e);
-    h.get_by_label("Could not load this card.");
+    h.get_by_label_contains("Could not load this card.");
 }
 
 /// SETTINGS-337: with "Allow all" on and no managed lock the list and form draw at 0.55 opacity

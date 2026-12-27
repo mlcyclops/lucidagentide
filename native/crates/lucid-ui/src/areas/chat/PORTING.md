@@ -412,7 +412,7 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-349: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
 - APPA-350: done, tests/chat_turn.rs::details_toggles_the_progress_strip
 - APPA-351: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
-- APPA-352: left, run reports belong to the jobs plan
+- APPA-352: done, tests/chat_views.rs::a_plain_answer_offers_no_report
 - APPA-353: left, read-aloud and voice cues belong to the voice module
 - APPA-354: left, read-aloud and voice cues belong to the voice module
 - APPA-355: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
@@ -436,3 +436,28 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - `session.rs` answers `ShellEvent::SessionSwitching` (Send pauses), `SessionOpened` (loads `GET /api/session?id=&limit=400`), `SessionReset` (empty thread) and `SessionKept`.
 - Leaving a turn's view drops its stream and cancels nothing (`leaveTurnView`). Staged prompts stay with the composer.
 - When `/api/chat/status` names the opened session as running, the area attaches to that turn.
+
+## The look of the conversation (port/visual-chat)
+
+Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
+
+| CSS | Rust |
+| --- | --- |
+| `.msg`, `.who`, `.av` | `parts::thread::message`, `Speaker` |
+| `.md` in an answer | `markdown::prose`, spacing in `PROSE` |
+| `.tinline`, `.tool` | `parts::thread::tool_chip`, panel in `views/answer.rs` |
+| `.reasoning`, `.toolwin`, `.subtask` and other boxes that fold | `parts::thread::Fold` |
+| `.hud`, `.hud-progress`, check-in | `hud.rs` |
+| `.runfoot`, `.runreport` | `report.rs` |
+| `.askq`, `.perm-*` | `approvals.rs` |
+| `.toolfail` | `views/toolfail.rs` |
+| `.steer-chip` stack | `views/queue.rs` |
+| `.noresp`, note chips | `turn_end.rs` |
+
+- The delegation card, the steps and the approvals of a turn stand inside its message, in the order of the old app.
+- `views/stall.rs` is gone. The old app shows the wait in the phase of the run line and once as a toast.
+- A turn with tool calls ends with "N steps, M files" and "Generate engineering report" (`POST /api/eval/report`).
+  The saved report opens in the editor; the old app opens its Reports view, which has no Rust version yet.
+- `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
+  The first run step that raises it is not ported yet.
+- When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.

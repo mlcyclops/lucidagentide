@@ -8,19 +8,24 @@
 //! Each assistant turn caches its parsed markdown with the generation it was parsed at. A token
 //! bumps only the live turn's generation, so settled turns are never parsed or laid out again.
 
-use egui::{Align, Frame, Id, Layout, RichText, ScrollArea, Ui};
-use lucid_ui_kit::markdown::{self, Doc};
-use lucid_ui_kit::widgets::one_line_label;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use egui::{Id, Rect, ScrollArea, Ui, UiBuilder, Vec2, pos2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::markdown::prose::{self, Ends};
+use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH, message};
+use lucid_ui_kit::type_scale::CAPTION;
+
+use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
 use super::judgment::JudgmentReport;
-use super::stall::SlowPending;
 use super::toolfail::ToolFailEntry;
 use super::views::answer::{Part, build_parts, parts_ui};
+use super::views::common::{block_row, event_row};
 use super::views::images::{Download, accept, card_title, images_ui};
 use super::views::judgment::{TurnPhase, judgment_ui, parse_report};
-use super::views::stall::stall_ui;
 use super::views::steps::steps_ui;
 use super::views::subagent::{Delegation, RunView, card_ui};
 use super::views::toolfail::toolfail_ui;
@@ -38,6 +43,8 @@ pub struct ToolStep {
     pub id: Option<String>,
     /// Tool name (the real one once `tool-meta` arrives).
     pub name: String,
+    /// The name the call was announced with: it says which kind of tool it is.
+    pub kind: String,
     /// One-line description.
     pub detail: String,
     /// Pass or fail, once settled.
@@ -66,6 +73,7 @@ impl ToolStep {
         Self {
             id,
             name: name.to_owned(),
+            kind: name.to_owned(),
             detail: detail.to_owned(),
             ok: None,
             input,
@@ -73,6 +81,17 @@ impl ToolStep {
             elapsed_ms: None,
             code: None,
             offset: 0,
+        }
+    }
+
+    /// What the step window calls it: a coarse kind reported later never replaces the first name
+    /// (`relabel` in app.ts), only the chip shows it.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if is_coarse(&self.name) {
+            &self.kind
+        } else {
+            &self.name
         }
     }
 
@@ -146,8 +165,8 @@ pub struct AssistantTurn {
     doc: Option<(u64, Doc)>,
     parses: u64,
     judgments: Vec<JudgmentReport>,
-    /// The provider's silence while live: how long, and the open calls.
-    slow: Option<(f64, Vec<SlowPending>)>,
+    /// How long the turn took, once it ended.
+    took_ms: Option<f64>,
     /// The settled answer's sections and chips, built once at settle.
     parts: Option<Vec<Part>>,
 }
@@ -230,20 +249,53 @@ pub enum Entry {
     Delegation(Delegation),
 }
 
+/// Numbers the conversations of a run.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
 /// The conversation.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Transcript {
     entries: Vec<Entry>,
     /// Index of the live assistant turn in `entries`.
     live: Option<usize>,
     /// A line above the first entry (the tail-page note).
     head_note: Option<String>,
+    /// What the user's messages are signed with.
+    asker: String,
+    /// Tells this conversation from every other one drawn in the run. What the user folded is kept
+    /// under it, so the next conversation starts with its own folds.
+    serial: u64,
+    cull: Cull,
+}
+
+impl Default for Transcript {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            live: None,
+            head_note: None,
+            asker: "You".to_owned(),
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            cull: Cull::default(),
+        }
+    }
 }
 
 impl Transcript {
     /// An empty conversation.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The number of this conversation in the run, for the ids of what is drawn in it.
+    pub(super) fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// How many entries the last frame drew; the rest stood too far from the window.
+    #[must_use]
+    pub fn drawn(&self) -> usize {
+        self.cull.drawn()
     }
 
     /// Every entry, oldest first.
@@ -290,6 +342,11 @@ impl Transcript {
         });
     }
 
+    /// Signs the user's messages with `name` ("You" until the profile has one).
+    pub fn set_asker(&mut self, name: &str) {
+        name.clone_into(&mut self.asker);
+    }
+
     /// Says `note` above the first entry.
     pub fn set_head_note(&mut self, note: String) {
         self.head_note = Some(note);
@@ -325,9 +382,15 @@ impl Transcript {
     pub fn settle(&mut self) {
         if let Some(Entry::Assistant(t)) = self.live.take().and_then(|i| self.entries.get_mut(i)) {
             t.live = false;
-            t.slow = None;
             t.parses += 1;
             t.parts = Some(build_parts(&t.text, &t.tools));
+        }
+    }
+
+    /// Says how long the turn at `entry` took.
+    pub fn set_took(&mut self, entry: usize, ms: f64) {
+        if let Some(Entry::Assistant(t)) = self.entries.get_mut(entry) {
+            t.took_ms = Some(ms);
         }
     }
 
@@ -404,7 +467,6 @@ impl Transcript {
                 if let Some(turn) = self.live_turn() {
                     turn.text.push_str(t);
                     turn.generation += 1;
-                    turn.slow = None;
                 }
             }
             // A snapshot (every attach opens with one) carries the whole answer so far.
@@ -462,7 +524,6 @@ impl Transcript {
                     step.code.clone_from(code);
                     step.offset = turn.text.len();
                     turn.tools.push(step);
-                    turn.slow = None;
                 }
             }
             ChatEvent::ToolMeta {
@@ -503,20 +564,6 @@ impl Transcript {
                     self.push_notice(Notice::new(
                         NoticeKind::Blocked,
                         format!("Blocked {tool} \u{b7} {reason}"),
-                    ));
-                }
-            }
-            ChatEvent::Slow { waited_ms, pending } => {
-                if let Some(turn) = self.live_turn() {
-                    turn.slow = Some((
-                        *waited_ms,
-                        pending
-                            .iter()
-                            .map(|p| SlowPending {
-                                label: p.label.clone(),
-                                elapsed_ms: p.elapsed_ms,
-                            })
-                            .collect(),
                     ));
                 }
             }
@@ -575,35 +622,87 @@ impl Transcript {
         hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
     ) -> Option<Download> {
         if self.entries.is_empty() {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.heading(EMPTY_TITLE);
-                one_line_label(ui, EMPTY_DETAIL);
-            });
+            super::hero::ui(ui, EMPTY_TITLE, EMPTY_DETAIL);
             return None;
         }
         let mut out = None;
+        let l = look(ui.ctx());
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                if let Some(note) = &self.head_note {
-                    ui.vertical_centered(|ui| {
-                        ui.add(egui::Label::new(RichText::new(note).small().weak()).truncate());
-                    });
-                    ui.add_space(8.0);
-                }
-                for (i, e) in self.entries.iter_mut().enumerate() {
-                    let id = Id::unique(("chat-entry", i));
-                    if let Some(d) = entry_ui(ui, i, id, e, now, hook) {
-                        out = Some(d);
+                lucid_ui_kit::clip::report_clip(ui);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
+                let all = ui.available_rect_before_wrap();
+                let window = ui.ctx().content_rect().width();
+                let width = all.width().min(THREAD_WIDTH).min(window * 0.96);
+                let left = (all.center().x - width / 2.0).round();
+                let column = Rect::from_min_max(
+                    pos2(left + THREAD_PAD, all.top()),
+                    pos2(left + width - THREAD_PAD, all.bottom()),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                    ui.add_space(22.0);
+                    if let Some(note) = &self.head_note {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(6.0);
+                            CAPTION.spacing(0.22).line_label(ui, note, l.txt_4);
+                            ui.add_space(10.0);
+                        });
+                        ui.add_space(THREAD_GAP);
                     }
+                    let count = self.entries.len();
+                    let serial = self.serial;
+                    self.cull.begin(ui, count, ui.available_width());
+                    // The last turn, and the running one when a prompt was steered into it.
+                    let prompt = |e: &Entry| matches!(e, Entry::User { .. });
+                    let last = self.entries.iter().rposition(prompt).unwrap_or(0);
+                    let last = self.live.map_or(last, |live| live.min(last));
+                    let mut first = true;
+                    for i in 0..self.entries.len() {
+                        let (before, rest) = self.entries.split_at_mut(i);
+                        let Some((e, after)) = rest.split_first_mut() else {
+                            break;
+                        };
+                        // A delegation is drawn inside the turn that started it.
+                        if matches!(e, Entry::Delegation(_)) && in_a_turn(before) {
+                            continue;
+                        }
+                        if !first {
+                            ui.add_space(THREAD_GAP);
+                        }
+                        first = false;
+                        let at = At {
+                            i,
+                            serial,
+                            asker: &self.asker,
+                        };
+                        if i < last && self.cull.skip(ui, (i, at.id(i)), || words(e)) {
+                            continue;
+                        }
+                        let drawn = self.cull.draw(ui, (i, at.id(i)), |ui| {
+                            entry_ui(ui, at, e, after, now, hook)
+                        });
+                        if drawn.is_some() {
+                            out = drawn;
+                        }
+                    }
+                    hook(ui, Slot::Tail);
                     ui.add_space(8.0);
-                }
-                hook(ui, Slot::Tail);
+                });
             });
         out
     }
+}
+
+/// Whether an answer came since the last prompt.
+fn in_a_turn(before: &[Entry]) -> bool {
+    before
+        .iter()
+        .rev()
+        .take_while(|e| !matches!(e, Entry::User { .. }))
+        .any(|e| matches!(e, Entry::Assistant(_)))
 }
 
 /// omp's coarse ACP kinds (app.ts `COARSE_KINDS`): a `tool-meta` name that is one of these is
@@ -618,12 +717,12 @@ fn is_coarse(name: &str) -> bool {
 
 /// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
 /// back and routes through `AreaCtx::open_external`.
-pub(super) fn prose(ui: &mut Ui, doc: &Doc) {
-    let (url, code) = markdown::show_with_code_action(ui, doc, "View in IDE");
-    if let Some(url) = url {
+pub(super) fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
+    let pressed = prose::prose(ui, doc, ends);
+    if let Some(url) = pressed.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
-    if let Some(code) = code {
+    if let Some(code) = pressed.code {
         ui.ctx().data_mut(|d| d.insert_temp(view_code_id(), code));
     }
 }
@@ -639,82 +738,144 @@ pub(super) fn view_code_id() -> Id {
 pub enum Slot<'a> {
     /// Above the answer of the turn at this entry index.
     BeforeAnswer(usize, &'a AssistantTurn),
-    /// Below it.
+    /// Right under its text.
+    AfterText(usize, &'a AssistantTurn),
+    /// Under its text, delegations and windows.
     AfterAnswer(usize, &'a AssistantTurn),
+    /// Under the whole message, at the thread's own edge.
+    AfterMessage(usize),
     /// After every entry.
     Tail,
 }
 
+/// An entry's words, for a screen reader while the entry is not drawn.
+fn words(e: &Entry) -> String {
+    match e {
+        Entry::User { text, .. } => text.clone(),
+        Entry::Assistant(t) => t.text.clone(),
+        Entry::Notice(n) => n.text.clone(),
+        Entry::ToolFails(g) => {
+            let lines: Vec<&str> = g.iter().map(|f| f.reason.as_str()).collect();
+            lines.join("\n")
+        }
+        Entry::Images { title, .. } => title.clone(),
+        Entry::Delegation(d) => d.title.clone(),
+    }
+}
+
+/// Which entry is drawn.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    i: usize,
+    /// [`Transcript::serial`].
+    serial: u64,
+    asker: &'a str,
+}
+
+impl At<'_> {
+    /// The id of entry `i` of this conversation.
+    fn id(&self, i: usize) -> Id {
+        Id::unique(("chat-entry", self.serial, i))
+    }
+}
+
 fn entry_ui(
     ui: &mut Ui,
-    i: usize,
-    id: Id,
+    at: At<'_>,
     e: &mut Entry,
+    after: &mut [Entry],
     now: f64,
     hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
 ) -> Option<Download> {
+    let id = at.id(at.i);
     match e {
-        Entry::User { text, doc } => {
-            // The bubble hugs short prompts: markdown fills its width, so cap it at the text's.
-            let natural = ui
-                .painter()
-                .layout_no_wrap(
-                    text.clone(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().text_color(),
-                )
-                .size()
-                .x
-                + 4.0;
-            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                Frame::new()
-                    .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-                    .corner_radius(8.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.set_max_width((ui.available_width() * 0.8).min(natural));
-                        prose(ui, doc);
-                    });
-            });
+        Entry::User { doc, .. } => {
+            message(ui, Speaker::User, at.asker, |ui| prose(ui, doc, Ends::Trim));
         }
         Entry::Assistant(t) => {
-            hook(ui, Slot::BeforeAnswer(i, t));
-            let phase = if t.live {
-                TurnPhase::Live
-            } else {
-                TurnPhase::Settled
-            };
-            judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
-            // APPA-270: chips between prose replace the activity window.
-            let chips_between = t
-                .parts
-                .as_ref()
-                .is_some_and(|p| super::views::answer::chips_between(p));
-            if !chips_between {
-                steps_ui(ui, id.with("steps"), &t.tools);
-            }
-            if let Some((waited, pending)) = &t.slow {
-                stall_ui(ui, *waited, pending);
-            }
-            if let Some(parts) = &t.parts {
-                parts_ui(ui, id.with("parts"), parts);
-            } else if t.text.is_empty() {
-                if t.live {
-                    ui.label(RichText::new("Working").weak());
-                }
-            } else {
-                prose(ui, t.doc());
-            }
-            hook(ui, Slot::AfterAnswer(i, t));
+            message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                turn_ui(ui, at, t, after, now, hook);
+            });
+            hook(ui, Slot::AfterMessage(at.i));
         }
-        Entry::Notice(n) => {
-            one_line_label(ui, &n.text);
-        }
+        Entry::Notice(n) => notice_ui(ui, n),
         Entry::ToolFails(g) => toolfail_ui(ui, id, g),
         Entry::Images { title, images } => return images_ui(ui, title, images),
         Entry::Delegation(d) => card_ui(ui, id, d, now),
     }
     None
+}
+
+/// What the agent's text column holds, top to bottom: reasoning, answer, delegations, steps, judgments,
+/// then what the area adds (questions, the status line, the run's footer).
+fn turn_ui(
+    ui: &mut Ui,
+    at: At<'_>,
+    t: &mut AssistantTurn,
+    after: &mut [Entry],
+    now: f64,
+    hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
+) {
+    let i = at.i;
+    let id = at.id(i);
+    hook(ui, Slot::BeforeAnswer(i, t));
+    let phase = if t.live {
+        TurnPhase::Live
+    } else {
+        TurnPhase::Settled
+    };
+    // APPA-270: chips between prose replace the activity window.
+    let chips_between = t
+        .parts
+        .as_ref()
+        .is_some_and(|p| super::views::answer::chips_between(p));
+    if let Some(parts) = &t.parts {
+        parts_ui(ui, id.with("parts"), parts);
+    } else if !t.text.is_empty() {
+        prose(ui, t.doc(), Ends::Trim);
+    }
+    hook(ui, Slot::AfterText(i, t));
+    // Each new card lands right under the text, so the newest is first.
+    let cards = after
+        .iter()
+        .enumerate()
+        .take_while(|(_, e)| !matches!(e, Entry::User { .. } | Entry::Assistant(_)));
+    let mut cards: Vec<_> = cards
+        .filter_map(|(n, e)| match e {
+            Entry::Delegation(d) => Some((n, d)),
+            _ => None,
+        })
+        .collect();
+    cards.reverse();
+    for (n, d) in cards {
+        ui.add_space(8.0);
+        card_ui(ui, at.id(i + 1 + n), d, now);
+    }
+    if !chips_between && !t.tools.is_empty() {
+        ui.add_space(8.0);
+        steps_ui(ui, id.with("steps"), &t.tools, phase, t.took_ms);
+    }
+    if !t.judgments.is_empty() {
+        ui.add_space(8.0);
+        judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
+    }
+    hook(ui, Slot::AfterAnswer(i, t));
+}
+
+/// A line of the thread that is not a message.
+fn notice_ui(ui: &mut Ui, n: &Notice) {
+    let icon = match n.kind {
+        NoticeKind::Blocked => {
+            let rest = n.text.strip_prefix("Blocked ").unwrap_or(&n.text);
+            let (tool, why) = rest.split_once(" \u{b7} ").unwrap_or((rest, ""));
+            block_row(ui, tool, why, &n.text);
+            return;
+        }
+        NoticeKind::Note => "send",
+        NoticeKind::ToolFailed => "toolbox",
+        _ => "info",
+    };
+    event_row(ui, icon, &n.text, None);
 }
 
 #[cfg(test)]

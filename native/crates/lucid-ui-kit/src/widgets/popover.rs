@@ -8,7 +8,12 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use egui::{Area, Context, Frame, Id, Key, Modifiers, Order, Rect, ScrollArea, Ui, Vec2, pos2};
+use egui::{
+    Area, Context, Frame, Id, Key, Margin, Modifiers, Order, Rect, ScrollArea, Shape, Ui, Vec2,
+    pos2,
+};
+
+use crate::look::{enabled, look};
 
 use super::popover_place::{PlaceOpts, Side, place_popover};
 
@@ -17,6 +22,7 @@ use super::popover_place::{PlaceOpts, Side, place_popover};
 pub struct Popover {
     id: Id,
     prefer: Side,
+    width: Option<f32>,
 }
 
 impl Popover {
@@ -25,6 +31,7 @@ impl Popover {
         Self {
             id: Id::unique(id_salt),
             prefer: Side::Below,
+            width: None,
         }
     }
 
@@ -32,6 +39,14 @@ impl Popover {
     #[must_use]
     pub fn prefer(mut self, side: Side) -> Self {
         self.prefer = side;
+        self
+    }
+
+    /// The card's width, border and padding included (`.popover` is 366px). Unset, it is as wide as its
+    /// content, so content that fills or ellipsizes to the room it gets needs this.
+    #[must_use]
+    pub fn width(mut self, px: f32) -> Self {
+        self.width = Some(px);
         self
     }
 
@@ -55,23 +70,35 @@ impl Popover {
             ctx.content_rect().size(),
             PlaceOpts::prefer(self.prefer),
         );
-        let frame = Frame::popup(&ctx.global_style());
+        let kit = enabled(ctx).then(|| &look(ctx).popover);
+        // `.popover` itself has no padding; 12px stands in for the `.cfg-sec` its content sat in.
+        let frame = kit.map_or_else(
+            || Frame::popup(&ctx.global_style()),
+            |part| Frame::new().inner_margin(part.margin() + Margin::same(12)),
+        );
         let chrome = frame.total_margin().sum();
         let shown = Area::new(self.id)
             .order(Order::Foreground)
             .fixed_pos(pos2(place.left, place.top))
             .show(ctx, |ui| {
-                frame
-                    .show(ui, |ui| {
-                        // Both bounds: egui's default minimum (64) would otherwise cut a short card.
-                        let cap = (place.max_height - chrome.y).max(0.0);
-                        let out = ScrollArea::vertical()
-                            .min_scrolled_height(cap)
-                            .max_height(cap)
-                            .show(ui, add);
-                        (out.inner, out.content_size)
-                    })
-                    .inner
+                let slot = ui.painter().add(Shape::Noop);
+                let out = frame.show(ui, |ui| {
+                    if let Some(px) = self.width {
+                        ui.set_width((px - chrome.x).max(0.0));
+                    }
+                    // Both bounds: egui's default minimum (64) would otherwise cut a short card.
+                    let cap = (place.max_height - chrome.y).max(0.0);
+                    let out = ScrollArea::vertical()
+                        .min_scrolled_height(cap)
+                        .max_height(cap)
+                        .show(ui, add);
+                    (out.inner, out.content_size)
+                });
+                if let Some(part) = kit {
+                    let shape = part.rest.shape(ui.painter(), out.response.rect, 1.0);
+                    ui.painter().set(slot, shape);
+                }
+                out.inner
             });
         let (inner, content) = shown.inner;
         let measured = content + chrome;

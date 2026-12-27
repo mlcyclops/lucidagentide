@@ -1049,7 +1049,7 @@ fn finish_drag(ui: &Ui, d: &mut Dock, rects: &[(String, Rect)]) {
 
 /// The minimized dock (`paintPill`): one colored dot and count per lane state, "No agents running"
 /// when empty; the tooltip names the lanes. Clicking it restores the dock. In the Rust app the
-/// pill sits at the top of the fleet area, which keeps polling.
+/// shell shows it in the status bar; the area keeps polling.
 pub(in crate::areas::fleet) fn pill(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     let lanes: Vec<RollupLane<'_>> = f
         .last
@@ -1078,6 +1078,8 @@ pub(in crate::areas::fleet) fn pill(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
+            // No taller than its words, so that it fits in the status bar.
+            ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add(Label::new(RichText::new("LUCID Fleet").strong()).selectable(false));
@@ -1101,11 +1103,6 @@ pub(in crate::areas::fleet) fn pill(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
         .interact(Sense::click());
     ui.ctx()
         .accesskit_node_builder(r.id, |n| n.set_label("Restore the fleet panel"));
-    ui.label(
-        RichText::new("The fleet is minimized. Its agents keep running.")
-            .size(12.0)
-            .color(c(p, "txt-3")),
-    );
     if r.on_hover_text(format!(
         "LUCID Fleet\n{tip}. Click to reopen; agents keep running either way."
     ))

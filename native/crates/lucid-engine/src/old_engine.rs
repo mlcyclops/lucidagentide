@@ -3,13 +3,16 @@
 
 //! One data folder, one engine: whether an engine of an earlier start still uses the folder.
 //!
-//! [`OldEngine`] is the place for the common lock (`docs/parity/common-lock.md`). Until the engines hold that,
-//! [`LastEngine`] leaves a note about each engine in the data folder and asks the noted one whether it still runs.
+//! [`DataFolder`] holds the common lock of the group [`GROUP`] (`docs/parity/common-lock.md`) from its first start of an
+//! engine to its own end, so there is one front door on a data folder. An engine can outlive its front door by a
+//! moment, and does not hold that lock: a note about each engine lies in the folder, and the noted one is asked whether
+//! it still runs.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
 
@@ -33,12 +36,15 @@ pub trait OldEngine: Send {
 
 /// The note's file in the data folder.
 pub const NOTE: &str = "lucid-front-door.json";
+/// The lock's group.
+pub const GROUP: &str = "front-door";
 const ANSWER: Duration = Duration::from_secs(1);
 
-/// The engine that the last front door on this data folder started.
+/// The data folder of this front door's engines.
 #[derive(Debug)]
-pub struct LastEngine {
+pub struct DataFolder {
     folder: PathBuf,
+    lock: Option<FileLock>,
     public_port: u16,
     nonce: String,
 }
@@ -54,11 +60,12 @@ struct Note {
     nonce: String,
 }
 
-impl LastEngine {
+impl DataFolder {
     /// `nonce` and `public_port` are those of the engines this program starts.
     pub fn new(folder: &Path, public_port: u16, nonce: &str) -> Self {
         Self {
             folder: folder.to_owned(),
+            lock: None,
             public_port,
             nonce: nonce.to_owned(),
         }
@@ -69,8 +76,16 @@ impl LastEngine {
     }
 }
 
-impl OldEngine for LastEngine {
+impl OldEngine for DataFolder {
     async fn in_the_way(&mut self) -> Option<String> {
+        if self.lock.is_none() {
+            // One try: whoever waits for this asks again.
+            match group_lock(&self.folder, GROUP, Duration::ZERO) {
+                Ok(Some(lock)) => self.lock = Some(lock),
+                Ok(None) => return Some(self.reason("another LUCID uses")),
+                Err(e) => return Some(self.reason(&format!("LUCID cannot lock ({e})"))),
+            }
+        }
         let note = match std::fs::read(self.folder.join(NOTE)) {
             Ok(note) => note,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
@@ -82,6 +97,7 @@ impl OldEngine for LastEngine {
         let who = Identity {
             public_port: note.public,
             nonce: note.nonce.into(),
+            secret: None,
         };
         match health::ask(&place, None, &who, ANSWER).await {
             Asked::Answered(HealthVerdict::Ours) => {

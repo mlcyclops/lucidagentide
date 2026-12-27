@@ -1,6 +1,7 @@
 # One lock for the Electron app and the Rust app
 
-Status: designed and tested, called by nothing. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
+Status: `lucid-engine-rs` holds the group lock `front-door` in the data folder for its run, so a data folder has one front
+door. Nothing takes the app lock or another group lock yet. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
 

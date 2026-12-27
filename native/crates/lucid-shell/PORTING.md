@@ -70,6 +70,16 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `LUCID_HOST_EXE` | `basename(process.execPath)` | `desktop/main.ts:551` | `engine_env` |
 | `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env` (see Quirks: it now names the Rust host) |
 
+### The front door
+
+`engine::front_door` has no original. The Rust app starts `lucid-engine-rs` (crate `lucid-engine`) and that starts the engine
+(`docs/parity/engine-start-line.md`); the supervisor watches and stops it in the engine's place.
+
+- `put_in_front` writes the UI token and the vault token on the line for standard input.
+- An engine that crashes is started again by the front door. The window says "Engine not started" meanwhile.
+- `LUCID_ENGINE_DIRECT=1` starts the engine as the table above says, for one release. The switch is read in
+  `lucid-app/src/boot.rs` (`Launch::from_env`) and acts in one place, `front_door::put_in_front`.
+
 ### Engine lifecycle
 
 | TS behavior | TS | Rust |

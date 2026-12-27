@@ -4,14 +4,17 @@
 //! The "Notifications" card (`secNotifications` in `desktop/renderer/app.ts`, body
 //! `attentionSettingsHtml` in `desktop/renderer/attention_bell.ts`): the "Needs you" OS
 //! notification switches. The preference is engine-kept (`lucid.attention.v1` in
-//! `/api/ui/prefs`), so it is read from and written to the engine. Also holds the switch, radio
-//! and note rows the other Appearance cards share (kit candidates).
+//! `/api/ui/prefs`), so it is read from and written to the engine. Also holds the switch and
+//! radio rows the other Appearance cards share.
 
-use egui::{Checkbox, Label, RadioButton, RichText, Ui};
+use egui::Ui;
+use lucid_ui_kit::parts::form::{Span, choice, group_label, toggle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, ready};
+use super::super::fetch::{Call, Fetch, ready, refusal};
+use super::super::form::lead;
+use super::super::form::note_icon;
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -41,9 +44,7 @@ const KINDS: [(&str, &str, &str); 4] = [
 /// A `set-toggle` row: a checkbox with a bold one-line title, then its description as a wrapping
 /// paragraph. Returns whether the user flipped it this frame.
 pub(super) fn switch(ui: &mut Ui, on: &mut bool, title: &str, desc: &str) -> bool {
-    let r = ui.add(Checkbox::new(on, RichText::new(title).strong()));
-    ui.label(RichText::new(desc).weak());
-    r.changed()
+    toggle(ui, on, title, &[Span::T(desc)]).changed()
 }
 
 /// A radio row in the same shape: picking it sets `cur` to `id`.
@@ -54,23 +55,14 @@ pub(super) fn radio(
     title: &str,
     desc: &str,
 ) {
-    let r = ui.add(RadioButton::new(*cur == id, RichText::new(title).strong()));
-    ui.label(RichText::new(desc).weak());
-    if r.clicked() {
+    if choice(ui, *cur == id, title, &[Span::T(desc)]).clicked() {
         *cur = id;
     }
 }
 
-/// A `set-note`: a weak wrapping paragraph.
-pub(super) fn note(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(text).weak().italics());
-}
-
 /// A `pscope-lbl` / `triv-lbl` group label.
 pub(super) fn group(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    ui.add(Label::new(RichText::new(text).strong()).truncate());
+    group_label(ui, text);
 }
 
 /// The engine-kept UI preference `key` from a `/api/ui/prefs` reply, if stored.
@@ -130,7 +122,10 @@ struct Notifications {
 
 impl Card for Notifications {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(Err(why)) = self.save.poll() {
+        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+            // Back to what the engine has.
+            self.cur = None;
+            self.prefs.reload(ctx);
             ctx.toast(
                 ToastOpts::new("Could not save the notification settings", why)
                     .tone(ToastTone::Warn)
@@ -142,6 +137,7 @@ impl Card for Notifications {
         let p = self
             .cur
             .get_or_insert_with(|| Prefs::parse(ui_pref(v, KEY)));
+        lead(ui);
         let mut changed = switch(
             ui,
             &mut p.enabled,
@@ -160,8 +156,9 @@ impl Card for Notifications {
                 changed |= switch(ui, on, label, desc);
             }
         });
-        note(
+        note_icon(
             ui,
+            "bell",
             "The Needs you bell in the title bar lists every open item, whatever these switches say. A failed or canceled turn only marks the bell.",
         );
         if changed {

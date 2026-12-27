@@ -520,6 +520,7 @@ impl From<lucid_api::ChatEvent> for ChatEvent {
 /// A `tool` event's `code`, when it is an object.
 fn chip_code(c: &Json) -> Option<ChipCode> {
     c.is_object().then(|| ChipCode {
+        path: opt_s(c, "path"),
         content: opt_s(c, "content"),
         old_text: opt_s(c, "oldText"),
         new_text: opt_s(c, "newText"),

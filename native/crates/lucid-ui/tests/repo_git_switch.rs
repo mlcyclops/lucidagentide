@@ -231,7 +231,7 @@ fn type_and_enter(h: &mut Window, text: &str) {
 fn window_at(fake: &Fake, theme: &str, size: Vec2) -> Window {
     let mut shell = Shell::new(Box::new(fake.clone()));
     shell.set_theme(theme);
-    shell.set_nav(Nav::Main(AreaId::RepoGit));
+    shell.set_nav(Nav::default().open(AreaId::RepoGit));
     let mut h = Harness::builder()
         .with_size(size)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
@@ -274,7 +274,7 @@ fn clicking_a_row_loads_it_in_main_and_shows_its_transcript() {
     let mut h = window(&fake);
     open(&mut h, "Review the release notes");
     assert_eq!(loads(&fake), [r#"{"id":"b","force":false}"#]);
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Chat));
+    assert_eq!(h.state().nav(), Nav::default());
     assert!(has(&h, "Question of b") && has(&h, "Answer of b"));
     assert_eq!(
         fake.calls("/api/session?id=")[0].0,
@@ -296,7 +296,6 @@ fn a_reopened_session_paints_its_cached_transcript() {
     let fake = Fake::default();
     let mut h = window(&fake);
     open(&mut h, "Port the sidebar");
-    click(&mut h, "Repository and sessions");
     lock(&fake.0).page_fails = true;
     open(&mut h, "Port the sidebar");
     assert!(has(&h, "Answer of c"));
@@ -361,7 +360,7 @@ fn enter_starts_an_agent_on_the_session() {
         body,
         r#"{"cwd":"/work","name":"Review the release notes","sessionId":"b","model":"anthropic/claude-opus-5-5"}"#
     );
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(loads(&fake), Vec::<String>::new());
 }
 
@@ -390,9 +389,9 @@ fn a_session_an_agent_holds_goes_to_fleet_or_says_why_not() {
     open(&mut h, "Port the sidebar");
     assert!(has(&h, "This session is running in an agent"));
     assert!(has(&h, "still starting"));
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::RepoGit));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::RepoGit));
     open(&mut h, "Review the release notes");
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(loads(&fake), Vec::<String>::new());
 }
 
@@ -415,7 +414,7 @@ fn a_held_answer_never_counts_as_a_switch() {
     });
     let mut h = window(&fake);
     open(&mut h, "Review the release notes");
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(fake.calls("/api/session?id=").len(), 0);
 }
 
@@ -502,8 +501,6 @@ fn new_session_asks_over_a_conversation_then_empties_it() {
     let fake = Fake::default();
     let mut h = window(&fake);
     open(&mut h, "Fix the flaky login test");
-    h.get_by_label("Repository and sessions").click();
-    settle(&mut h);
     click(&mut h, "New session");
     assert!(has(&h, "Start a new session?"));
     assert_eq!(fake.calls("/api/newSession").len(), 0);
@@ -716,7 +713,7 @@ fn security_216_a_switch_already_out_keeps_its_hold_and_stops_the_restore() {
     settle(&mut h);
     assert_eq!(fake.calls("/api/chat/status").len(), 0);
     assert_eq!(fake.calls(RESUME).len(), 0);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     let send = h.get_by_label("Send");
     assert!(
@@ -733,7 +730,7 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
         w.down = true;
     });
     let mut h = window(&fake);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     let shot = std::env::temp_dir().join(format!("lucid-fixsec-{}.png", std::process::id()));
     std::fs::write(&shot, b"\x89PNG\r\n\x1a\nabc").expect("temp image");
@@ -761,7 +758,7 @@ fn security_216_a_prompt_typed_during_the_restore_stays_whether_it_succeeds_or_f
             w.hold = &[RESUME];
         });
         let mut h = window(&fake);
-        h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+        h.state_mut().set_nav(Nav::default());
         settle(&mut h);
         type_and_enter(&mut h, "hello");
         assert_eq!(
@@ -784,7 +781,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
         w.hold = &[RESUME];
     });
     let mut h = window(&fake);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
         .focus();
@@ -792,7 +789,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
         .type_text("hello");
     settle(&mut h);
-    h.state_mut().set_nav(Nav::Main(AreaId::Settings));
+    h.state_mut().set_nav(Nav::default().open(AreaId::Settings));
     settle(&mut h);
     h.get_by_label_contains("Workspace & profile").click();
     settle(&mut h);
@@ -820,7 +817,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
     assert_eq!(posts, [], "no folder change");
     answer_held(&fake, r#"{"ok":true,"data":{"ok":true,"sessionId":"c"}}"#);
     settle(&mut h);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     assert_eq!(composer(&h), "hello");
 }

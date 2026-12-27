@@ -209,7 +209,10 @@ fn an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish() {
     assert!(has(&h, "Stop"), "the turn still runs");
     h.get_by_label("Allow once").click();
     until(&mut h, "the answer", |h| has(h, "Visited."));
-    assert!(!has(&h, "https://ask.example"), "the card left the dock");
+    // The answer's own reply is a second request: it may land after the turn's last line.
+    until(&mut h, "the card left the dock", |h| {
+        !has(h, "https://ask.example")
+    });
     assert!(has(&h, "Send"), "settled");
     assert_eq!(bodies(&log, "/api/chat/permission").len(), 1);
 }

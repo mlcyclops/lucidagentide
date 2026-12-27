@@ -16,8 +16,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lucid_engine::engine::{Engine, EngineState};
+use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::owners::OwnerTable;
+use lucid_engine::proof::{CHALLENGE_HEADER, Secret};
 use lucid_engine::proxy::{FrontDoor, Limits};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -190,6 +191,75 @@ pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
+/// A stand-in for the engine, run by bun. It ends with its parent by the engine's own rule (`desktop/parent_watch.ts`).
+pub(crate) const ENGINE: &str = r#"
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { parentAlive, parentWatchConfig } = await import(process.argv.at(-1) + "/parent_watch.ts");
+const { engineProof, takeHandoff } = await import(process.argv.at(-1) + "/engine_handoff.ts");
+if (process.env.TEST_FAIL) { console.error("a reason of its own"); process.exit(3); }
+const line = await takeHandoff();
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const last = process.env.LUCID_DATA_ROOT + "/last-pid";
+const beside = existsSync(last) && alive(Number(readFileSync(last, "utf8")));
+writeFileSync(last, String(process.pid));
+const watch = parentWatchConfig(process.env, process.pid);
+const timer = setInterval(() => {
+  if (parentAlive(watch.pid, (pid) => process.kill(pid, 0))) return;
+  clearInterval(timer);
+  setTimeout(() => process.exit(0), Number(process.env.TEST_SLOW_END ?? 0));
+}, watch.intervalMs);
+const { publicPort, engineSocket } = line;
+if (process.env.TEST_ON_TERM) process.on("SIGTERM", () => {
+  writeFileSync(process.env.LUCID_DATA_ROOT + "/asked", "");
+  if (process.env.TEST_ON_TERM === "end") process.exit(0);
+});
+if (process.env.TEST_GRANDCHILD) Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "ignore"] });
+let printed = 0;
+if (process.env.TEST_NOISE) setInterval(() => { for (let i = 0; i < 200; i++) { printed += 1000; console.log("n".repeat(999)); } }, 1);
+Bun.serve({ unix: engineSocket, fetch(req) {
+  if (req.headers.get("host") !== "127.0.0.1:" + publicPort) return new Response("forbidden", { status: 403 });
+  const path = new URL(req.url).pathname;
+  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE,
+    proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  if (path === "/die") process.exit(7);
+  if (path === "/count") { // Every request that arrives is written down before it is answered.
+    appendFileSync(process.env.LUCID_DATA_ROOT + "/arrived", new URL(req.url).search + "\n");
+    return Bun.sleep(5).then(() => Response.json({ pid: process.pid }));
+  }
+  return Response.json({ env: process.env, pid: process.pid, line, cwd: process.cwd(), beside, printed });
+} });
+console.log("some other line");
+console.log("a later line");
+"#;
+
+/// A port that nobody listens on, below the range from which the system takes ports for outgoing connections: one from
+/// that range could be gone again before the program under test has it.
+pub(crate) fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = std::process::id()
+            .wrapping_mul(61)
+            .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port = 20_000 + u16::try_from(n % 12_000).expect("small");
+        if is_free(port) {
+            return port;
+        }
+    }
+}
+
+/// Asked without taking it. macOS marks a new socket as not to be inherited only in a second step: a program that another
+/// test starts in between would keep the socket, and the port with it, for as long as it runs.
+#[cfg(unix)]
+pub(crate) fn is_free(port: u16) -> bool {
+    std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err()
+}
+
+/// Taken for a moment: nothing is inherited here, and a refused connection takes two seconds.
+#[cfg(windows)]
+pub(crate) fn is_free(port: u16) -> bool {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
 /// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and is
 /// short: on macOS the folder for temporary files takes half of what a socket file's path may have.
 pub(crate) struct Folder(pub(crate) PathBuf);
@@ -351,6 +421,30 @@ impl SmallEngine {
             .await
             .expect("the engine runs");
     }
+}
+
+/// An engine that proves itself.
+pub(crate) fn who() -> Identity {
+    Identity {
+        public_port: 1,
+        nonce: "n".into(),
+        secret: Some(Secret::new().expect("random bytes")),
+    }
+}
+
+/// Answers the question at the start of a connection as the engine `who` does. False when it ends before that.
+pub(crate) async fn prove(c: &mut Conn, who: &Identity) -> bool {
+    let Some(head) = c.head().await else {
+        return false;
+    };
+    let challenge = header(&head, CHALLENGE_HEADER).expect("a question comes first");
+    let proof = who.secret.as_ref().expect("a secret").answer(challenge);
+    let body = serde_json::json!({ "ok": true, "nonce": &*who.nonce, "proof": proof }).to_string();
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    c.stream.write_all(reply.as_bytes()).await.is_ok()
 }
 
 /// An engine that takes requests and is not watched.

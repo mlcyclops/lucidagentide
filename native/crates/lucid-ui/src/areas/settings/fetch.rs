@@ -9,8 +9,10 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{RichText, Spinner, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value;
 
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -173,20 +175,49 @@ impl Call {
     }
 }
 
+/// Why the engine did not do what a POST asked; `None` when it did.
+pub(crate) fn refusal(r: &Result<Value, String>) -> Option<String> {
+    let why = match r {
+        Ok(v) if b(v, "ok") => return None,
+        Ok(v) => s(v, "error"),
+        Err(why) => why,
+    };
+    let why = if why.is_empty() {
+        "The engine did not confirm it."
+    } else {
+        why
+    };
+    Some(why.to_owned())
+}
+
+/// Says that a change was not made, and why.
+pub(crate) fn not_done(ctx: &AreaCtx<'_>, title: &str, why: String) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(ToastTone::Danger)
+            .timeout(6000.0),
+    );
+}
+
 /// Draws the loading and error states every card shares; returns the value when ready.
 pub(crate) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
     match load {
         Load::Ready(v) => Some(v),
         Load::Idle | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new());
-                one_line_label(ui, "Reading the current state");
-            });
+            skeleton(ui, "Reading the current state");
             None
         }
         Load::Failed(why) => {
-            one_line_label(ui, "Could not load this card.");
-            ui.label(RichText::new(why.as_str()).weak());
+            note_rich(
+                ui,
+                NoteTone::Warn,
+                "info",
+                &[
+                    Span::B("Could not load this card."),
+                    Span::T(" "),
+                    Span::T(why),
+                ],
+            );
             None
         }
     }

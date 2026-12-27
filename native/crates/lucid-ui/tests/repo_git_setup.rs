@@ -122,7 +122,7 @@ type Window = Harness<'static, Shell>;
 fn window_at(fake: &Fake, theme: &str, size: Vec2) -> Window {
     let mut shell = Shell::new(Box::new(fake.clone()));
     shell.set_theme(theme);
-    shell.set_nav(Nav::Main(AreaId::Settings));
+    shell.set_nav(Nav::default().open(AreaId::Settings));
     let mut h = Harness::builder()
         .with_size(size)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
@@ -333,19 +333,12 @@ fn escape_that_closes_a_popup_keeps_the_offer() {
     lock(&fake.0).hold_profile = true;
     let mut h = window(&fake);
     open_folder(&mut h);
-    // The "Switching workspace" toast lies over the theme list until it expires.
+    // The path field's right-click menu is a popup of the window like any other.
     h.run_steps(60);
-    let theme = h
-        .get_by_role_and_label(Role::ComboBox, "Theme")
-        .rect()
-        .center();
-    h.hover_at(theme);
-    h.run_steps(2);
-    h.drag_at(theme);
-    h.run_steps(2);
-    h.drop_at(theme);
+    h.get_by_role_and_label(Role::TextInput, "Folder path")
+        .click_secondary();
     h.run_steps(8);
-    assert!(egui::Popup::is_any_open(&h.ctx), "the theme list is open");
+    assert!(egui::Popup::is_any_open(&h.ctx), "the menu is open");
     let held = std::mem::take(&mut lock(&fake.0).held);
     for Held(reply, body) in held {
         reply(Ok(body));

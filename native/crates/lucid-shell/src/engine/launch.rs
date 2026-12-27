@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use super::front_door::StartLine;
 use super::js;
 use super::launch_keys::{Nonce, Token};
 
@@ -329,6 +330,11 @@ impl EnvPlan {
             .map(|(_, v)| v.as_str())
     }
 
+    /// How this plan compares keys.
+    pub fn keys(&self) -> EnvKeys {
+        self.keys
+    }
+
     /// Every pair, in insertion order.
     pub fn vars(&self) -> &[(String, String)] {
         &self.vars
@@ -501,7 +507,7 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
     env
 }
 
-/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored, stdout and stderr
+/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored unless there is a line for it, stdout and stderr
 /// piped, no console window (`desktop/main.ts:544-560`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnPlan {
@@ -515,6 +521,8 @@ pub struct SpawnPlan {
     pub env: EnvPlan,
     /// Compiled engine or the `bun run` fallback.
     pub compiled: bool,
+    /// Written to its stdin, which is then closed. `None`: stdin is ignored.
+    pub line: Option<StartLine>,
 }
 
 impl SpawnPlan {
@@ -544,6 +552,7 @@ pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> 
         cwd: repo_root.to_owned(),
         env: engine_env(env),
         compiled: spawn.compiled,
+        line: None,
     }
 }
 

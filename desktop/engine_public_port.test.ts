@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { readEnginePort } from "../harness/omp/engine_endpoint.ts";
 import { readDiscovery, readNonceRecord } from "./engine_discovery.ts";
-import { type EngineHandoff, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
+import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { holderBinary, type HeldLaneRecord } from "./lane_holder.ts";
 import { SETTINGS_CHANGE_ROUTE, SETTINGS_TOKEN_HEADER } from "./settings_path.ts";
 import { serverManifest } from "./plugins/fixtures.ts";
@@ -397,6 +397,21 @@ require("http").createServer((req, res) => {
   expect(opened.url).toContain("#bootstrap=");
   expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({ origin: `http://127.0.0.1:${f.port}` });
 }, 120_000);
+
+test("the engine proves itself with the secret of its start line, and one without a secret answers as ever", async () => {
+  const secret = token();
+  const challenge = token();
+  const health = async (port: number, headers: Record<string, string>): Promise<unknown> => (await fetch(`http://127.0.0.1:${port}/api/health`, { headers })).json();
+  const front = await forwarder();
+  const e = await boot(newHome(), front.port, "socket", { engineSecret: secret });
+  front.target = e.bound;
+  const { nonce } = await health(front.port, {}) as { nonce: string };
+  expect(await health(front.port, {})).toEqual({ ok: true, nonce });
+  expect(await health(front.port, { [CHALLENGE_HEADER]: challenge })).toEqual({ ok: true, nonce, proof: engineProof(secret, challenge) });
+  expect(await health(front.port, { [CHALLENGE_HEADER]: "x" })).toEqual({ ok: true, nonce });
+  const alone = await boot(newHome(), null);
+  expect(Object.keys(await health(alone.given, { [CHALLENGE_HEADER]: challenge }) as object)).toEqual(["ok", "nonce"]);
+}, 2 * BOOT_MS);
 
 test("without a public port the engine gives out the port it is bound to", async () => {
   const h = newHome();

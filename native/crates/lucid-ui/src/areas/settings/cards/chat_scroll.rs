@@ -5,14 +5,11 @@
 //! lands the chat. The original keeps the choice in localStorage (`spokeSwitchScroll`); there is no
 //! prefs store in the Rust app yet, so it lives in the card's memory for now.
 
-use egui::{ComboBox, RichText, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::Ui;
 
+use super::super::form::{goal_row, note, pick};
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
-
-/// Widest a card's select grows (`.prov-key`).
-const SELECT_MAX_W: f32 = 340.0;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -27,28 +24,14 @@ pub(super) fn select_row(
     value: &mut &'static str,
     opts: &[(&'static str, &'static str)],
 ) -> bool {
-    let name = one_line_label(ui, label);
-    let shown = opts
-        .iter()
-        .find(|(v, _)| v == value)
-        .map_or("", |(_, l)| *l);
-    let before = *value;
-    let combo = ComboBox::from_id_salt(label)
-        .width(ui.available_width().min(SELECT_MAX_W))
-        .selected_text(shown)
-        .truncate()
-        .show_ui(ui, |ui| {
-            for (v, l) in opts {
-                ui.selectable_value(value, v, *l);
-            }
-        });
-    combo.response.labelled_by(name.id);
-    *value != before
-}
-
-/// The `set-note` paragraph under a card's controls.
-pub(super) fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).weak());
+    let picked = goal_row(ui, label, |ui, _| {
+        let width = ui.available_width();
+        pick(ui, label, value, width, opts).1
+    });
+    if let Some(v) = picked {
+        *value = v;
+    }
+    picked.is_some()
 }
 
 #[derive(Debug)]
@@ -72,7 +55,6 @@ impl Card for ChatScroll {
                 ("resume", "Return to where I left off"),
             ],
         );
-        ui.add_space(8.0);
         note(
             ui,
             "The chat always follows new output while you are at the bottom. Scrolling up to re-read \
