@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MASTER_APPENDED_POLICY, cliMasterSession } from "../../../desktop/master_extensions.ts";
 import { partLabel, protectionRefusal } from "../../../harness/omp/protection_refusal.ts";
+import { AGENT_SESSION, chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION, TERMINAL_SESSION } from "../../../harness/launcher/omp_start.ts";
+import { tuiEngineWanted } from "../../../harness/launcher/tui_attach.ts";
+import { NoopBackend } from "../../../harness/runs/sandbox_exec.ts";
 
 const here = import.meta.dir;
 const repo = join(here, "..", "..", "..");
@@ -210,7 +213,7 @@ try {
   // makes LUCID's start folder, which goes to scratch only once the variable is set.
   process.env.LUCID_DATA_ROOT = scratch;
   const root = join(here, "..", "..", "..");
-  const { APPENDED_POLICY, buildAcpArgs, buildRpcArgs, buildTuiArgs, repoRoot } = await import(launcher);
+  const { APPENDED_POLICY, buildAcpArgs, buildRpcArgs, buildTuiArgs, repoRoot, runTui, tuiAttended } = await import(launcher);
   const refusalSource = join(root, "harness", "omp", "protection_refusal.ts");
   const repo: string = repoRoot();
   // The checkout's path reads as a fixed one, so the file is the same wherever it is made.
@@ -260,6 +263,89 @@ try {
   const passes = await Promise.all(names.map((n) => verdict(REPLIES[n]!)));
   const replies = names.map((name, i) => ({ name, line: REPLIES[name], pass: passes[i] }));
   writeFileSync(join(here, "preflight_cases.json"), `${JSON.stringify({ replies, ...rules }, null, 1)}\n`);
+
+  // looser.json: what the TypeScript rules decide for many inputs. tests/looser.rs puts the same inputs through the Rust
+  // rules and counts the cases where Rust lets through what the TypeScript refuses.
+  const places = (x: string[]): string[][] => [x, ["-p", "hi", ...x], [...x, "-p", "hi"], ["--", ...x], [...x, "--", "-p"], ["--model", ...x],
+    ["--model", "--", ...x], ["--model=x", "--", ...x], ["--append-system-prompt", "--", ...x], ["--resume", "--", ...x], ["-p", "--", "--", ...x], ["--model", "--", "--", ...x]];
+  const flags = ["-e", "--extension", "--hook", "--trusted-extension", "-e=/x.ts", "--extension=/x.ts", "--hook=", "--trusted-extension=/a=b.ts",
+    "-E", "-ex", "e", "--e", "--extensions", "--hook-x", "--no-hook", "--hooks=1", "-extension", " --hook", "--hook ", "--trusted-extensions=/x.ts"];
+  const settings = [["--config", "/mine.yml"], ["--config=/mine.yml"], ["--configure"], ["--attended", "--config", "/mine.yml"], ["--no-engine"]];
+  // omp's own option parser and tables, loaded after the launcher for the same reason: what omp does with the
+  // arguments the TypeScript launcher hands it, and which of its options never take the next argument.
+  const { parseArgs } = await import("@oh-my-pi/pi-coding-agent/cli/args");
+  const { BOOLEAN_FLAGS, OPTIONAL_FLAGS } = await import("@oh-my-pi/pi-coding-agent/cli/flag-tables");
+  const ownSettings = join(repo, "harness", "omp", "session_config.yml");
+  /** What omp reads out of a start's arguments: a refusal of its own, program code that is not LUCID's, or settings
+   *  of the user that come after LUCID's. */
+  const ompReads = (args: string[]): "refuses" | "foreign code" | "user settings last" | "ok" => {
+    let read: { extensions?: string[]; hooks?: string[]; trustedExtensions?: string[]; config?: string[] };
+    try { read = parseArgs(args); } catch { return "refuses"; }
+    const lucids = args.slice(0, args.indexOf("--append-system-prompt")).filter((a) => a === "--trusted-extension").length;
+    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "foreign code";
+    return read.config?.at(-1) === ownSettings ? "ok" : "user settings last";
+  };
+  const sessionArgv = [];
+  let head: string[] | undefined;
+  for (const passthru of [[], ...flags.flatMap((f) => places([f])), ...flags.slice(0, 4).flatMap((f) => places([f, "/x.ts"])), ...settings.flatMap(places), ["-p", "x", "--", "-e", "/x.ts", "--hook"]]) {
+    let spawned = 0;
+    let said = "";
+    const code = await runTui({
+      passthru, env: { ...env, LUCID_TUI_ENGINE: "0", LUCID_OMP_BIN: process.execPath }, cwd: scratch, attach: async () => null, scannerProbe: async () => ({ ok: true }),
+      sandbox: { ok: true, backend: new NoopBackend(), disclosed: true }, stderr: (t: string) => { said += t; },
+      spawnFn: () => { spawned++; return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; },
+    });
+    if ((code === 2) === (spawned > 0)) throw new Error(`${JSON.stringify(passthru)}: exit ${code}, ${spawned} starts\n${said}`);
+    // The arguments of a start, as runTui builds them: without lucid's own flags. The policy text is one word here.
+    const rest = tuiEngineWanted({}, tuiAttended({}, passthru).passthru).passthru;
+    // Every start has the same arguments up to the policy (`head`), so a case holds what follows them (`tail`).
+    const built: string[] = buildTuiArgs({ repo, welcome: true, passthru: rest });
+    const omp = ompReads(built);
+    const args = fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a));
+    head ??= args;
+    if (head.some((a, i) => a !== args[i])) throw new Error(`${JSON.stringify(passthru)}: other arguments before its own`);
+    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, omp, tail: args.slice(head.length) });
+  }
+  const rpc = [["--mode", "rpc"], ["--mode", "rpc", "--resume", "s1"], ["--mode", "rpc", "--config", "u.yml"], ["--mode", "rpc", "--resume", "s1", "--config", "u.yml"],
+    ["--mode", "rpc", "--config=u.yml"], ["--mode", "rpc", "-e", "/x.ts"], ["--mode", "rpc", "--resume", "-e"], ["--mode", "rpc", "--resume"], ["--mode", "rpc", "--resume", ""],
+    ["--mode", "rpc", "--no-ui"], ["--mode", "rpc", "--", "-e", "/x.ts"], ["--mode", "rpc", "--trusted-extension=/x.ts"], ["--mode", "rpc", "--resume", "s1", "--hook", "/x.ts"]]
+    .map((passthru) => {
+      const built: string[] = buildRpcArgs({ repo, passthru });
+      return { passthru, omp: ompReads(built), args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
+    });
+  const words = ["", "1", "on", "true", "TRUE", "On", " 1 ", "\t true\n", "0", "off", "false", "OFF", "False", " 0 ", "yes", "no", "2", "11", "00", "1 1", "1\u0085", "\ufeff1", "\u00a00", "\u2028off", "o\u0131n", "\u212aon"];
+  const own = (flag: string) => [[], [flag], ["-p", "hi"], ["-p", flag, "hi", flag], ["--", flag], [flag, "--", flag], [`${flag}=1`], [flag.toUpperCase()], [` ${flag}`]];
+  const flagCases = (name: string, flag: string) => [undefined, ...words].flatMap((word) => own(flag).map((passthru) => ({ env: word === undefined ? {} : { [name]: word }, passthru })));
+  const kinds = { chat: chatSession({ codeGraph: false }), chat_code_graph: chatSession({ codeGraph: true }), lane: LANE_SESSION, side: SIDE_SESSION, terminal: TERMINAL_SESSION, agent: AGENT_SESSION };
+  const parts = ["security_extension.ts", "mcp_result_gate.ts", "checkin_extension.ts", "commit_gate_extension.ts", "agent_tools_extension.ts", "convenience_extensions.ts", "vault_redact_extension.ts", "session_guard_extension.ts", "session_config.yml"];
+  const starts = [];
+  for (const [kind, k] of Object.entries(kinds)) {
+    const lists = kind === "agent" ? [null, [], ["write", "task"], ["a,b"], ["write", ""]] : [null, ["write"]];
+    for (const agentTools of lists) for (const missing of [[], ...parts.map((x) => [x]), [parts[0]!, parts[8]!], parts]) {
+      const configs = ["/a.yml"];
+      let args: string[] | null = null;
+      let refused: string | null = null;
+      try {
+        args = sessionArgs({ ...k, repo: "/opt/lucid", configs, ...(agentTools ? { agentTools } : {}) }, (path) => !missing.some((gone) => path.endsWith(`/${gone}`)));
+      } catch (e) { refused = (e as Error).message; }
+      starts.push({ kind, agentTools, missing, configs, refused, args });
+    }
+  }
+  const master = [];
+  for (const hasMain of [false, true]) for (const creator of [false, true]) for (const codeGraph of [false, true]) {
+    const s = cliMasterSession({ hasMain, creator, codeGraph });
+    master.push({ hasMain, creator, codeGraph, protects: s.protects, convenience: s.convenience });
+  }
+  writeFileSync(join(here, "looser.json"), `${JSON.stringify({
+    omp_no_value: [...Object.keys(BOOLEAN_FLAGS), ...Object.keys(OPTIONAL_FLAGS)],
+    session_head: head,
+    session_argv: sessionArgv,
+    rpc,
+    attended: flagCases("LUCID_ATTENDED", "--attended").map((c) => { const r = tuiAttended(c.env, c.passthru); return { ...c, attended: r.attended, rest: r.passthru }; }),
+    engine: flagCases("LUCID_TUI_ENGINE", "--no-engine").map((c) => { const r = tuiEngineWanted(c.env, c.passthru); return { ...c, wanted: r.wanted, rest: r.passthru }; }),
+    session: starts,
+    master,
+  })}\n`);
 } finally {
   for (const dir of [scratch, join(here, ".bun")]) rmSync(dir, { recursive: true, force: true });
 }

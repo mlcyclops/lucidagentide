@@ -30,6 +30,9 @@ on.
 | `desktop/scheduled_jobs.ts` (`storeFile`, and of `loadJobs` what finds one job's `wakeNonce`) | `70ce22e6fce5cb1e2e85f9024d400ced06878cec` | `fd19459c` |
 | `harness/runs/sandbox_exec.ts` (`resolveBackend`, `wrapForProfile`, `sandboxDisclosure`, `proxyChildEnv`, `BwrapBackend`, `seatbeltProfile`, `SeatbeltBackend`, `NoopBackend`, `installFolders`, `readOnlyRoots`, `pathCovered`, `bwrapExecRoot`, `bwrapHostBinds`, the two probes) | `d4298c19af63182777ebae21cd1a302675e526a3` | `fd19459c` |
 | `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
+| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
+| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
+| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -88,6 +91,15 @@ The help text, and what `stats` prints for one session, are compared with files 
   argument, where the TypeScript's `buildAcpArgs` and `buildTuiArgs` always ask the disk. A refusal is a
   `SessionRefusal` value where the TypeScript throws. The refusal of an extension option is two functions: the flag
   that is named, and the sentence without the program's prefix, which the slice that runs the session prints.
+- Stricter than the TypeScript, in three kinds of case (`tests/looser.rs` counts them):
+  - Where the options end (`options_end`): a `--` does not end them when the argument before it is an option that
+    may take it as its value (`--model -- -e x`). An option counts as one that may unless it holds its value
+    (`--model=x`) or is one of omp's options without a value (the list `NO_VALUE`, from the option tables of omp
+    19.6.0, `src/cli/flag-tables.ts`). An extension option before that end is refused.
+  - A `--config` of the user before that end is followed by LUCID's session settings, placed at that end.
+  - `build_rpc_args` takes `--mode rpc` and `--mode rpc --resume <id>`, which is what omp's panel host passes, and
+    refuses every other argument list.
+  `lucid`'s own flags (`--attended`, `--no-engine`) are still taken only before the first `--`, as in the TypeScript.
 - `attended` and `engine_wanted` read their variable with JavaScript's `trim`. The off switch of the attach is read
   under the name the TypeScript launcher reads; its new name (ADR-R012 point 10) comes with the engine slice.
 - `cli_master_session` gives the reason an extension is left out as a value (`Omitted`), not as a sentence: nothing
@@ -125,6 +137,26 @@ From `harness/launcher/lucid_acp.test.ts`: the help flags, the default to the se
 `--mode rpc`, `hub`, `assets`, `resolveOmp` (in `src/cli.rs` and `src/repo.rs`). The TypeScript tests pass runners
 in and check which one ran; here `cli::mode` returns the mode. `tests/lucid.rs` runs the built program against
 `tests/fake_bun.sh`: arguments, environment, working folder, exit code, the two signals, and the refusal without Bun.
+
+The arguments slice (`src/argv.rs`, `src/session_args.rs`, `src/policy.rs`, `src/refusal.rs`): the cases of
+`harness/launcher/lucid_acp.test.ts` for `buildAcpArgs`, `--isolate`, `APPENDED_POLICY`, `buildRpcArgs`,
+`buildTuiArgs` (theme, welcome, the user's own `--config`, the browser approval), the attended flag and the flags
+after `--`; `harness/launcher/omp_start.test.ts` (`sessionArgs`); `desktop/master_extensions.test.ts` and
+`desktop/master_extensions_parity.test.ts`; `harness/launcher/tui_cache_bytes.test.ts`, where the settings files are
+read by their keys and not merged. `tests/args.rs` compares, for the session without an engine, attached to an engine
+without a window and with one, with the user's own `--config`, `acp`, `acp --isolate` and `--mode rpc`, the whole
+argument list with `native/fixtures/lucid-cli/argv.json`, the refusal words with `refusal.json`, and the policy texts
+and the lists of `desktop/master_extensions.ts` with the TypeScript sources of the checkout.
+
+`tests/looser.rs` puts the inputs of `native/fixtures/lucid-cli/looser.json` (the user's arguments with extension
+options in every spelling and place, `--config`, `--`, the panel's arguments, `lucid`'s own flags with their
+variables, every kind of session with files missing, every kind of engine) through the Rust rules and compares with
+what the TypeScript decided for them. A case where Rust starts what the TypeScript refuses, or hands omp other
+arguments, is counted as looser and fails the test. The kinds where Rust is stricter are a list in the test, and a
+kind that is not in it fails the test as well. `looser.json` also holds what omp's own option parser reads out of
+the arguments the TypeScript launcher builds for each case, and omp's list of options without a value: where omp
+would load code that is not LUCID's, or read the user's settings after LUCID's, Rust has to refuse or to differ, and
+`NO_VALUE` has to be omp's list, so a newer omp with other options fails the test once `export.ts` has run.
 
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 

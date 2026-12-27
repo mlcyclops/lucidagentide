@@ -33,9 +33,69 @@ fn is_flag(arg: &str, flag: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }
 
-/// Where omp stops reading options in the user's arguments: at `--`, or at the end.
+/// Where `lucid` stops looking for its own flags in the user's arguments: at the first `--`, or at the
+/// end.
 pub fn passthru_end(args: &[String]) -> usize {
     args.iter().position(|a| a == "--").unwrap_or(args.len())
+}
+
+/// omp's options that never take the argument after them as their value, whatever it is.
+/// `tests/looser.rs` compares them with omp's own tables, as `export.ts` read them.
+pub const NO_VALUE: [&str; 39] = [
+    "--help",
+    "-h",
+    "--version",
+    "-v",
+    "--allow-home",
+    "--continue",
+    "-c",
+    "--from-claude",
+    "--from-codex",
+    "--from-agy",
+    "--no-session",
+    "--no-tools",
+    "--no-lsp",
+    "--no-pty",
+    "--no-judge",
+    "--no-spotlight",
+    "--offline",
+    "--hide-thinking",
+    "--advisor",
+    "--wait-async",
+    "--external-thinking",
+    "--prewalk",
+    "--no-prewalk",
+    "--plan-yolo",
+    "--print",
+    "-p",
+    "--print-thoughts",
+    "--no-extensions",
+    "--no-skills",
+    "--no-rules",
+    "--no-context-files",
+    "--no-title",
+    "--no-ui",
+    "--auto-approve",
+    "--yolo",
+    // These take a value only when it does not start with `-`.
+    "--resume",
+    "-r",
+    "--session",
+    "--restore",
+];
+
+/// Where omp stops reading options in the user's arguments. A `--` ends them, unless the argument before
+/// it is an option that may take it as its value (`--model -- -e x`: omp reads on after the `--`). An
+/// option counts as one that may, unless it holds its value (`--model=x`), is one of omp's options without a value, or is
+/// itself a `--` that was taken as a value: an option this program does not know moves the end later,
+/// never earlier.
+pub fn options_end(args: &[String]) -> usize {
+    let may_take = |a: &String| {
+        a.starts_with('-') && a != "--" && !a.contains('=') && !NO_VALUE.contains(&a.as_str())
+    };
+    (0..args.len())
+        .find(|&i| args[i] == "--" && !(i > 0 && may_take(&args[i - 1])))
+        .unwrap_or(args.len())
 }
 
 /// One start of `lucid acp`.
@@ -85,15 +145,28 @@ pub fn build_acp_args(
 }
 
 /// The omp arguments of the session the browser panel starts (`--mode rpc`): those of `lucid acp`
-/// without the `acp` word, then `passthru`, which holds `--mode rpc` and what the panel's host adds.
+/// without the `acp` word, then `passthru`. The panel's host passes `--mode rpc`, and `--resume <id>`
+/// after it to go on with a session; nothing else is taken, so no option of the caller follows LUCID's
+/// settings.
 ///
 /// # Errors
-/// [`SessionRefusal`] when a protecting file is missing.
+/// [`SessionRefusal`] when a protecting file is missing, or when `passthru` is not one of the two.
 pub fn build_rpc_args(
     repo: &str,
     passthru: &[String],
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, SessionRefusal> {
+    let words: Vec<&str> = passthru.iter().map(String::as_str).collect();
+    let known = match words[..] {
+        ["--mode", "rpc"] => true,
+        ["--mode", "rpc", "--resume", id] => !id.is_empty() && !id.starts_with('-'),
+        _ => false,
+    };
+    if !known {
+        return Err(SessionRefusal::new(
+            "LUCID starts the browser panel's session with --mode rpc and, to go on with one, --resume <id>. It takes no other option there.".to_owned(),
+        ));
+    }
     let mut args = build_acp_args(
         &AcpArgv {
             repo,
@@ -122,8 +195,8 @@ pub struct SessionArgv<'a> {
 /// The omp arguments of the session in a terminal: the session's extensions with LUCID's look, the
 /// policy, then the user's arguments. With an engine the extensions are the engine session's and the
 /// policy is the desktop chat's. The prompt cache settings always load, the browser approval only with
-/// the browser extension, the quiet start only with the welcome. When the user names settings files,
-/// LUCID's session settings follow them once more, because the last file wins.
+/// the browser extension, the quiet start only with the welcome. When the user names settings files
+/// before [`options_end`], LUCID's session settings follow there once more, because the last file wins.
 ///
 /// # Errors
 /// [`SessionRefusal`] when a protecting file is missing.
@@ -132,7 +205,7 @@ pub fn build_session_args(
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, SessionRefusal> {
     let a = assets(o.repo);
-    let end = passthru_end(o.passthru);
+    let end = options_end(o.passthru);
     let terminal = terminal_session();
     let kind = o.engine.unwrap_or(&terminal);
     let mut convenience = kind.convenience.clone();
@@ -174,11 +247,11 @@ pub fn build_session_args(
     Ok(args)
 }
 
-/// The first option before a `--` that names an extension, without its value: `-e`, `--extension`,
-/// `--hook` or `--trusted-extension`. LUCID loads only its own extensions, so the session is not
-/// started with one ([`foreign_extension_refusal`], exit code 2).
+/// The first option before [`options_end`] that names an extension, without its value: `-e`,
+/// `--extension`, `--hook` or `--trusted-extension`. LUCID loads only its own extensions, so the session
+/// is not started with one ([`foreign_extension_refusal`], exit code 2).
 pub fn foreign_extension_flag(passthru: &[String]) -> Option<&'static str> {
-    passthru[..passthru_end(passthru)]
+    passthru[..options_end(passthru)]
         .iter()
         .find_map(|x| EXTENSION_FLAGS.into_iter().find(|f| is_flag(x, f)))
 }
@@ -190,7 +263,7 @@ pub fn foreign_extension_refusal(flag: &str) -> String {
     )
 }
 
-/// Removes `lucid`'s own `flag` from omp's arguments, only before a `--`. Returns whether it was there,
+/// Removes `lucid`'s own `flag` from omp's arguments, only before the first `--`. Returns whether it was there,
 /// and the arguments without it.
 pub fn take_launcher_flag(args: &[String], flag: &str) -> (bool, Vec<String>) {
     let end = passthru_end(args);
@@ -581,6 +654,68 @@ mod tests {
         assert!(!one[0].contains("/work/"));
     }
 
+    // A `--` that omp reads as the value of the option before it does not end the options.
+    #[test]
+    fn a_double_dash_that_is_an_options_value_does_not_end_the_options() {
+        for (args, end) in [
+            (&["-p", "x", "--", "-e"][..], 2),
+            (&["--model", "--", "-e", "x"][..], 4),
+            (&["--model", "--", "--", "-e"][..], 2),
+            (&["--model=x", "--", "-e"][..], 1),
+            (&["--resume", "--", "-e"][..], 1),
+            (&["--", "--model", "--"][..], 0),
+            (&["--new-option", "--", "x"][..], 3),
+            (&["-e", "--"][..], 2),
+            (&[][..], 0),
+        ] {
+            assert_eq!(options_end(&list(args)), end, "{args:?}");
+        }
+        assert_eq!(
+            foreign_extension_flag(&list(&["--model", "--", "-e", "x"])),
+            Some("-e")
+        );
+        assert_eq!(
+            foreign_extension_flag(&list(&["--append-system-prompt", "--", "--hook=/x.ts"])),
+            Some("--hook")
+        );
+        // The user's settings after such a `--` are settings to omp, so LUCID's follow them.
+        let args = session(&["--model", "--", "--config", "/mine.yml"], None);
+        assert_eq!(
+            args[args.len() - 6..],
+            [
+                "--model".to_owned(),
+                "--".to_owned(),
+                "--config".to_owned(),
+                "/mine.yml".to_owned(),
+                "--config".to_owned(),
+                session_config()
+            ]
+        );
+    }
+
+    #[test]
+    fn the_panels_session_takes_only_its_hosts_two_argument_lists() {
+        assert!(build_rpc_args(REPO, &list(&["--mode", "rpc"]), &all).is_ok());
+        for other in [
+            &["--mode", "rpc", "--config", "u.yml"][..],
+            &["--mode", "rpc", "--resume", "s1", "--config", "u.yml"][..],
+            &["--mode", "rpc", "--resume", "-e"][..],
+            &["--mode", "rpc", "--resume", ""][..],
+            &["--mode", "rpc", "--resume"][..],
+            &["--mode", "rpc", "-e", "/x.ts"][..],
+            &["--mode", "rpc-ui"][..],
+            &["--mode=rpc"][..],
+            &[][..],
+        ] {
+            let refusal = build_rpc_args(REPO, &list(other), &all).expect_err("no start");
+            assert_eq!(
+                refusal.to_string(),
+                "LUCID starts the browser panel's session with --mode rpc and, to go on with one, --resume <id>. It takes no other option there.",
+                "{other:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_missing_protecting_file_starts_no_mode() {
         let gone = |p: &str| !p.ends_with("mcp_result_gate.ts");
@@ -592,7 +727,7 @@ mod tests {
         };
         for refusal in [
             build_acp_args(&ACP, &gone),
-            build_rpc_args(REPO, &[], &gone),
+            build_rpc_args(REPO, &list(&["--mode", "rpc"]), &gone),
             build_session_args(&none, &gone),
         ] {
             let text = refusal.expect_err("no start").to_string();
