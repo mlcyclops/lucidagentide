@@ -1,0 +1,1 @@
+{"session":{"path":"~/session.jsonl","model":"claude-haiku-4-5","turns":3,"window":200000,"current":121984,"peak":121984,"contextFill":0.60992,"prompts":[10500,10000,121984],"cache":{"read":139000,"write":750,"fresh":2734,"hit":0.9755481317200527},"cost":0.0800004,"started":"2026-01-01T00:00:00Z"}}

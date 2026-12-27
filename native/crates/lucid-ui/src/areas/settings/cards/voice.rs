@@ -27,8 +27,9 @@ use super::super::form::{
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
+use crate::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 /// `KEY_NOT_SAVED` in app.ts.
 const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was saved. Check that you are signed in to this account's keychain, then try again.";
@@ -294,6 +295,7 @@ impl Voice {
             match reply_data(r) {
                 Some(d) => {
                     self.adopt(&d);
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     if self.patch_kind.1 {
                         self.reload_voices(ctx);
                     }
@@ -464,6 +466,7 @@ impl Voice {
                     if let Some(st) = &mut self.st {
                         "dots-tts".clone_into(&mut st.tts);
                     }
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     self.endpoints.reload(ctx);
                     self.new_engine_voices();
                     let at = if url.is_empty() {
@@ -925,14 +928,15 @@ fn progress(ui: &mut Ui, share: f32, label: &str) {
 }
 
 impl Card for Voice {
+    /// A save lands, and tells the conversation, with Settings closed too.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.land(ctx);
     }
 
-    // Kept while the key is being saved, so its answer is still told.
+    /// Kept while a save (a setting, an endpoint, the key) is in flight, so its reply still lands.
     fn reopen(&mut self) -> bool {
         self.el_key.0.clear();
-        self.key.busy()
+        self.key.busy() || self.patch.busy() || self.activate.busy()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
@@ -1058,6 +1062,11 @@ impl Voice {
                     ..n
                 };
             }
+            // The conversation's microphone and speech follow the press, not the save.
+            ctx.raise(ShellEvent::of(VoiceFlagsSet {
+                auto: fp.auto,
+                conversation: fp.conv,
+            }));
             let mut body = Map::new();
             for (k, v) in [
                 ("ttsAutoSpeak", fp.auto),

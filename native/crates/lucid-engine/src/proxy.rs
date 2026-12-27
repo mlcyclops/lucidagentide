@@ -31,6 +31,7 @@ use tokio::time::{Sleep, sleep, timeout};
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
@@ -141,6 +142,8 @@ pub struct FrontDoor {
     reports: Option<Arc<Reports>>,
     /// The group `usage`, for when the table gives it to this program.
     usage: Option<Arc<Usage>>,
+    /// The group `incidents`, for when the table gives it to this program.
+    incidents: Option<Arc<Incidents>>,
     /// The group `voice`, for when the table gives it to this program.
     voice: Option<Arc<Voice>>,
     compare: Option<Arc<Compare>>,
@@ -166,6 +169,7 @@ impl FrontDoor {
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             usage: None,
+            incidents: None,
             voice: None,
             compare: None,
             bundled: None,
@@ -188,6 +192,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_usage(mut self, usage: Arc<Usage>) -> Self {
         self.usage = Some(usage);
+        self
+    }
+
+    /// Answers the routes of the group `incidents` with `incidents` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_incidents(mut self, incidents: Arc<Incidents>) -> Self {
+        self.incidents = Some(incidents);
         self
     }
 
@@ -309,7 +321,7 @@ impl FrontDoor {
         let owners = self.owners.borrow();
         let group = owners.group_of(method, path);
         let known = |g: &Group| {
-            ["usage", "bundled", "voice", "reports"]
+            ["usage", "bundled", "voice", "reports", "incidents"]
                 .into_iter()
                 .find(|n| *n == g.name())
         };
@@ -352,6 +364,9 @@ impl FrontDoor {
             calls
                 .mark(request.headers_mut())
                 .map_err(|_| Refusal::NotServed)?;
+        }
+        if owner == Some(Owner::Rust) && name == Some("incidents") {
+            return self.start_incidents(request, &path);
         }
         let (is_usage, is_bundled, is_voice, is_reports) = (
             name == Some("usage"),
@@ -513,6 +528,56 @@ impl FrontDoor {
             };
             Ok(data_reply(usage.answer(read, id).await))
         }))
+    }
+
+    /// A request of the group `incidents`, which this program answers.
+    fn start_incidents(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let asked = asked(&request, path);
+        let plan = incidents::Incidents::plan(asked.method, asked.path, asked.query);
+        let (Some(incidents), Some(plan)) = (self.incidents.as_ref(), plan) else {
+            return Err(Refusal::NotServed);
+        };
+        if !incidents.opens(asked.token) {
+            return Err(Refusal::Unauthorized);
+        }
+        Ok(Started::Own(self.incidents(
+            Arc::clone(incidents),
+            plan,
+            request,
+        )))
+    }
+
+    /// This program's answer to a request of the group `incidents`, once its body is in.
+    fn incidents(
+        &self,
+        incidents: Arc<Incidents>,
+        plan: incidents::Plan,
+        request: Request<Incoming>,
+    ) -> Own {
+        let limit = self.limits.body;
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+            wait: self.limits.body_wait,
+            pause: None,
+        };
+        tokio::spawn(async move {
+            let body = upload
+                .collect()
+                .await
+                .map_err(|e| upload_refusal(&*e, limit))?
+                .to_bytes();
+            let answer = tokio::task::spawn_blocking(move || incidents.answer(plan, &body))
+                .await
+                .map_err(|e| Refusal::Broken(e.to_string()))?;
+            Ok(if answer.status == StatusCode::OK {
+                data_reply(Bytes::from(answer.body))
+            } else {
+                // `Response.json` of the engine.
+                reply(answer.status, "application/json;charset=utf-8", answer.body)
+            })
+        })
     }
 
     /// This program's own answer to a Whisper route of the group `voice`.
