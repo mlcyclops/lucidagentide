@@ -7186,3 +7186,40 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## P-DESK.POLISH1: scheduled runs with a model, history and HTML report (ADR-0860); Fleet restore, the lane mic, plugin apps in the browser, Preview mute (ADR-0861)
+- **shipped (2026-12-24):** a schedule picks its model (starts on the main composer's), lists its last 50 runs with the report path, and can write an HTML report drawn by LUCID from the agent's `lucid-report` block (tables, charts, lucid-sketch diagrams) and open it; Change folder sits below Activate; Side by Side comes back from Minimize as it was; the lane mic is Send's size inside the prompt box with its waveform; plugin apps are laid out at desktop width in Preview and open in the OS browser; Preview has a Mute button; `make demo-P-DESK.POLISH1`.
+- **stubbed:** no packaged-app run; the report's auto-open is off in QA engines, so opening it was checked by command only.
+- **next:** a signed Pathfinder package with the map fix (its own repo's PR), then a packaged-build pass over the plugin tabs.
+- **shipped (2026-12-23):** P-POLICY.1 (ADR-0840): a multi-line command is rated like any other compound command; host lists apply in every egress posture via the pure `egressDecide`.
+- **stubbed:** none.
+- **next:** the same two rules in the Rust policy port, on its own branch.
+## P-SCANPROC.1: the scanner's Python runs with its own environment
+- **shipped (2026-12-23):** the scanner sidecar starts with `-E -s -B` and only PATH, the home, temp, system root, locale and SCANNER_* variables; a broken pipe or exit refuses every waiting scan at once and the next scan starts a new sidecar.
+- **stubbed:** none.
+- **next:** a Windows and macOS packaged run of the scanner start.
+- **shipped (2026-12-23):** P-GOAL.15 (ADR-0845): loop memory, reports and the run log are plain files in the real workspace loops folder; links, hard links, FIFOs and oversize files are refused, moves never replace, the run log reads its last 8 MiB.
+- **stubbed:** none; Windows was not run here.
+- **next:** a Windows CI run of the goal_memory tests.
+- **shipped (2026-12-23):** P-COLLAB.22 (ADR-0847): hosting a share, engine relay or direct peer-to-peer, checks the managed relay list like the join path; reconnects are checked again; the loopback embedded relay follows allowServe and allowedBinds.
+- **stubbed:** none.
+- **next:** run the Share dock demo (desktop/scripts/demo_p_collab_22.mjs) on Windows.
+- **shipped (2026-12-23):** P-FLEET.L21 (ADR-0846): a typed clone token stays with the host it was typed for in both New agent forms, the engine refuses it elsewhere, the auth header is scoped to the address origin with same-origin rename follow, and the Settings token goes only to the public hosts.
+- **stubbed:** the Rust app on staging still sends `pat` without `patHost`.
+- **next:** send `patHost` from lucid-api workspace clone and fleet spawn on staging.
+- **shipped (2026-12-23):** P-POLICY.5 (ADR-0844): the machine file and Group Policy win over `LUCID_MANAGED_CONFIG`; a policy that is present and cannot be read is the strictest policy, and the window says so with the reason at start and in Settings; every setting of the wrong type has its strictest value; shared cases for the Rust engine, `demo_p_policy_5.mjs` wide and narrow, dark and light.
+- **stubbed:** none.
+- **next:** the Rust engine reads `desktop/fixtures/policy_cases/policy_file.json` and follows the same rules.
+## P-REPORT.12 (ADR-0851): LUCID's own git on the user's repositories goes through host git
+- **shipped (2026-12-23):** the report, the change graph, the goal loop's scopes, the vault's .env scan, the code activity count and the Agent folder repair use host git; the report fetches https and ssh origins into a copy LUCID keeps, names what it did not read, and shows origins without user info.
+- **stubbed:** none.
+- **next:** the same rule in the Rust port of the report collector.
+
+## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request
+- **shipped (2026-12-23):** each Fleet request has an id, and `/api/fleet/answer` answers the request it names; every window shows the open request when it has changed.
+- **stubbed:** nothing.
+- **next:** nothing planned.
+
+## Release cut: v2.8.2-beta.5 (prerelease): scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes
+- **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
+- **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.

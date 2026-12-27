@@ -33,5 +33,16 @@ lucid-ui-kit = { workspace = true, features = ["kittest"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = "0.30"
 
+# The core smoke test's own desktop (tests/core_smoke): all three are in the app's tree already.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+png.workspace = true
+x11rb = { version = "0.13", features = ["xtest"] }
+zbus = "5"
+
+[[test]]
+name = "core_smoke"
+path = "tests/core_smoke/main.rs"
+harness = false
+
 [lints]
 workspace = true

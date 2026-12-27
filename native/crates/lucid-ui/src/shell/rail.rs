@@ -94,7 +94,7 @@ const ITEMS: &[Item] = &[
     item(
         "spark",
         "Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you",
-        Press::Old("agentBuilder"),
+        Press::Open(AreaId::AgentBuilder),
     ),
     item(
         "bulb",

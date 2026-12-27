@@ -57,7 +57,6 @@ interface FakeOpts {
 function fakeDeps(o: FakeOpts = {}): { deps: FolderRunDeps<FolderState, Job>; s: Fake } {
   const s: Fake = { settings: {}, jobs: [], journal: null, phases: [], audits: [], maps: [], holds: 0, restarts: 0 };
   const deps: FolderRunDeps<FolderState, Job> = {
-    git: () => "git",
     lanes: o.lanes ?? (async () => []),
     main: {
       folder: () => s.settings.workspace ?? join(tmpdir(), "lucid-agent-folder-nowhere"),

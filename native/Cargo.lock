@@ -3010,11 +3010,14 @@ dependencies = [
  "lucid-ui-kit",
  "lucid-updater",
  "lucid-webview",
+ "png",
  "rfd",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "winit",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]

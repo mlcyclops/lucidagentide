@@ -1142,11 +1142,13 @@ function buildView(): HTMLElement {
           <div class="fleet-queue" data-fleet-queue data-viz-panel-queue hidden></div>
           <div class="fleet-attach" data-viz-panel-attach hidden></div>
           <div class="att-tray fleet-files" data-viz-panel-files hidden></div>
-          ${waveChipHtml("data-viz-panel-wave")}
           <form class="fleet-compose viz-panel-ask" data-viz-panel-form>
             <button type="button" class="fleet-card-btn fleet-plus" data-viz-panel-plus aria-label="Add files or a folder" data-tip="${tipAttr(`Add \u00b7 ${modCombo("U")}`, "Files, photos or a folder for this agent's next prompt. Each file is copied and scanned before it goes. You can also paste or drop them on this panel.")}">${icon("plus", 13)}</button>
-            <textarea class="fleet-input" data-viz-panel-input rows="1" spellcheck="false" aria-label="Message this agent"></textarea>
-            <button type="button" class="fleet-card-btn fleet-mic" data-viz-panel-mic data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
+            <div class="fleet-prompt">
+              <textarea class="fleet-input" data-viz-panel-input rows="1" spellcheck="false" aria-label="Message this agent"></textarea>
+              ${waveChipHtml("data-viz-panel-wave")}
+              <button type="button" class="fleet-card-btn fleet-mic" data-viz-panel-mic data-tip="${esc(micButtonTip())}">${icon("mic", 15)}</button>
+            </div>
             <button type="submit" class="fleet-card-btn fleet-send" data-viz-panel-send aria-label="Send">${icon("send", 13)}</button>
           </form>
           <p class="viz-panel-note" data-viz-panel-note role="status"></p>

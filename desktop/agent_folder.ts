@@ -35,9 +35,9 @@
 
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { hostGit } from "./host_git.ts";
 import { CLONE_ROOT } from "./workspace.ts";
 
 export type FolderMode = "point" | "copy" | "move";
@@ -449,12 +449,9 @@ async function renameInto(from: string, to: string, top: string | null, doRename
   }
 }
 
-/** `git worktree repair` in `cwd`, async. False when git failed (the folder moved; git can still be repaired by hand). */
-function gitRepair(git: string, cwd: string): Promise<boolean> {
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  execFile(git, ["worktree", "repair"], { cwd, timeout: 20_000, windowsHide: true }, (err) => resolve(!err));
-  return promise;
-}
+/** `git worktree repair` in `cwd`, through host_git.ts. False when git failed or was not run on this repository (the
+ *  folder moved; git can still be repaired by hand). */
+const gitRepair = async (cwd: string): Promise<boolean> => (await hostGit(cwd, ["worktree", "repair"], { timeoutMs: 20_000, top: true })).ok;
 
 // ── LUCID's own state ────────────────────────────────────────────────────────────────────────────────────
 
@@ -539,8 +536,6 @@ export interface FolderLane { name: string; cwd: string; status: string }
 /** Everything outside the folder a change touches, injected so the route, the start-up recovery and the tests share
  *  one path. */
 export interface FolderRunDeps<S extends FolderState = FolderState, J extends JobLike = JobLike> {
-  /** The git executable (sandbox_exec.gitExe in production). */
-  git(): string;
   /** The live Fleet lanes. */
   lanes(): Promise<readonly FolderLane[]>;
   main: {
@@ -662,7 +657,7 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   prog.phase = "repointing";
   let worktrees: FolderChangeResult["worktrees"] = null;
   if (mode === "copy" && hasWorktrees(to)) worktrees = await rm(join(to, ".git", "worktrees"), { recursive: true, force: true }).then(() => "dropped" as const, () => null);
-  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(deps.git(), to)) worktrees = "repaired";
+  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(to)) worktrees = "repaired";
   const files = req.rewrite ? await rewriteAgentFiles(to, from, to) : { changed: [], failed: [] };
   let leftover: string | undefined;
   if (mode === "move" && how === "copy") {

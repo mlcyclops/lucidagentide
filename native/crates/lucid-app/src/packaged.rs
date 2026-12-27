@@ -193,10 +193,16 @@ pub(crate) fn backup_once(omp: &Path, data: &Path, day: &str) -> Result<Option<P
     let made = if to.exists() || there.is_empty() {
         None
     } else {
+        // Under another name until it is whole: a folder with the real name counts as the copy, also after the app was
+        // ended in the middle of it. The same name every day, so that what is left of it is found and removed.
+        let part = omp.join("lucid-preview-backup.part");
         let copy = || -> std::io::Result<()> {
-            private_dir(&to)?;
+            if part.exists() {
+                std::fs::remove_dir_all(&part)?;
+            }
+            private_dir(&part)?;
             for f in &there {
-                let (from, copy) = (omp.join(f), to.join(f));
+                let (from, copy) = (omp.join(f), part.join(f));
                 if let Some(dir) = copy.parent() {
                     private_dir(dir)?;
                 }
@@ -210,10 +216,10 @@ pub(crate) fn backup_once(omp: &Path, data: &Path, day: &str) -> Result<Option<P
                 // `fs::copy` keeps the mode; said again, for a system where it does not.
                 std::fs::set_permissions(&copy, meta.permissions())?;
             }
-            Ok(())
+            std::fs::rename(&part, &to)
         };
         if let Err(e) = copy() {
-            let _ = std::fs::remove_dir_all(&to);
+            let _ = std::fs::remove_dir_all(&part);
             return Err(format!(
                 "Lucid Agent (Rust) did not start: it could not copy your settings, keys and jobs to {} before its first start ({e}).",
                 to.display()
@@ -551,6 +557,32 @@ mod tests {
             "the older copy"
         );
         assert!(!to.join(SHARED[2]).exists());
+    }
+
+    /// The app was ended while it copied: the next start copies all three, on the same day and on another one.
+    #[test]
+    fn a_copy_that_was_cut_off_is_made_again() {
+        for day in ["2026-12-24", "2026-12-25"] {
+            let (omp, data) = shared_home(&format!("cut-{day}"));
+            // A first start that cannot remember it is done; then what it copied is cut down to one file.
+            std::fs::create_dir_all(data.parent().unwrap()).unwrap();
+            std::fs::write(&data, "no folder").unwrap();
+            backup_once(&omp, &data, "2026-12-24").unwrap_err();
+            std::fs::remove_file(&data).unwrap();
+            let left = omp.join("lucid-preview-backup.part");
+            std::fs::rename(omp.join("lucid-preview-backup-2026-12-24"), &left).unwrap();
+            std::fs::remove_file(left.join(SHARED[1])).unwrap();
+            std::fs::write(left.join(SHARED[0]), "half").unwrap();
+
+            let to = backup_once(&omp, &data, day).unwrap().expect("a backup");
+            for f in SHARED {
+                assert_eq!(
+                    std::fs::read_to_string(to.join(f)).unwrap(),
+                    format!("text of {f}")
+                );
+            }
+            assert!(!left.exists(), "nothing half is left");
+        }
     }
 
     #[cfg(unix)]
