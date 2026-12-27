@@ -46,6 +46,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
@@ -227,18 +228,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Attach(_) => None,
         Target::Start(command) => {
             let nonce = nonce()?;
-            let (first, told) = match told {
-                Some(told) => (FirstStart::GiveUp, told),
-                // As an engine does that is given no token.
-                None => (
-                    FirstStart::Repeat,
-                    Told {
-                        main_token: random_hex::<32>()?,
-                        ..Told::default()
-                    },
-                ),
-            };
+            let (first, told) = first_start(told)?;
             let home = std::env::home_dir().ok_or("there is no home folder")?;
+            let reports = reports::Config::new(
+                home.clone(),
+                command.folder.clone(),
+                |name| std::env::var(name).ok(),
+                told.main_token.clone(),
+            );
+            door = door.with_reports(Arc::new(Reports::new(reports)));
             let group = Config::new(
                 home,
                 command.folder.clone(),
@@ -295,6 +293,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
+/// start is tried again.
+fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>> {
+    Ok(match told {
+        Some(told) => (FirstStart::GiveUp, told),
+        None => (
+            FirstStart::Repeat,
+            Told {
+                main_token: random_hex::<32>()?,
+                ..Told::default()
+            },
+        ),
+    })
 }
 
 /// Reads `file` again for each line `owners` on standard input.

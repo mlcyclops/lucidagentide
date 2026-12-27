@@ -3076,9 +3076,11 @@ dependencies = [
  "jiff",
  "libc",
  "lucid-base",
+ "lucid-jobs",
  "lucid-media",
  "lucid-models",
  "lucid-session",
+ "lucid-settings",
  "lucid-shell",
  "lucid-skills",
  "rusqlite",
@@ -3158,6 +3160,7 @@ dependencies = [
  "lucid-policy",
  "lucid-vault",
  "regex",
+ "rustix 1.1.6",
  "serde_json",
  "tokio",
  "url",
@@ -3213,6 +3216,7 @@ dependencies = [
  "lucid-models",
  "lucid-policy",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

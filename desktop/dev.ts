@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
 import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { ownPidAlive, TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -133,11 +134,11 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
@@ -174,6 +175,7 @@ import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHo
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
+import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
@@ -253,6 +255,12 @@ import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui,
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
+import { migrateLegacySettings, settingsFile } from "./settings_store.ts"; // ADR-0837
+
+// ADR-0837: the settings file lives in the data root. Electron main copies it there before spawning this engine;
+// an engine `lucid job wake` started (no main) copies it here, before anything below reads a setting. The Creator
+// build never kept settings in ~/.omp.
+if (!flavorInfo(resolveBuildFlavor(process.env)).creatorBuild) migrateLegacySettings();
 
 // ADR-0088/0089: the /api/settings payload — profile + attribution + the cosmetic role/tour state.
 // `role` is null until the user has EXPLICITLY chosen one (so the renderer can fire the first-run role
@@ -1980,6 +1988,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
   "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
@@ -2040,6 +2049,7 @@ const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
+  webSearch: laneWebSearch, // P-ASK.2 (ADR-0863)
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
@@ -2060,6 +2070,43 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
 });
+// P-TUI.1: an attached `lucid tui` is a channel client of fleet.channels (tui-<random>), alive while its pid is.
+// Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
+// An engine `lucid tui` started for itself (LUCID_TUI_SPAWNED=1) lives while TUI clients do: it stops when the last
+// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
+// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, /api/tui/attach answers 503.
+const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1" && !HAS_MAIN;
+delete process.env.LUCID_TUI_SPAWNED;
+const TUI_FIRST_ATTACH_MS = 60_000;
+let tuiStopping = false;
+const stopTuiSpawned = (why: string): void => {
+  if (!TUI_SPAWNED || tuiStopping || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  tuiStopping = true;
+  console.log(`[tui] ${why}; stopping the engine lucid tui started`);
+  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+};
+const tuiClients = new TuiClients({
+  channels: fleet.channels,
+  pidAlive: ownPidAlive,
+  startId: processStartIdAsync,
+  onEmpty: () => stopTuiSpawned("the last lucid tui left"),
+  engineEnv: () => process.env,
+  endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
+  capabilities: () => ({ browser: HAS_MAIN, secretIntake: false, creator: BUILD.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent }),
+  // A lifecycle record: attach, detach and reaped all describe a client coming or going, none is a refusal.
+  audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: "allow", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
+  secrets: () => [AGENT_TOKEN, TOKEN],
+});
+// Every 5 s: a gone pid, or a reused one (start time changed), ends its client. The start time is read here only, by an
+// awaited `ps` on macOS, never on a request. A sweep still running skips the next tick.
+let tuiSweeping = false;
+setInterval(() => {
+  if (tuiSweeping) return;
+  tuiSweeping = true;
+  void tuiClients.sweep().finally(() => { tuiSweeping = false; });
+}, 5_000).unref();
+if (TUI_SPAWNED) setTimeout(() => stopTuiSpawned("no lucid tui attached"), TUI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
@@ -3218,7 +3265,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
+  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && tuiClients.isTui(channel.laneId) && !tuiClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3227,6 +3274,22 @@ return Bun.serve({
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
     // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    // P-TUI.1: /api/tui/attach takes the UI token in the x-lucid-token header ONLY (no ?t=, no agent token, no
+    // controller, no channel) and refuses anything a browser sent (Origin or Sec-Fetch-*), same-host included.
+    if (p === "/api/tui/attach") {
+      if (!tuiAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
+      const body = await req.json().catch(() => null) as { pid?: unknown; clientId?: unknown } | null;
+      if (req.method === "POST") {
+        if (tuiStopping) return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 });
+        const r = await tuiClients.attach(body?.pid);
+        if ("error" in r) return Response.json({ ok: false, error: r.error }, { status: r.status });
+        // The stop was decided while the start time was read: hand nothing out.
+        if (tuiStopping) { tuiClients.detach(r.clientId); return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 }); }
+        return Response.json(r);
+      }
+      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: tuiClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
+      return new Response("method not allowed", { status: 405 });
+    }
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
     const internal = await handleInternal(req, p, INTERNAL_CALLS); if (internal) return internal; // its own token, on the socket file only
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
@@ -4430,6 +4493,16 @@ return Bun.serve({
       // P-JEV.5 (ADR-0416): a FAILED judgment by a local model counts against it; from the second failure the
       // model is banned (left out of the chain at the next spawn; the child skips it at once). P-JEV.6
       // (ADR-0421): a judge whose account says the model does not exist is banned from that one answer.
+      // P-EGRESS.3 (ADR-0864): `target` is "master" or the lane that asks; any other omp has nobody to ask.
+      if (p === "/api/agent/web-read" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; targets?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "read").slice(0, 80);
+        const targets = parseWebTargets(b.targets);
+        if (!targets) return json({ ok: false, error: "no web address given" });
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
         if (report?.error) {
@@ -5115,7 +5188,7 @@ return Bun.serve({
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
           crashDumpDir: reportedCrashDumpDir(process.env.LUCID_CRASH_DUMP_DIR), // set by main only when its reporter started
-          settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
+          settingsFile: settingsFile(),
           personalDir: personalBaseDir(),
           platform: process.platform,
           capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
@@ -8805,6 +8878,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${ENGINE_PORT}/api/tool/meta
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph

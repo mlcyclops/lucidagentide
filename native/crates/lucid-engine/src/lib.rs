@@ -3,7 +3,7 @@
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It passes every request on except those of a group the owner table gives to
-//! it.
+//! it: the groups `usage` ([`usage`]) and, in part, `reports` ([`reports`]).
 //!
 //! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`]
 //! passes requests on, over connections it keeps, and [`engine`] starts the TypeScript engine and starts it again when
@@ -38,6 +38,7 @@ pub mod owners;
 pub mod parent;
 pub mod proof;
 pub mod proxy;
+pub mod reports;
 pub mod start_line;
 pub mod usage;
 pub mod voice;
