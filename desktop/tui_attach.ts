@@ -31,8 +31,9 @@ export interface TuiAttachDeps {
   channels: { register(id: string, key: unknown): void; forget(id: string): void };
   /** True only for a live pid this user may signal (see ownPidAlive). */
   pidAlive: (pid: number) => boolean;
-  /** What tells a process apart from a later one with the same pid (lane_holder processStartId); null: unreadable. */
-  startId: (pid: number) => string | null;
+  /** What tells a process apart from a later one with the same pid (lane_holder processStartIdAsync); null:
+   *  unreadable. Awaited at attach and in the sweep only, never on a channel request. */
+  startId: (pid: number) => Promise<string | null>;
   engineEnv: () => Record<string, string | undefined>;
   endpointFile: () => string | null;
   capabilities: () => TuiCapabilities;
@@ -46,16 +47,13 @@ export interface TuiAttachDeps {
 
 export interface TuiAttachReply { clientId: string; env: Record<string, string>; capabilities: TuiCapabilities }
 
-/** How often a client's start time is read again (darwin reads it with `ps`); kill(pid, 0) runs on every check. */
-const START_RECHECK_MS = 5_000;
-
 /** `process.kill(pid, 0)` succeeds: the pid exists and this user may signal it. EPERM (another user's process) is
  *  not alive for a TUI client, unlike engine discovery's pidAlive. */
 export function ownPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-interface Client { pid: number; start: string; checkedAt: number }
+interface Client { pid: number; start: string }
 
 export class TuiClients {
   readonly #deps: TuiAttachDeps;
@@ -65,11 +63,11 @@ export class TuiClients {
 
   get size(): number { return this.#clients.size; }
 
-  attach(pid: unknown, now: number = Date.now()): TuiAttachReply | { error: string; status: 400 | 409 } {
+  async attach(pid: unknown): Promise<TuiAttachReply | { error: string; status: 400 | 409 }> {
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 1) return { error: "pid must be an integer above 1", status: 400 };
     if (!this.#deps.pidAlive(pid)) return { error: "pid is not alive", status: 409 };
-    const start = this.#deps.startId(pid);
-    if (start === null) return { error: "pid start time unreadable", status: 409 };
+    const start = await this.#deps.startId(pid);
+    if (start === null || !this.#deps.pidAlive(pid)) return { error: "pid start time unreadable", status: 409 };
     const key = mintChannelKey();
     const clientId = TUI_CLIENT_PREFIX + randomBytes(8).toString("hex");
     const secrets = (this.#deps.secrets?.() ?? []).filter((s) => s.length > 0);
@@ -83,7 +81,7 @@ export class TuiClients {
     const endpoint = this.#deps.endpointFile();
     if (endpoint) env[ENDPOINT_ENV] = endpoint;
     this.#deps.channels.register(clientId, key);
-    this.#clients.set(clientId, { pid, start, checkedAt: now });
+    this.#clients.set(clientId, { pid, start });
     this.#deps.audit("attach", clientId, pid);
     return { clientId, env, capabilities: this.#deps.capabilities() };
   }
@@ -101,23 +99,30 @@ export class TuiClients {
   /** Whether `id` is a registered TUI client (by registration, never by its prefix: a lane may be named tui-...). */
   isTui(id: string): boolean { return this.#clients.has(id); }
 
-  /** Whether client `id` still runs as the process that attached; a dead or replaced one is forgotten. */
-  alive(id: string, now: number = Date.now()): boolean {
+  /** Request path, cheap: whether client `id`'s pid is still a process this user may signal (kill(pid, 0), no
+   *  child process). A gone one is forgotten. A reused pid is caught by sweep(). */
+  alive(id: string): boolean {
     const c = this.#clients.get(id);
     if (!c) return false;
-    let ok = this.#deps.pidAlive(c.pid);
-    if (ok && now - c.checkedAt >= START_RECHECK_MS) {
-      ok = this.#deps.startId(c.pid) === c.start;
-      c.checkedAt = now;
-    }
-    if (ok) return true;
-    this.#forget(id);
-    this.#deps.audit("reaped", id, c.pid);
-    this.#leftOne();
+    if (this.#deps.pidAlive(c.pid)) return true;
+    this.#reap(id, c);
     return false;
   }
 
-  sweep(now: number = Date.now()): void { for (const id of [...this.#clients.keys()]) this.alive(id, now + START_RECHECK_MS); } // the sweep always rereads the start time
+  /** Timer path: forget every client whose pid is gone or whose start time changed (a reused pid), or cannot be
+   *  read (fail-closed). */
+  async sweep(): Promise<void> {
+    for (const [id, c] of [...this.#clients]) {
+      const ok = this.#deps.pidAlive(c.pid) && (await this.#deps.startId(c.pid)) === c.start;
+      if (!ok && this.#clients.get(id) === c) this.#reap(id, c);
+    }
+  }
+
+  #reap(id: string, c: Client): void {
+    this.#forget(id);
+    this.#deps.audit("reaped", id, c.pid);
+    this.#leftOne();
+  }
 
   #forget(id: string): void { this.#clients.delete(id); this.#deps.channels.forget(id); }
   #leftOne(): void { if (this.#clients.size === 0) this.#deps.onEmpty?.(); }

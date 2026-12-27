@@ -223,6 +223,9 @@ const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["
 // P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
 // can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
+// P-TUI.1 (ADR-0868): the prompt-cache and compaction settings, split out of acp_config.yml so `lucid tui` loads the
+// same file; loaded right after ACP_CONFIG, so the merged settings are the ones acp_config.yml alone gave before.
+const CACHE_CONFIG = repoAsset("harness", "omp", "cache_config.yml");
 
 /** The `--config` overlays EVERY omp child gets (master, util, fleet lane): the static isolation overlay
  *  (present-only, fail-open on a non-security knob: the gate still scans every call) and then the LUCID
@@ -233,7 +236,7 @@ const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
  *  lockdown is CUI backflow, so "could not pin" must never degrade to "unpinned". */
 async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<string[]> {
   enforceOneActiveAccounts();
-  const args = existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : [];
+  const args = [...(ACP_CONFIG && existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : []), ...(CACHE_CONFIG && existsSync(CACHE_CONFIG) ? ["--config", CACHE_CONFIG] : [])];
   const overlay = judgmentOverlayFile();
   const plan = judgePlan();
   writeJudgmentOverlay(overlay, plan.chain); // throws -> the caller's spawn rejects, named

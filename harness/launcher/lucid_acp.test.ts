@@ -632,7 +632,7 @@ test("runTui welcome ON: spawned argv includes welcome -e after theme and --conf
   const themeIdx = spawnArgs.findIndex((x) => x.endsWith("lucid_theme_extension.ts"));
   expect(welcomeIdx).toBeGreaterThan(-1);
   expect(welcomeIdx).toBeGreaterThan(themeIdx);
-  // a --config followed by lucid_tui.config.yml (after acp_config.yml and lucid_tui_session.yml, P-TUI.1)
+  // a --config followed by lucid_tui.config.yml (after cache_config.yml, P-TUI.1)
   const configs = spawnArgs.flatMap((x, i) => (x === "--config" ? [spawnArgs[i + 1]!] : []));
   expect(configs.some((c) => /lucid_tui\.config\.yml$/.test(c))).toBe(true);
 });

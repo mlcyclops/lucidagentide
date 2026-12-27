@@ -6,7 +6,8 @@
 // omp has no scripted provider selectable from its command line (its mock provider is test-only), so this step needs
 // a real model and the operator's omp sign-in: it runs only with LUCID_TUI_CACHE_DEMO=1 and costs two short turns.
 // It uses the real launcher (gate, scanner preflight, sandbox) with --no-engine, in a scratch folder:
-//   [1] omp resolves the launcher's --config files to cacheKeepalive false, idle compaction off, ask on
+//   [1] omp resolves the launcher's --config files to cacheKeepalive false, idle compaction off, and omp's own ask,
+//       edit mode and tool approvals (Ruling 3: the terminal loads cache_config.yml and its quiet overlay only)
 //   [2] turn 1 (`lucid tui -p`) and turn 2 (`lucid tui -c -p`, same session) both answer
 //   [3] the session file shows cacheRead > 0 on turn 2: the prefix the first turn wrote was read back
 //   [4] no cache keepalive request (`cache_touch`) in omp's log for the run
@@ -38,12 +39,12 @@ const started = Date.now();
 
 try {
   console.log("[1] the launcher's overlays, as omp resolves them");
-  const argv = buildTuiArgs({ gate: a.gate, acpConfig: a.acpConfig, tuiSession: a.lucidTuiSession, quietConfig: a.lucidTuiConfig });
+  const argv = buildTuiArgs({ gate: a.gate, cacheConfig: a.cacheConfig, quietConfig: a.lucidTuiConfig });
   const configs = argv.flatMap((x, i) => (x === "--config" ? ["--config", argv[i + 1]!] : []));
-  const get = (key: string) => Bun.spawnSync([omp!, "config", "get", key, ...configs], { cwd: ws }).stdout.toString().trim();
+  const get = (key: string, with_: string[] = configs) => Bun.spawnSync([omp!, "config", "get", key, ...with_], { cwd: ws }).stdout.toString().trim();
   assert(get("providers.anthropic.cacheKeepalive") === "false", "providers.anthropic.cacheKeepalive: false");
   assert(get("compaction.idleEnabled") === "false", "compaction.idleEnabled: false");
-  assert(get("ask.enabled") === "true", "ask.enabled: true (the terminal shows omp's question itself)");
+  assert(get("ask.enabled") === "true" && get("edit.mode") === get("edit.mode", []) && get("tools.approval") === get("tools.approval", []), "ask, edit mode and tool approvals are omp's own (no LUCID overlay changes them)");
 
   console.log("\n[2] two turns in one session through the real launcher");
   const turn = (extra: string[], prompt: string) => {

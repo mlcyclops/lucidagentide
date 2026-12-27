@@ -137,7 +137,7 @@ import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, lan
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { HolderPool, processStartId } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
@@ -1993,19 +1993,22 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
 // An engine `lucid tui` started for itself (LUCID_TUI_SPAWNED=1) lives while TUI clients do: it stops when the last
 // one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
-// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running.
-const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1";
+// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, /api/tui/attach answers 503.
+const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1" && !HAS_MAIN;
 delete process.env.LUCID_TUI_SPAWNED;
 const TUI_FIRST_ATTACH_MS = 60_000;
+let tuiStopping = false;
 const stopTuiSpawned = (why: string): void => {
-  if (!TUI_SPAWNED || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  if (!TUI_SPAWNED || tuiStopping || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  tuiStopping = true;
   console.log(`[tui] ${why}; stopping the engine lucid tui started`);
   setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
 };
 const tuiClients = new TuiClients({
   channels: fleet.channels,
   pidAlive: ownPidAlive,
-  startId: processStartId,
+  startId: processStartIdAsync,
   onEmpty: () => stopTuiSpawned("the last lucid tui left"),
   engineEnv: () => process.env,
   endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
@@ -2014,7 +2017,14 @@ const tuiClients = new TuiClients({
   audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: "allow", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
   secrets: () => [AGENT_TOKEN, TOKEN],
 });
-setInterval(() => tuiClients.sweep(), 15_000).unref();
+// Every 5 s: a gone pid, or a reused one (start time changed), ends its client. The start time is read here only, by an
+// awaited `ps` on macOS, never on a request. A sweep still running skips the next tick.
+let tuiSweeping = false;
+setInterval(() => {
+  if (tuiSweeping) return;
+  tuiSweeping = true;
+  void tuiClients.sweep().finally(() => { tuiSweeping = false; });
+}, 5_000).unref();
 if (TUI_SPAWNED) setTimeout(() => stopTuiSpawned("no lucid tui attached"), TUI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
@@ -3150,8 +3160,12 @@ return Bun.serve({
       if (!tuiAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
       const body = await req.json().catch(() => null) as { pid?: unknown; clientId?: unknown } | null;
       if (req.method === "POST") {
-        const r = tuiClients.attach(body?.pid);
-        return "error" in r ? Response.json({ ok: false, error: r.error }, { status: r.status }) : Response.json(r);
+        if (tuiStopping) return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 });
+        const r = await tuiClients.attach(body?.pid);
+        if ("error" in r) return Response.json({ ok: false, error: r.error }, { status: r.status });
+        // The stop was decided while the start time was read: hand nothing out.
+        if (tuiStopping) { tuiClients.detach(r.clientId); return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 }); }
+        return Response.json(r);
       }
       if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: tuiClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
       return new Response("method not allowed", { status: 405 });
