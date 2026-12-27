@@ -26,6 +26,11 @@ struct Fake {
     answers: Arc<Mutex<BTreeMap<String, String>>>,
     calls: Arc<Mutex<Vec<EngineCall>>>,
     streams: Arc<Mutex<Vec<(String, String, StreamSink)>>>,
+    /// Paths whose replies wait in `held` until the test sends them.
+    hold: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<Vec<(String, EngineReply)>>>,
+    /// Chat turns sent.
+    sends: Arc<Mutex<usize>>,
 }
 
 impl fmt::Debug for Fake {
@@ -41,6 +46,28 @@ impl Fake {
             .expect("lock")
             .insert(path.to_owned(), body.to_owned());
         self
+    }
+
+    fn hold(self, path: &str) -> Self {
+        self.hold.lock().expect("lock").push(path.to_owned());
+        self
+    }
+
+    /// Sends the held replies.
+    fn release(&self) {
+        let held = std::mem::take(&mut *self.held.lock().expect("lock"));
+        for (path, reply) in held {
+            let body = self.answers.lock().expect("lock").get(&path).cloned();
+            reply(body.ok_or(EngineError::NotStarted));
+        }
+    }
+
+    fn count(&self, path: &str) -> usize {
+        self.paths().iter().filter(|p| *p == path).count()
+    }
+
+    fn sends(&self) -> usize {
+        *self.sends.lock().expect("lock")
     }
 
     fn paths(&self) -> Vec<String> {
@@ -70,8 +97,13 @@ impl Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
-        let body = self.answers.lock().expect("lock").get(&call.path).cloned();
+        let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
+        if self.hold.lock().expect("lock").contains(&path) {
+            self.held.lock().expect("lock").push((path, reply));
+            return;
+        }
+        let body = self.answers.lock().expect("lock").get(&path).cloned();
         reply(body.ok_or(EngineError::NotStarted));
     }
 
@@ -84,6 +116,10 @@ impl Engine for Fake {
         match call {
             StreamCall::Lines { path, body } => {
                 self.streams.lock().expect("lock").push((path, body, sink));
+            }
+            StreamCall::Send(_) => {
+                *self.sends.lock().expect("lock") += 1;
+                sink.finish(Err(EngineError::NotStarted));
             }
             _ => sink.finish(Err(EngineError::NotStarted)),
         }
@@ -216,6 +252,83 @@ fn a_stream_that_ends_without_a_result_is_not_a_success() {
     assert!(has(&h, "ended without a result"));
     assert!(!has(&h, "Goal met"));
     assert!(h.query_by_label("Stop").is_none());
+}
+
+#[test]
+fn a_lost_stream_keeps_the_loop_running_until_stop_and_holds_staged_prompts() {
+    let engine = Fake::default()
+        .answer(
+            "/api/goal/cancel",
+            r#"{"ok":true,"data":{"cancelled":true}}"#,
+        )
+        .hold("/api/goal/cancel");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    press(&mut h, "Run loop");
+    h.get_by_role(Role::MultilineTextInput).focus();
+    settle(&mut h);
+    h.get_by_role(Role::MultilineTextInput).type_text("next");
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    engine
+        .stream_at(0)
+        .2
+        .finish(Err(EngineError::Failed("reset".to_owned())));
+    settle(&mut h);
+    assert!(has(&h, "It may still be running"));
+    assert!(
+        h.query_by_label("Stop").is_some(),
+        "the loop can still be stopped"
+    );
+    assert_eq!(engine.sends(), 0, "the staged prompt waits");
+    assert!(has(&h, "next"), "the prompt is staged");
+    press(&mut h, "Stop");
+    assert_eq!(engine.count("/api/goal/cancel"), 1);
+    assert!(
+        h.query_by_label("Stop").is_some(),
+        "until the engine confirms"
+    );
+    assert_eq!(engine.sends(), 0, "still held");
+    engine.release();
+    settle(&mut h);
+    assert!(h.query_by_label("Stop").is_none());
+    assert_eq!(
+        engine.sends(),
+        0,
+        "a Stop holds the staged prompt, as for any turn"
+    );
+}
+
+#[test]
+fn save_automation_is_off_until_the_engine_answers() {
+    let engine = Fake::default()
+        .answer("/api/automations", r#"{"ok":true,"data":{"id":"a1"}}"#)
+        .hold("/api/automations");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    h.get_by_role_and_label(Role::ComboBox, "Schedule")
+        .click_accesskit();
+    settle(&mut h);
+    h.get_by_label("Daily at\u{2026}").click();
+    settle(&mut h);
+    let posts = || {
+        let calls = engine.calls.lock().expect("lock");
+        calls
+            .iter()
+            .filter(|c| c.path == "/api/automations" && c.body.is_some())
+            .count()
+    };
+    press(&mut h, "Save automation");
+    press(&mut h, "Save automation");
+    assert_eq!(posts(), 1, "one schedule for two presses");
+    engine.release();
+    settle(&mut h);
+    assert!(has(&h, "Automation saved"));
+    press(&mut h, "Save automation");
+    assert_eq!(posts(), 2, "on again after the answer");
 }
 
 #[test]

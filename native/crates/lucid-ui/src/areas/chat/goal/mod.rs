@@ -12,6 +12,7 @@ mod preflight;
 pub(super) mod run;
 mod wire;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{Key, Ui};
@@ -62,6 +63,9 @@ struct Live {
     /// Its turn in the thread; `None` once the thread started over, while the engine's loop
     /// still streams.
     entry: Option<usize>,
+    /// The stream broke off before the loop said how it ended: the loop may still run, so the
+    /// turn stays open until a Stop is confirmed.
+    lost: bool,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +74,8 @@ pub(super) struct Part {
     live: Option<Live>,
     /// Why a Stop was not confirmed.
     stop_refused: Arc<Mutex<Option<String>>>,
+    /// The engine confirmed a Stop.
+    stopped: Arc<AtomicBool>,
 }
 
 impl Part {
@@ -94,9 +100,11 @@ impl Part {
             path: launch.path.to_owned(),
             body: launch.body.to_string(),
         });
+        self.stopped.store(false, Ordering::Relaxed);
         self.live = Some(Live {
             stream,
             entry: Some(entry),
+            lost: false,
         });
     }
 
@@ -111,6 +119,20 @@ impl Part {
             warn(ctx, "Stop was not confirmed", why);
         }
         let Some(live) = &mut self.live else { return };
+        if live.lost {
+            // A thread that started over no longer shows the loop: nothing is left to stop here.
+            let Some(entry) = live.entry else {
+                self.live = None;
+                return;
+            };
+            if self.stopped.swap(false, Ordering::Relaxed) {
+                chat.transcript.settle_at(entry);
+                chat.turn_done = true;
+                self.live = None;
+                ctx.raise(ShellEvent::TurnEnded);
+            }
+            return;
+        }
         let mut ended = None;
         for item in live.stream.poll() {
             let Some(view) = live.entry.and_then(|i| chat.transcript.goal_mut(i)) else {
@@ -141,11 +163,19 @@ impl Part {
             if let Some(view) = chat.transcript.goal_mut(entry)
                 && !view.closed()
             {
+                let lost = matches!(end, Err(EngineError::Failed(_)));
                 view.stop(match end {
                     Err(e @ EngineError::NotStarted) => format!("Could not reach the engine: {e}."),
-                    Err(e) => format!("The loop's stream was lost ({e}). It may still be running."),
+                    Err(e) => format!(
+                        "The loop's stream was lost ({e}). It may still be running; Stop ends it."
+                    ),
                     Ok(()) => "The loop's stream ended without a result.".to_owned(),
                 });
+                // The loop may go on: the turn stays open, with its Stop, until one is confirmed.
+                if lost {
+                    live.lost = true;
+                    return;
+                }
             }
             chat.transcript.settle_at(entry);
             chat.turn_done = true;
@@ -166,12 +196,12 @@ impl ChatPart for Part {
         }
         // The loop, not one turn: the engine halts its iterations and then says so on the stream.
         let refused = Arc::clone(&self.stop_refused);
+        let stopped = Arc::clone(&self.stopped);
         ctx.engine().call(
             EngineCall::post("/api/goal/cancel", "{}"),
-            Box::new(move |r| {
-                if let Err(why) = wire::data(r) {
-                    *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
-                }
+            Box::new(move |r| match wire::data(r) {
+                Ok(_) => stopped.store(true, Ordering::Relaxed),
+                Err(why) => *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why),
             }),
         );
         true

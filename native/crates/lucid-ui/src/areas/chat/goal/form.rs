@@ -218,6 +218,8 @@ pub(super) struct Form {
     /// "Run once now" when false; else the automation's cadence is `schedule`.
     scheduled: bool,
     schedule: Schedule,
+    /// A Save automation waits for its answer; the button is off until then.
+    saving: bool,
     pub(super) history: History,
     preflight: Option<Preflight>,
     brief: Brief,
@@ -331,6 +333,7 @@ impl Form {
             ledger: None,
             scheduled: false,
             schedule: Schedule::default(),
+            saving: false,
             history: History::default(),
             preflight: None,
             brief: Brief::open(ctx),
@@ -977,7 +980,7 @@ impl Form {
                 if last
                     && self.scheduled
                     && ui
-                        .add(Button::new("Save automation").icon("clock"))
+                        .add_enabled(!self.saving, Button::new("Save automation").icon("clock"))
                         .clicked()
                 {
                     self.save(ctx);
@@ -1160,7 +1163,9 @@ impl Form {
             body["command"] = command.into();
         }
         let call = EngineCall::post("/api/automations", body.to_string());
+        self.saving = true;
         self.ask.data(ctx, call, |f, d, ctx| {
+            f.saving = false;
             match d {
                 Ok(_) => ctx.toast(
                     ToastOpts::new(
