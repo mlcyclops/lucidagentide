@@ -218,7 +218,11 @@ impl Mounts {
     /// About or What's new, then the update card parked clear of `avoid`.
     pub(super) fn overlays(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, avoid: &[Rect]) {
         self.about.ui(ui, ctx);
-        if self.about.is_open() || ui.memory(egui::Memory::top_modal_layer).is_some() {
+        // Nor is it in a picture sent to a phone (`body.lucid-capturing .upd-card`).
+        if self.about.is_open()
+            || ui.memory(egui::Memory::top_modal_layer).is_some()
+            || crate::areas::remote::phone::capturing(ui.ctx())
+        {
             self.card.ui_behind_modal(ui);
         } else {
             self.card.ui(ui, ctx, avoid);

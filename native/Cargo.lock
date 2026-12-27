@@ -3095,6 +3095,7 @@ dependencies = [
  "jiff",
  "libc",
  "lucid-base",
+ "lucid-media",
  "lucid-models",
  "lucid-session",
  "lucid-shell",
@@ -3236,6 +3237,7 @@ version = "0.1.0"
 dependencies = [
  "lucid-base",
  "lucid-models",
+ "lucid-policy",
  "serde_json",
 ]
 

@@ -248,28 +248,40 @@ impl Pending {
     /// # Errors
     /// [`AcpError`] for each way of getting no result.
     pub fn wait_while(self, mut go_on: impl FnMut() -> bool) -> Result<Value, AcpError> {
-        self.settle(Some(&mut go_on))
+        self.settle(Some(&mut || go_on().then_some(ABORT_POLL)))
     }
 
-    fn settle(self, mut go_on: Option<&mut dyn FnMut() -> bool>) -> Reply {
+    /// As [`wait`](Self::wait), for a caller with clocks of its own: `look` runs on this thread,
+    /// now and again after the time it answers with. A reply, the timeout or the end of the
+    /// connection ends the wait at once.
+    ///
+    /// # Errors
+    /// [`AcpError`] for each way of getting no result.
+    pub fn wait_looking(self, mut look: impl FnMut() -> Duration) -> Result<Value, AcpError> {
+        self.settle(Some(&mut || Some(look())))
+    }
+
+    /// `look` says how long to sleep before it is asked again; None gives up.
+    fn settle(self, mut look: Option<&mut dyn FnMut() -> Option<Duration>>) -> Reply {
         loop {
-            if self.signal.as_ref().is_some_and(AbortSignal::aborted)
-                || go_on.as_mut().is_some_and(|go_on| !go_on())
-            {
+            let next = if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
+                None
+            } else {
+                // Without a look the reply or the death of the connection ends the wait.
+                look.as_mut()
+                    .map_or(Some(Duration::from_secs(3600)), |look| look())
+            };
+            let Some(mut slice) = next else {
                 return self.give_up(AcpError::Canceled {
                     method: self.method.clone(),
                 });
-            }
-            let left = self
-                .deadline
-                .map(|(at, _)| at.saturating_duration_since(Instant::now()));
-            let slice = match (left, self.signal.is_some() || go_on.is_some()) {
-                (Some(left), true) => left.min(ABORT_POLL),
-                (Some(left), false) => left,
-                (None, true) => ABORT_POLL,
-                // Ended by the reply or by the death of the connection.
-                (None, false) => Duration::from_secs(3600),
             };
+            if self.signal.is_some() {
+                slice = slice.min(ABORT_POLL);
+            }
+            if let Some((at, _)) = self.deadline {
+                slice = slice.min(at.saturating_duration_since(Instant::now()));
+            }
             match self.reply.recv_timeout(slice) {
                 Ok(reply) => return reply,
                 Err(RecvTimeoutError::Disconnected) => return Err(self.client.gone()),
