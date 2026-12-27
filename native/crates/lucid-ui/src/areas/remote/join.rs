@@ -449,6 +449,8 @@ impl Join {
         *self = Self {
             // Whether leaving worked is still to come.
             inbox: Arc::clone(&self.inbox),
+            // A late answer to a send from before must not count for a send after joining again.
+            sends: self.sends,
             ..Self::default()
         };
     }

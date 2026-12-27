@@ -6,7 +6,9 @@
 //!
 //! The Preview says each frame what it shows and where ([`showing`]); a press asks the engine
 //! whether a share is live and the file still opens, and only then takes a picture of the window,
-//! with no toast or dock over it, and cuts the preview out.
+//! with no toast or share dock over it, and cuts the preview out. Anything else the shell draws
+//! over the preview meanwhile (the Fleet dock, a dialog, a float) stops the send: guests get only
+//! the preview.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -47,9 +49,32 @@ fn capturing_id() -> Id {
     Id::unique("lucid-phone-capturing")
 }
 
-/// Whether a picture for a phone is being taken: toasts and docks stay out of it.
+/// Whether a picture for a phone is being taken: toasts and share docks stay out of it.
 pub(crate) fn capturing(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(capturing_id())).unwrap_or(false)
+}
+
+fn covered_id() -> Id {
+    Id::unique("lucid-phone-covered")
+}
+
+/// The shell drew `front` over the areas in this pass; `all` when something (a modal dialog, the
+/// palette) covers the whole window. While a picture is taken, any of it over the preview
+/// spoils the picture.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+pub(crate) fn in_front(ctx: &Context, front: &[Rect], all: bool) {
+    if !capturing(ctx) {
+        return;
+    }
+    let Some(s) = ctx.data(|d| d.get_temp::<Showing>(showing_id())) else {
+        return;
+    };
+    if all || front.iter().any(|r| r.intersects(s.rect)) {
+        ctx.data_mut(|d| d.insert_temp(covered_id(), true));
+    }
 }
 
 /// The toolbar's button.
@@ -240,6 +265,11 @@ impl Phone {
             }
             Reply::Shot(image) => {
                 set_capturing(ui.ctx(), Overlays::Shown);
+                if ui.data_mut(|d| d.remove_temp::<bool>(covered_id())) == Some(true) {
+                    let desc = "Something lay over the preview. Move or close it, then send again.";
+                    warn(ctx, "Not sent", desc);
+                    return;
+                }
                 self.cut(ui, ctx, &image);
             }
             Reply::Picture(None) => {
@@ -291,7 +321,12 @@ enum Overlays {
 }
 
 fn set_capturing(ctx: &Context, overlays: Overlays) {
-    ctx.data_mut(|d| d.insert_temp(capturing_id(), overlays == Overlays::Hidden));
+    ctx.data_mut(|d| {
+        if overlays == Overlays::Hidden {
+            d.remove_temp::<bool>(covered_id());
+        }
+        d.insert_temp(capturing_id(), overlays == Overlays::Hidden);
+    });
     ctx.request_repaint();
 }
 

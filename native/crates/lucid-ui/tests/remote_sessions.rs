@@ -366,8 +366,10 @@ fn a_waiting_prompt_waits_while_the_share_stops() {
     next_read(&mut h);
     lock(&engine.0).silent = Some("/api/collab/stop");
     click(&mut h, "Share session (live)");
-    click(&mut h, "Stop sharing");
-    // The turn ends before the engine answers the stop.
+    h.get_by_role_and_label(Role::Button, "Stop sharing")
+        .click();
+    h.step();
+    // The turn ends right after the press, before the engine answers the stop.
     engine.finish_turn();
     h.run_steps(20);
     assert_eq!(engine.prompts().len(), 1);
@@ -738,6 +740,35 @@ fn a_late_answer_to_a_timed_out_prompt_leaves_the_next_one_sending() {
 }
 
 #[test]
+fn a_late_answer_from_before_closing_the_dock_does_not_count_after_joining_again() {
+    let engine = Fake::with(|w| w.silent = Some("/api/collab/guest-prompt"));
+    let mut h = window(&engine);
+    join(&engine, &mut h);
+    engine.frame(&welcome(false));
+    h.run_steps(3);
+    type_into(&mut h, "Prompt for the host", "first");
+    send(&mut h);
+    h.run_steps(310);
+    click(&mut h, "Close and leave");
+    lock(&engine.0).calls.clear();
+    join(&engine, &mut h);
+    engine.frame(&welcome(false));
+    h.run_steps(3);
+    type_into(&mut h, "Prompt for the host", "second");
+    send(&mut h);
+    assert_eq!(engine.sent("/api/collab/guest-prompt").len(), 1);
+    engine.answer_held();
+    h.run_steps(4);
+    assert!(!says(&h, "Sent to the host"));
+    send(&mut h);
+    assert_eq!(
+        engine.sent("/api/collab/guest-prompt").len(),
+        1,
+        "still sending"
+    );
+}
+
+#[test]
 fn esc_puts_a_watched_session_behind_its_pill_and_it_goes_on() {
     let engine = Fake::default();
     let mut h = window(&engine);
@@ -800,34 +831,63 @@ fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
     panic!("timed out: {what}");
 }
 
-#[test]
-fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
-    to_phone_alone(|_| {});
-}
-
-#[test]
-fn a_preview_goes_to_the_phone_without_the_fleet_dock_over_it() {
-    to_phone_alone(|h| {
-        let nav = h.state().nav().open(AreaId::Fleet);
-        h.state_mut().set_nav(nav);
-        h.run_steps(4);
-        assert!(has(h, "LUCID Fleet"));
-    });
-}
-
-/// Sends the preview with what `cover` puts over it, and checks only the dark page went.
-fn to_phone_alone(cover: impl FnOnce(&mut H)) {
-    let engine = Fake::with(|w| {
+fn phone_ready() -> Fake {
+    Fake::with(|w| {
         w.live = true;
         w.resolves = true;
         w.delivered = true;
+    })
+}
+
+#[test]
+fn a_preview_under_the_fleet_dock_is_not_sent() {
+    let engine = phone_ready();
+    let mut h = window(&engine);
+    open_preview(&mut h);
+    let nav = h.state().nav().open(AreaId::Fleet);
+    h.state_mut().set_nav(nav);
+    h.run_steps(4);
+    assert!(has(&h, "LUCID Fleet"));
+    h.get_by_role_and_label(Role::Button, "To phone").click();
+    until(&mut h, "a word about it", |h| {
+        says(h, "Something lay over the preview")
     });
+    // The dock stayed in view, and no guest got a picture.
+    assert!(has(&h, "LUCID Fleet"));
+    assert_eq!(engine.sent("/api/collab/preview"), Vec::<Value>::new());
+}
+
+#[test]
+fn a_dialog_that_opens_while_the_picture_is_taken_stays_drawn_and_stops_the_send() {
+    let engine = phone_ready();
+    let mut h = window(&engine);
+    open_preview(&mut h);
+    h.get_by_role_and_label(Role::Button, "To phone").click();
+    h.step();
+    let nav = h.state().nav().open(AreaId::Settings);
+    h.state_mut().set_nav(nav);
+    h.run_steps(2);
+    for _ in 0..300 {
+        h.step();
+        // Settings is drawn in every pass, so it never reads one as being opened again.
+        assert!(has(&h, "Search settings"), "Settings drawn");
+        if says(&h, "Something lay over the preview") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(says(&h, "Something lay over the preview"));
+    assert_eq!(engine.sent("/api/collab/preview"), Vec::<Value>::new());
+}
+
+#[test]
+fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
+    let engine = phone_ready();
     // Light docks and toasts over a page that is dark in every theme.
     let mut h = window_at(&engine, "lucid-light", WIDE);
     open_preview(&mut h);
     click(&mut h, "Share session (live)");
     assert!(has(&h, "Stop sharing"), "the share is live");
-    cover(&mut h);
     h.get_by_role_and_label(Role::Button, "To phone").click();
     until(&mut h, "the picture", |_| {
         !engine.sent("/api/collab/preview").is_empty()

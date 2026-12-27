@@ -22,7 +22,8 @@ use super::dock::{self, Content, First, Sections, Tag, live_dot};
 use super::host::Host;
 use super::links::{self, Invite};
 use super::share::{Busy, Share};
-use crate::areas::AreaCtx;
+use crate::areas::chat::parts::guest::GuestsHold;
+use crate::areas::{AreaCtx, ShellEvent};
 
 const UNREACHABLE: &str = "Couldn't reach the backend. Is the GUI server running?";
 
@@ -298,6 +299,10 @@ impl Content for ShareDock<'_> {
                 let button = Button::new(words).kind(ButtonKind::Danger).icon("close");
                 if foot(ui, &[(button, self.share.busy.is_none())]).is_some() {
                     self.share.stop(ctx);
+                    // Before the frame in which the running turn may end.
+                    if self.share.busy == Some(Busy::Stopping) {
+                        ctx.raise(ShellEvent::of(GuestsHold(true)));
+                    }
                 }
             });
         }

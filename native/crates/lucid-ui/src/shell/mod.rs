@@ -484,14 +484,11 @@ impl Shell {
         if self.focus_behind_the_dock() {
             escapes.extend(ui.input_mut(take_escape));
         }
-        // A picture sent to a phone holds the preview only: nothing in front of it is drawn.
-        let capturing = areas::remote::phone::capturing(ui.ctx());
         // In front first, as Ask Lucid reads them: a side panel lies over the dock.
         let under = usize::from(form(self.nav.main()) == Form::Side);
-        if let Some(dock) = (!capturing)
-            .then(|| self.dock_ui(ui, palette, window))
-            .flatten()
-        {
+        let mut front = Vec::new();
+        if let Some(dock) = self.dock_ui(ui, palette, window) {
+            front.push(dock);
             avoid.push(dock);
             surfaces.insert(under, surface(AreaId::Fleet.title(), "", dock));
         }
@@ -503,10 +500,8 @@ impl Shell {
         // Escape is its own (`secret_intake.ts`).
         let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
             .then(|| ui.input_mut(take_escape));
-        if let Some((id, rect)) = (!capturing)
-            .then(|| self.overlay_ui(ui, palette, window))
-            .flatten()
-        {
+        if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
+            front.push(rect);
             surfaces.insert(0, surface("Dialog", id.title(), rect));
         }
         if let Some(held) = held {
@@ -515,11 +510,17 @@ impl Shell {
         if let Some(over) = bar_on_top {
             self.titlebar_over(ui, palette, whole, over);
         }
-        if !capturing {
-            avoid.extend(self.float_ui(ui, palette, whole));
-            self.mounts_ui(ui, palette, &avoid, now_ms);
-            self.search(ui, palette);
-        }
+        let floats = self.float_ui(ui, palette, whole);
+        front.extend(&floats);
+        avoid.extend(floats);
+        self.mounts_ui(ui, palette, &avoid, now_ms);
+        self.search(ui, palette);
+        // A picture sent to a phone holds the preview only (`phone`).
+        let all = self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx())
+            || ui.memory(|m| m.top_modal_layer().is_some());
+        areas::remote::phone::in_front(ui.ctx(), &front, all);
         if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
             titlebar::window_grip(ui, titlebar);
         }
