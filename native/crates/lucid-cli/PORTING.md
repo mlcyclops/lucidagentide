@@ -21,6 +21,8 @@ on.
 | `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
 | `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
 | `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
+| `harness/runs/sandbox_exec.ts` (`resolveBackend`, `wrapForProfile`, `sandboxDisclosure`, `proxyChildEnv`, `BwrapBackend`, `seatbeltProfile`, `SeatbeltBackend`, `NoopBackend`, `installFolders`, `readOnlyRoots`, `pathCovered`, `bwrapExecRoot`, `bwrapHostBinds`, the two probes) | `d4298c19af63182777ebae21cd1a302675e526a3` | `fd19459c` |
+| `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -206,3 +208,57 @@ Tests:
   `lucid check` prints and returns for the same fake, and `check` is compared with it, the 4000 ms refusal included.
   One test runs `scanner-sidecar/server.py` on the checkout's Python, or `python3` of PATH, and prints why it is
   skipped when there is none.
+## Sandbox (`src/sandbox/`)
+
+`resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run
+passes; else the passthrough, which the caller discloses with `sandbox_disclosure`, or a refusal when the managed
+policy requires isolation (`lucid_policy::managed_config`). `wrap_for_profile` returns the program, arguments and
+variables to start, or the refusal. No mode calls it yet: the slice that starts omp does.
+
+Deviations from the TypeScript:
+
+- Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
+  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. When a
+  `lucid-appcontainer` helper is found it refuses, with or without a policy, because this program cannot start
+  the helper. The AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane
+  rules, the list of reasons a Windows runtime was passed over) is not ported.
+- The home folder is a field of `SandboxCtx` and an argument of `install_folders`; the TypeScript asks the system
+  where it is not given.
+- The sandbox program is looked up once, and the absolute path of that lookup is what the probe runs and what the
+  plan starts (`Backend::Bwrap(path)`, `Backend::Seatbelt(path)`); the TypeScript asks `Bun.which` and starts the
+  bare name. `live_resolution` takes `bwrap` from the absolute folders of PATH
+  (`lucid_base::exe_path::program_path`) and `sandbox-exec` only from `/usr/bin/sandbox-exec`. A lookup answer
+  that is not an absolute path counts as not found. The bwrap probe runs an absolute `true`, and both probes run
+  with `/` as working folder.
+- More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
+  next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
+  that is the home folder or holds it is left out.
+- `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
+  left out. `ProfileCaps` has no `isolation`.
+- A backend is a value of `Backend`, not an object with `which` and a probe inside: `bwrap::available` and
+  `seatbelt::available` take the two as arguments.
+- `wrap_for_profile` refuses an empty argument list, where the TypeScript passthrough would start `undefined`.
+- Paths are text handled as Node's `path.posix` handles them, on every host.
+
+Tests: the resolve, bwrap, Seatbelt, folders and wrap cases of `harness/runs/sandbox_exec.test.ts` and the bwrap and
+Seatbelt cases of `harness/runs/sandbox_start_folder.test.ts` (`src/sandbox/tests.rs`, `src/sandbox/folders.rs`); the
+two launcher cases of `lucid_acp.test.ts` (a refusal under required isolation, the disclosed passthrough with the
+same arguments) are held here at `wrap_for_profile` and come whole with the slice that starts omp.
+`native/fixtures/lucid-cli/sandbox.json` holds what the TypeScript builds for ten fixed starts (bwrap arguments,
+Seatbelt profile, variables: with and without a proxy, with DNS on port 53, a packaged install, an AppImage, names
+that need escaping), every `resolveBackend` answer per platform, the disclosure lines and the refusals; the Rust must
+equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the
+workspace lands, a write to LUCID's own folder, to the start folder and to a folder outside the plan fails, and no
+network interface but loopback is there. It prints why and passes on a host where bwrap is missing or cannot build a
+sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the working folder with `.` first on PATH: neither
+is started.
+
+The differential test (`src/sandbox/differential.rs`) runs the 912 `decisions` of `sandbox.json` (four platforms,
+with and without the policy, the sandbox program missing, not working and working, three profiles, no proxy, a
+proxy and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace
+outside and inside the home folder) through the Rust and compares each answer with the TypeScript's. It fails on
+any case where the Rust lets more through: a start where the TypeScript refuses, a start that is not contained
+where the TypeScript's is, a plan with a network, a visible path, a writable path or a missing rule that the
+TypeScript's plan does not have, or another refusal sentence. It also fails when the Rust is stricter in a way
+that is not one of the three listed kinds: an empty argument list is refused, Windows with a `lucid-appcontainer`
+helper installed is refused, the folder of a program inside the home folder is read-only.

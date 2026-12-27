@@ -15,6 +15,7 @@ pub mod policy;
 pub mod preflight;
 pub mod refusal;
 pub mod repo;
+pub mod sandbox;
 pub mod scanner_probe;
 pub mod session_args;
 pub mod start_folder;
