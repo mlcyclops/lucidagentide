@@ -10,7 +10,11 @@ use std::time::{Duration, Instant};
 
 use lucid_cli::preflight::{check, preflight, resolve_scanner_env};
 use lucid_cli::repo::{Env, assets};
-use lucid_cli::scanner_probe::{PROBE_TIMEOUT, probe_scanner};
+use lucid_cli::scanner_probe::{
+    PROBE_TIMEOUT, choose_sidecar_dir, probe_scanner, scanner_spawn_spec,
+};
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use serde_json::Value;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_sidecar.sh");
@@ -77,6 +81,7 @@ fn check_prints_what_the_typescript_launcher_prints_for_each_answer_of_the_sidec
         "wrong_id_exit",
         "exit3",
         "killed",
+        "bus",
     ];
     for mode in modes {
         assert_eq!(check_with(fake_env(mode)), golden(mode), "{mode}");
@@ -94,38 +99,94 @@ fn check_refuses_after_4000_ms_without_an_answer_and_kills_the_sidecar() {
     );
 }
 
-#[test]
-fn check_refuses_when_scanner_python_names_no_file() {
-    let mut env = fake_env("ok");
-    env.insert("SCANNER_PYTHON".to_owned(), "/no/such/python".to_owned());
-    // No Python on PATH either, whatever this machine has.
-    env.insert("PATH".to_owned(), "/nonexistent".to_owned());
-    let repo = repo();
-    resolve_scanner_env(&mut env, &repo, "/home/nobody");
-    if env["SCANNER_PYTHON"] != "/no/such/python" {
-        println!(
-            "skipped: this checkout has a Python of its own at {}",
-            env["SCANNER_PYTHON"]
-        );
-        return;
+/// A folder with the two files a check looks for and no Python of its own, as the exporter makes it.
+fn bare_repo(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    for file in [
+        "harness/omp/security_extension.ts",
+        "scanner-sidecar/server.py",
+    ] {
+        std::fs::create_dir_all(dir.join(file).parent().expect("parent")).expect("folders");
+        std::fs::write(dir.join(file), "").expect("file");
     }
-    assert_eq!(check_with(env), golden("no_python_file"));
+    dir
 }
 
 #[test]
-fn no_answer_in_time_refuses() {
+fn check_refuses_when_scanner_python_names_no_file() {
+    let repo = bare_repo("no-python-file");
+    let mut env = fake_env("ok");
+    env.insert("SCANNER_PYTHON".to_owned(), "/no/such/python".to_owned());
+    let mut out = Vec::new();
+    let code = check(&mut env, &repo.to_string_lossy(), "/home/nobody", &mut out);
+    let printed = String::from_utf8(out).expect("UTF-8");
+    assert_eq!((printed, i64::from(code)), golden("no_python_file"));
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn no_answer_in_time_refuses_and_the_sidecar_is_gone_afterwards() {
+    let dir = scratch("hang");
     for mode in ["hang", "garbage_hang", "wrong_id_hang"] {
-        let start = Instant::now();
+        let pid_file = dir.join(mode);
+        let mut env = fake_env(mode);
+        env.insert(
+            "SCANNER_FAKE_OUT".to_owned(),
+            pid_file.to_string_lossy().into_owned(),
+        );
         assert_eq!(
-            probe(mode, SHORT),
+            probe_scanner(&env, &repo(), SHORT),
             Err("scan timeout after 400ms".to_owned()),
             "{mode}"
         );
-        assert!(
-            start.elapsed() < SHORT + Duration::from_secs(3),
-            "{mode}: the sidecar was not killed"
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("the fake's process id")
+            .trim()
+            .parse()
+            .expect("a number");
+        let pid = Pid::from_raw(pid).expect("pid");
+        assert_eq!(
+            test_kill_process(pid),
+            Err(Errno::SRCH),
+            "{mode}: the sidecar lives on"
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_repo_or_a_python_named_by_a_relative_path_starts_nothing() {
+    // From the folder these tests run in, both relative paths name what an absolute one would.
+    let relative_repo = "../../..";
+    assert!(
+        Path::new(relative_repo)
+            .join("scanner-sidecar/server.py")
+            .is_file()
+    );
+    let not_started = |why: &str| {
+        Err(format!(
+            "scanner not running (last exit: not started: {why}; restart pending)"
+        ))
+    };
+    assert_eq!(
+        probe_scanner(&fake_env("ok"), relative_repo, SHORT),
+        not_started(
+            "no server.py in the probed ../../../scanner-sidecar (LUCID_SCANNER_DIR is not set)"
+        )
+    );
+    let mut env = fake_env("ok");
+    env.insert(
+        "SCANNER_PYTHON".to_owned(),
+        "tests/fake_sidecar.sh".to_owned(),
+    );
+    let repo = bare_repo("relative-python");
+    assert_eq!(
+        probe_scanner(&env, &repo.to_string_lossy(), SHORT),
+        not_started(
+            "SCANNER_PYTHON must be the absolute path of Python, and it is tests/fake_sidecar.sh"
+        )
+    );
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]
@@ -276,7 +337,7 @@ fn real_env() -> Env {
     env.remove("SCANNER_PYTHON");
     env.remove("SCANNER_FAKE");
     let home = env.get("HOME").cloned().unwrap_or_default();
-    resolve_scanner_env(&mut env, &repo(), &home);
+    resolve_scanner_env(&mut env, &repo(), &home).expect("scanner env");
     env
 }
 
@@ -287,6 +348,11 @@ fn the_real_sidecar_answers_the_probe() {
     let on_path = std::env::split_paths(env.get("PATH").map_or("", String::as_str))
         .any(|d| d.is_absolute() && d.join("python3").exists());
     if !env.contains_key("SCANNER_PYTHON") && !on_path {
+        // Where the checks run for everyone there is a Python: without one this test would prove nothing.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no Python for the scanner on a CI machine: the real sidecar was not asked"
+        );
         println!(
             "skipped: no Python for the scanner (no bundled runtime, no venv, no python3 on PATH)"
         );
@@ -304,4 +370,190 @@ fn the_real_sidecar_answers_the_probe() {
         )),
         Ok(())
     );
+}
+
+const CASES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/lucid-cli/preflight_cases.json"
+);
+
+/// The cases where this program is stricter than the TypeScript: it refuses, or leaves out, what the
+/// TypeScript lets through. A case that joins or leaves this list is a change to look at.
+const STRICTER: [&str; 4] = [
+    "environment: SCANNER_PYTHON is a bare name that PATH holds",
+    "reply: a lone surrogate escape",
+    "reply: a number beyond a double",
+    "reply: nesting 200 deep",
+];
+
+fn strings(v: &Value) -> Vec<String> {
+    let items = v.as_array().expect("array").iter();
+    items
+        .map(|s| s.as_str().expect("string").to_owned())
+        .collect()
+}
+
+fn flag(case: &Value, key: &str) -> bool {
+    case[key].as_bool().expect(key)
+}
+
+/// The cases the two sides decide differently.
+#[derive(Default)]
+struct Differences {
+    /// This program lets through what the TypeScript refuses.
+    looser: Vec<String>,
+    /// This program refuses what the TypeScript lets through.
+    stricter: Vec<String>,
+}
+
+impl Differences {
+    /// Sorts one case by `(what the TypeScript decided, what this program decides)`, true for let through.
+    fn sort(&mut self, name: String, decided: (bool, bool)) {
+        match decided {
+            (false, true) => self.looser.push(name),
+            (true, false) => self.stricter.push(name),
+            _ => {}
+        }
+    }
+}
+
+/// Each line is the one thing a started sidecar writes. They run side by side: a refused one takes as long
+/// as the fake stays.
+fn sort_replies(all: &Value, repo: &str, found: &mut Differences) {
+    let replies = all["replies"].as_array().expect("replies");
+    assert!(
+        replies.len() >= 50,
+        "the case list shrank to {}",
+        replies.len()
+    );
+    let ours: Vec<bool> = std::thread::scope(|scope| {
+        let runs: Vec<_> = replies
+            .iter()
+            .map(|case| {
+                let mut env = fake_env("line");
+                let line = case["line"].as_str().expect("line");
+                env.insert("SCANNER_FAKE_LINE".to_owned(), line.to_owned());
+                scope.spawn(move || probe_scanner(&env, repo, PROBE_TIMEOUT).is_ok())
+            })
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().expect("probe"))
+            .collect()
+    });
+    for (case, ours) in replies.iter().zip(ours) {
+        let name = format!("reply: {}", case["name"].as_str().expect("name"));
+        found.sort(name, (flag(case, "pass"), ours));
+    }
+}
+
+/// One probe per environment: what `SCANNER_PYTHON`, PATH and `LUCID_SCANNER_DIR` hold. The fake answers
+/// well whenever it is started.
+fn sort_probes(all: &Value, repo: &str, found: &mut Differences) {
+    let dir = scratch("environments");
+    let sidecar = dir.join("sidecar");
+    for folder in ["sidecar", "empty", "pybin"] {
+        std::fs::create_dir_all(dir.join(folder)).expect("folder");
+    }
+    std::fs::write(sidecar.join("server.py"), "").expect("server.py");
+    std::os::unix::fs::symlink(FAKE, dir.join("pybin/python3")).expect("link");
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    for case in all["environments"].as_array().expect("environments") {
+        let path = match case["path"].as_str().expect("path") {
+            "none" => "/nonexistent".to_owned(),
+            "python3" => text(&dir.join("pybin")),
+            "fake" => text(Path::new(FAKE).parent().expect("parent")),
+            other => panic!("PATH kind {other}"),
+        };
+        let folder = match case["dir"].as_str().expect("dir") {
+            "<sidecar>" => text(&sidecar),
+            "<empty>" => text(&dir.join("empty")),
+            other => other.to_owned(),
+        };
+        let mut env = Env::from([
+            ("SCANNER_FAKE".to_owned(), "ok".to_owned()),
+            ("PATH".to_owned(), path),
+            ("LUCID_SCANNER_DIR".to_owned(), folder),
+        ]);
+        if let Some(python) = case["python"].as_str() {
+            env.insert("SCANNER_PYTHON".to_owned(), python.replace("<fake>", FAKE));
+        }
+        let name = format!("environment: {}", case["name"].as_str().expect("name"));
+        let ours = probe_scanner(&env, repo, PROBE_TIMEOUT).is_ok();
+        found.sort(name, (flag(case, "pass"), ours));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Which variables the sidecar's Python gets, and which folder the sidecar is started from.
+fn sort_environments(all: &Value, found: &mut Differences) {
+    for case in all["env"].as_array().expect("env") {
+        let platform = case["platform"].as_str().expect("platform");
+        let names = strings(&case["names"]);
+        let kept = strings(&case["kept"]);
+        let env: Env = names.iter().map(|n| (n.clone(), "v".to_owned())).collect();
+        let spec = scanner_spawn_spec("/py", "/dir", &env, platform);
+        for name in &names {
+            let label = format!("env {platform}: {name:?}");
+            found.sort(label, (kept.contains(name), spec.env.contains_key(name)));
+        }
+    }
+    for case in all["dirs"].as_array().expect("dirs") {
+        let holds = strings(&case["holds"]);
+        let chosen = choose_sidecar_dir(case["override"].as_str(), "/repo/scanner-sidecar", |d| {
+            holds.iter().any(|h| h == d)
+        });
+        let label = format!("folder: {} with {holds:?}", case["override"]);
+        let theirs = flag(case, "usable");
+        // Both start a sidecar: it has to be the same one.
+        if theirs && chosen.usable && chosen.dir != case["dir"].as_str().expect("dir") {
+            found
+                .looser
+                .push(format!("{label}: another folder, {}", chosen.dir));
+        }
+        found.sort(label, (theirs, chosen.usable));
+    }
+}
+
+/// Every case of `preflight_cases.json`, decided by the TypeScript when the exporter ran, decided again here:
+/// what a sidecar's line means for the scan, which variables the sidecar's Python gets, which folder the
+/// sidecar is started from, and whether the check passes for a gate file and a probe.
+#[test]
+fn this_program_lets_nothing_through_that_the_typescript_refuses() {
+    let cases = std::fs::read_to_string(CASES).expect("preflight_cases.json");
+    let all: Value = serde_json::from_str(&cases).expect("JSON");
+    let repo = repo();
+    let mut found = Differences::default();
+    sort_replies(&all, &repo, &mut found);
+    sort_probes(&all, &repo, &mut found);
+    sort_environments(&all, &mut found);
+    for case in all["gates"].as_array().expect("gates") {
+        let (there, scanner) = (flag(case, "gate"), flag(case, "scanner"));
+        let gate = if there {
+            assets(&repo).gate
+        } else {
+            "/gone/security_extension.ts".to_owned()
+        };
+        let probe = || {
+            if scanner {
+                Ok(())
+            } else {
+                Err("down".to_owned())
+            }
+        };
+        let label = format!("check: gate file {there}, scanner {scanner}");
+        found.sort(label, (flag(case, "pass"), preflight(&gate, probe).is_ok()));
+    }
+    found.stricter.sort();
+    println!(
+        "looser={} stricter={}",
+        found.looser.len(),
+        found.stricter.len()
+    );
+    assert_eq!(
+        found.looser.len(),
+        0,
+        "this program lets through what the TypeScript refuses: {:#?}",
+        found.looser
+    );
+    assert_eq!(found.stricter, STRICTER, "the stricter cases changed");
 }

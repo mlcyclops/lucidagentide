@@ -33,9 +33,13 @@ case "$SCANNER_FAKE" in
   wrong_id_exit) printf '%s\n' "$other"; exit 0 ;;
   exit3) exit 3 ;;
   killed) kill -9 $$ ;;
-  hang) exec sleep 30 ;;
-  garbage_hang) printf 'not json\n'; exec sleep 30 ;;
-  wrong_id_hang) printf '%s\n' "$other"; exec sleep 30 ;;
+  bus) kill -BUS $$ ;;
+  # One line of the test's choosing, and time for the reader to take it before the exit is seen.
+  line) printf '%s\n' "$SCANNER_FAKE_LINE"; sleep 0.5; exit 0 ;;
+  # The three that never answer leave their process id in SCANNER_FAKE_OUT when that names a file.
+  hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; exec sleep 30 ;;
+  garbage_hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; printf 'not json\n'; exec sleep 30 ;;
+  wrong_id_hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; printf '%s\n' "$other"; exec sleep 30 ;;
   *) exit 64 ;;
 esac
 # Like the real one, it stays until its input ends.
