@@ -360,6 +360,14 @@ struct State {
     shut: bool,
 }
 
+impl State {
+    /// Forget the last turn once it is over. One that still writes its log stays, so the next
+    /// prompt waits for it.
+    fn forget_turn(&mut self) {
+        self.turn.take_if(|t| *locked(&t.over));
+    }
+}
+
 /// What the thread that reads omp and the turn both know.
 struct Pulse {
     /// The omp and the session that count; None while no turn runs.
@@ -983,6 +991,9 @@ impl Chat {
 
     /// Go on with an old session. A running turn is stopped first.
     ///
+    /// After a crash of the engine no omp runs yet, so this forgets the turn that was cut off
+    /// also for the same session: a window that wants it attaches before the load.
+    ///
     /// # Errors
     /// Why it could not be opened. The next prompt then starts a new one.
     pub fn load(&self, session: &str) -> Result<(), String> {
@@ -1001,7 +1012,7 @@ impl Chat {
             alive
         };
         // The last turn was of the other session.
-        locked(&inner.state).turn.take_if(|t| !t.running());
+        locked(&inner.state).forget_turn();
         if alive {
             self.close_session();
             let omp = inner.omp()?;
@@ -1026,7 +1037,7 @@ impl Chat {
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
-        locked(&self.inner.state).turn.take_if(|t| !t.running());
+        locked(&self.inner.state).forget_turn();
         self.close_session();
     }
 

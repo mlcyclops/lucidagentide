@@ -8,6 +8,31 @@ use serde_json::{Value, json};
 
 use super::open_turn::{Call, Cut, Head, OpenTurn};
 use super::turns_log::{Said, TurnsLog};
+use super::{State, Turn, locked};
+use crate::turn_recovery::LiveTurn;
+
+#[test]
+fn a_turn_that_told_its_windows_is_forgotten_only_once_it_is_over() {
+    let turn = Turn::new(LiveTurn::new("hi", None, Box::new(Vec::new), None));
+    let mut state = State {
+        omp: None,
+        leaving: None,
+        orphan: None,
+        started: 0,
+        session: None,
+        turn: Some(turn),
+        cut: None,
+        shut: false,
+    };
+    let turn = state.turn.clone().expect("the turn");
+    locked(&turn.live).finish(None);
+    // It still writes its log.
+    state.forget_turn();
+    assert!(state.turn.is_some(), "the next prompt waits for it");
+    *locked(&turn.over) = true;
+    state.forget_turn();
+    assert!(state.turn.is_none());
+}
 
 struct Folder(PathBuf);
 
