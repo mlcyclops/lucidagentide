@@ -187,7 +187,7 @@ pub fn find_session(root: &Path, cwd: &str, explicit: Option<&str>) -> Option<Pa
 /// the most-recently-modified hit is returned (the list is already newest-first, so the first hit).
 #[must_use]
 pub fn session_path_by_id(root: &Path, id: Option<&str>) -> Option<PathBuf> {
-    let id = id?;
+    let id = id.filter(|id| !id.is_empty())?;
     session_files_newest_first(root).into_iter().find(|p| {
         p.file_name()
             .is_some_and(|n| n.to_string_lossy().contains(id))
@@ -263,11 +263,15 @@ fn first_line(p: &Path) -> Option<String> {
 pub fn parse_session(path: &Path) -> Session {
     let mut s = Session {
         path: path.to_path_buf(),
+        cwd: "?".to_owned(),
+        started: "?".to_owned(),
+        model: "?".to_owned(),
         ..Session::default()
     };
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return s;
     };
+    let content = String::from_utf8_lossy(&bytes);
     for line in content.split('\n') {
         if line.is_empty() {
             continue;
@@ -285,7 +289,11 @@ pub fn parse_session(path: &Path) -> Session {
                 }
             }
             Some("model_change") => {
-                if let Some(m) = o.get("model").and_then(Value::as_str) {
+                if let Some(m) = o
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
+                {
                     m.clone_into(&mut s.model);
                     s.provider = None;
                 }
@@ -297,10 +305,21 @@ pub fn parse_session(path: &Path) -> Session {
                 let Some(message) = o.get("message") else {
                     continue;
                 };
-                let Some(usage) = message.get("usage") else {
+                // TS tests `o.message?.usage` for truth: null, false, 0 and "" are no usage.
+                let Some(usage) = message.get("usage").filter(|u| match u {
+                    Value::Null => false,
+                    Value::Bool(b) => *b,
+                    Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+                    Value::String(t) => !t.is_empty(),
+                    Value::Array(_) | Value::Object(_) => true,
+                }) else {
                     continue;
                 };
-                if let Some(m) = message.get("model").and_then(Value::as_str) {
+                if let Some(m) = message
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
+                {
                     m.clone_into(&mut s.model);
                     s.provider = message
                         .get("provider")
@@ -337,6 +356,7 @@ fn json_num(v: Option<&Value>) -> f64 {
 
 /// One provider label's budget row.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Budget {
     /// The provider label omp reports ("5 hours", "7 days").
     pub label: String,
@@ -407,7 +427,10 @@ pub fn rate_limits(home: &Path) -> Option<Vec<Budget>> {
         })
         .ok()
         .and_then(|rows| rows.collect::<Result<Vec<_>, _>>().ok())?;
-    Some(rows)
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    Some(live_budgets(&rows, now_ms))
 }
 
 // ── lean session stats (P-NVIM.3, ADR-0155) ──────────────────────────────────
@@ -416,6 +439,7 @@ pub fn rate_limits(home: &Path) -> Option<Vec<Budget>> {
 /// most-recent omp session, computed from the session `.jsonl` ONLY (no `DuckDB`, no omp subprocess)
 /// so `lucid stats` can be polled cheaply from an editor statusline.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionStats {
     /// The transcript path, with the home directory shown as `~`.
     pub path: String,
@@ -522,10 +546,9 @@ fn pct(x: f64) -> String {
 }
 
 fn ktok(n: f64) -> String {
-    if n >= 100_000.0 {
-        format!("{:.0}k", n / 1000.0)
-    } else if n >= 1000.0 {
-        format!("{:.1}k", n / 1000.0)
+    if n >= 1000.0 {
+        let digits = usize::from(n < 100_000.0);
+        format!("{}k", lucid_base::number::to_fixed(n / 1000.0, digits))
     } else {
         format!("{n}")
     }
@@ -540,7 +563,7 @@ pub fn format_stats(s: Option<&SessionStats>, budgets: Option<&[Budget]>) -> Str
     let mut lines = vec![
         "Lucid session metrics".to_owned(),
         format!("  model    {}   ·   turns {}", s.model, s.turns),
-        format!("  spend    ${:.4}", s.cost),
+        format!("  spend    ${}", lucid_base::number::to_fixed(s.cost, 4)),
         format!(
             "  cache    {} hit  (read {} · write {} · fresh {})",
             pct(s.cache.hit),
@@ -564,6 +587,7 @@ pub fn format_stats(s: Option<&SessionStats>, budgets: Option<&[Budget]>) -> Str
     }) {
         lines.push(format!("  budgets  {bs}"));
     }
+    lines.push(format!("  session  {}", s.path));
     let mut out = lines.join("\n");
     out.push('\n');
     out
@@ -824,6 +848,113 @@ mod tests {
         assert_eq!(session_path_by_id(&d, Some("12345")), Some(hit));
         assert_eq!(session_path_by_id(&d, Some("00000")), None);
         assert_eq!(session_path_by_id(&d, None), None);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn rate_limits_drops_reset_windows_normalizes_and_dedupes() {
+        let d = std::env::temp_dir().join(format!("lucid-sess-rl-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".omp/agent")).expect("dir");
+        let db = rusqlite::Connection::open(d.join(".omp/agent/agent.db")).expect("db");
+        db.execute_batch(
+            "create table usage_history (label text, used_fraction real, status text, resets_at real, recorded_at integer);
+             insert into usage_history values ('7 days', 1.0, 'exhausted', 1785961000, 5);
+             insert into usage_history values ('5 hours', 0.9, 'ok', 4000000000, 7);
+             insert into usage_history values ('5 hours', 0.4, 'ok', 4000000000, 7);",
+        )
+        .expect("seed");
+        drop(db);
+        let out = rate_limits(&d).expect("rows");
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].label, "5 hours");
+        assert!((out[0].used - 0.9).abs() < 1e-12);
+        assert_eq!(out[0].resets_at, Some(4_000_000_000_000.0));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn stats_json_uses_the_camel_case_names_the_editor_reads() {
+        let d = std::env::temp_dir().join(format!("lucid-sess-json-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = two_turn_fixture(&d);
+        let stats = session_stats(&d, &d, "/x", Some(&p.to_string_lossy())).expect("stats");
+        let v = serde_json::to_value(&stats).expect("json");
+        assert!(v.get("contextFill").is_some(), "{v}");
+        let b = serde_json::to_value(budget("x", 0.5, None)).expect("json");
+        assert!(b.get("resetsAt").is_some(), "{b}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn parse_session_keeps_turns_when_a_byte_is_not_utf8() {
+        use std::io::Write;
+        let d = std::env::temp_dir().join(format!("lucid-sess-utf8-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = two_turn_fixture(&d);
+        File::options()
+            .append(true)
+            .open(&p)
+            .expect("open")
+            .write_all(b"{\"type\":\"message\",\"x\":\"\xe2\x82")
+            .expect("write");
+        assert_eq!(parse_session(&p).turns.len(), 2);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn format_stats_ends_with_the_session_path() {
+        let d = std::env::temp_dir().join(format!("lucid-sess-last-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = two_turn_fixture(&d);
+        let stats = session_stats(&d, &d, "/x", Some(&p.to_string_lossy())).expect("stats");
+        let out = format_stats(Some(&stats), None);
+        assert!(
+            out.ends_with(&format!("  session  {}\n", stats.path)),
+            "{out}"
+        );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn parse_session_skips_null_usage_and_empty_model() {
+        let d = std::env::temp_dir().join(format!("lucid-sess-null-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = write_session(
+            &d,
+            "s.jsonl",
+            &[
+                serde_json::json!({"type":"message","message":{"model":"claude-haiku-4-5","usage":{"input":10}}}).to_string(),
+                serde_json::json!({"type":"message","message":{"model":"","usage":{"input":5}}}).to_string(),
+                serde_json::json!({"type":"model_change","model":""}).to_string(),
+                serde_json::json!({"type":"message","message":{"usage":null}}).to_string(),
+            ],
+            None,
+        );
+        let s = parse_session(&p);
+        assert_eq!(s.turns.len(), 2);
+        assert_eq!(s.model, "claude-haiku-4-5");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn ktok_and_spend_round_ties_as_javascript_does() {
+        assert_eq!(ktok(1250.0), "1.3k");
+        assert_eq!(ktok(500.0), "500");
+        assert_eq!(ktok(250_500.0), "251k");
+    }
+
+    #[test]
+    fn empty_id_and_missing_head_facts_match_the_original() {
+        let d = std::env::temp_dir().join(format!("lucid-sess-empty-{}", std::process::id()));
+        let ws = d.join("enc");
+        std::fs::create_dir_all(&ws).expect("dir");
+        let p = write_session(&ws, "a_1.jsonl", &["{}".to_owned()], None);
+        assert_eq!(session_path_by_id(&d, Some("")), None);
+        let s = parse_session(&p);
+        assert_eq!(
+            (s.cwd.as_str(), s.started.as_str(), s.model.as_str()),
+            ("?", "?", "?")
+        );
         std::fs::remove_dir_all(&d).ok();
     }
 
