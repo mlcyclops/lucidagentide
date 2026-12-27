@@ -1497,7 +1497,8 @@ class Backend {
             }
             case "usage_update": this.emit({ type: "usage", used: Number(u.used ?? 0), size: Number(u.size ?? 0), cost: Number(u.cost?.amount ?? 0) }); break;
             case "available_commands_update": this.commands = u.availableCommands ?? []; this.keepCatalog(); break;
-            case "config_option_update": if (u.configOptions) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
+            // Another session's options say nothing about the open one.
+            case "config_option_update": if (u.configOptions && notificationSessionId === this.sessionId) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
             case "current_mode_update": this.currentModeId = String(u.currentModeId ?? this.currentModeId); break;
           }
         };

@@ -509,10 +509,15 @@ describe("two LUCIDs on one data folder", () => {
     expect(r.spawns).toEqual([]);
     expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
     expect(r.deps.lanes.get("lane-0000000c")?.id).toBe("lane-0000000c");
-    // Its holder has ended: the next start brings it back.
+    // Its holder has ended: the lane comes back without a restart.
     r.deps.heldElsewhere = () => false;
-    expect(await ownControllerLanes(r.deps, async () => true, 10)).toEqual(["lane-0000000c"]);
+    const began = performance.now();
+    while (!r.lanes.has("lane-0000000c")) {
+      expect(performance.now() - began).toBeLessThan(2000);
+      await Bun.sleep(5);
+    }
     expect(r.spawns.length).toBe(1);
+    expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
   });
 
   test("a spawn whose lane cannot be written down ends its agent again", async () => {

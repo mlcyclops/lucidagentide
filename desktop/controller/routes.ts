@@ -241,10 +241,32 @@ export type HeldLanes = "all" | "controller" | "others";
  *  question, with the lanes that came back then. */
 export async function ownControllerLanes(deps: ControllerDeps, take: () => Promise<boolean>, everyMs = 2000, reattach: (which: HeldLanes) => Promise<void> = async () => {}): Promise<string[]> {
   deps.lanesElsewhere = true;
+  // Lanes whose agent the holder of a closed engine still runs come back once that holder has ended, without a restart.
+  const whenHolderEnds = (): void => {
+    const check = deps.heldElsewhere;
+    if (!check) return;
+    const held = new Set(deps.lanes.all().filter((r) => deps.fleet.laneRunning(r.id) === null && check(r.id)).map((r) => r.id));
+    if (!held.size) return;
+    const tick = setInterval(() => {
+      if (deps.restoring) return;
+      const free = new Set([...held].filter((id) => !deps.heldElsewhere?.(id)));
+      if (!free.size) return;
+      for (const id of free) held.delete(id);
+      if (!held.size) clearInterval(tick);
+      const back = restoreControllerLanes(deps, free).then(
+        (lanes) => { if (lanes.length) console.log(`[controller] restored ${lanes.join(", ")} once its holder had ended`); },
+        (e) => console.warn("[controller] lane restore failed:", e),
+      ).finally(() => { if (deps.restoring === back) deps.restoring = null; });
+      deps.restoring = back;
+    }, everyMs);
+    tick.unref?.();
+  };
   const mine = async (held: HeldLanes): Promise<string[]> => {
     try {
       await reattach(held);
-      return await restoreControllerLanes(deps);
+      const back = await restoreControllerLanes(deps);
+      whenHolderEnds();
+      return back;
     } finally { deps.lanesElsewhere = false; }
   };
   if (await take().catch(() => false)) return mine("all");
@@ -505,8 +527,8 @@ function samePolicy(
  *  (or no longer owns it), or that cannot start again, is retired like a close (a held lane the fleet already took
  *  back is ended first). Neither store is touched while either is broken; held controller lanes already back are
  *  ended then. A lane whose holder is alive but did not answer is left alone this boot. Returns the lane ids that
- *  came back. */
-export async function restoreControllerLanes(deps: ControllerDeps): Promise<string[]> {
+ *  came back. `only`: restore just these lanes, and leave every other record and slot as it is. */
+export async function restoreControllerLanes(deps: ControllerDeps, only?: ReadonlySet<string>): Promise<string[]> {
   if (deps.store.broken || deps.lanes.broken) {
     // P-HOLDER.1: the held lanes are reattached before this restore (dev.ts), so a controller lane (supervised) may
     // already run again. A store that cannot be read cannot say which pairing owns it or under what policy, so none
@@ -520,6 +542,7 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
   // LH-04: lanes whose holder is alive but did not answer keep their slot and their record for the next start.
   const kept: string[] = [];
   for (const rec of deps.lanes.all()) {
+    if (only && !only.has(rec.id)) continue;
     const pairing = deps.store.byId(rec.pairingId);
     const ids = { runId: Snowflake.next(), sessionId: rec.sessionId ?? `controller:${rec.pairingId}` };
     // LH-04: its agent may still run in the lane's folder under a holder that did not answer, so the lane is neither
@@ -578,7 +601,7 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
     back.push(rec.id);
   }
   // Every other lane id a pairing held ended with the previous engine; its slot and its id go.
-  deps.store.retainLanes(new Set([...back, ...kept]));
+  if (!only) deps.store.retainLanes(new Set([...back, ...kept]));
   return back;
 }
 

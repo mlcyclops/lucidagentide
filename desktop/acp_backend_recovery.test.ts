@@ -93,7 +93,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined) continue;
       if (m.method === "session/set_config_option" && process.env.FAKE_MODEL_SWITCH_MS === "refuse") { say({ id: m.id, error: { code: -32000, message: "no" } }); continue; }
       if (m.method === "session/set_config_option") {
-        setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
+        setTimeout(() => { model = m.params.value; say({ method: "session/update", params: { sessionId: m.params.sessionId, update: { sessionUpdate: "config_option_update", ...options() } } }); say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
         continue;
       }
       if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); reportStarted("models-1"); continue; }
