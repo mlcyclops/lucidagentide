@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! A mode that is not ported yet runs the TypeScript launcher: `<bun> <flags> <repo>/harness/launcher/lucid_acp.ts
-//! <argv>`, with this program's terminal, environment and working folder. Its exit code is this program's.
+//! <argv>`, with this program's terminal, environment (without `BUN_OPTIONS`) and working folder. Its exit code
+//! is this program's.
 //!
 //! The launcher starts in the user's project, so Bun gets the flags of `bunFlags` in `desktop/omp_bin.ts`: it reads
 //! none of that folder's `bunfig.toml`, dotenv files and `tsconfig.json`. The two empty files the flags name are the
@@ -63,7 +64,9 @@ pub fn run(argv: &[OsString], err: &mut dyn Write) -> i32 {
         Err(why) => return refuse(err, &format!("lucid: {why}.\n"), 1),
     };
     let mut cmd = Command::new(&head[0]);
-    cmd.args(&head[1..]).args(argv);
+    // Bun reads flags from BUN_OPTIONS as well: one from outside is not passed on (`startEnv` in
+    // `desktop/start_folder.ts`).
+    cmd.args(&head[1..]).args(argv).env_remove("BUN_OPTIONS");
     match wait(cmd) {
         Ok(code) => code,
         Err(e) => refuse(

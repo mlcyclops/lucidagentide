@@ -13,5 +13,7 @@ pub mod data_root;
 pub mod delegate;
 pub mod job;
 mod loopback;
+pub mod preflight;
 pub mod repo;
+pub mod scanner_probe;
 pub mod stats;
