@@ -219,7 +219,7 @@ pub struct RemoteRef {
 }
 
 /// Parses `https://host/o/r(.git)`, `git@host:o/r.git` and `ssh://git@host/o/r.git`. Anything else is
-/// blank. Stricter than the original: user info ends at the last `@`, and a host never holds any.
+/// blank. User info ends at the last `@`, and a host never holds any.
 pub fn parse_remote_url(url: &str) -> RemoteRef {
     static SCHEME: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
@@ -495,7 +495,7 @@ pub fn build_repo_activity(raw: &RepoRaw) -> RepoActivity {
 // ── untrusted text ──────────────────────────────────────────────────────────────────────────────────
 
 /// Makes externally written text inert markdown: one line, no code breakout, HTML and pipes escaped,
-/// at most `max` UTF-16 units; `-` when empty. Stricter than the original: it also makes no
+/// at most `max` UTF-16 units; `-` when empty. It also makes no
 /// markdown link or image. A bare web address stays one, and a renderer that links those still does.
 pub fn clean(s: &str, max: usize) -> String {
     static CONTROLS: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\x00-\x1f]+"));

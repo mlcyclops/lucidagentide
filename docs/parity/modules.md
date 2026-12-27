@@ -77,7 +77,9 @@ flowchart BT
 4. Wave 4, in parallel: `lucid-vault`, `lucid-models`, `lucid-workspace`, `lucid-media` (needs `creator_registry` in `lucid-policy`).
 5. Wave 5: `lucid-jobs`, `lucid-skills`.
 6. Wave 6: `lucid-session`, `lucid-relay-client`.
-7. Last: `lucid-features`.
+7. Wave 7: `lucid-features`.
+8. The "Moves last" modules below that ADR-R010 does not keep.
+9. The cutover, one route group at a time (ADR-R011, `plan.md`). The UI waves U2 to U4 come after it.
 
 Inside a crate, modules go in ascending "Level" (0 = imports no other desktop module). Level-0 modules in every crate can start at once against a stub of nothing, so wave boundaries only gate modules with cross-crate imports.
 

@@ -138,6 +138,29 @@ pub const NO_REPORT: &str = "Subscription used, remaining, status and reset: unk
 /// Said when the reports could not be read.
 pub const UNREAD: &str = "Subscription used, remaining, status and reset: unknown. The cached usage reports could not be read.";
 
+/// `.set-note` whose lines follow each other without a gap.
+fn lines_note(ui: &mut Ui, icon: &str, head: &[Span<'_>], lines: &[&str]) {
+    note_with(ui, NoteTone::Plain, icon, head, |ui| {
+        let note = &look(ui.ctx()).note;
+        ui.add_space(-6.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for line in lines {
+            rich(ui, &[Span::T(line)], note.text, note.rest.text);
+        }
+    });
+}
+
+/// `cachedBudgetRow`: one report.
+pub(crate) fn cached_row(ui: &mut Ui, b: &Budget, now_ms: f64) {
+    let lines = row_lines(b, now_ms);
+    lines_note(
+        ui,
+        "",
+        &[Span::B(&b.label)],
+        &lines.each_ref().map(String::as_str),
+    );
+}
+
 /// The block on a sign-in capable card. `reports` is `None` while loading.
 pub(super) fn quota_body(
     ui: &mut Ui,
@@ -146,17 +169,6 @@ pub(super) fn quota_body(
     reports: Option<&Reports>,
     now_ms: f64,
 ) {
-    // `.set-note` whose lines follow each other without a gap.
-    let note = |ui: &mut Ui, icon: &str, head: &[Span<'_>], lines: &[&str]| {
-        note_with(ui, NoteTone::Plain, icon, head, |ui| {
-            let note = &look(ui.ctx()).note;
-            ui.add_space(-6.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for line in lines {
-                rich(ui, &[Span::T(line)], note.text, note.rest.text);
-            }
-        });
-    };
     let mut lines = vec![if oauth_active {
         "OAuth is connected, but this does not identify your plan or guarantee remaining allowance."
     } else {
@@ -166,7 +178,7 @@ pub(super) fn quota_body(
         lines.push("An API key is also configured. These subscription reports do not measure API spending or establish which credential a request used.");
     }
     lines.push("Cached reports only: the source supplies no sample timestamp or account identity. Freshness and the current account cannot be verified. Refreshing LUCID can return the same cached values; the provider's usage page is authoritative.");
-    note(
+    lines_note(
         ui,
         "info",
         &[
@@ -177,22 +189,16 @@ pub(super) fn quota_body(
     );
     match reports {
         None => {
-            note(ui, "", &[Span::T("Reading usage reports\u{2026}")], &[]);
+            lines_note(ui, "", &[Span::T("Reading usage reports\u{2026}")], &[]);
         }
-        Some(Err(())) => note(ui, "", &[Span::T(UNREAD)], &[]),
+        Some(Err(())) => lines_note(ui, "", &[Span::T(UNREAD)], &[]),
         Some(Ok(rows)) => {
             let mine = rows_for(rows, provider);
             if mine.is_empty() {
-                note(ui, "", &[Span::T(NO_REPORT)], &[]);
+                lines_note(ui, "", &[Span::T(NO_REPORT)], &[]);
             }
             for b in mine {
-                let lines = row_lines(b, now_ms);
-                note(
-                    ui,
-                    "",
-                    &[Span::B(&b.label)],
-                    &lines.each_ref().map(String::as_str),
-                );
+                cached_row(ui, b, now_ms);
             }
         }
     }

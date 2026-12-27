@@ -337,7 +337,7 @@ fn char_write_claims_verdicts_serialize_to_the_ts_shape() {
     );
 }
 
-/// Stricter than the original: a write of a turn that is over does not run.
+/// A write of a turn that is over does not run.
 #[test]
 fn char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file() {
     let c = posix();

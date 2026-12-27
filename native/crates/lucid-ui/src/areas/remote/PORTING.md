@@ -15,7 +15,7 @@ Differences from the Electron app:
 
 - A screen in the Remote agents area, not a floating dock (CO-05).
 - View-only: `allowEdit` is always false until the guest inbox is ported (CO-03).
-- Stricter than the original: Stop shows the share as stopped only after the engine confirmed it.
+- Stop shows the share as stopped only after the engine confirmed it.
 - A gated relay offers no Start: signing in is not ported (CO-10). The LUCID relay button is left out with it.
 - The invite cautions leave out the "sign in above" sentences.
 - "Change relay" has a "Keep current relay" button; the Electron dock was closed instead.
@@ -31,5 +31,5 @@ Differences from the Electron app:
 
 Differences from the Electron app:
 
-- Stricter than the original: a port outside 1 to 65535 is refused with a message.
+- A port outside 1 to 65535 is refused with a message.
 - The QR code sits under the phone link, not at the foot of the invite.
