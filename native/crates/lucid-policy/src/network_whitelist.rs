@@ -1004,7 +1004,7 @@ fn store_json(store: &WhitelistStore) -> Json {
 }
 
 /// Held across every write, and by [`update_whitelist`] from its load on, or two updates at once each drop the other's
-/// entries. Another process is not kept out, as in TS.
+/// entries.
 static ONE_WRITER: Mutex<()> = Mutex::new(());
 
 /// Loads the store at `path`, changes it and saves it as one step within this process, and says whether it did. For

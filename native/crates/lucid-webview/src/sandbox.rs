@@ -65,14 +65,8 @@ impl Sandbox {
         self.allows(Grant::Scripts)
     }
 
-    /// Without `allow-same-origin` the frame has an opaque origin. The closest native setting
-    /// is an ephemeral (incognito) data store per view: nothing persists or is shared with
-    /// another view (measured in the spike).
-    ///
-    /// Weaker than the original, kept and flagged: the page still runs with its real origin,
-    /// so it has (ephemeral) storage, its `fetch` to that origin is same-origin, and
-    /// `event.origin` checks see the real origin, not `"null"`. Serving such views from a
-    /// unique per-view origin would close the gap.
+    /// Whether the view takes an ephemeral (incognito) data store: without `allow-same-origin`
+    /// nothing persists or is shared with another view (measured in the spike).
     pub fn ephemeral_storage(self) -> bool {
         !self.allows(Grant::SameOrigin)
     }

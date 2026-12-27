@@ -70,7 +70,7 @@ fn loopback() {
     }
 }
 
-/// The reason of a locked refusal where this is stricter than the original: the declaration is another
+/// The reason of a locked refusal when the declaration is another
 /// provider's, or its address has another scheme, or an attested one does not parse. A cloud service without
 /// an authorization is refused before any of these.
 fn stricter(case: &Value) -> Option<&'static str> {

@@ -23,7 +23,7 @@ use lucid_jobs::js_text::{number, quote};
 use lucid_jobs::report_store::{BriefStore, Shelf};
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
-use lucid_settings::vault_names::{Secret, Vault, VaultError};
+use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use serde_json::Value;
 
 use crate::log::log;
@@ -342,6 +342,12 @@ impl Vault for NoSecrets {
     }
 
     fn write(&self, _: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
+        Err(VaultError(
+            "this program only reads the settings".to_owned(),
+        ))
+    }
+
+    fn update(&self, _: &mut VaultChange<'_>) -> Result<(), VaultError> {
         Err(VaultError(
             "this program only reads the settings".to_owned(),
         ))

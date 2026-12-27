@@ -116,7 +116,7 @@ pub fn skill_key(root: SkillRoot, name: &str) -> String {
         return format!("{}:{name}", root.as_str());
     }
     // `name.replace(/^.*\//, "")`: greedy, so everything through the LAST slash goes, but `.`
-    // never crosses a line terminator, so only a slash in the first line counts (kept quirk).
+    // never crosses a line terminator, so only a slash in the first line counts.
     let first_line = name
         .find(['\n', '\r', '\u{2028}', '\u{2029}'])
         .map_or(name, |i| &name[..i]);
