@@ -44,6 +44,7 @@ fn ctx() -> SandboxCtx {
         home: "/home/u".to_owned(),
         proxy: None,
         install_roots: Vec::new(),
+        read_only: Vec::new(),
     }
 }
 
@@ -61,7 +62,7 @@ type Check<'a> = &'a dyn Fn(&str) -> bool;
     clippy::fn_params_excessive_bools,
     reason = "the option of resolveBackend, as the TypeScript tests pass it"
 )]
-fn resolve(
+pub(super) fn resolve(
     platform: &str,
     require_isolation: bool,
     which: &dyn Fn(&str) -> bool,
@@ -70,10 +71,13 @@ fn resolve(
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation,
-        which,
+        locate: &|bin| which(bin).then(|| format!("/usr/bin/{bin}")),
         probe: Some(probe),
     })
 }
+
+const BWRAP_BIN: &str = "/usr/bin/bwrap";
+const SEATBELT_BIN: &str = "/usr/bin/sandbox-exec";
 
 fn var<'a>(plan: &'a SandboxPlan, name: &str) -> Option<&'a str> {
     plan.env
@@ -88,14 +92,27 @@ fn at(args: &[String], seq: &[&str]) -> Option<usize> {
         .position(|w| w.iter().map(String::as_str).eq(seq.iter().copied()))
 }
 
-const NOOP: BackendResolution = Ok(Resolved {
-    backend: Backend::Noop,
-    disclosed: true,
-});
-const BWRAP: BackendResolution = Ok(Resolved {
-    backend: Backend::Bwrap,
-    disclosed: false,
-});
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a resolution, as wrap_for_profile takes one"
+)]
+fn noop() -> BackendResolution {
+    Ok(Resolved {
+        backend: Backend::Noop,
+        disclosed: true,
+    })
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a resolution, as wrap_for_profile takes one"
+)]
+fn bwrap_backend() -> BackendResolution {
+    Ok(Resolved {
+        backend: Backend::Bwrap(BWRAP_BIN.to_owned()),
+        disclosed: false,
+    })
+}
 
 // -- backend resolution --
 
@@ -120,13 +137,106 @@ fn linux_without_bwrap_or_with_one_that_cannot_run_discloses_the_passthrough() {
 
 #[test]
 fn available_requires_presence_and_capability() {
-    assert!(bwrap::available(&yes, &yes));
-    assert!(!bwrap::available(&yes, &no));
-    assert!(!bwrap::available(&no, &yes));
-    let has = |b: &str| b == "sandbox-exec";
-    assert!(seatbelt::available(&has, &yes));
-    assert!(!seatbelt::available(&has, &no));
-    assert!(!seatbelt::available(&no, &yes));
+    let found = |bin: &str| Some(format!("/usr/bin/{bin}"));
+    let nowhere = |_: &str| None;
+    assert_eq!(bwrap::available(&found, &yes).as_deref(), Some(BWRAP_BIN));
+    assert_eq!(bwrap::available(&found, &no), None);
+    assert_eq!(bwrap::available(&nowhere, &yes), None);
+    assert_eq!(
+        seatbelt::available(&found, &yes).as_deref(),
+        Some(SEATBELT_BIN)
+    );
+    assert_eq!(seatbelt::available(&found, &no), None);
+    assert_eq!(seatbelt::available(&nowhere, &yes), None);
+}
+
+// The program that contains the child is the one that was looked up and probed, by its absolute path: a name the
+// working folder or a relative PATH entry could answer is never probed and never started.
+#[test]
+fn the_sandbox_program_is_probed_and_started_by_the_absolute_path_the_lookup_gave() {
+    let probed = std::cell::RefCell::new(Vec::new());
+    let probe = |bin: &str| {
+        probed.borrow_mut().push(bin.to_owned());
+        true
+    };
+    for (platform, bin) in [("linux", BWRAP_BIN), ("darwin", SEATBELT_BIN)] {
+        let resolution = resolve(platform, false, &yes, &probe);
+        let d = wrap_for_profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx(), &resolution);
+        let SandboxDecision::Spawn { plan, .. } = d else {
+            panic!("refused: {d:?}");
+        };
+        assert!(plan.cmd.starts_with('/'), "{}", plan.cmd);
+        assert_eq!(plan.cmd, bin);
+    }
+    assert_eq!(*probed.borrow(), [BWRAP_BIN, SEATBELT_BIN]);
+    // A lookup that answers with a bare or relative name is no lookup.
+    for answer in ["bwrap", "./bwrap", "bin/bwrap", "sandbox-exec"] {
+        probed.borrow_mut().clear();
+        for platform in ["linux", "darwin"] {
+            let relative = ResolveOpts {
+                platform,
+                require_isolation: false,
+                locate: &|_| Some(answer.to_owned()),
+                probe: Some(&probe),
+            };
+            let r = resolve_backend(&relative).expect("a backend");
+            assert_eq!((r.backend, r.disclosed), (Backend::Noop, true), "{answer}");
+            let required = ResolveOpts {
+                require_isolation: true,
+                ..relative
+            };
+            let reason = resolve_backend(&required).expect_err("a refusal");
+            assert!(
+                reason.contains("not installed") || reason.contains("not available"),
+                "{reason}"
+            );
+        }
+        assert!(probed.borrow().is_empty(), "probed {:?}", probed.borrow());
+    }
+}
+
+// The folders of the programs the next start trusts stay read-only, though the home folder is writable.
+#[test]
+fn the_folder_of_a_program_inside_the_home_folder_and_the_callers_folders_are_read_only() {
+    let omp = strings(&["/home/u/.bun/bin/omp", "acp"]);
+    let args = bwrap::wrap(BWRAP_BIN, &omp, ProfileCaps::TRUSTED_LOCAL, &ctx()).args;
+    let home = at(&args, &["--bind-try", "/home/u", "/home/u"]).expect("home");
+    let ro = at(
+        &args,
+        &["--ro-bind", "/home/u/.bun/bin", "/home/u/.bun/bin"],
+    )
+    .expect("the folder");
+    assert!(ro > home, "the later mount wins");
+    let profile = seatbelt::profile(&omp, ProfileCaps::TRUSTED_LOCAL, &ctx());
+    assert!(
+        profile.contains("(deny file-write* (subpath \"/home/u/.bun/bin\"))"),
+        "{profile}"
+    );
+
+    let more = SandboxCtx {
+        read_only: strings(&[
+            "/home/u/.local/share/lucid/runtimes/scanner-venv",
+            "/srv/sidecar",
+        ]),
+        ..ctx()
+    };
+    let args = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &more).args;
+    let profile = seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &more);
+    for folder in &more.read_only {
+        assert!(
+            at(&args, &["--ro-bind", folder, folder]).is_some_and(|ro| ro > home),
+            "{folder}"
+        );
+        assert!(
+            profile.contains(&format!("(deny file-write* (subpath \"{folder}\"))")),
+            "{folder}"
+        );
+    }
+    // A program directly in the home folder does not make the home folder read-only.
+    let in_home = strings(&["/home/u/omp"]);
+    let args = bwrap::wrap(BWRAP_BIN, &in_home, ProfileCaps::TRUSTED_LOCAL, &ctx()).args;
+    assert_eq!(at(&args, &["--ro-bind", "/home/u", "/home/u"]), None);
+    assert_eq!(at(&args, &["--ro-bind", "/home", "/home"]), None);
 }
 
 #[test]
@@ -159,9 +269,13 @@ fn darwin_resolves_seatbelt_and_discloses_when_it_is_missing_or_cannot_apply_a_p
 }
 
 #[test]
-fn windows_discloses_the_passthrough_whatever_is_on_path() {
-    let r = resolve("win32", false, &yes, &yes).expect("a backend");
+fn windows_discloses_the_passthrough_without_a_helper_and_refuses_with_one() {
+    let r = resolve("win32", false, &no, &yes).expect("a backend");
     assert_eq!((r.backend, r.disclosed), (Backend::Noop, true));
+    for required in [false, true] {
+        let reason = resolve("win32", required, &yes, &yes).expect_err("a refusal");
+        assert!(reason.contains("lucid-appcontainer"), "{reason}");
+    }
 }
 
 #[test]
@@ -170,7 +284,7 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
     assert!(linux.contains("bubblewrap"), "{linux}");
     let mac = resolve("darwin", true, &no, &no).expect_err("a refusal");
     assert!(mac.contains("Seatbelt"), "{mac}");
-    let win = resolve("win32", true, &yes, &yes).expect_err("a refusal");
+    let win = resolve("win32", true, &no, &no).expect_err("a refusal");
     assert!(win.contains("lucid-appcontainer"), "{win}");
 }
 
@@ -178,9 +292,9 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
 fn required_isolation_is_satisfied_by_a_working_backend() {
     let has = |b: &str| b == "sandbox-exec";
     let mac = resolve("darwin", true, &has, &yes).expect("a backend");
-    assert_eq!(mac.backend, Backend::Seatbelt);
+    assert_eq!(mac.backend.name(), "seatbelt");
     let linux = resolve("linux", true, &yes, &yes).expect("a backend");
-    assert_eq!(linux.backend, Backend::Bwrap);
+    assert_eq!(linux.backend.name(), "bwrap");
 }
 
 #[test]
@@ -199,17 +313,17 @@ fn required_isolation_on_a_sandboxed_mac_refuses_and_says_what_to_do() {
 
 #[test]
 fn bwrap_has_no_network_for_a_profile_without_it_and_without_a_proxy() {
-    let off = bwrap::wrap(&argv(), CONTAINER_LOCAL, &ctx());
-    assert_eq!(off.cmd, "bwrap");
+    let off = bwrap::wrap(BWRAP_BIN, &argv(), CONTAINER_LOCAL, &ctx());
+    assert_eq!(off.cmd, BWRAP_BIN);
     assert!(off.args.contains(&"--unshare-net".to_owned()));
-    let unmediated = bwrap::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx());
+    let unmediated = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &ctx());
     assert!(unmediated.args.contains(&"--unshare-net".to_owned()));
     // A profile without network gets no proxy either.
     let with_proxy = SandboxCtx {
         proxy: Some(proxy(None)),
         ..ctx()
     };
-    let off = bwrap::wrap(&argv(), CONTAINER_LOCAL, &with_proxy);
+    let off = bwrap::wrap(BWRAP_BIN, &argv(), CONTAINER_LOCAL, &with_proxy);
     assert!(off.args.contains(&"--unshare-net".to_owned()));
     assert_eq!(var(&off, "PI_PROXY"), None);
 }
@@ -221,7 +335,7 @@ fn bwrap_with_a_proxy_is_mediated_and_steers_dns_only_when_the_proxy_holds_port_
         proxy: Some(proxy(Some(resolv))),
         ..ctx()
     };
-    let plan = bwrap::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &with_dns);
+    let plan = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &with_dns);
     assert!(!plan.args.contains(&"--unshare-net".to_owned()));
     assert!(at(&plan.args, &["--ro-bind", resolv, "/etc/resolv.conf"]).is_some());
     assert_eq!(var(&plan, "HTTPS_PROXY"), Some(URL));
@@ -233,7 +347,7 @@ fn bwrap_with_a_proxy_is_mediated_and_steers_dns_only_when_the_proxy_holds_port_
         proxy: Some(proxy(None)),
         ..ctx()
     };
-    let plan = bwrap::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &http_only);
+    let plan = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &http_only);
     assert!(!plan.args.contains(&"--unshare-net".to_owned()));
     assert!(!plan.args.contains(&"/etc/resolv.conf".to_owned()));
     assert_eq!(var(&plan, "HTTPS_PROXY"), Some(URL));
@@ -241,14 +355,14 @@ fn bwrap_with_a_proxy_is_mediated_and_steers_dns_only_when_the_proxy_holds_port_
 
 #[test]
 fn seatbelt_cuts_the_network_and_dns_for_a_profile_without_it_and_without_a_proxy() {
-    let plan = seatbelt::wrap(&argv(), CONTAINER_LOCAL, &ctx());
-    assert_eq!(plan.cmd, "sandbox-exec");
+    let plan = seatbelt::wrap(SEATBELT_BIN, &argv(), CONTAINER_LOCAL, &ctx());
+    assert_eq!(plan.cmd, SEATBELT_BIN);
     let profile = &plan.args[1];
     assert!(profile.contains("(deny network*)"));
     assert!(profile.contains("mDNSResponder"));
     assert_eq!(var(&plan, "HTTPS_PROXY"), None);
 
-    let unmediated = seatbelt::profile(ProfileCaps::TRUSTED_LOCAL, &ctx());
+    let unmediated = seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx());
     assert!(unmediated.contains("(deny network*)"));
     assert!(unmediated.contains("mDNSResponder"));
     assert!(!unmediated.contains("localhost:*"));
@@ -260,7 +374,7 @@ fn seatbelt_with_a_proxy_leaves_only_loopback_and_keeps_the_arguments_as_the_tai
         proxy: Some(proxy(None)),
         ..ctx()
     };
-    let plan = seatbelt::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &mediated);
+    let plan = seatbelt::wrap(SEATBELT_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &mediated);
     let profile = &plan.args[1];
     assert!(profile.contains("(deny network-outbound)"));
     assert!(profile.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
@@ -274,7 +388,7 @@ fn seatbelt_with_a_proxy_leaves_only_loopback_and_keeps_the_arguments_as_the_tai
 
 #[test]
 fn bwrap_binds_the_workspace_and_home_writable_the_system_read_only_and_keeps_the_arguments() {
-    let plan = bwrap::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx());
+    let plan = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &ctx());
     assert!(at(&plan.args, &["--bind", "/work/ws", "/work/ws"]).is_some());
     assert!(at(&plan.args, &["--bind-try", "/home/u", "/home/u"]).is_some());
     assert!(at(&plan.args, &["--ro-bind-try", "/usr", "/usr"]).is_some());
@@ -289,7 +403,7 @@ fn bwrap_binds_the_packaged_install_root_once_and_before_the_workspace() {
     let omp = "/opt/LucidAgentIDE/resources/repo/node_modules/.bin/omp";
     let gate = "/opt/LucidAgentIDE/resources/repo/harness/omp/security_extension.ts";
     let packaged = strings(&[omp, "acp", "-e", gate]);
-    let plan = bwrap::wrap(&packaged, ProfileCaps::TRUSTED_LOCAL, &ctx());
+    let plan = bwrap::wrap(BWRAP_BIN, &packaged, ProfileCaps::TRUSTED_LOCAL, &ctx());
     let bind = ["--ro-bind-try", "/opt/LucidAgentIDE", "/opt/LucidAgentIDE"];
     let first = at(&plan.args, &bind).expect("the install root");
     assert_eq!(at(&plan.args[first + 1..], &bind), None);
@@ -307,7 +421,7 @@ fn bwrap_mounts_lucids_folders_read_only_after_the_home_folder_and_before_the_wo
         install_roots: strings(&["/home/u/lucid"]),
         ..ctx()
     };
-    let args = bwrap::wrap(&argv(), ProfileCaps::TRUSTED_LOCAL, &own).args;
+    let args = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &own).args;
     // Not --ro-bind-try: they must be there.
     let ro = at(&args, &["--ro-bind", "/home/u/lucid", "/home/u/lucid"]).expect("the folder");
     assert!(at(&args, &["--bind-try", "/home/u", "/home/u"]).expect("home") < ro);
@@ -320,7 +434,7 @@ fn seatbelt_denies_writing_lucids_folders_and_a_workspace_inside_one_stays_writa
         install_roots: strings(&["/Users/u/lucid"]),
         ..ctx()
     };
-    let p = seatbelt::profile(ProfileCaps::TRUSTED_LOCAL, &own);
+    let p = seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &own);
     let deny = p
         .find("(deny file-write* (subpath \"/Users/u/lucid\"))")
         .expect("the rule");
@@ -328,7 +442,9 @@ fn seatbelt_denies_writing_lucids_folders_and_a_workspace_inside_one_stays_writa
         .find("(allow file-write* (subpath \"/work/ws\"))")
         .expect("the rule");
     assert!(allow > deny, "the later rule wins");
-    assert!(!seatbelt::profile(ProfileCaps::TRUSTED_LOCAL, &ctx()).contains("file-write*"));
+    assert!(
+        !seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx()).contains("file-write*")
+    );
 }
 
 // -- the start folder (harness/runs/sandbox_start_folder.test.ts) --
@@ -341,6 +457,7 @@ fn the_start_folder_is_read_only_after_the_home_and_the_workspace_and_the_progra
         ..ctx()
     };
     let args = bwrap::wrap(
+        BWRAP_BIN,
         &strings(&["/opt/omp", "acp", "--cwd", "/work/ws"]),
         CONTAINER_LOCAL,
         &started,
@@ -351,7 +468,7 @@ fn the_start_folder_is_read_only_after_the_home_and_the_workspace_and_the_progra
     assert!(ro > at(&args, &["--bind", "/work/ws", "/work/ws"]).expect("the workspace"));
     let chdir = at(&args, &["--chdir", sf]).expect("the start");
     assert!(chdir < at(&args, &["--"]).expect("a separator"));
-    let profile = seatbelt::profile(CONTAINER_LOCAL, &started);
+    let profile = seatbelt::profile(&argv(), CONTAINER_LOCAL, &started);
     assert!(profile.contains(&format!("(deny file-write* (subpath \"{sf}\"))")));
 }
 
@@ -371,7 +488,7 @@ fn a_failed_resolution_refuses_the_start() {
 
 #[test]
 fn a_profile_that_may_not_run_programs_is_refused_on_any_backend() {
-    for resolution in [BWRAP, NOOP] {
+    for resolution in [bwrap_backend(), noop()] {
         let d = wrap_for_profile(&argv(), READ_ONLY, &ctx(), &resolution);
         let SandboxDecision::Refuse { reason } = d else {
             panic!("started: {d:?}");
@@ -382,13 +499,13 @@ fn a_profile_that_may_not_run_programs_is_refused_on_any_backend() {
 
 #[test]
 fn a_profile_without_network_is_refused_on_the_passthrough_and_cut_off_in_a_sandbox() {
-    let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &NOOP);
+    let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &noop());
     let SandboxDecision::Refuse { reason } = d else {
         panic!("started: {d:?}");
     };
     assert!(reason.contains("canNetwork=false"), "{reason}");
 
-    let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &BWRAP);
+    let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &bwrap_backend());
     let SandboxDecision::Spawn {
         plan,
         isolated,
@@ -401,7 +518,7 @@ fn a_profile_without_network_is_refused_on_the_passthrough_and_cut_off_in_a_sand
     assert!(plan.args.contains(&"--unshare-net".to_owned()));
 
     let seatbelt = Ok(Resolved {
-        backend: Backend::Seatbelt,
+        backend: Backend::Seatbelt(SEATBELT_BIN.to_owned()),
         disclosed: false,
     });
     let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &seatbelt);
@@ -414,7 +531,7 @@ fn a_profile_without_network_is_refused_on_the_passthrough_and_cut_off_in_a_sand
 
 #[test]
 fn the_passthrough_starts_the_same_arguments_and_is_flagged_disclosed() {
-    let d = wrap_for_profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx(), &NOOP);
+    let d = wrap_for_profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx(), &noop());
     let plan = SandboxPlan {
         cmd: "/opt/omp".to_owned(),
         args: argv()[1..].to_vec(),
@@ -429,7 +546,7 @@ fn the_passthrough_starts_the_same_arguments_and_is_flagged_disclosed() {
         }
     );
     // Nothing to start is a refusal, not a start of nothing.
-    let d = wrap_for_profile(&[], ProfileCaps::TRUSTED_LOCAL, &ctx(), &NOOP);
+    let d = wrap_for_profile(&[], ProfileCaps::TRUSTED_LOCAL, &ctx(), &noop());
     assert!(matches!(d, SandboxDecision::Refuse { .. }), "{d:?}");
 }
 
@@ -462,7 +579,7 @@ fn the_proxy_variables_steer_omp_too_and_loopback_is_not_proxied() {
 
 // -- the plans the TypeScript wrote --
 
-fn golden() -> Value {
+pub(super) fn golden() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/lucid-cli/sandbox.json"
@@ -471,16 +588,16 @@ fn golden() -> Value {
     serde_json::from_str(&text).expect("JSON")
 }
 
-fn text(v: &Value) -> String {
+pub(super) fn text(v: &Value) -> String {
     v.as_str().expect("a string").to_owned()
 }
 
-fn list(v: &Value) -> Vec<String> {
+pub(super) fn list(v: &Value) -> Vec<String> {
     v.as_array().expect("a list").iter().map(text).collect()
 }
 
 /// A plan as the TypeScript wrote it. The variables keep the order they were set in.
-fn plan_of(v: &Value) -> SandboxPlan {
+pub(super) fn plan_of(v: &Value) -> SandboxPlan {
     let env = v["env"].as_object().expect("env");
     SandboxPlan {
         cmd: text(&v["cmd"]),
@@ -506,6 +623,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
                 resolv_conf_path: p.get("resolvConfPath").map(text),
             }),
             install_roots: c.get("installRoots").map(list).unwrap_or_default(),
+            read_only: Vec::new(),
         };
         let caps = ProfileCaps {
             can_write: case["caps"]["canWrite"] == true,
@@ -514,12 +632,12 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
         };
         let argv = list(&case["argv"]);
         assert_eq!(
-            bwrap::wrap(&argv, caps, &ctx),
+            bwrap::wrap(bwrap::PROGRAM, &argv, caps, &ctx),
             plan_of(&case["bwrap"]),
             "bwrap: {name}"
         );
         assert_eq!(
-            seatbelt::wrap(&argv, caps, &ctx),
+            seatbelt::wrap(seatbelt::PROGRAM, &argv, caps, &ctx),
             plan_of(&case["seatbelt"]),
             "seatbelt: {name}"
         );
@@ -527,33 +645,12 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
 }
 
 #[test]
-fn every_resolution_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
+fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let golden = golden();
-    let cases = golden["resolve"].as_array().expect("resolve");
-    assert_eq!(cases.len(), 24);
-    for case in cases {
-        let on_path = case["onPath"] == true;
-        let works = case["works"] == true;
-        let got = resolve(
-            &text(&case["platform"]),
-            case["requireIsolation"] == true,
-            &|_| on_path,
-            &|_| works,
-        );
-        match (got, case.get("reason")) {
-            (Err(reason), Some(want)) => assert_eq!(reason, text(want), "{case}"),
-            (Ok(r), None) => {
-                assert_eq!(r.backend.name(), text(&case["backend"]), "{case}");
-                assert_eq!(r.backend.isolates(), case["isolates"] == true, "{case}");
-                assert_eq!(r.disclosed, case["disclosed"] == true, "{case}");
-            }
-            (got, _) => panic!("{case}: {got:?}"),
-        }
-    }
     for (platform, line) in golden["disclosure"].as_object().expect("disclosure") {
         assert_eq!(sandbox_disclosure(platform), text(line));
     }
-    let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &NOOP) {
+    let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &noop()) {
         SandboxDecision::Refuse { reason } => reason,
         SandboxDecision::Spawn { .. } => panic!("started"),
     };
@@ -564,4 +661,27 @@ fn every_resolution_refusal_disclosure_and_proxy_variable_equals_the_typescripts
     let env = golden["proxyEnv"].as_object().expect("proxyEnv");
     let want: Vec<(String, String)> = env.iter().map(|(k, v)| (k.clone(), text(v))).collect();
     assert_eq!(proxy_child_env(URL), want);
+}
+
+// The TypeScript leaves an empty path out; so does the Rust.
+#[test]
+fn an_empty_start_folder_or_resolv_conf_path_is_left_out() {
+    let empty = SandboxCtx {
+        start_folder: Some(String::new()),
+        proxy: Some(proxy(Some(""))),
+        ..ctx()
+    };
+    let none = SandboxCtx {
+        proxy: Some(proxy(None)),
+        ..ctx()
+    };
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    assert_eq!(
+        bwrap::wrap(BWRAP_BIN, &argv(), caps, &empty),
+        bwrap::wrap(BWRAP_BIN, &argv(), caps, &none)
+    );
+    assert_eq!(
+        seatbelt::profile(&argv(), caps, &empty),
+        seatbelt::profile(&argv(), caps, &none)
+    );
 }

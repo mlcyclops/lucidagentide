@@ -43,10 +43,10 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
-        which: &|bin| program_path(bin, &env, "linux", is_executable).is_some(),
+        locate: &|bin| program_path(bin, &env, "linux", is_executable),
         probe: None,
     });
-    if resolution.as_ref().map(|r| r.backend) != Ok(Backend::Bwrap) {
+    if !matches!(&resolution, Ok(r) if matches!(r.backend, Backend::Bwrap(_))) {
         eprintln!(
             "skipped: bwrap is not on PATH or cannot build a sandbox on this host ({resolution:?})"
         );
@@ -64,6 +64,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         home: path("home"),
         proxy: None,
         install_roots: vec![path("home/lucid")],
+        read_only: vec![path("home/tools/bin")],
     };
     let outside = path("outside");
     let plan = |argv: &[&str]| {
@@ -83,7 +84,21 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         (ok, Path::new(&file).exists())
     };
 
+    assert!(
+        plan(&["/bin/true"]).cmd.starts_with('/'),
+        "bwrap by absolute path"
+    );
     assert!(run(&plan(&["/bin/true"])), "/bin/true inside the plan");
+    assert_eq!(
+        write(&ctx.read_only[0]),
+        (false, false),
+        "a folder the caller keeps read-only"
+    );
+    assert_eq!(
+        write(&format!("{}/tools", ctx.home)),
+        (true, true),
+        "the folder above it"
+    );
     assert!(
         !run(&plan(&["/bin/false"])),
         "the exit code is the program's"

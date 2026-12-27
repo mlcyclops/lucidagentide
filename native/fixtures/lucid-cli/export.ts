@@ -204,13 +204,32 @@ try {
     const caps = PROFILE_CAPS[i.profile];
     return { ...i, caps, bwrap: new sb.BwrapBackend(which, which).wrap(i.argv, caps, i.ctx), seatbelt: new sb.SeatbeltBackend(which, which).wrap(i.argv, caps, i.ctx) };
   });
-  const resolve = [];
+  // What the TypeScript decides for every platform, policy, host state, profile and proxy state: the backend, then
+  // the start or the refusal. The Rust decides the same cases, and none of its answers may be looser. On Windows
+  // `onPath` is a lucid-appcontainer helper in an absolute folder of PATH.
+  const helper = "C:\\tools\\lucid-appcontainer.exe";
+  // Folders: the workspace outside the home folder with LUCID's folder inside it, and the workspace inside the home
+  // folder with LUCID's folder outside. Programs: one outside the home folder, one inside it, and none.
+  const folders = [
+    { workspace: ws, home, startFolder: start, installRoots: [repo] },
+    { workspace: `${home}/proj`, home, startFolder: start, installRoots: [`${G}/opt/lucid`] },
+  ];
+  const inHome = [`${home}/.bun/bin/omp`, "acp", "--cwd", ws];
+  const decisions = [];
   for (const platform of ["linux", "darwin", "win32", "freebsd"]) {
     for (const requireIsolation of [false, true]) {
       for (const [onPath, works] of [[false, false], [true, false], [true, true]]) {
-        // Windows: no helper is passed and none is found.
-        const r = sb.resolveBackend({ platform, requireIsolation, which: () => onPath, probe: () => works, locate: () => null });
-        resolve.push({ platform, requireIsolation, onPath, works, ...(r.ok ? { backend: r.backend.name, isolates: r.backend.isolates, disclosed: r.disclosed } : { reason: r.reason }) });
+        const resolution = sb.resolveBackend({ platform, requireIsolation, which: () => onPath, probe: () => works, locate: () => (onPath ? helper : null) });
+        for (const profile of ["trusted-local", "container-local", "read-only-audit"]) {
+          for (const [proxyName, proxy] of [["none", undefined], ["http", http], ["dns", dns]] as const) {
+            for (const argv of profile === "trusted-local" && proxyName === "none" ? [bun, inHome, []] : [bun, inHome]) {
+              for (const ctx of folders) {
+                const d = sb.wrapForProfile({ argv, caps: PROFILE_CAPS[profile], ctx: { ...ctx, proxy }, resolution });
+                decisions.push({ platform, requireIsolation, onPath, works, profile, caps: PROFILE_CAPS[profile], ctx, proxy: proxy ?? null, argv, backend: resolution.ok ? resolution.backend.name : null, decision: d });
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -343,4 +362,7 @@ try {
     job.push({ ...c, code, out, calls, stopped });
   }
   writeFileSync(join(here, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job }, null, 2)}\n`);
+  // One case of `decisions` per line.
+  const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
+  writeFileSync(join(here, "sandbox.json"), `${rest.slice(0, -2)},\n "decisions": [\n${decisions.map((d) => JSON.stringify(d)).join(",\n")}\n ]\n}\n`);
 }
