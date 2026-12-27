@@ -113,7 +113,7 @@ setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
     await endA();
     await expect(noGroupHeld(data, 0, table)).rejects.toThrow("another LUCID runs on");
     await endB();
-    await noGroupHeld(data, 1_000, table);
+    (await noGroupHeld(data, 1_000, table))!.release(); // held, the folder could not be deleted on Windows
   }, 30_000);
 
   test("an engine that shares nothing holds its own lock and nothing else", async () => {
