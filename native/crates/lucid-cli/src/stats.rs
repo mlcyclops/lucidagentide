@@ -136,11 +136,23 @@ mod tests {
 
     #[test]
     fn an_empty_session_argument_is_no_session_argument() {
-        let home = Path::new(FIXTURES);
+        // A home folder with one session: an empty `--session` shows it, as no `--session` does.
+        let home = std::env::temp_dir().join(format!("lucid-cli-stats-{}", std::process::id()));
+        let sessions = home.join(".omp/agent/sessions/project");
+        std::fs::create_dir_all(&sessions).expect("sessions folder");
+        std::fs::copy(
+            format!("{FIXTURES}/session.jsonl"),
+            sessions.join("1_a.jsonl"),
+        )
+        .expect("session");
+        let newest = render(&["--json"], Some(&home), "/");
+        assert!(newest.starts_with("{\"session\":{"), "{newest}");
         assert_eq!(
-            render(&["--json", "--session", ""], home.into(), "/"),
-            render(&["--json", "--session"], home.into(), "/")
+            render(&["--json", "--session", ""], Some(&home), "/"),
+            newest
         );
+        assert_eq!(render(&["--json", "--session"], Some(&home), "/"), newest);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

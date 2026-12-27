@@ -3055,6 +3055,7 @@ dependencies = [
 name = "lucid-cli"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "lucid-base",
  "lucid-features",
  "rustix 1.1.6",
