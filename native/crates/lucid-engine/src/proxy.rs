@@ -612,7 +612,11 @@ fn report_plan(reports: &Reports, request: &Request<Incoming>, path: &str) -> re
             .get("x-lucid-token")
             .and_then(|v| v.to_str().ok()),
     };
-    let small = request.body().size_hint().exact() <= Some(reports::CHANGE_MAX);
+    let small = request
+        .body()
+        .size_hint()
+        .exact()
+        .is_some_and(|n| n <= reports::CHANGE_MAX);
     match reports.plan(asked) {
         reports::Plan::Change(_) if !small => reports::Plan::Pass,
         plan => plan,

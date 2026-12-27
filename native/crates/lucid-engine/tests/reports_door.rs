@@ -278,6 +278,27 @@ async fn a_brief_is_changed_while_the_engine_is_down() {
 }
 
 #[tokio::test]
+async fn a_change_with_a_body_of_unknown_length_goes_to_the_engine_unread() {
+    let home = Home::new("chunked");
+    home.put("home/.omp/lucid-briefs/k1-executive.md", "# E");
+    let (engine, seen) = engine().await;
+    let (addr, _keep) = door(&engine, "rust", home.reports(&home.root)).await;
+
+    let brief = r#"{"kind":"brief","rel":"k1-executive.md"}"#;
+    let request = format!(
+        "POST /api/report/archive HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {UI}\r\nContent-Type: application/json\r\n\
+         Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{brief}\r\n0\r\n\r\n",
+        brief.len()
+    );
+    let mut c = Conn::open(addr.parse().expect("an address")).await;
+    let (status, _, answer) = c.ask(request).await;
+    assert_eq!((status, answer.as_slice()), (200, ENGINE_SAYS.as_bytes()));
+    let got = seen.lock().await.recv().await.expect("the engine got it");
+    assert!(got.ends_with(brief), "{got}");
+    assert!(home.has("home/.omp/lucid-briefs/k1-executive.md"));
+}
+
+#[tokio::test]
 async fn without_the_token_or_for_routes_not_served_here_the_engine_decides() {
     let home = Home::new("passed");
     let (engine, seen) = engine().await;
