@@ -61,14 +61,22 @@ The help text, and what `stats` prints for one session, are compared with files 
   LUCID's start folder. The start folder (`desktop/start_folder.ts`) comes with the slice that ports the start of omp.
 - The TypeScript launcher is started without `BUN_OPTIONS`, as `startEnv` of `desktop/start_folder.ts` starts every
   program of LUCID's.
-- While the child runs, SIGTERM and SIGHUP are passed on to it, and SIGINT is left to the terminal, which sends it
-  to the child as well. A child that a signal ended gives exit code 128 plus the signal.
+- While the child runs, SIGTERM and SIGHUP are passed on to it. SIGINT is passed on when stdin is not a terminal (a
+  program that started `lucid acp` stops it that way); at a terminal Ctrl-C reaches the child by itself. With stdin
+  redirected at a terminal, Ctrl-C reaches the child twice. A signal that was set to be ignored when `lucid` started
+  (`nohup`, a background job of a script) stays ignored, in `lucid` and in the child. A child that a signal ended
+  gives exit code 128 plus the signal.
+- The repo is found from the executable's real path, with links resolved, and only a folder that holds the security
+  gate file under an absolute path counts. Without one, every mode that needs LUCID's files refuses with one line and
+  exit 1.
+- `LUCID_OMP_ONLY` and `LUCID_OMP_BIN` count only when they are absolute paths. A relative `LUCID_OMP_BIN` is passed
+  over; a relative `LUCID_OMP_ONLY` means no omp.
 - `stats`: the numbers print as `JSON.stringify` prints them (`121984`, not `121984.0`). The home folder and the
   working folder are arguments of `stats::render`. What `lucid_features::session_metrics` does differently is in that
   crate's `PORTING.md`.
 - `assets` and `resolve_omp` take the repo and the home folder as arguments. `resolve_omp` has no caller yet: the
   slices that start omp call it.
-- Not ported in this slice: `userDataDir` (the scanner's Python lookup needs it, with the preflight).
+- `userDataDir` is in `src/preflight.rs`, with the scanner's Python lookup.
 - Arguments (`src/argv.rs`, `src/session_args.rs`): the builders take the check that a file is on disk as an
   argument, where the TypeScript's `buildAcpArgs` and `buildTuiArgs` always ask the disk. A refusal is a
   `SessionRefusal` value where the TypeScript throws. The refusal of an extension option is two functions: the flag
@@ -186,13 +194,23 @@ Deviations from the TypeScript:
 - A sidecar that is gone before the request is written: the reason is always how it ended
   (`scanner sidecar unavailable: exited code=3 signal=null`). The TypeScript gives that or `pipe error: ...`,
   whichever event comes first.
+- A Python that cannot be started always gives `scanner stdin not writable`. The TypeScript gives that,
+  `spawn error: ...` or `pipe error: ...`, whichever event comes first.
+- Paths that are not absolute are not looked up in the working folder or on PATH. A `SCANNER_PYTHON` that is not an
+  absolute path (a relative path, a bare name) refuses: `resolve_scanner_env` returns the reason and takes the value
+  out, `check` prints it, and the probe starts nothing. A relative `LUCID_SCANNER_DIR` or repo holds no `server.py`;
+  a relative gate path counts as a missing gate; a relative `XDG_CONFIG_HOME` or `APPDATA` counts as not set. The
+  TypeScript takes each of them as it is.
+- `check` returns 1 when its line cannot be written. The TypeScript returns the preflight's code.
+- `LUCID_SCANNER_DIR`, `LUCID_OMP_ONLY` and a line of the sidecar are trimmed as JavaScript trims (U+FEFF is white
+  space, U+0085 is not).
 - The output ends and the sidecar lives on: the probe waits for its exit until the time is up, then
   `scan timeout after 4000ms`, as the TypeScript does.
 - A line over 1 MiB is passed over like a line that is not JSON. The TypeScript has no limit.
 - A line that `JSON.parse` takes and `serde_json` does not (a lone surrogate escape, nesting over 128) is passed
   over, so the probe refuses with the timeout where the TypeScript would read the answer.
-- The signal in `exited code=null signal=<name>` has Node's name for the numbers Linux and macOS share (HUP, INT,
-  QUIT, ILL, TRAP, ABRT, FPE, KILL, SEGV, PIPE, ALRM, TERM) and `SIG<number>` for any other.
+- The signal in `exited code=null signal=<name>` has Node's name for HUP, INT, QUIT, ILL, TRAP, ABRT, BUS, FPE, KILL,
+  USR1, SEGV, USR2, PIPE, ALRM, TERM, XCPU, XFSZ and SYS, by this platform's numbers, and `SIG<number>` for any other.
 - `String(error)` of an `error` that is a number with a fraction or an exponent prints as `serde_json` prints it.
 
 Tests:
@@ -207,7 +225,15 @@ Tests:
   garbage, an answer for another id. `native/fixtures/lucid-cli/check.json` holds what the TypeScript launcher's
   `lucid check` prints and returns for the same fake, and `check` is compared with it, the 4000 ms refusal included.
   One test runs `scanner-sidecar/server.py` on the checkout's Python, or `python3` of PATH, and prints why it is
-  skipped when there is none.
+  skipped when there is none; with `CI` set a missing Python fails it.
+- `native/fixtures/lucid-cli/preflight_cases.json` holds what the TypeScript decides for a list of cases: lines a
+  sidecar writes (through `lucid check`), variable names (`scannerSpawnSpec`), sidecar folders (`chooseSidecarDir`)
+  gate file with probe (`preflight`), and probes in environments that differ in `SCANNER_PYTHON`, PATH and
+  `LUCID_SCANNER_DIR` (`probeScanner`). One test decides each case again here and fails when this program lets
+  through a case the TypeScript refuses. The cases where it is the stricter one are a fixed list in the test: a reply
+  with a lone surrogate escape, with nesting over 128, or with a number beyond a double, and a `SCANNER_PYTHON` that
+  is a bare name PATH holds.
+
 ## Sandbox (`src/sandbox/`)
 
 `resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run

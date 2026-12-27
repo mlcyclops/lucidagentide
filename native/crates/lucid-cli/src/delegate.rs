@@ -34,9 +34,15 @@ pub fn bun_flags(repo: &str) -> [String; 3] {
 /// The command that runs the TypeScript launcher, without the user's arguments: Bun, its flags, the script.
 ///
 /// # Errors
-/// The reason nothing is started, for the user: no Bun, or a file of LUCID's own that the start needs is
-/// not on disk.
+/// The reason nothing is started, for the user: `repo` is not an absolute path, no Bun, or a file of
+/// LUCID's own that the start needs is not on disk.
 pub fn command(env: &Env, repo: &str) -> Result<Vec<String>, String> {
+    // A relative folder would be looked up in the working folder, which is the user's project.
+    if !Path::new(repo).is_absolute() {
+        return Err(format!(
+            "LUCID's folder {repo} is not an absolute path. Install LUCID again: your settings and sessions stay"
+        ));
+    }
     let bun = launcher_bun(env, repo).map_err(|e| e.to_string())?;
     let flags = bun_flags(repo);
     let launcher = join_path(&[repo, "harness", "launcher", "lucid_acp.ts"]);
@@ -59,7 +65,7 @@ pub fn command(env: &Env, repo: &str) -> Result<Vec<String>, String> {
 /// Run the TypeScript launcher with `argv` and return its exit code: 1 with a line on `err` when nothing
 /// can be started, [`CANNOT_START`] when Bun does not start, 128 plus the signal when a signal ended it.
 pub fn run(argv: &[OsString], err: &mut dyn Write) -> i32 {
-    let head = match command(&process_env(), repo_root()) {
+    let head = match repo_root().and_then(|repo| command(&process_env(), repo)) {
         Ok(head) => head,
         Err(why) => return refuse(err, &format!("lucid: {why}.\n"), 1),
     };
@@ -83,15 +89,47 @@ fn refuse(err: &mut dyn Write, line: &str, code: i32) -> i32 {
     code
 }
 
-/// Start `cmd`, pass SIGTERM and SIGHUP on to it and wait for its end. SIGINT is not passed on: the terminal
-/// sends it to the child too, and this program stays to report the child's exit code.
+/// True when this program was started with `signal` set to be ignored (`nohup`, a background job of a
+/// script).
+#[cfg(unix)]
+fn ignored(signal: libc::c_int) -> bool {
+    let mut now = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: without a new action sigaction changes nothing, and `now` is room for the one in force.
+    let read = unsafe { libc::sigaction(signal, std::ptr::null(), now.as_mut_ptr()) };
+    // SAFETY: all zero bytes are a valid sigaction, and a call that returned 0 filled it in.
+    let now = unsafe { now.assume_init() };
+    read == 0 && now.sa_sigaction == libc::SIG_IGN
+}
+
+/// The next arrival of a signal this program listens for; never, for one it leaves alone.
+#[cfg(unix)]
+async fn arrival(listener: &mut Option<tokio::signal::unix::Signal>) {
+    match listener {
+        Some(listener) => {
+            listener.recv().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// Start `cmd`, pass SIGTERM and SIGHUP on to it and wait for its end. A signal that was set to be ignored
+/// when this program started stays ignored, here and in the child. SIGINT is passed on only when stdin is
+/// not a terminal: at a terminal Ctrl-C reaches the child by itself, and this program stays to report the
+/// child's exit code.
 #[cfg(unix)]
 fn wait(cmd: Command) -> io::Result<i32> {
+    use std::io::IsTerminal;
     use std::os::unix::process::ExitStatusExt;
 
     use rustix::process::{Pid, Signal, kill_process};
     use tokio::signal::unix::{SignalKind, signal};
 
+    let listen = |kind: SignalKind| {
+        (!ignored(kind.as_raw_value()))
+            .then(|| signal(kind))
+            .transpose()
+    };
+    let int_from_a_sender = !io::stdin().is_terminal();
     let pass = |child: &tokio::process::Child, sig: Signal| {
         let pid = child
             .id()
@@ -106,9 +144,9 @@ fn wait(cmd: Command) -> io::Result<i32> {
         .enable_io()
         .build()?;
     runtime.block_on(async {
-        let mut term = signal(SignalKind::terminate())?;
-        let mut hup = signal(SignalKind::hangup())?;
-        let mut int = signal(SignalKind::interrupt())?;
+        let mut term = listen(SignalKind::terminate())?;
+        let mut hup = listen(SignalKind::hangup())?;
+        let mut int = listen(SignalKind::interrupt())?;
         let mut child = tokio::process::Command::from(cmd).spawn()?;
         loop {
             tokio::select! {
@@ -116,9 +154,13 @@ fn wait(cmd: Command) -> io::Result<i32> {
                     let status = status?;
                     return Ok(status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1));
                 }
-                _ = term.recv() => pass(&child, Signal::TERM),
-                _ = hup.recv() => pass(&child, Signal::HUP),
-                _ = int.recv() => {}
+                () = arrival(&mut term) => pass(&child, Signal::TERM),
+                () = arrival(&mut hup) => pass(&child, Signal::HUP),
+                () = arrival(&mut int) => {
+                    if int_from_a_sender {
+                        pass(&child, Signal::INT);
+                    }
+                }
             }
         }
     })
@@ -144,7 +186,7 @@ mod tests {
 
     #[test]
     fn the_command_is_bun_its_flags_and_the_launcher() {
-        let repo = repo_root();
+        let repo = repo_root().expect("repo root");
         let cmd = command(&env(&[("LUCID_BUN_BIN", "/opt/lucid/bun")]), repo).expect("command");
         let slashed: Vec<String> = cmd.iter().map(|a| a.replace('\\', "/")).collect();
         let repo = repo.replace('\\', "/");
@@ -163,7 +205,7 @@ mod tests {
     #[test]
     fn nothing_is_started_without_bun_or_without_lucids_files() {
         assert_eq!(
-            command(&Env::new(), repo_root()),
+            command(&Env::new(), repo_root().expect("repo root")),
             Err(NoBun::NotFound.to_string())
         );
         let nowhere = std::env::temp_dir()
@@ -175,6 +217,23 @@ mod tests {
         assert!(
             why.starts_with("LUCID's file ") && why.contains("lucid_acp.ts is missing"),
             "{why}"
+        );
+    }
+
+    #[test]
+    fn a_relative_repo_folder_is_never_looked_up_in_the_working_folder() {
+        // From the folder these tests run in, this path leads to a checkout with every file the start needs.
+        let relative = "../../..";
+        assert!(
+            Path::new(relative)
+                .join("harness/launcher/lucid_acp.ts")
+                .is_file()
+        );
+        let why = command(&env(&[("LUCID_BUN_BIN", "/opt/lucid/bun")]), relative)
+            .expect_err("a relative folder");
+        assert_eq!(
+            why,
+            "LUCID's folder ../../.. is not an absolute path. Install LUCID again: your settings and sessions stay"
         );
     }
 }

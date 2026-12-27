@@ -15,11 +15,11 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use lucid_base::exe_path::{is_executable, program_path};
+use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_base::repo_root::join_path;
 use serde_json::Value;
 
-use crate::repo::Env;
+use crate::repo::{Env, js_trim};
 
 /// How long the sidecar has to answer before it is killed.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(4000);
@@ -61,7 +61,7 @@ pub fn choose_sidecar_dir(
     probed: &str,
     has_server: impl Fn(&str) -> bool,
 ) -> SidecarDir {
-    let explicit = override_dir.unwrap_or("").trim();
+    let explicit = js_trim(override_dir.unwrap_or(""));
     let found = |dir: &str, source, usable, note: String| SidecarDir {
         dir: dir.to_owned(),
         source,
@@ -94,21 +94,37 @@ fn exists(p: &str) -> bool {
     Path::new(p).exists()
 }
 
-/// The sidecar folder for `env` and the repo at `repo` (`resolveSidecarDir`).
+/// The sidecar folder for `env` and the repo at `repo` (`resolveSidecarDir`). Only a folder named by an
+/// absolute path holds a `server.py`: any other would be looked up in the working folder.
 pub fn resolve_sidecar_dir(env: &Env, repo: &str) -> SidecarDir {
     choose_sidecar_dir(
         env.get("LUCID_SCANNER_DIR").map(String::as_str),
         &join_path(&[repo, "scanner-sidecar"]),
-        |d| exists(&join_path(&[d, "server.py"])),
+        |d| Path::new(d).is_absolute() && exists(&join_path(&[d, "server.py"])),
     )
 }
 
-/// The Python that runs the sidecar in `dir` (`resolvePython`): `SCANNER_PYTHON` as it is, else the
-/// folder's `.venv`, else the `python3` (`python` on Windows) in an absolute folder of PATH.
-fn resolve_python(env: &Env, dir: &str, platform: &str) -> Option<String> {
-    if let Some(named) = env.get("SCANNER_PYTHON").filter(|s| !s.is_empty()) {
-        return Some(named.clone());
+/// The Python `SCANNER_PYTHON` names; an empty value names none.
+///
+/// # Errors
+/// The reason, for the user, when the value is not an absolute path: the working folder, which is the
+/// user's project, or PATH would decide what it names.
+pub(crate) fn named_python(env: &Env) -> Result<Option<&str>, String> {
+    let Some(given) = env.get("SCANNER_PYTHON").filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    if is_fully_qualified(given, crate::repo::platform()) {
+        Ok(Some(given))
+    } else {
+        Err(format!(
+            "SCANNER_PYTHON must be the absolute path of Python, and it is {given}"
+        ))
     }
+}
+
+/// The Python that runs the sidecar in `dir` when `SCANNER_PYTHON` names none (`resolvePython`): the
+/// folder's `.venv`, else the `python3` (`python` on Windows) in an absolute folder of PATH.
+fn found_python(env: &Env, dir: &str, platform: &str) -> Option<String> {
     let win = join_path(&[dir, ".venv", "Scripts", "python.exe"]);
     let posix = join_path(&[dir, ".venv", "bin", "python"]);
     [win, posix].into_iter().find(|p| exists(p)).or_else(|| {
@@ -187,12 +203,17 @@ fn not_started(why: &str) -> String {
 /// The reason, in the TypeScript client's words: no folder with `server.py`, no Python, a Python that
 /// does not start, an exit before the answer, an `error` answer, a malformed answer, or no answer in time.
 pub fn probe_scanner(env: &Env, repo: &str, timeout: Duration) -> Result<(), String> {
-    let platform = crate::preflight::platform();
+    let platform = crate::repo::platform();
     let sidecar = resolve_sidecar_dir(env, repo);
     if !sidecar.usable {
         return Err(not_started(&sidecar.note));
     }
-    let Some(py) = resolve_python(env, &sidecar.dir, platform) else {
+    let named = named_python(env).map_err(|why| not_started(&why))?;
+    let found = named.map_or_else(
+        || found_python(env, &sidecar.dir, platform),
+        |p| Some(p.to_owned()),
+    );
+    let Some(py) = found else {
         return Err(not_started(
             "no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)",
         ));
@@ -287,7 +308,7 @@ fn read_lines(stdout: ChildStdout) -> Receiver<String> {
 /// What one line of the sidecar means for the request: `None` when it is not an answer to it (empty, not
 /// JSON, not an object, no id, another id), so the wait goes on.
 fn settle(line: &str) -> Option<Result<(), String>> {
-    let reply: Value = serde_json::from_str(line.trim()).ok()?;
+    let reply: Value = serde_json::from_str(js_trim(line)).ok()?;
     let reply = reply.as_object()?;
     if reply.get("id")?.as_str()? != REQUEST_ID {
         return None;
@@ -337,24 +358,34 @@ fn exited(status: ExitStatus) -> String {
 #[cfg(unix)]
 fn signal_name(status: ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt;
-    // The numbers Linux and macOS share.
-    let name = match status.signal() {
-        None => "null",
-        Some(1) => "SIGHUP",
-        Some(2) => "SIGINT",
-        Some(3) => "SIGQUIT",
-        Some(4) => "SIGILL",
-        Some(5) => "SIGTRAP",
-        Some(6) => "SIGABRT",
-        Some(8) => "SIGFPE",
-        Some(9) => "SIGKILL",
-        Some(11) => "SIGSEGV",
-        Some(13) => "SIGPIPE",
-        Some(14) => "SIGALRM",
-        Some(15) => "SIGTERM",
-        Some(n) => return format!("SIG{n}"),
+    // The numbers are this platform's: SIGBUS is 7 on Linux and 10 on macOS.
+    const NAMES: [(libc::c_int, &str); 18] = [
+        (libc::SIGHUP, "SIGHUP"),
+        (libc::SIGINT, "SIGINT"),
+        (libc::SIGQUIT, "SIGQUIT"),
+        (libc::SIGILL, "SIGILL"),
+        (libc::SIGTRAP, "SIGTRAP"),
+        (libc::SIGABRT, "SIGABRT"),
+        (libc::SIGBUS, "SIGBUS"),
+        (libc::SIGFPE, "SIGFPE"),
+        (libc::SIGKILL, "SIGKILL"),
+        (libc::SIGUSR1, "SIGUSR1"),
+        (libc::SIGSEGV, "SIGSEGV"),
+        (libc::SIGUSR2, "SIGUSR2"),
+        (libc::SIGPIPE, "SIGPIPE"),
+        (libc::SIGALRM, "SIGALRM"),
+        (libc::SIGTERM, "SIGTERM"),
+        (libc::SIGXCPU, "SIGXCPU"),
+        (libc::SIGXFSZ, "SIGXFSZ"),
+        (libc::SIGSYS, "SIGSYS"),
+    ];
+    let Some(signal) = status.signal() else {
+        return "null".to_owned();
     };
-    name.to_owned()
+    NAMES
+        .iter()
+        .find(|(n, _)| *n == signal)
+        .map_or_else(|| format!("SIG{signal}"), |(_, name)| (*name).to_owned())
 }
 
 #[cfg(not(unix))]
@@ -410,6 +441,16 @@ mod tests {
             note: String::new(),
         };
         assert_eq!(r, want);
+    }
+
+    #[test]
+    fn the_override_and_a_line_are_trimmed_as_javascript_trims() {
+        let lane = choose_sidecar_dir(Some("\u{feff}/lane\n"), PROBED, holds(&["/lane", PROBED]));
+        assert_eq!((lane.dir.as_str(), lane.source), ("/lane", DirSource::Env));
+        let good = "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}";
+        assert_eq!(settle(&format!("\u{feff}{good}\u{2028}")), Some(Ok(())));
+        // U+0085 is not white space to JavaScript, so `JSON.parse` refuses the line: no answer.
+        assert_eq!(settle(&format!("\u{85}{good}")), None);
     }
 
     #[test]
