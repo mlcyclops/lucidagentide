@@ -40,7 +40,7 @@ fn keys(value: &Value, out: &mut Vec<String>) {
 fn every_example_of_the_document() {
     let examples: Vec<Value> =
         serde_json::from_str(&doc("settings-path-examples.json")).expect("examples");
-    assert!(examples.len() >= 42, "{}", examples.len());
+    assert!(examples.len() >= 48, "{}", examples.len());
     for example in &examples {
         let name = example["name"].as_str().expect("a name");
         let scratch = Scratch::new();

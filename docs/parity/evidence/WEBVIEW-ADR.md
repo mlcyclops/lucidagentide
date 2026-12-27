@@ -31,7 +31,7 @@ Logs and PNGs: `docs/parity/evidence/WEBVIEW-*`.
 | Z-order against egui popups | A child X window is always above the GL surface: an egui window drawn over views A to C is hidden behind them. GTK `shape_combine_region` on wry's GTK toplevel had no visible effect (wry's own X container window is not reachable through its API). Hiding the view while `egui_paint_areas` is non-empty works. |
 | Focus and keyboard | Click into a view, type: page gets `abc`. Click the egui text field, type: egui gets `xyz`. Needs a window manager; under bare Xvfb neither got keys. |
 | Navigation outside the allowlist | Blocked by `NavGate` in `with_navigation_handler`. Views C to F logged `location.href`, form posts and `about:blank` iframe loads as `-> Block`; the page stays put. Views A and B (`allow-modals`) reached only the `about:blank` iframe load: the test page's `alert` holds them before the other two steps, so those two paths are not measured there. |
-| Server redirects | Not measured (the test server sends none). `NavGate` lets an announced host load redirect within its own origin until the view commits (`committed()` from `PageLoadEvent::Started`); a cross-origin redirect is blocked. Electron's `will-redirect` lets a host-initiated frame load redirect anywhere. |
+| Server redirects | Not measured (the test server sends none). `NavGate` lets an announced host load redirect within its own origin until the view commits (`committed()` from `PageLoadEvent::Started`); a cross-origin redirect is blocked. |
 | New-window requests | `with_new_window_req_handler` sees every `window.open` and returns `Deny`. |
 | Storage isolation | `with_incognito(true)` gives each view its own ephemeral store (B never sees A's write). Views without incognito share storage only when handed the same `WebContext`; with wry's default each view got a separate context (D saw C's write only with the shared context). |
 | Sandbox features | Dialogs blocked by an all-frames init script (also inside a child iframe the page creates); `form.submit()` and `requestSubmit()` stubbed. With `allow-modals`, `alert` shows a real dialog drawn inside the view. Not measured: JS off (all six sandboxes allow scripts, so `Sandbox` turning JavaScript off never ran) and download refusal (the test page starts no download; `with_download_started_handler` is wired but logged nothing). |
@@ -68,11 +68,6 @@ It solves nothing the child view does not.
 
 ## Kept and flagged differences from Electron
 
-- No opaque origin: a view without `allow-same-origin` still runs with its real origin
-  (ephemeral storage, same-origin `fetch`, `event.origin` not `"null"`). Closing it needs a unique
-  per-view origin (custom scheme) for those views.
-- `allow-forms` and `allow-modals` have no engine switch in WebKitGTK; they are JavaScript shims.
-  The navigation gate still blocks where a form would go.
 - A `WebContext` made before eframe opens its window crashed winit (`XMapRaised` GLXBadWindow);
   create it after the first frame.
 
