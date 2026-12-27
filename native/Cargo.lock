@@ -2441,6 +2441,7 @@ dependencies = [
  "jiff",
  "lucid-base",
  "lucid-models",
+ "lucid-policy",
  "lucid-session",
  "rusqlite",
  "rustix 1.1.6",

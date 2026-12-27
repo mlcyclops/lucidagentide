@@ -7,7 +7,7 @@
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, and [`engine`] starts the
 //! TypeScript engine and starts it again when it ends. [`link`] is the way to it. [`old_engine`] keeps two engines off one data folder, and
-//! [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, and [`compare`] runs a
+//! [`parent`] ends this program with the one that started it. [`usage`] is the group `usage` and [`incidents`] the group `incidents`; [`compare`] runs a
 //! group beside its owner before it changes hands.
 //!
 //! What it keeps to:
@@ -24,6 +24,7 @@
 pub mod compare;
 pub mod engine;
 mod health;
+pub mod incidents;
 pub mod link;
 pub mod log;
 pub mod old_engine;

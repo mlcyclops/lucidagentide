@@ -1,0 +1,427 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The group `incidents` behind the front door: the four routes of `desktop/dev.ts` answered here over the files of
+//! `desktop/incident_store.ts`, ported from `desktop/engine_recovery.test.ts` and `desktop/incident_report.test.ts`.
+
+mod common;
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use common::{Conn, Folder, SmallEngine, header, repo, up};
+use lucid_engine::engine::EngineState;
+use lucid_engine::incidents::Incidents;
+use lucid_engine::owners::OwnerTable;
+use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_policy::incident_report::{IncidentEvent, IncidentInput, IncidentKind, IncidentOutcome};
+use lucid_policy::incident_store::{incident_report, list_incidents, record_incident};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
+
+/// The owner table with the group `incidents` given to `owner`.
+fn table(owner: &str) -> OwnerTable {
+    let text =
+        std::fs::read_to_string(repo().join("docs/parity/engine-owners.json")).expect("the table");
+    let mut table: Value = serde_json::from_str(&text).expect("JSON");
+    for group in table["groups"].as_array_mut().expect("groups") {
+        if group["name"] == "incidents" {
+            group["owner"] = json!(owner);
+        }
+    }
+    OwnerTable::from_json(&table.to_string()).expect("a table")
+}
+
+/// A home folder and a data root beside it, with the incident folder of that root.
+struct Place {
+    _folder: Folder,
+    home: PathBuf,
+    root: PathBuf,
+}
+
+impl Place {
+    fn new() -> Self {
+        let folder = Folder::new();
+        let (home, root) = (folder.0.join("home"), folder.0.join("data"));
+        std::fs::create_dir_all(&home).expect("made");
+        Self {
+            _folder: folder,
+            home,
+            root,
+        }
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.root.join("incidents")
+    }
+
+    fn incidents(&self) -> Arc<Incidents> {
+        let root = self.root.to_string_lossy();
+        Arc::new(Incidents::new(&self.home, Some(&root), TOKEN.to_owned()))
+    }
+
+    /// Records an incident at `now`; its id.
+    fn record(&self, kind: IncidentKind, now: i64) -> String {
+        let input = IncidentInput {
+            kind,
+            outcome: IncidentOutcome::Pending,
+            product: "LucidAgent".into(),
+            version: "2.3.0-beta.8".into(),
+            platform: "win32".into(),
+            arch: "x64".into(),
+            summary: "The previous run exited without a clean shutdown.".into(),
+            events: vec![IncidentEvent {
+                at: 1_790_000_000_000,
+                what: "Found engine 4242 from the previous run".into(),
+            }],
+            processes: None,
+            logs: None,
+            home: None,
+        };
+        record_incident(&input, Some(&self.dir()), now)
+            .expect("recorded")
+            .id
+    }
+}
+
+struct Front {
+    addr: SocketAddr,
+    _engine: SmallEngine,
+    _state: watch::Sender<EngineState>,
+}
+
+impl Front {
+    /// A front door whose engine answers `engine` to everything.
+    async fn start(owner: &str, incidents: Option<Arc<Incidents>>) -> Self {
+        let engine = SmallEngine::start(|mut c| async move {
+            while let Some(head) = c.head().await {
+                let _ = c.body(&head).await;
+                c.send(
+                    "HTTP/1.1 200 X\r\nX-Lucid-Channel-Proof: p\r\nContent-Length: 6\r\n\r\nengine",
+                )
+                .await;
+            }
+        })
+        .await;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("binds");
+        let addr = listener.local_addr().expect("bound");
+        let (state, watched) = watch::channel(up(engine.addr));
+        let mut door = FrontDoor::new(addr.port(), watched, table(owner), Limits::default());
+        if let Some(incidents) = incidents {
+            door = door.with_incidents(incidents);
+        }
+        tokio::spawn(door.serve(listener));
+        Self {
+            addr,
+            _engine: engine,
+            _state: state,
+        }
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        target: &str,
+        token: &str,
+        body: &str,
+    ) -> (u16, String, Vec<u8>) {
+        let length = if method == "POST" {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            )
+        } else {
+            String::new()
+        };
+        Conn::open(self.addr)
+            .await
+            .ask(format!(
+                "{method} {target} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {token}\r\n{length}\r\n{body}",
+                self.addr
+            ))
+            .await
+    }
+
+    /// The status and JSON body of a request with the UI token.
+    async fn json(&self, method: &str, target: &str, body: &str) -> (u16, Value) {
+        let (status, head, body) = self.send(method, target, TOKEN, body).await;
+        let value = serde_json::from_slice(&body).unwrap_or_else(|_| panic!("{head}"));
+        (status, value)
+    }
+}
+
+fn report_path(dir: &Path, id: &str) -> String {
+    dir.join(format!("{id}.md")).to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn every_route_needs_the_ui_token() {
+    let place = Place::new();
+    let front = Front::start("rust", Some(place.incidents())).await;
+    for token in ["", "no", &TOKEN[1..]] {
+        for (method, target) in [
+            ("GET", "/api/incidents"),
+            ("GET", "/api/incidents/report?id=20260923T101500Z-a1b2"),
+            ("POST", "/api/incidents/seen"),
+            ("POST", "/api/incidents/update"),
+        ] {
+            let (status, _, body) = front.send(method, target, token, "{}").await;
+            assert_eq!((status, &body[..]), (403, &b"forbidden"[..]), "{target}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_list_is_newest_first_with_the_view_the_window_gets() {
+    let place = Place::new();
+    let old = place.record(IncidentKind::UncleanShutdown, 1_790_000_000_000);
+    let new = place.record(IncidentKind::AgentChildFailed, 1_790_000_100_000);
+    // A path in the record is never trusted: the view derives it from the folder and the id.
+    let file = place.dir().join(format!("{new}.json"));
+    let mut record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("read")).expect("JSON");
+    record["reportPath"] = json!("C:/Windows/System32/config/SAM");
+    std::fs::write(&file, record.to_string()).expect("written");
+
+    let front = Front::start("rust", Some(place.incidents())).await;
+    let (status, head, body) = front.send("GET", "/api/incidents", TOKEN, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        header(&head, "content-type"),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(header(&head, "cache-control"), Some("no-store"));
+    let list: Value = serde_json::from_slice(&body).expect("JSON");
+    let metas = list_incidents(Some(&place.dir()));
+    let views = list["data"].as_array().expect("a list");
+    assert_eq!(views.len(), 2);
+    assert_eq!(
+        (&views[0]["id"], &views[1]["id"]),
+        (&json!(new), &json!(old))
+    );
+    let first = &views[0];
+    let keys: Vec<&str> = first
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "kind",
+            "outcome",
+            "createdAt",
+            "issueTitle",
+            "issueBody",
+            "issueUrl",
+            "reportPath",
+            "seen"
+        ]
+    );
+    assert_eq!(first["kind"], "agent-child-failed");
+    assert_eq!(first["outcome"], "pending");
+    assert_eq!(first["createdAt"], 1_790_000_100_000_i64);
+    assert_eq!(first["issueTitle"], metas[0].issue_title.as_str());
+    assert_eq!(
+        first["reportPath"],
+        report_path(&place.dir(), &new).as_str()
+    );
+    assert!(
+        first["issueUrl"]
+            .as_str()
+            .expect("text")
+            .starts_with("https://github.com/mlcyclops/lucidagentide/issues/new?title=")
+    );
+    assert_eq!(first["seen"], false);
+}
+
+#[tokio::test]
+async fn a_report_is_rebuilt_from_the_record_and_a_bad_id_is_refused() {
+    let place = Place::new();
+    let id = place.record(IncidentKind::UncleanShutdown, 1_790_000_000_000);
+    // The file's own text is never what is served.
+    std::fs::write(place.dir().join(format!("{id}.md")), "planted").expect("written");
+    let front = Front::start("rust", Some(place.incidents())).await;
+
+    let (status, body) = front
+        .json("GET", &format!("/api/incidents/report?id={id}"), "")
+        .await;
+    assert_eq!(status, 200);
+    let markdown = incident_report(&id, Some(&place.dir())).expect("a report");
+    assert_eq!(
+        body,
+        json!({ "ok": true, "data": { "markdown": markdown } })
+    );
+    assert!(markdown.starts_with("# LUCID did not shut down cleanly last time\n"));
+
+    for target in [
+        "/api/incidents/report",
+        "/api/incidents/report?id=..%2F20260923T101500Z-a1b2",
+        "/api/incidents/report?id=20260923T101500Z-A1B2",
+    ] {
+        let (status, body) = front.json("GET", target, "").await;
+        assert_eq!(
+            (status, body),
+            (
+                400,
+                json!({ "ok": false, "error": "id must be an incident id string" })
+            ),
+            "{target}"
+        );
+    }
+    let (status, head, body) = front
+        .send(
+            "GET",
+            "/api/incidents/report?id=20260923T101500Z-a1b2",
+            TOKEN,
+            "",
+        )
+        .await;
+    assert_eq!(
+        (status, &body[..]),
+        (404, &br#"{"ok":false,"error":"no such incident"}"#[..])
+    );
+    assert_eq!(
+        header(&head, "content-type"),
+        Some("application/json;charset=utf-8")
+    );
+}
+
+#[tokio::test]
+async fn seen_marks_the_notice_shown() {
+    let place = Place::new();
+    let id = place.record(IncidentKind::UncleanShutdown, 1_790_000_000_000);
+    let front = Front::start("rust", Some(place.incidents())).await;
+
+    for body in [
+        "{not json",
+        "[]",
+        "null",
+        r#"{"id":5}"#,
+        r#"{"id":"../x-a1b2"}"#,
+    ] {
+        let (status, answer) = front.json("POST", "/api/incidents/seen", body).await;
+        assert_eq!(
+            (status, answer),
+            (
+                400,
+                json!({ "ok": false, "error": "id must be an incident id string" })
+            ),
+            "{body}"
+        );
+    }
+    let (_, answer) = front
+        .json(
+            "POST",
+            "/api/incidents/seen",
+            r#"{"id":"20260923T101500Z-a1b2"}"#,
+        )
+        .await;
+    assert_eq!(answer, json!({ "ok": true, "data": { "ok": false } }));
+    let (_, answer) = front
+        .json(
+            "POST",
+            "/api/incidents/seen",
+            &json!({ "id": id }).to_string(),
+        )
+        .await;
+    assert_eq!(answer, json!({ "ok": true, "data": { "ok": true } }));
+    let (_, list) = front.json("GET", "/api/incidents", "").await;
+    assert_eq!(list["data"][0]["seen"], true);
+}
+
+#[tokio::test]
+async fn an_update_settles_the_outcome_and_appends_the_redacted_note() {
+    let place = Place::new();
+    let id = place.record(IncidentKind::EngineUnreachable, 1_790_000_000_000);
+    let front = Front::start("rust", Some(place.incidents())).await;
+
+    for (body, error) in [
+        (
+            json!({ "id": id, "outcome": "fixed" }),
+            "outcome must be recovered, not-recovered or pending",
+        ),
+        (
+            json!({ "id": id, "outcome": "pending", "note": 3 }),
+            "note must be a string",
+        ),
+        (
+            json!({ "id": id, "outcome": "pending", "note": "x".repeat(301) }),
+            "note must be at most 300 characters",
+        ),
+        (
+            json!({ "id": 7, "outcome": "pending" }),
+            "id must be an incident id string",
+        ),
+    ] {
+        let (status, answer) = front
+            .json("POST", "/api/incidents/update", &body.to_string())
+            .await;
+        assert_eq!(
+            (status, answer),
+            (400, json!({ "ok": false, "error": error })),
+            "{body}"
+        );
+    }
+
+    let home = place.home.to_string_lossy();
+    let note = format!("  Restarted from {home}/logs with token=abcdefgh12345678  ");
+    let (status, answer) = front
+        .json(
+            "POST",
+            "/api/incidents/update",
+            &json!({ "id": id, "outcome": "recovered", "note": note }).to_string(),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(answer["data"]["id"], id.as_str());
+    assert_eq!(answer["data"]["outcome"], "recovered");
+    let meta = &list_incidents(Some(&place.dir()))[0];
+    let last = meta.input.events.last().expect("an event");
+    assert_eq!(last.what, "Restarted from ~/logs with token=<redacted>");
+    assert_eq!(meta.input.events.len(), 2);
+
+    let (_, answer) = front
+        .json(
+            "POST",
+            "/api/incidents/update",
+            r#"{"id":"20260923T101500Z-a1b2","outcome":"pending"}"#,
+        )
+        .await;
+    assert_eq!(answer, json!({ "ok": true, "data": null }));
+}
+
+#[tokio::test]
+async fn without_a_data_root_outside_omp_nothing_is_found() {
+    let place = Place::new();
+    let inside = place.home.join(".omp/data").to_string_lossy().into_owned();
+    for root in [None, Some(inside.as_str()), Some("relative/data")] {
+        let incidents = Arc::new(Incidents::new(&place.home, root, TOKEN.to_owned()));
+        let front = Front::start("rust", Some(incidents)).await;
+        let (_, list) = front.json("GET", "/api/incidents", "").await;
+        assert_eq!(list, json!({ "ok": true, "data": [] }), "{root:?}");
+        let (status, _) = front
+            .json("GET", "/api/incidents/report?id=20260923T101500Z-a1b2", "")
+            .await;
+        assert_eq!(status, 404);
+    }
+}
+
+#[tokio::test]
+async fn the_typescript_engine_answers_while_it_owns_the_group() {
+    let place = Place::new();
+    let front = Front::start("typescript", Some(place.incidents())).await;
+    let (status, _, body) = front.send("GET", "/api/incidents", TOKEN, "").await;
+    assert_eq!((status, &body[..]), (200, &b"engine"[..]));
+    let front = Front::start("rust", None).await;
+    let (status, _, _) = front.send("GET", "/api/incidents", TOKEN, "").await;
+    assert_eq!(status, 501);
+}

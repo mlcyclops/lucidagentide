@@ -27,6 +27,7 @@ use lucid_engine::engine::{
     Engine, EngineCommand, EngineState, HandOver, MAIN_TOKEN, SETTINGS_TOKEN, VAULT_TOKEN,
     supervise,
 };
+use lucid_engine::incidents::Incidents;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
 use lucid_engine::old_engine::{LastEngine, data_folder};
@@ -219,7 +220,11 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 main_token.clone(),
             );
-            let mut door = door.with_usage(Arc::new(Usage::new(group.clone())));
+            let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+            let incidents = Incidents::new(&group.home, data_root, main_token.clone());
+            let mut door = door
+                .with_usage(Arc::new(Usage::new(group.clone())))
+                .with_incidents(Arc::new(incidents));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {

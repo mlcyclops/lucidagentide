@@ -30,6 +30,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::incidents::{self, Incidents};
 use crate::link::{self, Stream};
 use crate::log;
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
@@ -122,6 +123,8 @@ pub struct FrontDoor {
     late: Arc<Semaphore>,
     /// The group `usage`, for when the table gives it to this program.
     usage: Option<Arc<Usage>>,
+    /// The group `incidents`, for when the table gives it to this program.
+    incidents: Option<Arc<Incidents>>,
     compare: Option<Arc<Compare>>,
 }
 
@@ -140,6 +143,7 @@ impl FrontDoor {
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             usage: None,
+            incidents: None,
             compare: None,
         }
     }
@@ -149,6 +153,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_usage(mut self, usage: Arc<Usage>) -> Self {
         self.usage = Some(usage);
+        self
+    }
+
+    /// Answers the routes of the group `incidents` with `incidents` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_incidents(mut self, incidents: Arc<Incidents>) -> Self {
+        self.incidents = Some(incidents);
         self
     }
 
@@ -268,6 +280,23 @@ impl FrontDoor {
         }
         let group = self.owners.group_of(request.method().as_str(), &path);
         let is_usage = group.is_some_and(|g| g.name() == "usage");
+        if group.map(Group::owner) == Some(Owner::Rust)
+            && group.is_some_and(|g| g.name() == "incidents")
+        {
+            let asked = asked(&request, &path);
+            let plan = incidents::Incidents::plan(asked.method, asked.path, asked.query);
+            let (Some(incidents), Some(plan)) = (self.incidents.as_ref(), plan) else {
+                return Err(Refusal::NotServed);
+            };
+            if !incidents.opens(asked.token) {
+                return Err(Refusal::Unauthorized);
+            }
+            return Ok(Started::Own(self.incidents(
+                Arc::clone(incidents),
+                plan,
+                request,
+            )));
+        }
         if group.map(Group::owner) == Some(Owner::Rust) {
             let Some(usage) = self.usage.as_ref().filter(|_| is_usage) else {
                 return Err(Refusal::NotServed);
@@ -372,6 +401,41 @@ impl FrontDoor {
             };
             Ok(data_reply(usage.answer(read, id).await))
         }))
+    }
+
+    /// This program's answer to a request of the group `incidents`, once its body is in.
+    fn incidents(
+        &self,
+        incidents: Arc<Incidents>,
+        plan: incidents::Plan,
+        request: Request<Incoming>,
+    ) -> Own {
+        let limit = self.limits.body;
+        tokio::spawn(async move {
+            let body = Limited::new(
+                request.into_body(),
+                usize::try_from(limit).unwrap_or(usize::MAX),
+            )
+            .collect()
+            .await
+            .map_err(|e| {
+                if e.is::<LengthLimitError>() {
+                    Refusal::TooLarge(limit)
+                } else {
+                    Refusal::ClientLeft
+                }
+            })?
+            .to_bytes();
+            let answer = tokio::task::spawn_blocking(move || incidents.answer(plan, &body))
+                .await
+                .map_err(|e| Refusal::Broken(e.to_string()))?;
+            Ok(if answer.status == StatusCode::OK {
+                data_reply(Bytes::from(answer.body))
+            } else {
+                // `Response.json` of the engine.
+                reply(answer.status, "application/json;charset=utf-8", answer.body)
+            })
+        })
     }
 
     /// The request that asks the engine which session is open, with what the client sent to say who it is: to the
