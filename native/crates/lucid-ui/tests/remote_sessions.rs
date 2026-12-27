@@ -15,7 +15,7 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::{
-    Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
+    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
 };
 use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
@@ -42,8 +42,9 @@ struct World {
     inbox: VecDeque<Value>,
     /// `error` for a path.
     refuse: Option<(&'static str, &'static str)>,
-    /// Never answer this path.
+    /// Never answer this path, unless [`Fake::answer_held`] does.
     silent: Option<&'static str>,
+    held: Held,
     /// The folder the engine works in.
     folder: String,
     /// The engine keeps its folder whatever is asked.
@@ -56,6 +57,16 @@ struct World {
     /// The turns sent, and their streams.
     turns: Vec<(lucid_api::SendPrompt, StreamSink)>,
     joins: Vec<StreamSink>,
+}
+
+/// Replies not given yet, oldest first.
+#[derive(Default)]
+struct Held(Vec<lucid_ui::areas::EngineReply>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Held({})", self.0.len())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -75,6 +86,12 @@ impl Fake {
             .filter(|(p, _)| p == path)
             .map(|(_, b)| serde_json::from_str(b).unwrap_or_default())
             .collect()
+    }
+
+    /// Gives the oldest held reply a plain success.
+    fn answer_held(&self) {
+        let reply = lock(&self.0).held.0.remove(0);
+        reply(Ok(json!({"ok": true, "data": {"sent": true}}).to_string()));
     }
 
     fn prompts(&self) -> Vec<(String, Option<String>, usize)> {
@@ -153,6 +170,7 @@ impl Engine for Fake {
             let mut w = lock(&self.0);
             w.calls.push((call.path.clone(), body.clone()));
             if w.silent == Some(call.path.as_str()) {
+                w.held.0.push(reply);
                 return;
             }
             let body = serde_json::from_str(&body).unwrap_or_default();
@@ -333,6 +351,25 @@ fn a_waiting_prompt_is_dropped_with_the_share() {
     engine.finish_turn();
     h.run_steps(20);
     assert_eq!(engine.prompts().len(), 1);
+}
+
+#[test]
+fn a_waiting_prompt_waits_while_the_share_stops() {
+    let engine = driven();
+    let mut h = window(&engine);
+    let ask = |text: &str| asks(&json!({"text": text, "from": "Priya"}));
+    lock(&engine.0).inbox.push_back(ask("first"));
+    next_read(&mut h);
+    lock(&engine.0).inbox.push_back(ask("second"));
+    next_read(&mut h);
+    lock(&engine.0).silent = Some("/api/collab/stop");
+    click(&mut h, "Share session (live)");
+    click(&mut h, "Stop sharing");
+    // The turn ends before the engine answers the stop.
+    engine.finish_turn();
+    h.run_steps(20);
+    assert_eq!(engine.prompts().len(), 1);
+    assert!(!has(&h, "Run now"));
 }
 
 #[test]
@@ -643,6 +680,42 @@ fn an_unanswered_prompt_keeps_the_draft_and_says_so() {
 }
 
 #[test]
+fn a_late_answer_to_a_timed_out_prompt_leaves_the_next_one_sending() {
+    let engine = Fake::with(|w| w.silent = Some("/api/collab/guest-prompt"));
+    let mut h = window(&engine);
+    join(&engine, &mut h);
+    engine.frame(&welcome(false));
+    h.run_steps(3);
+    type_into(&mut h, "Prompt for the host", "first");
+    send(&mut h);
+    h.run_steps(310);
+    let value = |h: &H| {
+        h.get_by_role_and_label(Role::TextInput, "Prompt for the host")
+            .value()
+            .unwrap_or_default()
+    };
+    h.get_by_role_and_label(Role::TextInput, "Prompt for the host")
+        .focus();
+    h.run_steps(2);
+    for _ in 0.."first".len() {
+        h.key_press(Key::Backspace);
+    }
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Prompt for the host")
+        .type_text("second");
+    h.run_steps(2);
+    send(&mut h);
+    assert_eq!(engine.sent("/api/collab/guest-prompt").len(), 2);
+    engine.answer_held();
+    h.run_steps(4);
+    assert!(!says(&h, "Sent to the host"));
+    assert_eq!(value(&h), "second");
+    // The second is still under way: Send waits for it.
+    send(&mut h);
+    assert_eq!(engine.sent("/api/collab/guest-prompt").len(), 2);
+}
+
+#[test]
 fn esc_puts_a_watched_session_behind_its_pill_and_it_goes_on() {
     let engine = Fake::default();
     let mut h = window(&engine);
@@ -707,6 +780,21 @@ fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
 
 #[test]
 fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
+    to_phone_alone(|_| {});
+}
+
+#[test]
+fn a_preview_goes_to_the_phone_without_the_fleet_dock_over_it() {
+    to_phone_alone(|h| {
+        let nav = h.state().nav().open(AreaId::Fleet);
+        h.state_mut().set_nav(nav);
+        h.run_steps(4);
+        assert!(has(h, "LUCID Fleet"));
+    });
+}
+
+/// Sends the preview with what `cover` puts over it, and checks only the dark page went.
+fn to_phone_alone(cover: impl FnOnce(&mut H)) {
     let engine = Fake::with(|w| {
         w.live = true;
         w.resolves = true;
@@ -716,14 +804,15 @@ fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
     let mut h = window_at(&engine, "lucid-light", WIDE);
     open_preview(&mut h);
     click(&mut h, "Share session (live)");
-    assert!(has(&h, "Stop sharing"));
+    assert!(has(&h, "Stop sharing"), "the share is live");
+    cover(&mut h);
     h.get_by_role_and_label(Role::Button, "To phone").click();
     until(&mut h, "the picture", |_| {
         !engine.sent("/api/collab/preview").is_empty()
     });
     let sent = engine.sent("/api/collab/preview");
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["label"], "Preview snapshot");
+    assert_eq!(sent.len(), 1, "one picture");
+    assert_eq!(sent[0]["label"], "Preview snapshot", "its label");
     let png = sent[0]["image"]
         .as_str()
         .and_then(|i| i.strip_prefix("data:image/png;base64,"))
@@ -741,7 +830,10 @@ fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
     let all = picture.pixels().len();
     assert!(light * 100 < all, "{light} light pixels of {all}");
     h.run_steps(3);
-    assert!(says(&h, "Preview sent to phone") && has(&h, "Stop sharing"));
+    assert!(
+        says(&h, "Preview sent to phone") && has(&h, "Stop sharing"),
+        "sent, and the dock is back"
+    );
 }
 
 #[test]

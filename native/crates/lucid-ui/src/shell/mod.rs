@@ -417,15 +417,23 @@ impl Shell {
             || self.mounts.about.is_open();
         self.main_rect = (!covered).then_some(rect);
 
+        // A picture sent to a phone holds the preview only: nothing in front of it is drawn.
+        let capturing = areas::remote::phone::capturing(ui.ctx());
         // In front first, as Ask Lucid reads them.
-        if let Some(dock) = self.dock_ui(ui, palette, window) {
+        if let Some(dock) = (!capturing)
+            .then(|| self.dock_ui(ui, palette, window))
+            .flatten()
+        {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
         }
         for dock in docks {
             surfaces.insert(0, surface("Session Share", "", dock));
         }
-        if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
+        if let Some((id, rect)) = (!capturing)
+            .then(|| self.overlay_ui(ui, palette, window))
+            .flatten()
+        {
             surfaces.insert(0, surface("Dialog", id.title(), rect));
         }
         if bar_on_top {
@@ -440,9 +448,11 @@ impl Shell {
                 });
             ui.ctx().move_to_top(bar.response.layer_id);
         }
-        avoid.extend(self.float_ui(ui, palette, whole));
-        self.mounts_ui(ui, palette, &avoid, now_ms);
-        self.search(ui, palette);
+        if !capturing {
+            avoid.extend(self.float_ui(ui, palette, whole));
+            self.mounts_ui(ui, palette, &avoid, now_ms);
+            self.search(ui, palette);
+        }
         self.frame_end(ui, palette, focused);
         screen::publish(
             ui.ctx(),

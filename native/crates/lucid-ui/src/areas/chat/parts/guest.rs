@@ -50,6 +50,11 @@ pub(crate) struct GuestStop;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GuestsGone;
 
+/// The user pressed Stop sharing (`true`): waiting prompts hold until the share ended or the stop
+/// failed (`false`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GuestsHold(pub(crate) bool);
+
 #[derive(Debug)]
 struct Waiting {
     from: String,
@@ -62,6 +67,8 @@ struct Waiting {
 #[derive(Debug, Default)]
 pub(super) struct Part {
     waiting: VecDeque<Waiting>,
+    /// The share is stopping: nothing waiting runs.
+    held: bool,
     /// Numbers the images.
     images: u64,
 }
@@ -155,7 +162,13 @@ impl ChatPart for Part {
                         .timeout(2500.0),
                 );
             }
-        } else if event.get::<GuestsGone>().is_some() && !self.waiting.is_empty() {
+        } else if let Some(GuestsHold(held)) = event.get::<GuestsHold>() {
+            self.held = *held;
+        } else if event.get::<GuestsGone>().is_some() {
+            self.held = false;
+            if self.waiting.is_empty() {
+                return;
+            }
             self.waiting.clear();
             ctx.toast(ToastOpts::new(
                 "Waiting guest prompts were dropped",
@@ -165,7 +178,7 @@ impl ChatPart for Part {
     }
 
     fn background(&mut self, chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
-        let Some(next) = self.waiting.front() else {
+        let Some(next) = self.waiting.front().filter(|_| !self.held) else {
             return;
         };
         // The user's own staged prompt goes first when this turn's end releases it.
@@ -180,7 +193,7 @@ impl ChatPart for Part {
 
     fn composer_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let l = look(ui.ctx());
-        let free = is_free(chat, ctx);
+        let free = is_free(chat, ctx) && !self.held;
         let mut drop = None;
         let mut run = false;
         for (i, w) in self.waiting.iter().enumerate() {

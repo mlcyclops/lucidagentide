@@ -26,9 +26,9 @@ use self::inbox::Inbox;
 use self::join::Join;
 use self::join_view::JoinDock;
 use self::phone::Phone;
-use self::share::Share;
+use self::share::{Busy, Share};
 use self::view::ShareDock;
-use super::chat::parts::guest::GuestsGone;
+use super::chat::parts::guest::{GuestsGone, GuestsHold};
 use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 /// Show Session Share, also from behind its pill (`#railShare`).
@@ -78,6 +78,7 @@ enum Front {
 
 /// Collaboration with other machines and people.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct RemoteArea {
     share: Share,
     host: Host,
@@ -93,6 +94,8 @@ pub struct RemoteArea {
     focus_link: bool,
     /// Guests could drive at the last look.
     drove: bool,
+    /// Waiting guest prompts were told to hold while the share stops.
+    holding: bool,
 }
 
 impl Default for RemoteArea {
@@ -109,6 +112,7 @@ impl Default for RemoteArea {
             people: false,
             focus_link: false,
             drove: false,
+            holding: false,
         }
     }
 }
@@ -128,12 +132,20 @@ impl RemoteArea {
         }
         let live = self.share.drives().then(|| self.share.generation());
         self.inbox.land(ctx, live);
-        // While a stop is under way nothing is known to have ended yet.
-        if self.share.busy.is_none() {
+        // While a stop is under way nothing is known to have ended yet, but no guest prompt runs.
+        if self.share.busy == Some(Busy::Stopping) {
+            if !self.holding {
+                self.holding = true;
+                ctx.raise(ShellEvent::of(GuestsHold(true)));
+            }
+        } else if self.share.busy.is_none() {
             let drives = self.share.drives();
             if self.drove && !drives {
                 ctx.raise(ShellEvent::of(GuestsGone));
+            } else if self.holding {
+                ctx.raise(ShellEvent::of(GuestsHold(false)));
             }
+            self.holding = false;
             self.drove = drives;
         }
     }

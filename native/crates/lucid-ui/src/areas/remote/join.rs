@@ -79,7 +79,8 @@ pub(super) enum Phase {
 
 #[derive(Debug)]
 enum Reply {
-    Sent(Answer),
+    /// The answer to send number `.0`.
+    Sent(u64, Answer),
     Stopped(Answer),
     Left(Answer),
 }
@@ -102,8 +103,10 @@ pub(super) struct Join {
     pub(super) note: Option<String>,
     may_drive: bool,
     pub(super) draft: String,
-    /// The prompt under way: its text, and when it was sent.
-    sending: Option<(String, f64)>,
+    /// The prompt under way: its text, when it was sent, and its number.
+    sending: Option<(String, f64, u64)>,
+    /// Numbers the sends, so a late answer to one that timed out is not taken for the next.
+    sends: u64,
     inbox: Arc<Mutex<Vec<Reply>>>,
 }
 
@@ -152,7 +155,12 @@ impl Join {
         }
     }
 
-    fn send_call(&self, ctx: &AreaCtx<'_>, call: EngineCall, wrap: fn(Answer) -> Reply) {
+    fn send_call(
+        &self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        wrap: impl FnOnce(Answer) -> Reply + Send + 'static,
+    ) {
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             call,
@@ -212,7 +220,7 @@ impl Join {
             self.on_reply(ctx, reply);
         }
         let now = ctx.time();
-        if let Some((_, at)) = &self.sending {
+        if let Some((_, at, _)) = &self.sending {
             if now < at + SEND_WITHIN {
                 return Some(at + SEND_WITHIN);
             }
@@ -228,12 +236,15 @@ impl Join {
 
     fn on_reply(&mut self, ctx: &AreaCtx<'_>, reply: Reply) {
         match reply {
-            Reply::Sent(a) => {
+            Reply::Sent(seq, a) => {
+                if self.sending.as_ref().is_none_or(|s| s.2 != seq) {
+                    return;
+                }
                 let sent = self.sending.take();
                 match a {
                     Ok(_) => {
                         // What was typed meanwhile stays.
-                        if sent.is_some_and(|(text, _)| self.draft.trim() == text) {
+                        if sent.is_some_and(|(text, _, _)| self.draft.trim() == text) {
                             self.draft.clear();
                         }
                         ctx.toast(
@@ -400,8 +411,11 @@ impl Join {
             return;
         }
         let body = json!({ "text": text }).to_string();
-        self.sending = Some((text.to_owned(), ctx.time()));
-        self.send_call(ctx, EngineCall::post(PROMPT, body), Reply::Sent);
+        self.sends += 1;
+        let seq = self.sends;
+        self.sending = Some((text.to_owned(), ctx.time(), seq));
+        let wrap = move |a| Reply::Sent(seq, a);
+        self.send_call(ctx, EngineCall::post(PROMPT, body), wrap);
     }
 
     /// Asks the host to stop the turn that runs.
