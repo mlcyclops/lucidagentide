@@ -14,7 +14,8 @@ mod support;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::Method;
+use lucid_ui::areas::chat::voice::VoiceSettingsSaved;
+use lucid_ui::areas::{Method, ShellEvent};
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastTone;
 use serde_json::Value;
@@ -449,6 +450,30 @@ fn activating_an_endpoint_toasts_its_url() {
         t[0].1,
         "dots.tts now speaks through http://127.0.0.1:8085. Pick a voice below."
     );
+    assert!(saved(&h), "the conversation is told");
+}
+
+/// Whether the card told the conversation the voice settings changed.
+fn saved(h: &Harness<'_, St>) -> bool {
+    h.state()
+        .requests
+        .take_events()
+        .contains(&ShellEvent::of(VoiceSettingsSaved))
+}
+
+#[test]
+fn a_voice_save_that_lands_after_close_tells_the_conversation() {
+    let mut e = voice_engine().post("/api/voice-settings", &kv("voice-settings-dots.json"));
+    e.hold(Method::Post, "/api/voice-settings");
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud").click();
+    h.run();
+    let _ = saved(&h);
+    h.state_mut().closed = true;
+    h.run();
+    h.state().engine.release();
+    h.run();
+    assert!(saved(&h));
 }
 
 #[test]

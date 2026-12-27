@@ -463,6 +463,7 @@ impl Voice {
                     if let Some(st) = &mut self.st {
                         "dots-tts".clone_into(&mut st.tts);
                     }
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     self.endpoints.reload(ctx);
                     self.new_engine_voices();
                     let at = if url.is_empty() {
@@ -910,6 +911,16 @@ impl Voice {
 }
 
 impl Card for Voice {
+    /// A save lands, and tells the conversation, with Settings closed too.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    /// A save still in flight keeps the card, so its reply still lands.
+    fn reopen(&mut self) -> bool {
+        self.patch.busy() || self.activate.busy()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
         ui.spacing_mut().item_spacing.y = 8.0;
