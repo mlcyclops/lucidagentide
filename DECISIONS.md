@@ -30415,3 +30415,39 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-CHATLINK.1`: `chat_link.test.ts` has the spellings and the ways out of the folder; `demo_p_chatlink_1.mjs` presses the links in a real window, wide and narrow, on Main and on an agent.
 
 **Consequences.** The editor still opens files of the user's home folder only (ADR-0023). In a project outside it, documents open and a link to source says why it does not. A line number in a link (`#L3`) is not used yet.
+## ADR-0865: P-AUTO.FULL2, Agent can run in full auto, and full auto covers sub-agents (2026-12-25)
+
+**Status:** accepted. Extends ADR-0611 and ADR-0639, builds on ADR-0863 and ADR-0864.
+
+**Context.** A person who gets a card for every step stops reading them, and then the cards protect nothing. Fleet has a full auto-mode for that (ADR-0611), but the main chat had none: the user had to find "Always allow every command" on one card and "Always allow every site" on another. And full auto was not full: omp asks its client before a command, `eval` and the browser, a sub-agent has no client, and so omp refused it each of these calls, in full auto-mode too. The agent only read "no interactive UI available".
+
+**Decision.**
+1. The mode picker's Agent opens two kinds, on hover, on click and by keyboard: **Agent**, as before, and **Full auto**, which asks about nothing. It is a mode of its own (`auto` in `UiMode`), so Ask and Plan are never full auto. A bolt on the model badge shows it. The choice is kept over a restart, and is on only once the session took it.
+2. The first time shows the risk note of Fleet's full auto-mode, with its "all agents" choice; one acceptance covers both (`fleetAutoRiskAcceptedAt`).
+3. Full auto stops for nothing a person set: not for the catastrophic commands, not for sites on "ask every time". It stops for the organization's policy (denied programs and hosts, a list of allowed hosts, `disableDangerMode`, which turns the choice off), for the CUI lockdown, for the security gate's scan, and for a folder grant, which would outlive it.
+4. A `/goal` started in full auto runs at the dial's top stop in every row, under the organization's ceiling. A scheduled goal does not follow the chat: a timer starts it, and its text lies in the workspace, so by default it runs by the dial's defaults and the user's own rules. It has a full auto of its own, a switch on the schedule, on from the start when the schedule is saved in a chat in full auto. The choice is kept in the user's settings under a digest of the folder, the id, the text and the cadence (`automationDigest`). So a schedule that comes with a cloned folder cannot bring it along, and one whose text or time is changed in the file loses it. In a run the timer started nobody can answer a card, so a question there is a no at once; before, it held the run up for five minutes.
+   Prompts that come over the edit link of a shared session follow the user's full auto, as they do in a Fleet lane. The owner decided so: the usual guest is his own phone, which cannot answer a card of the main chat, so a question would leave the turn standing until he is back at the desk. The risk note and the Share panel say what it means: whoever has that link can run commands on this computer. Share has a switch (`guestFullAuto`); with it off, a turn a guest starts or writes a note into asks as Agent does, and the user's next turn is in full auto again. A guest's prompt stays the guest's while it waits in the queue, for the network or for a retry; one the user edits is the user's.
+5. LUCID decides a sub-agent's calls. `acp_desktop.yml` turns omp's question off for the main session and lanes: omp still asks for the main agent, by its approval mode, and the security gate asks the engine for a sub-agent (`harness/omp/call_gate.ts`, `POST /api/agent/tool-approval`). The engine decides by the code that decides for the parent, with the call's real arguments: a harmless command goes on, a risky one asks on the parent's card, full auto answers it. A web search is only reading to omp, so it is asked about there for every agent.
+6. The question goes off only together with the gate's route, and the gate blocks unless it gets a yes (invariants 3 and 4). An omp the engine did not start keeps omp's own questions.
+
+**Proof.** `make demo-P-AUTO.FULL2`: `full_auto_live.test.ts` runs the installed omp, the real backend and the real lane manager with an offline model, and looks at the disk and the pages: `rm -rf`, `eval`, a write and a page that is on no list, by the agent and by a sub-agent, in the main chat and in a lane, all ran and no card was shown; with the gate's route taken out the sub-agents' four calls fail. `demo_p_auto_full2.mjs` drives the picker, the risk note, the badge and a restart in a real browser.
+
+**Consequences.** In full auto the agent can delete files, push and open any site with nobody looking; that is what the risk note says. Outside of full auto a sub-agent can now run commands, so its risky ones show cards that were refusals before.
+
+## ADR-0866: P-GOAL.DIAL2, every row of the /goal dial holds (2026-12-25)
+
+**Status:** accepted. Completes ADR-0067.
+
+**Context.** The `/goal` setup sheet has a dial with six rows. Only Shell was applied; Edit files, Delete, Web fetch, Web search and Subagents could be moved and were written into the report, but no call was held back by them. Each row stood at T0 until the user moved it, so applying them as they stood would have left a goal unable to write a file.
+
+**Decision.**
+1. A call is held back when its row stands below the call's tier: an edit is T1, a web page, a search and a sub-agent T2, a delete T3. Shell commands keep their own tier. It is a block, not a question: nobody sits in front of a goal. The report lists it.
+2. A row the user did not move stands where a goal can do its work: Edit T1, Web fetch, Web search and Subagents T2, as goals have worked so far. Shell stays at T0, and Delete is T0 as well, so an edit that removes a file is now blocked until the user allows it, like `rm` before. `desktop/goal_dial.ts` has the defaults, for the engine and the sheet alike.
+3. The dial holds for the sub-agents of a goal: the security gate asks the engine about their edits and their own sub-agents (`harness/omp/call_gate.ts`). For the main session outside of a goal the answer is yes at once; a lane runs no goal and does not ask.
+4. The organization's ceiling (`security.loop.maxAutoTier`) caps every row, as ADR-0068 says. At T1 a goal now neither opens pages nor delegates.
+5. A row that allows web pages does not open a site that is not on the user's list: the website rules (ADR-0062, ADR-0864) still decide.
+6. The sheet says for each row but Shell whether its calls are allowed or blocked. In full auto (ADR-0865) every row stands at T4 and cannot be moved.
+
+**Proof.** `make demo-P-GOAL.DIAL2`: `full_auto_live.test.ts` runs 17 goals with the installed omp and an offline model and looks at the disk and the pages (the defaults, rows turned down, for the agent and for a sub-agent, and full auto); `demo_p_goal_dial2.mjs` moves the rows in a real browser.
+
+**Consequences.** A user who had moved one of these rows below its default gets what the row says from now on. A tool of an MCP server falls under no row.

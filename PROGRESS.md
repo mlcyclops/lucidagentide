@@ -7246,3 +7246,12 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-27):** documents open in Preview and source in the editor, for Main and for an agent's own folder; a file that is gone, too large or outside the folder says why; unsaved text in the editor stays; `make demo-P-CHATLINK.1`.
 - **stubbed:** nothing.
 - **next:** go to the line a link names; source files of a project outside the home folder (the editor's limit, ADR-0023).
+## P-AUTO.FULL2: Agent can run in full auto, and full auto covers sub-agents (ADR-0865)
+- **shipped (2026-12-25):** the mode picker's Agent opens Agent and Full auto; full auto asks about nothing in the main chat as in Fleet, sub-agents run their commands instead of being refused, and a bolt on the model badge shows it; `make demo-P-AUTO.FULL2`.
+- **stubbed:** nothing.
+- **next:** the /goal dial holds in Shell only; its other rows are P-GOAL.DIAL2.
+
+## P-GOAL.DIAL2: every row of the /goal dial holds (ADR-0866)
+- **shipped (2026-12-25):** edits, deletes, web pages, searches and sub-agents of a `/goal` stop at their row of the dial, for its sub-agents too; unmoved rows let a goal write, look things up and delegate, and delete nothing; `make demo-P-GOAL.DIAL2`.
+- **stubbed:** nothing.
+- **next:** nothing planned.
