@@ -23349,12 +23349,15 @@ if (beside) {
     void go(place);
   });
   beside.on("leave", () => {
-    const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."
-      : dictatingBar() ? "A dictation is running." : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    const toLane = isLaneTarget(state.composerTarget), file = $("#ideDot");
+    const lost = file && !file.hidden ? "The open file has changes that are not saved."
+      : dictatingBar() ? "A dictation is running."
+      : toLane && nextHold(state.queuedItems).item ? "A staged prompt waits for the agent's turn to end."
+      : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
     return {
       lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
       pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
-      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q)),
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q), toLane),
     };
   });
   adaptivePoll(2000, () => {

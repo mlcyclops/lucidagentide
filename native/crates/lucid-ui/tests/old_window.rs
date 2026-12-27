@@ -73,6 +73,8 @@ struct Turn {
     answered: bool,
     /// The stream answers only when the test ends the turn.
     ends: Option<Later>,
+    /// CUI lockdown is on, so the session has a mode.
+    cui: bool,
 }
 
 impl Engine for Turn {
@@ -83,8 +85,10 @@ impl Engine for Turn {
             return;
         }
         let body = match call.path.as_str() {
+            "/api/asksage" if self.cui => r#"{"ok":true,"data":{"configured":true,"only":true}}"#,
             "/api/asksage" => r#"{"ok":true,"data":{"configured":false,"only":false}}"#,
             "/api/managed" => r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#,
+            "/api/session-mode" => r#"{"ok":true,"data":{"id":"s1","mode":"cui"}}"#,
             "/api/session/busy" => r#"{"ok":true,"data":{"busy":"a turn runs","sessionId":"s1"}}"#,
             "/api/session?id=s1&limit=400" => {
                 r#"{"ok":true,"data":{"messages":[{"role":"user","text":"said in the old window"},{"role":"assistant","text":"answered there"},{"role":"user","text":"go three"}],"total":3}}"#
@@ -464,5 +468,28 @@ fn a_prompt_that_came_along_starts_when_the_turn_it_waited_for_ends() {
     assert!(
         w.h.query_by_label("Send now").is_none(),
         "and it does not wait for a press"
+    );
+}
+
+#[test]
+fn the_whole_shell_hears_that_the_session_opened_again() {
+    let engine = Turn {
+        cui: true,
+        ..Turn::default()
+    };
+    let mut w = window_with(Box::new(engine.clone()));
+    w.click("OK - I Agree");
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    let mode = || {
+        let calls = engine.calls.lock().expect("calls");
+        calls.iter().filter(|c| *c == "/api/session-mode").count()
+    };
+    let before = mode();
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    assert!(
+        mode() > before,
+        "the CUI or Search mode of the opened session is read again"
     );
 }

@@ -86,9 +86,12 @@ What the two windows hand each other on the way back:
 - **Prompts that wait.** The page hands over its staged prompts with their pictures and files, and the pictures and
   files of its message box. They wait above the message box here, behind those staged here, and a notice says how many
   came along (`chat/parts/old_window.rs`).
+  Prompts staged while the message box there pointed at a Fleet agent wait for that agent's turn, so they stay behind,
+  and the page names them as what would be lost (`unsentPrompts` in `desktop/renderer/companion.ts`).
 - **A turn that still runs.** When the old window has closed, the conversation asks the engine which session Main is on
   and opens it as a press in the session list does: its messages are read and its running turn is followed, with its
-  question and Stop (`ChatArea::on_return`).
+  question and Stop (`ChatArea::on_return`). The opening is raised for the whole app, so the bar reads the mode of that
+  session again too.
 
 While the old window is open the app's own notices wait, because anything drawn over a web view hides it. A saved file is
 named in the bar.
