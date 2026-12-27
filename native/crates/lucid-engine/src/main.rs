@@ -37,6 +37,7 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
 use lucid_engine::old_engine::{DataFolder, data_folder};
@@ -257,6 +258,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
+            let internal = random_hex::<32>()?;
+            door = door.with_internal(InternalCalls::new(state.subscribe(), port, &internal));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -264,14 +267,14 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     Err(e) => log(format_args!("nothing is compared: {e}")),
                 }
             }
-            Some((command, nonce, first, told))
+            Some((command, nonce, first, told, internal))
         }
     };
     // A task of its own: nothing the supervisor does may hold up a request.
     let door = tokio::spawn(door.serve(listener));
     match start {
         None => stop.await,
-        Some((command, nonce, first, told)) => {
+        Some((command, nonce, first, told, internal)) => {
             if let Some(file) = owners_file {
                 tokio::spawn(watch_owners(file, want));
             }
@@ -280,7 +283,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 public_port: port,
                 nonce,
                 told,
-                internal_token: Some(random_hex::<32>()?),
+                internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
             supervise(command, first, what, sockets, old, switch, state, stop).await?;

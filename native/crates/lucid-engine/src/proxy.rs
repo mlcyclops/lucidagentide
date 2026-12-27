@@ -31,6 +31,7 @@ use tokio::time::{Sleep, sleep, timeout};
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::log;
@@ -142,6 +143,8 @@ pub struct FrontDoor {
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
+    /// Marks what this program passes on for a group of its own.
+    internal: Option<InternalCalls>,
     kept: Arc<Kept>,
 }
 
@@ -163,8 +166,17 @@ impl FrontDoor {
             voice: None,
             compare: None,
             bundled: None,
+            internal: None,
             kept: Arc::default(),
         }
+    }
+
+    /// Marks with `calls` the requests of a group of this program that the table lends to the TypeScript engine
+    /// ([`OwnerTable::is_lent`]). Without it that engine refuses them.
+    #[must_use]
+    pub fn with_internal(mut self, calls: InternalCalls) -> Self {
+        self.internal = Some(calls);
+        self
     }
 
     /// Answers the routes of the group `usage` with `usage` when the table gives the group to this program. Without
@@ -281,7 +293,7 @@ impl FrontDoor {
     /// Checks a request and sends it on its way.
     fn start(
         &self,
-        request: Request<Incoming>,
+        mut request: Request<Incoming>,
         label: &Arc<str>,
         talk: &Talk,
     ) -> Result<Started, Refusal> {
@@ -307,16 +319,25 @@ impl FrontDoor {
             return Err(Refusal::Forbidden);
         }
         // By the owners that count now; they may change before the next request.
-        let (owner, name) = {
+        let (owner, name, lent) = {
             let owners = self.owners.borrow();
-            let group = owners.group_of(request.method().as_str(), &path);
+            let method = request.method().as_str();
+            let group = owners.group_of(method, &path);
             let known = |g: &Group| {
                 ["usage", "bundled", "voice"]
                     .into_iter()
                     .find(|n| *n == g.name())
             };
-            (group.map(Group::owner), group.and_then(known))
+            let owner = group.map(Group::owner);
+            let lent = owner == Some(Owner::Rust) && owners.is_lent(method, &path);
+            (owner, group.and_then(known), lent)
         };
+        // The TypeScript engine answers it for this program only.
+        if let Some(calls) = self.internal.as_ref().filter(|_| lent) {
+            calls
+                .mark(request.headers_mut())
+                .map_err(|_| Refusal::NotServed)?;
+        }
         let (is_usage, is_bundled, is_voice) = (
             name == Some("usage"),
             name == Some("bundled"),
