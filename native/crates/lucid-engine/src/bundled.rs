@@ -121,6 +121,10 @@ impl Bundled {
         let Some(target) = path_within(&base, &format!("{base}{MAIN_SEPARATOR}{rest}")) else {
             return text(StatusCode::FORBIDDEN, "forbidden");
         };
+        // `join` keeps a last `/`, and Bun finds no file under a name that ends in one.
+        if rest.ends_with('/') {
+            return text(StatusCode::NOT_FOUND, "not found");
+        }
         let content_type = format!("{}; charset=utf-8", content_type(&target));
         let read = tokio::task::spawn_blocking(move || {
             // `Bun.file(..).exists()` is false for a folder.
@@ -231,6 +235,25 @@ fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The front door resolves `..` before this; called directly, a path out of the folder is refused.
+    #[tokio::test]
+    async fn a_file_out_of_the_monaco_folder_is_forbidden() {
+        let bundled = Bundled::new(std::env::temp_dir().join("no-desktop"), "t".to_owned());
+        for path in [
+            "/vendor/monaco/../../secret",
+            "/vendor/monaco/..",
+            "/vendor/monaco/a/../../x",
+        ] {
+            let asked = Asked {
+                path,
+                query: None,
+                token: None,
+            };
+            let answer = bundled.answer(asked).await.expect("of the group");
+            assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{path}");
+        }
+    }
 
     #[test]
     fn the_type_comes_from_the_last_dot_of_the_whole_path() {

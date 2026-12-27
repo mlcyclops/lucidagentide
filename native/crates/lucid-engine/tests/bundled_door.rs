@@ -253,6 +253,8 @@ async fn a_file_of_the_monaco_build_comes_with_its_type() {
         ("/vendor/monaco//etc/passwd", Some(other), "inside"),
         ("/vendor/monaco/x/../loader.js", Some(js), "var loader;"),
         ("/vendor/monaco/missing.js", None, "not found"),
+        // A file named as a folder is not there for Bun.
+        ("/vendor/monaco/loader.js/", None, "not found"),
         // A folder is not a file.
         ("/vendor/monaco/base", None, "not found"),
         ("/vendor/monaco/", None, "not found"),
