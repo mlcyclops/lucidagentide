@@ -243,9 +243,10 @@ export async function ownControllerLanes(deps: ControllerDeps, take: () => Promi
   deps.lanesElsewhere = true;
   // Lanes whose agent the holder of a closed engine still runs come back once that holder has ended, without a restart.
   const whenHolderEnds = (): void => {
-    const check = deps.heldElsewhere;
-    if (!check) return;
-    const held = new Set(deps.lanes.all().filter((r) => deps.fleet.laneRunning(r.id) === null && check(r.id)).map((r) => r.id));
+    if (!deps.heldElsewhere) return;
+    // Every recorded lane the restore did not bring back was left to a holder: one whose holder ended while the restore
+    // still ran is among them too.
+    const held = new Set(deps.lanes.all().filter((r) => deps.fleet.laneRunning(r.id) === null).map((r) => r.id));
     if (!held.size) return;
     const tick = setInterval(() => {
       if (deps.restoring) return;

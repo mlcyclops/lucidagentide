@@ -509,6 +509,24 @@ describe("two LUCIDs on one data folder", () => {
     expect(r.spawns).toEqual([]);
     expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
     expect(r.deps.lanes.get("lane-0000000c")?.id).toBe("lane-0000000c");
+    // A second one whose holder ends while the restore still starts another lane comes back too.
+    r.deps.lanes.put({ id: "lane-0000000e", pairingId: pairing.id, name: "early", cwd: ws, model: "m", sessionId: "sess-e", turns: 0, transcript: [] });
+    r.store.addLane(pairing.id, "lane-0000000e");
+    r.deps.lanes.put({ id: "lane-0000000f", pairingId: pairing.id, name: "free", cwd: ws, model: "m", sessionId: "sess-f", turns: 0, transcript: [] });
+    r.store.addLane(pairing.id, "lane-0000000f");
+    const ended = new Set<string>();
+    r.deps.heldElsewhere = (id) => id !== "lane-0000000f" && !ended.has(id);
+    const spawn = r.deps.fleet.spawn;
+    r.deps.fleet.laneRunning = (id) => (r.lanes.has(id) ? false : null);
+    r.deps.fleet.spawn = async (o) => { ended.add("lane-0000000e"); return spawn(o); };
+    expect(await ownControllerLanes(r.deps, async () => true, 10)).toEqual(["lane-0000000f"]);
+    const early = performance.now();
+    while (!r.lanes.has("lane-0000000e")) {
+      expect(performance.now() - early).toBeLessThan(2000);
+      await Bun.sleep(5);
+    }
+    r.deps.fleet.spawn = spawn;
+    r.spawns.length = 0;
     // Its holder has ended: the lane comes back without a restart.
     r.deps.heldElsewhere = () => false;
     const began = performance.now();
@@ -517,7 +535,7 @@ describe("two LUCIDs on one data folder", () => {
       await Bun.sleep(5);
     }
     expect(r.spawns.length).toBe(1);
-    expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
+    expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c", "lane-0000000e", "lane-0000000f"]);
   });
 
   test("a spawn whose lane cannot be written down ends its agent again", async () => {
