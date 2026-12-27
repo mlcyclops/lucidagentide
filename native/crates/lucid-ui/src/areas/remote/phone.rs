@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! "To phone" on the Preview's toolbar (`sendPreviewToPhone`, `app.ts`): a picture of the open
+//! "Send to phone" in the Preview's More menu (`sendPreviewToPhone`, `app.ts`): a picture of the open
 //! preview, sent to everyone in the live share.
 //!
 //! The Preview says each frame what it shows and where ([`showing`]); a press asks the engine
@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use base64::Engine as _;
 use egui::{ColorImage, Context, Id, Rect, Ui};
 use lucid_relay_client::preview_snapshot::{MAX_SNAPSHOT_EDGE, fit_within};
-use lucid_ui_kit::parts::Button;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
@@ -77,14 +76,10 @@ pub(crate) fn in_front(ctx: &Context, front: &[Rect], all: bool) {
     }
 }
 
-/// The toolbar's button.
-pub(crate) fn button(ui: &mut Ui) {
-    let tip = "To phone|Send a picture of this preview to everyone in your live share";
-    let button = Button::new("To phone").icon("phone").tip(tip);
-    if ui.add(button).clicked() {
-        ui.data_mut(|d| d.insert_temp(pressed_id(), true));
-        ui.ctx().request_repaint();
-    }
+/// "Send to phone" was pressed.
+pub(crate) fn press(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(pressed_id(), true));
+    ctx.request_repaint();
 }
 
 /// The Preview draws the file `target` at `rect` in this frame.

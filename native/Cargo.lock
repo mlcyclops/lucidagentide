@@ -3282,6 +3282,7 @@ dependencies = [
  "syntect",
  "tokio",
  "two-face",
+ "url",
 ]
 
 [[package]]
