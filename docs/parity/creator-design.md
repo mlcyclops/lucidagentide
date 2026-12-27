@@ -1,5 +1,8 @@
 # Creator Studio and the Design editor on egui: design note and slice cut
 
+**Not ported (ADR-R010, 2026-12-23).** Creator Studio and the Design editor stay with today's code, so the slices
+below are not scheduled. The slices for attachments and the other rows that stay `missing` still apply.
+
 Scope: the 384 rows of the CREATOR section of `inventory.md`, all `missing` on `staging/rust-integration` at d19c2619. The Design editor is CREATOR-001 to 183 plus 424 and 425; the rest is the Creator Studio overlay and four attachment rows. This note replaces the planner draft the port lead held outside the repo. It keeps that draft's row assignment except row 071, which moves from DS-14 to DS-15 (checked: every row in exactly one slice or in "Rows left out"), and changes the crate layout, the renderer and the slice order.
 
 ## What exists today
@@ -103,7 +106,7 @@ Creator and Design exist only in the Creator build. Electron checks `buildInfo.c
 
 ## What stays deferred or out, and why
 
-- Agent Worlds, visualizations, games and the trainer stay `deferred (ADR-R004)`. No CREATOR row is one of them and no slice here touches them.
+- Agent Worlds, visualizations, games and the trainer are not ported (ADR-R010). No CREATOR row is one of them and no slice here touches them.
 - DGX, vision and render services are engine work. Their slices (CR-7 to CR-11, DS-15) are forms, polling and result handling.
 - No slice embeds a browser (ADR-R005). Video results open in the system player and their rows (269, 283) become `partial` with that gap named. The artifact Preview button (256) waits for the Preview area.
 - Rows left out of the cut: 168 and 331 (browser-only states, propose `retired`); 199 and 201 (the `/figma` form belongs to the composer); 202, 332, 378 and 412 (engine behavior, for `engine-behaviors.md`); 203 (needs the IDE area); 256 (Preview); 281 (needs a composer prefill on `AreaCtx`, a shell contract change).

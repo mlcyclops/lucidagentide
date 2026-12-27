@@ -166,7 +166,8 @@ pub fn role_of(name: &str) -> &'static str {
         None => false,
     };
     match n {
-        "lucid-engine" => "engine",
+        // `lucid-engine-rs` is the program in front of the TypeScript engine (the crate `lucid-engine`).
+        "lucid-engine" | "lucid-engine-rs" => "engine",
         "omp" | "bun" => "agent (omp)",
         _ if n.starts_with("whisper-server") => "speech (whisper)",
         _ if n.starts_with("headroom") => "context proxy (headroom)",
@@ -686,9 +687,7 @@ pub fn read_process_list(
         .filter(|rows| platform == "win32" || rows.iter().all(|r| r.started_at.is_some()))
         .ok_or_else(|| io::Error::other("an entry of the process list could not be read"))?;
     if pid.is_none() && !rows.iter().any(|r| r.pid == self_pid) {
-        return Err(io::Error::other(
-            "the process list is incomplete: this process is missing",
-        ));
+        return Err(incomplete());
     }
     Ok(rows)
 }
@@ -744,7 +743,7 @@ pub fn list_until(
     ops.list(pid, limit)
 }
 
-/// The real process table: `ps` and signals, or PowerShell and `TerminateProcess`.
+/// The real process table: `ps` and signals, or the system's own table and `TerminateProcess`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
     platform: String,
@@ -934,8 +933,39 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
     }
 }
 
+/// The answer to the win32 query of [`process_list_spec`] without starting PowerShell for it. It takes milliseconds, so
+/// it needs no limit.
+#[cfg(windows)]
+fn windows_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+    let rows = crate::windows_processes::list(pid.map(NonZeroU32::get))?;
+    if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
+        return Err(incomplete());
+    }
+    let row = |p: crate::windows_processes::Process| ProcRow {
+        pid: p.pid,
+        ppid: p.parent,
+        name: p.name,
+        holder: p.exe.as_deref().is_some_and(is_holder),
+        exe: p.exe,
+        command: None,
+        started_at: p.started_at,
+        start_ticks: None,
+        cpu_ms: p.cpu_ms,
+        io_bytes: p.io_bytes,
+    };
+    Ok(rows.into_iter().map(row).collect())
+}
+
+fn incomplete() -> io::Error {
+    io::Error::other("the process list is incomplete: this process is missing")
+}
+
 impl ProcessOps for SystemProcesses {
     fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
+        #[cfg(windows)]
+        if self.platform == "win32" {
+            return windows_list(pid);
+        }
         let spec = process_list_spec(&self.platform, pid, &self.env);
         let mut command = Command::new(&spec.cmd);
         command.args(&spec.args).envs(spec.env.iter().copied());
@@ -1116,7 +1146,18 @@ fn stop_all(
 
 #[cfg(test)]
 mod tests {
-    use super::signalable;
+    use super::{role_of, signalable};
+
+    #[test]
+    fn the_program_in_front_of_the_engine_is_an_engine_too() {
+        for (name, role) in [
+            ("lucid-engine-rs", "engine"),
+            ("Lucid-Engine-RS.exe", "engine"),
+            ("lucid-engine-rs2", "helper"),
+        ] {
+            assert_eq!(role_of(name), role, "{name}");
+        }
+    }
 
     #[test]
     fn system_pids_groups_and_this_process_are_never_signalled() {

@@ -4,9 +4,14 @@ name: Rust app
 # native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
 # too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
-# The Linux and macOS rows run on self-hosted runners, the Windows row and the short checks on GitHub's
-# (free for public repos). The repo is public, so fork pull requests never run here: every job checks
-# that the head repo is this repo before it takes a runner.
+# The gate is Linux x64 and macOS arm64, both on self-hosted runners; the short checks run on GitHub's.
+# The repo is public, so fork pull requests never run here: every job checks that the head repo is this
+# repo before it takes a runner.
+#
+# Windows is no part of pull request and staging runs. It is tested on a contributor's machines, which
+# report the commit status `windows-x64 (emertins PC)`. Where the behavior on Windows is the point, start
+# the Windows row by hand: `git push origin HEAD:refs/heads/windows/<name>`, and delete the branch after.
+# (workflow_dispatch would need this file on the default branch.)
 #
 # A pull request runs the tests of the crates it changes and of their dependents (`cargo xtask
 # affected`, rules in native/xtask/src/affected.rs), and nothing in the Rust rows when it changes
@@ -25,7 +30,7 @@ on:
       - "tools/port_drift*.ts"
       - ".github/workflows/rust-app.yml"
   push:
-    branches: [staging/rust-integration]
+    branches: [staging/rust-integration, "windows/**"]
     paths: *rust-paths
 
 permissions:
@@ -57,10 +62,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x64, runs-on: [self-hosted, Linux, X64] }
-          - { name: windows-x64, runs-on: windows-latest, timeout: 120 }
-          - { name: macos-arm64, runs-on: [self-hosted, macOS, ARM64] }
+        include: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/heads/windows/')
+          && '[{"name": "windows-x64", "runs-on": "windows-latest", "timeout": 120}]'
+          || '[{"name": "linux-x64", "runs-on": ["self-hosted", "Linux", "X64"]},
+          {"name": "macos-arm64", "runs-on": ["self-hosted", "macOS", "ARM64"]}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,7 +151,7 @@ jobs:
 
   deny:
     name: cargo-deny
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -179,7 +185,7 @@ jobs:
 
   parity:
     name: parity counts (report only)
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -199,7 +205,7 @@ jobs:
   # elsewhere, so it never fails a pull request. A pull request also gets the lines of the crates it touches.
   port-drift:
     name: port drift (report only)
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     defaults:
@@ -226,7 +232,7 @@ jobs:
   # ci.yml runs only for master, so the BUSL-1.1 header backstop runs here for staging PRs.
   license-headers:
     name: License headers (BUSL-1.1)
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -243,7 +249,7 @@ jobs:
   # Unique ids, valid citations and current totals in docs/parity/inventory.md.
   parity-inventory:
     name: Parity inventory check
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

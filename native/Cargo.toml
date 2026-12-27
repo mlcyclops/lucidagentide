@@ -17,6 +17,7 @@ lucid-base = { path = "crates/lucid-base" }
 lucid-attach = { path = "crates/lucid-attach" }
 lucid-policy = { path = "crates/lucid-policy" }
 lucid-vault = { path = "crates/lucid-vault" }
+lucid-settings = { path = "crates/lucid-settings" }
 lucid-models = { path = "crates/lucid-models" }
 lucid-jobs = { path = "crates/lucid-jobs" }
 lucid-workspace = { path = "crates/lucid-workspace" }
