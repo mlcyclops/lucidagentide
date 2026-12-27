@@ -76,6 +76,14 @@ function alwaysAsks(store: EgressStore, host: string): boolean {
   return userList(store.alwaysAskHosts).some((e) => entryCovers(e, host, true));
 }
 
+/** P-AUTO.FULL2 (ADR-0865), PURE: in full auto every site is open but those the organization's policy closes: a denied
+ *  host, one outside its list, or all when it forbids "allow everything". The user's own pins do not count. `url` is
+ *  null for a call that names no site (a search, a file on this machine). */
+export function fullAutoEgress(url: string | null, managed: ManagedEgressPolicy | undefined): boolean {
+  const store = clampEgress({ dangerMode: true }, managed);
+  return url === null ? store.dangerMode === true : egressVerdict(store, url) === "allow";
+}
+
 /** Pure update: fold a user's choice for `url` into the store. Returns a NEW store (never mutates). */
 export function applyEgressChoice(store: EgressStore, url: string, choice: EgressChoice): EgressStore {
   const host = extractHost(url);

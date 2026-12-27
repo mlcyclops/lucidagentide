@@ -37,8 +37,8 @@ import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // and got both the options path and the response shape wrong, denying every gated tool call.
 import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
 import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
-import { ALLOWED_ONCE, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
-import { type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
+import { ALLOWED_ONCE, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { cuiLocked, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -1448,7 +1448,19 @@ export class FleetLaneManager {
         tool, detail: `Open ${t.url}`, toolCall: { kind: "fetch", rawInput: { url: t.url } }, options: [allow, { optionId: "reject", kind: "reject_once" }],
       }) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
       return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
-    }, signal);
+    }, signal).then((a) => (a.allow && lane.autoApprove && !lane.remote && !cuiLocked(lane.sessionId) ? { ...a, anySite: true } : a));
+  }
+
+  /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of this lane, or a web search, that omp does not ask about. Decided
+   *  as if omp had asked: full auto-mode answers it, a session grant may, else the lane's card asks. */
+  async approveCall(laneId: string, tool: string, input: unknown): Promise<WebAnswer> {
+    const lane = this.#lanes.get(laneId);
+    const no = { allow: false, reason: `this ${tool} call was not allowed. Go on without it, or ask the user` };
+    if (!lane) return no;
+    const search = tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
+    if (search === "block") return no;
+    if (search === "allow" && !lane.remote) return { allow: true, reason: "" };
+    return isAllowed(await lane.client.onRequest("session/request_permission", questionAbout(tool, input))) ? { allow: true, reason: "" } : no;
   }
 
   laneRunning(laneId: string): boolean | null {
