@@ -226,11 +226,15 @@ pub struct SkillsArea {
 
 /// Which surface of the overlay shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Surface {
+pub(crate) enum Surface {
     #[default]
     Skills,
     Plugins,
 }
+
+/// The rail's Skills or Plugins button was pressed: the overlay shows that surface.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowSurface(pub(crate) Surface);
 
 impl SkillsArea {
     /// Draws the Skills | Plugins switch.
@@ -659,6 +663,15 @@ impl Area for SkillsArea {
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if matches!(event, ShellEvent::WorkspaceOpened(_)) {
             self.left_out.ask(ctx);
+        }
+        if let Some(ShowSurface(s)) = event.get() {
+            if *s == Surface::Plugins {
+                self.plugins.open();
+            } else if self.surface == Surface::Plugins {
+                self.plugins.close();
+                self.skills_stale = true;
+            }
+            self.surface = *s;
         }
     }
 
