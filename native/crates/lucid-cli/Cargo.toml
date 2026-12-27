@@ -19,6 +19,8 @@ lucid-base.workspace = true
 # `lucid stats`: the session numbers are ported there.
 lucid-features.workspace = true
 serde_json.workspace = true
+# The sandbox asks the managed policy whether isolation is required.
+lucid-policy.workspace = true
 
 # The child that runs a mode not ported yet, and the signals passed on to it.
 [target.'cfg(unix)'.dependencies]

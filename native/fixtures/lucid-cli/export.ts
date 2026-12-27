@@ -174,4 +174,50 @@ try {
     if (was.root === undefined) delete process.env.LUCID_DATA_ROOT; else process.env.LUCID_DATA_ROOT = was.root;
     rmSync(T, { recursive: true, force: true });
   }
+// The sandbox (harness/runs/sandbox_exec.ts): the bwrap and Seatbelt plans for fixed inputs, what resolveBackend
+// answers per platform, the disclosure line and the proxy variables, in sandbox.json. No path below exists, so the
+// real path of each is itself on any machine.
+{
+  const sb = await import(join(here, "..", "..", "..", "harness", "runs", "sandbox_exec.ts"));
+  const { PROFILE_CAPS } = await import(join(here, "..", "..", "..", "harness", "runs", "profiles.ts"));
+  const G = "/lucid-golden";
+  const home = `${G}/home/u`, ws = `${G}/work/ws`, start = `${home}/.config/LucidAgentIDE/omp-start`;
+  const repo = `${home}/src/lucid`;
+  const bun = [`${G}/opt/runtimes/bun`, "--no-env-file", `${repo}/node_modules/@oh-my-pi/pi-coding-agent/cli.js`, "acp", "--cwd", ws];
+  const packaged = "/opt/LucidAgentIDE/resources/repo";
+  const http = { host: "127.0.0.1", httpPort: 8888, httpProxyUrl: "http://127.0.0.1:8888" };
+  const dns = { ...http, resolvConfPath: "/tmp/lucid-egress-x/resolv.conf" };
+  const inputs = [
+    { name: "bare", profile: "trusted-local", argv: ["/opt/omp", "acp", "-e", "/repo/gate.ts"], ctx: { workspace: ws, home } },
+    { name: "network off", profile: "container-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo], proxy: dns } },
+    { name: "no proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`] } },
+    { name: "proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], proxy: http } },
+    { name: "proxy with DNS on 53", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], proxy: dns } },
+    { name: "workspace is the repo", profile: "trusted-local", argv: bun, ctx: { workspace: repo, home, startFolder: start, installRoots: [repo], proxy: dns } },
+    { name: "repo inside the workspace", profile: "trusted-local", argv: bun, ctx: { workspace: `${home}/src`, home, startFolder: start, installRoots: [repo, `${home}/src/lucid/vendor/deep/packages`], proxy: http } },
+    { name: "packaged", profile: "trusted-local", argv: [`${packaged}/node_modules/.bin/omp`, "acp", "--trusted-extension", `${packaged}/harness/omp/security_extension.ts`], ctx: { workspace: ws, home, startFolder: start, installRoots: ["/opt/LucidAgentIDE"], proxy: dns } },
+    { name: "AppImage", profile: "trusted-local", argv: ["/tmp/.mount_LucidAbCd/resources/runtimes/bun", "/tmp/.mount_LucidAbCd/resources/repo/cli.js"], ctx: { workspace: ws, home, startFolder: start, installRoots: ["/tmp/.mount_LucidAbCd", `${home}/Apps/Lucid.AppImage`], proxy: http } },
+    { name: "names that need escaping", profile: "trusted-local", argv: ["/opt/omp", "two words", ""], ctx: { workspace: `${G}/work/a "b"\\c\té`, home, startFolder: `${home}/start "x"`, installRoots: [`${home}/lucid "q"\\z`], proxy: http } },
+  ];
+  const which = () => true;
+  const plans = inputs.map((i) => {
+    const caps = PROFILE_CAPS[i.profile];
+    return { ...i, caps, bwrap: new sb.BwrapBackend(which, which).wrap(i.argv, caps, i.ctx), seatbelt: new sb.SeatbeltBackend(which, which).wrap(i.argv, caps, i.ctx) };
+  });
+  const resolve = [];
+  for (const platform of ["linux", "darwin", "win32", "freebsd"]) {
+    for (const requireIsolation of [false, true]) {
+      for (const [onPath, works] of [[false, false], [true, false], [true, true]]) {
+        // Windows: no helper is passed and none is found.
+        const r = sb.resolveBackend({ platform, requireIsolation, which: () => onPath, probe: () => works, locate: () => null });
+        resolve.push({ platform, requireIsolation, onPath, works, ...(r.ok ? { backend: r.backend.name, isolates: r.backend.isolates, disclosed: r.disclosed } : { reason: r.reason }) });
+      }
+    }
+  }
+  const disclosure = Object.fromEntries(["linux", "darwin", "win32"].map((p) => [p, sb.sandboxDisclosure(p)]));
+  const refusals = [
+    sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
+    sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["container-local"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
+  ].map((d) => d.reason);
+  writeFileSync(join(here, "sandbox.json"), `${JSON.stringify({ plans, resolve, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1)}\n`);
 }
