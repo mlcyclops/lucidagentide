@@ -100,7 +100,8 @@ pub trait App: Send + Sync {
     /// `session` was opened or loaded in `client`; `reply` has its models and modes.
     fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value) {}
 
-    /// The last word before a prompt: the model rule, and what goes before the text.
+    /// The last word before a prompt: the model rule, and what goes before the text. Asked again
+    /// before a turn goes on in a new omp; only the first prompt gets the preamble.
     ///
     /// # Errors
     /// Why this turn may not run, for the person.
@@ -999,6 +1000,8 @@ impl Chat {
             }
             alive
         };
+        // The last turn was of the other session.
+        locked(&inner.state).turn = None;
         if alive {
             self.close_session();
             let omp = inner.omp()?;
@@ -1023,6 +1026,7 @@ impl Chat {
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
+        locked(&self.inner.state).turn = None;
         self.close_session();
     }
 

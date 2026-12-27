@@ -279,12 +279,7 @@ impl Inner {
                 *notes = carried;
                 blocks
             }
-            Err(error) => {
-                return Outcome {
-                    refused: true,
-                    ..failed(error)
-                };
-            }
+            Err(error) => return Outcome::default().refused(error),
         };
         let mut resumes = 0.0;
         loop {
@@ -295,6 +290,10 @@ impl Inner {
                 workspace: self.app.folder().to_string_lossy().into_owned(),
             };
             let Some((round, end)) = self.round(turn, &omp, prompt) else {
+                if resumes == 0.0 {
+                    // Stop came before the prompt went out: its notes wait for the next one.
+                    self.notes.put_back(MASTER, std::mem::take(notes));
+                }
                 return Outcome::default();
             };
             let mark = locked(&self.mark).take();
@@ -319,7 +318,14 @@ impl Inner {
                 max: None,
             });
             match ready {
-                Ok(Some(next)) if verdict.resume => omp = next.omp,
+                Ok(Some(next)) if verdict.resume => {
+                    // The rule may have changed, and the new omp may be on another model.
+                    match self.app.prepare(next.omp.client(), &session, ask) {
+                        Ok(prepared) => *model = prepared.model,
+                        Err(error) => return outcome.refused(error),
+                    }
+                    omp = next.omp;
+                }
                 // Stop came meanwhile.
                 Ok(None) => return outcome,
                 _ => {
@@ -483,6 +489,17 @@ impl Inner {
             last: outcome.last.as_ref(),
             error,
         });
+    }
+}
+
+impl Outcome {
+    /// The turn may not go on: `error` says why.
+    fn refused(self, error: String) -> Self {
+        Self {
+            refused: true,
+            error: Some(error),
+            ..self
+        }
     }
 }
 

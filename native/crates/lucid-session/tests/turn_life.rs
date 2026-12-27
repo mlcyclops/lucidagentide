@@ -1233,3 +1233,52 @@ fn a_process_that_only_has_the_number_of_that_omp_is_left_alone() {
     assert_eq!(done(&after.say("on")), "b");
     assert!(!bench.omp().is_dead(), "another process");
 }
+
+#[test]
+fn the_model_rule_is_asked_again_before_a_turn_goes_on_in_a_new_omp() {
+    let bench = Bench::new(
+        json!({ "load": [], "prompts": { "go": [{ "chunk": "part" }, { "hang": true }] } }),
+        impatient(),
+    );
+    let window = bench.start("go");
+    read_to(&window, is_text("part"));
+    *bench.refuse.lock().expect("refuse") = Some("the policy".into());
+    let events = rest(&window);
+    assert!(
+        shown(&events).ends_with("\n[blocked: the policy]"),
+        "{events:?}"
+    );
+    assert_eq!(
+        bench.prompts().len(),
+        1,
+        "nothing went out without the rule"
+    );
+}
+
+#[test]
+fn a_note_taken_for_a_prompt_that_stop_kept_back_waits_again() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
+    bench.chat.notes().add(MASTER, "remember").expect("queued");
+    let chat = bench.chat.clone();
+    let stop = move || assert!(chat.stop(None, None), "it runs");
+    *bench.before.lock().expect("before") = Some(Box::new(stop));
+    assert_eq!(done(&bench.say("go")), "");
+    assert_eq!(bench.prompts().len(), 0);
+    until("the end", || bench.turns_ended() == 1);
+    assert_eq!(bench.chat.notes().drain(MASTER), ["remember"]);
+}
+
+#[test]
+fn another_session_leaves_the_last_turn_behind() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
+    bench.say("go");
+    assert!(bench.chat.status(None, None).is_some());
+    assert_eq!(bench.chat.load("older"), Ok(()));
+    assert!(bench.chat.status(None, None).is_none());
+    assert!(bench.chat.attach(None, None).is_none());
+    bench.say("go");
+    assert!(bench.chat.attach(None, None).is_some());
+    bench.chat.new_session();
+    assert!(bench.chat.status(None, None).is_none());
+    assert!(bench.chat.attach(None, None).is_none());
+}
