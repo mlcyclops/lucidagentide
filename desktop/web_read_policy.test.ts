@@ -25,14 +25,20 @@ const out = {};
 for (const path of paths) out[path] = (await webReadGate("read", { path }, ctx, {}))?.reason ?? "opened";
 console.log("RESULT" + JSON.stringify(out));`;
 
-/** What the gate says without an engine (an editor, the terminal, a built agent), for `paths` given to `read`. */
-function gateHere(name: string, settings: object, whitelist: object, paths: string[], dialog?: boolean): Record<string, string> {
+/** What the gate says without an engine (an editor, the terminal, a built agent), for `paths` given to `read`. With
+ *  `app`, the settings the desktop app keeps in its own folder (ADR-0837), `settings` is only the old copy in ~/.omp. */
+function gateHere(name: string, settings: object, whitelist: object, paths: string[], dialog?: boolean, app?: object): Record<string, string> {
   const home = join(ROOT, name), file = join(home, ".omp", "lucid-gui.json");
+  const appData = process.platform === "win32" ? join(home, "a") : process.platform === "darwin" ? join(home, "Library", "Application Support") : join(home, ".config");
+  if (app) {
+    mkdirSync(join(appData, "lucidagentide-desktop"), { recursive: true });
+    writeFileSync(join(appData, "lucidagentide-desktop", "lucid-gui.json"), JSON.stringify(app));
+  }
   mkdirSync(join(home, ".omp"), { recursive: true });
   writeFileSync(file, JSON.stringify(settings));
   writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify(whitelist));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
-  const r = Bun.spawnSync([process.execPath, "-e", GATE_RUN], { cwd: import.meta.dir, env: { ...env, GATE_INPUT: JSON.stringify({ paths, dialog: dialog ?? null }), HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), LUCID_GUI_SETTINGS_FILE: file } });
+  const r = Bun.spawnSync([process.execPath, "-e", GATE_RUN], { cwd: import.meta.dir, env: { ...env, GATE_INPUT: JSON.stringify({ paths, dialog: dialog ?? null }), HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), XDG_CONFIG_HOME: join(home, ".config"), ...(app ? {} : { LUCID_GUI_SETTINGS_FILE: file }) } });
   const line = r.stdout.toString().split("\n").find((l) => l.startsWith("RESULT"));
   if (!line) throw new Error(r.stderr.toString().slice(-2000));
   return JSON.parse(line.slice(6));
@@ -60,6 +66,12 @@ describe("the rule", () => {
     for (const p of publicOnes) expect([p, out[p]]).toEqual([p, expect.stringContaining("CUI lockdown is on")]);
     expect(out["http://localhost:8080/a"]).toContain("with :raw at the end");
     expect(out["http://localhost:8080/a:raw"]).toBe("opened");
+  }, 30_000);
+
+  test("without an engine the lockdown is read from the app's settings, not from the old copy in ~/.omp", () => {
+    const paths = ["https://example.com/a"];
+    expect(gateHere("moved", {}, OPEN, paths, true, { asksageOnly: true })[paths[0]!]).toContain("CUI lockdown is on");
+    expect(gateHere("moved-off", { asksageOnly: true }, OPEN, paths, true, {})[paths[0]!]).toBe("opened");
   }, 30_000);
 });
 
