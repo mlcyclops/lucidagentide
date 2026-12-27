@@ -12,7 +12,7 @@ use common::{
     Conn, Folder, SmallEngine, api_routes, door, door_to, header, prove, soon, status, up, who,
 };
 use lucid_engine::engine::{Engine, EngineState, Lifeline};
-use lucid_engine::owners::OwnerTable;
+use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::Limits;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::time::Instant;
@@ -1489,13 +1489,15 @@ async fn a_route_of_the_rust_engine_is_not_passed_on() {
     assert_eq!(client.ask(get(&door.host, "/other")).await.0, 200);
 }
 
-/// The engine decides on a token, so the same request must reach it. Every route the engine's sources name, with
-/// every way a token travels.
+/// The engine decides on a token, so the same request must reach it. Every route of the engine's sources that the
+/// table leaves to it, with every way a token travels.
 #[tokio::test]
 async fn every_kind_of_token_reaches_every_route_unchanged() {
     let (engine, mut got) = recorder(OK.as_bytes()).await;
     let door = door_to(engine.addr).await;
-    let routes = api_routes();
+    let table = OwnerTable::embedded();
+    let mut routes = api_routes();
+    routes.retain(|r| table.owner_of("GET", r) == Owner::Typescript);
     assert!(routes.len() > 500, "only {} routes found", routes.len());
     let lane =
         "x-lucid-channel-nonce: 00\r\nx-lucid-channel-time: 1\r\nx-lucid-channel-mac: ff\r\n";
