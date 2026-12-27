@@ -67,12 +67,13 @@ impl Engine for FakeEngine {
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
-        // Nor the shell's own reads (the bell, What's new, startup recovery, the frame, the sessions sidebar), which
+        // Nor the shell's own reads (the voice settings, the bell, What's new, startup recovery, the frame, the sessions sidebar), which
         // get no answer here.
         if [
             "/api/attention?names=app",
             "/api/build-info",
             "/api/settings",
+            "/api/voice-settings",
             "/api/auth",
             "/api/config",
             "/api/memory",

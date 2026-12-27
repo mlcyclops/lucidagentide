@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 use super::super::fetch::{Call, Fetch, Load, arr, b, s};
 use super::embeddings::{Secret, pill};
 use super::{Card, CardReq};
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::chat::voice::VoiceSettingsSaved;
+use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 /// Width of the row labels (`.voice-lbl`).
 const LBL_W: f32 = 120.0;
@@ -311,6 +312,7 @@ impl Voice {
             match reply_data(r) {
                 Some(d) => {
                     self.adopt(&d);
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     if self.patch_kind.1 {
                         self.reload_voices(ctx);
                     }

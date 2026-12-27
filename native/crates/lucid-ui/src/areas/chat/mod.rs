@@ -27,7 +27,7 @@ mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
-mod voice;
+pub mod voice;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -877,6 +877,20 @@ impl ChatArea {
             RecoveryEvent::Started { holds_banner } => self.recovering = *holds_banner,
             RecoveryEvent::Ended => self.recovering = false,
         }
+    }
+
+    /// Sends what the composer holds, past the same checks as Send (app.ts `send()`): nothing
+    /// goes while it is empty or [`Composer::may_send`] refuses, and the text stays. For a part:
+    /// the stream is read on the area's next frame, so every part sees the turn's events.
+    pub(super) fn send_composer(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let text = self.composer.text().trim().to_owned();
+        if text.is_empty() || !self.composer.may_send(ctx) {
+            return;
+        }
+        self.composer.set_text("");
+        // Sent, not re-staged: an Update's old slot no longer applies.
+        self.restage_before = None;
+        self.send(text, ctx, now);
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {

@@ -331,20 +331,37 @@ impl Composer {
             &cfg,
             ctx,
         );
-        if matches!(act, Some(ComposerAction::Send(_))) && self.tray.pending() > 0 {
-            ctx.toast(
-                ToastOpts::new(
-                    "Files are still being scanned",
-                    "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
-                )
-                .tone(ToastTone::Warn)
-                .timeout(4000.0),
-            );
-            if let Some(ComposerAction::Send(t)) = act.take() {
-                self.text = t;
-            }
+        if matches!(act, Some(ComposerAction::Send(_)))
+            && !self.may_send(ctx)
+            && let Some(ComposerAction::Send(t)) = act.take()
+        {
+            self.text = t;
         }
         act
+    }
+
+    /// Whether a prompt may leave now (app.ts `send()`): not while a file is still being scanned,
+    /// nor while Send is paused ([`Composer::pause`]). A refusal says why in a toast.
+    pub fn may_send(&self, ctx: &AreaCtx<'_>) -> bool {
+        let (title, desc) = if self.tray.pending() > 0 {
+            (
+                "Files are still being scanned",
+                "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
+            )
+        } else if self.paused {
+            (
+                "Checking connection",
+                "Wait for the status check, or reconnect before sending.",
+            )
+        } else {
+            return true;
+        };
+        ctx.toast(
+            ToastOpts::new(title, desc)
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+        );
+        false
     }
 
     /// The "+" button and its menu, first in the tools row under the box. Draws nothing for a bar

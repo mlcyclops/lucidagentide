@@ -95,8 +95,9 @@ impl Engine for RouteEngine {
             reply(Ok(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#.to_owned()));
             return;
         }
-        // Nor is the profile, asked once for the name that signs the user's messages.
-        if path == "/api/settings" {
+        // Nor is the profile, asked once for the name that signs the user's messages, or the
+        // voice settings (tests/chat_voice.rs covers them).
+        if path == "/api/settings" || path == "/api/voice-settings" {
             reply(Err(EngineError::NotStarted));
             return;
         }

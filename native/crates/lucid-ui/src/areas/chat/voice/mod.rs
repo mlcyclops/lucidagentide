@@ -38,6 +38,11 @@ use crate::dictation::{SttResult, merge_transcript, stt_failure_message};
 /// Below this a digest costs more than it saves (`spoken_digest.ts`).
 const DIGEST_MIN_CHARS: usize = 360;
 
+/// The voice settings were saved elsewhere (the Settings card): the composer reads them again, so
+/// an open microphone follows a change at once. Raise it with [`ShellEvent::of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceSettingsSaved;
+
 /// What an engine call answered; `None` is a failure, never an empty success.
 #[derive(Debug)]
 enum Msg {
@@ -681,6 +686,12 @@ impl ChatPart for Part {
         }
     }
 
+    fn on_shell_event(&mut self, _: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get::<VoiceSettingsSaved>().is_some() {
+            self.load_settings(ctx);
+        }
+    }
+
     fn on_reset(&mut self, _: &mut ChatArea) {
         self.hush();
         self.drop_mic();
@@ -717,10 +728,8 @@ impl ChatPart for Part {
         // Conversation mode: a session that ended on silence sends once its words have landed.
         if self.mic.send_after && self.mic.pending == 0 {
             self.mic.send_after = false;
-            let text = chat.composer.text().trim().to_owned();
-            if self.conversation() && !chat.transcript.is_running() && !text.is_empty() {
-                chat.composer.set_text("");
-                chat.send(text, ctx, ctx.time());
+            if self.conversation() && !chat.transcript.is_running() {
+                chat.send_composer(ctx, ctx.time());
             }
         }
     }

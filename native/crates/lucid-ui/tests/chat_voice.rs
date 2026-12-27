@@ -24,9 +24,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_audio::{Audio, AudioError, Done, Playing, Recording};
 use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::chat::voice::VoiceSettingsSaved;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
-    StreamCall,
+    ShellEvent, StreamCall,
 };
 use lucid_ui_kit::widgets::ToastOpts;
 
@@ -302,7 +303,12 @@ fn toasted(h: &Harness<'static, State>, text: &str) -> bool {
     titles(h).iter().any(|t| t.contains(text))
 }
 
-const MIC: &str = "Dictate \u{b7} Ctrl+D";
+/// The mic button's name, with this platform's shortcut.
+const MIC: &str = if cfg!(target_os = "macos") {
+    "Dictate \u{b7} Cmd+D"
+} else {
+    "Dictate \u{b7} Ctrl+D"
+};
 
 #[test]
 fn nothing_is_opened_until_the_user_asks() {
@@ -485,6 +491,55 @@ fn conversation_mode_sends_after_silence_and_listens_after_the_reply() {
     steps(&mut h);
     assert_eq!(audio.0.borrow().open_mics, 1, "the mic opens by itself");
     assert_eq!(audio.0.borrow().open_clips, 0);
+}
+
+/// The shell tells the conversation `event`.
+fn tell(h: &mut Harness<'static, State>, event: &ShellEvent) {
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+    s.area.on_event(event, &ctx);
+    steps(h);
+}
+
+#[test]
+fn conversation_mode_holds_the_send_while_main_switches_sessions() {
+    let audio = FakeAudio::default();
+    let e = engine(true, true).on(
+        "POST /api/transcribe",
+        Ok(r#"{"ok":true,"data":{"text":"how much"}}"#),
+    );
+    let mut h = start(e.clone(), &audio);
+    click(&mut h, MIC);
+    tell(&mut h, &ShellEvent::SessionSwitching);
+    let _ = titles(&h);
+    audio.hear(0.3, 1);
+    audio.hear(0.0, 4);
+    steps(&mut h);
+    assert!(e.bodies("POST /api/chat").is_empty(), "nothing went out");
+    assert_eq!(composer(&h), "how much", "the words stay");
+    assert!(toasted(&h, "Checking connection"));
+}
+
+#[test]
+fn conversation_mode_switched_off_in_settings_stops_the_open_mic_sending() {
+    let audio = FakeAudio::default();
+    let mut e = Script::default().on("GET /api/voice-settings", Ok(&settings(true, true)));
+    for _ in 0..8 {
+        e = e.on("GET /api/voice-settings", Ok(&settings(true, false)));
+    }
+    let e = e.on(
+        "POST /api/transcribe",
+        Ok(r#"{"ok":true,"data":{"text":"how much"}}"#),
+    );
+    let mut h = start(e.clone(), &audio);
+    click(&mut h, MIC);
+    tell(&mut h, &ShellEvent::of(VoiceSettingsSaved));
+    audio.hear(0.3, 1);
+    audio.hear(0.0, 4);
+    steps(&mut h);
+    assert_eq!(audio.0.borrow().open_mics, 0, "the silence ended it");
+    assert!(e.bodies("POST /api/chat").is_empty(), "nothing went out");
+    assert_eq!(composer(&h), "how much");
 }
 
 #[test]
