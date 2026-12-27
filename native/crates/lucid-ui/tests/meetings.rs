@@ -344,6 +344,18 @@ fn typing_searches_once_after_a_pause_and_refresh_rereads_both_panes() {
 }
 
 #[test]
+fn locking_the_hub_takes_the_open_notes_off_screen() {
+    let engine = Fake::default();
+    let mut h = harness(engine.clone());
+    click(&mut h, "Pricing sync");
+    assert!(mentions(&h, "We agreed the new tiering."));
+    lock(&engine.0).over = json!({"locked": true});
+    click(&mut h, "Refresh");
+    h.run_steps(6);
+    assert!(!mentions(&h, "We agreed the new tiering."));
+}
+
+#[test]
 fn a_closed_panel_reads_nothing_and_reopening_reads_again() {
     let engine = Fake::default();
     let mut h = harness(engine.clone());

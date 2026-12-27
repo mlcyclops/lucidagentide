@@ -68,7 +68,6 @@ impl Flight {
     }
 }
 
-#[derive(Debug)]
 enum Reply {
     List(u64, Result<MeetingsView, String>),
     Detail(u64, Result<MeetingDetailReply, String>),
@@ -86,7 +85,8 @@ enum List {
     Failed(String),
 }
 
-#[derive(Debug, Default)]
+/// [`std::fmt::Debug`] is written by hand: it never prints the pairing code, the search or a meeting's notes.
+#[derive(Default)]
 struct Meetings {
     query: String,
     list: List,
@@ -109,6 +109,17 @@ struct Meetings {
     /// Kept to send from [`Area::background`].
     egui: Option<egui::Context>,
     inbox: Arc<Mutex<Vec<Reply>>>,
+}
+
+impl std::fmt::Debug for Meetings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Meetings")
+            .field("selected", &self.selected.is_some())
+            .field("detail_read", &self.detail.is_some())
+            .field("code_len", &self.code.len())
+            .field("drawn", &self.drawn)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The `data` of an engine envelope as `T`.
@@ -353,7 +364,9 @@ impl Meetings {
     fn land_list(&mut self, r: Result<MeetingsView, String>) {
         self.list = match r {
             Ok(view) => {
+                // A locked Hub returns rows as metadata: the decrypted notes must not outlive the lock.
                 if !view.paired
+                    || view.locked
                     || !self
                         .selected
                         .as_ref()
@@ -437,5 +450,33 @@ impl Area for Meetings {
         if let Some(egui) = self.egui.clone() {
             self.land(&egui, ctx, ctx.time());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fmt::Write as _;
+
+    #[test]
+    fn debug_prints_neither_the_pairing_code_nor_the_notes() {
+        let detail: MeetingDetailReply = serde_json::from_value(json!({
+            "ok": true, "locked": false, "error": null,
+            "meeting": {"filename": "m.md", "app": "zoom", "title": "t",
+                "start": "2026-09-18T14:05:00", "end": "2026-09-18T14:47:00",
+                "notes": "SECRET-NOTES", "todos": [], "hasVideo": false}
+        }))
+        .expect("detail");
+        let m = Meetings {
+            code: "424242".into(),
+            selected: Some("m.md".into()),
+            detail: Some(Ok(detail)),
+            ..Meetings::default()
+        };
+        let mut out = String::new();
+        write!(out, "{m:?}").expect("debug");
+        assert!(!out.contains("424242"), "{out}");
+        assert!(!out.contains("SECRET-NOTES"), "{out}");
     }
 }
