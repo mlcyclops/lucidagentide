@@ -213,11 +213,8 @@ impl App {
         }
     }
 
-    fn frame(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
-        ctx.set_zoom_factor(self.shell.scale());
-        frameless::resize_edges(&ctx);
+    /// Takes the engine, or why there is none, once the thread that starts it has said so.
+    fn take_arrival(&mut self) {
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -232,6 +229,14 @@ impl App {
                 Err(_) => self.failed = Some("The engine could not be started.".to_owned()),
             }
         }
+    }
+
+    fn frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
+        ctx.set_zoom_factor(self.shell.scale());
+        frameless::resize_edges(&ctx);
+        self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
         {
@@ -289,6 +294,9 @@ impl App {
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
                             }
+                            if let Some(text) = run.take_message() {
+                                self.shell.show_notice(ENGINE_CHANGE, &text);
+                            }
                         }
                     }
                     ctx.request_repaint_after(LIVENESS_EVERY);
@@ -343,6 +351,8 @@ fn single_instance(
 
 /// The title of the notice about programs that may still run.
 const LEFT_RUNNING: &str = "Some helper programs are still running";
+/// The title of what the front door tells the user.
+const ENGINE_CHANGE: &str = "A change to the engine";
 /// Title and text of the notice about a preferences file that could not be read.
 const PREFS_SET_ASIDE: (&str, &str) = (
     "Your interface choices were reset",

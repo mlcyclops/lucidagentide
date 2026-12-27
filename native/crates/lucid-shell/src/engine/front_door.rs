@@ -109,6 +109,8 @@ pub struct DoorSays {
     engine: Option<String>,
     refusal: Option<String>,
     waiting: Option<String>,
+    /// Its last message for the user, and how many it had.
+    for_user: Option<(u32, String)>,
     /// The line that has not ended yet.
     part: String,
     /// That line is longer than [`LINE_MAX`]: what is left of it is no line of its own.
@@ -146,6 +148,16 @@ impl DoorSays {
         if let Some(why) = said.strip_prefix("cannot start: ") {
             self.refusal = Some(why.to_owned());
         }
+        if let Some(text) = said.strip_prefix("for the user: ") {
+            let before = self.for_user.as_ref().map_or(0, |(n, _)| *n);
+            self.for_user = Some((before.wrapping_add(1), text.to_owned()));
+        }
+    }
+
+    /// What it last had to say to the user, and which of its messages that is, counted from 1: the same words said
+    /// again are a new message.
+    pub fn for_the_user(&self) -> Option<(u32, &str)> {
+        (self.for_user.as_ref()).map(|(n, text)| (*n, text.as_str()))
     }
 
     /// Why it ended without an engine.
@@ -240,6 +252,7 @@ mod tests {
         assert!(down(&mark(&["is down: it ended"])));
         assert!(down(&mark(&["is up", "is down: x"])));
         assert!(down(&mark(&["is down: x", "starts"])));
+        assert!(down(&mark(&["is up", "starts again, because"])));
         assert!(!down(&mark(&["starts", "is up"])));
         // Inside a line it is somebody's text, and half a line is not said yet.
         let inside = "[front-door] POST /a[front-door] the TypeScript engine z: refused\n";
@@ -256,6 +269,13 @@ mod tests {
         let on = format!("{waits}{}", mark(&["starts"]));
         assert_eq!(heard(&on).waiting(), None);
         assert_eq!(heard("waiting: a\n").waiting(), None);
+        let told = "[front-door] for the user: a\nx\n[front-door] for the user: b c\r\ny\n";
+        assert_eq!(heard(told).for_the_user(), Some((2, "b c")));
+        assert_eq!(
+            heard("[front-door] for the user: half").for_the_user(),
+            None
+        );
+        assert_eq!(heard("for the user: a\n").for_the_user(), None);
     }
 
     /// What it says about the engine is not moved out by its other lines, however many and however long, and comes in

@@ -50,6 +50,7 @@ pub(crate) mod guest;
 mod old_window;
 mod open_in_editor;
 mod palette;
+mod preview;
 pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
 mod slash_commands;
@@ -60,6 +61,7 @@ pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
         Box::new(guest::Part::default()),
         Box::new(old_window::Part),
+        Box::new(preview::Part),
         Box::new(palette::Part::default()),
         Box::new(retry_released::Part::default()),
         Box::new(open_in_editor::Part::default()),

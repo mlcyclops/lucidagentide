@@ -9,6 +9,7 @@
 // Only booleans + compartment counts ever leave the server.
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { dirname, join, normalize, sep } from "node:path";
 import { homedir } from "node:os";
 import { pathWithin } from "./path_guard.ts";
@@ -101,6 +102,7 @@ export function setupPersonal(passphrase: string): { ok: boolean; error?: string
  *  unlock). With no protector file yet, the legacy envelope opens the store and the DEK is migrated, unchanged,
  *  into a new protector file (spec §7: zero re-encryption). */
 export function unlockPersonal(passphrase: string): { ok: boolean; error?: string } {
+  mustOwn("personal"); // opening can create the protector file, and an open store is what writes it
   if (!PersonalStore.exists(personalStorePath())) return { ok: false, error: "No store yet - set a passphrase to create one." };
   let doc: ProtectorDoc | null;
   try { doc = readProtectors(personalProtectorsPath()); }
@@ -187,6 +189,7 @@ function migrateToProtectors(passphrase: string): void {
  *  Windows Hello / Touch ID check. Already unlocked -> no-op (never swaps the live store out from under a
  *  turn). The key is zeroed here on any failure; on success the store owns it. Main store only (never CUI). */
 export function unlockPersonalWithKey(dekB64: string): { ok: boolean; error?: string } {
+  mustOwn("personal");
   if (store) return { ok: true };
   if (!PersonalStore.exists(personalStorePath())) return { ok: false, error: "No store yet - set a passphrase to create one." };
   const dek = Buffer.from(dekB64, "base64");
@@ -219,6 +222,7 @@ export function setupCui(passphrase: string): { ok: boolean; error?: string } {
 
 /** Unlock the isolated CUI store for this session (until CUI is deselected). */
 export function unlockCui(passphrase: string): { ok: boolean; error?: string } {
+  mustOwn("personal");
   if (!PersonalStore.exists(personalCuiStorePath())) return { ok: false, error: "No CUI store yet - set a passphrase to create one." };
   try { cuiStore = PersonalStore.openWithPassphrase(personalCuiStorePath(), passphrase, { version: CUI_STORE_VERSION }); return { ok: true }; }
   catch { return { ok: false, error: "Wrong passphrase, or the CUI store could not be read." }; }
@@ -467,6 +471,7 @@ export function migrateCuiIntoStore(): { ok: boolean; error?: string; moved?: nu
 /** Destroy the CUI records: zeroize the in-memory key and DELETE the encrypted CUI file.
  *  IRREVERSIBLE — the NARA-aligned records-destruction action. Audited. */
 export function destroyCui(): { ok: boolean; error?: string; destroyed?: boolean; facts?: number } {
+  mustOwn("personal");
   if (!load().personalizationEnabled) return { ok: false, error: "Personalization is off." };
   const existed = PersonalStore.exists(personalCuiStorePath());
   const facts = cuiStore ? cuiStore.scopeCounts().cui : undefined; // known only if unlocked

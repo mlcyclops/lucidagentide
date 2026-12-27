@@ -6,7 +6,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -88,6 +88,17 @@ test("a second try in the same process is refused and does not drop the lock", a
   expect(await tryFileLock(path)).toBeNull();
   again!.release();
 });
+
+// Windows ties a lock to its handle, and root may open everything.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a group's file opens only for its lock", async () => {
+  const dir = tempDir();
+  const lock = (await groupLock(dir, "x", 0))!;
+  expect(() => readFileSync(join(dir, "locks", "x.lock"))).toThrow("EACCES");
+  expect(await groupLock(dir, "x", 0)).toBeNull();
+  for (const r of runtimes) expect((await start(r, "group", dir, 0, "x")).answer).toBe("@@held");
+  lock.release();
+  expect((await start("bun", "group", dir, 0, "x")).answer).toBe("@@primary");
+}, 60_000);
 
 test("the files are owner-only and nothing is written to the lock file", async () => {
   const dir = tempDir();

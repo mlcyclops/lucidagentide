@@ -451,13 +451,10 @@ async fn the_group_answers_as_the_real_engine_does() {
         UI.to_owned(),
     ));
     let (_keep, state) = tokio::sync::watch::channel(up(to_engine));
-    let door = FrontDoor::new(
-        public,
-        state,
-        OwnerTable::from_json(&table.to_string()).expect("table"),
-        Limits::default(),
-    )
-    .with_reports(Arc::new(reports));
+    let owners = OwnerTable::from_json(&table.to_string()).expect("table");
+    let (_, owners) = tokio::sync::watch::channel(owners);
+    let door =
+        FrontDoor::new(public, state, owners, Limits::default()).with_reports(Arc::new(reports));
     tokio::spawn(door.serve(listener));
     let to_door = SocketAddr::from((Ipv4Addr::LOCALHOST, public));
 
