@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 use hyper::body::Bytes;
 use lucid_base::json;
 use lucid_base::origin_guard::token_valid;
-use lucid_models::usage_meter::UsageMeterStore;
+use lucid_models::usage_meter::{self, UsageMeterStore};
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -134,13 +134,39 @@ pub struct Usage {
     activity: activity::Activity,
     budgets: Mutex<budgets::Budgets>,
     memory: memory::Memory,
-    meter: Arc<Mutex<UsageMeterStore>>,
+    meter: Arc<Mutex<Readings>>,
     /// The last answer of `/api/usage`; held while one is made, so that there is one at a time.
     report: AsyncMutex<Option<(Instant, Bytes)>>,
     snapshots: Mutex<Vec<(String, Instant, Bytes)>>,
     /// The last recount; held while one runs, and a second ask takes its result.
     counted: AsyncMutex<Bytes>,
     counts: AtomicU64,
+}
+
+/// The readings of the reports of rate-limit headers, with what puts them in the order they came in. Shared by every
+/// `Usage` made on one meter.
+#[derive(Debug, Default)]
+pub(crate) struct Readings {
+    store: UsageMeterStore,
+    /// The number the next report gets when it comes in.
+    arrivals: u64,
+    /// Per reading key, the number of the report whose reading is kept.
+    kept: HashMap<String, u64>,
+}
+
+#[cfg(test)]
+impl Readings {
+    /// The meter as `/api/usage/limits` shows it.
+    pub(crate) fn shown(&self) -> String {
+        meter::view(&self.store.view(now())).to_string()
+    }
+}
+
+/// When a report of rate-limit headers came in: its number and the time.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Arrival {
+    number: u64,
+    at: f64,
 }
 
 impl Usage {
@@ -150,7 +176,7 @@ impl Usage {
     }
 
     /// As [`Usage::new`], with the readings of the meter somewhere else.
-    pub(crate) fn with_meter(config: Config, meter: Arc<Mutex<UsageMeterStore>>) -> Self {
+    pub(crate) fn with_meter(config: Config, meter: Arc<Mutex<Readings>>) -> Self {
         let mut env = config.env;
         for token in [MAIN_TOKEN, VAULT_TOKEN, SETTINGS_TOKEN] {
             env.retain(|name, _| !name.eq_ignore_ascii_case(token));
@@ -210,11 +236,37 @@ impl Usage {
         }
     }
 
-    /// Keeps the reading of a report the TypeScript engine took.
-    pub(crate) fn record(&self, report: &[u8]) {
-        if let Ok(report) = json::from_slice::<Value>(report) {
-            let mut meter = self.meter.lock().expect("lock poisoned");
-            meter.record(&report, now());
+    /// Notes that a report of rate-limit headers came in, before the TypeScript engine is asked.
+    pub(crate) fn arrived(&self) -> Arrival {
+        let mut readings = self.meter.lock().expect("lock poisoned");
+        readings.arrivals += 1;
+        Arrival {
+            number: readings.arrivals,
+            at: now(),
+        }
+    }
+
+    /// Keeps the reading of a report the TypeScript engine took, as of when it came in. A report that came in
+    /// before the one whose reading is kept for the same provider and auth is dropped: the engine records in the
+    /// order reports come in, and their answers here may come in another order.
+    pub(crate) fn record(&self, report: &[u8], arrival: Arrival) {
+        let Ok(report) = json::from_slice::<Value>(report) else {
+            return;
+        };
+        let provider = report.get("provider").and_then(Value::as_str);
+        let auth = report
+            .get("headers")
+            .and_then(|h| usage_meter::parse_usage_headers(h, arrival.at));
+        let (Some(provider), Some(parsed)) = (provider, auth) else {
+            return;
+        };
+        let key = usage_meter::reading_key(provider.trim(), parsed.auth);
+        let mut readings = self.meter.lock().expect("lock poisoned");
+        if readings.kept.get(&key).is_some_and(|&n| n > arrival.number) {
+            return;
+        }
+        if readings.store.record(&report, arrival.at) {
+            readings.kept.insert(key, arrival.number);
         }
     }
 
@@ -226,8 +278,8 @@ impl Usage {
             Read::Recount => self.recount().await,
             Read::Budget => self.blocking(|u| Ok(u.budgets())).await,
             Read::Limits => {
-                let meter = self.meter.lock().expect("lock poisoned");
-                Ok(ok(&meter::view(&meter.view(now()))))
+                let readings = self.meter.lock().expect("lock poisoned");
+                Ok(ok(&meter::view(&readings.store.view(now()))))
             }
             Read::Memory(harness) => self.memory_snapshot(harness, session).await,
         };
@@ -396,6 +448,35 @@ mod tests {
 
     fn parsed(body: &[u8]) -> Value {
         serde_json::from_slice(body).expect("JSON")
+    }
+
+    fn report(used: &str) -> Vec<u8> {
+        json!({
+            "provider": "anthropic",
+            "headers": {
+                "anthropic-ratelimit-unified-5h-utilization": used,
+                "anthropic-ratelimit-unified-status": "allowed",
+            },
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_report_answered_after_a_newer_one_does_not_replace_it() {
+        let home = Folder::new();
+        let usage = usage(&home, &[]);
+        let older = usage.arrived();
+        let newer = usage.arrived();
+        usage.record(&report("0.9"), newer);
+        usage.record(&report("0.1"), older);
+        let shown = usage.meter.lock().expect("lock poisoned").shown();
+        assert!(shown.contains("90"), "{shown}");
+        assert!(!shown.contains("\"usedPercent\":10"), "{shown}");
+        let newest = usage.arrived();
+        usage.record(&report("0.2"), newest);
+        let shown = usage.meter.lock().expect("lock poisoned").shown();
+        assert!(!shown.contains("90"), "a later report replaces it: {shown}");
     }
 
     #[tokio::test]

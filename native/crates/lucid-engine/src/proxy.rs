@@ -398,6 +398,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         label: &Arc<str>,
     ) -> Result<Own, Refusal> {
+        let arrival = usage.arrived();
         let delivery = self.delivery(label)?;
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
@@ -412,7 +413,7 @@ impl FrontDoor {
             let request = Request::from_parts(parts, Full::new(body.clone()));
             let (mut parts, reply) = delivery.ask(request).await?.into_parts();
             if parts.status == StatusCode::OK && recorded(&reply) {
-                usage.record(&body);
+                usage.record(&body, arrival);
             }
             parts.version = Version::HTTP_11;
             drop_connection_headers(&mut parts.headers);

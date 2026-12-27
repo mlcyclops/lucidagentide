@@ -15,11 +15,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use lucid_base::json;
-use lucid_models::usage_meter::UsageMeterStore;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-use crate::usage::{Config, FILES, Usage};
+use crate::usage::{Config, FILES, Readings, Usage};
 
 /// The parts of an answer that may differ: moments at which each engine made its own. `*` stands for one name or
 /// index.
@@ -120,7 +119,7 @@ pub struct Compare {
     /// Where the real files lie.
     real: PathBuf,
     /// The readings of the reports the owner took.
-    meter: Arc<Mutex<UsageMeterStore>>,
+    meter: Arc<Mutex<Readings>>,
     /// One comparison at a time: they share the copies. A request that finds one running is not compared.
     turn: Semaphore,
     report: Report,
@@ -206,6 +205,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_report_answered_late_through_another_peek_does_not_replace_a_newer_one() {
+        let home = std::env::temp_dir().join(format!("lucid-compare-order-{}", std::process::id()));
+        let config = Config::new(
+            home.clone(),
+            home.clone(),
+            std::collections::HashMap::default(),
+            String::new(),
+        );
+        let compare = Compare::new(config, home.join("copies"), Box::new(|_| {})).expect("made");
+        let report = |used: &str| {
+            json!({ "provider": "anthropic", "headers": { "anthropic-ratelimit-unified-5h-utilization": used } })
+                .to_string()
+        };
+        let older = compare.peek();
+        let older_in = older.arrived();
+        let newer = compare.peek();
+        let newer_in = newer.arrived();
+        newer.record(report("0.9").as_bytes(), newer_in);
+        older.record(report("0.1").as_bytes(), older_in);
+        let shown = compare.meter.lock().expect("lock poisoned").shown();
+        let _ = std::fs::remove_dir_all(home);
+        assert!(shown.contains("90"), "{shown}");
+    }
 
     #[test]
     fn a_planted_difference_is_reported_and_a_listed_one_is_not() {
