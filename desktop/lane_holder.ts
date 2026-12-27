@@ -125,6 +125,20 @@ export function processStartId(pid: number): string | null {
   return null;
 }
 
+/** processStartId without blocking the event loop: on macOS the `ps` runs as an awaited child (the sync form stalls
+ *  every request for its duration); Linux and Windows read it in-process and return at once. P-TUI.1 (ADR-0868). */
+export async function processStartIdAsync(pid: number): Promise<string | null> {
+  if (process.platform !== "darwin") return processStartId(pid);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const child = spawn("ps", ["-o", "lstart=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 });
+  let out = "";
+  child.stdout.on("data", (d) => { out += String(d); });
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  child.on("close", resolve);
+  child.on("error", () => resolve(null));
+  return (await promise) === 0 ? out.trim() || null : null;
+}
+
 /** The pids a holder's handshake reported, with the start times sampled while that connection was open. */
 export interface HolderIdentity { pid: number; childPid: number; start: string | null; childStart: string | null }
 

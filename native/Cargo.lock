@@ -3076,9 +3076,13 @@ dependencies = [
  "jiff",
  "libc",
  "lucid-base",
+ "lucid-jobs",
+ "lucid-media",
  "lucid-models",
  "lucid-session",
+ "lucid-settings",
  "lucid-shell",
+ "lucid-skills",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
@@ -3209,6 +3213,7 @@ version = "0.1.0"
 dependencies = [
  "lucid-base",
  "lucid-models",
+ "lucid-policy",
  "serde_json",
 ]
 

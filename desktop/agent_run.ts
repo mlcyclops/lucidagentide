@@ -11,6 +11,7 @@
 // invalid spec is refused. Runs in an isolated per-agent dir under `.omp/agent-runs/` (v1 doesn't touch the
 // user's workspace). Bounded by a hard timeout so a wedged run can't hang the engine.
 
+import { WEB_READ_ENV } from "../harness/omp/web_read_gate.ts";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -163,7 +164,9 @@ function spawnGatedOmp(o: SpawnOpts): AgentRunResult {
   }
   try {
     const proc = Bun.spawnSync([...ompSessionLaunch(ompBin(), o.runDir, { ...process.env, ...o.env }), ...inWorkspace(args, o.runDir)], { // ADR-0838, ADR-0858
-      ...lucidStart({ ...process.env, ...o.env, ...vaultRedactEnv(o.env ?? {}) }), // P-AGENT.16: o.env is for this child only, never persisted
+      // P-AGENT.16: o.env is for this child only, never persisted. P-EGRESS.3 (ADR-0864): this call holds the engine
+      // until the agent ends, so the agent cannot ask it about a web address; blank, its gate reads the rules itself.
+      ...lucidStart({ ...process.env, ...o.env, ...vaultRedactEnv(o.env ?? {}), [WEB_READ_ENV]: "" }),
       stdout: "pipe",
       stderr: "pipe",
       timeout: o.timeoutMs ?? 120_000,

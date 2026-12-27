@@ -4,14 +4,16 @@
 //! `lucid-engine-rs --port N [--owners FILE] --engine-folder DIR -- PROGRAM ARGS...`
 //!
 //! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a socket file, keeps it running and passes every
-//! request on to it. DIR is where the engine is installed and becomes its process folder. PROGRAM has to be the engine
+//! request on to it. DIR is where the engine is installed and becomes its process folder; the files of the group
+//! `bundled` are read from `DIR/desktop`. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
 //! With `LUCID_ENGINE_HANDOFF=stdin` it is told the tokens as one line on its standard input
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
-//! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
+//! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
+//! no folder and no UI token, so it answers the routes this program owns with 501.
 //!
 //! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
 //! program was built with. With `LUCID_ENGINE_COMPARE=1` this
@@ -29,6 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::link::SocketFolder;
@@ -38,8 +41,10 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
+use lucid_engine::voice::{self, Voice};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -207,6 +212,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let mut door = FrontDoor::new(port, engine, owners, limits);
+    // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
+    let mut _whisper = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
@@ -225,13 +232,32 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 ),
             };
             let home = std::env::home_dir().ok_or("there is no home folder")?;
+            let reports = reports::Config::new(
+                home.clone(),
+                command.folder.clone(),
+                |name| std::env::var(name).ok(),
+                told.main_token.clone(),
+            );
+            door = door.with_reports(Arc::new(Reports::new(reports)));
             let group = Config::new(
                 home,
                 command.folder.clone(),
                 environment(),
                 told.main_token.clone(),
             );
-            door = door.with_usage(Arc::new(Usage::new(group.clone())));
+            let voice = Arc::new(Voice::new(voice::Config::new(
+                group.home.clone(),
+                &command.folder,
+                group.env.clone(),
+                told.main_token.clone(),
+            )));
+            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            door = door
+                .with_usage(Arc::new(Usage::new(group.clone())))
+                .with_voice(voice);
+            // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
+            let desktop = command.folder.join("desktop");
+            door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -263,6 +289,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// Ends the whisper-server of the group `voice` when dropped.
+struct StopWhisper(Arc<Voice>);
+
+impl Drop for StopWhisper {
+    fn drop(&mut self) {
+        self.0.stop_whisper();
+    }
 }
 
 /// The environment as text; a variable that is none is of no use to the group.

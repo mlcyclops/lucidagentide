@@ -578,6 +578,10 @@ impl PreviewArea {
             Shown::Image(picture) => Page::Image(picture),
         };
         let load = doc.load;
+        // A local file drawn here is in the window's picture, so it can go to a phone.
+        if !matches!(page, Page::Note(_)) && doc::classify(&doc.path) == Target::Local {
+            super::remote::phone::showing(ui.ctx(), room, &doc.path);
+        }
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,
@@ -1162,6 +1166,7 @@ impl Area for PreviewArea {
         match more {
             Some(MenuPress::Browse) => self.browse(ctx),
             Some(MenuPress::WheelZoom) => self.wheel_mode(self.tab, !wheel),
+            Some(MenuPress::ToPhone) => super::remote::phone::press(ui.ctx()),
             None => {}
         }
         if shot {

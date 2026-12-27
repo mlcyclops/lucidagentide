@@ -31,6 +31,8 @@ impl Menu {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum MenuPress {
     Browse,
+    /// Send a picture of the preview to the guests of the live share.
+    ToPhone,
     /// Turn "Wheel zoom" on or off.
     WheelZoom,
 }
@@ -55,7 +57,7 @@ pub(super) fn show(
         ..tool::Tool::new(
             Glyph::Icon("more"),
             "More preview actions",
-            "More|Browse, markup and wheel zoom.",
+            "More|Browse, markup, send to phone and wheel zoom.",
         )
     }
     .show(ui);
@@ -76,6 +78,9 @@ pub(super) fn show(
         }
         if tool::row(ui, icon("markup"), "Markup tools", "", armed).clicked() {
             tools = true;
+        }
+        if tool::row(ui, icon("phone"), "Send to phone", "", false).clicked() {
+            press = Some(MenuPress::ToPhone);
         }
         let state = if wheel { "on" } else { "off" };
         if tool::row(ui, icon("search"), "Wheel zoom", state, wheel).clicked() {

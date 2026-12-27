@@ -13,10 +13,15 @@ path = "src/main.rs"
 
 [dependencies]
 lucid-base.workspace = true
+lucid-jobs.workspace = true
+lucid-settings.workspace = true
+lucid-skills.workspace = true
 # The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
 lucid-session.workspace = true
+# The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
+lucid-media.workspace = true
 rusqlite.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
@@ -28,7 +33,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -39,7 +44,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 lucid-shell.workspace = true

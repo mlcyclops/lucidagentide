@@ -46,6 +46,7 @@ use super::ChatArea;
 use super::events::ChatEvent;
 use crate::areas::{AreaCtx, ShellEvent};
 
+pub(crate) mod guest;
 mod old_window;
 mod open_in_editor;
 mod palette;
@@ -58,6 +59,7 @@ mod view_code;
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(guest::Part::default()),
         Box::new(old_window::Part),
         Box::new(preview::Part),
         Box::new(palette::Part::default()),
