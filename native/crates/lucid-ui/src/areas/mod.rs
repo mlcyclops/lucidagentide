@@ -46,6 +46,7 @@ pub mod preview;
 pub mod providers;
 pub mod remote;
 pub mod repo_git;
+pub mod reports;
 pub mod settings;
 pub mod shell;
 pub mod skills_plugins;
@@ -83,6 +84,8 @@ pub enum AreaId {
     RepoGit,
     /// Remote agents and collaboration.
     Remote,
+    /// Engineering Reports, a dialog in the original.
+    Reports,
     /// The Meetings panel.
     Meetings,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
@@ -109,7 +112,7 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
@@ -124,6 +127,7 @@ impl AreaId {
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
+        Self::Reports,
         Self::Design,
         Self::Mascot,
         Self::Onboarding,
@@ -150,6 +154,7 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Reports => "reports",
             Self::Meetings => "meetings",
             Self::Preview => "preview",
             Self::AgentBuilder => "fleet/builder",
@@ -179,6 +184,7 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Reports => "Engineering Reports",
             Self::Meetings => "Meetings",
             Self::Preview => "Preview",
             Self::AgentBuilder => "Agent Builder",
@@ -208,6 +214,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Reports => "report",
             Self::Meetings => "calendar",
             Self::Preview => "eye",
             Self::Ide => "terminal",
@@ -626,6 +633,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::SkillsPlugins => skills_plugins::area(),
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
+        AreaId::Reports => reports::area(),
         AreaId::Remote => remote::area(),
         AreaId::Meetings => meetings::area(),
         AreaId::Preview => preview::area(),
@@ -1591,6 +1599,7 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "reports",
             "meetings",
             "preview",
             "fleet/builder",
