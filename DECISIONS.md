@@ -30838,12 +30838,29 @@ Relates to ADR-R001 amendment 3, ADR-R008, ADR-R010, ADR-0544, ADR-0724, ADR-078
 1. **The launcher is ported.** A crate `native/crates/lucid-cli/` builds the program `lucid`, which takes the place of `bin/lucid` on Linux and macOS. Windows keeps today's program until someone ports the AppContainer wrap.
 2. **omp stays a child process, started with the same argv and environment.** For every mode a test compares what the Rust program hands omp with golden files written by the TypeScript launcher at the same commit. LUCID's hooks and tools stay TypeScript and on disk beside the program (ADR-R010 item 3 holds), so the gate stays a `pre` hook inside omp and invariants 1 and 4 hold as written.
 3. **The prompt bytes do not change.** The appended policy and the `--config` overlays (`cache_config.yml` and the others) are byte-equal to today's; nothing per session or per host is added before the cache breakpoint. The policy text is copied into the crate, and a test reads `harness/prompt/assembler.ts` and fails when the copy differs.
-4. **Ported:** bare `lucid` and `tui`, `acp`, `--mode rpc`, `check`, `stats` (on `lucid_features::session_metrics`), `job wake`, the help text; the scanner preflight; the sandbox wrap (bubblewrap, Seatbelt) with today's rules; the mediated egress proxy, unattended by default; the attach to an engine (`POST` and `DELETE /api/tui/attach`) and the start of a headless engine when none answers or the route is missing.
+4. **Ported:** the session (bare `lucid`), `acp`, `--mode rpc`, `check`, `stats` (on `lucid_features::session_metrics`), `job wake`, the help text; the scanner preflight; the sandbox wrap (bubblewrap, Seatbelt) with today's rules; the mediated egress proxy, unattended by default; the attach to an engine (`POST` and `DELETE /api/tui/attach`) and the start of a headless engine when none answers or the route is missing.
 5. **Passed on to Bun, unchanged:** `browser-relay native-host` (omp's native host runs inside the launcher's Bun process and re-enters the launcher file), `agent-firewall` (it runs the gate and prompt assembly in process, both "Moves last"), `kb` (DuckDB through `tools/kb_cli.ts`) and `herd` (the plugin manifest check has no Rust port). The Rust program starts `harness/launcher/lucid_acp.ts` on Bun for these four and returns its exit code.
 6. **The scanner preflight asks the Python sidecar.** ADR-R008 has the Rust scanner run beside the Python one, which decides, and the gate inside omp uses the Python one. A preflight on another scanner could pass while the session's gate fails. The preflight moves to `native/lucid-scanner` in the change that makes that scanner decide for the gate.
 7. **No Bun, no start.** The TypeScript launcher falls back to the Bun it runs on. The Rust program has none: without `LUCID_BUN_BIN`, a bundled runtime or `bun` on `PATH` it refuses with a line that says so, and it never starts itself as the engine.
-8. **The egress proxy follows this branch's rules.** `lucid-policy`'s proxy follows the rules of an older commit (`native/crates/lucid-policy/PORTING.md`). It is brought to the rules of `harness/runs/egress_proxy.ts` and `desktop/egress_policy.ts` at this branch, with their tests, before `tui` and `acp` stop going through the TypeScript launcher.
+8. **The egress proxy follows this branch's rules.** `lucid-policy`'s proxy follows the rules of an older commit (`native/crates/lucid-policy/PORTING.md`). It is brought to the rules of `harness/runs/egress_proxy.ts` and `desktop/egress_policy.ts` at this branch, with their tests, before the session and `acp` stop going through the TypeScript launcher.
 9. **Order.** A skeleton lands first in which every mode is passed on to the TypeScript launcher, so the program is complete from its first merge. Each later slice (arguments and policy, start folder and omp launch, preflight, sandbox, engine attach, egress rules) is a library module with the TypeScript tests of its source ported first; the last slice joins them and removes the passing on for the modes of point 4.
+
+10. **Names.** The program is "the lucid CLI"; the word TUI is no longer used for it (Alexander Blackwell, 2026-12-27). Bare `lucid` is the session. Its explicit spelling is `lucid session`: recommended because it names what starts and reads well before omp's own arguments (`lucid session -p "..."`). The old subcommand word stays accepted and undocumented until the callers outside this repository are moved, then a follow-up pull request removes it. No crate, module, type, function, file, test or new environment variable of the Rust program carries the old word. The TypeScript files this port deletes are not renamed. What survives is renamed in the slice that ports it, both ends in one pull request:
+
+| Today | New name | Slice |
+| --- | --- | --- |
+| `POST` and `DELETE /api/tui/attach` (engine route, `docs/parity/engine-owners.json`, `desktop/dev.ts`) | `/api/cli/attach`; the engine answers both paths until the TypeScript launcher is gone | E |
+| `desktop/tui_attach.ts`, `tui_attach_route.test.ts`, `tuiClients`, `TuiClients`, `tuiAttachRequestOk`, `TUI_DROPPED_ENV` (engine side) | `cli_attach.ts`, `cli_attach_route.test.ts`, `cliClients`, `CliClients`, `cliAttachRequestOk`, `CLI_DROPPED_ENV` | E |
+| `tuiMasterSession` in `desktop/master_extensions.ts` | `cliMasterSession` | A |
+| the client id `tui-<random>` (`LUCID_INTERJECT_TARGET`) | `cli-<random>` | E |
+| `LUCID_TUI_ENGINE` (off switch for the attach) | `LUCID_CLI_ENGINE`; the old name is read too until the callers are moved | E |
+| `LUCID_TUI_SPAWNED` (set for the engine the program starts) | `LUCID_CLI_SPAWNED`, engine and program in one change | E |
+| `harness/omp/lucid_tui.config.yml` | `harness/omp/lucid_cli.config.yml` | A |
+| the stderr prefix `[lucid tui]` | `[lucid]` | F |
+| `make demo-P-TUI.1`, `desktop/scripts/demo_p_tui_1.ts`, `demo_p_tui_1_cache.ts`, `LUCID_TUI_CACHE_DEMO` | `make demo-P-CLI.1`, `demo_p_cli_1.ts`, `demo_p_cli_1_cache.ts`, `LUCID_CLI_CACHE_DEMO`; the old make target stays as an alias for one release | F |
+| "lucid tui" in `docs/` and in ADR-0868 | "lucid in a terminal" in `docs/`; ADRs already written keep their text, as a record | F |
+
+The increment ids `P-TUI.0` to `P-TUI.6` in `PROGRESS.md` and earlier ADRs are history and stay.
 
 **What this replaces.**
 - ADR-R010 item 4 for `lucid_acp.ts`, `omp_start.ts`, `tui_attach.ts`, `job_cli.ts`, `launch_env.ts` and the data root of `herd_cli.ts`. The hub files (`hub_*.ts`) stay unported: the hub was removed (ADR-0803), and only its engine lookup is used, which `lucid-models` already has.
@@ -30852,6 +30869,6 @@ Relates to ADR-R001 amendment 3, ADR-R008, ADR-R010, ADR-0544, ADR-0724, ADR-078
 
 **Unchanged.** Every invariant of `AGENTS.md`. omp is not ported and not forked. `/api/tui/attach` is answered by the TypeScript engine until the group `agent` flips (ADR-R011 point 5).
 
-**Consequences.** Bun, `node_modules`, `harness/omp/` and the scanner sidecar keep shipping beside the program. The Rust package stops asserting that it ships no launcher (`native/xtask/src/package.rs`). `make demo-P-TUI.1` gets a switch that names the launcher program.
+**Consequences.** Bun, `node_modules`, `harness/omp/` and the scanner sidecar keep shipping beside the program. The Rust package stops asserting that it ships no launcher (`native/xtask/src/package.rs`). The demo of the terminal session (`desktop/scripts/demo_p_tui_1.ts`) gets a switch that names the launcher program.
 
 Relates to ADR-R008, ADR-R010, ADR-R011, ADR-0150, ADR-0724, ADR-0803, ADR-0868.
