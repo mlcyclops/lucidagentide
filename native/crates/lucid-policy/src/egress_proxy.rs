@@ -299,14 +299,16 @@ impl fmt::Debug for Options {
     }
 }
 
-/// The first DNS server of a `resolv.conf`, link-local ones left out: a name the child asks for goes to the machine's
+/// The first DNS server of a `resolv.conf`, IPv6 link-local (`fe80::/10`) ones left out (IPv4 `169.254.x` is kept,
+/// as cloud resolvers live there): a name the child asks for goes to the machine's
 /// own resolver, and with none it is refused.
 fn system_upstream(resolv_conf: &Path) -> Option<SocketAddr> {
     let text = fs::read_to_string(resolv_conf).ok()?;
     text.lines().find_map(|line| {
         let server = line.strip_prefix("nameserver")?.trim();
         let ip: IpAddr = server.parse().ok()?;
-        Some(SocketAddr::new(ip, 53))
+        let link_local = matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
+        (!link_local).then(|| SocketAddr::new(ip, 53))
     })
 }
 
@@ -979,11 +981,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lucid-resolvconf-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("resolv.conf");
-        fs::write(&file, "search x\n# nameserver 9.9.9.9\nnameserver fe80::1%eth0\nnameserver 10.0.0.2\nnameserver 10.0.0.3\n")
+        fs::write(&file, "search x\n# nameserver 9.9.9.9\nnameserver fe80::1%eth0\nnameserver fe80::1\nnameserver 10.0.0.2\nnameserver 10.0.0.3\n")
             .expect("write");
         assert_eq!(
             system_upstream(&file),
             Some("10.0.0.2:53".parse().expect("address"))
+        );
+        fs::write(&file, "nameserver fe80::1\nnameserver 169.254.169.253\n").expect("write");
+        assert_eq!(
+            system_upstream(&file),
+            Some("169.254.169.253:53".parse().expect("address"))
         );
         fs::write(&file, "search x\n").expect("write");
         assert_eq!(system_upstream(&file), None);
