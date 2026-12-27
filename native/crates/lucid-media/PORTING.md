@@ -549,16 +549,43 @@ Not ported / deviations:
 
 New deps: none.
 
+## whisper_binary_stage
+
+TS: `desktop/whisper_binary_stage.ts`, sha `49c34308db538cd40ba03038350b368b4f7b8452`. Rust: `src/whisper_binary_stage.rs`.
+
+| TS export | Rust |
+|---|---|
+| `StageResult` | `enum StageResult { Ok { path }, Err { reason } }` |
+| `StageIO` | `struct StageIo<'a> { fetch: &dyn Fn(&str) -> Result<HttpResponse, String>, platform, arch, env }`; all given, no defaults |
+| `stageWhisperBinary(destDir, io)` | `stage_whisper_binary(&Path, &StageIo) -> StageResult` |
+
+| TS test | Rust test |
+|---|---|
+| macOS refuses with the guided source-build message | `ts_whisper_binary_stage_macos_refuses_with_the_guided_source_build_message` |
+| an unknown platform refuses and names LUCID_WHISPER_BIN | `ts_whisper_binary_stage_an_unknown_platform_refuses_and_names_lucid_whisper_bin` |
+| an HTTP failure reports the status and stages nothing | `ts_whisper_binary_stage_an_http_failure_reports_the_status_and_stages_nothing` |
+| a size mismatch is refused before hashing, nothing staged | `ts_whisper_binary_stage_a_size_mismatch_is_refused_before_hashing_nothing_staged` |
+| a right-sized wrong-content download fails the hash gate, nothing staged | `ts_whisper_binary_stage_a_right_sized_wrong_content_download_fails_the_hash_gate` |
+
+char_ test: `char_whisper_binary_stage_a_failed_fetch_is_the_reason`.
+
+Differences:
+- Both archive kinds are extracted with the system `tar` (`System32\tar.exe` reads a `.zip` too); the TypeScript reads a `.zip` with `harness/personal/unzip.ts`. A failed `.zip` extract therefore reads `tar extract failed: ...` where the TypeScript says `whisper-server extract failed: ...`.
+- The scratch folder is made beside the destination folder, not in the system temp folder.
+
+Not ported: nothing. New deps: none.
+
 ## whisper_manager
 
-TS: `desktop/whisper_manager.ts`, sha `223ec462169a501aa36d770a7bdc448520b15e68`.
+TS: `desktop/whisper_manager.ts`, sha `81114aad9548955fc2fb0235de0514474bbe5e13`.
 
 | TS export | Rust |
 |---|---|
 | `BinResolveIO` | `struct BinResolveIo<'a> { env: &HashMap<String, String>, exists: &dyn Fn(&str) -> bool, which: &dyn Fn(&str) -> Option<String>, resources_path: Option<&str>, staged_dir: Option<&str>, platform: &str }` |
 | `ResolvedBin` | `struct ResolvedBin { path: String, source: BinSource }`, `enum BinSource { Env, Bundled, Staged, Path }` (serde lowercase) |
 | `resolveWhisperBin(io)` | `resolve_whisper_bin(&BinResolveIo) -> Option<ResolvedBin>` |
-| `spawnWhisperServer(bin, args)` | `spawn_whisper_server(&str, &[String]) -> WhisperProc` (std::process, no shell) |
+| `spawnWhisperServer(bin, args)` | `spawn_whisper_server(&str, &[String]) -> WhisperProc` (std::process, no shell; on Linux `LUCID_WHISPER_STARTED_BY=<this pid>` in its environment) |
+| `leftWhisperServers()` | `left_whisper_servers() -> Vec<u32>` (Linux `/proc`; empty elsewhere) |
 | `DownloadIO` | `struct DownloadIo<'a>` of boxed closures: `fetch(&str) -> Result<HttpResponse, String>`, `write_stream(&str, Box<dyn Read>, &mut dyn FnMut(u64)) -> Result<u64, String>`, `read_head(&str, usize) -> Result<Vec<u8>, String>`, `rename`, `remove` -> `Result<(), String>` (Err = rejected promise) |
 | fetch `Response` (fields read) | `struct HttpResponse { ok, status: u16, content_length: Option<String>, body: Option<Box<dyn Read>> }` |
 | `DownloadResult` | `enum DownloadResult { Ok { path, bytes: u64 }, Err { reason } }` (untagged serde), `is_ok()` |
@@ -597,6 +624,7 @@ TS 15 tests, Rust 15 `ts_` tests. Characterization tests (14):
 - `char_whisper_manager_json_error_page_is_rejected`
 - `char_whisper_manager_spawn_prefixes_ld_library_path_with_the_binary_dir`
 - `char_whisper_manager_running_child_reports_no_failure_until_killed`
+- `char_whisper_manager_a_spawned_server_names_this_engine_and_is_not_left`
 
 Behavior notes:
 - Resolution order env, bundled (`<resources>/whisper/<exe>`), staged (`<staged>/<exe>`), PATH (`which(exe)` then `which("whisper-server")`). `exe` is `whisper-server.exe` only when platform is exactly `win32`. Paths are joined with a literal `/` (no normalization, a trailing `/` doubles). Empty strings are falsy: empty `LUCID_WHISPER_BIN`, `resources_path`, `staged_dir` are skipped and an empty `which` result counts as not found.
