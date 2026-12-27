@@ -22,7 +22,8 @@ mod system;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::body::Bytes;
 use lucid_base::origin_guard::token_valid;
@@ -70,6 +71,8 @@ pub trait System: Send + Sync + fmt::Debug {
 pub struct Config {
     /// The home folder; the models lie in `~/.omp/whisper`.
     pub home: PathBuf,
+    /// The TypeScript engine's folder, its working folder: a relative `LUCID_WHISPER_BIN` is read from there.
+    pub folder: PathBuf,
     /// Where a packaged app keeps `whisper/whisper-server` (`LUCID_RESOURCES`, else the engine's folder).
     pub resources: PathBuf,
     /// The environment of this program.
@@ -96,6 +99,7 @@ impl Config {
             .map_or_else(|| folder.to_owned(), PathBuf::from);
         Self {
             home,
+            folder: folder.to_owned(),
             resources,
             env,
             ui_token,
@@ -140,6 +144,37 @@ pub struct Voice {
     model_dir: PathBuf,
     runtime: WhisperRuntime,
     system: Arc<dyn System>,
+    /// Held while a server is spawned, so that the end of this program waits for it.
+    life: Mutex<Life>,
+}
+
+/// Whether this program is ending, and the way to end the server spawned last.
+#[derive(Debug, Default)]
+struct Life {
+    ending: bool,
+    last: Option<Arc<KillOnce>>,
+}
+
+/// Ends one server, once, whoever asks first: the runtime on a stop, or the end of this program.
+struct KillOnce {
+    done: AtomicBool,
+    kill: Mutex<Box<dyn Fn() + Send>>,
+}
+
+impl fmt::Debug for KillOnce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KillOnce")
+            .field("done", &self.done)
+            .finish_non_exhaustive()
+    }
+}
+
+impl KillOnce {
+    fn run(&self) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            (self.kill.lock().unwrap_or_else(PoisonError::into_inner))();
+        }
+    }
 }
 
 impl Voice {
@@ -157,6 +192,7 @@ impl Voice {
             runtime: WhisperRuntime::new(port),
             config,
             system,
+            life: Mutex::default(),
         }
     }
 
@@ -239,10 +275,37 @@ impl Voice {
         Bytes::from(reply.to_string())
     }
 
-    /// Ends the server this program started. Not one it found on the port: as in the TypeScript engine, the port is
-    /// reaped only when the user stops it.
+    /// Ends the server this program started, also one whose start is under way, and refuses new starts. Not one it
+    /// found on the port: as in the TypeScript engine, the port is reaped only when the user stops it.
     pub fn stop_whisper(&self) {
+        let last = {
+            let mut life = self.life.lock().unwrap_or_else(PoisonError::into_inner);
+            life.ending = true;
+            life.last.take()
+        };
+        if let Some(last) = last {
+            last.run();
+        }
         self.runtime.stop_whisper(None);
+    }
+
+    /// Spawns a server unless this program is ending, with the lock held so that its end waits for the spawn.
+    fn spawn(&self, bin: &str, args: &[String]) -> Result<WhisperProc, String> {
+        let mut life = self.life.lock().unwrap_or_else(PoisonError::into_inner);
+        if life.ending {
+            return Err("LUCID is ending".to_owned());
+        }
+        let proc = self.system.spawn(bin, args);
+        let once = Arc::new(KillOnce {
+            done: AtomicBool::new(false),
+            kill: Mutex::new(proc.kill),
+        });
+        life.last = Some(Arc::clone(&once));
+        Ok(WhisperProc {
+            pid: proc.pid,
+            kill: Box::new(move || once.run()),
+            failure: proc.failure,
+        })
     }
 
     /// TS `ensureWhisperBinary`: when no whisper-server resolves, the pinned one is staged in `~/.omp/whisper/bin`.
@@ -321,7 +384,7 @@ impl Voice {
                 };
                 download_whisper_model(model, dest, &io, Some(progress))
             }),
-            spawn: Box::new(|bin, args| Ok(system.spawn(bin, args))),
+            spawn: Box::new(|bin, args| self.spawn(bin, args)),
             health: Box::new(|port| system.health(port)),
             set_stt_url: Box::new(|url| {
                 log(format_args!(
@@ -351,14 +414,19 @@ impl Voice {
         let resources = self.config.resources.to_string_lossy();
         let staged = self.model_dir.join("bin");
         let staged = staged.to_string_lossy();
-        resolve_whisper_bin(&BinResolveIo {
+        let folder = &self.config.folder;
+        let mut bin = resolve_whisper_bin(&BinResolveIo {
             env: &self.config.env,
-            exists: &|p| Path::new(p).exists(),
+            exists: &|p| folder.join(p).exists(),
             which: &|name| self.system.which(name),
             resources_path: Some(&resources),
             staged_dir: Some(&staged),
             platform: &self.config.platform,
-        })
+        })?;
+        if Path::new(&bin.path).is_relative() {
+            bin.path = folder.join(&bin.path).to_string_lossy().into_owned();
+        }
+        Some(bin)
     }
 }
 

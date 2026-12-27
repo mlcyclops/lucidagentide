@@ -421,13 +421,20 @@ impl FrontDoor {
     /// This program's own answer to a Whisper route of the group `voice`.
     fn answer_voice(&self, voice: &Arc<Voice>, request: Request<Incoming>, action: Action) -> Own {
         let voice = Arc::clone(voice);
-        let limit = usize::try_from(self.limits.body).unwrap_or(usize::MAX);
+        let (limit, wait) = (self.limits.body, self.limits.body_wait);
         tokio::spawn(async move {
             let body = if action.has_body() {
-                Limited::new(request.into_body(), limit)
+                let body = request.into_body();
+                let upload = Upload {
+                    sent: Arc::new(Sent::new(&body)),
+                    body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+                    wait,
+                    pause: None,
+                };
+                upload
                     .collect()
                     .await
-                    .map_err(|_| Refusal::ClientLeft)?
+                    .map_err(|e| upload_refusal(&*e, limit))?
                     .to_bytes()
             } else {
                 Bytes::new()
@@ -1117,6 +1124,17 @@ impl Delivery {
             EngineState::Up(_) => "it has just ended".to_owned(),
         };
         Some(Refusal::EngineDown(reason))
+    }
+}
+
+/// Why reading an upload here ended, as [`broken`] says it for one passed on.
+fn upload_refusal(e: &(dyn std::error::Error + 'static), limit: u64) -> Refusal {
+    if e.is::<LengthLimitError>() {
+        Refusal::TooLarge(limit)
+    } else if e.is::<Stalled>() {
+        Refusal::Stalled
+    } else {
+        Refusal::ClientLeft
     }
 }
 

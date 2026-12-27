@@ -52,7 +52,12 @@ struct Fake {
     /// Whether a server answers on the port.
     serving: Arc<AtomicBool>,
     kills: Arc<AtomicUsize>,
+    /// When set, a spawn says it began and waits for a go.
+    gate: Mutex<Option<Gate>>,
 }
+
+/// Where a spawn says that it began, and where it waits for its go.
+type Gate = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 
 impl Fake {
     fn new(status: u16, bytes: usize) -> Arc<Self> {
@@ -63,6 +68,7 @@ impl Fake {
             spawned: Mutex::default(),
             serving: Arc::default(),
             kills: Arc::default(),
+            gate: Mutex::default(),
         })
     }
 }
@@ -89,6 +95,10 @@ impl System for Fake {
     }
 
     fn spawn(&self, bin: &str, args: &[String]) -> WhisperProc {
+        if let Some((began, go)) = self.gate.lock().expect("lock").take() {
+            began.send(()).expect("told");
+            go.recv().expect("a go");
+        }
         self.spawned
             .lock()
             .expect("lock")
@@ -173,13 +183,21 @@ struct Front {
 
 impl Front {
     async fn start(engine: &SmallEngine, owner: &str, voice: Arc<Voice>) -> Self {
+        Self::start_with(engine, owner, voice, Limits::default()).await
+    }
+
+    async fn start_with(
+        engine: &SmallEngine,
+        owner: &str,
+        voice: Arc<Voice>,
+        limits: Limits,
+    ) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("binds");
         let addr = listener.local_addr().expect("bound");
         let (state, engine) = watch::channel(up(engine.addr));
-        let door =
-            FrontDoor::new(addr.port(), engine, table(owner), Limits::default()).with_voice(voice);
+        let door = FrontDoor::new(addr.port(), engine, table(owner), limits).with_voice(voice);
         tokio::spawn(door.serve(listener));
         Self {
             addr,
@@ -462,4 +480,114 @@ async fn the_server_ends_when_this_program_does() {
     // Once only.
     voice.stop_whisper();
     assert_eq!(fake.kills.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_start_under_way_when_this_program_ends_is_ended_and_no_new_one_begins() {
+    let home = Folder::new();
+    let fake = Fake::new(200, 0);
+    let (began, began_rx) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel();
+    *fake.gate.lock().expect("lock") = Some((began, go_rx));
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    std::fs::create_dir_all(home.0.join(".omp/whisper")).expect("made");
+    std::fs::write(home.0.join(".omp/whisper").join(TINY), "w").expect("written");
+
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    soon(
+        "the spawn",
+        tokio::task::spawn_blocking(move || began_rx.recv()),
+    )
+    .await
+    .expect("joined")
+    .expect("it began");
+    // This program ends while the server is being started.
+    let ending = Arc::clone(&voice);
+    let stop = std::thread::spawn(move || ending.stop_whisper());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    go.send(()).expect("sent");
+    stop.join().expect("stopped");
+    soon("the start", start).await.expect("answered");
+    assert_eq!(fake.kills.load(Ordering::SeqCst), 1, "the server is ended");
+    assert!(!fake.serving.load(Ordering::SeqCst));
+
+    let again = front.ask("POST", "/api/whisper/start", "{}").await;
+    assert_eq!(again["ok"], json!(false), "{again}");
+    assert_eq!(fake.spawned.lock().expect("lock").len(), 1, "no new server");
+}
+
+#[tokio::test]
+async fn a_body_too_large_is_413_and_one_that_stands_still_is_408() {
+    let home = Folder::new();
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let limits = Limits {
+        body: 10,
+        body_wait: std::time::Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let front = Front::start_with(&engine, "rust", voice(&home.0, Bin::Given, &fake), limits).await;
+    let code_of = |body: &[u8]| {
+        serde_json::from_slice::<Value>(body).expect("JSON")["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let head = |extra: &str, body: &str| {
+        format!(
+            "POST /api/whisper/remove HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {TOKEN}\r\nContent-Type: application/json\r\n{extra}\r\n{body}",
+            front.addr
+        )
+    };
+
+    let mut client = Conn::open(front.addr).await;
+    let chunked = head(
+        "Transfer-Encoding: chunked\r\n",
+        "6\r\n{\"a\":1\r\n6\r\n,\"b\":2\r\n0\r\n\r\n",
+    );
+    let (status, _, body) = soon("the answer", client.ask(chunked)).await;
+    assert_eq!((status, code_of(&body).as_str()), (413, "body_too_large"));
+
+    let mut client = Conn::open(front.addr).await;
+    client.send(head("Content-Length: 8\r\n", "{\"ti")).await;
+    let reply = soon("a reply", client.head()).await.expect("a reply");
+    let body = client.body(&reply).await;
+    assert_eq!(
+        (common::status(&reply), code_of(&body).as_str()),
+        (408, "upload_stalled")
+    );
+}
+
+#[tokio::test]
+async fn a_relative_whisper_bin_is_the_engines_folder_s() {
+    let home = Folder::new();
+    let folder = home.0.join("engine");
+    std::fs::create_dir_all(folder.join("bin")).expect("made");
+    std::fs::write(folder.join("bin/whisper-server"), "").expect("written");
+    std::fs::create_dir_all(home.0.join(".omp/whisper")).expect("made");
+    std::fs::write(home.0.join(".omp/whisper").join(TINY), "w").expect("written");
+    let fake = Fake::new(200, 0);
+    let env = HashMap::from([(
+        "LUCID_WHISPER_BIN".to_owned(),
+        "bin/whisper-server".to_owned(),
+    )]);
+    let mut config = Config::new(home.0.clone(), &folder, env, TOKEN.to_owned());
+    "linux".clone_into(&mut config.platform);
+    let system: Arc<dyn System> = Arc::<Fake>::clone(&fake);
+    let voice = Arc::new(Voice::with_system(config, system));
+    let (engine, _got) = engine().await;
+    let front = Front::start(&engine, "rust", voice).await;
+    assert_eq!(
+        front.ask("GET", "/api/whisper/status", "").await["data"]["binHint"],
+        json!("whisper-server (env)")
+    );
+    assert_eq!(
+        front.ask("POST", "/api/whisper/start", "{}").await["ok"],
+        json!(true)
+    );
+    let spawned = fake.spawned.lock().expect("lock").clone();
+    assert_eq!(Path::new(&spawned[0].0), folder.join("bin/whisper-server"));
 }

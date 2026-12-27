@@ -61,8 +61,11 @@ What a start does not do here, and the TypeScript engine does:
 - The server is not started at this program's start, nor for the first clip and stopped when idle
   (`docs/parity/lean-start.md`): both belong to `/api/transcribe`.
 
-The server this program started ends with it, on a stop signal, the end of its parent or an error. Downloads use the
-system `curl` (HTTPS only), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`.
+The server this program started ends with it, on a stop signal, the end of its parent or an error; a start under way
+then is waited for and ended, and no new one begins. A relative `LUCID_WHISPER_BIN` is read from the TypeScript
+engine's folder, its working folder. Downloads use the system `curl` (HTTPS only, `~/.curlrc` not read), and memory
+comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
+413 and one that stands still with 408, as for requests that are passed on.
 
 ## Differences
 
