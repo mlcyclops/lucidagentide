@@ -241,7 +241,7 @@ try {
     if (last && last[1] === c - 1) last[1] = c; else unprinted.push([c, c]);
   }
   const labels = /const LABELS[^{]*\{([^}]*)\}/.exec(readFileSync(refusalSource, "utf8"))![1]!;
-  const names = [...labels.matchAll(/^\s*"?([\w.]+)"?:/gm)].map((m) => m[1]!);
+  const labelNames = [...labels.matchAll(/^\s*"?([\w.]+)"?:/gm)].map((m) => m[1]!);
   const cases: [string[], "absent" | "foreign" | "one of" | "silent"][] = [
     [[], "absent"], [["security_extension.ts"], "absent"], [["mcp_result_gate", "session_config.yml"], "absent"],
     [["mine.ts", "a\u001b[2Jb\u202e"], "foreign"], [["session_guard_extension"], "silent"],
@@ -249,7 +249,7 @@ try {
   ];
   writeFileSync(join(here, "refusal.json"), json({
     unprinted: unprinted.map(([from, to]) => `${from!.toString(16)}-${to!.toString(16)}`),
-    labels: names.map((n) => [n, partLabel(n)]),
+    labels: labelNames.map((n) => [n, partLabel(n)]),
     refusals: cases.map(([parts, why]) => ({ parts, why, text: protectionRefusal(parts, why) })),
   }));
   // Each line of REPLIES as the one thing a sidecar writes (the fake's mode `line`): passes when `lucid check` exits 0.
@@ -510,6 +510,8 @@ import { parseEnv } from "node:util";
     if (was.root === undefined) delete process.env.LUCID_DATA_ROOT; else process.env.LUCID_DATA_ROOT = was.root;
     rmSync(T, { recursive: true, force: true });
   }
+}
+
 // The sandbox (harness/runs/sandbox_exec.ts): the bwrap and Seatbelt plans for fixed inputs, what resolveBackend
 // answers per platform, the disclosure line and the proxy variables, in sandbox.json. No path below exists, so the
 // real path of each is itself on any machine.
@@ -574,7 +576,11 @@ import { parseEnv } from "node:util";
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["container-local"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
   ].map((d) => d.reason);
-  writeFileSync(join(here, "sandbox.json"), `${JSON.stringify({ plans, resolve, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1)}\n`);
+  // One case of `decisions` per line.
+  const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
+  writeFileSync(join(here, "sandbox.json"), `${rest.slice(0, -2)},\n "decisions": [\n${decisions.map((d) => JSON.stringify(d)).join(",\n")}\n ]\n}\n`);
+}
+
 // engine.json: what the engine attach, `job wake` and the data root lookup of the TypeScript give for fixed inputs
 // (harness/launcher/tui_attach.ts, job_cli.ts, herd_cli.ts). No engine runs: `fetch` is a function here.
 {
@@ -698,7 +704,4 @@ import { parseEnv } from "node:util";
     job.push({ ...c, code, out, calls, stopped });
   }
   writeFileSync(join(here, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job }, null, 2)}\n`);
-  // One case of `decisions` per line.
-  const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
-  writeFileSync(join(here, "sandbox.json"), `${rest.slice(0, -2)},\n "decisions": [\n${decisions.map((d) => JSON.stringify(d)).join(",\n")}\n ]\n}\n`);
 }

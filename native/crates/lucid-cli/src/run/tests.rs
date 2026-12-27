@@ -23,11 +23,11 @@ fn repo_root() -> &'static str {
 }
 
 /// A sandbox that contains, with its program where a system has it.
-fn bwrap() -> BackendResolution {
-    Ok(Resolved {
+fn bwrap() -> Resolved {
+    Resolved {
         backend: Backend::Bwrap("/usr/bin/bwrap".to_owned()),
         disclosed: false,
-    })
+    }
 }
 
 /// What a test decides about the machine, and what the run did on it.
@@ -456,7 +456,7 @@ fn the_disclosed_passthrough_starts_the_unchanged_argv_and_says_so() {
 
 #[test]
 fn a_containing_sandbox_wraps_the_argv_and_gets_the_proxy_or_no_network() {
-    let contained = bwrap();
+    let contained = Ok(bwrap());
     // The proxy came up: the child is steered at it.
     let mut rig = Rig::new("bwrap-proxy");
     rig.sandbox = contained.clone();
@@ -520,7 +520,7 @@ fn a_home_folder_that_is_not_absolute_refuses() {
 #[test]
 fn the_sandbox_gets_an_absolute_home_and_workspace_and_the_start_folder() {
     let mut rig = Rig::new("ctx");
-    rig.sandbox = bwrap();
+    rig.sandbox = Ok(bwrap());
     let (code, _) = rig.run(|host, err| {
         run_acp(
             Isolate::No,
@@ -580,7 +580,7 @@ fn the_child_gets_the_map_without_bun_options() {
 #[test]
 fn the_folders_of_the_programs_a_start_trusts_are_read_only_in_the_sandbox() {
     let mut rig = Rig::new("trusted");
-    rig.sandbox = bwrap();
+    rig.sandbox = Ok(bwrap());
     // omp, the scanner's Python and the sidecar lie in the home folder, which the sandbox leaves writable.
     let home = PathBuf::from(&rig.home);
     let bin = home.join(".bun").join("bin");
@@ -759,7 +759,7 @@ fn a_protecting_file_that_is_missing_refuses_and_leaves_the_engine() {
     assert_eq!(*rig.detached.borrow(), 1);
     for (label, (code, err)) in [
         ("lucid acp", rig.acp(Isolate::No)),
-        ("lucid rpc", rig.rpc(&[])),
+        ("lucid rpc", rig.rpc(&["--mode", "rpc"])),
     ] {
         assert_eq!(code, 1);
         assert!(

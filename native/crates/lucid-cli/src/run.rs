@@ -19,7 +19,7 @@ use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
 };
-use crate::omp_launch::{omp_entry_of, omp_session_launch};
+use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
@@ -30,7 +30,7 @@ use crate::sandbox::{
 };
 use crate::session_args::{SessionKind, SessionRefusal, on_disk};
 use crate::signals::Ended;
-use crate::start_folder::{in_workspace, is_js_space, lucid_start, resolve};
+use crate::start_folder::{is_js_space, lucid_start, resolve};
 
 mod live;
 
@@ -243,10 +243,17 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
     let bun = launcher_bun(g.env, host.repo).ok();
     let bun = bun.as_deref();
     let start = lucid_start(g.env, host.data_root).map_err(|e| format!("[{label}] {e}\n"))?;
-    let mut argv = omp_session_launch(g.omp, &project, g.env, bun, host.repo, &start.cwd)
-        .map_err(|e| format!("[{label}] {e}\n"))?;
+    let session = Session {
+        bin: g.omp,
+        bun,
+        repo: host.repo,
+        start: &start.cwd,
+        workspace: g.cwd,
+        cwd: host.cwd,
+        env: g.env,
+    };
+    let argv = omp_session_launch(&session, g.args).map_err(|e| format!("[{label}] {e}\n"))?;
     let read_only = trusted(g, host, bun, omp_entry_of(&argv));
-    argv.extend(in_workspace(g.args, g.cwd, host.cwd));
     let lucid_bun = g.env.get("LUCID_BUN_BIN").map(String::as_str);
     let ctx = SandboxCtx {
         workspace: project,

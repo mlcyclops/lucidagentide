@@ -10,7 +10,7 @@ use std::process::Command;
 use tokio::runtime::Runtime;
 
 use super::{Engine, Host, Launch, SESSION, run_argv};
-use crate::attach::attach_here;
+use crate::attach::{PREFIX, attach_here};
 use crate::egress::{self, AuditFile};
 use crate::policy::{EngineKind, cli_master_session};
 use crate::preflight::resolve_scanner_env;
@@ -57,10 +57,10 @@ impl Machine {
     }
 }
 
-/// A line of the attach as the session writes it: the attach still starts its lines as the TypeScript
-/// launcher does, and the session's lines start with `[lucid]` (ADR-R012 point 10).
+/// A line of the attach as the session writes it: the attach starts its lines as the TypeScript launcher
+/// does, and the session's lines start with `[lucid]` (ADR-R012 point 10).
 fn own_prefix(line: &str) -> String {
-    match line.strip_prefix("[lucid tui]") {
+    match line.strip_prefix(PREFIX) {
         Some(rest) => format!("[{SESSION}]{rest}"),
         None => line.to_owned(),
     }

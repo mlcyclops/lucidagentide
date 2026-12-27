@@ -35,9 +35,9 @@ const ROUTE: &str = "/api/cli/attach";
 /// The route's earlier path, tried when an engine answers 404 to [`ROUTE`].
 const OLD_ROUTE: &str = "/api/tui/attach";
 
-/// What starts each line: the TypeScript's bytes. ADR-R012 point 10 gives the new prefix to the change
-/// that joins the modes.
-const PREFIX: &str = "[lucid tui]";
+/// What starts each line: the TypeScript's bytes. The session puts its own prefix in their place when it
+/// prints them (ADR-R012 point 10, `run::live`).
+pub(crate) const PREFIX: &str = "[lucid tui]";
 
 /// How long a started engine has to publish its discovery file.
 pub const START_WAIT: Duration = Duration::from_secs(45);

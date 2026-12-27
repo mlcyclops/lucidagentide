@@ -411,3 +411,66 @@ helper installed is refused, the folder of a program inside the home folder is r
   through a case the TypeScript refuses. The cases where it is the stricter one are a fixed list in the test: a reply
   with a lone surrogate escape, with nesting over 128, or with a number beyond a double, and a `SCANNER_PYTHON` that
   is a bare name PATH holds.
+
+## The runs that start omp (`src/run.rs`, `src/egress.rs`, `src/signals.rs`)
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `harness/launcher/lucid_acp.ts` (`liveSandboxResolution`, `liveProxyStart`, `execGated`, `runAcp`, `runTui`, `runRpc`, and of `main` the branches that call them, `check` and `job`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `3091e43f`, with the renames of the arguments slice |
+| `desktop/egress_audit.ts` (`egressAuditSink`: the audit event; the row of the Security panel has no reader in this program) | `5a6b0b92f60ce4a1e308e91976382dc097c10d56` | `3091e43f` |
+| `desktop/audit_export.ts` (`toOcsf`, `defaultAuditPath`, `FileSink`, and of `AuditDispatcher.emit` and `sinksFor` what one `egress` event needs) | `37807d0cb3f5e8529aae91444b52b224f6b3da2e` | `3091e43f` |
+
+On Linux and macOS `src/cli.rs` runs the session, `acp`, `--mode rpc` and `check` in this program, and `job` on
+every platform. `herd`, `kb`, `agent-firewall` and `browser-relay native-host` are passed on to the TypeScript
+launcher, and on Windows so are the three runs that start omp (ADR-R012 points 1 and 5).
+
+`run::run_session`, `run_acp` and `run_rpc` take what touches the machine through `run::Host`: the scanner check,
+the engine attach, the signals, the sandbox, the proxy and the start of the child. `run::start_here` hands in the
+real ones. The order is the TypeScript's: the check before a start, the omp to run, then for the session the
+refusal of an extension option, the two settings files, the welcome, attended, the engine; then omp's arguments,
+the proxy, the start folder, the launch, the sandbox's decision and the start.
+
+Deviations from the TypeScript:
+
+- The session's lines on stderr start with `[lucid]` (ADR-R012 point 10). The attach writes its lines with the
+  TypeScript's prefix and `run::live` puts the session's in its place.
+- The child's environment is the map this program read and changed, set on a cleared environment. A variable
+  whose name or value is not Unicode is not in the map and does not reach omp.
+- The home folder has to be an absolute path; a start with another one refuses with
+  `FAIL-CLOSED: the home folder (..) and the workspace (..) must be absolute paths`.
+- The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
+  runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
+  One that is the home folder or holds it stays as it is.
+- A signal: SIGTERM and SIGHUP are passed on to omp in every run, not only in a session with an engine. SIGINT
+  is passed on when stdin is not a terminal. A signal that was ignored when this program started stays ignored.
+  The rules are those of `src/delegate.rs`. Before omp exists a signal ends the start with 130, 143 or 129, with
+  or without an engine; the signals are watched from the start of `execGated`'s part on, not during the attach.
+- A child that a signal ended gives 128 plus the signal. The TypeScript gives 0.
+- `failed to launch omp: <reason>` has the operating system's words for the reason, not Node's.
+- The proxy is `lucid_policy::egress_proxy::ensure_egress_proxy`, stopped before this program exits. The audit
+  line is written by `egress::AuditFile`: the fields and their order are `toOcsf`'s; the id is 16 hex digits made
+  of the time, the process and a count, where the TypeScript takes omp's `Snowflake`. The organization's
+  `logging.enabled: false` turns the file off, as `sinksFor` does. The ring of recent events and the Security
+  panel's rows are kept by the engine's own process and have no counterpart here.
+- `acp` reads `--isolate` anywhere after `acp`, as the TypeScript does; `--mode rpc` takes the whole argv.
+- When LUCID's files are not found (`repo::repo_root`), `check` prints `[lucid check] FAIL-CLOSED: <reason>` and
+  the runs print `lucid: <reason>.`, exit code 1.
+
+Tests:
+
+- `src/run/tests.rs`: the cases of `harness/launcher/lucid_acp.test.ts` for `runAcp`, `runRpc` and `runTui`
+  (never a start with a scanner that is down or a policy that requires a sandbox there is none for, the start in
+  the start folder with the workspace as `--cwd`, the exit code and 127, the disclosure, the wrap with the proxy
+  and without, the look and the welcome, the refusal of an extension option, attended, the words after `--`),
+  of `harness/launcher/tui_attach.test.ts` what a session with and without an engine hands omp, each refusal
+  line in full, and the order in which the machine is asked.
+- `tests/run.rs`: the built program with `tests/fake_omp.sh` as omp and `tests/fake_sidecar.sh` as the scanner's
+  Python: arguments, working folder and environment of omp for the three runs, the refusals with exit codes 1, 2
+  and 127, `check`, the signals. And `harness/launcher/tui_unattended.test.ts`: the web gate of
+  `harness/omp/web_read_gate.ts` is run on Bun with the `LUCID_*` variables this program handed omp. These two
+  tests print why they are skipped when there is no Bun on PATH or no `node_modules`.
+- `tests/golden_run.rs`: every mode of `native/fixtures/lucid-cli/run/` through `run::run_argv`. A difference to
+  the TypeScript launcher is one of two kinds in which this program protects more (the sandbox program by its
+  absolute path, more read-only folders in the sandbox), or it counts as looser, and the count has to be 0.
+  The engine of a case is the test's own: what the attach gives the run for the reply in the file; the attach
+  itself is compared in `tests/engine.rs`.

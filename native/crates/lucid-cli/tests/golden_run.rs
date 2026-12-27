@@ -453,20 +453,43 @@ struct Judged {
     looser: Vec<String>,
 }
 
-/// The arguments of the sandbox program without the read-only mounts this program adds: a `--ro-bind` of a
-/// folder onto itself that `theirs` does not have. `None` when nothing was added.
+/// The folders `args` mount onto themselves with `flag`.
+fn mounts<'a>(args: &'a [Value], flag: &str) -> BTreeSet<&'a str> {
+    let onto_itself = |at: &usize| args[*at] == json!(flag) && args.get(at + 1) == args.get(at + 2);
+    let at = (0..args.len()).filter(onto_itself);
+    at.filter_map(|i| args[i + 1].as_str()).collect()
+}
+
+/// The arguments of the sandbox program without the mounts this program adds: a `--ro-bind` of a folder onto
+/// itself that `theirs` does not have, and the `--bind` of a folder above such a one onto itself, inside a folder
+/// `theirs` mounts writable. That second mount opens nothing: it keeps the folder in its place, so the read-only
+/// one inside cannot be moved away. `None` when nothing was added.
 fn without_added_mounts(ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> {
-    let has = |args: &[Value], at: usize| {
-        args.get(at) == Some(&json!("--ro-bind")) && args.get(at + 1) == args.get(at + 2)
+    let inside = |p: &str, folder: &str| {
+        p.strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
     };
-    let known: BTreeSet<&str> = (0..theirs.len())
-        .filter(|&i| has(theirs, i))
-        .filter_map(|i| theirs[i + 1].as_str())
+    let known = mounts(theirs, "--ro-bind");
+    let read_only: Vec<&str> = mounts(ours, "--ro-bind")
+        .difference(&known)
+        .copied()
+        .collect();
+    let mut writable = mounts(theirs, "--bind");
+    writable.extend(mounts(theirs, "--bind-try"));
+    let kept_in_place: Vec<&str> = mounts(ours, "--bind")
+        .into_iter()
+        .filter(|p| !writable.contains(p))
+        .filter(|p| writable.iter().any(|w| inside(p, w)))
+        .filter(|p| read_only.iter().any(|r| inside(r, p)))
         .collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < ours.len() {
-        let added = has(ours, i) && ours[i + 1].as_str().is_some_and(|p| !known.contains(p));
+        let path = ours.get(i + 1).and_then(Value::as_str).unwrap_or("");
+        let onto_itself = ours.get(i + 1) == ours.get(i + 2);
+        let added = onto_itself
+            && ((ours[i] == json!("--ro-bind") && read_only.contains(&path))
+                || (ours[i] == json!("--bind") && kept_in_place.contains(&path)));
         if added {
             i += 3;
         } else {
@@ -606,9 +629,12 @@ fn a_difference_is_looser_unless_it_is_one_of_the_stricter_kinds() {
         "--bind",
         "/h",
         "/h",
+        "--bind",
+        "/h/.bun",
+        "/h/.bun",
         "--ro-bind",
-        "/h/bin",
-        "/h/bin",
+        "/h/.bun/bin",
+        "/h/.bun/bin",
         "--ro-bind",
         "/r",
         "/r",
@@ -639,6 +665,38 @@ fn a_difference_is_looser_unless_it_is_one_of_the_stricter_kinds() {
         "x.ts",
     ];
     assert_eq!(judge(&run(spawn("bwrap", &other)), &theirs).looser.len(), 1);
+    // A writable mount of a folder the TypeScript does not open, or of one with nothing read-only in it: looser.
+    let opened = [
+        "--bind",
+        "/h",
+        "/h",
+        "--bind",
+        "/etc",
+        "/etc",
+        "--ro-bind",
+        "/r",
+        "/r",
+        "--",
+        "omp",
+    ];
+    assert_eq!(
+        judge(&run(spawn("bwrap", &opened)), &theirs).looser.len(),
+        1
+    );
+    let idle = [
+        "--bind",
+        "/h",
+        "/h",
+        "--bind",
+        "/h/x",
+        "/h/x",
+        "--ro-bind",
+        "/r",
+        "/r",
+        "--",
+        "omp",
+    ];
+    assert_eq!(judge(&run(spawn("bwrap", &idle)), &theirs).looser.len(), 1);
     let refused = json!({ "calls": [], "spawn": null, "stderr": [], "exit": 1 });
     assert_eq!(judge(&theirs, &refused).looser.len(), 1);
     let stricter = judge(&refused, &theirs);
