@@ -883,7 +883,7 @@ export function vaultStatus(vaultDir: string): VaultStatus {
  *
  *  This is a read: it never waits for a store that has to make the key. Where the store can answer later (the engine,
  *  readKeyringInBackground), the key is made in the background and this returns null until it is there; a store that
- *  did not take the key is not asked again by a read. */
+ *  did not take the key is not asked again by a read, and the engine does not wait for a lock another engine holds. */
 export function vaultDerivedKey(vaultDir: string, purpose: string): Buffer | null {
   if (typeof Bun === "undefined") return null;
   const dir = resolve(vaultDir);
@@ -891,7 +891,11 @@ export function vaultDerivedKey(vaultDir: string, purpose: string): Buffer | nul
   if (!store || silent(dir, store) || minting.has(dir)) return null;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const later = !!onKey && !!store.createLater;
-  const master = withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: !later && !refused.has(dir) && sealedFilesIn(dir).length === 0 }));
+  // In the engine this only reads, so it takes no lock: another engine holding it may be making the key, which can
+  // take as long as a person takes. mintLater takes the locks without waiting.
+  const master = later
+    ? ensureMasterKey(store, dir, { mayCreate: false })
+    : withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: !refused.has(dir) && sealedFilesIn(dir).length === 0 }));
   if (!Buffer.isBuffer(master)) {
     if (later && master.missing === "absent" && !refused.has(dir)) mintLater(dir, store);
     return null;

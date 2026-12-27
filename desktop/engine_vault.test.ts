@@ -347,6 +347,29 @@ describe("a keyring that does not store a new key", () => {
     expect(leftLocks(dir)).toEqual([]);
   });
 
+  test("a read does not wait for the lock of another engine that is making the key", async () => {
+    const base = fakeStore();
+    const dir = await started({ ...base, readLater: async () => base.read(), create: (k) => base.create(k), createLater: async (k) => base.create(k) });
+    const lock = join(dir, "secrets.lock");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+    const during = reads(dir);
+    expect(during.keys.every((k) => k === null)).toBe(true);
+    expect(during.slowestMs).toBeLessThan(100);
+    expect(base.creates).toBe(0);
+    rmSync(lock);
+    expect(vaultDerivedKey(dir, "jobs")).toBeNull(); // starts making the key
+    await Bun.sleep(0);
+    expect(Buffer.isBuffer(vaultDerivedKey(dir, "jobs"))).toBe(true);
+    expect(base.creates).toBe(1);
+    // A key that is there is read while another engine holds the lock for a save.
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+    const saved = reads(dir);
+    expect(saved.keys.every((k) => Buffer.isBuffer(k))).toBe(true);
+    expect(saved.slowestMs).toBeLessThan(100);
+    rmSync(lock);
+  });
+
   test("without the background a refused key is not asked for again by a read", () => {
     const base = fakeStore();
     let asked = 0;
