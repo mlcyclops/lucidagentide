@@ -9,5 +9,7 @@
 
 pub mod cli;
 pub mod delegate;
+pub mod preflight;
 pub mod repo;
+pub mod scanner_probe;
 pub mod stats;
