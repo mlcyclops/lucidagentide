@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -31,8 +31,8 @@ import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281):
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
 import { buildChangeGraph, buildSchemaChanges, renderAnnexes } from "../harness/brief/change_graph.ts"; // P-REPORT.8: report annexes
-import { foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
-import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
+import { clean, foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
+import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, windowDiff, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
 import { loadChatBg, saveChatBg, type ChatBg } from "./chat_bg.ts"; // P-APPEAR.1: personalized chat background
 import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1: workspace code graph
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
@@ -98,6 +98,7 @@ import { ScannerClient } from "../harness/security/scanner_client.ts";
 import { startAgentRun, approveAgentRun } from "./agent_run.ts"; // P-AGENT.4-live/.11a: gated runs + enforced approval halts
 import { listTraces, loadTrace } from "../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { probeEnabledServers } from "./mcp_probe.ts"; // P-AGENT.12: MCP tool discovery for the Builder catalog
+import { cleanCopies, removeOldCopies } from "./report_copy.ts";
 import { archiveBrief, deleteBrief, listBriefs, readBrief, restoreBrief, saveBrief } from "./report_store.ts";
 import { OpenAiCompatibleTtsBackend } from "../harness/brief/tts_backend.ts";
 import { ElevenLabsTtsBackend, ElevenLabsSttBackend, elevenLabsMusic, elevenLabsSpeak, listElevenVoices } from "../harness/voice/elevenlabs.ts";
@@ -110,8 +111,8 @@ import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, WhistleSttBackend, st
 import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle_client.ts"; // CREATOR-WHISTLE (ADR-0432): the one in-process STT worker
 import { WHISTLE_ASSETS, WHISTLE_MODEL_SHA256, resolveWhistleDir, verifyWhistleAsset } from "./whistle_assets.ts"; // CREATOR-WHISTLE: pinned assets
 import { stageWhistleAssets } from "./whistle_stage.ts"; // CREATOR-WHISTLE: dev-run staging of the pinned assets
-import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
-import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
+import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperOwned, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
+import { downloadWhisperModel, leftWhisperServers, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
 import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-run pinned-binary staging
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
@@ -138,7 +139,7 @@ import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnReco
 import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
-import { displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
+import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
@@ -151,13 +152,15 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
+import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
+import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
-import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
+import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy, managedMcpListed } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
@@ -166,7 +169,7 @@ import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFo
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
+import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHost, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
@@ -187,8 +190,12 @@ import { injectPreviewBridge, injectPreviewShim, injectPreviewZoom } from "./pre
 import { InspectRelay } from "./preview_inspect_relay.ts"; // P-PREVIEW.6b: agent preview_inspect ↔ renderer relay
 import { parseFigmaFileKey, collectTopFrames, figmaBoardHtml, FIGMA_API, type BoardFrame } from "./figma_client.ts"; // P-FIGMA.1 (ADR-0154)
 import { designDocPath, DESIGN_DOC_NAME } from "./design_doc.ts"; // P-FIGMA.2 / P-DESIGN.1 (ADR-0154)
-import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
-import { handleVaultRoutes } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
+import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF, setMeetingHubToken } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
+import { handleVaultRoutes, setMainVaultToken } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
+import { MEETING_HUB_ENV } from "./cred_env.ts";
+import { findLeftOut, type LeftOut, LeftOutMemory, leftOutNote } from "../harness/launcher/left_out.ts"; // P-GATE.2 (ADR-0853)
+import { CHALLENGE_HEADER, engineProof, HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
+import { WhisperOnDemand } from "./lean_start.ts"; // docs/parity/lean-start.md
 import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 (ADR-0474): engine-side credential env; security review: a lane's redaction names
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
@@ -202,9 +209,10 @@ import { engineDesktopDir } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260)
 import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BROWSER.4 (ADR-0415): a hidden console the omp children share
 import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
-import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
+import { lucidStart, startEnv, startFolder, StartFolderError } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunFlags, bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -226,7 +234,7 @@ import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairK
 import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
 import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
-import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
+import { attachmentRetentionDays, managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -265,7 +273,11 @@ function settingsData() {
 // (verified live); faster-whisper / any OpenAI-compatible server serves /v1/audio/transcriptions - try
 // the whisper.cpp shape first, then the OpenAI shape ONLY on a real transport failure (never on silence,
 // which would mislabel a healthy server - see sttTransportFailed).
-async function transcribeClip(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
+function transcribeClip(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
+  const transcribe = () => transcribeNow(audio, mimeType, language);
+  return whisperOnDemand ? whisperOnDemand.use(transcribe) : transcribe();
+}
+async function transcribeNow(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
   const v = voiceSettings();
   const topts = { mimeType, language };
   const refused = voiceLockdownRefusal("stt", v.sttProvider, v);
@@ -491,9 +503,10 @@ function whisperDeps(): WhisperRuntimeDeps {
             if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
           }
         } else {
-          const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const pid = Number(line.trim());
+          // Many Linux systems have no lsof.
+          const pids = process.platform === "linux" && !Bun.which("lsof") ? leftWhisperServers()
+            : Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString().split("\n").map((line) => Number(line.trim()));
+          for (const pid of pids) {
             if (pid > 0 && pid !== process.pid) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
           }
         }
@@ -503,7 +516,7 @@ function whisperDeps(): WhisperRuntimeDeps {
 }
 import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
+import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { absoluteProgram, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
 import { brokerScope, refusedGitCall, runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
@@ -523,7 +536,7 @@ import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";
 import { installRegistrySkill, type RegistrySkillArtifact } from "./skills_registry.ts"
-import { CollabManager } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
+import { CollabManager, hostingRelayAuthzNow, isHostedRelay, tokenTransportOk, isRelayWsUrl, RelayRefusedError, type RelayTarget } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
 import { CollabSocket } from "./collab/relay_client.ts";
 import { RelayTokenCache } from "./collab/relay_token_cache.ts"; // P-REMOTE.2c: renderer-pushed relay auth token
 import { CollabGuest } from "./collab/guest.ts"; // P-COLLAB.10 (ADR-0196): watch a shared session read-only
@@ -640,7 +653,7 @@ import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
-import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, restoreGoalReport } from "./goal_memory.ts";
+import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
 import { createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
@@ -699,6 +712,25 @@ import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
+// The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
+// announced; the tokens then come from the environment.
+const HANDOFF = await takeHandoff().then((h) => {
+  if (!h) return null;
+  setMainVaultToken(h.vaultToken ?? "");
+  const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
+  if (hub) setMeetingHubToken(hub);
+  Object.assign(process.env, credentials);
+  takeSettingsToken(h.settingsToken);
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
+}, (e: unknown) => {
+  console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
+  process.exit(1);
+});
+// With a public port, another program listens on it and passes requests on to the engine: over a socket file, or on
+// PORT. PORT in this process's environment then names the public one.
+const PUBLIC_PORT = HANDOFF?.publicPort ?? null;
+const SOCKET = HANDOFF?.engineSocket ?? null;
+const OWN_PORT = PUBLIC_PORT === null ? null : takeOwnPort(process.env, PUBLIC_PORT, SOCKET !== null);
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 // What the routes below do after the same change, for one that another program made (settings-path.md, "The settings").
 onSettingsChanged((effects) => {
@@ -717,8 +749,18 @@ onSettingsChanged((effects) => {
     if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
   }
 });
+// A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
+// answers at once is waited for, so that nothing below ever sees the keys missing.
+readKeyringInBackground((dir) => { if (dir === keyVaultDir()) { reloadEnv(mayHoldGlobalEnv); applyVaultEnv(); } });
+keyVaultStatus(); // asks it
+if (!(await keyringAnswered(keyVaultDir(), 1000))) console.error("[vault] the keyring has not answered yet; the engine starts without waiting for it");
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
+{ // P-POLICY.5 (ADR-0844): once per start, for the administrator reading the engine log
+  const { damaged, reason, ignoredVariablePath } = managedConfig();
+  if (damaged) console.error(`[policy] the company policy at ${damaged} cannot be read (${reason}); the strictest settings apply until the administrator repairs it and LUCID is restarted`);
+  if (ignoredVariablePath) console.error(`[policy] ${ignoredVariablePath} (LUCID_MANAGED_CONFIG) is not used: the machine policy file or Group Policy is the policy on this computer`);
+}
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
@@ -730,6 +772,11 @@ if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compre
 let collabRelay: RelayHandle | null = null;
 const DEFAULT_RELAY_PORT = Number(process.env.LUCID_RELAY_PORT) > 0 ? Number(process.env.LUCID_RELAY_PORT) : 8790;
 
+/** The address of the relay this device serves now (an IPv6 host in brackets), or null. */
+function servingRelayBase(): string | null {
+  return collabRelay ? `ws://${collabRelay.hostname.includes(":") ? `[${collabRelay.hostname}]` : collabRelay.hostname}:${collabRelay.port}` : null;
+}
+
 function relayServeStatus() {
   const mc = managedConfig().config;
   return {
@@ -737,7 +784,7 @@ function relayServeStatus() {
     hostname: collabRelay?.hostname,
     port: collabRelay?.port,
     // The address a guest points at (only reachable per the bind: loopback = same machine / a tunnel).
-    wsBase: collabRelay ? `ws://${collabRelay.hostname}:${collabRelay.port}` : undefined,
+    wsBase: servingRelayBase() ?? undefined,
     rooms: collabRelay?.roomCount() ?? 0,
     // P-COLLAB.14: this machine's bindable addresses (loopback / LAN / VPN) for the toggle to offer, so a peer
     // on your network can reach the relay directly. Each is still bind-authorized fail-closed on serve.
@@ -783,11 +830,22 @@ if (parentWatch) {
   const watchdog = setInterval(() => {
     if (parentAlive(parentWatch.pid, (pid) => process.kill(pid, 0))) return;
     clearInterval(watchdog);
-    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so port ${PORT} and the managed children are released`);
+    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so ${SOCKET ?? `port ${server.port ?? PORT}`} and the managed children are released`);
     process.exit(0);
   }, parentWatch.intervalMs);
   watchdog.unref?.(); // diagnostic, never a reason to keep the loop alive
 }
+// docs/parity/lean-start.md: with an idle time in the start line, whisper-server starts for the first clip instead, and only
+// its model is fetched here.
+let whisperTier: WhisperTier | undefined; // what the user started last
+const whisperOnDemand = HANDOFF?.whisperIdleMs ? new WhisperOnDemand({
+  idleMs: HANDOFF.whisperIdleMs,
+  wanted: () => shouldAutostartWhisper({ ...whisperRuntimeStatus(whisperDeps()), running: false }, voiceSettings()),
+  answers: () => whisperDeps().health(whisperRuntimeStatus(whisperDeps()).port),
+  start: () => startWhisper(whisperDeps(), { tier: whisperTier }),
+  owned: whisperOwned,
+  stop: () => { void stopWhisper(); },
+}) : null;
 // P-STT.6 + P-STT.7: autostart the managed offline Whisper so dictation works out of the box - in the
 // INSTALLED app (bundled binary) AND in a dev run that has a resolvable binary (the runtime-staged
 // pinned build, LUCID_WHISPER_BIN, or PATH). The gate (shouldAutostartWhisper, unit-tested) skips
@@ -796,9 +854,12 @@ if (parentWatch) {
 // First launch downloads the default tiny model (~78MB); fire-and-forget so the HTTP server never waits.
 void (async () => {
   try {
+    // One that a crashed engine left would be used by the first clip and never stopped.
+    if (whisperOnDemand) for (const pid of leftWhisperServers()) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
     const d = whisperDeps();
     const v = voiceSettings();
     if (!shouldAutostartWhisper(whisperRuntimeStatus(d), v)) return;
+    if (whisperOnDemand) { await installWhisper(d, undefined, () => {}); return; }
     const r = await startWhisper(d, {});
     console.log(r.ok ? `[whisper] autostarted${r.tier ? ` (${r.tier})` : " (adopted a running server)"}` : `[whisper] autostart did not run: ${r.reason}`);
   } catch (e) { console.warn("[whisper] autostart failed:", e); }
@@ -814,7 +875,7 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   const envPwaBase = process.env.LUCID_REMOTE_PWA_BASE?.trim() || undefined;
   const gatedEnv = process.env.LUCID_RELAY_GATED?.trim();
   if (collabRelay) {
-    const origin = `${collabRelay.hostname}:${collabRelay.port}`;
+    const origin = servingRelayBase()!.slice("ws://".length);
     return { wsBase: `ws://${origin}`, httpBase: `http://${origin}`, label: "this device (embedded relay)", source: "embedded", pwaBase: envPwaBase, gated: false };
   }
   const r = collabRelayConfig();
@@ -825,9 +886,10 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   // (b) mints PHONE-openable PWA invite links that CARRY the write token for EDIT shares (the relay-host
   // fallback link is view-only, which is why an edit share showed the phone as view). All WITHOUT a
   // per-machine LUCID_RELAY_GATED / LUCID_REMOTE_PWA_BASE env var (that dance was lost on every restart).
-  const hosted = /^wss?:\/\/relay\.aiworkshopapps\.com(?:[:/]|$)/i.test(r.wsBase);
+  const hosted = isHostedRelay(r.wsBase);
   const pwaBase = envPwaBase ?? (hosted ? "https://lucid-agent.web.app/remote" : undefined);
-  const gated = gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted);
+  // P-COLLAB.22: the token goes over wss, or over plain ws only to this machine, whatever turned it on.
+  const gated = (gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted)) && tokenTransportOk(r.wsBase);
   // P-SHARE.RELAY1 (ADR-0700): the hosted relay is TechLead 187 LLC's (Google Cloud), never "self-hosted", however
   // its URL was saved (the LUCID relay button or typed into the self-hosted field).
   return { wsBase: r.wsBase, httpBase: r.httpBase, label: r.label, source: hosted ? "lucid" : r.source, pwaBase, gated };
@@ -908,8 +970,22 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
+/** P-COLLAB.22: why the relay check last ended the engine share; shown by status until the next start. */
+let collabShareEnded: string | null = null;
+
+/** P-COLLAB.22: the /api/collab/status relay fields - `relay` only when approved, else `relayRefused`. */
+function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTarget }): { relay: RelayTarget | null; relayRefused?: string } {
+  return { relay: authz.relay ?? null, ...(authz.reason ? { relayRefused: authz.reason } : {}) };
+}
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
+  authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
+  onRelayEnded: (reason, share) => {
+    collabShareEnded = reason;
+    pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
+    recordCollabShareStopped({ transport: "relay", access: share.allowEdit ? "edit" : "view", roomId: share.roomId, relaySource: share.relaySource, reason: "relay_not_approved" });
+  },
   sessionInfo: () => {
     const s = loadSettings();
     return {
@@ -923,9 +999,9 @@ const collabManager = new CollabManager({
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
   // auth-ok). Gated + empty cache -> null -> the relay refuses, never a silent unauthenticated session.
-  makeTransport: ({ wsUrl, key }) => new CollabSocket({
-    wsUrl, role: "host", key,
-    ...(effectiveRelay()?.gated ? { authToken: () => relayTokenCache.get() } : {}),
+  makeTransport: ({ wsUrl, key, relay, authorizeDial }) => new CollabSocket({
+    wsUrl, role: "host", key, authorizeDial,
+    ...(relay.gated ? { authToken: () => relayTokenCache.get() } : {}),
   }),
   now: () => Date.now(),
   onGuestPrompt: (text, guest, images, audio, sttSource) => {
@@ -976,7 +1052,7 @@ const collabManager = new CollabManager({
       .catch(() => { /* non-fatal: the lane records its own error state */ });
   },
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, allow, scope) => { fleet.answer(laneId, allow, scope); },
+  onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
@@ -1028,7 +1104,7 @@ setInterval(() => {
       const lanes = (await fleet.status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
         lastActivityAt: l.lastActivityAt,
-        ...(l.pendingApproval ? { pendingApproval: { summary: l.pendingApproval.summary, kind: l.pendingApproval.kind } } : {}),
+        ...(l.pendingApproval ? { pendingApproval: l.pendingApproval } : {}),
         ...(displayStatus(l) === "likely-stuck" ? { stuck: true as const } : {}), // P-STUCK-SHOW.3 (ADR-0521)
       }));
       const body = JSON.stringify(lanes);
@@ -1502,7 +1578,7 @@ async function visionJobView(jobId: string): Promise<VisionJobReply> {
 /** HyperFrames and OpenFilm run as a fixed argument vector with an explicit env (never the engine's). No shell. */
 const creatorChildSpawn: CreatorChildSpawn = async (argv, opts) => {
   // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...(/^bun(\.exe)?$/i.test(basename(argv[0]!)) ? bunFlags() : []), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -1772,13 +1848,14 @@ let ompFailures = 0; // requests already refused for that one reason, so the log
 let ompBinCache: string | null = null;
 function ompBin(): string {
   if (ompBinCache) return ompBinCache;
+  startFolder(); // throws its own reason (ADR-0858); inside the probe it would read as "no omp"
   const probe = (candidate: string): boolean | "timeout" => {
     try {
       // A real capability probe. `--version` touches no auth, no network and no session state, so it is
       // safe to run at resolve time. P-OMP-BOOT.2 (ADR-0358): the budget is now OMP_PROBE_TIMEOUT_MS and
       // a timeout is reported as its own verdict, because 6 s condemned a perfectly good bundled omp on
       // a cold, antivirus-scanned launch (10 of 21 boots in the reported reproduction).
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
+      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
     } catch { return false; } // EPERM / ENOENT / EACCES all mean "cannot run this one"
   };
   const r = resolveOmpBin(
@@ -1818,7 +1895,8 @@ const ROOT = join(DESKTOP_DIR, "renderer");
 // CREATOR-0 (ADR-0279): the engine serves on its FLAVOR's native port (Agent 5319, Creator 5320) unless
 // PORT overrides it, so both products can run side by side with no launcher gymnastics.
 const BUILD = flavorInfo(resolveBuildFlavor(process.env));
-const PORT = Number(process.env.PORT ?? BUILD.defaultPort);
+// Behind a public port this is the engine's own one, and the addresses the engine hands out name the public one.
+const PORT = OWN_PORT ?? Number(process.env.PORT ?? BUILD.defaultPort);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
@@ -1830,11 +1908,11 @@ const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA
 // /api/browser/commands + /api/browser/result calls with the standard x-lucid-token header (there is
 // no other channel from this child back up to its parent). Still one random value per launch; a
 // standalone `bun run desktop/dev.ts` has no main and mints its own exactly as before.
-const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
+const TOKEN = HANDOFF?.mainToken || process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // P-SANDBOX.15 (ADR-0396): whether an Electron main launched us (it delivers TOKEN to its window over IPC,
 // so the served HTML must not carry it). Captured, then the variable is REMOVED from process.env so no omp
 // child or fleet lane (they inherit process.env) ever holds the UI token.
-const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
+const HAS_MAIN = !!(HANDOFF || process.env.LUCID_MAIN_TOKEN);
 // P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
 // the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
 const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
@@ -1894,6 +1972,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -1949,10 +2028,11 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
-  argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
+  argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
@@ -2020,6 +2100,10 @@ function lucidHostCommand(): string[] | null {
  *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
  *  MSI, Store, a disk image: job_os_task.ts ephemeralInstallReason): the arm is refused (LUCID must stay open). */
+/** LUCID_JOB_TASK_OWNER, set by the packaged Rust app: it runs beside an installed LUCID on the same job store and is
+ *  removed by deleting its folder, and it has no `lucid` launcher. It registers no OS task, at its start it changes
+ *  none it did not register, and it leaves the browser relay host to the installed LUCID. */
+const JOB_TASK_OWNER = process.env.LUCID_JOB_TASK_OWNER?.trim() || undefined;
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
   const installDir = join(REPO_DIR, "..", "..");
   const packaged = existsSync(join(REPO_DIR, "..", "app.asar"));
@@ -2027,7 +2111,7 @@ function wakeLauncher(): { exe: string; exeArgs: string[] } {
   if (packaged && process.platform === "win32") {
     try { hasUninstaller = readdirSync(installDir).some((n) => /^Uninstall .+\.exe$/i.test(n)); } catch { /* unreadable: treated as none */ }
   }
-  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller });
+  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller, leavesTasks: !!JOB_TASK_OWNER });
   if (ephemeral) throw new Error(ephemeral);
   const bin = join(REPO_DIR, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
   if (existsSync(bin)) return { exe: bin, exeArgs: [] };
@@ -2055,7 +2139,7 @@ function externalWakeView(): { userOn: boolean; on: boolean; offReason?: string;
 }
 /** Register an OS task for every armed job, or take them away, after the switch has changed. */
 function applyJobsExternalWake(on: boolean): void {
-  const r = reconcileJobOsTasks(loadJobs(), { sync: syncJobOsTask, wake: externalWake(), register: on });
+  const r = osTasks.reconcile(loadJobs(), { register: on });
   if (r.changed.length) saveJobs(r.jobs);
   emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
 }
@@ -2063,11 +2147,13 @@ const osTaskDeps: OsTaskDeps = {
   platform: process.platform as OsPlatform,
   policy: externalWake,
   launcher: wakeLauncher,
+  owner: JOB_TASK_OWNER,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
 /** Register, disable or remove a job's OS task (job_os_task.ts). Never throws; the result is stored on the job. */
-const syncJobOsTask = (job: ScheduledJob, action: WakeTaskAction) => syncOsTask(job, action, osTaskDeps);
+const osTasks = jobOsTasks(osTaskDeps);
+const syncJobOsTask = osTasks.sync;
 /** The job as the renderer sees it: never the wake nonce (it opens the wake route; `lucid job wake` reads it from the store). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
 /** P-WAKE.1: when a desktop window last made an authenticated API call (isUiHeartbeat), so a `lucid job wake` that
@@ -2104,6 +2190,14 @@ const jobScheduler = new JobScheduler({
   },
   ledgerLookup,
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
+  setModel: (laneId, model) => fleet.setModel(laneId, model),
+  report: (job, run, answer) => {
+    const { html, headline } = renderReport({ agent: job.target.name, jobName: job.name, prompt: job.prompt, folder: job.target.cwd, ...run }, answer);
+    const path = saveReport(job.target.name, job.id, run.startedAt, html);
+    openReport(path);
+    return { path, headline };
+  },
+  ownReport: newReportIn,
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
@@ -2119,7 +2213,6 @@ const jobScheduler = new JobScheduler({
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
-  git: gitExe,
   lanes: async () => (await fleet.status()).lanes,
   main: {
     folder: currentWorkspace,
@@ -2263,7 +2356,8 @@ async function promptWithAttachments(prompt: string, rawIds: unknown): Promise<{
 function scheduleAttachmentSweep(): void {
   const tick = (delay: number): void => {
     const t = setTimeout(() => {
-      try { sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays: managedAttachmentPolicy().retentionDays }); }
+      const retentionDays = attachmentRetentionDays();
+      try { if (retentionDays !== null) sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays }); }
       catch (e) { console.error(`[attachments] retention sweep failed: ${e instanceof Error ? e.message : String(e)}`); }
       tick(AUTO_ARCHIVE_EVERY_MS);
     }, delay);
@@ -2326,6 +2420,8 @@ backend.startHealthWatch();
 // ADR-0827: import the old folder grant list from the agent-writable ~/.omp as unconfirmed rows (listed and
 // revocable, never launched until the user adds the folder again), then delete it. Never throws.
 migrateLegacyGrants();
+cleanCopies(); // ADR-0851: each report copy's config is its plain format at start
+void removeOldCopies(); // ADR-0851: the copies are kept in the app's data folder
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
 // P-LIVENESS.1 (ADR-0418): evidence for OPEN tool calls. The watchdog above never touches a turn with an open
 // call (ADR-0263), so a hung command and a long build looked identical. While any worker has an open call
@@ -2352,10 +2448,16 @@ setInterval(() => {
 // default port still resumes the session the same install recorded last time. Honored only from the
 // Electron main that spawned THIS engine: an engine started from an agent shell inherits that shell's LUCID
 // env and must not write another instance's resume file.
-const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || PORT : PORT;
+const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || (PUBLIC_PORT ?? PORT) : PUBLIC_PORT ?? PORT;
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
 const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
+if (HANDOFF?.ompIdleMs) backend.startLean({
+  idleMs: HANDOFF.ompIdleMs,
+  neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
+  sessionFile: sessionPathById,
+  openWorkUrl: () => `http://127.0.0.1:${ENGINE_PORT}/api/agent/open-work?t=${AGENT_TOKEN}`,
+});
 // P-PWA-FOCUS.1: the lane-to-guest tap. ONE persistent observer, registered here at module scope right
 // after the lane manager exists (this file is evaluated once per engine process, and this statement sits
 // outside every route handler and every poll tick) - so it is installed exactly once and covers all lanes
@@ -2429,7 +2531,7 @@ process.on("SIGTERM", () => { try { fleet.stopAll(); } catch { /* dying */ } pro
 // respawns omp exactly like an /api/mcp edit. The SIGINT/SIGTERM handlers above exit through "exit".
 const plugins = new PluginRuntime({
   nodeExe: () => resolvePluginNode(DESKTOP_DIR),
-  agentBin: () => ompBin(),
+  agentBin: () => { try { return ompBin(); } catch { return ""; } }, // a plugin runs without omp too
   onMcpChange: () => backend.restart(),
 });
 process.on("exit", () => { try { plugins.stopAllSync(); } catch { /* dying anyway */ } });
@@ -2868,15 +2970,6 @@ function listAgentTemplates(): AgentTemplateSummary[] {
   return out;
 }
 
-// P-REPORT.8: gather the git change inputs (numstat + name-status) for the report annexes. Default range
-// is the recent cycle (up to the last 10 commits); on a shallow/single-commit repo it falls back to the
-// working tree. Fail-soft: any git error → empty strings (the annex then reports "no changes detected").
-function gitOut(repo: string, args: string[]): string {
-  try {
-    const r = Bun.spawnSync([gitExe(), ...args], { cwd: repo, stdout: "pipe", stderr: "ignore", timeout: 8000 });
-    return r.exitCode === 0 ? r.stdout.toString() : "";
-  } catch { return ""; }
-}
 /** P-REPORTS.FIT1 (ADR-0701): the brief's update from the repos it is about: each one's own PROGRESS.md and
  *  DECISIONS.md, dated to the period. (It read the engine's own folder, which an installed app ships without
  *  either file, so the installed brief said nothing shipped while its annex listed every commit.) */
@@ -2896,14 +2989,6 @@ function exportSlug(label: string): string {
 /** The update for a route that follows a generated brief, or (none generated yet) the current workspace's. */
 function briefUpdateOrWorkspace(): EngineeringUpdate {
   return lastBrief?.u ?? repoLogsUpdate([currentWorkspace()].filter((p) => p && existsSync(p)), 7);
-}
-
-/** The change graph's input: the diff of the report period (P-REPORTS.FIT1, ADR-0701; it was the last 10
- *  commits), from the last commit before `since` (or the empty tree when all history is newer) to HEAD. */
-function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; nameStatus: string; range: string } {
-  if (!gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]).trim()) return { numstat: "", nameStatus: "", range: "the working tree" };
-  const base = gitOut(repo, ["rev-list", "-1", `--before=${periodStart(sinceDays)}`, "HEAD"]).trim() || "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-  return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
 /** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
@@ -2952,14 +3037,14 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   const beforeCred = credentialSnapshot(vaultId);
   clearOauthFailure(vaultId); // a fresh attempt owns the failure slot - stale reasons never linger
   let proc: ReturnType<typeof Bun.spawn>;
-  try { proc = Bun.spawn([ompBin(), "auth-broker", "login", oauthId], { stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
+  try { proc = Bun.spawn([...ompLaunch(ompBin()), "auth-broker", "login", oauthId], { ...lucidStart(), stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
   // stdin: "pipe" (NOT "ignore") — the broker reads stdin as a fallback for pasting the auth code.
   // "ignore" closes stdin immediately → broker sees EOF → shuts down its callback server
   // before the browser redirect arrives. "pipe" keeps it open; for device-flow providers (xAI)
   // we also WRITE the user-pasted code to it via sendOauthCode().
   // js/stack-trace-exposure: log the real spawn error server-side; hand the client a generic message
   // so an internal exception/stack never reaches the renderer (this object is returned via json()).
-  catch (e) { console.error(`[oauth] broker spawn failed for ${oauthId}:`, e); return Promise.resolve({ started: false, url: "", output: "could not start login" }); }
+  catch (e) { console.error(`[oauth] broker spawn failed for ${oauthId}:`, e); return Promise.resolve({ started: false, url: "", output: e instanceof StartFolderError ? e.message : "could not start login" }); }
   oauthBrokers.set(oauthId, proc);
   // Answer the broker's leading prompt (Copilot's enterprise-domain question) so the device URL can appear.
   // A risk-gated login (issue #722) gets its `yes` only once omp prints the `Type "yes"` prompt: written at
@@ -3095,13 +3180,17 @@ enforceOneActiveAccounts();
 // act on, and exit with ENGINE_EXIT_PORT_BUSY so main names the owning process instead of guessing.
 // The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
 const server = startEngineServer();
+recoverHalfMoves(currentWorkspace()); // P-GOAL.15: finish report moves that stopped half way, once, at start
 function startEngineServer() {
+// Bun reads idleTimeout with a socket file too; its types leave it out, hence the cast.
+const where = (SOCKET ? { unix: SOCKET } : { port: PORT, hostname: "127.0.0.1" }) as { port: number; hostname: string };
 try {
 return Bun.serve({
-  port: PORT,
-  hostname: "127.0.0.1", // H1 (ADR-0022): loopback only — this control plane handles keys/passphrases.
+  ...where, // H1 (ADR-0022): loopback only, as this control plane handles keys/passphrases.
   // ADR-0305 invariant: the window only renders the nonce-verified LOOPBACK engine; this bind is load-bearing.
-  idleTimeout: 60,
+  // On a socket file there is none: Bun 1.4.4 ignores srv.timeout() there, which routes below use to answer late. The
+  // program in front, the only client there, has limits of its own.
+  idleTimeout: SOCKET ? 0 : 60,
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
@@ -3112,7 +3201,8 @@ return Bun.serve({
     // H2 (ADR-0022): reject anything a web page or DNS-rebind could forge against
     // the fixed local port (foreign Host/Origin, or a non-JSON state-changing body).
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
-    if (!isAllowedRequest(reqShape(req), srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    // Behind a public port, Host and Origin must name that one.
+    if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
@@ -3541,7 +3631,11 @@ return Bun.serve({
       // P-PORTGUARD.1 (ADR-0305): echo the per-launch nonce main minted for THIS child. Main only
       // trusts a health answer carrying it, so a squatter on the port can never win the window. The
       // nonce gates nothing else, so echoing it leaks nothing (unlike LUCID_MAIN_TOKEN: NEVER here).
-      if (p === "/api/health") return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null });
+      // To the program in front of it the engine proves itself with its start line's secret; without one nothing is added.
+      if (p === "/api/health") {
+        const proof = engineProof(HANDOFF?.engineSecret, req.headers.get(CHALLENGE_HEADER));
+        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }) });
+      }
       // P-ENT.2 (ADR-0069): the unified security-event stream (metadata-only, OCSF-ready) + per-sink
       // delivery status, for the in-app dashboard. Read-only; the file sink is the SIEM export source.
       if (p === "/api/audit") return json({ ok: true, data: { events: audit.recent(100), sinks: audit.sinkStatuses() } });
@@ -3577,8 +3671,8 @@ return Bun.serve({
         // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
         // schema-change annexes of the first selected repo appended (page-broken in print).
         if ((role === "developer" || role === "security") && sel[0]) {
-          const gi = gitChangeInputs(sel[0].path, days);
-          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
+          const gi = await windowDiff(sel[0].path, periodStart(days));
+          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, `the last ${days} days`), buildSchemaChanges(gi.numstat, gi.nameStatus), gi.why && `Not read: ${clean(gi.why, 200)}`);
         }
         // P-REPORT.9: the cross-repo activity annex, for ALL roles, when repos were selected.
         if (picked.length) brief += "\n\n" + renderRepoActivityAnnex(activities, { periodDays: days });
@@ -4418,9 +4512,10 @@ return Bun.serve({
         const staged = await ensureWhisperBinary(); // P-STT.7: same stage-on-demand as install
         if (staged) return json({ ok: false, data: { ok: false, reason: staged }, error: staged });
         const rr = await startWhisper(whisperDeps(), { tier: typeof wb.tier === "string" ? (wb.tier as WhisperTier) : undefined });
+        if (rr.ok) { whisperTier = rr.tier; whisperOnDemand?.switched(true); }
         return json({ ok: rr.ok, data: rr, error: rr.reason });
       }
-      if (p === "/api/whisper/stop" && req.method === "POST") { const rr = await stopWhisper(whisperDeps()); return json({ ok: rr.ok, data: rr }); }
+      if (p === "/api/whisper/stop" && req.method === "POST") { whisperOnDemand?.switched(false); const rr = await stopWhisper(whisperDeps()); return json({ ok: rr.ok, data: rr }); }
       // P-STT.6 (ADR-0267): delete a downloaded model's weights (reclaim disk; the only path for the
       // no-longer-offered medium/large tiers). Fail-closed on the running tier - stop the server first.
       if (p === "/api/whisper/remove" && req.method === "POST") {
@@ -4665,6 +4760,16 @@ return Bun.serve({
         const b = await readBody<{ session?: unknown }>(req);
         const session = typeof b.session === "string" ? b.session.trim() : "";
         const noted = backend.noteStreaming(session) || fleet.noteStreaming(session);
+        return json({ ok: true, data: { noted } });
+      }
+      // docs/parity/lean-start.md: open_work_extension posts { spawn, session, open } from the chat's omp. The idle stop
+      // waits for an empty `open` from the omp that runs now; anything else keeps omp. It never counts as use.
+      if (p === "/api/agent/open-work" && req.method === "POST") {
+        // omp's word is a few short strings: a body without a stated length, or a longer one, is not read.
+        if (!(Number(req.headers.get("content-length")) <= 8_192)) return json({ ok: true, data: { noted: false } });
+        const b = await readBody<{ spawn?: unknown; session?: unknown; open?: unknown }>(req);
+        const noted = typeof b.spawn === "string" && typeof b.session === "string" && Array.isArray(b.open)
+          && backend.noteOpenWork({ spawn: b.spawn, session: b.session, open: b.open.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 200)) });
         return json({ ok: true, data: { noted } });
       }
       // ── P-BROWSER.1 (wave 2): the agent-controlled VISIBLE browser window ──────────────────────────
@@ -4981,7 +5086,7 @@ return Bun.serve({
           personalDir: personalBaseDir(),
           platform: process.platform,
           capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
-          ...(IDENTITY_PORT !== PORT ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
+          ...(IDENTITY_PORT !== (PUBLIC_PORT ?? PORT) ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
         }) });
       }
       // CREATOR-0 (ADR-0283): normalized CPU/GPU/memory telemetry for the odometer rail. Creator builds
@@ -6063,8 +6168,18 @@ return Bun.serve({
         // `pat` (ADR-0216): an OPTIONAL, freshly-entered git token passed inline so a private clone works THIS
         // session before the vault-injected env var lands on the next launch. It is used only to spawn git
         // (redacted from any error) and is never logged, persisted here, or forwarded to the agent.
-        const { url, pat } = await readBody<{ url?: unknown; pat?: unknown }>(req);
-        const r = await cloneRepo(String(url ?? ""), typeof pat === "string" ? pat : undefined);
+        // P-FLEET.L21 (ADR-0846): a typed token names the host it was typed for (`patHost`) and is used only
+        // there. `patSaved` marks the general Settings token (the one main injects as LUCID_GIT_PAT): it goes
+        // only to the public hosts that token is for; elsewhere the host's own token applies.
+        const { url, pat, patHost, patSaved } = await readBody<{ url?: unknown; pat?: unknown; patHost?: unknown; patSaved?: unknown }>(req);
+        const u = String(url ?? "");
+        const p = typeof pat === "string" ? pat : undefined;
+        let r: CloneResult;
+        if (patSaved === true) {
+          const use = !!p && generalTokenHost(u);
+          r = await cloneWithToken(u, use ? p : undefined);
+          if (!r.ok && p && !use) r = { ...r, error: `The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host. ${r.error ?? ""}`.trim() };
+        } else r = await cloneRepo(u, p, undefined, typeof patHost === "string" ? patHost : undefined);
         if (r.ok && r.path) { setWorkspace(r.path); await settingsSaved(); backend.restart(); }
         return json({ ok: r.ok, data: { ...workspaceInfo(), cloned: r.ok, error: r.error } });
       }
@@ -6109,6 +6224,7 @@ return Bun.serve({
           // Enforce enterprise-managed attribution policy server-side (the UI also reflects it).
           if (b.skip && !skipAllowed()) return json({ ok: false, error: "Your organization requires a corporate email.", data: settingsData() });
           if (b.email != null && String(b.email).trim() && !emailDomainAllowed(String(b.email))) {
+            if (managedConfig().damaged) return json({ ok: false, error: "The company policy cannot be read, so no work email can be accepted. Ask your administrator to repair it.", data: settingsData() });
             const ds = managedConfig().config?.attribution?.allowedEmailDomains ?? [];
             return json({ ok: false, error: `Use your corporate email${ds.length ? " (" + ds.map((d) => "@" + d).join(", ") + ")" : ""}.`, data: settingsData() });
           }
@@ -6128,6 +6244,10 @@ return Bun.serve({
           asksageOnly: managedAsksageOnly(mc.config),
           locks: managedLocks(mc.config),
           mcpCatalog: managedMcpCatalog(mc.config), // P-SETUX.1 (ADR-0616): org-authorized Quick connect list
+          mcpListed: managedMcpListed(mc.config),
+          damaged: mc.damaged, // P-POLICY.5 (ADR-0844)
+          reason: mc.reason,
+          ignoredVariablePath: mc.ignoredVariablePath,
         } });
       }
       // P-IDE.1c (ADR-0029): the China-origin data-sovereignty acknowledgment gate. GET returns the
@@ -6253,6 +6373,9 @@ return Bun.serve({
         }
         return json({ ok: true, data: out });
       }
+      if (p === "/api/auth" || p === "/api/accounts") { // which keys are there: unknown, not "none", until the keyring says
+        try { await savedKeysReady(); } catch (e) { return json({ ok: false, error: clientError(e, "the saved keys could not be read") }); }
+      }
       if (p === "/api/auth") return json({ ok: true, data: authWithOauthErrors() });
       if (p === "/api/auth/key" && req.method === "POST") {
         const { env, key } = await readBody<{ env?: unknown; key?: unknown }>(req);
@@ -6301,7 +6424,8 @@ return Bun.serve({
         // soft-disables and can time out on a cold/reinstalled box, leaving the row "connected". Deleting the
         // credential row is what actually clears the login (the token lives in that row's `data`), so the
         // Settings status reflects it regardless of whether the omp spawn succeeded.
-        Bun.spawnSync([ompBin(), "auth-broker", "logout", id], { timeout: 4000 });
+        try { Bun.spawnSync([...ompLaunch(ompBin()), "auth-broker", "logout", id], { ...lucidStart(), timeout: 4000 }); }
+        catch (e) { console.warn(`[auth] omp logout did not run: ${e instanceof Error ? e.message : String(e)}`); }
         disconnectCredential(id);
         setOauthMemory(forgetOauth(oauthMemory(), [id])); // P-AUTH.RELOGIN1: a deliberate sign-out never prompts a re-login
         return json({ ok: true, data: providerAuth() });
@@ -6466,7 +6590,7 @@ return Bun.serve({
         const pdText = typeof b.pdText === "string" ? b.pdText : undefined;
         return json({ ok: true, data: await trainerSetRole({ role, tasks, pdText }) });
       }
-      if (p === "/api/config") return json({ ok: true, data: await backend.getConfig() });
+      if (p === "/api/config") return json({ ok: true, ...(await backend.config(url.searchParams.get("fresh") === "1")) });
       // P-MODELDEF: the user's explicitly-chosen model (sticky default across launches). GET reads it;
       // POST {value} persists it ("" clears). The renderer sets it only on a genuine user pick.
       if (p === "/api/model/chosen") {
@@ -6519,6 +6643,16 @@ return Bun.serve({
         return json({ ok: true, data: { changed } });
       }
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
+      // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use: Main's folder for the Skills view, and a note
+      // for each folder with an agent whose set of files the user was not told about. POST: the user saw the note.
+      if (p === "/api/left-out") {
+        const folders = [...new Set([currentWorkspace(), ...(await fleet.status()).lanes.map((l) => l.cwd)])];
+        const found = await Promise.all(folders.map((f) => findLeftOut(f)));
+        if (req.method === "POST") { for (const items of found) if (items.length) await leftOutMemory.told(items); return json({ ok: true, data: {} }); }
+        const fresh = new Map<string, LeftOut>();
+        for (const items of found) if (await leftOutMemory.isNew(items)) for (const x of items) fresh.set(x.path, x);
+        return json({ ok: true, data: { items: found[0], note: fresh.size ? leftOutNote([...fresh.values()]) : null } });
+      }
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones
       // are written under .omp/skills/<slug>/SKILL.md, flagged ones are held for Security-panel review.
       if (p === "/api/skills/import" && req.method === "POST") {
@@ -7382,7 +7516,9 @@ return Bun.serve({
         if (managedJobsPolicy().lock && !(Object.keys(patch).length === 1 && patch.armed === false)) return json({ ok: false, error: JOBS_LOCKED });
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
-        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
+        const elsewhere = osTasks.refusal(current); // an edit or a disarm would take another install's task away
+        if (elsewhere) return json({ ok: false, error: elsewhere });
+        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, model: current.model, report: current.report === true, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
@@ -7413,6 +7549,8 @@ return Bun.serve({
         const id = String(b.id ?? "");
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const before = loadJobs();
+        const elsewhere = before.filter((j) => j.id === id).map(osTasks.refusal).find((r) => r !== null);
+        if (elsewhere) return json({ ok: false, error: elsewhere });
         const after = before.filter((j) => j.id !== id);
         if (after.length === before.length) return json({ ok: false, error: "no such job" });
         saveJobs(after);
@@ -7619,6 +7757,13 @@ return Bun.serve({
         rewarm();
         return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
       }
+      // docs/parity/lean-start.md: somebody is in front of the window. Answers once omp has the session open; without lean
+      // start there is nothing to do. With `keep` it only stays if it runs. UI token only.
+      if (p === "/api/needed" && req.method === "POST") {
+        if ((await readBody<{ keep?: unknown }>(req)).keep === true) { backend.keepAwake(); return json({ ok: true, data: { ready: false } }); }
+        try { await backend.needed(); return json({ ok: true, data: { ready: true } }); }
+        catch (e) { return json({ ok: false, error: clientError(e, "omp could not be started") }); }
+      }
       // P-ASKLUCID.SPEED1: the panel opened: open a warm side-completion session for the first question now. UI
       // token only, no body, nothing returned but ok; a failure just means the question opens its own session.
       if (p === "/api/ask-lucid/warm" && req.method === "POST") {
@@ -7741,7 +7886,7 @@ return Bun.serve({
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
       if (p === "/api/fleet/spawn" && req.method === "POST") {
-        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
+        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; patHost?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
         // lands INSIDE the folder the user picked in the OS dialog (or under ~/.omp/lucid-workspaces when
         // they picked none) and an existing clone is reused, so re-spawning the same repo is idempotent.
@@ -7751,11 +7896,12 @@ return Bun.serve({
         const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
         let cwd = String(b.cwd ?? "");
         if (repoUrl) {
-          let pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
+          const pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
           // P-REPO.1 (ADR-0406): a private repo the picker listed through the GitHub CLI sign-in clones with
-          // that same sign-in when no token was typed or saved for github.com.
-          if (!pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable()) pat = (await ghToken()) || undefined;
-          const c = await cloneRepo(repoUrl, pat, cwd || undefined);
+          // that same sign-in when no token was typed or saved for github.com. That token is bound to github.com
+          // by this check, so it skips the typed-token host rule (P-FLEET.L21) that `pat` + `patHost` go through.
+          const gh = !pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable() ? (await ghToken()) || undefined : undefined;
+          const c = gh ? await cloneWithToken(repoUrl, gh, cwd || undefined) : await cloneRepo(repoUrl, pat, cwd || undefined, typeof b.patHost === "string" ? b.patHost : undefined);
           if (!c.ok || !c.path) return json({ ok: true, data: { ok: false, reason: c.error || "git clone failed" } });
           cwd = c.path;
         }
@@ -7872,12 +8018,13 @@ return Bun.serve({
         const b = await readBody<{ laneId?: unknown }>(req);
         return json({ ok: true, data: await fleet.respawn(String(b.laneId ?? "")) });
       }
+      // `askId` is the `pendingApproval.id` the caller showed: only that request is answered.
       // P-FLEET.L6: answer carries an optional approval SCOPE - "session" remembers the pending ask's
       // kind for the lane's lifetime (only on an allow; the manager ignores scope on a deny, fail-closed).
       if (p === "/api/fleet/answer" && req.method === "POST") {
-        const b = await readBody<{ laneId?: unknown; allow?: unknown; scope?: unknown }>(req);
+        const b = await readBody<{ laneId?: unknown; askId?: unknown; allow?: unknown; scope?: unknown }>(req);
         if (b.scope !== undefined && b.scope !== "once" && b.scope !== "session") return json({ ok: false, error: `invalid scope "${String(b.scope)}"` });
-        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), b.allow === true, b.scope as "once" | "session" | undefined) });
+        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), typeof b.askId === "string" ? b.askId : "", b.allow === true, b.scope as "once" | "session" | undefined) });
       }
       // P-FLEET.L6: full auto-mode. laneId targets ONE lane; omitted applies to ALL lanes and persists
       // fleetAutoApprove as the default for new lanes. Turning auto ON anywhere is refused until the user
@@ -8227,7 +8374,9 @@ return Bun.serve({
       // P-COLLAB.3 (ADR-0192): live session sharing. `status` is the Share panel's poll; `start` mints a
       // room + view/full links + stands up the host (fail-closed if no relay is authorized); `stop` ends it.
       // `relay` GET/POST reads + configures the authorized relay (self-hosted default, public opt-in).
-      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), relay: effectiveRelay() } });
+      // P-COLLAB.22 (ADR-0847): `relay` is what the renderer's direct peer-to-peer host signals through, so it is
+      // handed out only when hosting policy approves it; otherwise `relayRefused` carries the reason.
+      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), ...relayForHosting(collabManager.authorizedRelay()), ...(collabShareEnded && !collabManager.active ? { shareEnded: collabShareEnded } : {}) } });
       // P-REMOTE.2c: the renderer pushes a fresh Firebase ID token for the GATED hosted relay. Token-gated like
       // every /api call; the token itself is never logged or echoed back (only whether one is now cached).
       if (p === "/api/collab/token" && req.method === "POST") {
@@ -8244,15 +8393,17 @@ return Bun.serve({
         collabFavModels = Array.isArray(b.favModels) ? b.favModels.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // fresh inbox per share
         try {
+          collabShareEnded = null;
           const status = await collabManager.start({ allowEdit: b.allowEdit === true });
           // P-COLLAB.18: audit the RELAY share start (metadata only).
           recordCollabShareStarted({ transport: "relay", access: status.allowEdit ? "edit" : "view", roomId: status.roomId, relaySource: status.relaySource });
           return json({ ok: true, data: status });
         }
-        catch (e) { return json({ ok: false, error: clientError(e, "could not start the share") }); }
+        catch (e) { return json({ ok: false, error: e instanceof RelayRefusedError ? e.message : clientError(e, "could not start the share") }); }
       }
       if (p === "/api/collab/stop" && req.method === "POST") {
         const prev = collabManager.status(); // capture the roomId/access before the share is torn down
+        collabShareEnded = null;
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null;
         const data = collabManager.stop("host ended the session");
         if (prev.active) recordCollabShareStopped({ transport: "relay", access: prev.allowEdit ? "edit" : "view", roomId: prev.roomId, relaySource: prev.relaySource });
@@ -8306,6 +8457,8 @@ return Bun.serve({
       if (p === "/api/collab/relay" && req.method === "GET") return json({ ok: true, data: { relay: collabRelayConfig() } });
       if (p === "/api/collab/relay" && req.method === "POST") {
         const b = await readBody<{ url?: unknown; publicOptIn?: unknown }>(req);
+        if (typeof b.url === "string" && b.url.trim() && !isRelayWsUrl(b.url.trim())) return json({ ok: false, error: "a relay address starts with ws:// or wss://" });
+        collabShareEnded = null;
         setCollabRelay({
           ...(typeof b.url === "string" ? { url: b.url } : {}),
           ...(typeof b.publicOptIn === "boolean" ? { publicOptIn: b.publicOptIn } : {}),
@@ -8340,6 +8493,15 @@ return Bun.serve({
         const authz = authorizeRelayConnect(endpoint, managedConfig().config);
         return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
       }
+      // P-COLLAB.22 (ADR-0847): the hosting relay check for the renderer's direct peer-to-peer share, asked
+      // again on each reconnect.
+      if (p === "/api/collab/authorize-host" && req.method === "POST") {
+        const b = await readBody<{ wsBase?: unknown }>(req);
+        const wsBase = String(b.wsBase ?? "").trim();
+        if (!wsBase) return json({ ok: false, error: "no relay endpoint" });
+        const authz = hostingRelayAuthzNow({ wsBase, httpBase: "", label: "", source: "external" }, servingRelayBase());
+        return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
+      }
       // P-COLLAB.18 (ADR-0204): the RENDERER hosts a direct-P2P share itself (RTCPeerConnection is renderer-only)
       // and can't write the audit log, so it reports its share/join lifecycle here. Fail-closed: the action is a
       // CLOSED set (recordCollabAudit refuses anything else) and the metadata is whitelisted - the renderer can
@@ -8347,6 +8509,7 @@ return Bun.serve({
       if (p === "/api/collab/audit" && req.method === "POST") {
         const b = await readBody<{ action?: unknown; meta?: unknown }>(req);
         const ok = recordCollabAudit(b.action, b.meta);
+        if (ok && b.action === "share_started") collabShareEnded = null; // P-COLLAB.22: a direct share started
         return json({ ok });
       }
       // P-COLLAB.7 (ADR-0193): the "be the relay" toggle - host the embedded relay on this device.
@@ -8416,7 +8579,7 @@ return Bun.serve({
       // P-GOAL.10 (ADR-0055): cross-run evaluation — success rate / avg iters / failure breakdown + recent runs.
       if (p === "/api/goal/stats") return json({ ok: true, data: backend.loopRunStats() });
       // P-GOAL.12 (ADR-0057): Pre-Flight Audit — git scopes for the picker, and the readiness/design pass.
-      if (p === "/api/goal/scopes") return json({ ok: true, data: backend.loopScopes() });
+      if (p === "/api/goal/scopes") return json({ ok: true, data: await backend.loopScopes() });
       if (p === "/api/goal/preflight" && req.method === "POST") {
         const b = await readBody<Record<string, unknown>>(req);
         const spec = {
@@ -8501,11 +8664,12 @@ return Bun.serve({
       // UI poll, which buried the single fact that mattered. Log the named cause once, then only count,
       // and tell the CLIENT the real reason so the UI can say it too (it is a boot/config fault, not a
       // leak: it names paths the user already owns, and never a credential).
-      if (ompUnrunnable && isOmpSpawnFailure(err)) {
+      const cannot = err instanceof StartFolderError ? err.message : isOmpSpawnFailure(err) ? ompUnrunnable : null;
+      if (cannot) {
         ompFailures++;
-        if (ompFailures === 1) console.error(`[dev] ${p}: the omp agent cannot be started\n${ompUnrunnable}`);
+        if (ompFailures === 1) console.error(`[dev] ${p}: the omp agent cannot be started\n${cannot}`);
         else if (ompFailures % 100 === 0) console.error(`[dev] the omp agent still cannot be started (${ompFailures} requests affected)`);
-        return json({ ok: false, error: "the omp agent cannot be started", detail: ompUnrunnable });
+        return json({ ok: false, error: "the omp agent cannot be started", detail: cannot });
       }
       if (err instanceof SettingsNotSaved) return json({ ok: false, error: err.message }); // written for the user
       console.error(`[dev] ${p}:`, err);
@@ -8516,25 +8680,25 @@ return Bun.serve({
 });
 } catch (err) {
   const e = err as NodeJS.ErrnoException;
-  if (e?.code !== "EADDRINUSE" && !/is port \d+ in use/i.test(e?.message ?? "")) throw err; // not ours to explain
+  if (SOCKET || e?.code !== "EADDRINUSE" && !/is port \d+ in use/i.test(e?.message ?? "")) throw err; // not ours to explain
   console.error(
     `[engine] FATAL: cannot start - port ${PORT} is already in use (EADDRINUSE). Another process is ` +
     `listening on 127.0.0.1:${PORT}; most often that is a leftover ${basename(process.execPath)} from a ` +
-    `previous session. End it and relaunch, or set LUCID_PORT to a free port for a separate instance.`,
+    `previous session. End it and relaunch, or set ${PUBLIC_PORT === null ? "LUCID_PORT to a free port for a separate instance" : "PORT, the engine's own port, to a free one (0 picks one)"}.`,
   );
   process.exit(ENGINE_EXIT_PORT_BUSY);
 }
 }
 
 // P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
-// One 0600 file per bound port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
+// One 0600 file per given-out port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
 // pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)
 // mint the nonce here - /api/health reads process.env each request, and the nonce is deliberately
 // non-secret (it proves launch identity, gates nothing else). Removed on every exit path the whisper/fleet
 // handlers already cover (SIGINT/SIGTERM re-enter process.exit, which fires "exit").
 if (!process.env.LUCID_ENGINE_NONCE) process.env.LUCID_ENGINE_NONCE = randomBytes(16).toString("hex");
-const ENGINE_PORT: number = server.port ?? PORT; // Bun types port as optional (unix-socket servers); a TCP bind always has one
+const ENGINE_PORT: number = PUBLIC_PORT ?? server.port ?? PORT; // the port given out; Bun types port as optional (unix-socket servers), a TCP bind always has one
 const DISCOVERY_PATH = discoveryPath(discoveryDir(process.env), ENGINE_PORT);
 // ADR-0503: the nonce-only record (no UI token) for controller clients, owner-only by default; shared with
 // LUCID_DISCOVERY_NONCE_GROUP (0640) in LUCID_DISCOVERY_NONCE_DIR when the operator names them.
@@ -8561,28 +8725,28 @@ try {
   // Fail-closed: an unknown group or a refused chown publishes no record, never a wrongly shared one.
   console.error(`[discovery] could not publish ${NONCE_PATH}: ${String(err)}`);
 }
-process.on("exit", () => { removeDiscovery(DISCOVERY_PATH); removeDiscovery(NONCE_PATH); });
+process.on("exit", () => { removeOwnDiscovery(DISCOVERY_PATH); removeOwnDiscovery(NONCE_PATH); });
 publishLocalAgentManifest(ENGINE_PORT);
 
-// P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (real bound port + token) for the
+// P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (the given-out port + token) for the
 // agent's preview_screenshot tool to fetch the cached shot. omp is spawned later (lazily, by acp_backend in
 // THIS process) and inherits process.env, so setting it here — after the server binds — is enough; no
 // ACPClient env plumbing needed. 127.0.0.1 (not localhost) matches the loopback bind.
-process.env.LUCID_PREVIEW_SHOT_URL = `http://127.0.0.1:${server.port}/api/preview/shot?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_SHOT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/shot?t=${AGENT_TOKEN}`;
 // P-PREVIEW.6b (ADR-0153): the agent's preview_inspect tool GETs this (with ?selector=&what=) to read the DOM.
-process.env.LUCID_PREVIEW_INSPECT_URL = `http://127.0.0.1:${server.port}/api/preview/inspect?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_INSPECT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/inspect?t=${AGENT_TOKEN}`;
 // P-PREVIEW.6c (ADR-0153): preview_click / preview_type GET this (with ?action=&selector=&value=) to act.
-process.env.LUCID_PREVIEW_ACT_URL = `http://127.0.0.1:${server.port}/api/preview/act?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_ACT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/act?t=${AGENT_TOKEN}`;
 // P-PREVIEW.11 (ADR-0308): preview_open POSTs {path} here so the panel opens from the TOOL's own call.
 // The old path (acp_backend matching "preview_open: <path>" in the ACP title) is dead under intent
 // tracing, which rewrites that title to the model's intent prose; it stays only as a fallback.
-process.env.LUCID_PREVIEW_OPEN_URL = `http://127.0.0.1:${server.port}/api/preview/open?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_OPEN_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/open?t=${AGENT_TOKEN}`;
 // ADR-0220: the `knowledge_search` tool (omp subprocess) POSTs the user's query here to ground on the local
 // compiled knowledge base. Token'd URL, same pattern as the preview tools; retrieval returns delimited untrusted DATA.
-process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${server.port}/api/kb/retrieve?t=${AGENT_TOKEN}`;
+process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kb/retrieve?t=${AGENT_TOKEN}`;
 // P-FLEET.L1: the master agent's fleet_status tool (omp subprocess) GETs this to see local lane status -
 // metadata only (lane replies render in the fleet dashboard, never through this URL).
-process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${server.port}/api/fleet/status?t=${AGENT_TOKEN}`;
+process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/fleet/status?t=${AGENT_TOKEN}`;
 startLiveHeartbeat(); // P-SESS-ARCHIVE.1 (ADR-0517): tell other engines which sessions must not be archived
 scheduleAutoArchive(); // P-SESS-ARCHIVE.1: only does anything while the rule is on
 scheduleAskLucidSweep(); // P-ASKLUCID.5 (ADR-0586): Ask Lucid's throwaway sessions do not pile up on disk
@@ -8590,45 +8754,45 @@ scheduleAttachmentSweep(); // P-ATTACH.1 (ADR-0598): staged attachment copies ar
 // P-SANDBOX.8: the sandbox_grant_dir tool (omp subprocess) POSTs its user-approved {path,mode,reason}
 // claim here. Same token'd convention as LUCID_FLEET_STATUS_URL; the endpoint applies NOTHING without a
 // fresh matching approval parked by the desktop's grant dialog (fail-closed, defense in depth).
-process.env.LUCID_SANDBOX_GRANT_URL = `http://127.0.0.1:${server.port}/api/sandbox/grant?t=${AGENT_TOKEN}`;
+process.env.LUCID_SANDBOX_GRANT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/sandbox/grant?t=${AGENT_TOKEN}`;
 // P-SECRET-INTAKE.1 (ADR-0476): request_secret. Not in process.env (security review SECRET-INTAKE-REQUESTER-SPOOF):
 // only the master spawn gets the URL and its own token (acp_backend.ts, secret_routes.masterSecretRequestEnv).
-configureSecretRequestEndpoint(`http://127.0.0.1:${server.port}`);
+configureSecretRequestEndpoint(`http://127.0.0.1:${ENGINE_PORT}`);
 // P-SANDBOX.17 (ADR-0399): tools/git-broker/git_shim.ts POSTs the contained agent's git calls here.
-process.env.LUCID_GIT_URL = `http://127.0.0.1:${server.port}/api/git/exec?t=${AGENT_TOKEN}`;
+process.env.LUCID_GIT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/git/exec?t=${AGENT_TOKEN}`;
 // P-EVAL.4 (ADR-0318): the tool_meta extension POSTs {id,name,ok?} here for every tool call, because the
 // real tool name exists ONLY inside omp's hook API - the ACP update carries a coarse `kind` and an
 // intent-shadowed title. Unset means the extension self-skips, and reports fall back to the coarse kind.
-process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta?t=${AGENT_TOKEN}`;
+process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${ENGINE_PORT}/api/tool/meta?t=${AGENT_TOKEN}`;
 // P-JEV.2 (ADR-0377): the judgment extension POSTs every typed judgment (question, answers, backend,
 // latency, error) here, because omp records none of them and has no hook for them. Unset means the
 // extension self-skips and the chat draws no judgment row.
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
-process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
+process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
-process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
-process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
+process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/usage/limits/report?t=${AGENT_TOKEN}`;
+process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
 // through these. Both fail closed when the vault is locked: recall returns no hits and retain refuses,
 // so a locked vault can never be mistaken for an empty one (which would teach the model it has no memory)
 // nor silently swallow a write (which would teach it that it does).
-process.env.LUCID_KG_RECALL_URL = `http://127.0.0.1:${server.port}/api/kg/recall?t=${AGENT_TOKEN}`;
-process.env.LUCID_KG_RETAIN_URL = `http://127.0.0.1:${server.port}/api/kg/retain?t=${AGENT_TOKEN}`;
+process.env.LUCID_KG_RECALL_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kg/recall?t=${AGENT_TOKEN}`;
+process.env.LUCID_KG_RETAIN_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kg/retain?t=${AGENT_TOKEN}`;
 // Design suite: design_read / design_apply / design_request (harness/omp/design_extension.ts). Creator builds
 // only: without LUCID_DESIGN_OPS_URL the extension registers nothing, so other flavors never see the tools.
 if (BUILD.creatorBuild) {
-  process.env.LUCID_DESIGN_MANIFEST_URL = `http://127.0.0.1:${server.port}/api/creator/design/manifest?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DESIGN_OPS_URL = `http://127.0.0.1:${server.port}/api/creator/design/ops?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DESIGN_RESULT_URL = `http://127.0.0.1:${server.port}/api/creator/design/ops/result?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_MANIFEST_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/manifest?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_OPS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/ops?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_RESULT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/ops/result?t=${AGENT_TOKEN}`;
   // CREATOR-DRIFT: drift_status / drift_read / drift_apply / drift_export (harness/omp/drift_extension.ts).
-  process.env.LUCID_DRIFT_STATUS_URL = `http://127.0.0.1:${server.port}/api/creator/drift/status?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DRIFT_CALL_URL = `http://127.0.0.1:${server.port}/api/creator/drift/call?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DRIFT_LIBRARY_URL = `http://127.0.0.1:${server.port}/api/creator/drift/library?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_STATUS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/status?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_CALL_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/call?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_LIBRARY_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/library?t=${AGENT_TOKEN}`;
   // CREATOR-OPENFILM (ADR-0457): openfilm_look / openfilm_render / openfilm_job (harness/omp/openfilm_extension.ts).
   // The job URL already carries ?t=; callers append &jobId=<encoded id>.
-  process.env.LUCID_OPENFILM_LOOK_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/look?t=${AGENT_TOKEN}`;
-  process.env.LUCID_OPENFILM_RENDER_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/render?t=${AGENT_TOKEN}`;
-  process.env.LUCID_OPENFILM_JOB_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/job?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_LOOK_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/look?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_RENDER_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/render?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_JOB_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/job?t=${AGENT_TOKEN}`;
   // CREATOR-IMG2THREEJS (ADR-0562): img2threejs_* (harness/omp/img2threejs_extension.ts). A flag, not a URL: the
   // tools are pure and in-process, so there is no engine route for them to call. Unset outside Creator builds.
   process.env.LUCID_IMG2THREEJS = "1";
@@ -8638,20 +8802,20 @@ if (BUILD.creatorBuild) {
 // token'd drain endpoint (same pattern as LUCID_FLEET_STATUS_URL - /api requires the per-launch token,
 // which a child can only carry as ?t=). Per-child LUCID_INTERJECT_TARGET rides the spawn env overlay
 // (interjectChildEnv in acp_backend.ts for the master, the fleet env dep above for lanes).
-process.env.LUCID_DEV_URL = `http://127.0.0.1:${server.port}`;
-process.env.LUCID_INTERJECT_URL = `http://127.0.0.1:${server.port}/api/interject/pending?t=${AGENT_TOKEN}`;
+process.env.LUCID_DEV_URL = `http://127.0.0.1:${ENGINE_PORT}`;
+process.env.LUCID_INTERJECT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/interject/pending?t=${AGENT_TOKEN}`;
 // P-OWN.1: the checkin_* tools and the commit gate, one complete token'd URL each (the child appends
 // `&target=...` and the rest). Per-child identity is LUCID_INTERJECT_TARGET, as for the notes.
-process.env.LUCID_CHECKIN_PEERS_URL = `http://127.0.0.1:${server.port}/api/checkout/peers?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKIN_SEND_URL = `http://127.0.0.1:${server.port}/api/checkin?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKIN_REPLY_URL = `http://127.0.0.1:${server.port}/api/checkin/reply?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKOUT_GATE_URL = `http://127.0.0.1:${server.port}/api/checkout/gate?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKOUT_WRITE_URL = `http://127.0.0.1:${server.port}/api/checkout/write?t=${AGENT_TOKEN}`; // P-WAIT.1
+process.env.LUCID_CHECKIN_PEERS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/peers?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKIN_SEND_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkin?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKIN_REPLY_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkin/reply?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKOUT_GATE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/gate?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKOUT_WRITE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/write?t=${AGENT_TOKEN}`; // P-WAIT.1
 // P-BROWSER.1 (wave 2): the omp child's browser_* tools reach the agent-browser routes through this
 // token'd BASE (the extension appends /open, /capture, /scroll, /close, /shot and keeps the ?t=).
 // Gated on LUCID_MAIN_TOKEN: without the Electron main there is no window executor, so the env stays
 // unset and browser_extension.ts skips registration entirely (bun-only / plain-browser dev runs).
-if (HAS_MAIN) process.env.LUCID_BROWSER_URL = `http://127.0.0.1:${server.port}/api/browser?t=${AGENT_TOKEN}`;
+if (HAS_MAIN) process.env.LUCID_BROWSER_URL = `http://127.0.0.1:${ENGINE_PORT}/api/browser?t=${AGENT_TOKEN}`;
 
 // Build recall once at startup — the FIRST session is created lazily on the first /api/chat (never
 // via /api/newSession), so this is what carries prior-session facts into it. Best-effort; the omp
@@ -8670,12 +8834,15 @@ backend.startAutomationScheduler();
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
-{
-  const jobs = loadJobs();
-  if (jobs.length) {
+async function startJobs(): Promise<void> {
+  if (loadJobs().length) {
+    // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
+    keyVaultStatus();
+    while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }
+    const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
+    const r = osTasks.reconcile(jobs, { launcher });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {
@@ -8684,14 +8851,15 @@ backend.startAutomationScheduler();
       }
     }
   }
+  jobScheduler.start();
 }
-jobScheduler.start();
+void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
 // Detached (the bind never waits), idempotent (a host that is already ready is not touched), and it never loads the
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
 // A failure is logged, never fatal.
 function relayHostDeps(): RelayHostDeps {
-  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand, beside: !!JOB_TASK_OWNER });
 }
 void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })
@@ -8719,7 +8887,8 @@ void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
-console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${server.port}\n`);
+console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${ENGINE_PORT}\n`);
+if (PUBLIC_PORT !== null && !SOCKET) console.log(`[engine] listening on private port ${server.port}, given out as ${PUBLIC_PORT}`);
 
 /** P-SANDBOX.12 (ADR-0390): the facts the panel's sandbox switch is drawn from (see sandbox_control.ts). */
 function sandboxControlNow(): SandboxControlView {

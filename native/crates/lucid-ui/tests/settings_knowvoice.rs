@@ -18,7 +18,7 @@ use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastTone;
 use serde_json::Value;
-use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, show_card};
+use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, show_card};
 
 fn kv(name: &str) -> String {
     fixture(&format!("knowvoice/{name}"))
@@ -367,6 +367,9 @@ fn voice_shows_key_engines_whisper_and_voices() {
 fn turning_auto_speak_off_clears_conversation() {
     let e = voice_engine().post("/api/voice-settings", &kv("voice-settings-dots.json"));
     let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud")
+        .scroll_to_me();
+    h.run();
     h.get_by_label_contains("Read every reply aloud").click();
     h.run();
     let b = body(&h, "/api/voice-settings");
@@ -485,15 +488,42 @@ fn elevenlabs_key_saves_through_the_engine() {
 fn removing_a_whisper_model_posts_its_tier() {
     let e = voice_engine().post("/api/whisper/remove", &kv("whisper-remove.json"));
     let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
-    let removes = h.get_all_by_label("Remove").count();
+    let removes = h.get_all(saying("Remove")).count();
     assert_eq!(removes, 2, "tiny and medium are installed, neither in use");
-    h.get_all_by_label("Remove").nth(1).unwrap().click();
+    h.get_all(saying("Remove")).nth(1).unwrap().click();
     h.run();
     assert_eq!(body(&h, "/api/whisper/remove")["tier"], "medium");
     assert_eq!(
         toasts(&h)[0].1,
         "The medium weights were deleted from disk."
     );
+}
+
+#[test]
+fn a_model_keeps_its_remove_when_the_one_above_it_goes() {
+    let removes = |status: &str| {
+        let e = FakeEngine::default()
+            .get("/api/auth", &kv("auth-status.json"))
+            .get("/api/voice-settings", &kv("voice-settings.json"))
+            .get("/api/voices", &kv("voices.json"))
+            .get("/api/whisper/status", status)
+            .get("/api/voice/endpoints", &kv("voice-endpoints.json"));
+        let h = open(lucid_dark(), WIDE, e, "voice", "voice");
+        let ids: Vec<_> = h
+            .get_all(saying("Remove"))
+            .map(|n| n.accesskit_node().id())
+            .collect();
+        ids
+    };
+    let both = kv("whisper-status.json");
+    let tiny = r#""label":"Tiny (75 MB)","runnable":true,"installed":true"#;
+    assert!(both.contains(tiny));
+    let gone = r#""label":"Tiny (75 MB)","runnable":true,"installed":false"#;
+    let medium_only = both.replacen(tiny, gone, 1);
+    let all = removes(&both);
+    assert_eq!(all.len(), 2);
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(removes(&medium_only), all[1..], "each model keeps its own");
 }
 
 fn dots_engine() -> FakeEngine {
@@ -513,6 +543,8 @@ fn pasted_endpoint_imports_or_is_rejected() {
     ] {
         let e = dots_engine().post("/api/voice/endpoints/import", &kv(fx));
         let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+        h.get_by_label("Endpoint JSON").scroll_to_me();
+        h.run();
         h.get_by_label("Endpoint JSON").click();
         h.get_by_label("Endpoint JSON")
             .type_text("{\"id\":\"dgx-b\"}");

@@ -5,12 +5,13 @@
 // I/O is injected, so success / HTTP-error / HTML-error-page cases are exercised with no network or fs.
 
 import { describe, expect, it } from "bun:test";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer, type BinResolveIO, type DownloadIO } from "./whisper_manager.ts";
+import { downloadWhisperModel, leftWhisperServers, resolveWhisperBin, spawnWhisperServer, type BinResolveIO, type DownloadIO } from "./whisper_manager.ts";
 import type { WhisperProc } from "./whisper_runtime.ts";
-import { WHISPER_MODELS } from "./whisper_install.ts";
+import { WHISPER_MODELS, whisperServerArgs } from "./whisper_install.ts";
 
 function binIO(over: Partial<BinResolveIO> = {}): BinResolveIO {
   return { env: {}, exists: () => false, which: () => null, platform: "darwin", ...over };
@@ -107,6 +108,40 @@ describe("local Whisper assets and native processes", () => {
       expect(reason.length).toBeLessThan(2200);
     } finally { proc.kill(); }
   });
+});
+
+describe.skipIf(process.platform !== "linux")("leftWhisperServers", () => {
+  it("names a server once the engine that started it has ended", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid whisper left "));
+    const server = join(root, "server.js");
+    writeFileSync(server, "setTimeout(() => {}, 60_000);");
+    // An engine that starts a server, says its process id and ends when it is told to.
+    const engine = join(root, "engine.ts");
+    writeFileSync(engine, `import { spawnWhisperServer } from ${JSON.stringify(join(import.meta.dir, "whisper_manager.ts"))};
+      console.log(spawnWhisperServer(process.execPath, [${JSON.stringify(server)}, ...JSON.parse(process.argv[2])]).pid);
+      setInterval(() => {}, 1_000);`);
+    const started: { engine: Bun.Subprocess; pid: number }[] = [];
+    const start = async (args: string[]) => {
+      const e = Bun.spawn([process.execPath, engine, JSON.stringify(args)], { stdout: "pipe" });
+      const { value } = await e.stdout.getReader().read();
+      started.push({ engine: e, pid: Number(new TextDecoder().decode(value)) });
+      return started.at(-1)!;
+    };
+    const named = (pid: number) => leftWhisperServers().includes(pid);
+    try {
+      const [left, runs] = [await start(whisperServerArgs("/m/a.bin", 1)), await start(whisperServerArgs("/m/a.bin", 1))];
+      const other = await start(["--port", "1"]);
+      expect([left, runs, other].map((s) => named(s.pid))).toEqual([false, false, false]);
+      for (const s of [left, other]) { s.engine.kill("SIGKILL"); await s.engine.exited; }
+      expect([left, runs, other].map((s) => named(s.pid))).toEqual([true, false, false]);
+      // One that the user started has no engine in its environment.
+      const own = spawn("sh", ["-c", 'exec "$@"', "sh", process.execPath, server, ...whisperServerArgs("/m/a.bin", 1)], { stdio: "ignore" });
+      try { await Bun.sleep(200); expect(named(own.pid!)).toBe(false); } finally { own.kill(); }
+    } finally {
+      for (const s of started) { s.engine.kill("SIGKILL"); try { process.kill(s.pid, "SIGKILL"); } catch { /* gone */ } }
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 async function nativeFailure(proc: WhisperProc): Promise<string> {

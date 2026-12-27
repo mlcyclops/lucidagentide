@@ -23,6 +23,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { delimiter as PATH_SEP, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin, type OmpResolution } from "./omp_bin.ts"; // P-OMP-BOOT.1/.2: ONE probed omp resolver
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
@@ -121,7 +122,7 @@ export function findUv(): string | null {
 function ompRuns(candidate: string, bunDir: string | null): boolean | "timeout" {
   try {
     const env = bunDir ? { ...process.env, PATH: [bunDir, process.env.PATH ?? ""].join(PATH_SEP) } : process.env;
-    return nodeProbeVerdict(spawnSync(candidate, ["--version"], { stdio: "ignore", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true, env }));
+    return nodeProbeVerdict(spawnSync(candidate, ["--version"], { ...lucidStart(env, app.getPath("userData")), stdio: "ignore", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true }));
   } catch { return false; } // EPERM / ENOENT / EACCES all mean "cannot run this one"
 }
 
@@ -151,6 +152,8 @@ let ompResolutionCache: OmpResolution | null = null;
 export function ompResolution(forget = false): OmpResolution {
   if (forget) ompResolutionCache = null;
   if (ompResolutionCache) return ompResolutionCache;
+  try { startFolder(app.getPath("userData")); } // ADR-0858: the reason for the boot report; inside the probe it would read as "no omp"
+  catch (e) { return ompResolutionCache = { bin: "", proven: false, rejected: [], timedOut: [], reason: (e as Error).message }; }
   const bunPath = resolveBun();
   ompResolutionCache = resolveOmpBin(
     {
@@ -179,7 +182,7 @@ function run(cmd: string, args: string[], extraEnv: Record<string, string> = {})
   return new Promise((resolve, reject) => {
     // windowsHide + piped (not inherited) stdio so provisioning never flashes a console window
     // in the packaged GUI app; output is forwarded for terminal/dev runs.
-    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, ...extraEnv } });
+    const p = spawn(cmd, args, { ...lucidStart({ ...process.env, ...extraEnv }, app.getPath("userData")), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     p.stdout?.on("data", (d) => process.stdout.write(d));
     p.stderr?.on("data", (d) => process.stderr.write(d));
     p.on("error", reject);

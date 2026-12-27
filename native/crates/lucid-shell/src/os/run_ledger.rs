@@ -12,10 +12,15 @@
 //!
 //! Two keys of its own, written only when there is something in them: `earlierEngines` (records like `engine`) and
 //! `children` (`pid, startedAt, name`). An entry that cannot be read is skipped; the rest still counts.
+//!
+//! On Linux it also says when the main process and the engines started in clock ticks since boot (`mainStartTicks`,
+//! `startTicks`), with the boot they count from (`bootId`). Unlike `startedAt` they stay when the clock is set, so they
+//! decide where they are known. Without them, or on another boot, the start times decide.
 
 use std::path::{Path, PathBuf};
 
 use lucid_base::leftover_reaper::{ChildRecord, ProcRow, START_TOLERANCE_MS};
+use lucid_base::processes::boot_id;
 use lucid_base::run_ledger::EngineRecord;
 use serde_json::{Map, Value};
 
@@ -36,6 +41,8 @@ pub struct RunLedger {
     pub main_pid: u32,
     /// When the main process started, epoch ms.
     pub main_started_at: f64,
+    /// The same in clock ticks since boot, for a process of this boot (Linux).
+    pub main_start_ticks: Option<u64>,
     /// The port the engine binds.
     pub port: u16,
     /// The app version ("" when the file had none).
@@ -86,6 +93,7 @@ fn engine_record(e: &Map<String, Value>) -> Option<EngineRecord> {
     Some(EngineRecord {
         pid: u64::from(pid(e.get("pid"))?),
         started_at: time(e.get("startedAt"))?,
+        start_ticks: e.get("startTicks").and_then(Value::as_u64),
         exe: exe.filter(|s| !s.is_empty())?.to_owned(),
     })
 }
@@ -120,6 +128,7 @@ impl RunLedger {
         Self {
             main_pid,
             main_started_at,
+            main_start_ticks: None,
             port,
             app_version: app_version.to_owned(),
             engine: None,
@@ -148,9 +157,10 @@ impl RunLedger {
             EngineField::Record(e) => Some(e),
             EngineField::Malformed => return None,
         };
-        Some(Self {
+        let mut ledger = Self {
             main_pid,
             main_started_at,
+            main_start_ticks: r.get("mainStartTicks").and_then(Value::as_u64),
             port: u16::try_from(port).ok()?,
             app_version: r
                 .get("appVersion")
@@ -161,7 +171,16 @@ impl RunLedger {
             earlier: entries(r.get("earlierEngines"), engine_record),
             children: entries(r.get("children"), child_record),
             clean,
-        })
+        };
+        let boot = r.get("bootId").and_then(Value::as_str);
+        if boot.is_none() || boot != boot_id().as_deref() {
+            // Ticks of another boot say nothing about a process of this one.
+            ledger.main_start_ticks = None;
+            for engine in ledger.engine.iter_mut().chain(&mut ledger.earlier) {
+                engine.start_ticks = None;
+            }
+        }
+        Some(ledger)
     }
 
     /// The JSON object, keys in the TS order.
@@ -176,6 +195,9 @@ impl RunLedger {
             let mut o = Map::new();
             o.insert("pid".into(), e.pid.into());
             o.insert("startedAt".into(), js_number(e.started_at));
+            if let Some(ticks) = e.start_ticks {
+                o.insert("startTicks".into(), ticks.into());
+            }
             o.insert("exe".into(), e.exe.clone().into());
             Value::Object(o)
         };
@@ -201,6 +223,16 @@ impl RunLedger {
             let list = self.children.iter().map(child).collect();
             m.insert("children".into(), Value::Array(list));
         }
+        let mut ticks = self.main_start_ticks;
+        if let Some(ticks) = ticks {
+            m.insert("mainStartTicks".into(), ticks.into());
+        }
+        for engine in self.engine.iter().chain(&self.earlier) {
+            ticks = ticks.or(engine.start_ticks);
+        }
+        if let Some(id) = ticks.and_then(|_| boot_id()) {
+            m.insert("bootId".into(), id.into());
+        }
         Value::Object(m)
     }
 
@@ -216,12 +248,14 @@ impl RunLedger {
     }
 
     /// Whether the main process of this ledger still runs, so its engine is in use and not a leftover. A process that
-    /// started after the ledger was written only has the same pid. An unknown start time counts as running.
+    /// started after the ledger was written only has the same pid. An unknown start counts as running.
     pub fn main_is_running(&self, rows: &[ProcRow]) -> bool {
-        rows.iter().filter(|r| r.pid == self.main_pid).any(|r| {
-            r.started_at
-                .is_none_or(|s| s <= self.main_started_at + START_TOLERANCE_MS)
-        })
+        let same = |r: &ProcRow| match (self.main_start_ticks, r.start_ticks, r.started_at) {
+            (Some(then), Some(now), _) => then == now,
+            (_, _, Some(now)) => now <= self.main_started_at + START_TOLERANCE_MS,
+            _ => true,
+        };
+        rows.iter().any(|r| r.pid == self.main_pid && same(r))
     }
 
     /// The same ledger marked clean (`markClean`).
@@ -298,6 +332,7 @@ mod tests {
         EngineRecord {
             pid: 4242,
             started_at: 1_700_000_000_500.0,
+            start_ticks: None,
             exe: "/usr/bin/bun".into(),
         }
     }
@@ -322,6 +357,7 @@ mod tests {
             name: "lucid-app".into(),
             exe: None,
             command: None,
+            argv0: None,
             started_at,
             start_ticks: None,
             holder: false,
@@ -334,6 +370,44 @@ mod tests {
         assert!(l.main_is_running(&[row(10, None)]));
         // The pid was given to a program that started later.
         assert!(!l.main_is_running(&[row(10, Some(1_700_000_060_000.0))]));
+
+        // The clock was set a minute forward since: the ticks still name the same process, and only it.
+        let l = RunLedger {
+            main_start_ticks: Some(7),
+            ..l
+        };
+        let ticks = |ticks| ProcRow {
+            start_ticks: Some(ticks),
+            ..row(10, Some(1_700_000_060_000.0))
+        };
+        assert!(l.main_is_running(&[ticks(7)]));
+        assert!(!l.main_is_running(&[ticks(8)]));
+    }
+
+    /// Ticks count from a boot: they read back on the same one only.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn start_ticks_read_back_on_the_same_boot_only() {
+        let with = |start_ticks| EngineRecord {
+            start_ticks,
+            ..engine()
+        };
+        let mut l = RunLedger::fresh(10, 1_700_000_000_000.0, 5319, "1");
+        l.main_start_ticks = Some(6);
+        l.engine = Some(with(Some(7)));
+        l.earlier = vec![with(Some(8)), with(None)];
+        let text = l.serialize();
+        assert_eq!(RunLedger::parse(&text), Some(l.clone()));
+
+        let id = boot_id().expect("a boot id");
+        let mut without = l;
+        without.main_start_ticks = None;
+        without.engine = Some(engine());
+        without.earlier = vec![engine(), engine()];
+        for other in [text.replace(&id, "another"), text.replace("bootId", "x")] {
+            assert_eq!(RunLedger::parse(&other), Some(without.clone()), "{other}");
+        }
+        assert!(!without.serialize().contains("bootId"));
     }
 
     #[test]

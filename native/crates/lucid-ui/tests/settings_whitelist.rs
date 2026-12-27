@@ -17,7 +17,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use serde_json::{Value, json};
-use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, show_card};
+use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, show_card};
 
 fn engine(list: &str, posture: &str) -> FakeEngine {
     FakeEngine::default()
@@ -104,7 +104,7 @@ fn entries_show_their_badges() {
     ] {
         h.get_by_label(text);
     }
-    assert_eq!(h.get_all_by_label("Remove").count(), 4);
+    assert_eq!(h.get_all(saying("Remove")).count(), 4);
     assert_eq!(h.get_all_by_label("internal").count(), 2);
     assert_eq!(h.get_all_by_label("IP").count(), 2);
     assert!(
@@ -272,7 +272,7 @@ fn remove_posts_the_id_and_toasts() {
     let e = engine("list", "posture-enforced")
         .post("/api/whitelist/remove", &fixture("whitelist/ok.json"));
     let mut h = open(lucid_dark(), WIDE, e);
-    h.get_all_by_label("Remove")
+    h.get_all(saying("Remove"))
         .nth(1)
         .expect("second row")
         .click();
@@ -293,7 +293,7 @@ fn load_failure_is_shown() {
         )
         .fail(lucid_ui::areas::Method::Get, "/api/whitelist", "boom");
     let h = open(lucid_dark(), WIDE, e);
-    h.get_by_label("Could not load this card.");
+    h.get_by_label_contains("Could not load this card.");
 }
 
 /// SETTINGS-337: with "Allow all" on and no managed lock the list and form draw at 0.55 opacity

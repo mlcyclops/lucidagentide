@@ -17,8 +17,13 @@ const say = (s: string) => process.stdout.write(`@@${s}\n`);
 let release = () => { /* nothing held */ };
 let then = "take";
 
+// "throw" fails on purpose: the report of that one error is left out, because a log reader takes it for a failed test.
+const onPurpose = new Error("this helper fails on purpose");
+const report = console.error;
+console.error = (...what: unknown[]) => { if (!what.includes(onPurpose)) report(...what); };
+
 function onSecond(argv: string[]): boolean {
-  if (then === "throw") throw new Error("asked to");
+  if (then === "throw") throw onPurpose;
   if (then === "slow") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   say(`${then === "refuse" ? "refused" : "second"} ${argv.join(" ")}`);
   return then !== "refuse";

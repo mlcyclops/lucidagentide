@@ -11,6 +11,7 @@
 // side process; only the side process follows `agent` and `prompts`, the chat answers "from the chat".
 
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
+import { reportStarted } from "./fake_started.ts";
 import { join } from "node:path";
 
 export type Step =
@@ -107,7 +108,11 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         return;
       case "session/new":
         if (agent.new === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no session" } })); return; }
-        if (agent.new !== "hang") ok(agent.new === "no_id" ? {} : { [agent.new === "as_id" ? "id" : "sessionId"]: `s${++sessions}` });
+        if (agent.new === "hang") return;
+        if (agent.new === "no_id") { ok({}); return; }
+        sessions++;
+        reportStarted(`s${sessions}`);
+        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}` });
         return;
       case "session/set_config_option":
         if (agent.settle_model === "hang") return;

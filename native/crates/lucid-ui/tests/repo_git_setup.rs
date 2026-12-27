@@ -4,6 +4,8 @@
 //! The workspace setup offer (WORKSPACE-392..406), driven through the whole window against a fake
 //! engine: a folder is opened from Settings, then the dialog and the result toast.
 
+mod lockdown_off;
+
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use egui::accesskit::Role;
@@ -80,6 +82,9 @@ impl Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let mut w = lock(&self.0);
         let body = call.body.clone().unwrap_or_default();
         w.calls.push((call.path.clone(), body));

@@ -115,6 +115,14 @@ impl TypeStyle {
         self
     }
 
+    /// The same style inside a button or input, where the browser resets line height and letter spacing.
+    #[must_use]
+    pub const fn in_control(mut self) -> Self {
+        self.line = Line::Normal;
+        self.spacing = 0.0;
+        self
+    }
+
     /// The same style in capitals.
     #[must_use]
     pub const fn upper(mut self) -> Self {

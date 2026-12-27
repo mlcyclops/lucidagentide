@@ -11,7 +11,7 @@
 // and ships in every tag from v1.11.8 onward.
 
 import { describe, expect, test } from "bun:test";
-import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpRunProbe } from "./omp_bin.ts";
+import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -42,6 +42,17 @@ describe("ompCandidates", () => {
     expect(ompCandidates(input({ pathBin: null }))).toEqual(["/home/n/.bun/bin/omp"]);
     // nothing anywhere: the answer is still an absolute path, so the spawn fails naming it
     expect(resolveOmpBin(input({ pathBin: null }), () => false).bin).toBe("/home/n/.bun/bin/omp");
+  });
+
+  test("LUCID_OMP_ONLY leaves that one omp and no fallback; without it nothing changes", () => {
+    const all = input({ envBin: "/opt/omp", installed: ["/x/omp"] });
+    expect(ompCandidates({ ...all, only: " /pkg/omp " })).toEqual(["/pkg/omp"]);
+    expect(resolveOmpBin({ ...all, only: "/pkg/omp" }, () => false)).toMatchObject({ bin: "/pkg/omp", proven: false });
+    for (const only of [undefined, "", "  "]) expect(ompCandidates({ ...all, only })).toEqual(ompCandidates(all));
+    const before = process.env.LUCID_OMP_ONLY;
+    process.env.LUCID_OMP_ONLY = "/pkg/omp";
+    try { expect(ompCandidates(all)).toEqual(["/pkg/omp"]); }
+    finally { if (before === undefined) delete process.env.LUCID_OMP_ONLY; else process.env.LUCID_OMP_ONLY = before; }
   });
 
   test("the env binary is trimmed, because an env var picks up stray whitespace", () => {
@@ -309,6 +320,13 @@ describe("ompUnavailableReport", () => {
     for (const [n, c] of r.rejected.entries()) expect(detail).toContain(`${n + 1}. ${c}`);
   });
 
+  test("a start folder that cannot be made is the reason shown, not a missing omp (ADR-0858)", () => {
+    const { title, detail } = ompUnavailableReport({ bin: "", proven: false, rejected: [], timedOut: [], reason: "LUCID could not make its start folder /d/omp-start" });
+    expect(title).toContain("cannot start");
+    expect(detail).toContain("LUCID could not make its start folder /d/omp-start");
+    expect(detail).not.toContain("reinstall");
+  });
+
   test("carries the remedy, and never a stack trace or a credential-shaped string", () => {
     const detail = ompUnavailableReport(resolveOmpBin(input(), () => false)).detail;
     expect(detail).toContain("reinstall");
@@ -376,3 +394,68 @@ describe("runtime.ts cannot go back to existence", () => {
     expect(runtime).not.toMatch(/existsSync\(managedOmp\(\)\)\s*\?/);
   });
 });
+
+// ── ADR-0838 (issue #894): omp starts on LUCID's Bun with the workspace's bunfig.toml and dotenv files unread ──
+
+describe("ompLaunchArgv", () => {
+  const utf16 = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, "utf16le"));
+  const WIN_BUN = "C:\\Lucid\\resources\\runtimes\\bun.exe";
+  const WIN_BIN = "C:\\Lucid\\resources\\repo\\node_modules\\.bin\\omp.exe";
+  const WIN_CLI = "C:\\Lucid\\resources\\repo\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js";
+  const WIN_CONFIG = "C:\\Users\\u\\AppData\\Local\\LucidAgentIDE\\omp-start\\bunfig.toml";
+  // The bytes Bun writes: the script relative to the bin folder's parent, a quote, a NUL, then the runtime and flags.
+  const BUNX = utf16('@oh-my-pi\\pi-coding-agent\\dist\\cli.js"\0bun J\0\b\0');
+  const win = (over: Partial<OmpLaunchDeps> = {}, files: Record<string, Uint8Array> = { [WIN_BIN.replace(/\.exe$/, ".bunx")]: BUNX }): OmpLaunchDeps => ({
+    bun: WIN_BUN, platform: "win32", config: WIN_CONFIG,
+    readHead: (p) => files[p] ?? null,
+    realpath: () => null,
+    exists: (p) => p === WIN_BUN || p === WIN_CLI || p in files,
+    ...over,
+  });
+
+  test("a Windows Bun shim runs its script on LUCID's Bun with bunfig and dotenv off", () => {
+    expect(ompLaunchArgv(WIN_BIN, win())).toEqual([WIN_BUN, `--config=${WIN_CONFIG}`, "--no-env-file", WIN_CLI]);
+  });
+
+  test("a global shim's script resolves against the bin folder's parent", () => {
+    const bin = "C:\\Users\\u\\.bun\\bin\\omp.exe";
+    const cli = "C:\\Users\\u\\.bun\\install\\global\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js";
+    const files = { "C:\\Users\\u\\.bun\\bin\\omp.bunx": utf16('install\\global\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js"\0bun ') };
+    expect(ompLaunchArgv(bin, win({ exists: (p) => p === WIN_BUN || p === cli }, files))).toEqual([WIN_BUN, `--config=${WIN_CONFIG}`, "--no-env-file", cli]);
+  });
+
+  test("anything it cannot read as a Bun shim starts as before", () => {
+    expect(ompLaunchArgv(WIN_BIN, win({ bun: undefined }))).toEqual([WIN_BIN]);
+    expect(ompLaunchArgv(WIN_BIN, win({ bun: "bun.exe" }))).toEqual([WIN_BIN]); // never a bare name the workspace could supply
+    expect(ompLaunchArgv(WIN_BIN, win({ exists: (p) => p === WIN_CLI }))).toEqual([WIN_BIN]); // Bun missing
+    expect(ompLaunchArgv(WIN_BIN, win({}, {}))).toEqual([WIN_BIN]); // no .bunx beside it (a native omp.exe)
+    expect(ompLaunchArgv(WIN_BIN, win({ exists: (p) => p === WIN_BUN }))).toEqual([WIN_BIN]); // its script is gone
+    expect(ompLaunchArgv(WIN_BIN, win({}, { [WIN_BIN.replace(/\.exe$/, ".bunx")]: utf16('@oh-my-pi\\x\\run.cmd"\0node ') }))).toEqual([WIN_BIN]); // not Bun
+    expect(ompLaunchArgv("C:\\fake\\omp.cmd", win())).toEqual(["C:\\fake\\omp.cmd"]);
+  });
+
+  test("a POSIX link to a bun-shebang script runs that script; any other launcher starts as before", () => {
+    const bun = "/opt/lucid/runtimes/bun";
+    const bin = "/opt/lucid/repo/node_modules/.bin/omp";
+    const cli = "/opt/lucid/repo/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js";
+    const deps = (head: string, link: string | null = cli): OmpLaunchDeps => ({
+      bun, platform: "linux", config: "/d/omp-start/bunfig.toml",
+      readHead: (p) => (p === (link ?? bin) ? new TextEncoder().encode(head) : null),
+      realpath: () => link,
+      exists: (p) => p === bun,
+    });
+    expect(ompLaunchArgv(bin, deps("#!/usr/bin/env bun\n// @bun\n"))).toEqual([bun, "--config=/d/omp-start/bunfig.toml", "--no-env-file", cli]);
+    expect(ompLaunchArgv(bin, deps("#!/usr/bin/env bun\n", null))).toEqual([bun, "--config=/d/omp-start/bunfig.toml", "--no-env-file", bin]); // a copied script
+    expect(ompLaunchArgv(bin, deps("#!/bin/sh\nexec omp\n"))).toEqual([bin]);
+    expect(ompLaunchArgv(bin, deps("\x7fELF"))).toEqual([bin]); // a compiled omp
+  });
+
+  test("the omp entry and head of a launch argv", () => {
+    const launched = [...ompLaunchArgv(WIN_BIN, win()), "acp", "-e", "gate.ts"];
+    expect(ompEntryOf(launched)).toBe(WIN_CLI);
+    expect(ompHeadLength(launched)).toBe(4);
+    expect(ompEntryOf([WIN_BIN, "acp"])).toBe(WIN_BIN);
+    expect(ompHeadLength([WIN_BIN, "acp"])).toBe(1);
+  });
+});
+// The real-Bun check of bunIsolation lives in harness/launcher/lucid_acp.test.ts, so Linux CI runs it too.

@@ -1,0 +1,56 @@
+{
+  "unix": [
+    {
+      "folder": "/home/me/.omp/run/daemon",
+      "endpoint": "/home/me/.omp/run/daemon/daemon.sock"
+    },
+    {
+      "folder": "/home/a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/daemon",
+      "endpoint": "/tmp/omp-<user>/6e125c16476f5d89.sock"
+    }
+  ],
+  "win32": [
+    {
+      "folder": "C:\\Users\\Me\\.omp\\run\\daemon",
+      "endpoint": "\\\\.\\pipe\\omp-daemon-3ba9da5443c1c4cd"
+    },
+    {
+      "folder": "C:\\Users\\Me\\.omp\\run\\daemon-contained",
+      "endpoint": "\\\\.\\pipe\\omp-daemon-7d819af6515ae394"
+    },
+    {
+      "folder": "D:\\Ärger\\omp",
+      "endpoint": "\\\\.\\pipe\\omp-daemon-ee973293ffe0b5a7"
+    }
+  ],
+  "hash": [
+    {
+      "text": "",
+      "hash": "ef46db3751d8e999"
+    },
+    {
+      "text": "a",
+      "hash": "d24ec4f1a98c6e5b"
+    },
+    {
+      "text": "abcd",
+      "hash": "de0327b0d25d92cc"
+    },
+    {
+      "text": "abcdefgh",
+      "hash": "3ad351775b4634b7"
+    },
+    {
+      "text": "0123456789abcde",
+      "hash": "4bb51a30968e6a4d"
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "hash": "e2df261fc2ec30eb"
+    },
+    {
+      "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "hash": "abbdef6e536a4206"
+    }
+  ]
+}

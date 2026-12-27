@@ -150,7 +150,12 @@ pub(super) struct Run<'a> {
 }
 
 impl Report {
-    fn land(&mut self, ctx: &AreaCtx<'_>) {
+    /// Takes in what the engine answered. Called for every turn, drawn or not: the user may have scrolled
+    /// away from the turn whose report was asked for.
+    pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) {
+        if !matches!(self.state, State::Writing | State::Opening(_)) {
+            return;
+        }
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for l in landed {
@@ -226,7 +231,6 @@ impl Report {
         run: &Run<'_>,
         ctx: &AreaCtx<'_>,
     ) {
-        self.land(ctx);
         let l = look(ui.ctx());
         ui.add_space(12.0);
         let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());

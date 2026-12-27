@@ -10,12 +10,11 @@
 //! the original's `!a` test does). The tiles redraw every frame, so the original's
 //! once-per-frame repaint and its focus restore come for free (tile ids are stable).
 
-use egui::text::{LayoutJob, TextWrapping};
-use egui::{
-    Color32, CornerRadius, FontId, Rect, Role, Sense, Stroke, StrokeKind, TextFormat, Ui,
-    WidgetInfo, pos2, vec2,
-};
-use lucid_ui_kit::theme::Palette;
+use egui::{Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::{Chosen, paint_part};
+use lucid_ui_kit::type_scale::{LABEL, ROW, TypeStyle};
 use serde_json::Value;
 
 use super::{Card, CardReq};
@@ -73,6 +72,22 @@ struct Tile {
     tone: Tone,
     badge: String,
     detail: String,
+}
+
+impl Tile {
+    /// Its `icons.ts` glyph.
+    fn icon(&self) -> &'static str {
+        match self.sec {
+            "workspace" => "folder",
+            "providers" => "spark",
+            "localProviders" => "gauge",
+            "mcp" => "plugins",
+            "agents" => "link",
+            "voice" => "volume",
+            "embeddings" => "search",
+            _ => "shield",
+        }
+    }
 }
 
 /// What a route gave the tiles.
@@ -406,31 +421,29 @@ impl Overview {
 /// `.set-tiles`: `repeat(auto-fill, minmax(240px, 1fr))`, gap from `--set-gap-card`.
 const TILE_MIN_W: f32 = 240.0;
 const GAP: f32 = 12.0;
-/// `.set-tile` padding 11 px 12 px, title row, 6 px gap, detail row.
-const TILE_H: f32 = 64.0;
-
-fn tok(p: &Palette, name: &str, fallback: Color32) -> Color32 {
-    p.color(name).unwrap_or(fallback)
-}
-
-fn one_line(
-    ui: &Ui,
-    text: &str,
-    size: f32,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut job = LayoutJob::single_section(
-        text.to_owned(),
-        TextFormat::simple(FontId::proportional(size), color),
-    );
-    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
-    ui.fonts_mut(|f| f.layout_job(job))
-}
+/// The space between a tile's two lines (`.set-tile { gap: 6px }`).
+const LINE_GAP: f32 = 6.0;
+/// `.set-tile-t`.
+const TITLE: TypeStyle = ROW.weight(650.0).in_control();
+/// `.set-tile-d`.
+const DETAIL: TypeStyle = LABEL.in_control();
 
 /// One `.set-tile` button; returns whether it was clicked.
-fn draw_tile(ui: &mut Ui, p: &Palette, t: &Tile, width: f32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, TILE_H), Sense::click());
+fn draw_tile(ui: &mut Ui, t: &Tile, width: f32) -> bool {
+    const ICON: f32 = 15.0;
+    let l = look(ui.ctx());
+    let part = &l.tile;
+    let m = part.margin();
+    let tag = match t.tone {
+        Tone::Ok => &l.tile_badge_ok,
+        Tone::Warn => &l.tile_badge_warn,
+        Tone::Info => &l.tile_badge_info,
+        Tone::Wait => &l.tile_badge_wait,
+        Tone::Off => &l.tile_badge,
+    };
+    let head = TITLE.line_px().max(tag.height());
+    let size = vec2(width, head + LINE_GAP + DETAIL.line_px() + m.sum().y);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let name = format!("{}: {}. Open its settings", t.title, t.badge);
     let enabled = resp.enabled();
@@ -438,80 +451,34 @@ fn draw_tile(ui: &mut Ui, p: &Palette, t: &Tile, width: f32) -> bool {
     if !ui.is_rect_visible(rect) {
         return resp.clicked();
     }
-    let fg = ui.visuals().text_color();
-    let hovered = resp.hovered();
-    let painter = ui.painter_at(rect.expand(3.0));
-    painter.rect(
-        rect,
-        11.0,
-        tok(
-            p,
-            if hovered { "bg-3" } else { "bg-2" },
-            ui.visuals().faint_bg_color,
-        ),
-        Stroke::new(
-            1.0,
-            tok(
-                p,
-                if hovered { "line" } else { "line-soft" },
-                fg.gamma_multiply(0.2),
-            ),
-        ),
-        StrokeKind::Inside,
+    let ctx = ui.ctx();
+    let painter = paint_part(ui, rect, &resp, part, Chosen::No).painter;
+    let inner = rect - m;
+    let mid = inner.top() + head / 2.0;
+    let pad = tag.margin().sum();
+    let ink = tag.rest.text;
+    let badge = tag.text.one_line(ctx, &t.badge, ink, inner.width() * 0.6);
+    let size = vec2(badge.size().x + pad.x, tag.height());
+    let at = Rect::from_min_size(pos2(inner.right() - size.x, mid - size.y / 2.0), size);
+    tag.rest.paint(&painter, at);
+    painter.galley(at.center() - badge.size() / 2.0, badge, ink);
+    let icon = Rect::from_center_size(
+        pos2(inner.left() + ICON / 2.0, mid),
+        egui::Vec2::splat(ICON),
     );
-    if resp.has_focus() {
-        painter.rect_stroke(
-            rect.expand(1.0),
-            12.0,
-            Stroke::new(2.0, tok(p, "accent-2", fg)),
-            StrokeKind::Outside,
-        );
-    }
-    let inner = rect.shrink2(vec2(12.0, 11.0));
-    // Badge on the right of the title row.
-    let (bg, bfg) = match t.tone {
-        Tone::Ok => (
-            tok(p, "green", fg).gamma_multiply(0.18),
-            tok(p, "green-txt", fg),
-        ),
-        Tone::Warn => (
-            tok(p, "amber", fg).gamma_multiply(0.18),
-            tok(p, "amber-txt", fg),
-        ),
-        Tone::Info => (
-            tok(p, "cyan", fg).gamma_multiply(0.18),
-            tok(p, "cyan-txt", fg),
-        ),
-        Tone::Wait => (tok(p, "bg-3", Color32::TRANSPARENT), tok(p, "txt-4", fg)),
-        Tone::Off => (tok(p, "bg-3", Color32::TRANSPARENT), tok(p, "txt-3", fg)),
-    };
-    let badge = one_line(ui, &t.badge, 10.5, bfg, inner.width() * 0.6);
-    let bsize = badge.size() + vec2(16.0, 4.0);
-    let brect = Rect::from_min_size(pos2(inner.right() - bsize.x, inner.top()), bsize);
-    painter.rect_filled(brect, CornerRadius::same(255), bg);
-    painter.galley(brect.min + vec2(8.0, 2.0), badge, bfg);
-    let title = one_line(
-        ui,
-        t.title,
-        13.0,
-        tok(p, "txt", fg),
-        brect.left() - inner.left() - 8.0,
-    );
-    let ty = brect.center().y - title.size().y / 2.0;
-    painter.galley(pos2(inner.left(), ty), title, fg);
-    let detail = one_line(ui, &t.detail, 11.5, tok(p, "txt-3", fg), inner.width());
-    painter.galley(
-        pos2(inner.left(), inner.bottom() - detail.size().y),
-        detail,
-        fg,
-    );
+    paint_icon(&painter, icon, t.icon(), l.accent_2);
+    let left = icon.right() + 8.0;
+    let title = TITLE.one_line(ctx, t.title, l.txt, at.left() - 8.0 - left);
+    painter.galley(pos2(left, mid - title.size().y / 2.0), title, l.txt);
+    let detail = DETAIL.one_line(ctx, &t.detail, l.txt_3, inner.width());
+    let below = pos2(inner.left(), inner.bottom() - detail.size().y);
+    painter.galley(below, detail, l.txt_3);
     resp.clicked()
 }
 
 impl Card for Overview {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, req: &mut CardReq) {
         let tiles = self.tiles(ctx);
-        let p = ctx.palette();
         let avail = ui.available_width();
         // Column count rounds toward zero: f32 to usize has no lossless cast, so count up.
         let mut cols = 1_usize;
@@ -527,7 +494,7 @@ impl Card for Overview {
         for row in tiles.chunks(cols) {
             ui.horizontal(|ui| {
                 for t in row {
-                    if draw_tile(ui, p, t, w) {
+                    if draw_tile(ui, t, w) {
                         req.jump = Some(t.sec);
                     }
                 }

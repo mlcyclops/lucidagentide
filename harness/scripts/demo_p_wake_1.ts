@@ -36,7 +36,7 @@ const REPO = join(import.meta.dir, "..", "..");
 
 console.log("== #ADR-0483 P-WAKE.1: external wake ==\n");
 const T = new Date(2026, 11, 7, 2, 58).getTime();
-const base = createJob({ name: "nightly", target: { name: "lane-a", cwd: "/tmp" }, prompt: "run the tests", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 30, missed: "run-once", once: false }, T - 86_400_000, "job_demo");
+const base = createJob({ name: "nightly", target: { name: "lane-a", cwd: "/tmp" }, prompt: "run the tests", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 30, missed: "run-once", once: false, model: "", report: false }, T - 86_400_000, "job_demo");
 const armed = armJob(base);
 
 console.log("[a] refusals run nothing");
@@ -65,7 +65,7 @@ console.log("\n[b] the gate runs in-process for the woken turn");
     lanes: async () => [{ id: "L1", name: "lane-a", cwd: "/tmp", model: "m", status: "idle", autoApprove: false }],
     laneBusy: () => false,
     prompt: async (_l, text, sink) => { const d = await scanAndDecide(client, text); if (d.block) { sink({ type: "error", message: d.reason }); return; } modelCalls++; },
-    recover: async () => ({ ok: false }), ledgerLookup: () => null, setAuto: () => {}, cancel: () => {}, audit: () => {},
+    recover: async () => ({ ok: false }), ledgerLookup: () => null, setModel: async () => ({ ok: true }), setAuto: () => {}, cancel: () => {}, audit: () => {},
     now: () => T, exists: () => true, load: () => store, save: (s) => { store = s; },
   });
   const r = await wakeJob(armed.id, { nonce: armed.wakeNonce, now: T, trigger: "os" }, { load: () => store, running: () => sched.running(), fire: (j, at, n) => sched.fire(j, at, n), audit: () => {} });
@@ -73,7 +73,7 @@ console.log("\n[b] the gate runs in-process for the woken turn");
 
   console.log("\n[c] a second wake while the first is claimed");
   store = [armed];
-  const sched2 = new JobScheduler({ lanes: async () => [], laneBusy: () => false, prompt: async () => {}, recover: async () => ({ ok: false }), ledgerLookup: () => null, setAuto: () => {}, cancel: () => {}, audit: () => {}, now: () => T, exists: () => true, load: () => store, save: (s) => { store = s; } });
+  const sched2 = new JobScheduler({ lanes: async () => [], laneBusy: () => false, prompt: async () => {}, recover: async () => ({ ok: false }), ledgerLookup: () => null, setModel: async () => ({ ok: true }), setAuto: () => {}, cancel: () => {}, audit: () => {}, now: () => T, exists: () => true, load: () => store, save: (s) => { store = s; } });
   const deps = { load: () => store, running: () => sched2.running(), fire: (j: ScheduledJob, at: number, n: number) => sched2.wake(j, at, n), audit: () => {} };
   const first = await wakeJob(armed.id, { nonce: armed.wakeNonce, now: T, trigger: "os" }, deps);
   const second = await wakeJob(armed.id, { nonce: armed.wakeNonce, now: T, trigger: "os" }, deps);
@@ -135,7 +135,7 @@ if (process.env.LUCID_WAKE_LIVE_ENGINE === "1") {
   Object.assign(env, { HOME: home, USERPROFILE: home, PORT: port, LUCID_DATA_ROOT: data, LUCID_OMP_BIN: shim, LUCID_JOB_OS_TASKS: "0", LUCID_GUI_SETTINGS_FILE: join(home, ".omp", "lucid-gui.json") });
   writeFileSync(env.LUCID_GUI_SETTINGS_FILE!, JSON.stringify({ workspace: ws }));
   const fireAt = new Date(Math.ceil((Date.now() + 90_000) / 60_000) * 60_000);
-  const job = armJob(createJob({ name: "wake demo", target: { name: "wake-lane", cwd: ws }, prompt: "say hello", cron: `${fireAt.getMinutes()} ${fireAt.getHours()} * * *`, armed: false, autoApprove: false, maxMinutes: 5, missed: "run-once", once: false }, Date.now(), "job_live"));
+  const job = armJob(createJob({ name: "wake demo", target: { name: "wake-lane", cwd: ws }, prompt: "say hello", cron: `${fireAt.getMinutes()} ${fireAt.getHours()} * * *`, armed: false, autoApprove: false, maxMinutes: 5, missed: "run-once", once: false, model: "", report: false }, Date.now(), "job_live"));
   const store = join(home, ".omp", "lucid-scheduled-jobs.json");
   writeFileSync(store, JSON.stringify({ jobs: [job, { ...job, id: "job_live_off", armed: false }] }), { mode: 0o600 });
   // The CLI carries no nonce: it reads the job's own from the store, so the refusal shown live is a disarmed job.

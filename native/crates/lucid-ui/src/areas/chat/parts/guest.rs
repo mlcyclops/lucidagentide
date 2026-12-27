@@ -135,7 +135,9 @@ impl Part {
         ctx.toast(ToastOpts::new(format!("Running {}'s prompt", w.from), desc).timeout(4000.0));
         // Only the user's own send lets their staged prompts go again after a Stop.
         let held = chat.stop_holds;
-        chat.send_out(w.text, w.out, Some(w.from), ctx, ctx.time());
+        // A guest's text goes as written: "/" commands are the user's own.
+        let wire = w.text.clone();
+        chat.send_out(w.text, wire, w.out, Some(w.from), ctx, ctx.time());
         chat.stop_holds = held;
     }
 }

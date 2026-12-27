@@ -6,7 +6,7 @@
 
 mod links;
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,12 +36,41 @@ fn refuses_the_index(root: &Path) {
     assert_eq!(removal.err().as_deref(), Some(why), "removing");
 }
 
-/// A link to the file `target`. Windows makes one for an elevated or developer-mode user, as CI is.
-fn link_file(target: &Path, link: &Path) {
+/// A link to the file `target`, or false where this user may not make one. Windows allows it to an elevated or
+/// developer-mode user, as CI is.
+#[must_use]
+fn link_file(target: &Path, link: &Path) -> bool {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).expect("link");
+    let made = std::os::unix::fs::symlink(target, link);
     #[cfg(windows)]
-    std::os::windows::fs::symlink_file(target, link).expect("link");
+    let made = std::os::windows::fs::symlink_file(target, link);
+    match made {
+        Ok(()) => true,
+        Err(e) if cfg!(windows) && may_skip_the_link(&e, std::env::var_os("CI").as_deref()) => {
+            // Not `eprintln!`, which the test harness keeps back for a test that passes.
+            let _ = writeln!(
+                io::stderr(),
+                "not run: the part with a link to {}, because Windows lets this user make none without \
+                 developer mode ({e})",
+                target.display()
+            );
+            false
+        }
+        Err(e) => panic!("link: {e}"),
+    }
+}
+
+/// Only the missing right to make links (Windows error 1314), and never in CI.
+fn may_skip_the_link(error: &io::Error, ci: Option<&std::ffi::OsStr>) -> bool {
+    error.raw_os_error() == Some(1314) && ci.is_none()
+}
+
+#[test]
+fn a_link_part_is_left_out_only_without_the_right_and_outside_ci() {
+    let no_right = io::Error::from_raw_os_error(1314);
+    assert!(may_skip_the_link(&no_right, None));
+    assert!(!may_skip_the_link(&no_right, Some("true".as_ref())));
+    assert!(!may_skip_the_link(&io::Error::from_raw_os_error(5), None));
 }
 
 /// A directory that is removed when dropped.
@@ -447,12 +476,13 @@ fn a_planted_link_or_a_huge_file_is_not_read() {
     let elsewhere = dir.0.join("secret.wav");
     std::fs::write(&elsewhere, wav()).expect("target");
     std::fs::remove_file(&file).expect("removed");
-    link_file(&elsewhere, &file);
-    assert!(read_asset(&a.id, &root).is_none());
-    assert_eq!(listed(None, &root), []);
-    // removing takes the link, not what it points at
-    assert!(removed(&a.id, &root));
-    assert!(elsewhere.exists());
+    if link_file(&elsewhere, &file) {
+        assert!(read_asset(&a.id, &root).is_none());
+        assert_eq!(listed(None, &root), []);
+        // removing takes the link, not what it points at
+        assert!(removed(&a.id, &root));
+        assert!(elsewhere.exists());
+    }
     let big = std::fs::File::create(&file).expect("file");
     big.set_len(lucid_skills::kgw_assets::AUDIO_BYTES + 1)
         .expect("sparse");
@@ -536,7 +566,9 @@ fn an_index_that_is_not_a_regular_file_is_never_overwritten() {
     let elsewhere = dir.0.join("index.json");
     std::fs::write(&elsewhere, r#"{"assets":[]}"#).expect("target");
     let index = root.join("assets.json");
-    link_file(&elsewhere, &index);
+    if !link_file(&elsewhere, &index) {
+        return;
+    }
     add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
     refuses_the_index(&root);
     assert!(index.is_symlink(), "still the link");

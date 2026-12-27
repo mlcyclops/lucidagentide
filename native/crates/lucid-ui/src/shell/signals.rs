@@ -59,3 +59,23 @@ pub(crate) fn set_agents_view(ctx: &Context, shown: bool) {
 pub(super) fn agents_view(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(agents())).unwrap_or(false)
 }
+
+fn dock_pill() -> Id {
+    Id::unique("lucid-dock-pill")
+}
+
+/// The Fleet is minimized: its dock is only the pill in the status bar (`#fleetDockPill`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+pub(crate) fn set_dock_pill(ctx: &Context, minimized: bool) {
+    if is_dock_pill(ctx) != minimized {
+        ctx.data_mut(|d| d.insert_temp(dock_pill(), minimized));
+        ctx.request_repaint();
+    }
+}
+
+pub(super) fn is_dock_pill(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(dock_pill())).unwrap_or(false)
+}
