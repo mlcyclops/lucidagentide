@@ -647,7 +647,7 @@ pub fn preflight_hyperframes(
     };
     let refs = find_external_refs(&html);
     if refs.is_empty() {
-        // Stricter than the original: under lockdown the rest of the project is scanned as OpenFilm's is.
+        // Under lockdown the rest of the project is scanned as OpenFilm's is.
         if locked {
             scan_project(files, &normal(dir), true)
                 .refuse_locked("the project", "Headless Chrome", "render")

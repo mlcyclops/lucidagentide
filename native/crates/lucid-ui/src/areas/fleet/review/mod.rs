@@ -225,7 +225,7 @@ impl Review {
 
     fn save(&self, ctx: &AreaCtx<'_>) {
         // Deliberate: nothing is written until the stored notes were read, so a failed read never
-        // replaces them with this window's (the TS keeps a localStorage mirror for that).
+        // replaces them with this window's.
         if !self.hydrated {
             return;
         }
