@@ -5,8 +5,8 @@
 )]
 use lucid_session::turn_pending::PendingView;
 use lucid_session::turn_recovery::*;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Ev {
@@ -27,21 +27,21 @@ impl TurnEventData for Ev {
         }
     }
 }
-type Seen = Rc<RefCell<Vec<TurnEvent<Ev>>>>;
+type Seen = Arc<Mutex<Vec<TurnEvent<Ev>>>>;
 
-fn no_pending() -> Box<dyn Fn() -> Vec<PendingView>> {
+fn no_pending() -> Box<dyn Fn() -> Vec<PendingView> + Send> {
     Box::new(Vec::new)
 }
 fn turn(prompt: &str, sid: Option<&str>, req: Option<&str>) -> LiveTurn<Ev> {
     LiveTurn::new(prompt, sid, no_pending(), req)
 }
 fn recorder() -> (Seen, Observer<Ev>) {
-    let seen: Seen = Rc::default();
-    let s2 = Rc::clone(&seen);
+    let seen: Seen = Arc::default();
+    let s2 = Arc::clone(&seen);
     (
         seen,
         Box::new(move |e| {
-            s2.borrow_mut().push(e.clone());
+            s2.lock().expect("log").push(e.clone());
             Ok(())
         }),
     )
@@ -56,7 +56,8 @@ fn perm(id: &str, d: &str) -> Ev {
     }
 }
 fn kinds(s: &Seen) -> Vec<&'static str> {
-    s.borrow()
+    s.lock()
+        .expect("log")
         .iter()
         .map(|e| match e {
             TurnEvent::Snapshot(_) => "turn-snapshot",
@@ -127,8 +128,11 @@ fn ts_turn_recovery_reattachment_replaces_partial_delivery_with_the_current_full
     t.emit(token(" and the part missed while disconnected"));
     let (recovered, obs) = recorder();
     t.attach(obs);
-    assert_eq!(*recovered.borrow(), vec![TurnEvent::Snapshot(t.snapshot())]);
-    match &recovered.borrow()[0] {
+    assert_eq!(
+        *recovered.lock().expect("log"),
+        vec![TurnEvent::Snapshot(t.snapshot())]
+    );
+    match &recovered.lock().expect("log")[0] {
         TurnEvent::Snapshot(s) => assert_eq!(
             (s.prompt.as_str(), s.text.as_str()),
             (
@@ -138,8 +142,8 @@ fn ts_turn_recovery_reattachment_replaces_partial_delivery_with_the_current_full
         ),
         e => panic!("{e:?}"),
     }
-    assert_eq!(first_seen.borrow().len(), 2);
-    match &first_seen.borrow()[0] {
+    assert_eq!(first_seen.lock().expect("log").len(), 2);
+    match &first_seen.lock().expect("log")[0] {
         TurnEvent::Snapshot(s) => assert_eq!(s.text, ""),
         e => panic!("{e:?}"),
     }
@@ -150,7 +154,7 @@ fn ts_turn_recovery_reattachment_replaces_partial_delivery_with_the_current_full
     );
     t.finish(None);
     assert_eq!(
-        recovered.borrow()[1],
+        recovered.lock().expect("log")[1],
         TurnEvent::Done {
             text: t.text.clone(),
             end: TurnEnd::default()
@@ -208,7 +212,7 @@ fn ts_turn_recovery_reattachment_replays_only_unresolved_permissions_and_keeps_t
     let first = t.attach(obs);
     assert_eq!(kinds(&rec), ["turn-snapshot", "permission"]);
     assert_eq!(
-        rec.borrow()[1],
+        rec.lock().expect("log")[1],
         TurnEvent::Live(perm("pending", "current details"))
     );
     t.detach(&first);
@@ -226,18 +230,18 @@ fn ts_turn_recovery_reattachment_replays_only_unresolved_permissions_and_keeps_t
 
 #[test]
 fn ts_turn_recovery_pending_tool_snapshots_consult_the_live_provider_only_until_finish() {
-    let pending = Rc::new(RefCell::new(vec![PendingView {
+    let pending = Arc::new(Mutex::new(vec![PendingView {
         label: "read files".into(),
         elapsed_ms: 1.0,
     }]));
-    let reads = Rc::new(Cell::new(0));
-    let (p2, r2) = (Rc::clone(&pending), Rc::clone(&reads));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (p2, r2) = (Arc::clone(&pending), Arc::clone(&reads));
     let mut t: LiveTurn<Ev> = LiveTurn::new(
         "prompt",
         None,
         Box::new(move || {
-            r2.set(r2.get() + 1);
-            p2.borrow().clone()
+            r2.fetch_add(1, Ordering::SeqCst);
+            p2.lock().expect("log").clone()
         }),
         None,
     );
@@ -248,7 +252,7 @@ fn ts_turn_recovery_pending_tool_snapshots_consult_the_live_provider_only_until_
             elapsed_ms: 1.0
         }]
     );
-    *pending.borrow_mut() = vec![PendingView {
+    *pending.lock().expect("log") = vec![PendingView {
         label: "write files".into(),
         elapsed_ms: 42.0,
     }];
@@ -259,20 +263,20 @@ fn ts_turn_recovery_pending_tool_snapshots_consult_the_live_provider_only_until_
             elapsed_ms: 42.0
         }]
     );
-    assert_eq!(reads.get(), 2);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
     t.finish(None);
-    *pending.borrow_mut() = vec![PendingView {
+    *pending.lock().expect("log") = vec![PendingView {
         label: "unrelated next execution".into(),
         elapsed_ms: 99.0,
     }];
     assert!(t.snapshot().pending.is_empty());
     let (seen, obs) = recorder();
     t.attach(obs);
-    match &seen.borrow()[0] {
+    match &seen.lock().expect("log")[0] {
         TurnEvent::Snapshot(s) => assert!(s.pending.is_empty() && !s.running),
         e => panic!("{e:?}"),
     }
-    assert_eq!(reads.get(), 2);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -285,7 +289,7 @@ fn ts_turn_recovery_late_attachment_receives_a_terminal_snapshot_and_full_answer
     assert!(a.attached);
     assert!(!a.running);
     assert_eq!(
-        *events.borrow(),
+        *events.lock().expect("log"),
         vec![
             TurnEvent::Snapshot(t.snapshot()),
             TurnEvent::Done {
@@ -297,17 +301,17 @@ fn ts_turn_recovery_late_attachment_receives_a_terminal_snapshot_and_full_answer
     assert_eq!(t.subscriber_count(), 0);
     t.detach(&a);
     t.emit(token("must not arrive after completion"));
-    assert_eq!(events.borrow().len(), 2);
+    assert_eq!(events.lock().expect("log").len(), 2);
 }
 
 #[test]
 fn ts_turn_recovery_an_observer_throwing_is_removed_without_disrupting_another_viewer() {
     for failing in ["turn-snapshot", "token", "done"] {
         let mut t = turn("prompt", Some("session"), None);
-        let deliveries = Rc::new(Cell::new(0));
-        let d2 = Rc::clone(&deliveries);
+        let deliveries = Arc::new(AtomicUsize::new(0));
+        let d2 = Arc::clone(&deliveries);
         t.attach(Box::new(move |e| {
-            d2.set(d2.get() + 1);
+            d2.fetch_add(1, Ordering::SeqCst);
             let kind = match e {
                 TurnEvent::Snapshot(_) => "turn-snapshot",
                 TurnEvent::Done { .. } => "done",
@@ -320,14 +324,14 @@ fn ts_turn_recovery_an_observer_throwing_is_removed_without_disrupting_another_v
         t.emit(token("first"));
         if failing != "done" {
             assert_eq!(t.subscriber_count(), 1, "{failing}");
-            let at_failure = deliveries.get();
+            let at_failure = deliveries.load(Ordering::SeqCst);
             t.emit(token("second"));
-            assert_eq!(deliveries.get(), at_failure, "{failing}");
+            assert_eq!(deliveries.load(Ordering::SeqCst), at_failure, "{failing}");
         }
         t.text = "complete despite failed observer".into();
         t.finish(None);
         assert_eq!(
-            *healthy.borrow().last().unwrap(),
+            *healthy.lock().expect("log").last().unwrap(),
             TurnEvent::Done {
                 text: t.text.clone(),
                 end: TurnEnd::default()
@@ -358,7 +362,7 @@ fn ts_turn_recovery_finish_settles_every_attachment_once() {
     for r in &recs {
         assert_eq!(kinds(r), ["turn-snapshot", "done"]);
         assert_eq!(
-            r.borrow()[1],
+            r.lock().expect("log")[1],
             TurnEvent::Done {
                 text: "final answer".into(),
                 end: TurnEnd::default()
@@ -384,7 +388,7 @@ fn finish_carries_how_the_turn_ended_to_live_and_late_viewers() {
         usage_limit: None,
     }));
     assert_eq!(
-        live.borrow()[1],
+        live.lock().expect("log")[1],
         TurnEvent::Done {
             text: String::new(),
             end: end.clone()
@@ -393,7 +397,7 @@ fn finish_carries_how_the_turn_ended_to_live_and_late_viewers() {
     let (late, obs) = recorder();
     t.attach(obs);
     assert_eq!(
-        late.borrow()[1],
+        late.lock().expect("log")[1],
         TurnEvent::Done {
             text: String::new(),
             end
@@ -426,13 +430,13 @@ fn permission_events_without_an_id_are_not_replayed() {
     }
     let mut t: LiveTurn<NoId> = LiveTurn::new("p", None, no_pending(), None);
     t.emit(NoId);
-    let n = Rc::new(Cell::new(0));
-    let n2 = Rc::clone(&n);
+    let n = Arc::new(AtomicUsize::new(0));
+    let n2 = Arc::clone(&n);
     t.attach(Box::new(move |_| {
-        n2.set(n2.get() + 1);
+        n2.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }));
-    assert_eq!(n.get(), 1);
+    assert_eq!(n.load(Ordering::SeqCst), 1);
 }
 
 #[test]
