@@ -14,6 +14,7 @@ use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
+use lucid_ui::areas::jobs::about::{UpdatePhase, UpdateState};
 use lucid_ui::areas::{
     AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
 };
@@ -820,7 +821,7 @@ fn open_preview(h: &mut H) {
 }
 
 /// Steps until `done`; the picture is cut on a thread of its own.
-fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
+fn until(h: &mut H, what: &str, mut done: impl FnMut(&H) -> bool) {
     for _ in 0..300 {
         h.step();
         if done(h) {
@@ -878,6 +879,26 @@ fn a_dialog_that_opens_while_the_picture_is_taken_stays_drawn_and_stops_the_send
     }
     assert!(says(&h, "Something lay over the preview"));
     assert_eq!(engine.sent("/api/collab/preview"), Vec::<Value>::new());
+}
+
+#[test]
+fn the_update_card_is_left_out_of_the_picture() {
+    let engine = phone_ready();
+    let mut h = window(&engine);
+    open_preview(&mut h);
+    h.state_mut()
+        .set_update_state(Some(UpdateState::new(UpdatePhase::Download, "2.9.0", 0.4)));
+    h.run_steps(3);
+    assert!(says(&h, "Updating to LUCID 2.9.0"));
+    h.get_by_role_and_label(Role::Button, "To phone").click();
+    let mut hidden = false;
+    until(&mut h, "the picture", |h| {
+        hidden |= !says(h, "Updating to LUCID 2.9.0");
+        !engine.sent("/api/collab/preview").is_empty()
+    });
+    assert!(hidden, "the card was hidden while the picture was taken");
+    h.run_steps(3);
+    assert!(says(&h, "Updating to LUCID 2.9.0"), "and is back");
 }
 
 #[test]
