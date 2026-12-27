@@ -105,7 +105,9 @@ describe("planApproval", () => {
 });
 
 test("omp is told to ask about exactly the tools LUCID has a rule for", () => {
-  const config = Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", "harness", "omp", "acp_config.yml"), "utf8")) as { tools: { approval: Record<string, string> } };
+  const read = (f: string) => Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", "harness", "omp", f), "utf8")) as { tools: { approval: Record<string, string> } };
+  // P-TUI.1 (ADR-0868): browser_open's key lives in browser_approval.yml, loaded after acp_config.yml everywhere.
+  const config = { tools: { approval: { ...read("acp_config.yml").tools.approval, ...read("browser_approval.yml").tools.approval } } } as { tools: { approval: Record<string, string> } };
   expect(Object.keys(config.tools.approval).sort()).toEqual([...RULED_TOOLS].sort());
   expect(new Set(Object.values(config.tools.approval))).toEqual(new Set(["prompt"]));
 });

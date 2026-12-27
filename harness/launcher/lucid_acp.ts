@@ -139,11 +139,14 @@ export interface LaunchAssets {
   /** P-TUI.1 (ADR-0868): the prompt-cache and compaction overlay. Every LUCID omp session loads it; `lucid tui` loads
    *  only it (and its quiet overlay), so the terminal keeps omp's own approvals, ask tool and edit mode. */
   cacheConfig: string;
+  /** P-TUI.1 (ADR-0868, Ruling 4): browser_open's every-mode ask; with acpConfig everywhere, and on `lucid tui`
+   *  whenever browser_extension.ts is on its argv. */
+  browserApproval: string;
 }
 
 export function assets(repo: string = repoRoot()): LaunchAssets {
   const omp = (f: string) => join(repo, "harness", "omp", f);
-  return { repo, gate: omp("security_extension.ts"), asksage: omp("asksage_extension.ts"), azureEntra: omp("azure_entra_extension.ts"), acpConfig: omp("acp_config.yml"), mcpResultGate: omp("mcp_result_gate.ts"), lucidTheme: omp("lucid_theme_extension.ts"), lucidWelcome: omp("lucid_welcome_extension.ts"), lucidTuiConfig: omp("lucid_tui.config.yml"), cacheConfig: omp("cache_config.yml") };
+  return { repo, gate: omp("security_extension.ts"), asksage: omp("asksage_extension.ts"), azureEntra: omp("azure_entra_extension.ts"), acpConfig: omp("acp_config.yml"), mcpResultGate: omp("mcp_result_gate.ts"), lucidTheme: omp("lucid_theme_extension.ts"), lucidWelcome: omp("lucid_welcome_extension.ts"), lucidTuiConfig: omp("lucid_tui.config.yml"), cacheConfig: omp("cache_config.yml"), browserApproval: omp("browser_approval.yml") };
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
@@ -184,8 +187,9 @@ export interface BuildArgsOpts {
   /** The Azure OpenAI Entra ID extension (ADR-0504); included when present, like asksage. */
   azureEntra?: string;
   acpConfig?: string;
-  /** cache_config.yml, loaded after acpConfig (ADR-0868); present-only, like acpConfig. */
+  /** cache_config.yml then browser_approval.yml, loaded after acpConfig (ADR-0868); present-only, like acpConfig. */
   cacheConfig?: string;
+  browserApproval?: string;
   /** The MCP tool-result gate extension (P-MCP-GATE.1); included when present. */
   mcpResultGate?: string;
   /** Opt-in task isolation (ADR-0028 containment). */
@@ -202,6 +206,7 @@ export function buildAcpArgs(o: BuildArgsOpts): string[] {
   // prompts for egress/exec tools, the replace edit mode, and omp's `ask` tool off (P-ASK.1, ADR-0523).
   if (o.acpConfig) args.push("--config", o.acpConfig);
   if (o.cacheConfig) args.push("--config", o.cacheConfig);
+  if (o.browserApproval) args.push("--config", o.browserApproval);
   if (o.isolate && o.acpConfig) args.push("--isolate", o.acpConfig);
   args.push("--append-system-prompt", APPENDED_POLICY);
   return args;
@@ -241,6 +246,9 @@ export interface BuildTuiOpts {
   /** P-TUI.1 (ADR-0868, Ruling 3): harness/omp/cache_config.yml, the prompt-cache and compaction settings every LUCID
    *  omp session loads; the only LUCID overlay besides quietConfig, passed before it. */
   cacheConfig?: string;
+  /** browser_approval.yml: passed (after cacheConfig) only when engineExtensions loads browser_extension.ts, whose
+   *  browser_open asks in every mode only because of it (Ruling 4). */
+  browserApproval?: string;
   /** The --append-system-prompt text; APPENDED_POLICY when absent. */
   appendedPolicy?: string;
 }
@@ -258,6 +266,7 @@ export function buildTuiArgs(o: BuildTuiOpts): string[] {
   if (o.lucidTheme) args.push("-e", o.lucidTheme);
   if (o.lucidWelcome) args.push("-e", o.lucidWelcome);
   if (o.cacheConfig) args.push("--config", o.cacheConfig);
+  if (o.browserApproval && o.engineExtensions?.some((p) => p.endsWith("browser_extension.ts"))) args.push("--config", o.browserApproval);
   if (o.quietConfig) args.push("--config", o.quietConfig);
   args.push("--append-system-prompt", o.appendedPolicy ?? APPENDED_POLICY);
   if (o.passthru?.length) args.push(...o.passthru);
@@ -400,7 +409,7 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
     err(`[lucid acp] FAIL-CLOSED: --isolate needs ${a.acpConfig}, which is missing\n`);
     return 1;
   }
-  const args = buildAcpArgs({ gate: a.gate, asksage, azureEntra, acpConfig, cacheConfig: existsSync(a.cacheConfig) ? a.cacheConfig : undefined, isolate: o.isolate, mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined });
+  const args = buildAcpArgs({ gate: a.gate, asksage, azureEntra, acpConfig, cacheConfig: existsSync(a.cacheConfig) ? a.cacheConfig : undefined, browserApproval: existsSync(a.browserApproval) ? a.browserApproval : undefined, isolate: o.isolate, mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
 
@@ -448,7 +457,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const omp = resolveOmp(env, a.repo);
   if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   // P-TUI.1 Addendum 1: the prompt-cache settings are not optional; a checkout without them is broken, not a variant.
-  if (!existsSync(a.cacheConfig)) { err(`[lucid tui] missing ${a.cacheConfig}; refusing to start without LUCID's prompt-cache settings.\n`); return 1; }
+  for (const f of [a.cacheConfig, a.browserApproval]) if (!existsSync(f)) { err(`[lucid tui] missing ${f}; refusing to start without LUCID's settings overlays.\n`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   const mcpResultGate = existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined;
@@ -465,7 +474,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   for (const n of eng?.notices ?? []) err(n);
   if (eng?.secretNotice) err(eng.secretNotice);
   const passthru = o.passthru ? want.passthru : undefined;
-  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs, cacheConfig: a.cacheConfig, appendedPolicy: eng ? MASTER_APPENDED_POLICY : undefined });
+  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs, cacheConfig: a.cacheConfig, browserApproval: a.browserApproval, appendedPolicy: eng ? MASTER_APPENDED_POLICY : undefined });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   if (!eng) return await execGated({ omp, args, cwd, env, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
@@ -522,6 +531,7 @@ export async function runRpc(o: RunRpcOpts): Promise<number> {
     azureEntra: existsSync(a.azureEntra) ? a.azureEntra : undefined,
     acpConfig: existsSync(a.acpConfig) ? a.acpConfig : undefined,
     cacheConfig: existsSync(a.cacheConfig) ? a.cacheConfig : undefined,
+    browserApproval: existsSync(a.browserApproval) ? a.browserApproval : undefined,
     mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined,
     passthru: o.passthru,
   });

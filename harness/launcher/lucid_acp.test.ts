@@ -659,3 +659,12 @@ test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, ga
   // gate is still the first -e
   expect(spawnArgs[1]).toBe(assets().gate);
 });
+
+test("P-TUI.1 Ruling 4: browser_approval.yml rides the tui argv exactly when browser_extension.ts does", () => {
+  const a = assets("/repo");
+  const base = { gate: a.gate, cacheConfig: a.cacheConfig, browserApproval: a.browserApproval };
+  const configs = (args: string[]) => args.flatMap((x, i) => (x === "--config" ? [args[i + 1]!] : []));
+  expect(configs(buildTuiArgs({ ...base, engineExtensions: ["-e", a.gate, "-e", "/repo/harness/omp/browser_extension.ts"] }))).toEqual([a.cacheConfig, a.browserApproval]);
+  expect(configs(buildTuiArgs({ ...base, engineExtensions: ["-e", a.gate, "-e", "/repo/harness/omp/fleet_extension.ts"] }))).toEqual([a.cacheConfig]);
+  expect(configs(buildTuiArgs(base))).toEqual([a.cacheConfig]);
+});

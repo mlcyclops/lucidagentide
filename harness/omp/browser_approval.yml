@@ -1,0 +1,15 @@
+# harness/omp/browser_approval.yml
+#
+# P-TUI.1 (ADR-0868, Ruling 4): the approval key of an extension tool whose ask exists only because of this overlay.
+# browser_extension.ts registers browser_open at the "exec" tier, and omp's default approval mode (yolo) runs every
+# tier unasked, so this key is what makes omp ask. Loaded by every acp_config.yml consumer (acp_backend ompConfigArgs,
+# `lucid acp`, `lucid rpc`) and by `lucid tui` whenever browser_extension.ts is on its argv (an engine with a GUI window).
+# Moved here from acp_config.yml unchanged.
+tools:
+  approval:
+    # P-BROWSER.1 (wave 2): the agent-controlled VISIBLE browser window is still an egress - force the
+    # opening call to PROMPT in every approval mode (omp's default `yolo` auto-approves even exec-tier
+    # tools, so the tool's own approval:"exec" is not enough on its own). The desktop routes this to the
+    # per-website approval dialog (the request carries the https target). The iterate tools
+    # (browser_screenshot/scroll/close) stay read-tier: they only observe the already-approved window.
+    browser_open: prompt
