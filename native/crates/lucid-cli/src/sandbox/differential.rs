@@ -36,6 +36,9 @@ enum Access {
 struct Bwrap {
     /// The mounts in order: the later one wins.
     mounts: Vec<(String, Access)>,
+    /// The mounts without `-try`: the start fails when the path is missing, where a `-try` mount is skipped and
+    /// leaves the path as the mount below it has it.
+    required: Vec<(String, Access)>,
     network_off: bool,
     /// Everything else, which must be the same on both sides: the other options, the working folder, the
     /// `resolv.conf`, a mount of one path at another, and the program with its arguments.
@@ -59,6 +62,9 @@ fn bwrap_of(args: &[String]) -> Bwrap {
                 };
                 if from != to {
                     out.rest.extend([flag.clone(), from, to.clone()]);
+                }
+                if !flag.ends_with("-try") {
+                    out.required.push((to.clone(), access));
                 }
                 out.mounts.push((to, access));
             }
@@ -190,6 +196,9 @@ fn compare(ts: &SandboxPlan, rust: &SandboxPlan) -> Result<bool, String> {
                 }
             };
             weigh("the network", net(r.network_off), net(t.network_off))?;
+            if let Some((path, _)) = t.required.iter().find(|m| !r.required.contains(m)) {
+                return Err(format!("the mount of {path} may be skipped"));
+            }
             for q in probes(t.mounts.iter().chain(&r.mounts).map(|(p, _)| p)) {
                 weigh(&q, r.access(&q), t.access(&q))?;
             }
@@ -391,7 +400,10 @@ fn the_comparison_calls_a_plan_looser_for_each_way_it_can_be() {
         compare(&base, &plan("/usr/bin/bwrap", after_home)),
         Ok(true)
     );
+    let skippable = words.replace("--ro-bind /home/u/lucid", "--ro-bind-try /home/u/lucid");
+    let skippable = skippable.split(' ').map(str::to_owned).collect();
     let looser = [
+        plan("/usr/bin/bwrap", skippable),
         plan("./bwrap", ts.clone()),
         plan("/usr/bin/other", ts.clone()),
         plan("/usr/bin/bwrap", without(&["--unshare-net"])),
