@@ -27,6 +27,10 @@ on:
       # Tested against the Rust side by crates/lucid-base/tests/common_lock.rs.
       - "desktop/common_lock.ts"
       - "desktop/scripts/common_lock_child.ts"
+      # Run by the tests of crates/lucid-engine.
+      - "desktop/engine_handoff*"
+      - "desktop/engine_owners.ts"
+      - "desktop/internal_routes.ts"
       - "tools/port_drift*.ts"
       - ".github/workflows/rust-app.yml"
   push:

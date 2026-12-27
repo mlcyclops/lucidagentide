@@ -6,7 +6,22 @@
 
 use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// `realpathSync`: links resolved, and on Windows the usual form, not the `\\?\` one, in which `/` does not
+/// separate.
+pub(crate) fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    if !cfg!(windows) {
+        return Ok(real);
+    }
+    let Some(rest) = real.to_str().and_then(|p| p.strip_prefix(r"\\?\")) else {
+        return Ok(real);
+    };
+    Ok(rest
+        .strip_prefix(r"UNC\")
+        .map_or_else(|| PathBuf::from(rest), |share| format!(r"\\{share}").into()))
+}
 
 /// The regular file at `path` itself. A rename over `path` while it opens gives the old file or the new
 /// one, never a refusal.

@@ -15,6 +15,7 @@
 // skill off (invariant #3, keystone #2). A dead scanner on re-scan records `quarantined`, never "safe".
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { isTrustLabel, type TrustLabel } from "../harness/contracts.ts";
@@ -66,6 +67,7 @@ export function recordScanVerdict(key: string, trust: TrustLabel, findings: numb
   const rec: ScanVerdict = { trust, findings: Math.max(0, Math.floor(Number(findings) || 0)), at: new Date().toISOString() };
   load()[key] = rec;
   try {
+    mustOwn("skills");
     const p = process.env.LUCID_SKILL_SCAN_PATH || DEFAULT_SCAN_PATH;
     mkdirSync(dirname(p), { recursive: true });
     appendFileSync(p, JSON.stringify({ key, trust: rec.trust, findings: rec.findings, at: rec.at } satisfies ScanLine) + "\n");

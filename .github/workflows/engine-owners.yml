@@ -1,0 +1,51 @@
+# Groups that the TypeScript engine gives up to the Rust engine, the calls between the two and the start line, with the
+# real engine, on Linux and Windows. ci.yml runs the desktop suite for master only, so pull requests to the staging branch
+# run these files here. No key store of the machine is used and nothing leaves it.
+
+name: Engine owners
+
+on:
+  # Any base branch: port pull requests are stacked on each other.
+  pull_request:
+    paths: &owner-paths
+      - "desktop/**/*.ts"
+      - "!desktop/renderer/**"
+      - "desktop/package.json"
+      - "harness/**/*.ts"
+      - "tools/engine_owners*.ts"
+      - "tools/memory_data.ts"
+      - "docs/parity/engine-owners.json"
+      - ".github/workflows/engine-owners.yml"
+  push:
+    # `windows/**`: a run by hand, as in rust-app.yml.
+    branches: [staging/rust-integration, "windows/**"]
+    paths: *owner-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-owners-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Engine owners (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (root)
+        run: bun install --frozen-lockfile
+      - name: Install (desktop)
+        working-directory: desktop
+        run: bun install --frozen-lockfile
+      - name: Tests
+        run: bun test --timeout 60000 ./desktop/engine_owners.test.ts ./desktop/engine_handoff_line.test.ts ./desktop/owned_program.test.ts ./desktop/package_files.test.ts ./tools/engine_owners.test.ts
