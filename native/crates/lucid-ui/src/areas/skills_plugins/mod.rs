@@ -221,6 +221,9 @@ pub struct SkillsArea {
     plugins: plugins::PluginsDrawer,
     /// The overlay reopened on Plugins: the skills list reloads when the user switches to it.
     skills_stale: bool,
+    /// A [`ShowSurface`] came since the last frame drawn: the next open shows that surface, any other open
+    /// shows the skills.
+    asked: bool,
     left_out: left_out::LeftOut,
 }
 
@@ -256,6 +259,7 @@ impl SkillsArea {
     /// The Plugins drawer, for the shell's other entry points (`plugins.open_tab`).
     pub fn plugins_mut(&mut self) -> &mut plugins::PluginsDrawer {
         self.surface = Surface::Plugins;
+        self.asked = true;
         &mut self.plugins
     }
 
@@ -672,6 +676,7 @@ impl Area for SkillsArea {
                 self.skills_stale = true;
             }
             self.surface = *s;
+            self.asked = true;
         }
     }
 
@@ -680,6 +685,12 @@ impl Area for SkillsArea {
         let frame = ui.ctx().cumulative_frame_nr();
         let opened = self.last_frame.is_none_or(|f| frame > f + 1);
         self.last_frame = Some(frame);
+        let asked = std::mem::take(&mut self.asked);
+        if opened && !asked && self.surface == Surface::Plugins {
+            // An open that names no surface (the composer's "+", Ask Lucid) is an open of Skills.
+            self.plugins.close();
+            self.surface = Surface::Skills;
+        }
         if opened && self.surface == Surface::Plugins {
             // A reopen refreshes the drawer the way every drawer open does.
             self.plugins.close();

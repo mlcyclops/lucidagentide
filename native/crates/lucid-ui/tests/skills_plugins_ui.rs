@@ -967,3 +967,33 @@ fn the_rails_plugins_button_opens_the_plugins_drawer() {
     assert!(shows(&mut h, "Plugins"), "Plugins again");
     assert!(!shows(&mut h, "Skills"), "Skills after Plugins again");
 }
+
+#[test]
+fn an_open_from_elsewhere_shows_the_skills_after_the_rails_plugins() {
+    // The composer's "+" Skills row and Ask Lucid's skills card open the overlay with no surface named.
+    let mut shell = Shell::new(Box::new(FakeEngine::standard()));
+    shell.set_theme("lucid-dark");
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_max_steps(20)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run();
+    rail_press(&mut h, "Plugins");
+    h.run();
+    assert!(
+        h.query_by_label("Search plugins").is_some(),
+        "Plugins first"
+    );
+    let nav = h.state().nav().back();
+    h.state_mut().set_nav(nav);
+    h.run();
+    let nav = h.state().nav().open(AreaId::SkillsPlugins);
+    h.state_mut().set_nav(nav);
+    h.run();
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+    assert!(
+        h.query_by_label("Search plugins").is_none(),
+        "an open that names no surface shows the skills"
+    );
+}
