@@ -40,7 +40,8 @@ pub fn passthru_end(args: &[String]) -> usize {
 }
 
 /// omp's options that never take the argument after them as their value, whatever it is.
-const NO_VALUE: [&str; 39] = [
+/// `tests/looser.rs` compares them with omp's own tables, as `export.ts` read them.
+pub const NO_VALUE: [&str; 39] = [
     "--help",
     "-h",
     "--version",
