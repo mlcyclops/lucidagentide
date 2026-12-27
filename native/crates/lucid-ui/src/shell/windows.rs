@@ -66,6 +66,11 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
     icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
 }
 
+/// `.modal-ov`. It also blurs what is under it by 3 px, which egui cannot do.
+pub(super) fn modal_scrim(p: &Palette) -> Color32 {
+    paint::alpha(p, "scrim-rgb", 0.6)
+}
+
 impl Shell {
     fn draw_area(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) {
         let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
@@ -155,14 +160,16 @@ impl Shell {
             } else {
                 window.center()
             };
-            Rect::from_center_size(center.round(), size.round())
+            let at = Rect::from_center_size(center.round(), size.round());
+            // The title bar stays in reach above every dialog.
+            let under = window.top() + titlebar::HEIGHT;
+            at.translate(vec2(0.0, (under - at.top()).max(0.0)))
         };
         let id = Id::unique("lucid-overlay");
         let scrim = match (drawer, top) {
             (true, _) => Color32::TRANSPARENT,
             (false, AreaId::Settings) => paint::alpha(p, "scrim-rgb", 0.55),
-            // `.modal-ov` also blurs what is under it by 3 px, which egui cannot do.
-            (false, _) => paint::alpha(p, "scrim-rgb", 0.6),
+            (false, _) => modal_scrim(p),
         };
         let resp = Modal::new(id)
             .area(

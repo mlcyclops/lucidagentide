@@ -27,6 +27,7 @@ commit in the last column, the one that brought the port in.
 - JSON is read with `lucid_base::json::parse` and numbers are rounded with `lucid_base::number::to_fixed`.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
+- `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
@@ -106,3 +107,47 @@ Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Deb
 - Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
 
 Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.
+
+## attention (`desktop/attention.ts`)
+
+- `lucid-shell/src/os/attention.rs` already carries the desktop notifier's slice (`AttentionKind`, `NOTIFY_KINDS`, `AttentionPrefs::parse`, `wants_os_notification`, `attention_text`) and `lucid-ui/src/areas/jobs/attention/mod.rs` `age` is `attentionAge`. This crate depends on neither, so both exist.
+- `lucid_relay_client::fleet_status::newly_stuck` reads only the liveness verdict, so the `stuck` flag a phone guest receives is folded into it here.
+- `AttentionPrefs::kinds` is indexed like `NOTIFY_KINDS`. `turns` is a `u64`.
+- `Debug` of events and lanes leaves the names out.
+- `attention_age` of a time that is not a number reads "now" (TS "NaNd").
+
+Tests: all 14 of `attention.test.ts`, plus wording and age.
+
+## attention_center (`desktop/attention_center.ts`)
+
+- No timer: the owner calls `observe` every `ATTENTION_TICK_MS` and shares the center behind a `Mutex`. `fleet_loaded` takes lane ids.
+- The saved file is `attention-inbox.json`, the TS format byte for byte: `{"v":1,"epoch":"..","seq":n,"items":[{"lane_id","lane_name","kind","at","notify","seq"}]}` and a newline, written by temp file and rename (`lucid_base::atomic_file`).
+- It is read only when it is a regular file of at most 256 KiB, and reading never blocks on a FIFO.
+- A lane name is cut at 200 UTF-16 units when read back; a surrogate pair across the cut is dropped (TS keeps half). A lone surrogate becomes U+FFFD. JSON nested deeper than 512 starts empty (TS reads it).
+- `attention_routes.ts` is not ported.
+
+Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_routes.ts`. Added: the file bytes and hand-edited values.
+
+## call_pulse (`desktop/call_pulse.ts`)
+
+- A process table row (`ProcRow` of `leftover_reaper.ts`) reaches the module through the `PulseProc` trait, so it needs no reaper type.
+- `call_pulse_proc.ts` (`workerProcesses`, `stopCallProcesses`) is not ported.
+- `stopped_call_note` of a time that is not a number says "about 1 min" (TS "NaN").
+- `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
+
+Tests: 7 of the 8 in `call_pulse.test.ts` (the other is `workerProcesses`), plus branch tests.
+
+## turn_progress (`desktop/turn_progress.ts`)
+
+- `ProgressInput::new(history)` gives an idle worker; the caller sets the rest. `estimate_from_samples` takes the floor and basis that TS defaults to 2 and "any".
+- `ledger_turns` reads a line with `lucid_policy::json`; a model or session id with a lone surrogate reads with U+FFFD, and a label or scope cut never splits a pair (TS keeps half).
+- `Debug` of `OpenStep` and `Liveness` prints lengths, since labels carry command text.
+- The client side already has parts of it: `human_ms` in `lucid-ui/src/areas/chat/subagent.rs` and `areas/fleet/lane/transcript.rs`, and the line and aging rules in `areas/fleet/lane/progress.rs` and `areas/chat/hud.rs`. `lucid-api::fleet::ProgressView` is the client's view of the serialized shape.
+
+Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
+
+## eta_backtest (`desktop/eta_backtest.ts`)
+
+- `synthetic_turns` uses the platform `ln`, `cos` and `exp`, then rounds to whole ms; the differential holds four corpora to the TS ones.
+
+Tests: all 3 of `eta_backtest.test.ts`.

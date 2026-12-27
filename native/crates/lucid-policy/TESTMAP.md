@@ -150,3 +150,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - tests/home_env.rs: unset HOME falls back to the passwd home like os.homedir().
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
 - diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).
+
+## creator_registry, cui_policy
+
+One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.

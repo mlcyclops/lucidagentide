@@ -197,17 +197,20 @@ fn a_goal_that_cannot_be_saved_is_refused_and_not_adopted() {
     assert!(g.snapshot().goal.is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn the_goal_file_is_private_and_reads_as_the_ts_one() {
-    use std::os::unix::fs::PermissionsExt;
     let e = Engine::new(vec![idle()]);
     e.make().set(&input()).unwrap();
-    let mode = std::fs::metadata(e.dir.file())
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    // Unix file modes only; Windows has none, as in the original.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(e.dir.file())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     let text = std::fs::read_to_string(e.dir.file()).unwrap();
     assert!(text.starts_with("{\n  \"id\": \"goal-"), "{text}");
     assert!(text.contains("\"createdAt\": 1000000,"), "{text}");

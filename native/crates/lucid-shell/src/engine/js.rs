@@ -1,9 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The few JavaScript semantics the spec leans on: `Number(string)`, `String(number)`, `trim`,
-//! `Date.toISOString` and the `new Date(y, m, d, h, mi, s)` constructor (evaluated as UTC: see
-//! `local_ms`). Kept in one place so every port reads the same quirks.
+//! The few JavaScript semantics the spec leans on: `Number(string)`, `String(number)`, `trim` and
+//! `Date.toISOString`. Kept in one place so every port reads the same quirks.
 
 #![expect(
     clippy::many_single_char_names,
@@ -156,20 +155,8 @@ pub(crate) fn fmt_num(v: f64) -> String {
     }
 }
 
-const MS_PER_DAY: f64 = 86_400_000.0;
 /// ECMAScript time value range: +-8.64e15 ms around the epoch.
 const MAX_TIME: f64 = 8.64e15;
-
-/// Days from 1970-01-01 to `y`-`m`-01 (`m` 1..=12), proleptic Gregorian.
-fn days_from_civil(y: i64, m: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
 
 /// `(year, month 1..=12, day)` of a day count from the epoch.
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
@@ -195,34 +182,6 @@ fn whole(v: f64) -> Option<i64> {
         reason = "a whole number under 1e17 converts exactly"
     )]
     Some(v as i64)
-}
-
-/// `new Date(y, mon0, d, h, mi, s).getTime()` with the local zone taken as UTC. Out-of-range fields
-/// roll over exactly as `Date` does (Feb 31 is Mar 2); a year 0..=99 means 1900..=1999; NaN when the
-/// result is outside the time range.
-pub(crate) fn local_ms(y: f64, mon0: f64, d: f64, h: f64, mi: f64, s: f64) -> f64 {
-    let y = if (0.0..=99.0).contains(&y) {
-        1900.0 + y
-    } else {
-        y
-    };
-    let ym = y + (mon0 / 12.0).floor();
-    let mn = mon0.rem_euclid(12.0);
-    let (Some(ym), Some(mn)) = (whole(ym), whole(mn)) else {
-        return f64::NAN;
-    };
-    if ym.abs() > 400_000 {
-        return f64::NAN;
-    }
-    let Ok(days) = i32::try_from(days_from_civil(ym, mn + 1)) else {
-        return f64::NAN;
-    };
-    let t = (f64::from(days) + d - 1.0) * MS_PER_DAY + h * 3_600_000.0 + mi * 60_000.0 + s * 1000.0;
-    if !t.is_finite() || t.abs() > MAX_TIME {
-        f64::NAN
-    } else {
-        t
-    }
 }
 
 /// `new Date(ms).toISOString()`; None where JS throws `RangeError` (non-finite or out of range).
@@ -270,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn iso_and_date_roll_over() {
+    fn iso_dates_and_number_text() {
         assert_eq!(
             iso_from_ms(1_756_300_000_000.0).as_deref(),
             Some("2025-08-27T13:06:40.000Z")
@@ -278,10 +237,6 @@ mod tests {
         assert_eq!(
             iso_from_ms(-1000.0).as_deref(),
             Some("1969-12-31T23:59:59.000Z")
-        );
-        assert_eq!(
-            local_ms(2024.0, 1.0, 31.0, 0.0, 0.0, 0.0),
-            1_709_337_600_000.0
         );
         assert_eq!(fmt_num(5.0), "5");
         assert_eq!(fmt_num(1e21), "1e+21");

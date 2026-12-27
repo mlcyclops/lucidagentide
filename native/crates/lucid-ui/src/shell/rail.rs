@@ -265,7 +265,7 @@ impl Shell {
                         live_dot(ui, p, at);
                     }
                     if i.press == Press::Inspect(Tab::Security) {
-                        match self.frame.awaiting() {
+                        match self.frame.awaiting {
                             Awaiting::Nothing => {}
                             Awaiting::Unknown => badge(ui, p, at, "?", false),
                             Awaiting::Items { n, blocked } => {

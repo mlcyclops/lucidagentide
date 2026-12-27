@@ -10,6 +10,7 @@ publish.workspace = true
 build = "../lucid-ui-kit/build.rs"
 
 [dependencies]
+lucid-base.workspace = true
 lucid-ui.workspace = true
 lucid-api.workspace = true
 lucid-shell.workspace = true

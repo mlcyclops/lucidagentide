@@ -179,7 +179,6 @@ fn stricter_than_the_original_an_oversized_envelope_is_not_parsed() {
 }
 
 #[test]
-#[ignore = "waits for the key index in lucid_policy::json (PR #1109)"]
 fn an_envelope_of_many_keys_parses_in_time() {
     let mut raw = String::from(r#"{"v":1,"roomId":"room-abc","since":1,"items":[]"#);
     for i in 0.. {

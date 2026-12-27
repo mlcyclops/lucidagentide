@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import files from "./files.ts";
 import account_policy from "./cases_account_policy.ts";
+import creator_registry from "./cases_creator_registry.ts";
 import gate_audit from "./cases_gate_audit.ts";
 import incident_report from "./cases_incident_report.ts";
 import judgment_policy from "./cases_judgment_policy.ts";
@@ -28,3 +29,4 @@ const all = {
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(all, null, 1) + "\n");
 writeFileSync(join(here, "..", "tests", "fixtures", "files.json"), JSON.stringify(files(), null, 1) + "\n");
+writeFileSync(join(here, "..", "tests", "fixtures", "creator_registry.json"), JSON.stringify(creator_registry(), null, 1) + "\n");

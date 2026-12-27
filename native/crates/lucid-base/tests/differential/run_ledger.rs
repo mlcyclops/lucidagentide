@@ -25,7 +25,7 @@ use lucid_base::run_ledger::{
 use serde_json::{Value, json};
 
 /// Numbers compare by value (JSON 1 and 1.0 are the same number).
-fn same(a: &Value, b: &Value) -> bool {
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
         (Value::Object(x), Value::Object(y)) => {

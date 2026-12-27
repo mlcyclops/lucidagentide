@@ -6,7 +6,7 @@
 
 use egui::{Context, Id, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
+use egui_kittest::{Harness, OsThreshold, SnapshotOptions, SnapshotResults};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::look::{State, enable, look};
 use lucid_ui_kit::parts::{self, *};
@@ -180,7 +180,13 @@ enum Audit {
 
 fn shoot<S>(h: &mut Harness<'_, S>, name: &str) {
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
-    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+    let mut options = SnapshotOptions::new().output_path(out);
+    if name == "KIT-floating-lucid-light" {
+        // Shadows over translucent cards over a gradient: WARP's rounding adds up. Measured on
+        // windows-latest: 101 pixels over the usual 5.0, none over 10.0 (4 of 255 grey levels).
+        options = options.threshold(OsThreshold::<f32>::default().windows(10.0));
+    }
+    h.snapshot_options(name, &options);
 }
 
 #[test]
