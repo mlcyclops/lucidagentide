@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // P-TUI.1: TuiClients binds a client to its pid and that process's start time, knows its clients by registration,
-// hands out no beat, grant or git URL, and reports when the last client left.
+// hands out no beat, grant, web-read or git URL, and reports when the last client left.
 
 import { expect, test } from "bun:test";
 import { processStartIdAsync } from "./lane_holder.ts";
@@ -22,6 +22,7 @@ function setup(over: Partial<TuiAttachDeps> = {}) {
       LUCID_STREAM_BEAT_URL: "http://127.0.0.1:1/api/agent/beat?t=AGENT",
       LUCID_SANDBOX_GRANT_URL: "http://127.0.0.1:1/api/sandbox/grant?t=AGENT",
       LUCID_GIT_URL: "http://127.0.0.1:1/api/git/exec?t=AGENT",
+      LUCID_WEB_READ_URL: "http://127.0.0.1:1/api/agent/web-read?t=AGENT",
       LUCID_SOMETHING_ELSE_URL: "http://127.0.0.1:1/x?t=AGENT",
     }),
     endpointFile: () => null,
@@ -39,12 +40,12 @@ async function attached(tc: TuiClients, pid: number): Promise<string> {
   return r.clientId;
 }
 
-test("env: listed vars only, t emptied, no beat / grant / git URL", async () => {
+test("env: listed vars only, t emptied, no beat / grant / web-read / git URL", async () => {
   const { tc } = setup();
   const r = await tc.attach(4242);
   if ("error" in r) throw new Error(r.error);
   expect(r.env.LUCID_KB_RETRIEVE_URL).toBe("http://127.0.0.1:1/api/kb/retrieve?t=");
-  for (const k of ["LUCID_STREAM_BEAT_URL", "LUCID_SANDBOX_GRANT_URL", "LUCID_GIT_URL", "LUCID_SOMETHING_ELSE_URL"]) expect(r.env[k]).toBeUndefined();
+  for (const k of ["LUCID_STREAM_BEAT_URL", "LUCID_SANDBOX_GRANT_URL", "LUCID_GIT_URL", "LUCID_WEB_READ_URL", "LUCID_SOMETHING_ELSE_URL"]) expect(r.env[k]).toBeUndefined();
   expect(Object.values(r.env).some((v) => v.includes("AGENT"))).toBe(false);
 });
 

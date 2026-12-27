@@ -22,8 +22,10 @@ export const TUI_CLIENT_PREFIX = "tui-";
  *  - LUCID_STREAM_BEAT_URL: the beat's speaker is the omp session the engine runs for a lane; the engine runs none
  *    for a TUI (sessionOf(tui-*) is null), so a beat could never be admitted.
  *  - LUCID_SANDBOX_GRANT_URL: grants widen the GUI master's own sandbox (not a channel route).
+ *  - LUCID_WEB_READ_URL: the engine asks about a website on a lane's card or in the main chat. A terminal is neither, so
+ *    the engine would refuse every address; the gate reads the same rules itself and asks in the terminal.
  *  - LUCID_GIT_URL: the git broker serves a contained agent that has no other git; a TUI omp runs the user's git. */
-export const TUI_DROPPED_ENV: readonly string[] = ["LUCID_STREAM_BEAT_URL", "LUCID_SANDBOX_GRANT_URL", "LUCID_GIT_URL"];
+export const TUI_DROPPED_ENV: readonly string[] = ["LUCID_STREAM_BEAT_URL", "LUCID_SANDBOX_GRANT_URL", "LUCID_WEB_READ_URL", "LUCID_GIT_URL"];
 
 export interface TuiCapabilities { browser: boolean; secretIntake: boolean; creator: boolean; codeGraphAgent: boolean }
 

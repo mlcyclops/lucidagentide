@@ -23,7 +23,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
-import { MASTER_APPENDED_POLICY } from "../../desktop/master_extensions.ts"; // P-TUI.1: the attached TUI's policy
+import { MASTER_APPENDED_POLICY, MASTER_ENGINE_ENV } from "../../desktop/master_extensions.ts"; // P-TUI.1: the attached TUI's policy
 import { UNATTENDED_ENV } from "../omp/web_read_gate.ts"; // P-TUI.1 Addendum 2
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
@@ -487,6 +487,9 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
   // launcher only stays alive for it (omp decides whether Ctrl-C ends the session); before omp starts, every one of the
   // three detaches and exits (130, 143, 129).
+  // A `lucid` started from an agent's shell inherits that session's engine addresses, its token in them. This terminal has
+  // its own from the engine; one it was not given stays absent.
+  const own = Object.fromEntries(Object.entries(env).filter(([k]) => !MASTER_ENGINE_ENV.includes(k)));
   let child: SpawnedLike | null = null;
   const spawnFn: SpawnFn = (c, ar, op) => (child = baseSpawn(c, ar, op));
   const onTerm = (sig: NodeJS.Signals) => {
@@ -497,7 +500,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
-    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
   } finally {
     process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);
