@@ -52,7 +52,7 @@ fn answers_given_at_the_same_time_are_all_saved() {
                     } else {
                         EgressChoice::AllowSite
                     };
-                    record_egress_at(egress, whitelist, &url, choice);
+                    record_egress_at(egress, whitelist, &url, choice, None).expect("saved");
                 }
             });
         }
