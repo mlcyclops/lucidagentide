@@ -206,7 +206,8 @@ describe("A2/A3: the minted channel key, its replay, its revocation and its pid"
       expect([400, 403, 409, 410, 422]).toContain(res.status);
     }
   });
-  test("A3: a pid that is alive but owned by another user is refused", async () => {
+  // POSIX only: the uid lookup (`ps -o uid`) and the EPERM-on-kill(pid, 0) case do not exist on Windows.
+  test.skipIf(process.platform === "win32")("A3: a pid that is alive but owned by another user is refused", async () => {
     // A root-owned process above pid 1 (pid 1 is refused on its own): kill(pid, 0) is EPERM for a non-root run, so
     // it is alive, but it is not a process this user's TUI could be.
     expect(process.getuid?.()).not.toBe(0);

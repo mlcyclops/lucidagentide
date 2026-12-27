@@ -16,13 +16,19 @@ import { join } from "node:path";
 const REPO = join(import.meta.dir, "..");
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-master-main-"));
 const ARGV_OUT = join(ROOT, "argv.txt");
-const FAKE_OMP = join(ROOT, "omp");
-// Answers the version probe; any other call records its argv (one per line) and fails the handshake.
-writeFileSync(FAKE_OMP, `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "omp 99.0.0"; exit 0; fi
-for a in "$@"; do printf '%s\\n' "$a"; done > ${JSON.stringify(ARGV_OUT)}
-exit 1
+// The stand-in omp is a Bun script behind a native launcher (sh on POSIX, .cmd on Windows, which cannot run a sh
+// script). It answers the version probe; any other call records its argv (one per line) and fails the handshake.
+const RECORDER = join(ROOT, "omp_recorder.ts");
+writeFileSync(RECORDER, `
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("omp 99.0.0"); process.exit(0); }
+require("node:fs").writeFileSync(${JSON.stringify(ARGV_OUT)}, args.map((a) => a + "\\n").join(""));
+process.exit(1);
 `);
+const FAKE_OMP = join(ROOT, process.platform === "win32" ? "omp.cmd" : "omp");
+writeFileSync(FAKE_OMP, process.platform === "win32"
+  ? `@"${process.execPath}" "${RECORDER}" %*\r\n`
+  : `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(RECORDER)} "$@"\n`);
 chmodSync(FAKE_OMP, 0o755);
 
 const MAIN_TOKEN = "f".repeat(64);
