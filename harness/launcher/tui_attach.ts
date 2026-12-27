@@ -58,12 +58,28 @@ function parseReply(v: unknown): AttachReply | null {
  *  source). The hub default `process.execPath dev.ts` is the `lucid` binary itself when compiled: it would
  *  re-enter `lucid tui` and recurse. */
 async function spawnHeadless(env: Env): Promise<AttachedEngine | null> {
-  const [{ attachOrSpawnEngine }, { wakeEngineSpawn, wakeDataRoot }] = await Promise.all([import("./hub_tui.ts"), import("./job_cli.ts")]);
+  const [{ findEngine }, { wakeEngineSpawn, wakeDataRoot }] = await Promise.all([import("./hub_tui.ts"), import("./job_cli.ts")]);
   const s = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
   // Rooted at the desktop app's data root when one exists, so its discovery file, settings and lanes are the app's.
   const root = wakeDataRoot(env);
   // LUCID_TUI_SPAWNED: the engine stops itself once no TUI client is left (a killed launcher included, dev.ts).
-  return await attachOrSpawnEngine({ ...env, ...(root ? { LUCID_DATA_ROOT: root } : {}), LUCID_TUI_SPAWNED: "1" }, s.cwd, { cmd: [s.cmd, ...s.args], cwd: s.cwd });
+  // PORT=0: an ephemeral port (ADR-0538). The fixed default port is usually the desktop app's own engine, which is
+  // why there is no engine to attach to, and a second engine on it exits at once (port busy).
+  const spawnEnv = { ...env, ...(root ? { LUCID_DATA_ROOT: root } : {}), LUCID_TUI_SPAWNED: "1", PORT: "0" };
+  const child = Bun.spawn([s.cmd, ...s.args], { cwd: s.cwd, env: spawnEnv, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  // The engine's own last words, for the one-line notice when it does not come up.
+  let tail = "";
+  void (async () => { for await (const chunk of child.stderr) tail = (tail + Buffer.from(chunk).toString()).slice(-4000); })().catch(() => {});
+  const lastLine = (): string => tail.trim().split("\n").filter((l) => l.trim()).pop()?.trim().slice(0, 300) ?? "";
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    const engine = await findEngine(spawnEnv);
+    if (engine && engine.pid === child.pid) return { engine, spawned: true, child };
+    if (child.exitCode !== null) throw new Error(`the headless engine exited (code ${child.exitCode})${lastLine() ? `: ${lastLine()}` : ""}`);
+    await Bun.sleep(250); // polling its discovery file: there is no event to await
+  }
+  try { child.kill(); } catch { /* already gone */ }
+  throw new Error(`the headless engine did not come up within 45 s${lastLine() ? `: ${lastLine()}` : ""}`);
 }
 
 /** Find (or spawn headless) a verified engine, register this TUI as a channel client, and plan its extensions.
@@ -94,7 +110,7 @@ export async function attachEngine(o: {
     for (const root of wakeDiscoveryDirs(o.env)) if ((running = await find({ ...o.env, LUCID_DATA_ROOT: root }))) break;
     attached = running ? { engine: running, spawned: false, child: null } : await (o.spawnEngine ?? spawnHeadless)(o.env);
   } catch (e) {
-    return fail(`discovery failed: ${e instanceof Error ? e.message : String(e)}`);
+    return fail(e instanceof Error ? e.message : String(e));
   }
   if (!attached) return fail("no engine running and a headless one did not start");
   const killSpawned = () => { if (attached?.spawned) try { attached.child?.kill(); } catch { /* already gone */ } };
