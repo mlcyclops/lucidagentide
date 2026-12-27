@@ -66,6 +66,8 @@ pub struct SettingsArea {
     search_had_focus: bool,
     /// Ported cards, created on first draw.
     cards: HashMap<&'static str, Box<dyn cards::Card>>,
+    /// The layout and category the UI preferences hold, once read.
+    kept: Option<(SettingsLayout, &'static str)>,
 }
 
 impl Default for SettingsArea {
@@ -82,6 +84,7 @@ impl Default for SettingsArea {
             focus_nav: false,
             search_had_focus: false,
             cards: HashMap::new(),
+            kept: None,
         }
     }
 }
@@ -138,6 +141,35 @@ impl SettingsArea {
         if let Some(sec) = t.sec {
             self.open.insert(sec);
             self.jump = Some(sec);
+        }
+    }
+
+    /// Takes up the last run's layout and category, once, before anything picks another one.
+    fn restore(&mut self, ctx: &AreaCtx<'_>) {
+        if self.kept.is_some() {
+            return;
+        }
+        if let Some(v) = ctx.prefs().get(nav::LAYOUT_KEY) {
+            self.layout = nav::parse_settings_layout(&v);
+        }
+        let cat = ctx.prefs().get(nav::CAT_KEY);
+        if let Some(c) = cat.and_then(|v| nav::parse_settings_cat(&v)) {
+            self.cat = c;
+        }
+        self.kept = Some((self.layout, self.cat));
+    }
+
+    /// Keeps the layout and category when this frame changed them.
+    fn remember(&mut self, ctx: &AreaCtx<'_>) {
+        let now = (self.layout, self.cat);
+        let Some((layout, cat)) = self.kept.replace(now) else {
+            return;
+        };
+        if layout != now.0 {
+            cards::keep(ctx, nav::LAYOUT_KEY, now.0.as_str());
+        }
+        if cat != now.1 {
+            cards::keep(ctx, nav::CAT_KEY, now.1);
         }
     }
 
@@ -559,7 +591,8 @@ impl Area for SettingsArea {
         }
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        self.restore(ctx);
         match event {
             // `adoptWorkspace` renders Settings again: the other cards re-read the new folder. The
             // Workspace card stays (it keeps this session's git token and reloads itself).
@@ -572,6 +605,7 @@ impl Area for SettingsArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.restore(ctx);
         crate::shell::signals::set_settings_panel(ui.ctx(), self.layout == SettingsLayout::Panel);
         let pass = ui.ctx().cumulative_pass_nr();
         // Just opened: focus goes to the active nav item, as `openSettings` does.
@@ -636,5 +670,6 @@ impl Area for SettingsArea {
             }
         }
         ui.allocate_rect(rest, Sense::hover());
+        self.remember(ctx);
     }
 }

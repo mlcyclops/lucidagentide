@@ -15,7 +15,7 @@ use egui::{
 
 use crate::look::{Part, enabled, look};
 use crate::parts::{context_menu, frame_field, menu_item};
-use crate::type_scale::INPUT;
+use crate::type_scale::{INPUT, TypeStyle};
 
 use super::ctxmenu::{CtxAction, CtxTargetState, menu_items_for, splice_text};
 
@@ -62,6 +62,8 @@ pub(crate) struct Field<'a> {
     pub(crate) kind: Kind,
     pub(crate) mono: bool,
     pub(crate) width: Option<f32>,
+    /// Its text, when it is not the 13px of `.prov-key`.
+    pub(crate) text: TypeStyle,
 }
 
 impl<'a> Field<'a> {
@@ -73,6 +75,7 @@ impl<'a> Field<'a> {
             kind: Kind::Plain,
             mono: false,
             width: None,
+            text: INPUT,
         }
     }
 
@@ -88,7 +91,11 @@ impl<'a> Field<'a> {
     /// The field in `part`'s box, with `lead` px kept free before the text.
     pub(crate) fn show_boxed(self, ui: &mut Ui, part: &Part, lead: f32) -> Response {
         let l = look(ui.ctx());
-        let style = if self.mono { INPUT.mono() } else { INPUT };
+        let style = if self.mono {
+            self.text.mono()
+        } else {
+            self.text
+        };
         let slot = ui.painter().add(Shape::Noop);
         let mut margin = part.margin();
         let width = self.width.unwrap_or_else(|| ui.available_width());

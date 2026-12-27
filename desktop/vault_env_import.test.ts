@@ -314,6 +314,26 @@ describe.skipIf(!gitOk)("committed-file detection", () => {
     expect(await isIgnored(ws, ".env")).toBe(true); // git's own check-ignore agrees with what was written
   });
 
+  test("write .env temporarily: in a repository only after git itself says the file is ignored", async () => {
+    const root = scratch(); useFakeStore();
+    const ws = workspace(root, "repo", `DB_PASSWORD="${V.db}"\n`);
+    await quiet(() => importEnvFile(ws, ".env", { names: ["DB_PASSWORD"], blank: true }));
+    const blank = readFileSync(join(ws, ".env"), "utf8");
+    writeFileSync(join(ws, ".gitignore"), ".env\n");
+    expect(git(ws, "init", "-q")).toBe(true);
+    expect(git(ws, "add", "-f", "-A")).toBe(true);
+    expect(git(ws, "commit", "-q", "-m", "init")).toBe(true);
+    // git tracks the file, so its answer is "not ignored", whatever .gitignore names
+    await expect(materializeEnvFile(ws, ".env", 5)).rejects.toThrow(/not git-ignored/);
+    // host git does not read a repository with this setting: no answer, and the reason is said
+    expect(git(ws, "config", "core.pager", "cat")).toBe(true);
+    await expect(materializeEnvFile(ws, ".env", 5)).rejects.toThrow(/was not written: git did not say whether it ignores the file \(its git settings name core\.pager\)/);
+    expect(readFileSync(join(ws, ".env"), "utf8")).toBe(blank);
+    const before = readFileSync(join(ws, ".gitignore"), "utf8");
+    await quiet(() => importEnvFile(ws, ".env", { names: [], gitignore: true }));
+    expect(readFileSync(join(ws, ".gitignore"), "utf8")).toBe(before); // named already: no second line
+  });
+
   // VAULT-ENV-IMPORT-OVERWRITE-GLOBAL: a repository's file never fills the user's global slots.
   test("a git-tracked .env maps provider and git names to ws: overrides, not the global slots", async () => {
     const root = scratch(); useFakeStore();

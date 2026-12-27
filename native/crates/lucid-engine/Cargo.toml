@@ -28,6 +28,9 @@ url.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "process"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading"] }
@@ -36,6 +39,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 lucid-shell.workspace = true
 socket2 = "0.6"
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["net"] }
 
 [lints]
 workspace = true

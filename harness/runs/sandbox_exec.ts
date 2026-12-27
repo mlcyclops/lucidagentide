@@ -37,7 +37,7 @@
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { win32 as win32Path } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
@@ -179,6 +179,9 @@ export function loopbackExempted(): boolean {
 export interface SandboxCtx {
   /** The workspace the agent works in — bound read-write inside the sandbox. */
   workspace: string;
+  /** P-SEC.STARTFOLDER1 (ADR-0858): the folder the contained program starts in (desktop/start_folder.ts), readable and
+   *  not writable inside the sandbox. Absent: it starts in the workspace. */
+  startFolder?: string;
   /** $HOME override (tests); defaults to os.homedir(). */
   home?: string;
   /** P-SANDBOX.2 (ADR-0166): the running loopback egress proxy for `canNetwork:true` profiles. When
@@ -188,6 +191,9 @@ export interface SandboxCtx {
    *  no mediator ⇒ no network, never raw unmediated egress (fail-closed, invariant #3). Only meaningful
    *  on an isolating backend; the passthrough discloses and ignores it. */
   proxy?: SandboxProxy;
+  /** LUCID's own folders (installFolders below): the contained child can read all of them and write none, except
+   *  a workspace that is one or lies inside one. bwrap and Seatbelt; the Windows backends have `grantRx`. */
+  installRoots?: readonly string[];
   /** P-SANDBOX.9 (ADR-0386): extra dirs the contained child must READ+EXECUTE (the app's own repo tree,
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
    *  AppContainer can read NOTHING its SID was not granted, unlike bwrap/Seatbelt's read-only host view. */
@@ -452,7 +458,12 @@ export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; b
   };
   const rx = [i.repoRoot];
   if (i.bunBin && w.isAbsolute(i.bunBin)) rx.push(w.dirname(i.bunBin));
-  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) rx.push(w.dirname(w.dirname(i.ompBin)));
+  // omp's install root: a launcher (`<root>\bin\omp.exe`) two levels up; a script Bun runs directly (ADR-0838,
+  // `...\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`) by the node_modules folder that holds its dependencies.
+  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) {
+    const nm = i.ompBin.toLowerCase().indexOf("\\node_modules\\");
+    rx.push(nm > 0 && /\.(c|m)?js$/i.test(i.ompBin) ? i.ompBin.slice(0, nm + "\\node_modules".length) : w.dirname(w.dirname(i.ompBin)));
+  }
   // P-SANDBOX.11 (ADR-0389): the shell the user pinned in omp's config, by its install root.
   if (i.shellPath && w.isAbsolute(i.shellPath)) rx.push(shellInstallRoot(i.shellPath));
   // P-SANDBOX.16 (ADR-0397): the discovered git install (discoverGitRoot), so the agent can exec it.
@@ -529,6 +540,57 @@ export function pathCovered(p: string, mounted: readonly string[]): boolean {
   });
 }
 
+const realOr = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+
+/** The folders LUCID runs from, for `SandboxCtx.installRoots`: `copy`, a lane runtime copy, whole; for an
+ *  installed app the whole app (`<app>/resources/repo`; on macOS its `Contents` folder), with the AppImage file it runs
+ *  from; else `repoRoot`, and the bundled runtimes when `bunBin` is in the folder beside it. And the real place of a
+ *  linked node_modules, which a linked checkout or a test copy has. */
+export function installFolders(repoRoot: string, bunBin: string | undefined, copy?: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const beside = dirname(repoRoot), app = dirname(beside);
+  // Never a folder that holds the user's home folder.
+  const installed = basename(repoRoot) === "repo" && basename(beside).toLowerCase() === "resources" && existsSync(join(beside, "runtimes")) && !pathCovered(realOr(homedir()), [realOr(app)]);
+  const roots = [copy ?? (installed ? app : repoRoot)];
+  if (!copy && !installed && bunBin && dirname(dirname(bunBin)) === beside) roots.push(dirname(bunBin));
+  if (env.APPIMAGE && env.APPDIR && pathCovered(repoRoot, [env.APPDIR]) && existsSync(env.APPIMAGE)) roots.push(env.APPIMAGE);
+  for (const p of [repoRoot, join(repoRoot, "node_modules"), join(repoRoot, "desktop", "node_modules")]) {
+    let real: string;
+    try { real = realpathSync(p); } catch { continue; } // desktop/node_modules is optional
+    if (!pathCovered(real, roots)) roots.push(real);
+  }
+  return roots;
+}
+
+/** Where `root` can be reached through the mount of `folder`, or null: a linked home or workspace has a path of its own
+ *  to it. `folder` itself is not an answer. */
+function pathThrough(folder: string, root: string): string | null {
+  const rel = relative(realOr(folder), realOr(root));
+  return !rel || rel.split(/[\\/]/)[0] === ".." || isAbsolute(rel) ? null : join(folder, rel);
+}
+
+/** The folders between `folder` and `path`, the outer one first. */
+function between(folder: string, path: string): string[] {
+  const parts = relative(folder, path).split(/[\\/]/).slice(0, -1);
+  return parts.map((_, i) => join(folder, ...parts.slice(0, i + 1)));
+}
+
+interface OwnFolders { roots: string[]; above: string[] }
+/** The paths of LUCID's own folders that stay read-only, in two steps: after the home folder, which may hold them, and
+ *  again after the workspace, for one that lies inside it. A workspace inside one of them, or the same, stays writable.
+ *  `above`: the folders on the way there, which stay writable and keep their place and name. */
+function readOnlyRoots(ctx: SandboxCtx, home: string): { afterHome: OwnFolders; afterWorkspace: OwnFolders } {
+  const roots = ctx.installRoots ?? [];
+  const through = (folder: string): string[] => [...new Set(roots.map((r) => pathThrough(folder, r)).filter((p) => p !== null))];
+  const above = (folder: string): string[] => [...new Set(through(folder).flatMap((p) => between(folder, p)))];
+  // A name that is a link inside the home folder is seen there already, and leads to the real folder.
+  const named = roots.filter((r) => realOr(r) === r || !pathCovered(r, [home]));
+  return {
+    afterHome: { roots: [...new Set([...named, ...roots.map(realOr), ...through(home)])], above: above(home) },
+    afterWorkspace: { roots: through(ctx.workspace), above: above(ctx.workspace) },
+  };
+}
+const bwrapOwn = (o: OwnFolders): string[] => [...o.above.flatMap((p) => ["--bind", p, p]), ...o.roots.flatMap((p) => ["--ro-bind", p, p])];
+
 /** Extra `--ro-bind-try` pairs for absolute paths the stock mount plan cannot see. One bind per
  *  install root. A path already under a mounted prefix is skipped. `--ro-bind-try` so a stale path
  *  does not abort the sandbox; a path that exists on the host is mounted. */
@@ -561,6 +623,7 @@ export class BwrapBackend implements SandboxBackend {
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
     const home = ctx.home ?? homedir();
     const mounted = ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, ctx.workspace];
+    const own = readOnlyRoots(ctx, home);
     // The literal argv plus argv[0]'s real path, so a symlink whose target sits outside the install
     // root is still mounted. A missing host path is not an error: the literal bind still applies.
     const hostPaths = [...argv];
@@ -573,6 +636,8 @@ export class BwrapBackend implements SandboxBackend {
       "--proc", "/proc",
       "--dev", "/dev",
       "--tmpfs", "/tmp",
+      // An AppImage runs from a folder in /tmp. A folder of the new /tmp could be renamed, a mount cannot.
+      ...[...new Set(own.afterHome.roots.flatMap((p) => /^\/tmp\/[^/]+/.exec(p) ?? []))].flatMap((p) => ["--ro-bind", p, p]),
       "--ro-bind-try", "/usr", "/usr",
       "--ro-bind-try", "/lib", "/lib",
       "--ro-bind-try", "/lib64", "/lib64",
@@ -584,7 +649,11 @@ export class BwrapBackend implements SandboxBackend {
       ...bwrapHostBinds(hostPaths, mounted),
       // omp session state / config / credentials; fs containment is omp --isolate's job (ADR-0028).
       "--bind-try", home, home,
+      // LUCID's own folders (readOnlyRoots). Not -try: without them there is no session.
+      ...bwrapOwn(own.afterHome),
       "--bind", ctx.workspace, ctx.workspace,
+      ...bwrapOwn(own.afterWorkspace),
+      ...(ctx.startFolder ? ["--ro-bind", ctx.startFolder, ctx.startFolder, "--chdir", ctx.startFolder] : []),
     ];
     const env: Record<string, string> = {};
     // P-SANDBOX.2 (ADR-0166): three network states for the wrap —
@@ -605,7 +674,8 @@ export class BwrapBackend implements SandboxBackend {
     } else {
       args.push("--unshare-net");
     }
-    args.push("--", ...argv);
+    // The last mount option: the root holds the folders bwrap makes on the way to each mount, and they keep their names.
+    args.push("--remount-ro", "/", "--", ...argv);
     return { cmd: "bwrap", args, env };
   }
 }
@@ -633,6 +703,13 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     // network-off, or network-capable but unmediated (fail-closed): cut network AND DNS.
     lines.push("(deny network*)", '(deny mach-lookup (global-name "com.apple.mDNSResponder"))');
   }
+  // The later rule wins, as the later mount does in the bwrap plan. Seatbelt sees real paths only.
+  const deny = (p: string): string => `(deny file-write* (subpath ${JSON.stringify(p)}))`;
+  const own = readOnlyRoots(ctx, ctx.home ?? homedir());
+  const keep = (p: string): string => `(deny file-write-unlink (literal ${JSON.stringify(p)}))`;
+  const rules = (o: OwnFolders): Set<string> => new Set([...o.above.map((p) => keep(realOr(p))), ...o.roots.map((p) => deny(realOr(p)))]);
+  if (own.afterHome.roots.length > 0) lines.push(...rules(own.afterHome), `(allow file-write* (subpath ${JSON.stringify(realOr(ctx.workspace))}))`, ...rules(own.afterWorkspace));
+  if (ctx.startFolder) lines.push(`(deny file-write* (subpath ${JSON.stringify(ctx.startFolder)}))`);
   return lines.join("\n");
 }
 
@@ -669,6 +746,7 @@ export class SeatbeltBackend implements SandboxBackend {
  *  P-SANDBOX.7 follow-up (ADR-0172 phasing). Until it ships, `available()` is false ⇒ disclosed passthrough. */
 export function appContainerArgs(caps: ProfileCaps, ctx: SandboxCtx): string[] {
   const args = ["--workspace", ctx.workspace]; // bound read-write inside the container (fs stays omp --isolate's job)
+  if (ctx.startFolder) args.push("--start-folder", ctx.startFolder, "--grant-rx", ctx.startFolder);
   if (ctx.home) args.push("--home", ctx.home);
   for (const d of ctx.grantRx ?? []) args.push("--grant-rx", d);
   for (const d of ctx.grantRw ?? []) args.push("--grant-rw", d);

@@ -23,6 +23,7 @@ pub struct Popover {
     id: Id,
     prefer: Side,
     width: Option<f32>,
+    pad: i8,
 }
 
 impl Popover {
@@ -32,6 +33,7 @@ impl Popover {
             id: Id::unique(id_salt),
             prefer: Side::Below,
             width: None,
+            pad: 12,
         }
     }
 
@@ -47,6 +49,13 @@ impl Popover {
     #[must_use]
     pub fn width(mut self, px: f32) -> Self {
         self.width = Some(px);
+        self
+    }
+
+    /// The room around its content; 12px unless set. A menu whose rows bring their own needs less.
+    #[must_use]
+    pub fn padding(mut self, px: i8) -> Self {
+        self.pad = px;
         self
     }
 
@@ -74,7 +83,7 @@ impl Popover {
         // `.popover` itself has no padding; 12px stands in for the `.cfg-sec` its content sat in.
         let frame = kit.map_or_else(
             || Frame::popup(&ctx.global_style()),
-            |part| Frame::new().inner_margin(part.margin() + Margin::same(12)),
+            |part| Frame::new().inner_margin(part.margin() + Margin::same(self.pad)),
         );
         let chrome = frame.total_margin().sum();
         let shown = Area::new(self.id)

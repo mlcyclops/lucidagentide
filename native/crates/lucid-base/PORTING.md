@@ -45,8 +45,22 @@ Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d9
 
 - `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
 - Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections; for an engine that is gone it checks the rules of ADR-0848. Once #1138 is here, regenerate both, drop those exceptions, and have ADR-0848 name that a stop of an engine that had exited can be `verified` here (`lucid-shell/PORTING.md`).
-- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one; on Windows it reads the table from the system (`windows_processes`) instead of running the `process_list_spec` query, which starts PowerShell. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
-- `child::run_bounded` runs the queries: stdout capped (16 MiB here), at most 5 s each, stderr discarded, and the whole process group killed on either limit.
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one: it reads the table from the system (`processes` on Linux and macOS, `windows_processes`) and starts no program. `process_list_spec`, `parse_process_list` and `read_process_list` are the original query and its parsers; the tests compare the system's list with them. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `SystemProcesses` runs a query on a thread of its own, one at a time in the whole process, and answers `TimedOut` when it is not done by its limit. While such a query still runs, every later one answers `TimedOut` at once (`limited`; `lucid-shell`, `a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer` and `a_restart_does_not_wait_for_a_process_list_that_does_not_answer`; `lucid-app`, `a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer`).
+- `ProcRow::argv0` is the first argument as it was given, before it is made printable. An engine is the recorded one when that or the start of the command line is the recorded program (`an_engine_whose_path_is_not_ascii_is_known`).
+- `EngineRecord::start_ticks`: on Linux the record of an engine also has its start in clock ticks since boot. Where the record and the listing both have them, they decide in place of the start time (`char_leftover_reaper_a_moved_clock_does_not_hide_the_recorded_engine`). `run_ledger` neither reads nor writes them; the ledger of `lucid-shell` does.
+
+The list on Linux and macOS (`processes`) has the rows of `ps -e -o pid=,ppid=,lstart=,args=` with `LC_ALL=C TZ=UTC0`:
+
+- Linux reads `/proc/<pid>/stat` and `cmdline`; the start is `btime` of `/proc/stat` plus the ticks, in whole seconds. Arguments read as `procps-ng` prints them: a line break is a blank, other bytes outside printable ASCII are `?`, an empty command line is `[name]`. A command line is cut at 128 KiB.
+- macOS reads the `kinfo_proc` table (`sysctl` `KERN_PROC`), which holds every user's processes, and `KERN_PROCARGS2` for the arguments, written as `strvis` in the C locale writes them. `proc_pidinfo` would give no start time for another user's process.
+- On macOS `ps` runs as root (it is setuid) and shows the arguments of other users' processes. Without that the system does not give them, and the command reads `(name)`.
+- A process that ends while it is read is left out.
+- Asked about one process that runs and that this user may not see, the answer is `PermissionDenied`, not an empty list (`a_process_that_may_not_be_seen_is_not_gone`).
+- Linux: when `/proc/self` does not name this process, `/proc` belongs to another pid namespace and the query fails (`the_proc_of_another_pid_namespace_is_not_read`).
+- macOS: `(name)` stands only for arguments that the system refuses. Any other failure is asked again for a moment and is then an error (`only_a_refusal_hides_the_arguments_of_a_mac_process`, which runs on Linux too).
+
+`processes::pid_alive` is the one "does this pid exist" of the workspace: `kill(pid, 0)` on unix, `OpenProcess` on Windows. Only "no such process" says no. `processes::has_ended` is the one "has it ended": gone, or ended and not yet waited for by its parent (Linux from `/proc/<pid>/stat`, macOS from `KERN_PROC_PID`).
 
 Stricter than the original, or more than it does, each with its test:
 
@@ -559,7 +573,7 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: a throwing probe is a failed probe, not a crash and not an accepted candidate | ts_repo_root_a_throwing_probe_is_a_failed_probe_not_a_crash_and_not_an_accepted_candidate |
 | repo_root.test.ts: nothing carries the gate: unproven, both probed paths named, root still nameable | ts_repo_root_nothing_carries_the_gate_unproven_both_probed_paths_named_root_still_nameable |
 | repo_root.test.ts: gatePath() resolves to a file that is actually on disk in this checkout | ts_repo_root_gate_path_resolves_to_a_file_that_is_actually_on_disk_in_this_checkout |
-| repo_root.test.ts: every omp -e asset acp_backend names is on disk under the resolved root | ts_repo_root_every_omp_e_asset_acp_backend_names_is_on_disk_under_the_resolved_root |
+| repo_root.test.ts: every extension file a session starts with is on disk under the resolved root | ts_repo_root_every_extension_file_a_session_starts_with_is_on_disk_under_the_resolved_root |
 | repo_root.test.ts: repoAsset builds under the resolved root | ts_repo_root_repo_asset_builds_under_the_resolved_root |
 | repo_root.test.ts: the refusal NAMES every path it probed, so a broken install is diagnosable from the message | ts_repo_root_the_refusal_names_every_path_it_probed_so_a_broken_install_is_diagnosable_from_the_message |
 | repo_root.test.ts: acp_backend.ts derives no repo root from import.meta | ts_repo_root_acp_backend_ts_derives_no_repo_root_from_import_meta |
@@ -995,6 +1009,18 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
 The win32 and darwin dialog flows are tested with a scripted runner.
+
+## omp_helper
+
+No TypeScript original. Its endpoint names, folder rule and requests are omp's (`src/daemon` and
+`crates/natives/src/ipc/endpoint.rs` of oh-my-pi, read at 19.6.0 and 19.8.12). `tests/fixtures/omp_endpoint.json` holds
+examples for the names; `desktop/omp_helper_endpoint.test.ts` gives the same ones to omp's own code.
+
+- The helper tells how many users a unit has and not who they are: one whose last other user leaves during the close, or
+  that somebody takes between the last look and the stop, is stopped too, and omp starts it again for its next user.
+- A unit without a user when the close begins is left to omp's own times.
+- Windows: the helper is not asked (`folders` gives none) until the agents have an orderly end there. A container's
+  helper (`~/.omp/run/daemon-contained`) belongs on that list then.
 
 ## Test layout
 

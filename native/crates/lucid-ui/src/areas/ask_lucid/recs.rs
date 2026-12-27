@@ -11,13 +11,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Button, Id, RichText, TextStyle, TextWrapMode, Ui, WidgetText, vec2};
+use egui::{Button, Id, RichText, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetText, vec2};
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Value as Json, json};
 
 use super::dock::null_overflows;
 use crate::areas::{AreaCtx, EngineCall, EngineError};
+
+/// Height of a suggestion chip.
+const CHIP_H: f32 = 28.0;
 
 /// Most characters of a chip label.
 pub const LABEL_MAX: usize = 46;
@@ -1058,27 +1061,21 @@ impl Recs {
         let mut picked = None;
         let full = ui.available_width().max(1.0);
         let pad = ui.spacing().button_padding.x * 2.0;
-        let chip = |ui: &mut Ui, text: RichText, tip: &str| {
+        // The row itself places a chip of a known size, on a new row when it does not fit on this one. A
+        // nested `Ui` that wraps on its own would let the chips run out of the panel.
+        let chip = |ui: &mut Ui, key: &str, text: RichText, tip: &str| {
             let galley = WidgetText::from(text.clone()).into_galley(
                 ui,
                 Some(TextWrapMode::Extend),
                 f32::INFINITY,
-                TextStyle::Button,
+                // What a `Button` draws its text with.
+                TextStyle::Body,
             );
             let w = (galley.size().x + pad).min(full);
-            if w > ui.available_width() {
-                ui.end_row();
-            }
-            let resp = ui
-                .allocate_ui(vec2(w, 28.0), |ui| {
-                    ui.add(
-                        Button::new(text)
-                            .wrap_mode(TextWrapMode::Truncate)
-                            .min_size(vec2(0.0, 28.0)),
-                    )
-                })
-                .inner;
-            tooltip(resp, tip).clicked()
+            let (_, rect) = ui.allocate_space(vec2(w, CHIP_H));
+            let mut slot = ui.new_child(UiBuilder::new().id_salt(key).max_rect(rect));
+            let button = Button::new(text).wrap_mode(TextWrapMode::Truncate);
+            tooltip(slot.add_sized(rect.size(), button), tip).clicked()
         };
         for r in &self.shown {
             let mut text = RichText::new(&r.label);
@@ -1087,17 +1084,16 @@ impl Recs {
             }
             // Keyed by the question, not by position: a set replaced between press and release
             // cannot turn the press into a click on the chip that took its place.
-            let hit = ui
-                .push_id(&r.question, |ui| {
-                    chip(ui, text, &tip_value(&r.question, None))
-                })
-                .inner;
+            let hit = chip(ui, &r.question, text, &tip_value(&r.question, None));
             if hit && !busy {
                 picked = Some(Picked::Rec(r.clone()));
             }
         }
-        if !self.shown.is_empty() && chip(ui, RichText::new("Something else"), SOMETHING_ELSE_TIP) {
-            picked = Some(Picked::SomethingElse);
+        if !self.shown.is_empty() {
+            let text = RichText::new("Something else");
+            if chip(ui, "something-else", text, SOMETHING_ELSE_TIP) {
+                picked = Some(Picked::SomethingElse);
+            }
         }
         match &picked {
             Some(Picked::Rec(r)) => self.used(r),

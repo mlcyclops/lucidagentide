@@ -85,7 +85,7 @@ const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): P
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
 listen();
 /** The socket file of the engine that started last, from the front door's note in the data folder. */
-const socketFile = (): string => { try { return JSON.parse(readFileSync(join(data, "lucid-front-door.json"), "utf8")).socket; } catch { return ""; } };
+const socketFile = (): string => { try { return JSON.parse(readFileSync(join(data, `lucid-front-door-${pub}.json`), "utf8")).socket; } catch { return ""; } };
 
 const base = `http://127.0.0.1:${pub}`;
 const json = { "x-lucid-token": UI, "content-type": "application/json" };

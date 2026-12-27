@@ -242,6 +242,25 @@ fn push_tail(tail: &mut String, d: &str) {
 pub struct StdSpawner {
     /// engine.log, appended to (best-effort).
     pub log: Option<PathBuf>,
+    /// The output of the child it started last.
+    pub output: LatestOutput,
+}
+
+/// The end of the output of the child that a [`StdSpawner`] started last, for a thread that must not wait for the
+/// supervisor.
+#[derive(Debug, Clone, Default)]
+pub struct LatestOutput(Arc<Mutex<Arc<Mutex<String>>>>);
+
+impl LatestOutput {
+    /// What `look` makes of it.
+    ///
+    /// # Panics
+    /// A thread panicked while it held the output.
+    pub fn read<T>(&self, look: impl FnOnce(&str) -> T) -> T {
+        let tail = Arc::clone(&self.0.lock().expect("engine output lock poisoned"));
+        let tail = tail.lock().expect("engine output tail lock poisoned");
+        look(&tail)
+    }
 }
 
 /// Adds a dated section to engine.log. Best-effort, as the engine's own output is.
@@ -318,6 +337,7 @@ impl Spawner for StdSpawner {
             let _ = stdin.write_all(line.expose().as_bytes());
         }
         let tail = Arc::new(Mutex::new(String::new()));
+        *self.output.0.lock().expect("engine output lock poisoned") = Arc::clone(&tail);
         let log = self.log.clone();
         pump(
             child.take_stdout(),
@@ -984,6 +1004,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                         name: name.to_owned(),
                         exe: None,
                         command: None,
+                        argv0: None,
                         started_at: Some(e.started_at),
                         start_ticks: None,
                         holder: false,
@@ -1122,6 +1143,7 @@ mod tests {
             name: name.into(),
             exe: None,
             command: None,
+            argv0: None,
             started_at: Some(started_at),
             start_ticks: None,
             holder: false,
@@ -1842,7 +1864,7 @@ mod tests {
         let mut s = Supervisor::new(
             StdSpawner::default(),
             LoopbackNet,
-            SystemProcesses::new("linux"),
+            SystemProcesses::new(),
             EngineTarget {
                 plan,
                 port,
@@ -1865,13 +1887,14 @@ mod tests {
     #[cfg(unix)]
     mod real {
         use lucid_base::leftover_reaper::SystemProcesses;
+        use lucid_base::processes::has_ended;
 
         use super::*;
 
         type Real = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
 
-        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
-        fn engine(script: &str, ready: usize) -> Real {
+        /// A supervisor that runs `script` with sh as the engine, not started yet.
+        fn over(procs: SystemProcesses, script: &str) -> Real {
             let platform = if cfg!(target_os = "macos") {
                 "darwin"
             } else {
@@ -1887,10 +1910,10 @@ mod tests {
                 compiled: false,
                 line: None,
             };
-            let mut s = Supervisor::new(
+            Supervisor::new(
                 StdSpawner::default(),
                 LoopbackNet,
-                SystemProcesses::new(platform),
+                procs,
                 EngineTarget {
                     plan,
                     port: 1,
@@ -1899,11 +1922,16 @@ mod tests {
                     self_pid: std::process::id(),
                     ending: Arc::default(),
                 },
-            );
+            )
+        }
+
+        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
+        fn engine(script: &str, ready: usize) -> Real {
+            let mut s = over(SystemProcesses::new(), script);
             s.start(QUERY_LIMIT, &mut |_| {});
             let started = Instant::now();
             loop {
-                assert!(s.observe().is_some(), "ps");
+                assert!(s.observe().is_some(), "listed");
                 let helpers = s.known.iter().filter(|r| r.name == "sleep");
                 if helpers.count() >= ready {
                     return s;
@@ -1956,7 +1984,7 @@ mod tests {
         #[test]
         fn a_helper_started_while_the_engine_stops_is_reported() {
             // Longer than one look at a full process table takes, which leaves out what ends meanwhile.
-            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 1; done";
+            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; i=0; while [ $((i+=1)) -le 90 ]; do sleep 1; done";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
@@ -1964,7 +1992,9 @@ mod tests {
 
         #[test]
         fn a_helper_whose_parent_had_exited_is_reported() {
-            let script = "sh -c 'sleep 62 >/dev/null 2>&1 &'; while :; do read x < /dev/zero; done";
+            // Busy without a child, which would be a second helper. It ends by itself if nobody stops it.
+            let script =
+                "sh -c 'sleep 62 >/dev/null 2>&1 &'; exec bash -c 'read -t 90 x < /dev/zero'";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
@@ -1979,6 +2009,54 @@ mod tests {
             wait_exit(&mut s);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
+        }
+
+        /// The system does not answer who runs.
+        fn hangs(_: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+            loop {
+                std::thread::park();
+            }
+        }
+
+        #[test]
+        fn a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer() {
+            let mut s = over(SystemProcesses::reading(hangs), "exec sleep 65");
+            s.start(Duration::ZERO, &mut |_| {});
+            let pid = s.pid().expect("an engine");
+            let from = Instant::now();
+            let r = s.end_run(QUIT_BUDGET);
+            assert!(from.elapsed() < QUIT_BUDGET, "{:?}", from.elapsed());
+            assert!(s.exit().is_some() && has_ended(pid.into()), "it runs on");
+            assert!(r.unchecked && !r.verified, "{r:?}");
+        }
+
+        #[test]
+        fn a_restart_does_not_wait_for_a_process_list_that_does_not_answer() {
+            let dir = crate::engine::discovery::temp_dir("restart").expect("tmp");
+            let first = dir.join("first");
+            // The second engine ends at once, so that nobody waits for its answer.
+            let script = format!(
+                "[ -e {0} ] && exit 3; : > {0}; exec sleep 66",
+                first.display()
+            );
+            let mut s = over(SystemProcesses::reading(hangs), &script);
+            // From here on a list waits.
+            s.start(Duration::from_millis(100), &mut |_| {});
+            let old = s.pid().expect("an engine");
+            let from = Instant::now();
+            while !first.exists() {
+                assert!(from.elapsed() < Duration::from_secs(20), "never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let from = Instant::now();
+            assert!(s.observe().is_none());
+            let r = s.restart("requested", &mut |_| {});
+            assert!(from.elapsed() < QUERY_LIMIT, "{:?}", from.elapsed());
+            assert_eq!(r.reason, RestartReason::EngineDown);
+            assert!(has_ended(old.into()), "the first engine runs on");
+            assert_ne!(s.pid(), Some(old));
+            assert_eq!(s.exit(), Some(EngineExit { code: Some(3) }));
+            std::fs::remove_dir_all(&dir).expect("clean up");
         }
     }
 }

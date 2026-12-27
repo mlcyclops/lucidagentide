@@ -44,8 +44,16 @@ impl HostHooks for App {
     fn guest_abort(&self, _: &Participant) {
         self.stops.set(self.stops.get() + 1);
     }
-    fn guest_fleet_answer(&self, _: &str, _: bool, _: Option<AnswerScope>, _: &Participant) {
+    fn guest_fleet_answer(
+        &self,
+        _: &str,
+        _: &str,
+        _: bool,
+        _: Option<AnswerScope>,
+        _: &Participant,
+    ) -> Option<String> {
         self.answers.set(self.answers.get() + 1);
+        None
     }
 }
 

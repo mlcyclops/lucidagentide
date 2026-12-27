@@ -22,7 +22,9 @@ use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, 
 use lucid_ui_kit::type_scale::{NOTE, ROW_LARGE};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
 
+use super::ProvidersChanged;
 use super::auth::{AuthStatus, ProviderAuth, ProviderField};
+use super::budgets::{Reports, budgets_of, quota_body};
 use super::hub::{
     HubOpts, HubProvider, HubSection, HubSectionKey, QUOTA_LINKS, QUOTA_NOTICE, build_hub_sections,
     prov_hint, tile_badge,
@@ -42,7 +44,7 @@ use super::auth::truthy;
 use crate::areas::settings::form::{
     self, bare_row, field_width, icon_btn, prov, prov_head, trail_width,
 };
-use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 
 /// The onboarding note at the top of the hub (SETTINGS-549).
 pub const ONBOARD_NOTE: &str = "New here? Open the guided setup for a walkthrough: what each provider costs, which free tiers exist, and which plan fits your work. Or type /providers plus what you are trying to do, and the agent walks you through it live.";
@@ -159,6 +161,7 @@ enum Msg {
     Warning(Option<(String, bool)>, u64),
     CodeSent(Option<(bool, Option<String>)>, OauthKind, u64),
     Polled(Option<AuthStatus>, Option<Accounts>),
+    Budgets(Reports),
 }
 
 /// Whether an auth load failure means the engine is not running.
@@ -213,6 +216,8 @@ pub struct HubUi {
     asksage: Option<bool>,
     asksage_stale: bool,
     tokens: Option<Usage>,
+    /// omp's cached usage reports; `None` until answered.
+    budgets: Option<Reports>,
     flow: Option<Flow>,
     /// The sign-in id `flow` was started for; its provider's card draws the box.
     flow_oauth: String,
@@ -302,6 +307,7 @@ impl HubUi {
             asksage: None,
             asksage_stale: true,
             tokens: None,
+            budgets: None,
             flow: None,
             flow_oauth: String::new(),
             flow_text: String::new(),
@@ -441,6 +447,14 @@ impl HubUi {
             self.auth = Load::Loading;
         }
         self.asksage_stale = true;
+        let push = self.sink();
+        ctx.engine().call(
+            EngineCall::get("/api/memory"),
+            Box::new(move |res| {
+                let rows = reply_data(res).ok().and_then(|d| budgets_of(&d));
+                push(Msg::Budgets(rows.ok_or(())));
+            }),
+        );
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/auth"),
@@ -738,6 +752,14 @@ impl HubUi {
                 Msg::AcctDone(op, prov, name, snap) => {
                     refresh = true;
                     let ok = snap.is_some();
+                    if let Some(typed) = self.acct_edit.get_mut(&prov).filter(|_| op == AcctOp::Add)
+                    {
+                        if ok {
+                            typed.add_taken();
+                        } else {
+                            typed.add_refused();
+                        }
+                    }
                     if let Some(s) = snap {
                         self.accounts = s;
                     } else {
@@ -849,6 +871,7 @@ impl HubUi {
                     ),
                 },
                 Msg::Polled(a, s) => self.polled(ctx, a, s),
+                Msg::Budgets(b) => self.budgets = Some(b),
                 Msg::Auth(Err(_), Started::No) => self.auth = Load::NotRunning,
                 Msg::Auth(Err(why), Started::Yes) => {
                     // A failed background refresh keeps the last good status.
@@ -874,6 +897,13 @@ impl HubUi {
                 Msg::Saved { env, ok, cleared } => {
                     refresh = true;
                     self.saving.insert(env.clone(), true);
+                    // A choice stays in its field; a stored key leaves it.
+                    if ok.is_ok() && cleared == Cleared::No && !self.is_choice(&env) {
+                        self.field_text.remove(&env);
+                    }
+                    if ok.is_ok() {
+                        ctx.raise(ShellEvent::of(ProvidersChanged::Known));
+                    }
                     match (ok, cleared) {
                         (Ok(()), Cleared::No) => ctx.toast(
                             ToastOpts::new(
@@ -1004,7 +1034,9 @@ impl HubUi {
                 }
             },
             (OauthKind::ShowCode, r) => {
-                let s = r.unwrap_or_else(|_| OauthStart::default());
+                let mut s = r.unwrap_or_else(|_| OauthStart::default());
+                // The card keeps the account's sign-in page (`deviceUrlAllowed`).
+                s.url = s.url.filter(|u| device_page(u));
                 if !s.started || (s.url.is_none() && s.code.is_none()) {
                     self.poll = None;
                     let why = fail_why(&s, "the login helper printed no sign-in page");
@@ -1073,6 +1105,11 @@ impl HubUi {
             return;
         };
         let verdict = poll_verdict(&auth, snap.as_ref(), &poll.oauth_id, &poll.base);
+        let change = if poll.base.was_active {
+            ProvidersChanged::Known
+        } else {
+            ProvidersChanged::FirstSignIn
+        };
         if let Some(verdict) = verdict {
             if poll.attempt == self.attempt {
                 self.flow = None;
@@ -1081,6 +1118,9 @@ impl HubUi {
             self.auth = Load::Ready(auth);
             if let Some(snap) = snap {
                 self.accounts = snap;
+            }
+            if matches!(verdict, Verdict::Landed(..)) {
+                ctx.raise(ShellEvent::of(change));
             }
             ctx.toast(match verdict {
                 Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),
@@ -1107,7 +1147,12 @@ impl HubUi {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        // Taken only when the hub has something to close: Settings must not close with it.
+        let open = self.acct_edit.values().any(AcctEdit::has_open)
+            || self.flow.is_some()
+            || self.confirm_sign_out
+            || self.open_tile.is_some();
+        if open && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             if self.acct_edit.values().any(AcctEdit::has_open) {
                 self.acct_edit.values_mut().for_each(AcctEdit::close_open);
             } else if self.flow.is_some() {
@@ -1380,6 +1425,14 @@ impl HubUi {
         self.open_tile = Some(provider_id);
     }
 
+    /// Whether `env` is a field whose value is shown again once saved, unlike a key.
+    fn is_choice(&self, env: &str) -> bool {
+        matches!(&self.auth, Load::Ready(auth) if auth
+            .all()
+            .flat_map(|p| &p.fields)
+            .any(|f| f.env == env && !f.secret))
+    }
+
     fn close_tile(&mut self) {
         self.open_tile = None;
         self.acct_edit.clear();
@@ -1414,18 +1467,9 @@ impl HubUi {
             Action::Relock => self.set_ack(ctx, Ack::Off),
             Action::Save(env) | Action::Clear(env) if self.saving.contains_key(&env) => {}
             Action::Save(env) => {
-                // A choice stays in its field; a key leaves it.
-                let choice = matches!(&self.auth, Load::Ready(auth) if auth
-                    .all()
-                    .flat_map(|p| &p.fields)
-                    .any(|f| f.env == env && !f.secret));
-                let typed = if choice {
-                    self.field_text.get(&env).cloned()
-                } else {
-                    self.field_text.remove(&env)
-                };
-                let typed = typed.unwrap_or_default();
-                let key = typed.trim().to_owned();
+                // The field keeps what is in it until the engine took it, so a refused key is not lost.
+                let typed = self.field_text.get(&env);
+                let key = typed.map_or("", |t| t.trim()).to_owned();
                 if key.is_empty() {
                     ctx.toast(
                         ToastOpts::new("Nothing to save", "Paste a key first.")
@@ -1679,6 +1723,14 @@ impl HubUi {
             }
         }
         if pa.can_oauth {
+            let has = (pa.oauth_active, pa.key_set);
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_precision_loss,
+                reason = "epoch ms"
+            )]
+            let now = now_ms() as f64;
+            quota_body(ui, &pa.id, has, self.budgets.as_ref(), now);
             self.oauth_ui(ui, ctx, pa, act);
         }
         self.fields_ui(ui, pa, act);
@@ -1774,7 +1826,7 @@ impl HubUi {
                 w,
                 |ui| {
                     let field = TextInput::new(draft, &pa.env).hint(&hint);
-                    ui.add(field.secret().width(w))
+                    ui.add_enabled(!busy, field.secret().width(w))
                 },
                 |ui| {
                     ui.add_enabled_ui(!busy, |ui| save_clear(ui, &pa.env, set, act));
@@ -1795,7 +1847,11 @@ impl HubUi {
                     if f.options.is_empty() {
                         let hint = field_hint(f);
                         let field = TextInput::new(text, &f.env).hint(&hint).width(w);
-                        return ui.add(if f.secret { field.secret() } else { field });
+                        return if f.secret {
+                            ui.add_enabled(!busy, field.secret())
+                        } else {
+                            ui.add(field)
+                        };
                     }
                     let options: Vec<(&str, &str)> = f
                         .options
@@ -1860,6 +1916,13 @@ fn tones(pa: &ProviderAuth) -> Vec<(String, Tone)> {
             (text, tone)
         })
         .collect()
+}
+
+/// Whether `url` is an `https` page on `auth.openai.com`.
+fn device_page(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|r| r.split(['/', '?', '#', '\\']).next())
+        == Some("auth.openai.com")
 }
 
 /// What `/api/auth/oauth` started: whether it did, the sign-in URL, a device code, the output.

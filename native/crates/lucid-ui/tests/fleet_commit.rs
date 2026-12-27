@@ -50,6 +50,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.split('?').next().unwrap_or_default().to_owned();
         let m = if call.method == Method::Get {
@@ -149,6 +154,11 @@ fn reviewing(theme_id: &str, size: Vec2, status: Option<&'static str>) -> Harnes
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -296,6 +306,29 @@ fn commit_while_busy_disables_the_buttons() {
     assert!(disabled(&h, DRAFT) && disabled(&h, "Commit"));
 }
 
+/// Words typed while a draft or a commit is out stay in the box when its answer lands.
+#[test]
+fn commit_answers_keep_words_typed_since() {
+    for (path, answer, button) in [
+        ("/api/git-ai/draft", DRAFTED, DRAFT),
+        ("/api/git-ai/commit", COMMITTED, "Commit"),
+    ] {
+        let mut h = opened(Some(STAGED));
+        type_message(&mut h, "Tidy");
+        h.state().engine.set(path, "POST", answer);
+        h.state().engine.hold.lock().expect("lock").push(path);
+        h.get_all_by_label(button).last().expect(button).click();
+        h.run();
+        h.get_by_label(BOX).focus();
+        h.run();
+        h.get_by_label(BOX).type_text(" auth");
+        h.run();
+        h.state().engine.release(0);
+        h.run();
+        assert_eq!(message(&h), "Tidy auth", "{button}");
+    }
+}
+
 #[test]
 fn commit_success_notes_the_sha_clears_the_box_and_rereads() {
     let mut h = opened(Some(STAGED));
@@ -383,7 +416,7 @@ fn commit_esc_closes_only_the_panel_and_hands_focus_back() {
 #[test]
 fn commit_click_outside_closes_only_the_panel() {
     let mut h = opened(Some(STAGED));
-    h.get_by_label("Review changes").click();
+    h.get_by_label("Notes").click();
     h.run();
     assert!(!is_open(&h));
     assert!(has(&h, "Review changes"));

@@ -825,6 +825,38 @@ fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
     drop(lock);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_programs() {
+    let dir = Dir::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let mut c = Command::new("/bin/true");
+                    // SAFETY: only sleeps, which is async-signal-safe.
+                    unsafe {
+                        std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+                            std::thread::sleep(Duration::from_millis(5));
+                            Ok(())
+                        });
+                    }
+                    let _ = c.status();
+                }
+            });
+        }
+        let mut free = 0;
+        for _ in 0..200 {
+            let held = FileLock::try_acquire(&dir.0.join("a.lock")).expect("a lock file");
+            free += u32::from(held.is_some());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(free, 200);
+    });
+}
+
 #[test]
 fn bad_input_is_an_error() {
     let dir = Dir::new();

@@ -7,6 +7,9 @@
 //! against a scripted engine; snapshot evidence in both themes, wide and narrow.
 
 mod chat_fake;
+mod lockdown_off;
+
+mod double_press;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -102,6 +105,9 @@ fn answer(reply: EngineReply, r: Reply) {
 
 impl Engine for Script {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
         let next = self
@@ -301,18 +307,24 @@ const ASKS: &str = concat!(
     "\n",
     r#"{"type":"permission","id":"p1","tool":"edit","detail":"a.ts","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#,
     "\n",
-    r#"{"type":"permission","id":"e1","tool":"fetch","detail":"https://example.com","egress":true,"url":"https://example.com","options":[{"optionId":"site","name":"Allow this site","kind":"allow"},{"optionId":"no","name":"Block","kind":"reject"}]}"#,
+    r#"{"type":"permission","id":"e1","tool":"fetch","detail":"https://example.com","egress":true,"url":"https://example.com","options":[{"optionId":"egress:allow-once","name":"Allow once","kind":"allow"},{"optionId":"egress:allow-site","name":"Always allow this site","kind":"allow"},{"optionId":"egress:danger","name":"Always allow every site","kind":"danger"},{"optionId":"egress:deny","name":"Block","kind":"reject"}]}"#,
     "\n",
-    r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf build","exec":true,"program":"rm","reason":"deletes files","options":[{"optionId":"once","name":"Run once","kind":"allow"},{"optionId":"block","name":"Block command","kind":"reject"}]}"#,
+    r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf build","exec":true,"program":"rm","reason":"deletes files","options":[{"optionId":"exec:allow-once","name":"Allow once (this command)","kind":"allow"},{"optionId":"exec:allow-turn","name":"Allow for the rest of this turn","kind":"allow"},{"optionId":"exec:deny","name":"Block","kind":"reject"}]}"#,
     "\n"
 );
 
 #[test]
 fn permission_cards_answer_dock_and_deny_at_turn_end() {
     // APPA-254, APPA-264, APPA-265, APPA-266, APPA-351, APPA-375
-    let engine = Script::default().on("/api/chat", Reply::Body(ASKS));
+    const TAKEN: &str = r#"{"ok":true,"data":{"resolved":true}}"#;
+    let engine = Script::default()
+        .on("/api/chat", Reply::Body(ASKS))
+        .on("/api/chat/permission", Reply::Body(TAKEN))
+        .on("/api/chat/permission", Reply::Body(TAKEN));
     let mut h = direct(engine.clone());
     send(&mut h, "fetch it");
+    // A card takes no press in its first moments.
+    advance(&mut h, 4);
     assert!(has(&h, "Approve tool call?"));
     assert!(has(&h, "edit \u{b7} a.ts"));
     assert!(has(&h, "The agent wants to visit a website"));
@@ -327,13 +339,14 @@ fn permission_cards_answer_dock_and_deny_at_turn_end() {
     let field_y = h.get_by_role(Role::MultilineTextInput).rect().top();
     assert!(dock_y < field_y, "dock above the composer");
 
-    h.get_by_label("Block").click();
-    h.run();
+    let block = h.query_all_by_label("Block").next();
+    block.expect("the website's").click();
+    advance(&mut h, 4);
     let perm = engine.calls_to("/api/chat/permission");
     assert_eq!(perm[0].method, Method::Post);
     assert_eq!(
         perm[0].body.as_deref(),
-        Some(r#"{"id":"e1","optionId":"no"}"#)
+        Some(r#"{"id":"e1","optionId":"egress:deny"}"#)
     );
     let t = toasts(&h);
     assert_eq!(
@@ -410,6 +423,36 @@ fn website_radar_opens_through_open_external() {
         ["https://radar.cloudflare.com/scan"]
     );
     assert_eq!(toasts(&h)[0].title, "URL copied \u{b7} Radar opened");
+}
+
+#[test]
+fn a_note_of_the_engine_is_kept_in_the_transcript() {
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"note","text":"The agent process was restarted after an idle time."}"#,
+        "\n",
+        r#"{"type":"note","text":""}"#,
+        "\n",
+        r#"{"type":"token","text":"went on"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "hi");
+    assert!(has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
+    assert_eq!(h.query_all_by_label("Dismiss this note").count(), 1);
+    h.get_by_label("Dismiss this note").click();
+    h.run();
+    assert!(!has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
 }
 
 #[test]
@@ -500,6 +543,48 @@ fn a_refused_prompt_survives_a_folder_change() {
         h.get_by_role(Role::MultilineTextInput).value().as_deref(),
         Some("second prompt")
     );
+}
+
+/// What the engine sends for a prompt when a part of LUCID is missing, taken from a run without
+/// `harness/omp/checkin_extension.ts`. A reader may stop at the error, so `done` may be missing.
+const NOT_STARTED: &str = concat!(
+    r#"{"type":"turn-snapshot","snapshot":{"turnId":"1600da97be16e0d9","sessionId":null,"startedAt":1798084824824,"running":true,"prompt":"What does this project do?","text":"","pending":[]}}"#,
+    "\n",
+    r#"{"type":"error","message":"LUCID did not start this session: a part that protects it did not load: the check-in with other agents (checkin_extension). Reinstall LUCID to repair it: your settings and sessions stay."}"#,
+    "\n",
+    r#"{"type":"done","text":""}"#,
+    "\n"
+);
+
+#[test]
+fn a_session_that_did_not_start_ends_the_turn_and_the_next_prompt_goes_out() {
+    const ANSWER: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t2","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"done","text":"here again"}"#,
+        "\n"
+    );
+    let cut = NOT_STARTED.find(r#"{"type":"done""#).expect("done");
+    for stream in [NOT_STARTED, &NOT_STARTED[..cut]] {
+        let engine = Script::default()
+            .on("/api/chat", Reply::Body(stream))
+            .on("/api/chat", Reply::Body(ANSWER));
+        let mut h = direct(engine.clone());
+        send(&mut h, "What does this project do?");
+        assert!(has(&h, "The agent did not start"));
+        assert!(
+            h.query_all_by_label_contains("(checkin_extension). Reinstall LUCID")
+                .count()
+                == 1,
+            "the reason, once"
+        );
+        for gone in [CONNECTION_LOST, MAY_STILL_RUN, "Stop"] {
+            assert!(!has(&h, gone), "{gone}");
+        }
+        send(&mut h, "again");
+        assert_eq!(engine.calls_to("/api/chat").len(), 2, "sent, not queued");
+        assert!(has(&h, "here again"));
+    }
 }
 
 #[test]
@@ -604,6 +689,8 @@ fn a_second_enter_does_not_answer_the_next_ask() {
     let engine = Script::default().on("/api/chat", Reply::Body(TWO));
     let mut h = direct(engine.clone());
     send(&mut h, "q");
+    // A card takes no answer in its first moments.
+    advance(&mut h, 4);
     h.get_all_by_label("Block")
         .next()
         .expect("first ask")
@@ -839,7 +926,9 @@ fn a_finished_turn_raises_turn_ended_once() {
     assert!(h.state().requests.take_events().is_empty(), "still running");
     engine.release("/api/chat", Reply::Body(FULL_TURN));
     h.run();
-    let ended = h.state().requests.take_events();
+    // The turn's usage samples travel as slice events; only the turn's own are counted here.
+    let mut ended = h.state().requests.take_events();
+    ended.retain(|e| !matches!(e, lucid_ui::areas::ShellEvent::Slice(_)));
     assert_eq!(ended, [lucid_ui::areas::ShellEvent::TurnEnded]);
 }
 
@@ -952,15 +1041,17 @@ fn a_report_names_the_model_that_answered() {
     assert!(body.contains(r#""model":"first/model""#), "{body}");
 }
 
-/// A second Enter on Remove does not take away the prompt that moved up.
+/// Enter held down on Remove does not take away the prompt that moved up; the next Enter does.
 #[test]
-fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
+fn a_held_enter_removes_one_staged_prompt() {
     const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
     let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
     let mut h = direct(engine);
     send(&mut h, "go");
     for text in ["first", "second", "third"] {
         send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
     }
     let staged = |h: &Harness<'static, Direct>| -> Vec<String> {
         h.state()
@@ -976,10 +1067,71 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
         .expect("Remove")
         .focus();
     h.run();
-    h.key_press(Key::Enter);
+    h.key_down(Key::Enter);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
-    h.key_press(Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
+    h.key_up(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        staged(&h),
+        ["third"],
+        "the keyboard is on the prompt that moved up"
+    );
+}
+
+/// The stack of staged prompts closes up when one leaves: a double click on a pill's cross must not take
+/// the pill that moves into its place.
+#[test]
+fn a_double_click_takes_one_staged_prompt() {
+    const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
+    let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
+    let mut h = direct(engine);
+    send(&mut h, "go");
+    for text in ["first", "second", "third"] {
+        send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
+    }
+    let label = "Remove staged prompt";
+    let at = h.query_all_by_label(label).next().expect(label).rect();
+    double_press::double_click(&mut h, at.center());
+    let staged = h.state().area.staged();
+    let staged: Vec<&str> = staged.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(staged, ["second", "third"]);
+}
+
+/// Two notes: a double click dismisses the one under the pointer and leaves the one that moves up, and
+/// so do two Enters.
+#[test]
+fn a_second_press_on_dismiss_leaves_the_next_note() {
+    const BODY: &str = concat!(
+        r#"{"type":"health","action":"recover","reason":"run 1","needsUser":true}"#,
+        "\n",
+        r#"{"type":"health","action":"recover","reason":"run 2","needsUser":true}"#,
+        "\n",
+        r#"{"type":"done","text":"ok"}"#,
+        "\n"
+    );
+    for mouse in [true, false] {
+        let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+        let mut h = direct(engine);
+        send(&mut h, "hi");
+        let first = h.query_all_by_label("Dismiss this note").next();
+        let first = first.expect("a note");
+        if mouse {
+            let at = first.rect().center();
+            double_press::double_click(&mut h, at);
+        } else {
+            first.focus();
+            h.run_steps(2);
+            double_press::enter_held(&mut h);
+        }
+        assert!(!has(&h, "The session was restarted: run 1"), "{mouse}");
+        assert!(has(&h, "The session was restarted: run 2"), "{mouse}");
+    }
 }

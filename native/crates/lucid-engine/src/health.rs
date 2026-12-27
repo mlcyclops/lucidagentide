@@ -116,7 +116,8 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_process_that_is_asked_for_gets_the_question() {
-        let file = std::env::temp_dir().join(format!("lh-{}.sock", std::process::id()));
+        let folder = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let file = folder.path().join("h.sock");
         let listener = tokio::net::UnixListener::bind(&file).expect("binds");
         let who = Identity {
             public_port: 1,
@@ -134,6 +135,5 @@ mod tests {
             read.expect("it is closed");
             assert_eq!(got.is_empty(), asked == Asked::Another, "{asked:?}");
         }
-        std::fs::remove_file(&file).expect("it is ours");
     }
 }
