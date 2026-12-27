@@ -33,6 +33,11 @@ on.
 | `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
 | `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
 | `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
+| `desktop/start_folder.ts` (`src/start_folder.rs`: `startRoot`, `startFolder` and its check, `startBunfig`, `startTsconfig`, `userHome`, the env file reader, `ompFolders`, the user's own names, `assertNoProjectValues`, `startEnv`, `lucidStart`, `headLength`, `inWorkspace`) | `2a78495f8eb7a7bf669db4cba658eb6fb75e308e` | `fd19459c` |
+| `desktop/omp_bin.ts` (`src/omp_launch.rs`: `bunIsolation`, `bunFlags` with the start folder's files, the POSIX half of the shim reader, `ompLaunchArgv`, `ompLaunch`, `ompSessionLaunch`, `ompEntryOf`, `ompHeadLength`) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `fd19459c` |
+| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
+| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
+| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -109,7 +114,16 @@ The help text, and what `stats` prints for one session, are compared with files 
 - The policy texts are files (`policy/appended.txt`, `policy/master.txt`) that `export.ts` writes from the TypeScript
   constants. A test reads the template literals out of `harness/prompt/assembler.ts` and fails when a file differs.
 - The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) has no caller yet: the session modes still run the
-  TypeScript launcher. The slice that starts omp calls `lucid_start`, `omp_session_launch` and `in_workspace`.
+  TypeScript launcher. The slice that starts omp calls `lucid_start` and `omp_session_launch`.
+- `omp_session_launch` gives the whole argv: what starts omp, then omp's own arguments as `in_workspace` gives them.
+  The TypeScript launcher joins the two itself.
+- Newly refused, where the TypeScript starts: a data root (the folder that holds `omp-start`) that is not the user's
+  own or that group or others may write to. `start_folder` then says `LUCID could not make its start folder ..., so
+  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`.
+- Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
+  among omp's arguments names and whose env files set `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` or
+  `PI_CONFIG_FILES` while the user does not. The TypeScript reads the workspace's env files only; here the workspace
+  and every folder a `--cwd` names are read (`work_folders`).
 - The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
   folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
   The repo and Bun are arguments too; no Bun (`None`, or a name that is not an absolute path of a file that is there)
@@ -157,6 +171,25 @@ kind that is not in it fails the test as well. `looser.json` also holds what omp
 the arguments the TypeScript launcher builds for each case, and omp's list of options without a value: where omp
 would load code that is not LUCID's, or read the user's settings after LUCID's, Rust has to refuse or to differ, and
 `NO_VALUE` has to be omp's list, so a newer omp with other options fails the test once `export.ts` has run.
+The start of omp, in `src/start_folder.rs` and `src/omp_launch.rs`. From `desktop/start_folder.test.ts`: the project's
+env file that names a shell prefix, the user's own values, the launch on LUCID's Bun and by omp's own launcher, the
+relative workspace, the start folder that cannot be made (both ways), LUCID's own file that is missing or not
+executable, and the start folder that holds anything else. Its tests of the engine's ACP client and of jobs are not
+this program's. From `desktop/omp_bin.test.ts`: the POSIX cases of `ompLaunchArgv`, with real files where the
+TypeScript passes readers in, and the entry and head of an argv; the Windows cases are not ported. From
+`harness/launcher/lucid_acp.test.ts`: the first nine entries of a Bun shim's launch, a relative workspace, a `--cwd`
+the user passes, and the run of a real Bun (the `bun` on PATH) with the flags in a project that plants a preload, env
+files and `tsconfig.json` paths. From `harness/launcher/launch_env.test.ts`: a start takes nothing from the project's
+`.env`; the part about omp's packages loading in the launcher has no counterpart. `start.json` holds what the
+TypeScript gives for a made-up install: the launch argv with a Bun, without one, with a launcher that is no Bun
+script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
+
+Two tests hold the Rust rules against the TypeScript's, case by case, and fail when Rust lets through what the
+TypeScript does not. `project_values` in `start.json` is 582 project folders with the user's environment and
+the TypeScript's verdict; Rust must refuse each one the TypeScript refuses, with the same text, and refuses no other.
+`start_folders` is 73 data roots with something where the start folder goes, and whether the TypeScript keeps it,
+puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 21 cases where it does
+are the data roots that someone else may write to.
 
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
