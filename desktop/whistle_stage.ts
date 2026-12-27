@@ -13,6 +13,7 @@
 // did not verify. Files that already exist AND verify are skipped (no re-download on every boot).
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { join } from "node:path";
 import { ensureDir } from "../harness/fs_dirs.ts";
 import { WHISTLE_ASSETS, verifyWhistleAsset, type WhistleAssetSpec } from "./whistle_assets.ts";
@@ -44,6 +45,7 @@ export async function stageWhistleAssets(
   dir: string,
   specs: readonly WhistleAssetSpec[] = WHISTLE_ASSETS,
 ): Promise<StageResult> {
+  mustOwn("voice");
   const fetchImpl = io.fetchImpl ?? globalThis.fetch;
   const exists = io.exists ?? existsSync;
   const readFile = io.readFile ?? ((p: string) => new Uint8Array(readFileSync(p)));

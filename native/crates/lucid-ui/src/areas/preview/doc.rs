@@ -10,6 +10,7 @@ use egui::ColorImage;
 use egui::epaint::textures::TextureOptions;
 use lucid_api::workspace::PreviewFile;
 use lucid_ui_kit::markdown;
+use lucid_webview::views::Source;
 use serde_json::Value;
 
 /// `MAX_DOC_TEXT` (`preview_inline.ts`), in the UTF-16 units `String.length` counts.
@@ -78,26 +79,59 @@ pub(super) enum Loaded {
     /// Source text in pieces of whole lines, so only the pieces on screen are laid out.
     Text(Vec<String>),
     Image(ColorImage),
+    /// For the web view.
+    Page(Source),
     /// Nothing to render; says why.
     Message(String),
+}
+
+/// The engine's answer for a PDF.
+pub(super) fn pdf(body: &str) -> Loaded {
+    let file = match file(body) {
+        Ok(file) => file,
+        Err(why) => return why,
+    };
+    let bytes = file.bytes.unwrap_or_default();
+    match base64::engine::general_purpose::STANDARD.decode(bytes) {
+        Ok(body) if !body.is_empty() => Loaded::Page(Source::Document {
+            mime: "application/pdf",
+            body,
+            sandbox: None,
+        }),
+        _ => failed("the PDF data is damaged"),
+    }
+}
+
+/// A local target as the path the system knows: `file://` addresses are decoded.
+pub(super) fn file_path(target: &str) -> String {
+    url::Url::parse(target)
+        .ok()
+        .filter(|u| u.scheme() == "file")
+        .and_then(|u| u.to_file_path().ok())
+        .map_or_else(|| target.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 fn failed(reason: &str) -> Loaded {
     Loaded::Message(format!("Can't preview this file - {reason}."))
 }
 
-/// The engine's reply body. `max_side` is the largest texture the GPU takes.
-pub(super) fn load(body: &str, max_side: usize) -> Loaded {
-    let Ok(mut reply) = serde_json::from_str::<Value>(body) else {
-        return failed("the engine answered with something unreadable");
-    };
+/// The file in the engine's reply body, or why there is none.
+fn file(body: &str) -> Result<PreviewFile, Loaded> {
+    let unreadable = || failed("the engine answered with something unreadable");
+    let mut reply = serde_json::from_str::<Value>(body).map_err(|_| unreadable())?;
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         let why = reply.get("error").and_then(Value::as_str);
-        return failed(why.unwrap_or("the engine refused it"));
+        return Err(failed(why.unwrap_or("the engine refused it")));
     }
     let data = reply.get_mut("data").map(Value::take).unwrap_or_default();
-    let Ok(file) = serde_json::from_value::<PreviewFile>(data) else {
-        return failed("the engine answered with something unreadable");
+    serde_json::from_value(data).map_err(|_| unreadable())
+}
+
+/// The engine's reply body. `max_side` is the largest texture the GPU takes.
+pub(super) fn load(body: &str, max_side: usize) -> Loaded {
+    let file = match file(body) {
+        Ok(file) => file,
+        Err(why) => return why,
     };
     let web = |what: &str| {
         Loaded::Message(format!(

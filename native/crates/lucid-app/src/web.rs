@@ -1,15 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The window with the old window in it: `lucid_ui::old_window` says what to show, `lucid-webview` puts it over the
-//! rect egui reserved (ADR-R002).
+//! The window with its web views: the old window and the Preview say what to show, `lucid-webview` puts it over
+//! the rect egui reserved (ADR-R002).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
 use lucid_shell::engine::launch_keys::Nonce;
+use lucid_shell::os::opener;
 use lucid_ui::areas::AreaId;
+use lucid_ui::areas::preview::Desktop;
 use lucid_ui::old_window::{OldWindows, place_of};
 use lucid_webview::geom::{Rect, visible_bounds};
 #[cfg(target_os = "linux")]
@@ -93,6 +95,12 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
         let views = Views::default();
         let wake = ctx.clone();
         let host = Host::new(views.clone(), Arc::new(move || wake.request_repaint()));
+        Desktop {
+            views: host.is_some().then(|| views.clone()),
+            show_in_folder: Arc::new(|path| opener::show_in_folder(path, &opener::SystemOpener)),
+            open_file: Arc::new(|path| opener::reveal_path(path, &opener::SystemOpener)),
+        }
+        .install(ctx);
         if let (Some((engine, without)), true) = (old, host.is_some()) {
             OldWindows {
                 views,

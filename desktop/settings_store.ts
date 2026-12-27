@@ -1147,6 +1147,8 @@ export function configureSettingsPath(c: SettingsPathConfig | null): void {
   });
 }
 
+/** Whether this process writes the settings file itself: it is alone or the owner. */
+export function writesSettings(): boolean { return role === null || role === "owner"; }
 /** The owner's route for changes from outside; null when this process is not the owner. */
 export function settingsRoute(req: Request): Promise<Response> | null { return ownerRoute ? ownerRoute(req) : null; }
 /** What the owner does after a change from outside is written (the effects are named in settings_path.ts). */
@@ -1417,7 +1419,8 @@ function envFor(s: GuiSettings, allow: (envName: string) => boolean): Record<str
   if (s.asksagePersona) out.ASKSAGE_PERSONA = s.asksagePersona;
   return out;
 }
-let envAllow: (envName: string) => boolean = () => true;
+/** Which stored keys may go into the environment. None until applyEnv() or reloadEnv() is given the rule. */
+let envAllow: (envName: string) => boolean = () => false;
 /** What this module put into process.env. */
 const exported: Record<string, string> = Object.create(null) as Record<string, string>;
 function putEnv(name: string, value: string | undefined): void {

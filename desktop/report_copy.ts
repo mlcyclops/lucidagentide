@@ -26,6 +26,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdi
 import { readdir, rm, rmdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { errCode, writeAtomic } from "./atomic_file.ts";
+import { mustOwn, owns } from "./engine_owners.ts";
 import { hostGit, ownGit, type HostGitResult } from "./host_git.ts";
 import { engineDataRoot } from "./incident_store.ts";
 import { readRepoFile, type GitConfigEntry, type RepoOrigin } from "./repo_fs.ts";
@@ -88,6 +89,7 @@ const formatText = (sha256: boolean): string =>
 
 /** Make (or complete) a bare repository at `dir`, and write its config: the format, and `more`. */
 function makeBare(dir: string, sha256: boolean, more: readonly GitConfigEntry[] = []): void {
+  mustOwn("reports");
   for (const d of [reportCopiesDir(), dir]) privateFolder(d);
   for (const d of ["objects", "refs"]) mkdirSync(join(dir, d), { recursive: true });
   if (!existsSync(join(dir, "HEAD"))) writeFileSync(join(dir, "HEAD"), "ref: refs/heads/none\n");
@@ -99,6 +101,7 @@ function makeBare(dir: string, sha256: boolean, more: readonly GitConfigEntry[] 
  *  date is the copy's last use. Only regular files in a copy's own folder are read or written, and none is waited for.
  *  Never throws. */
 export function cleanCopies(busyMs = 60_000): void {
+  if (!owns("reports")) return; // the copies are their owner's to clean
   let again = false;
   for (const name of copyNames()) {
     const dir = join(reportCopiesDir(), name);
@@ -131,7 +134,7 @@ function headOf(path: string): { head: string; mtimeMs: number } {
  *  removed as a link, and anything that is not a copy stays. Never throws. */
 export async function removeOldCopies(): Promise<void> {
   const dir = join(personalBaseDir(), "report-copies");
-  if (dir === reportCopiesDir() || !isFolder(dir)) return;
+  if (!owns("reports") || dir === reportCopiesDir() || !isFolder(dir)) return;
   try {
     for (const name of await readdir(dir)) if (COPY_NAME.test(name) || name === EMPTY_NAME) await rm(join(dir, name), { recursive: true, force: true });
     await rmdir(dir);
@@ -158,6 +161,7 @@ export async function withCopy<T>(name: string, work: (dir: string) => Promise<T
 
 /** Remove the copies whose name is not in `keep` and those unused for COPY_MAX_IDLE_MS. One in use stays. */
 export function pruneCopies(keep: ReadonlySet<string>, now = Date.now()): void {
+  if (!owns("reports")) return;
   for (const name of copyNames()) {
     if (queue.has(name)) continue;
     const dir = join(reportCopiesDir(), name);

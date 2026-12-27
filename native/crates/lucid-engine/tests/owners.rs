@@ -149,6 +149,14 @@ console.log(JSON.stringify((await Bun.stdin.json()).map((t) => parseTable(t).tab
             r#"{ "name": "a", "step": 0, "owner": "rust", "routes": [], "files": [{ "file": "omp:a" }] }"#,
             r#"{ "name": "a", "step": 0, "owner": "rust", "routes": [], "files": [{ "file": "omp:a", "by": ["b"], "c": 1 }] }"#,
             r#"{ "name": "a", "step": 0, "owner": "rust", "routes": [], "files": [{ "file": "omp:a", "by": ["b"] }] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a", "GET /b/*"], "lent": ["GET /a", "POST /a", "GET /b/c"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a"], "lent": [], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a"], "lent": ["ANY /a"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a"], "lent": ["PUT /a"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a"], "lent": ["GET /b"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["ANY /a/*"], "lent": ["GET /a/*"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["GET /a"], "lent": ["POST /a"], "files": [] }"#,
+            r#"{ "name": "a", "step": 0, "owner": "rust", "routes": ["GET /a"], "lent": "GET /a", "files": [] }"#,
         ]
         .map(group),
     );

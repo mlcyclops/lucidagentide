@@ -115,7 +115,8 @@ async fn door(engine: &SmallEngine, owner: &str, reports: Reports) -> (String, K
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (keep, state) = watch::channel(up(engine.addr));
-    let door = FrontDoor::new(addr.port(), state, table(owner), Limits::default())
+    let (_, owners) = watch::channel(table(owner));
+    let door = FrontDoor::new(addr.port(), state, owners, Limits::default())
         .with_reports(Arc::new(reports));
     tokio::spawn(door.serve(listener));
     (addr.to_string(), keep)

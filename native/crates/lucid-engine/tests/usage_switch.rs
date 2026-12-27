@@ -4,8 +4,8 @@
 //! The group `usage` changes its owner and back with the app running: the program in front and the engine behind it
 //! restart with another owner table, the app keeps its port, and no entry of the two files is lost. The engine behind
 //! is a stand-in that answers with the real functions of `tools/memory_data.ts`, so the TypeScript side reads and
-//! writes the files exactly as the TypeScript engine does; its part of the switch (refusing what it does not own) is
-//! not in it.
+//! writes the files exactly as the TypeScript engine does. Of its part of the switch it takes its groups, names them, and
+//! refuses what it does not own as `desktop/dev.ts` does.
 
 mod common;
 
@@ -29,6 +29,10 @@ const root = process.env.REPO;
 const { takeHandoff, engineProof } = await import(join(root, "desktop/engine_handoff.ts"));
 const { parentWatchConfig, parentAlive } = await import(join(root, "desktop/parent_watch.ts"));
 const line = await takeHandoff();
+const owners = await import(join(root, "desktop/engine_owners.ts"));
+owners.takeOwners(line.owners, owners.readOwnerTable(root));
+// The engine before it ends a moment after the program that started it.
+await owners.takeGroups(process.env.LUCID_DATA_ROOT, line.publicPort, 5000);
 const watch = parentWatchConfig(process.env, process.pid);
 setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) process.exit(0); }, watch.intervalMs);
 const md = await import(join(root, "tools/memory_data.ts"));
@@ -37,8 +41,11 @@ md.setUsageLedgerStore(join(homedir(), ".omp", "agent", "lucid-usage-ledger.json
 Bun.serve({ unix: line.engineSocket, async fetch(req) {
   const url = new URL(req.url);
   const json = (data) => Response.json({ ok: true, data });
-  if (url.pathname === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  if (url.pathname === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  const refused = owners.refusedRequest(req.method, url.pathname, req.headers.get("x-lucid-internal") === line.internalToken);
+  if (refused) return owners.notOwnerReply(refused);
   if (req.headers.get("x-lucid-token") !== line.mainToken) return new Response("forbidden", { status: 403 });
+  if (url.pathname === "/api/usage/limits/report" && req.method === "POST") return json({ recorded: true });
   if (url.pathname === "/api/usage") return json({ ...await md.usageLedger(), by: "typescript" });
   if (url.pathname === "/api/code-activity") return json({ ...await md.codeActivity(), by: "typescript" });
   return new Response("not found", { status: 404 });
@@ -215,6 +222,34 @@ async fn the_owner_changes_there_and_back_and_no_line_is_lost() {
         before = after;
         app.work();
     }
+}
+
+#[tokio::test]
+async fn a_report_reaches_the_engine_when_this_program_owns_the_group() {
+    common::limit_run();
+    let app = App::new();
+    let mut door = app.start("rust");
+    let report = r#"{"provider":"p","headers":{}}"#;
+    let status = soon("the answer", async {
+        loop {
+            let mut client = connect_when_up(app.addr).await;
+            let (status, _, _) = client
+                .ask(format!(
+                    "POST /api/usage/limits/report HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {TOKEN}\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{report}",
+                    app.addr,
+                    report.len()
+                ))
+                .await;
+            if ![502, 503].contains(&status) {
+                return status;
+            }
+            tokio::time::sleep(common::AGAIN).await;
+        }
+    })
+    .await;
+    assert_eq!(status, 200, "the engine takes it from this program");
+    door.kill().await.expect("stopped");
 }
 
 #[tokio::test]

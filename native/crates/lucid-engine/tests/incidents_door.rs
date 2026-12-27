@@ -116,7 +116,8 @@ impl Front {
             .expect("binds");
         let addr = listener.local_addr().expect("bound");
         let (state, watched) = watch::channel(up(engine.addr));
-        let mut door = FrontDoor::new(addr.port(), watched, table(owner), limits);
+        let (_, owners) = watch::channel(table(owner));
+        let mut door = FrontDoor::new(addr.port(), watched, owners, limits);
         if let Some(incidents) = incidents {
             door = door.with_incidents(incidents);
         }
