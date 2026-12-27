@@ -243,6 +243,9 @@ impl ReportsArea {
     /// The panel was opened: what the old app reads each time it builds it.
     fn open(&mut self, ctx: &AreaCtx<'_>) {
         self.by_name = ctx.prefs().get(SORT_PREF).as_deref() == Some("name");
+        // Each opening picks anew: the workspace may have changed since.
+        self.checked.clear();
+        self.prs.clear();
         if !self.role_chosen {
             self.call(ctx, EngineCall::get("/api/settings"), |r| {
                 Msg::Role(wire::data(r).and_then(|d| d["role"].as_str().map(str::to_owned)))

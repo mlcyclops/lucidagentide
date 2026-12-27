@@ -253,6 +253,31 @@ fn generate_sends_the_ticked_repositories_and_shows_the_brief() {
 }
 
 #[test]
+fn a_reopened_panel_ticks_the_workspace_of_that_time() {
+    // Workspace A (shop) first, then workspace B (atlas) after a switch.
+    let switched = r#"{"ok":true,"data":{"ghAuth":true,"repos":[
+{"path":"/home/dev/atlas","name":"atlas","remoteUrl":"","isGit":true,"isGitHub":false,"lastActive":200},
+{"path":"C:\\work\\shop","name":"shop","remoteUrl":"","isGit":true,"isGitHub":true,"lastActive":100}]}}"#;
+    let engine = Fake::default()
+        .on("/api/report/repos", REPOS)
+        .on("/api/report/repos", switched)
+        .on("/api/reports", LIST)
+        .on("/api/settings", SETTINGS)
+        .on("/api/brief", BRIEF);
+    let mut h = open(&engine, &Saves::default());
+    h.get_by_role_and_label(Role::CheckBox, "PRs of shop")
+        .click();
+    settle(&mut h);
+    press(&mut h, "Engineering Reports");
+    press(&mut h, "Engineering Reports");
+    press(&mut h, "Generate report");
+    assert_eq!(
+        engine.body("/api/brief")["repos"],
+        serde_json::json!([{ "path": "/home/dev/atlas", "fetch": true, "prs": false }])
+    );
+}
+
+#[test]
 fn a_refused_brief_says_so_and_can_be_asked_again() {
     let engine = Fake::standard().on("/api/brief", r#"{"ok":false,"error":"nope"}"#);
     let mut h = open(&engine, &Saves::default());
