@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::process::Command;
 
-use lucid_base::exe_path::{is_executable, program_path};
 use tokio::runtime::Runtime;
 
 use super::{Engine, Host, Launch, SESSION, run_argv};
@@ -16,7 +15,7 @@ use crate::egress::{self, AuditFile};
 use crate::policy::{EngineKind, cli_master_session};
 use crate::preflight::resolve_scanner_env;
 use crate::repo::{Env, process_env, repo_root};
-use crate::sandbox::{host_platform, live_resolution};
+use crate::sandbox::live_resolution;
 use crate::scanner_probe::{PROBE_TIMEOUT, probe_scanner};
 use crate::signals::{Ended, Watch, run_unwatched};
 
@@ -99,7 +98,13 @@ pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
         }
     };
     let env = process_env();
-    let repo = repo_root();
+    let repo = match repo_root() {
+        Ok(repo) => repo,
+        Err(why) => {
+            let _ = writeln!(err, "lucid: {why}.");
+            return 1;
+        }
+    };
     *machine.audit.borrow_mut() = Some(AuditFile::live(&env, &machine.home));
     let host = Host {
         repo,
@@ -107,14 +112,13 @@ pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
         cwd: &machine.cwd,
         data_root: None,
         probe: &|env| {
-            resolve_scanner_env(env, repo, &machine.home);
+            resolve_scanner_env(env, repo, &machine.home)?;
             probe_scanner(env, repo, PROBE_TIMEOUT)
         },
         attach: &|env, err| attach(env, &machine.home, repo, err),
         // Signals that cannot be watched keep what the system does with them.
         watch: &|| *machine.watch.borrow_mut() = Watch::new(&machine.runtime).ok(),
         sandbox: &live_resolution,
-        program: &|name, env| program_path(name, env, host_platform(), is_executable),
         proxy: &|| {
             let file = machine.audit.borrow_mut().take()?;
             egress::start(&machine.runtime, file)

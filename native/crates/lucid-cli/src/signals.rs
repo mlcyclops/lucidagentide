@@ -1,13 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The signals of a session (`onTerm` in `runTui` of `harness/launcher/lucid_acp.ts`).
+//! The signals of a start (`onTerm` in `runTui` of `harness/launcher/lucid_acp.ts`), with the rules of
+//! [`crate::delegate`] for the child of a mode that is passed on.
 //!
-//! While omp runs, SIGTERM and SIGHUP are passed on to it, so that it never outlives this program, and
-//! SIGINT is left alone: the terminal sends it to omp too, and omp decides what Ctrl-C means. Before omp
-//! exists each of the three ends the start, with exit code 130 (SIGINT), 143 (SIGTERM) or 129 (SIGHUP).
+//! While omp runs, SIGTERM and SIGHUP are passed on to it, so that it never outlives this program. SIGINT
+//! is passed on only when stdin is not a terminal: at a terminal Ctrl-C reaches omp by itself, and omp
+//! decides what it means. A signal that was set to be ignored when this program started (`nohup`) stays
+//! ignored, here and in omp. Before omp exists each of the three ends the start, with exit code 130
+//! (SIGINT), 143 (SIGTERM) or 129 (SIGHUP).
 
-use std::io;
+use std::io::{self, IsTerminal};
+use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::Duration;
 
@@ -42,18 +46,43 @@ impl Caught {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(clippy::exhaustive_enums, reason = "a child ran or it did not")]
 pub enum Ended {
-    /// The child ran and this is its exit code; 0 when a signal ended it, as the TypeScript reports it.
+    /// The child ran and this is its exit code, or 128 plus the signal that ended it.
     Code(i32),
     /// A signal came before the child existed, and nothing was started.
     Before(Caught),
 }
 
-/// The three signals, watched from [`Watch::new`] on.
+/// True when this program was started with `signal` set to be ignored (`nohup`, a background job of a
+/// script).
+fn ignored(signal: libc::c_int) -> bool {
+    let mut now = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: without a new action sigaction changes nothing, and `now` is room for the one in force.
+    let read = unsafe { libc::sigaction(signal, std::ptr::null(), now.as_mut_ptr()) };
+    // SAFETY: all zero bytes are a valid sigaction, and a call that returned 0 filled it in.
+    let now = unsafe { now.assume_init() };
+    read == 0 && now.sa_sigaction == libc::SIG_IGN
+}
+
+type Listener = Option<tokio::signal::unix::Signal>;
+
+/// The next arrival of a signal this program listens for; never, for one it leaves alone.
+async fn arrival(listener: &mut Listener) {
+    match listener {
+        Some(listener) => {
+            listener.recv().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// The three signals, watched from [`Watch::new`] on. One that was ignored at the start is not watched.
 #[derive(Debug)]
 pub struct Watch {
-    int: tokio::signal::unix::Signal,
-    term: tokio::signal::unix::Signal,
-    hup: tokio::signal::unix::Signal,
+    int: Listener,
+    term: Listener,
+    hup: Listener,
+    /// Nobody but this program hands the child a SIGINT: stdin is not a terminal.
+    pass_int: bool,
 }
 
 impl Watch {
@@ -63,10 +92,16 @@ impl Watch {
     /// A signal cannot be watched.
     pub fn new(runtime: &Runtime) -> io::Result<Self> {
         let _entered = runtime.enter();
+        let listen = |kind: SignalKind| {
+            (!ignored(kind.as_raw_value()))
+                .then(|| signal(kind))
+                .transpose()
+        };
         Ok(Self {
-            int: signal(SignalKind::interrupt())?,
-            term: signal(SignalKind::terminate())?,
-            hup: signal(SignalKind::hangup())?,
+            int: listen(SignalKind::interrupt())?,
+            term: listen(SignalKind::terminate())?,
+            hup: listen(SignalKind::hangup())?,
+            pass_int: !io::stdin().is_terminal(),
         })
     }
 
@@ -75,16 +110,16 @@ impl Watch {
         runtime.block_on(async {
             tokio::select! {
                 biased;
-                _ = self.int.recv() => Some(Caught::Int),
-                _ = self.term.recv() => Some(Caught::Term),
-                _ = self.hup.recv() => Some(Caught::Hup),
+                () = arrival(&mut self.int) => Some(Caught::Int),
+                () = arrival(&mut self.term) => Some(Caught::Term),
+                () = arrival(&mut self.hup) => Some(Caught::Hup),
                 // Long enough for the runtime to read what the system has already delivered.
                 () = tokio::time::sleep(Duration::from_millis(1)) => None,
             }
         })
     }
 
-    /// Starts `cmd` unless a signal came first, passes SIGTERM and SIGHUP on to it and waits for its end.
+    /// Starts `cmd` unless a signal came first, passes the signals on to it and waits for its end.
     /// Whatever else runs on `runtime` (the egress proxy) runs while this waits.
     ///
     /// # Errors
@@ -98,9 +133,13 @@ impl Watch {
             loop {
                 tokio::select! {
                     status = child.wait() => return Ok(ended(status?)),
-                    _ = self.term.recv() => pass(&child, Signal::TERM),
-                    _ = self.hup.recv() => pass(&child, Signal::HUP),
-                    _ = self.int.recv() => {}
+                    () = arrival(&mut self.term) => pass(&child, Signal::TERM),
+                    () = arrival(&mut self.hup) => pass(&child, Signal::HUP),
+                    () = arrival(&mut self.int) => {
+                        if self.pass_int {
+                            pass(&child, Signal::INT);
+                        }
+                    }
                 }
             }
         })
@@ -119,7 +158,8 @@ pub fn run_unwatched(runtime: &Runtime, cmd: Command) -> io::Result<Ended> {
 }
 
 fn ended(status: std::process::ExitStatus) -> Ended {
-    Ended::Code(status.code().unwrap_or(0))
+    let by_signal = status.signal().map(|s| 128 + s);
+    Ended::Code(status.code().or(by_signal).unwrap_or(1))
 }
 
 fn pass(child: &tokio::process::Child, sig: Signal) {
@@ -175,18 +215,23 @@ mod tests {
         );
         assert!(!marker.exists(), "the child was not started");
 
-        // SIGTERM while the child runs is passed on; SIGINT is not.
-        let mut wait = Command::new("/bin/sh");
-        wait.args([
-            "-c",
-            "trap 'exit 42' TERM; trap 'exit 44' INT; kill -INT $PPID; sleep 0.2; kill -TERM $PPID; while :; do sleep 0.05; done",
-        ]);
-        assert_eq!(watch.run(&rt, wait).expect("run"), Ended::Code(42));
+        // SIGTERM while the child runs is passed on. At a terminal SIGINT is not: the terminal sends it.
+        let script = "trap 'exit 42' TERM; trap 'exit 44' INT; kill -INT $PPID; sleep 0.2; kill -TERM $PPID; while :; do sleep 0.05; done";
+        let waiting = || {
+            let mut wait = Command::new("/bin/sh");
+            wait.args(["-c", script]);
+            wait
+        };
+        watch.pass_int = false;
+        assert_eq!(watch.run(&rt, waiting()).expect("run"), Ended::Code(42));
+        // Without a terminal nobody else sends it, and it is passed on.
+        watch.pass_int = true;
+        assert_eq!(watch.run(&rt, waiting()).expect("run"), Ended::Code(44));
 
-        // A child a signal ended reports 0, as the TypeScript does.
+        // A child a signal ended: 128 plus the signal.
         let mut dies = Command::new("/bin/sh");
         dies.args(["-c", "kill -KILL $$"]);
-        assert_eq!(watch.run(&rt, dies).expect("run"), Ended::Code(0));
+        assert_eq!(watch.run(&rt, dies).expect("run"), Ended::Code(137));
     }
 
     #[test]

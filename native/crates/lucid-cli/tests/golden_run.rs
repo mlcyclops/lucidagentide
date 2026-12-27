@@ -392,7 +392,7 @@ fn launch(case: &Case, world: &World) -> Observed {
         probe: &|env| {
             call("preflight");
             // The launcher's own step before the probe, which the exporter runs too.
-            resolve_scanner_env(env, &world.repo, &world.home);
+            resolve_scanner_env(env, &world.repo, &world.home)?;
             stubs.preflight.clone()
         },
         attach: &|_, err| {
@@ -409,11 +409,12 @@ fn launch(case: &Case, world: &World) -> Observed {
             resolve_backend(&ResolveOpts {
                 platform: "linux",
                 require_isolation: stubs.sandbox == Sandbox::Required,
-                which: &|_| stubs.sandbox == Sandbox::Bwrap,
+                locate: &|name| {
+                    (stubs.sandbox == Sandbox::Bwrap).then(|| format!("{PROGRAMS}/{name}"))
+                },
                 probe: Some(&|_| true),
             })
         },
-        program: &|name, _| Some(format!("{PROGRAMS}/{name}")),
         proxy: &|| {
             call("proxy");
             stubs.proxy.map(|port| SandboxProxy {

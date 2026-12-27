@@ -499,11 +499,12 @@ fn sigterm_and_sighup_are_passed_on_to_omp() {
         kill_process(pid, signal).expect("signal lucid");
         let status = child.wait().expect("wait");
         // The signal reached what was started: omp, which exits with its own code, or the sandbox program
-        // around it, which the signal ends, and that reports 0. Never this program alone, which would have
-        // no exit code.
+        // around it, which the signal ends (128 plus the signal). Never this program alone, which would
+        // have no exit code.
+        let ended = 128 + signal.as_raw();
         let code = status.code();
         assert!(
-            code == Some(exit) || code == Some(0),
+            code == Some(exit) || code == Some(ended),
             "{signal:?}: {code:?}"
         );
     }

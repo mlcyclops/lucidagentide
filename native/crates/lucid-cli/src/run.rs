@@ -19,7 +19,7 @@ use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
 };
-use crate::omp_launch::omp_session_launch;
+use crate::omp_launch::{omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
@@ -106,9 +106,6 @@ pub struct Host<'a> {
     pub watch: &'a dyn Fn(),
     /// The sandbox of this machine.
     pub sandbox: &'a dyn Fn(&Env) -> BackendResolution,
-    /// The absolute path of the sandbox program with this name, `None` when it is in no absolute folder
-    /// of the environment's PATH.
-    pub program: &'a dyn Fn(&str, &Env) -> Option<String>,
     /// Starts the egress proxy. `None`: it cannot be started.
     pub proxy: &'a dyn Fn() -> Option<SandboxProxy>,
     /// Starts the program with this program's terminal and waits for its end.
@@ -208,20 +205,15 @@ struct Gated<'a> {
     env: &'a Env,
 }
 
-/// LUCID's own folders for the sandbox: the install, and the folders of the programs this start trusted.
-fn own_folders(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>) -> Vec<String> {
+/// The folders of the programs this start trusted, for the sandbox to keep read-only: those of omp, of
+/// the script omp is when it runs on Bun (`entry`), of Bun, of the scanner's Python and of its sidecar.
+fn trusted(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>, entry: Option<&str>) -> Vec<String> {
     let var = |name: &str| g.env.get(name).map(String::as_str);
-    let mut roots = install_folders(host.repo, var("LUCID_BUN_BIN"), None, g.env, host.home);
-    let programs: Vec<&str> = [Some(g.omp), bun, var("SCANNER_PYTHON")]
+    let programs: Vec<&str> = [Some(g.omp), entry, bun, var("SCANNER_PYTHON")]
         .into_iter()
         .flatten()
         .collect();
-    for folder in trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home) {
-        if !roots.contains(&folder) {
-            roots.push(folder);
-        }
-    }
-    roots
+    trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home)
 }
 
 /// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
@@ -253,35 +245,28 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
     let start = lucid_start(g.env, host.data_root).map_err(|e| format!("[{label}] {e}\n"))?;
     let mut argv = omp_session_launch(g.omp, &project, g.env, bun, host.repo, &start.cwd)
         .map_err(|e| format!("[{label}] {e}\n"))?;
+    let read_only = trusted(g, host, bun, omp_entry_of(&argv));
     argv.extend(in_workspace(g.args, g.cwd, host.cwd));
+    let lucid_bun = g.env.get("LUCID_BUN_BIN").map(String::as_str);
     let ctx = SandboxCtx {
         workspace: project,
         start_folder: Some(start.cwd.clone()),
         home: home.to_owned(),
         proxy,
-        install_roots: own_folders(g, host, bun),
+        install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
+        read_only,
     };
     let not_contained = |reason: &str| {
         format!(
             "[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{DASH} exec must be runtime-isolated under this org's policy (ADR-0157).\n"
         )
     };
-    let (mut plan, disclosed) = match wrap_for_profile(&argv, caps, &ctx, &resolution) {
+    let (plan, disclosed) = match wrap_for_profile(&argv, caps, &ctx, &resolution) {
         SandboxDecision::Spawn {
             plan, disclosed, ..
         } => (plan, disclosed),
         SandboxDecision::Refuse { reason } => return Err(not_contained(&reason)),
     };
-    // The start folder is the working folder, and a program is never looked up from there: a sandbox
-    // program named bare is started by its path in an absolute folder of PATH, or not at all.
-    if contained && !Path::new(&plan.cmd).is_absolute() {
-        let name = &plan.cmd;
-        plan.cmd = (host.program)(name, g.env).ok_or_else(|| {
-            not_contained(&format!(
-                "the sandbox program {name} is in no absolute folder of PATH"
-            ))
-        })?;
-    }
     if disclosed {
         let line = sandbox_disclosure(host_platform());
         say(err, &format!("[{label}] {line}\n"));

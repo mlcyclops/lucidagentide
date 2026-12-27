@@ -138,26 +138,18 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             );
             say(out, &printed, 0)
         }
-        Mode::Check => {
-            let home = std::env::home_dir().unwrap_or_default();
-            preflight::check(
-                &mut process_env(),
-                repo_root(),
-                &home.to_string_lossy(),
-                out,
-            )
-        }
         Mode::Session | Mode::Acp | Mode::Rpc => start(&text, argv, err),
-        Mode::Job => {
+        Mode::Check | Mode::Job => {
             let home = std::env::home_dir().unwrap_or_default();
-            crate::job::run_here(
-                &text[1..],
-                &process_env(),
-                &home.to_string_lossy(),
-                repo_root(),
-                out,
-                err,
-            )
+            let home = home.to_string_lossy();
+            let mut env = process_env();
+            match (repo_root(), mode(&text)) {
+                // Without LUCID's files nothing is ready, and no engine of them can be started.
+                (Err(why), Mode::Check) => say(out, &preflight::check_answer(&Err(why)).0, 1),
+                (Err(why), _) => say(err, &format!("lucid: {why}.\n"), 1),
+                (Ok(repo), Mode::Check) => preflight::check(&mut env, repo, &home, out),
+                (Ok(repo), _) => crate::job::run_here(&text[1..], &env, &home, repo, out, err),
+            }
         }
         Mode::Delegate(_) => delegate::run(argv, err),
     }

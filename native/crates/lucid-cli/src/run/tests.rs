@@ -10,13 +10,25 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::policy::{APPENDED_POLICY, EngineKind, MASTER_APPENDED_POLICY, cli_master_session};
-use crate::repo::repo_root;
 use crate::sandbox::{Backend, Resolved};
 use crate::signals::Caught;
 
 const DEAD: &str = "scanner sidecar unavailable: exited code=1";
 const REFUSED: &str = "managed policy requires runtime isolation, but no sandbox backend exists for win32 yet (P-SANDBOX.4)";
 const FAKE_OMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_omp.sh");
+
+/// The checkout, which a dev build takes for its repo.
+fn repo_root() -> &'static str {
+    crate::repo::repo_root().expect("repo root")
+}
+
+/// A sandbox that contains, with its program where a system has it.
+fn bwrap() -> BackendResolution {
+    Ok(Resolved {
+        backend: Backend::Bwrap("/usr/bin/bwrap".to_owned()),
+        disclosed: false,
+    })
+}
 
 /// What a test decides about the machine, and what the run did on it.
 struct Rig {
@@ -27,8 +39,6 @@ struct Rig {
     scanner: Result<(), String>,
     /// What the scanner check names in the environment.
     names: Vec<(&'static str, String)>,
-    /// Where the sandbox program is.
-    program: Option<&'static str>,
     sandbox: BackendResolution,
     proxy: Option<SandboxProxy>,
     /// The engine a session finds: its variables and what it can do.
@@ -53,7 +63,6 @@ impl Rig {
             cwd: "/work/dir".to_owned(),
             scanner: Ok(()),
             names: Vec::new(),
-            program: Some("/usr/bin/bwrap"),
             sandbox: Ok(Resolved {
                 backend: Backend::Noop,
                 disclosed: true,
@@ -92,11 +101,6 @@ impl Rig {
                 note("probe");
                 env.extend(self.names.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
                 self.scanner.clone()
-            },
-            program: &|name, _| {
-                self.program
-                    .filter(|p| p.ends_with(name))
-                    .map(str::to_owned)
             },
             attach: &|_, _| {
                 note("attach");
@@ -452,10 +456,7 @@ fn the_disclosed_passthrough_starts_the_unchanged_argv_and_says_so() {
 
 #[test]
 fn a_containing_sandbox_wraps_the_argv_and_gets_the_proxy_or_no_network() {
-    let contained = Ok(Resolved {
-        backend: Backend::Bwrap,
-        disclosed: false,
-    });
+    let contained = bwrap();
     // The proxy came up: the child is steered at it.
     let mut rig = Rig::new("bwrap-proxy");
     rig.sandbox = contained.clone();
@@ -501,27 +502,6 @@ fn a_containing_sandbox_wraps_the_argv_and_gets_the_proxy_or_no_network() {
 // ---- what the start must keep ----
 
 #[test]
-fn a_sandbox_program_that_is_in_no_absolute_folder_of_path_refuses() {
-    for (label, run) in RUNS {
-        let mut rig = Rig::new("no-program");
-        rig.sandbox = Ok(Resolved {
-            backend: Backend::Bwrap,
-            disclosed: false,
-        });
-        rig.program = None;
-        let (code, err) = run(&rig);
-        assert_eq!(code, 1, "{label}");
-        assert_eq!(rig.started(), 0, "{label}");
-        assert!(
-            err.ends_with(&format!(
-                "[{label}] FAIL-CLOSED: the sandbox program bwrap is in no absolute folder of PATH\n[{label}] refusing to start \u{2014} exec must be runtime-isolated under this org's policy (ADR-0157).\n"
-            )),
-            "{err}"
-        );
-    }
-}
-
-#[test]
 fn a_home_folder_that_is_not_absolute_refuses() {
     for (label, run) in RUNS {
         let mut rig = Rig::new("relative-home");
@@ -540,10 +520,7 @@ fn a_home_folder_that_is_not_absolute_refuses() {
 #[test]
 fn the_sandbox_gets_an_absolute_home_and_workspace_and_the_start_folder() {
     let mut rig = Rig::new("ctx");
-    rig.sandbox = Ok(Resolved {
-        backend: Backend::Bwrap,
-        disclosed: false,
-    });
+    rig.sandbox = bwrap();
     let (code, _) = rig.run(|host, err| {
         run_acp(
             Isolate::No,
@@ -603,10 +580,7 @@ fn the_child_gets_the_map_without_bun_options() {
 #[test]
 fn the_folders_of_the_programs_a_start_trusts_are_read_only_in_the_sandbox() {
     let mut rig = Rig::new("trusted");
-    rig.sandbox = Ok(Resolved {
-        backend: Backend::Bwrap,
-        disclosed: false,
-    });
+    rig.sandbox = bwrap();
     // omp, the scanner's Python and the sidecar lie in the home folder, which the sandbox leaves writable.
     let home = PathBuf::from(&rig.home);
     let bin = home.join(".bun").join("bin");
