@@ -1418,6 +1418,7 @@ fn diff_cred_view() {
             kind: VaultKind::from_name(s(&i["kind"])).expect("kind"),
             source: VaultSource::from_name(s(&i["source"])).expect("source"),
             workspace: None,
+            host: None,
             env_name: text("envName"),
             added_at: i["addedAt"].as_f64().expect("addedAt"),
             updated_at: i["updatedAt"].as_f64().expect("updatedAt"),

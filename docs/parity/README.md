@@ -8,11 +8,12 @@ everything the Electron app does.
 
 The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
 `retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
-commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+commit of `staging/rust-integration`. A `kept` row keeps the gate open. A person marks it ready. Nobody working on
+the port merges it.
 
-After the merge users get both apps: the Rust app, and the Electron app, which keeps shipping next to it until
-every `deferred` row is ported or retired (ADR-R004). Both apps must be able to run at the same time before the
-merge (ADR-R004 item 8).
+Some areas are not ported: today's code keeps doing them, and the Rust app has to reach them (ADR-R010,
+[`kept-areas.md`](kept-areas.md)). No row reads `deferred` today. Both apps must be able to run at the same time
+before the merge (ADR-R004 item 8).
 
 ## Files
 
@@ -22,6 +23,7 @@ merge (ADR-R004 item 8).
 | `docs/parity/inventory.md` | one row per user-visible function of the Electron app | parity lead |
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
 | `docs/parity/creator-design.md` | how Creator Studio and the Design editor map onto egui, and their slices in order | the Creator and Design port units |
+| `docs/parity/kept-areas.md` | the engine routes of the areas ADR-R010 keeps | integration lead |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
 | `docs/parity/engine-owners.json` | which group owns each engine route and state file | the unit that adds the route or the file |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
@@ -38,7 +40,7 @@ or updater behavior, a launch argument. Rows are grouped by area and numbered wi
 | Function | what the user does or sees, in one line |
 | Electron location | file and line in `desktop/` |
 | Rust equivalent | crate, file and line, and the test that covers it |
-| Status | `parity`, `partial` (say what is missing), `missing`, `retired`, or `deferred` (name the decision) |
+| Status | `parity`, `partial` (say what is missing), `missing`, `kept` (name the ADR), `retired`, or `deferred` (name the decision) |
 | Windows, macOS, Linux | `yes`, `no`, `n/a` (by design), or `untested` (code exists, no test or CI run on that OS) |
 
 Status meanings:
@@ -48,10 +50,13 @@ Status meanings:
 - `partial`: some of it works. The row says what does not.
 - `missing`: nothing in the Rust app yet.
 - `retired`: an ADR removes the function. The row names the ADR.
+- `kept`: the function stays with today's code and is not yet reachable from the Rust app, written
+  `kept (ADR-R010)`. It counts on its own line, neither as missing nor as done, and the gate stays open while there
+  is one. A row whose page opens from the Rust app, works, and gives the memory back when closed becomes `parity`
+  and names the ADR (ADR-R010 condition a).
 - `deferred`: the function stays in the product but its port waits until after this merge, written
-  `deferred (ADR-R00N)`. An ADR names the areas it covers (ADR-R004: Agent Worlds and the purchase of them,
-  visualizations, games and trainer, owner 2026-12-22; the provider plan guides stay in the gate). Deferred rows do not count against the gate; the Electron app keeps serving them
-  until a later port moves them back to `missing`.
+  `deferred (ADR-R00N)`. An ADR names the areas it covers. Deferred rows do not count against the gate; the Electron
+  app keeps serving them until a later port moves them back to `missing`.
 
 `untested` is not `yes`. A row with code and no CI run on an OS does not count toward the gate on that OS.
 
@@ -64,8 +69,8 @@ updater feed) show the command and its output instead.
 
 ## Counting
 
-`cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and exits non-zero while
-the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
+`cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and the `kept` rows per area,
+and exits non-zero while the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
 them with the commit they were taken at.
 
 ## Which TypeScript a port copied
@@ -103,7 +108,8 @@ updates the rows the change touches, so a feature that shipped during the port c
 
 ## The engine
 
-The engine (`desktop/dev.ts`, the desktop modules and `harness/`) moves to Rust too (ADR-R001 amendment 3). What
+The engine (`desktop/dev.ts`, the desktop modules and `harness/`) moves to Rust too (ADR-R001 amendment 3), except
+what ADR-R010 keeps in TypeScript. What
 a user can observe it do is listed in `engine-behaviors.md`. Those rows are open work and count beside the rows
 of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
 reads only `inventory.md` today, so its totals leave them out.

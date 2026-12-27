@@ -24,6 +24,7 @@ fn store(es: Vec<WhitelistEntry>) -> WhitelistStore {
         version: 1,
         entries: es,
         posture: DEFAULT_POSTURE,
+        unreadable: false,
     }
 }
 

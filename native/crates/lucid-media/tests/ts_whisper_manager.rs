@@ -252,9 +252,9 @@ fn ts_whisper_manager_does_not_mistake_a_cli_only_path_installation_for_an_http_
     assert_eq!(r, None);
 }
 
-/// TS `nativeFailure`: poll `failure()` for up to 3 seconds.
+/// TS `nativeFailure`: poll `failure()`. The limit only ends a hang: a loaded runner needs seconds.
 fn native_failure(proc: &WhisperProc) -> String {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(f) = proc.failure.as_ref().and_then(|f| f()) {
             return f;
@@ -742,16 +742,11 @@ fn char_whisper_manager_running_child_reports_no_failure_until_killed() {
 fn char_whisper_manager_a_killed_server_is_reaped_not_left_a_zombie() {
     let proc = lucid_media::whisper_manager::spawn_whisper_server("sleep", &["60".to_owned()]);
     (proc.kill)();
-    let pid = proc.pid.to_string();
+    let pid = proc.pid;
     drop(proc);
-    // `ps` still lists a zombie, so an empty answer means the child was waited on.
-    let listed = || {
-        std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid])
-            .output()
-            .is_ok_and(|o| !o.stdout.is_empty())
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // A zombie still has its number, so its end means the child was waited on.
+    let listed = || lucid_base::processes::pid_alive(pid.into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while listed() {
         assert!(
             std::time::Instant::now() < deadline,

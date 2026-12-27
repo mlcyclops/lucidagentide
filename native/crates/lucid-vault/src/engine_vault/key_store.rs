@@ -615,7 +615,15 @@ mod tests {
         let script = "#!/bin/sh\n[ \"$1\" = lookup ] && exit 1\nexit 0\n";
         std::fs::write(&tool, script).expect("tool");
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        assert!(matches!(store.read(), Err(MasterMiss::Absent)));
+        // A program that another test starts just now has a copy of the script, open for writing: "Text file
+        // busy" until that program runs.
+        let start = Instant::now();
+        while matches!(store.read(), Err(MasterMiss::Unavailable(why)) if why.contains("busy"))
+            && start.elapsed() < Duration::from_secs(10)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(store.read(), Err(MasterMiss::Absent));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

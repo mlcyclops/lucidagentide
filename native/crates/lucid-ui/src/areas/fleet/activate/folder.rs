@@ -18,6 +18,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field};
 use serde_json::{Value as Json, json};
 
 use super::super::agents::norm_folder;
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `FOLD_POLL_MS`.
@@ -596,7 +597,7 @@ impl FolderForm {
                 cancelling,
             } => {
                 let stop = ui.add_enabled_ui(!cancelling, |ui| {
-                    cancellable && button(ui, "Stop").clicked()
+                    cancellable && clicked_once(&button(ui, "Stop"))
                 });
                 if stop.inner {
                     self.stage = Stage::Running {
@@ -619,7 +620,7 @@ impl FolderForm {
             }
             Stage::Confirm => {
                 ui.add(Label::new("Remove old folder?").truncate());
-                if button(ui, "Move").clicked() || std::mem::take(&mut self.enter) {
+                if clicked_once(&button(ui, "Move")) || std::mem::take(&mut self.enter) {
                     self.stage = Stage::Idle;
                     self.start(ctx, ui);
                 }

@@ -245,7 +245,7 @@ fn apply_sets_visuals_from_tokens() {
         light.color("txt").expect("txt")
     );
     assert_eq!(
-        v.widgets.hovered.bg_fill,
+        v.widgets.hovered.weak_bg_fill,
         light.color("bg-4").expect("bg-4")
     );
     assert_eq!(
@@ -392,4 +392,41 @@ fn themes_check_catches_renamed_label() {
     let mutated = THEME_TS.replacen("label: \"Midnight\"", "label: \"Midnite\"", 1);
     assert_ne!(mutated, THEME_TS);
     assert!(themes_drift(&mutated).is_some_and(|m| m.contains("gen_tokens.ts")));
+}
+
+/// Every component rule whose declarations in `css` differ from the generated ones.
+fn rules_drift(css: &str) -> Vec<&'static str> {
+    let top = css::rules(css);
+    tokens::RULES
+        .iter()
+        .filter(|(selector, want)| {
+            let have: Vec<_> = top
+                .iter()
+                .filter(|(selectors, _)| selectors.iter().any(|s| s == selector))
+                .flat_map(|(_, decls)| decls.clone())
+                .collect();
+            have != owned(want)
+        })
+        .map(|(selector, _)| *selector)
+        .collect()
+}
+
+#[test]
+fn generated_rules_match_styles_css() {
+    let d = rules_drift(STYLES);
+    assert!(
+        d.is_empty(),
+        "rerun native/fixtures/lucid-ui-kit/theme/gen_tokens.ts: {d:?}"
+    );
+}
+
+#[test]
+fn rules_drift_check_catches_a_changed_padding() {
+    let edited = STYLES.replacen(
+        "font-size:11.5px;font-weight:600;padding:4px 8px",
+        "font-size:11.5px;font-weight:600;padding:5px 8px",
+        1,
+    );
+    assert_ne!(edited, STYLES);
+    assert_eq!(rules_drift(&edited), [".btn-mini"]);
 }

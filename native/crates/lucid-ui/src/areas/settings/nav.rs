@@ -28,6 +28,10 @@ impl SettingsLayout {
     }
 }
 
+/// `SETTINGS_LAYOUT_KEY` and `SETTINGS_CAT_KEY` of `settings_nav.ts`.
+pub(super) const LAYOUT_KEY: &str = "lucid.settings.layout";
+pub(super) const CAT_KEY: &str = "lucid.settings.category";
+
 /// `parseSettingsLayout`: `"panel"` is the panel, anything else (case-sensitive) the window.
 pub fn parse_settings_layout(raw: &str) -> SettingsLayout {
     if raw == "panel" {

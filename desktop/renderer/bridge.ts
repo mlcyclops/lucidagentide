@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -334,6 +335,10 @@ export type LaneStatus = "starting" | "working" | "needs-approval" | "awaiting-i
 /** Approval scope: "once" answers only the pending ask; "session" also allows every same-kind ask for
  *  the rest of the lane's session (mirrors desktop/fleet_lanes.ts). */
 export type ApprovalScope = "once" | "session";
+/** A lane's open request; `id` names it in the answer (mirrors desktop/fleet_lanes.ts). */
+export interface PendingApproval { id: string; summary: string; kind: string }
+/** `changed`: the answer named another request than the open one, `pendingApproval`; nothing was answered. */
+export interface LaneAnswerView { ok: boolean; changed?: true; pendingApproval?: PendingApproval }
 export interface LaneView {
   id: string; name: string; cwd: string; model: string; status: LaneStatus;
   createdAt: number; lastActivityAt: number; turns: number;
@@ -347,7 +352,7 @@ export interface LaneView {
   /** P-SWITCH.3 (ADR-0410): the master session this spoke was born under, kept for life. The orbit shows
    *  a spoke under its own hub only; null (no master session at spawn) rides whichever hub is current. */
   hubSessionId: string | null;
-  pendingApproval?: { summary: string; kind: string };
+  pendingApproval?: PendingApproval;
   /** Full auto-mode: every ask is approved automatically (the security gate still scans every call). */
   autoApprove: boolean;
   /** Ask kinds the user allowed for the rest of this lane's session ("allow for session"). */
@@ -409,7 +414,7 @@ export type LaneEvent =
   | { type: "progress"; progress: ProgressView }
   /** P-WAIT.1: a write in the lane's turn waits for a file another worker is editing. */
   | { type: "waiting"; wait: WaitView }
-  | { type: "permission"; summary: string; kind: string }
+  | { type: "permission"; id: string; summary: string; kind: string }
   | { type: "auto-approved"; summary: string; mode: "auto" | "session" }
   /** P-FLEET.L7: this lane's OWN measured context fill, window, and cost. */
   | { type: "usage"; used: number; size: number; cost: number }
@@ -905,8 +910,16 @@ export interface ManagedPolicy {
   /** ADR-0068 (P-ENT.1): which controls the managed policy locks (UI disables them + "Managed by <org>"). */
   locks?: { exec: boolean; egress: boolean; loop: boolean; models: boolean };
   /** ADR-0616 (P-SETUX.1): org-authorized MCP servers for Settings "Quick connect", normalized server side
-   *  (normalizeOrgCatalog, `source: "org"`). Empty = unmanaged or none set: show MCP_COMMUNITY_CATALOG. */
+   *  (normalizeOrgCatalog, `source: "org"`). */
   mcpCatalog: McpCatalogEntry[];
+  /** The policy lists its own servers: show `mcpCatalog` only, also when it is empty. False: MCP_COMMUNITY_CATALOG. */
+  mcpListed?: boolean;
+  /** ADR-0844: the policy source that cannot be read; the strictest settings are then in force. */
+  damaged?: string | null;
+  /** Why it cannot be read, as a clause ("it is not valid JSON"). */
+  reason?: string;
+  /** ADR-0844: the LUCID_MANAGED_CONFIG file that is not used, because an administrator's policy exists. */
+  ignoredVariablePath?: string | null;
 }
 // P-COLLAB.3 (ADR-0192): the live-share surface. `CollabParticipantView` mirrors the host's roster entry;
 // `CollabShareStatus` is what the Share panel polls; `CollabRelay` is the authorized relay (null = none).
@@ -954,6 +967,12 @@ export interface CollabShareStatus {
   participantCount: number;
   participants: CollabParticipantView[];
   relay?: CollabRelay | null;
+  /** P-COLLAB.22: why hosting policy withholds `relay` (managed allowedRelays / allowServe / allowedBinds). */
+  relayRefused?: string;
+  /** P-COLLAB.22: why the relay check ended the last engine share (until the next start). */
+  shareEnded?: string;
+  /** P-COLLAB.22, page only: whether the hosted LUCID relay passes the hosting check, asked when `relayRefused` is set. */
+  hostedAllowed?: boolean;
   /** P-COLLAB.17: true when THIS share is running over a direct WebRTC connection (relay used only to signal). */
   direct?: boolean;
 }
@@ -1202,7 +1221,7 @@ export interface LucidBridge {
    *  plus the current model (favorites live in renderer localStorage; the backend cannot read them). */
   collabStart(opts?: { allowEdit?: boolean; favModels?: string[] }): Promise<{ ok: boolean; status?: CollabShareStatus; error?: string }>;
   collabStop(): Promise<CollabShareStatus | null>;
-  collabSetRelay(patch: { url?: string; publicOptIn?: boolean }): Promise<{ relay: CollabRelay | null } | null>;
+  collabSetRelay(patch: { url?: string; publicOptIn?: boolean }): Promise<KgwReply<{ relay: CollabRelay | null }>>;
   // P-COLLAB.13: guest-write. The HOST polls collabGuestInbox and runs a pending guest prompt through its own
   // composer; the connected GUEST drives the host via collabGuestSendPrompt / collabGuestAbort.
   collabGuestInbox(): Promise<{ prompt: { text: string; from: string; images?: string[] } | null; abort: boolean; model: { value: string; from: string } | null; workspace: { path: string; from: string } | null } | null>;
@@ -1229,9 +1248,12 @@ export interface LucidBridge {
    *  CollabHost re-broadcasts it as a preview event). No-op when not relay-sharing; direct-P2P uses teeEvent. */
   collabBroadcastPreview(image: string, label?: string): Promise<{ sent: boolean } | null>;
   collabAuthorizeConnect(endpoint: string): Promise<{ ok: boolean; error?: string }>;
+  /** P-COLLAB.22: may this device host through `wsBase`? The engine's hosting relay check (allowedRelays, or
+   *  allowServe + allowedBinds for its own embedded relay). */
+  collabAuthorizeHost(wsBase: string): Promise<{ ok: boolean; error?: string; unreachable?: boolean }>;
   // P-COLLAB.18: report a direct-P2P share/join lifecycle event to the backend audit trail (fire-and-forget;
   // the backend maps the closed action set to a validated EventName + whitelists the metadata).
-  collabAudit(action: "share_started" | "share_stopped" | "guest_joined" | "guest_left", meta: { transport?: string; access?: string; roomId?: string; guest?: string }): void;
+  collabAudit(action: "share_started" | "share_stopped" | "guest_joined" | "guest_left", meta: { transport?: string; access?: string; roomId?: string; guest?: string; reason?: "relay_not_approved" | "relay_unreachable" }): void;
   /** `share` (P-PREVIEW-PWA.3, ADR-0240): roster COUNTS for a renderer-hosted direct-P2P share, so the
    *  backend can build the trusted agent-awareness preamble (a relay share is computed backend-side).
    *  P-ATTACH.1 (ADR-0598): `attachments` are staged file ids (attachmentStage); the engine appends their
@@ -1315,7 +1337,7 @@ export interface LucidBridge {
   /** P-FLEET.WT1: `worktree` runs the lane in its own git worktree on a new branch (the user accepted the merge risk). */
   /** P-PUSH.PAR1 (ADR-pending): `code: "no-repo"` marks a worktree refusal because the folder is not a git
    *  repo with a commit, so the composer's Push now can fall back to steering the running turn. */
-  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
+  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; patHost?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
   /** P-FLEET.L3: `images` ride as ACP image blocks after the text, exactly like the master chat.
    *  P-ATTACH.1 (ADR-0598): `attachments` are staged file ids, as for sendPrompt. */
   fleetPrompt(laneId: string, text: string, onEvent: (e: LaneEvent) => void, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<void>;
@@ -1359,7 +1381,8 @@ export interface LucidBridge {
   fleetRetry(laneId: string, onEvent: (e: LaneEvent) => void): Promise<void>;
   /** P-FLEET.L4: revive an error/stopped lane in place - same id, transcript memory carried. */
   fleetRespawn(laneId: string): Promise<{ ok: boolean; lane?: LaneView; reason?: string } | null>;
-  fleetAnswer(laneId: string, allow: boolean, scope?: ApprovalScope): Promise<{ ok: boolean } | null>;
+  /** Answer the request `askId` names, never another one. */
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: ApprovalScope): Promise<LaneAnswerView | null>;
   /** P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin's spokes, scopes and actions, through the engine.
    *  Recall and parked actions come back scanned; recalled text is shown as text and enters a prompt only as the
    *  delimited `context`. Every action is re-gated by the hub certificate's scopes engine-side. */
@@ -1411,6 +1434,9 @@ export interface LucidBridge {
   netStatus(model: string): Promise<NetView | null>;
   commands(): Promise<OmpCommand[]>;
   skills(): Promise<SkillView[] | null>;
+  /** P-GATE.2 (ADR-0853): program code for omp that LUCID does not use, and the note when it is new. */
+  leftOut(): Promise<LeftOutView | null>;
+  leftOutTold(): Promise<unknown>;
   // P-SKILL.4 (ADR-0097): the directory's per-skill management menu (all confined, all additive).
   skillInspect(name: string): Promise<SkillInspectView | null>;
   skillRescan(name: string): Promise<SkillRescanView | null>;
@@ -1684,7 +1710,7 @@ export interface LucidBridge {
   // workspace (folder the agent works in; local or cloned remote)
   workspace(): Promise<WorkspaceInfo | null>;
   setWorkspace(path: string): Promise<WorkspaceInfo | null>;
-  cloneWorkspace(url: string, pat?: string): Promise<WorkspaceInfo | null>; // pat: optional inline git token (ADR-0216)
+  cloneWorkspace(url: string, pat?: string): Promise<WorkspaceInfo | null>; // pat: the general Settings git token (ADR-0216), sent as patSaved (P-FLEET.L21)
   /** Remove one folder from the recents list (does NOT change the active workspace, so no respawn). */
   removeRecentWorkspace(path: string): Promise<WorkspaceInfo | null>;
   // P-WSSETUP: the workspace-initialization offer - profile the current folder, scaffold the
@@ -1704,7 +1730,7 @@ export interface LucidBridge {
   // P-NETWL.1 (ADR-0106): native FILE picker + OS-encrypted credential vault. All Electron-only; in a plain
   // browser pickFile/credList resolve null/[] and credStore reports the vault as unavailable (fail-closed).
   pickFile(opts?: { title?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null>;
-  credStore(input: { ref?: string; kind: string; secret: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
+  credStore(input: { ref?: string; kind: string; secret: string; label?: string; host?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
   credStoreFile(input: { kind: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string } | null>;
   // P-KEYS.2 (ADR-0107): rotate a stored secret in place (same ref) by paste or file.
   credRotate(input: { ref: string; secret: string; expiresAt?: number }): Promise<CredMetaView | { error: string }>;
@@ -1868,6 +1894,7 @@ export interface LucidBridge {
   visionJob(jobId: string): Promise<CreatorCall<VisionJobStatus>>;
   listDir(path?: string): Promise<FsList | null>; // in-app folder browser (works everywhere)
   revealPath(path: string): Promise<boolean>; // open a folder in the OS file manager (Electron only; false in browser)
+  mutePreview(on: boolean): void; // P-PREVIEW.MUTE1: silence plugin and site frames in the Preview panel (Electron only)
   canRevealPath(): boolean; // whether the native shell can reveal a folder (Electron only)
   showInFolder(path: string): Promise<boolean>; // P-FSREVEAL.1: reveal a FILE highlighted in its parent folder (Electron only; false in browser)
   canShowInFolder(): boolean; // whether the native shell can reveal a file in its folder (Electron only)
@@ -1938,6 +1965,7 @@ interface NativeShell {
   openExternal?(url: string): Promise<boolean>;
   openRemoteSpokesAdmin?(url: string): Promise<boolean>;
   revealPath?(path: string): Promise<boolean>;
+  mutePreview?(on: boolean): Promise<void>;
   showInFolder?(path: string): Promise<boolean>; // P-FSREVEAL.1: reveal a file highlighted in its parent folder
   relaunch?(): Promise<void>; // P-LOCAL.3 polish: restart the app to apply local-provider changes
   restartEngine?(): Promise<EngineRestartView>; // P-RECOVER.1 (ADR-0385): main restarts an unreachable engine
@@ -1952,7 +1980,7 @@ interface NativeShell {
   saveTextFile?(opts: { title?: string; defaultName?: string; filters?: { name: string; extensions: string[] }[]; text: string }): Promise<string | { error: string } | null>;
   // P-ASKLUCID.9 (ADR-0600): copy an Ask Lucid edited image (main checks it is inside the managed folder).
   saveEditedImageAs?(path: string): Promise<string | { error: string } | null>;
-  credStore?(input: { ref?: string; kind: string; secret: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
+  credStore?(input: { ref?: string; kind: string; secret: string; label?: string; host?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
   credStoreFile?(input: { kind: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string } | null>;
   credRotate?(input: { ref: string; secret: string; expiresAt?: number }): Promise<CredMetaView | { error: string }>;
   credRotateFile?(input: { ref: string }): Promise<CredMetaView | { error: string } | null>;
@@ -2452,7 +2480,11 @@ export const bridge: LucidBridge = {
   repoContext: () => getData("/api/repo/context"), // P-REPO.1 (ADR-0406)
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
-  fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
+  fleetSpawn: async (opts) => {
+    const r = await post("/api/fleet/spawn", opts);
+    if (r?.ok) window.dispatchEvent(new Event("lucid:lane-spawned")); // P-GATE.2 (ADR-0853): app.ts checkLeftOut
+    return r;
+  },
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {
@@ -2497,7 +2529,7 @@ export const bridge: LucidBridge = {
     return streamNdjson("/api/fleet/retry", { laneId }, sink);
   },
   fleetRespawn: (laneId) => post("/api/fleet/respawn", { laneId }),
-  fleetAnswer: (laneId, allow, scope) => post("/api/fleet/answer", { laneId, allow, ...(scope ? { scope } : {}) }),
+  fleetAnswer: (laneId, askId, allow, scope) => post("/api/fleet/answer", { laneId, askId, allow, ...(scope ? { scope } : {}) }),
   remoteSpokes: () => getData("/api/remote-spokes"), // P-IDE-SPOKES.1 (ADR-0506)
   remoteSpokeRecall: (node, task, since) => post("/api/remote-spokes/recall", { node, ...(task ? { task } : {}), ...(since !== undefined ? { since } : {}) }),
   remoteSpokeStatus: (node) => getData(`/api/remote-spokes/status?node=${encodeURIComponent(node)}`),
@@ -2533,6 +2565,8 @@ export const bridge: LucidBridge = {
   netStatus: (model) => getTimed(`/api/net-status?model=${encodeURIComponent(model)}`, 8_000) as Promise<NetView | null>,
   commands: async () => (await getData("/api/commands")) ?? [],
   skills: () => getData("/api/skills"),
+  leftOut: () => getData("/api/left-out"),
+  leftOutTold: () => post("/api/left-out", {}),
   userCommands: async () => (await getData("/api/usercommand")) ?? [], // P-CMD.1
   userCommandCreate: (command) => post("/api/usercommand", { command }), // P-CMD.1 (server validates + scans fail-closed)
   userCommandDelete: (name) => post("/api/usercommand/delete", { name }), // P-CMD.1
@@ -2710,7 +2744,7 @@ export const bridge: LucidBridge = {
       return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? `backend error ${r.status}`) };
     } catch (e) { return { ok: false, error: String((e as Error)?.message ?? "backend unreachable") }; }
   },
-  collabSetRelay: (patch) => post("/api/collab/relay", patch),
+  collabSetRelay: (patch) => postReply("/api/collab/relay", patch),
   collabRelayServeStatus: () => getData("/api/collab/relay/status"),
   collabRelayServe: async (patch) => {
     try {
@@ -2731,6 +2765,15 @@ export const bridge: LucidBridge = {
       const j = await r.json();
       return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? `backend error ${r.status}`) };
     } catch (e) { return { ok: false, error: String((e as Error)?.message ?? "backend unreachable") }; }
+  },
+  collabAuthorizeHost: async (wsBase) => {
+    try {
+      const r = await fetch("/api/collab/authorize-host", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ wsBase }), signal: AbortSignal.timeout(5_000) });
+      // Only an answer from the engine is a refusal; a failed request is `unreachable` (the caller asks again).
+      if (!r.ok) return { ok: false, unreachable: true, error: `backend error ${r.status}` };
+      const j = await r.json();
+      return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? "this relay is not approved") };
+    } catch (e) { return { ok: false, unreachable: true, error: String((e as Error)?.message ?? "backend unreachable") }; }
   },
   collabAudit: (action, meta) => {
     // fire-and-forget; a failed audit write must never affect the share
@@ -2823,7 +2866,7 @@ export const bridge: LucidBridge = {
   personalExports: () => getData("/api/personal/exports"),
   workspace: () => getData("/api/workspace"),
   setWorkspace: (path) => post("/api/workspace", { path }),
-  cloneWorkspace: (url, pat) => post("/api/workspace/clone", { url, ...(pat ? { pat } : {}) }),
+  cloneWorkspace: (url, pat) => post("/api/workspace/clone", { url, ...(pat ? { pat, patSaved: true } : {}) }),
   removeRecentWorkspace: (path) => post("/api/workspace/recent-remove", { path }),
   workspaceSetupProfile: () => getData("/api/workspace/setup-profile"), // P-WSSETUP
   agentsInit: (purpose, scan) => post("/api/workspace/agents-init", { purpose, scan }), // P-WSSETUP
@@ -3181,6 +3224,7 @@ export const bridge: LucidBridge = {
   listDir: (path) => getData(`/api/fs/list${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   revealPath: (path) => (shell?.revealPath ? shell.revealPath(path) : Promise.resolve(false)),
   canRevealPath: () => !!shell?.revealPath,
+  mutePreview: (on) => { void shell?.mutePreview?.(on); },
   openExternal: (url) => (shell?.openExternal ? shell.openExternal(url) : Promise.resolve(false)),
   openRemoteSpokesAdmin: (url) => (shell?.openRemoteSpokesAdmin ? shell.openRemoteSpokesAdmin(url) : Promise.resolve(null)),
   showInFolder: (path) => (shell?.showInFolder ? shell.showInFolder(path) : Promise.resolve(false)), // P-FSREVEAL.1 (ADR-0212)

@@ -296,7 +296,7 @@ pub fn local_provider_egress_entry(def: &LocalProviderDef, now: f64) -> Option<W
 }
 
 /// Upsert each enabled provider's endpoint into the whitelist at `whitelist` (idempotent); returns
-/// how many. One step within this process; the save is best-effort.
+/// how many. One step within this process; none when the file cannot be read or written, and it stays as it is.
 pub fn register_local_provider_egress(
     defs: &[LocalProviderDef],
     now: f64,
@@ -306,10 +306,9 @@ pub fn register_local_provider_egress(
         .iter()
         .filter_map(|d| local_provider_egress_entry(d, now))
         .collect();
-    if !entries.is_empty() {
-        update_whitelist(whitelist, |store| {
+    let saved = !entries.is_empty()
+        && update_whitelist(whitelist, |store| {
             entries.iter().fold(store, |s, e| upsert_entry(&s, e))
         });
-    }
-    entries.len()
+    if saved { entries.len() } else { 0 }
 }

@@ -48,7 +48,8 @@ export interface ComplianceCheck {
 
 export interface VaultFacts { custody: string; state: string; entries: number | null; detail?: string }
 export interface CuiFacts { asksageOnly: boolean; managed: boolean }
-export interface PolicyFacts { present: boolean; path: string | null; orgName: string | null }
+/** `damaged`: why the source at `path` cannot be used; the strictest policy is then in force (ADR-0844). */
+export interface PolicyFacts { present: boolean; path: string | null; orgName: string | null; damaged?: string }
 export interface EgressFacts {
   /** Effective "allow all websites" posture after the managed clamp. */
   allowAll: boolean;
@@ -137,6 +138,7 @@ export function informationFlowCheck(cui: CuiFacts): ComplianceCheck {
 
 export function configurationSettingsCheck(p: PolicyFacts): ComplianceCheck {
   const base = { id: "03.04.02", r2: ["3.4.2"], title: "Configuration Settings", where: "desktop/managed_config.ts (managed-config.json or HKLM\\Software\\Policies\\LucidAgentIDE)" };
+  if (p.damaged) return { ...base, status: "fail", evidence: `The managed policy at ${p.path ?? "unknown source"} cannot be read (${p.damaged}); the strictest settings are in force until the administrator repairs it.` };
   if (p.present) return { ...base, status: "pass", evidence: `Managed policy present${p.orgName ? ` for ${p.orgName}` : ""} (${p.path ?? "unknown source"}).` };
   return { ...base, status: "customer", evidence: "No managed policy found; the organization must deploy one to establish and lock the security settings." };
 }
@@ -235,7 +237,7 @@ export function renderMarkdown(r: ComplianceReport): string {
     `- Crypto: module ${r.crypto.module}, FIPS ${r.crypto.fips}, OS FIPS policy ${r.crypto.osFipsPolicy ?? "unknown"}, required ${r.crypto.required}. ${r.crypto.detail}`,
     `- Vault: custody ${r.vault.custody}, state ${r.vault.state}, entries ${r.vault.entries ?? "unknown"}${r.vault.detail ? ` (${r.vault.detail})` : ""}.`,
     `- CUI lockdown: user ${r.cui.asksageOnly}, managed ${r.cui.managed}.`,
-    `- Managed policy: ${r.policy.present ? `present (${r.policy.path ?? "unknown"})` : "absent"}${r.policy.orgName ? `, org ${r.policy.orgName}` : ""}.`,
+    `- Managed policy: ${r.policy.present ? `${r.policy.damaged ? "present, cannot be read" : "present"} (${r.policy.path ?? "unknown"})` : "absent"}${r.policy.orgName ? `, org ${r.policy.orgName}` : ""}.`,
     `- Egress: allowAll ${r.egress.allowAll}, allowWebSearch ${r.egress.allowWebSearch}, whitelist ${r.egress.whitelistEntries}, managed allowed ${r.egress.managedAllowedHosts}, denied ${r.egress.managedDeniedHosts}, danger mode disabled ${r.egress.dangerModeDisabled}, locked ${r.egress.locked}.`,
     `- Audit: enabled ${r.audit.enabled}, sink ${r.audit.sink}, file ${r.audit.path} (${r.audit.exists ? `${r.audit.bytes} bytes, last write ${r.audit.lastWrite ?? "unknown"}` : "absent"}).`,
     `- Sandbox: requireIsolation ${r.sandbox.requireIsolation}, locked on ${r.sandbox.locksOn}, folders locked ${r.sandbox.foldersLocked}.`,
@@ -423,7 +425,7 @@ export interface GatherOptions {
 
 /** Collect every fact. Read-only; never throws for a missing or unreadable source. */
 export async function gatherProbes(opts: GatherOptions = {}): Promise<ComplianceProbes> {
-  const { config: mc, path: policyPath } = managedConfig();
+  const { config: mc, path: policyPath, reason } = managedConfig();
   // The file settings_store.ts reads, through the same LUCID_GUI_SETTINGS_FILE seam.
   const settingsFile = process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json");
   const [{ crypto, vault }, disk, signing] = await Promise.all([
@@ -445,7 +447,7 @@ export async function gatherProbes(opts: GatherOptions = {}): Promise<Compliance
     crypto,
     vault,
     cui: { asksageOnly: userAsksageOnly(settingsFile), managed: managedAsksageOnly(mc) },
-    policy: { present: mc !== null, path: mc ? policyPath : null, orgName: typeof mc?.orgName === "string" ? mc.orgName : null },
+    policy: { present: mc !== null, path: mc ? policyPath : null, orgName: typeof mc?.orgName === "string" ? mc.orgName : null, ...(reason ? { damaged: reason } : {}) },
     egress: egressFacts(mc),
     audit: auditFacts(mc),
     sandbox: { platform: process.platform, requireIsolation: managedRequireIsolation(mc), locksOn: managedSandboxLocksOn(mc), foldersLocked: managedSandboxFoldersLocked(mc) },
