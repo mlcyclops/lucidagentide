@@ -34,6 +34,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::usage::{Config, Usage};
+use lucid_engine::voice::{self, Voice};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -219,7 +220,17 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 main_token.clone(),
             );
-            let mut door = door.with_usage(Arc::new(Usage::new(group.clone())));
+            let voice = Arc::new(Voice::new(voice::Config::new(
+                group.home.clone(),
+                &command.folder,
+                group.env.clone(),
+                main_token.clone(),
+            )));
+            // The server it started ends with this program, whichever way that returns.
+            let _whisper = StopWhisper(Arc::clone(&voice));
+            let mut door = door
+                .with_usage(Arc::new(Usage::new(group.clone())))
+                .with_voice(voice);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -242,6 +253,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+/// Ends the whisper-server of the group `voice` when dropped.
+struct StopWhisper(Arc<Voice>);
+
+impl Drop for StopWhisper {
+    fn drop(&mut self) {
+        self.0.stop_whisper();
+    }
 }
 
 /// The environment as text; a variable that is none is of no use to the group.

@@ -7,8 +7,8 @@
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, and [`engine`] starts the
 //! TypeScript engine and starts it again when it ends. [`link`] is the way to it. [`old_engine`] keeps two engines off one data folder, and
-//! [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, and [`compare`] runs a
-//! group beside its owner before it changes hands.
+//! [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the Whisper part of the group
+//! `voice`, and [`compare`] runs a group beside its owner before it changes hands.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection of its own. Nothing is retried.
@@ -31,5 +31,6 @@ pub mod owners;
 pub mod parent;
 pub mod proxy;
 pub mod usage;
+pub mod voice;
 
 use log::log;

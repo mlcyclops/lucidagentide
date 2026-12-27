@@ -2440,6 +2440,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "lucid-base",
+ "lucid-media",
  "lucid-models",
  "lucid-session",
  "rusqlite",

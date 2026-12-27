@@ -34,6 +34,7 @@ use crate::link::{self, Stream};
 use crate::log;
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::usage::{self, Asked, Plan, Read, Usage};
+use crate::voice::{self, Action, Voice};
 
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
 /// leave without waiting for the answer.
@@ -122,6 +123,8 @@ pub struct FrontDoor {
     late: Arc<Semaphore>,
     /// The group `usage`, for when the table gives it to this program.
     usage: Option<Arc<Usage>>,
+    /// The group `voice`, for when the table gives it to this program.
+    voice: Option<Arc<Voice>>,
     compare: Option<Arc<Compare>>,
 }
 
@@ -140,6 +143,7 @@ impl FrontDoor {
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             usage: None,
+            voice: None,
             compare: None,
         }
     }
@@ -149,6 +153,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_usage(mut self, usage: Arc<Usage>) -> Self {
         self.usage = Some(usage);
+        self
+    }
+
+    /// Answers the Whisper routes of the group `voice` with `voice` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
+        self.voice = Some(voice);
         self
     }
 
@@ -268,7 +280,19 @@ impl FrontDoor {
         }
         let group = self.owners.group_of(request.method().as_str(), &path);
         let is_usage = group.is_some_and(|g| g.name() == "usage");
-        if group.map(Group::owner) == Some(Owner::Rust) {
+        let is_voice = group.is_some_and(|g| g.name() == "voice");
+        if group.map(Group::owner) == Some(Owner::Rust) && is_voice {
+            let Some(voice) = self.voice.as_ref() else {
+                return Err(Refusal::NotServed);
+            };
+            match voice.plan(asked(&request, &path)) {
+                voice::Plan::Refuse => return Err(Refusal::Unauthorized),
+                voice::Plan::Answer(action) => {
+                    return Ok(Started::Own(self.answer_voice(voice, request, action)));
+                }
+                voice::Plan::Pass => {}
+            }
+        } else if group.map(Group::owner) == Some(Owner::Rust) {
             let Some(usage) = self.usage.as_ref().filter(|_| is_usage) else {
                 return Err(Refusal::NotServed);
             };
@@ -372,6 +396,24 @@ impl FrontDoor {
             };
             Ok(data_reply(usage.answer(read, id).await))
         }))
+    }
+
+    /// This program's own answer to a Whisper route of the group `voice`.
+    fn answer_voice(&self, voice: &Arc<Voice>, request: Request<Incoming>, action: Action) -> Own {
+        let voice = Arc::clone(voice);
+        let limit = usize::try_from(self.limits.body).unwrap_or(usize::MAX);
+        tokio::spawn(async move {
+            let body = if action.has_body() {
+                Limited::new(request.into_body(), limit)
+                    .collect()
+                    .await
+                    .map_err(|_| Refusal::ClientLeft)?
+                    .to_bytes()
+            } else {
+                Bytes::new()
+            };
+            Ok(data_reply(voice.answer(action, body).await))
+        })
     }
 
     /// The request that asks the engine which session is open, with what the client sent to say who it is: to the

@@ -17,6 +17,8 @@ lucid-base.workspace = true
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
 lucid-session.workspace = true
+# The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
+lucid-media.workspace = true
 rusqlite.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
@@ -34,7 +36,7 @@ rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 socket2 = "0.6"

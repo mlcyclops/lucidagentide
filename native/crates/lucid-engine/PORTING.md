@@ -1,7 +1,8 @@
 # lucid-engine
 
 The front door itself is new code. `src/usage/` is a port: the routes of the group `usage`
-(`docs/parity/engine-owners.json`) and what they read.
+(`docs/parity/engine-owners.json`) and what they read. `src/voice/` answers the managed Whisper of the group `voice`
+with `lucid_media`'s `whisper_*` modules.
 
 ## Sources
 
@@ -15,7 +16,7 @@ Sources that a module header or a file name points to and that this crate does n
 
 | TypeScript source | |
 |---|---|
-| `desktop/dev.ts` | not ported as a module: `src/usage/` answers the group's routes only, the rest is passed on |
+| `desktop/dev.ts` | not ported as a module: `src/usage/` and `src/voice/` answer their groups' routes only, the rest is passed on |
 | `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it |
 | `desktop/parent_watch.ts` | not ported here: `src/parent.rs` calls the rule in `lucid_base::parent_watch` |
 | `desktop/collab/link.ts` | not ported: `src/link.rs` is new code that shares the name |
@@ -40,6 +41,28 @@ lines `lucid_session::ailoc_read`.
 
 So the TypeScript side of the switch has to keep answering these, the two that are posts included. Neither writes one
 of the group's two files.
+
+## The group `voice`
+
+Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
+`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`. The group
+cannot move yet: the rest of it writes `lucid-gui.json`, a file of the group `settings`, or needs the stored keys, the
+sign-ins in `agent.db` and the CUI lockdown.
+
+| Request | Why it stays with the TypeScript engine |
+|---|---|
+| `/api/voice-settings`, `POST /api/voice/endpoints/import`, `activate`, `remove` | They write the voice settings in `lucid-gui.json`. |
+| `/api/voice/endpoints` | It imports what the handoff folder holds into `lucid-gui.json`. |
+| `/api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
+
+What a start does not do here, and the TypeScript engine does:
+
+- It does not point the STT at the server (`setSttUrl`): that is a write of `lucid-gui.json`. The log says so.
+- The server is not started at this program's start, nor for the first clip and stopped when idle
+  (`docs/parity/lean-start.md`): both belong to `/api/transcribe`.
+
+The server this program started ends with it, on a stop signal, the end of its parent or an error. Downloads use the
+system `curl` (HTTPS only), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`.
 
 ## Differences
 
