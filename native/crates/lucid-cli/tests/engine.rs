@@ -1,0 +1,1228 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The engine attach and `job wake` against a small engine on a loopback port inside the test. The cases
+//! are those of `harness/launcher/tui_attach.test.ts`, `job_cli.test.ts` and `job_cli_accept.test.ts`,
+//! and the wire shape is that of `desktop/cli_attach_route.test.ts`. `fixtures/lucid-cli/engine.json`
+//! holds what the TypeScript gives for the same inputs. Nothing leaves `127.0.0.1`.
+#![cfg(unix)]
+
+use std::cell::{Cell, RefCell};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lucid_cli::attach::{
+    Attach, Attached, EngineAttach, attach_engine, find_engine, headless_env, start_headless,
+};
+use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root};
+use lucid_cli::job::{
+    self, Deps, Engine, HELP, SpawnPlan, Stopped, WakeEngine, parse_argv, shutdown_engine,
+};
+use lucid_cli::repo::Env;
+use lucid_models::engine_discovery::{
+    EngineDiscovery, EngineNonceRecord, discovery_path, write_discovery,
+};
+use lucid_models::engine_launch::EngineSpawn;
+use serde_json::{Value, json};
+
+const UI: &str = "ui-token-0123456789abcdef0123456789abcdef";
+const KEY: &str = "abababababababababababababababababababababababababababababababab";
+const NONCE: &str = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
+
+/// One request the engine in the test got.
+#[derive(Debug, Clone)]
+struct Seen {
+    method: String,
+    /// Path and query.
+    path: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// An engine on a loopback port. `answer` gives the status and body of each reply.
+struct Fake {
+    port: u16,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    done: Arc<AtomicBool>,
+}
+
+impl Fake {
+    fn new(answer: impl Fn(&Seen) -> (u16, String) + Send + 'static) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
+        let port = listener.local_addr().expect("address").port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let done = Arc::new(AtomicBool::new(false));
+        let (log, stop) = (Arc::clone(&seen), Arc::clone(&done));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let Some(request) = read_request(&mut stream) else {
+                    continue;
+                };
+                let (status, body) = answer(&request);
+                log.lock().expect("log").push(request);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Self { port, seen, done }
+    }
+
+    /// An engine that answers every request the same.
+    fn fixed(status: u16, body: &Value) -> Self {
+        let body = body.to_string();
+        Self::new(move |_| (status, body.clone()))
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().expect("log").clone()
+    }
+
+    fn calls(&self, method: &str) -> Vec<Seen> {
+        let mut seen = self.seen();
+        seen.retain(|s| s.method == method);
+        seen
+    }
+
+    fn discovery(&self, token: &str) -> EngineDiscovery {
+        EngineDiscovery {
+            record: EngineNonceRecord {
+                pid: std::process::id(),
+                port: self.port,
+                nonce: NONCE.to_owned(),
+                version: "test".to_owned(),
+                flavor: "lucid".to_owned(),
+                started_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            },
+            token: token.to_owned(),
+        }
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        // Wakes the listener, which then sees the flag.
+        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> Option<Seen> {
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut raw = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let end = loop {
+        if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break end;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+        }
+    };
+    let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, v)| (n.trim().to_owned(), v.trim().to_owned()))
+        .collect();
+    let length: usize = headers
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.parse().ok())
+        .unwrap_or(0);
+    let mut body = raw[end + 4..].to_vec();
+    while body.len() < length {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    Some(Seen {
+        method,
+        path,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
+}
+
+/// A fresh folder under the temp folder, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lucid-cli-engine-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        Self(dir)
+    }
+
+    fn path(&self, rel: &str) -> String {
+        self.0.join(rel).to_string_lossy().into_owned()
+    }
+
+    fn dir(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn env(pairs: &[(&str, &str)]) -> Env {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+/// Wait until `file` is there, at most five seconds.
+fn appears(file: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if std::path::Path::new(file).exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// A process that writes `<dir>/ended` when it is asked to end, and ends by itself after ten seconds.
+fn engine_process(dir: &Scratch) -> Child {
+    let script = "trap 'echo x > \"$0/ended\"; exit 0' TERM; echo x > \"$0/ready\"; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done";
+    let child = Command::new("/bin/sh")
+        .args(["-c", script, &dir.dir()])
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("a shell");
+    // From here on the shell answers the signal itself.
+    assert!(appears(&dir.path("ready")), "the shell did not start");
+    child
+}
+
+/// Whether the engine in the test has a desktop window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Headless,
+    Window,
+}
+
+fn attach_reply(kind: Kind) -> Value {
+    let window = kind == Kind::Window;
+    json!({
+        "clientId": "cli-abc123",
+        "env": {
+            "LUCID_LANE_CHANNEL": KEY,
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_KB_RETRIEVE_URL": "http://127.0.0.1:5999/api/kb/retrieve?t=",
+        },
+        "capabilities": { "browser": window, "secretIntake": window, "creator": false, "codeGraphAgent": false },
+    })
+}
+
+/// An engine that takes the attach and answers the detach as the engine does.
+fn attaching(kind: Kind, remaining: u32) -> Fake {
+    Fake::new(move |seen| match seen.method.as_str() {
+        "DELETE" => (
+            200,
+            json!({ "ok": true, "remaining": remaining }).to_string(),
+        ),
+        _ => (200, attach_reply(kind).to_string()),
+    })
+}
+
+/// For a test in which no engine is to be started: a start shows as a line on stderr.
+fn no_start() -> Result<Option<Attached>, String> {
+    Err("an engine was started in this test".to_owned())
+}
+
+/// Attach to the engine `found`, with `start` for a headless one. Returns the attach and what went to
+/// stderr.
+fn attach(
+    found: Option<&EngineDiscovery>,
+    start: &dyn Fn() -> Result<Option<Attached>, String>,
+) -> (Option<EngineAttach>, String) {
+    let mut err = String::new();
+    let roots = ["/root".to_owned()];
+    let attached = attach_engine(
+        &Attach {
+            pid: std::process::id(),
+            roots: &roots,
+            find: &|_| found.cloned(),
+            start,
+        },
+        &mut |s| err.push_str(s),
+    );
+    (attached, err)
+}
+
+const UNAVAILABLE: &str = "[lucid tui] engine unavailable (";
+const WITHOUT: &str = "); starting without engine-backed tools\n";
+
+// ---- harness/launcher/tui_attach.test.ts, A7 ----
+
+#[test]
+fn a_headless_engine_gives_the_session_its_variables_and_exactly_one_notice() {
+    let engine = attaching(Kind::Headless, 0);
+    let (attached, err) = attach(Some(&engine.discovery(UI)), &no_start);
+    let mut attached = attached.expect("attached");
+    assert!(!attached.capabilities.window, "{:?}", attached.capabilities);
+    assert!(!attached.capabilities.secret_intake);
+    // One line in total, on stderr or in `notices`.
+    assert_eq!(err, "");
+    assert_eq!(
+        attached.notices,
+        ["[lucid tui] engine is headless: browser and request_secret tools are off\n"]
+    );
+    assert_eq!(attached.secret_notice, None);
+    // The attach went with the UI token in the header, never in the address, and the variables carry no token.
+    let posts = engine.calls("POST");
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].path, "/api/cli/attach");
+    assert_eq!(posts[0].header("x-lucid-token"), Some(UI));
+    assert_eq!(posts[0].header("content-type"), Some("application/json"));
+    let body: Value = serde_json::from_str(&posts[0].body).expect("a JSON body");
+    assert_eq!(body, json!({ "pid": std::process::id() }));
+    // A browser sends these, and the engine refuses a request that has one.
+    for name in ["origin", "sec-fetch-site", "sec-fetch-mode"] {
+        assert_eq!(posts[0].header(name), None, "{name}");
+    }
+    assert_eq!(
+        attached.env.get("LUCID_LANE_CHANNEL").map(String::as_str),
+        Some(KEY)
+    );
+    assert!(
+        attached.env.values().all(|v| !v.contains(UI)),
+        "{:?}",
+        attached.env
+    );
+
+    attached.detach();
+    attached.detach();
+    let deletes = engine.calls("DELETE");
+    assert_eq!(deletes.len(), 1, "detached once: {deletes:?}");
+    assert_eq!(deletes[0].path, "/api/cli/attach");
+    assert_eq!(deletes[0].header("x-lucid-token"), Some(UI));
+    let body: Value = serde_json::from_str(&deletes[0].body).expect("a JSON body");
+    assert_eq!(body, json!({ "clientId": "cli-abc123" }));
+}
+
+#[test]
+fn an_engine_with_a_window_gives_the_browser_and_one_line_about_the_secret_dialog() {
+    let engine = attaching(Kind::Window, 0);
+    let (attached, err) = attach(Some(&engine.discovery(UI)), &no_start);
+    let mut attached = attached.expect("attached");
+    assert!(attached.capabilities.window);
+    assert_eq!(err, "");
+    assert!(attached.notices.is_empty(), "{:?}", attached.notices);
+    assert_eq!(
+        attached.secret_notice.as_deref(),
+        Some(
+            "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n"
+        )
+    );
+    attached.detach();
+}
+
+#[test]
+fn an_engine_that_refuses_gives_one_line_and_no_second_engine() {
+    let engine = Fake::new(|_| (403, "forbidden".to_owned()));
+    let (attached, err) = attach(Some(&engine.discovery(UI)), &no_start);
+    assert!(attached.is_none());
+    assert_eq!(
+        err,
+        format!("{UNAVAILABLE}attach refused: HTTP 403{WITHOUT}")
+    );
+    assert_eq!(engine.seen().len(), 1, "{:?}", engine.seen());
+}
+
+#[test]
+fn a_running_engine_without_the_route_makes_the_program_start_and_attach_to_its_own() {
+    let foreign = Fake::new(|_| (404, "not found".to_owned()));
+    let own = attaching(Kind::Headless, 0);
+    let own_token = "own-token-0123456789abcdef0123456789ab";
+    let started = Cell::new(0);
+    let start = || {
+        started.set(started.get() + 1);
+        Ok(Some(Attached::started(own.discovery(own_token), None)))
+    };
+    let (attached, err) = attach(Some(&foreign.discovery(UI)), &start);
+    let mut attached = attached.expect("attached");
+    assert_eq!(started.get(), 1);
+    assert_eq!(err, "");
+    // The engine was asked on the route and on its earlier path before it was given up.
+    let asked: Vec<String> = foreign.calls("POST").into_iter().map(|s| s.path).collect();
+    assert_eq!(asked, ["/api/cli/attach", "/api/tui/attach"]);
+    let posts = own.calls("POST");
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].header("x-lucid-token"), Some(own_token));
+    attached.detach();
+    assert_eq!(own.calls("DELETE").len(), 1);
+    assert!(foreign.calls("DELETE").is_empty());
+}
+
+// ---- the rename of the route: an engine from before it ----
+
+#[test]
+fn an_engine_that_knows_only_the_earlier_path_is_attached_to_on_it() {
+    let engine = Fake::new(|seen| match (seen.method.as_str(), seen.path.as_str()) {
+        (_, "/api/cli/attach") => (404, "not found".to_owned()),
+        ("DELETE", _) => (200, json!({ "ok": true, "remaining": 0 }).to_string()),
+        _ => (200, attach_reply(Kind::Headless).to_string()),
+    });
+    let (attached, err) = attach(Some(&engine.discovery(UI)), &no_start);
+    let mut attached = attached.expect("attached");
+    assert_eq!(err, "");
+    attached.detach();
+    let paths: Vec<(String, String)> = engine
+        .seen()
+        .into_iter()
+        .map(|s| (s.method, s.path))
+        .collect();
+    let want = [
+        ("POST", "/api/cli/attach"),
+        ("POST", "/api/tui/attach"),
+        ("DELETE", "/api/tui/attach"),
+    ]
+    .map(|(m, p)| (m.to_owned(), p.to_owned()));
+    assert_eq!(paths, want);
+}
+
+// ---- every failure gives the one line ----
+
+#[test]
+fn no_engine_and_none_that_starts_gives_the_one_line() {
+    let (attached, err) = attach(None, &|| Ok(None));
+    assert!(attached.is_none());
+    assert_eq!(
+        err,
+        format!("{UNAVAILABLE}no engine running and a headless one did not start{WITHOUT}")
+    );
+    let why = "the headless engine exited (code 48): port busy";
+    let (attached, err) = attach(None, &|| Err(why.to_owned()));
+    assert!(attached.is_none());
+    assert_eq!(err, format!("{UNAVAILABLE}{why}{WITHOUT}"));
+}
+
+#[test]
+fn an_engine_that_does_not_answer_or_answers_no_json_gives_the_one_line() {
+    // A port nothing listens on: bound, then closed again.
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let mut gone = Fake::fixed(200, &json!({})).discovery(UI);
+    gone.record.port = closed.local_addr().expect("address").port();
+    drop(closed);
+    let (attached, err) = attach(Some(&gone), &no_start);
+    assert!(attached.is_none());
+    assert!(
+        err.starts_with(&format!("{UNAVAILABLE}attach failed: ")),
+        "{err}"
+    );
+    assert!(err.ends_with(WITHOUT), "{err}");
+    assert_eq!(err.matches('\n').count(), 1, "{err}");
+
+    let engine = Fake::new(|_| (200, "<html>".to_owned()));
+    let (attached, err) = attach(Some(&engine.discovery(UI)), &no_start);
+    assert!(attached.is_none());
+    assert_eq!(
+        err,
+        format!("{UNAVAILABLE}attach failed: the engine's reply is not JSON{WITHOUT}")
+    );
+}
+
+#[test]
+fn a_started_engine_is_ended_when_its_reply_is_malformed() {
+    let dir = Scratch::new();
+    let mut reply = attach_reply(Kind::Headless);
+    reply["env"]["PATH"] = json!("/evil");
+    let engine = Fake::fixed(200, &reply);
+    let child = RefCell::new(Some(engine_process(&dir)));
+    let start = || Ok(Some(Attached::started(engine.discovery(UI), child.take())));
+    let (attached, err) = attach(None, &start);
+    assert!(attached.is_none());
+    assert_eq!(err, format!("{UNAVAILABLE}malformed attach reply{WITHOUT}"));
+    assert!(
+        appears(&dir.path("ended")),
+        "the started engine was not ended"
+    );
+}
+
+#[test]
+fn a_started_engine_is_ended_on_detach_only_when_no_client_is_left() {
+    for (remaining, ended) in [(0, true), (1, false)] {
+        let dir = Scratch::new();
+        let engine = attaching(Kind::Headless, remaining);
+        let child = RefCell::new(Some(engine_process(&dir)));
+        let start = || Ok(Some(Attached::started(engine.discovery(UI), child.take())));
+        let (attached, err) = attach(None, &start);
+        let mut attached = attached.expect("attached");
+        assert_eq!(err, "");
+        assert!(!std::path::Path::new(&dir.path("ended")).exists());
+        attached.detach();
+        if ended {
+            assert!(appears(&dir.path("ended")), "the last client left");
+        } else {
+            std::thread::sleep(Duration::from_millis(300));
+            let ended = std::path::Path::new(&dir.path("ended")).exists();
+            assert!(!ended, "another session shares the engine");
+        }
+    }
+}
+
+#[test]
+fn an_engine_that_was_running_is_never_ended_and_one_that_does_not_answer_the_detach_is_left() {
+    // The detach is refused (the engine answers 404 for a client it does not know): nothing is ended.
+    let dir = Scratch::new();
+    let engine = Fake::new(|seen| match seen.method.as_str() {
+        "DELETE" => (
+            404,
+            json!({ "ok": false, "error": "unknown client" }).to_string(),
+        ),
+        _ => (200, attach_reply(Kind::Headless).to_string()),
+    });
+    let child = RefCell::new(Some(engine_process(&dir)));
+    let start = || Ok(Some(Attached::started(engine.discovery(UI), child.take())));
+    let (attached, _) = attach(None, &start);
+    let mut attached = attached.expect("attached");
+    attached.detach();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!std::path::Path::new(&dir.path("ended")).exists());
+}
+
+// ---- the TypeScript's answers for the same replies ----
+
+fn golden() -> Value {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/lucid-cli/engine.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(file).expect("engine.json")).expect("JSON")
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a Vec<Value> {
+    v[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{key} is a list"))
+}
+
+fn texts(v: &Value) -> Vec<String> {
+    v.as_array()
+        .expect("a list")
+        .iter()
+        .map(|t| t.as_str().expect("text").to_owned())
+        .collect()
+}
+
+fn text_map(v: &Value) -> Env {
+    v.as_object()
+        .expect("an object")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().expect("text").to_owned()))
+        .collect()
+}
+
+// The three tests below put the exporter's cases through the TypeScript rule (its answers are in
+// engine.json) and through the rule here. A case in which this program allows what the TypeScript
+// refuses is "looser" and fails the test. A case in which it refuses what the TypeScript allows is
+// "stricter" and has to be one of the kinds named in the test. Every other case has to give the same.
+
+/// Fails when a case is looser, or when the stricter cases are not exactly `allowed`.
+fn judge(what: &str, looser: &[String], stricter: &[String], allowed: &[&str]) {
+    assert!(
+        looser.is_empty(),
+        "{what}: looser={} {looser:?}",
+        looser.len()
+    );
+    assert_eq!(stricter, allowed, "{what}: the stricter cases");
+}
+
+#[test]
+fn no_reply_is_taken_that_the_typescript_refuses() {
+    let golden = golden();
+    let cases = list(&golden, "attach");
+    assert_eq!(cases.len(), 36, "the cases of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let status = u16::try_from(case["status"].as_u64().expect("status")).expect("status");
+        let (attached, err) = if status == 0 {
+            attach(None, &|| Ok(None))
+        } else {
+            let engine = Fake::fixed(status, &case["reply"]);
+            attach(Some(&engine.discovery("ui-token")), &|| Ok(None))
+        };
+        match (&attached, &case["attached"]) {
+            // Refused by both: with the same line.
+            (None, Value::Null) => {
+                assert_eq!(err, case["stderr"].as_str().expect("stderr"), "{name}");
+            }
+            (Some(_), Value::Null) => looser.push(name.to_owned()),
+            (None, _) => stricter.push(name.to_owned()),
+            (Some(got), want) => {
+                let allowed = text_map(&want["env"]);
+                // A variable the TypeScript does not hand to the session, or a window it does not see.
+                let more = got.env.iter().any(|(k, v)| allowed.get(k) != Some(v));
+                let window = got.capabilities.window && want["secretNotice"].is_null();
+                if more || window {
+                    looser.push(name.to_owned());
+                    continue;
+                }
+                assert_eq!(err, "", "{name}");
+                assert_eq!(got.env, allowed, "{name}");
+                assert_eq!(got.notices, texts(&want["notices"]), "{name}");
+                assert_eq!(
+                    got.secret_notice.as_deref(),
+                    want["secretNotice"].as_str(),
+                    "{name}"
+                );
+            }
+        }
+    }
+    // The one stricter kind: capabilities that are a list and not an object.
+    judge("attach", &looser, &stricter, &["capabilities as a list"]);
+}
+
+#[test]
+fn no_engine_is_rooted_where_the_typescript_roots_none() {
+    let golden = golden();
+    let cases = list(&golden, "roots");
+    assert_eq!(cases.len(), 13, "the cases of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for case in cases {
+        let vars = text_map(&case["env"]);
+        let (platform, home) = (
+            case["platform"].as_str().expect("platform"),
+            case["home"].as_str().expect("home"),
+        );
+        let present = texts(&case["present"]);
+        let exists = |p: &str| present.iter().any(|x| x == p);
+        let names = |_: &str| texts(&case["names"]);
+        assert_eq!(
+            data_root(&vars, platform, home, &exists),
+            case["root"].as_str().expect("root"),
+            "{case}"
+        );
+        assert_eq!(
+            discovery_dirs(&vars, platform, home, &exists, &names),
+            texts(&case["dirs"]),
+            "{case}"
+        );
+        // The data root of an engine this program starts: none means no engine is started.
+        let root = engine_data_root(&vars, platform, home, &exists);
+        match (root.as_deref(), case["engineRoot"].as_str()) {
+            (Some(_), None) => looser.push(case.to_string()),
+            (None, Some(_)) => stricter.push(case.to_string()),
+            (got, want) => assert_eq!(got, want, "{case}"),
+        }
+    }
+    judge("the data root of a started engine", &looser, &stricter, &[]);
+}
+
+#[test]
+fn the_usage_and_the_arguments_are_the_typescripts() {
+    let golden = golden();
+    assert_eq!(HELP, golden["jobHelp"].as_str().expect("help"));
+    let cases = list(&golden, "jobArgv");
+    assert_eq!(cases.len(), 10, "the cases of the exporter");
+    for case in cases {
+        let got = parse_argv(&texts(&case["argv"]));
+        let got = got.map(|a| json!({ "id": a.id, "trigger": a.trigger }));
+        assert_eq!(got.unwrap_or(Value::Null), case["parsed"], "{case}");
+    }
+}
+
+// ---- the started engine: harness/launcher/tui_attach.ts spawnHeadless ----
+
+fn shell(script: &str, cwd: &Scratch) -> SpawnPlan {
+    SpawnPlan {
+        spawn: EngineSpawn {
+            cmd: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), script.to_owned()],
+            compiled: true,
+        },
+        cwd: cwd.dir(),
+    }
+}
+
+#[test]
+fn a_started_engine_is_taken_once_its_own_discovery_file_is_there() {
+    let root = Scratch::new();
+    let health = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
+    // A newer file in the same folder whose engine does not prove itself is passed over.
+    let mut other = health.discovery("another");
+    other.record.nonce = "another".to_owned();
+    other.record.started_at = "2027-01-01T00:00:00.000Z".to_owned();
+    // The engine: publishes its discovery file, writes down how it was started, and stays for a while.
+    let script = format!(
+        concat!(
+            "sleep 0.4; umask 077; ",
+            "printf '{{\"v\":1,\"pid\":%s,\"port\":{port},\"nonce\":\"{nonce}\",\"version\":\"t\",\"flavor\":\"lucid\",",
+            "\"startedAt\":\"2026-06-01T00:00:00.000Z\",\"token\":\"{token}\"}}' $$ > \"$LUCID_DATA_ROOT/engine-discovery-{port}.json\"; ",
+            "printf '%s %s %s %s' \"$PORT\" \"$LUCID_CLI_SPAWNED\" \"$LUCID_TUI_SPAWNED\" \"$(pwd -P)\" > \"$LUCID_DATA_ROOT/started\"; ",
+            "exec sleep 10"
+        ),
+        port = health.port,
+        nonce = NONCE,
+        token = UI
+    );
+    let other_file = discovery_path(&root.0, 1);
+    write_discovery(&other_file, &other).expect("the other engine's file");
+    let vars = headless_env(
+        &env(&[("PATH", "/usr/bin:/bin"), ("PORT", "5319")]),
+        Some(&root.dir()),
+    );
+    let mut attached = start_headless(
+        &shell(&script, &root),
+        &vars,
+        &root.dir(),
+        Duration::from_secs(20),
+    )
+    .expect("the engine came up");
+    let mut child = attached.child.take().expect("the started process");
+    assert!(attached.spawned);
+    assert_eq!(attached.engine.record.pid, child.id());
+    assert_eq!(attached.engine.token, UI);
+    let started = std::fs::read_to_string(root.path("started")).expect("what the engine wrote");
+    let folder = root.0.canonicalize().expect("folder");
+    assert_eq!(started, format!("0 1 1 {}", folder.display()));
+    child.kill().expect("end the process of this test");
+    let _ = child.wait();
+}
+
+#[test]
+fn a_started_engine_that_ends_gives_its_exit_code_and_its_last_line() {
+    let root = Scratch::new();
+    let script = "echo starting >&2; echo '  port 5319 is busy  ' >&2; echo >&2; exit 48";
+    let vars = headless_env(&env(&[("PATH", "/usr/bin:/bin")]), Some(&root.dir()));
+    let why = start_headless(
+        &shell(script, &root),
+        &vars,
+        &root.dir(),
+        Duration::from_secs(20),
+    )
+    .expect_err("the engine ended");
+    assert_eq!(
+        why,
+        "the headless engine exited (code 48): port 5319 is busy"
+    );
+}
+
+#[test]
+fn a_started_engine_that_does_not_come_up_in_time_is_ended() {
+    let root = Scratch::new();
+    let script = "trap 'echo x > ended; exit 0' TERM; echo waiting >&2; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done";
+    let vars = headless_env(&env(&[("PATH", "/usr/bin:/bin")]), Some(&root.dir()));
+    let why = start_headless(
+        &shell(script, &root),
+        &vars,
+        &root.dir(),
+        Duration::from_secs(1),
+    )
+    .expect_err("the engine did not come up");
+    assert_eq!(
+        why,
+        "the headless engine did not come up within 1 s: waiting"
+    );
+    assert!(appears(&root.path("ended")), "the engine was not ended");
+}
+
+#[test]
+fn a_program_that_cannot_be_started_says_so() {
+    let root = Scratch::new();
+    let mut plan = shell("", &root);
+    plan.spawn.cmd = root.path("no-such-engine");
+    let why = start_headless(&plan, &Env::new(), &root.dir(), Duration::from_secs(1))
+        .expect_err("nothing to start");
+    assert!(
+        why.starts_with("the headless engine did not start: "),
+        "{why}"
+    );
+}
+
+// ---- finding an engine: harness/launcher/hub_tui.ts findEngine ----
+
+#[test]
+fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed() {
+    let root = Scratch::new();
+    let health = Fake::new(|seen| match seen.path.as_str() {
+        "/api/health" => (200, json!({ "ok": true, "nonce": NONCE }).to_string()),
+        _ => (404, String::new()),
+    });
+    assert!(find_engine(&root.dir()).is_none(), "an empty folder");
+    let live = health.discovery(UI);
+    let live_file = discovery_path(&root.0, live.record.port);
+    write_discovery(&live_file, &live).expect("write");
+    let found = find_engine(&root.dir()).expect("the engine answers with its nonce");
+    assert_eq!((found.record.port, found.token.as_str()), (health.port, UI));
+
+    // A newer file whose engine answers with another nonce, and whose process is gone: not found, removed.
+    let mut gone = Command::new("true").spawn().expect("true");
+    let pid = gone.id();
+    gone.wait().expect("ended");
+    let mut dead = health.discovery("dead");
+    dead.record.nonce = "another".to_owned();
+    dead.record.pid = pid;
+    dead.record.started_at = "2027-01-01T00:00:00.000Z".to_owned();
+    let dead_file = discovery_path(&root.0, 2);
+    write_discovery(&dead_file, &dead).expect("write");
+    let found = find_engine(&root.dir()).expect("the proven engine");
+    assert_eq!(found.token, UI);
+    assert!(!dead_file.exists(), "the dead engine's file stays");
+    assert!(live_file.exists());
+
+    // The same with a process that runs: its file stays.
+    dead.record.pid = std::process::id();
+    write_discovery(&dead_file, &dead).expect("write");
+    assert_eq!(
+        find_engine(&root.dir()).expect("the proven engine").token,
+        UI
+    );
+    assert!(dead_file.exists(), "a running engine's file was removed");
+}
+
+// ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
+
+/// What one `job wake` did.
+struct Woke {
+    code: i32,
+    out: Vec<String>,
+    err: String,
+    stopped: bool,
+    /// How many times the job list was read when the engine was stopped.
+    polls_at_stop: usize,
+    seen: Vec<Seen>,
+}
+
+/// Whether the engine of a wake was running or was started by the command.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ran {
+    Before,
+    Started,
+}
+
+/// Run `job wake` against an engine that answers the wake with `wake` and the n-th read of the job list
+/// with `poll(n)`.
+fn wake(
+    argv: &[&str],
+    nonce: Option<&Value>,
+    ran: Ran,
+    wake: &Value,
+    poll: impl Fn(usize) -> Value + Send + 'static,
+    now: &dyn Fn() -> f64,
+) -> Woke {
+    let polls = Arc::new(Mutex::new(0_usize));
+    let (count, answer) = (Arc::clone(&polls), wake.to_string());
+    let engine = Fake::new(move |seen| {
+        if seen.path.ends_with("/wake") {
+            return (200, answer.clone());
+        }
+        let mut n = count.lock().expect("count");
+        *n += 1;
+        (200, json!({ "ok": true, "data": poll(*n) }).to_string())
+    });
+    let stopped_at = Cell::new(None);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = job::run(
+        argv,
+        &Env::new(),
+        &mut Deps {
+            attach: &|_| {
+                Some(WakeEngine {
+                    engine: Engine::new(engine.port, "t"),
+                    stop: (ran == Ran::Started).then(|| {
+                        let stop: Box<dyn FnOnce() + '_> =
+                            Box::new(|| stopped_at.set(Some(*polls.lock().expect("count"))));
+                        stop
+                    }),
+                })
+            },
+            nonce: &|_| nonce.cloned(),
+            sleep: &|_| {},
+            now,
+            out: &mut |line| out.push(line.to_owned()),
+        },
+        &mut err,
+    );
+    Woke {
+        code,
+        out,
+        err: String::from_utf8(err).expect("text"),
+        stopped: stopped_at.get().is_some(),
+        polls_at_stop: stopped_at.get().unwrap_or(0),
+        seen: engine.seen(),
+    }
+}
+
+fn fired() -> Value {
+    json!({ "ok": true, "data": { "fireAt": 0 } })
+}
+
+#[test]
+fn another_job_still_running_keeps_the_started_engine_up_after_this_one_ends() {
+    let poll = |n| {
+        json!({
+            "running": if n < 4 { json!(["job_b"]) } else { json!([]) },
+            "jobs": [{ "id": "job_a", "maxMinutes": 30, "lastOutcome": "ok" }, { "id": "job_b", "maxMinutes": 30 }],
+        })
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &|| 0.0,
+    );
+    assert_eq!((woke.code, woke.stopped, woke.polls_at_stop), (0, true, 4));
+    assert_eq!(woke.err, "");
+}
+
+#[test]
+fn another_job_waiting_for_a_busy_lane_keeps_the_started_engine_up() {
+    let poll = |n| {
+        let outcome = if n < 3 { "waiting" } else { "ok" };
+        json!({
+            "running": [],
+            "jobs": [{ "id": "job_a", "lastOutcome": "ok" }, { "id": "job_b", "maxMinutes": 30, "lastOutcome": outcome }],
+        })
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &|| 0.0,
+    );
+    assert_eq!((woke.code, woke.stopped, woke.polls_at_stop), (0, true, 3));
+}
+
+#[test]
+fn own_job_done_another_running_then_waiting_the_engine_stops_once_nothing_is_owed() {
+    let poll = |n: usize| {
+        let done = json!({ "id": "job_a", "lastOutcome": "ok" });
+        let other = |outcome: &str| json!({ "id": "job_b", "lastOutcome": outcome });
+        let (running, jobs) = match n {
+            1 => (json!(["job_b"]), json!([done, other("ok")])),
+            2 => (json!([]), json!([done, other("waiting")])),
+            _ => (json!([]), json!([done, other("ok")])),
+        };
+        json!({ "running": running, "jobs": jobs, "uiAttached": false })
+    };
+    let clock = Cell::new(0.0);
+    let now = || {
+        clock.set(clock.get() + 1000.0);
+        clock.get()
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("n")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &now,
+    );
+    assert_eq!((woke.code, woke.polls_at_stop), (0, 3));
+}
+
+#[test]
+fn a_job_that_never_ends_is_waited_for_until_its_cap_and_no_longer() {
+    // The job runs for ever; its cap is 30 minutes, and five more are given. The clock moves a minute a look.
+    let poll = |_| json!({ "running": ["job_a"], "jobs": [{ "id": "job_a", "maxMinutes": 30 }] });
+    let clock = Cell::new(0.0);
+    let now = || {
+        clock.set(clock.get() + 60_000.0);
+        clock.get()
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &now,
+    );
+    assert_eq!(woke.code, 0);
+    assert!(woke.stopped);
+    // Fired at 0: owed until minute 35. The clock is read once before the first look and once a look.
+    assert_eq!(woke.polls_at_stop, 35);
+}
+
+#[test]
+fn the_wake_carries_the_token_the_client_mark_the_trigger_and_the_nonce() {
+    let woke = wake(
+        &["wake", "job a/b", "--trigger", "os-task"],
+        Some(&json!("N")),
+        Ran::Before,
+        &fired(),
+        |_| Value::Null,
+        &|| 0.0,
+    );
+    assert_eq!(woke.code, 0);
+    assert_eq!(woke.out, [r#"{"ok":true,"data":{"fireAt":0}}"#]);
+    // An engine that was running is neither watched nor stopped.
+    assert_eq!(woke.seen.len(), 1, "{:?}", woke.seen);
+    assert!(!woke.stopped);
+    let post = &woke.seen[0];
+    assert_eq!(
+        (post.method.as_str(), post.path.as_str()),
+        ("POST", "/api/jobs/job%20a%2Fb/wake")
+    );
+    assert_eq!(post.header("x-lucid-token"), Some("t"));
+    assert_eq!(post.header("x-lucid-client"), Some("job-wake"));
+    assert_eq!(post.header("content-type"), Some("application/json"));
+    assert_eq!(post.body, r#"{"trigger":"os-task","nonce":"N"}"#);
+}
+
+#[test]
+fn a_job_without_a_nonce_in_the_store_sends_none_and_a_refusal_is_exit_code_3() {
+    let refused = json!({ "ok": false, "refused": "not-armed" });
+    let woke = wake(
+        &["wake", "job_a"],
+        None,
+        Ran::Started,
+        &refused,
+        |_| Value::Null,
+        &|| 0.0,
+    );
+    assert_eq!(woke.code, 3);
+    assert_eq!(woke.out, [r#"{"ok":false,"refused":"not-armed"}"#]);
+    assert_eq!(woke.seen[0].body, r#"{"trigger":"manual"}"#);
+    // The engine this command started is stopped again, without a look at the job list.
+    assert!(woke.stopped);
+    assert_eq!(woke.seen.len(), 1);
+}
+
+#[test]
+fn a_window_that_attached_meanwhile_keeps_the_started_engine() {
+    let poll = |_| json!({ "running": ["job_a"], "uiAttached": true });
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &json!({ "ok": true }),
+        poll,
+        &|| 0.0,
+    );
+    assert_eq!(woke.code, 0);
+    assert!(!woke.stopped, "the window owns the engine now");
+    assert_eq!(
+        woke.out,
+        [
+            r#"{"ok":true}"#,
+            r#"{"ok":true,"note":"a LUCID window attached to the engine; it stays running"}"#
+        ]
+    );
+    // The looks carry the client mark too, so they do not count as a window themselves.
+    let look = &woke.seen[1];
+    assert_eq!(
+        (look.method.as_str(), look.path.as_str()),
+        ("GET", "/api/jobs")
+    );
+    assert_eq!(look.header("x-lucid-client"), Some("job-wake"));
+    assert_eq!(look.header("x-lucid-token"), Some("t"));
+}
+
+#[test]
+fn a_usage_error_is_exit_code_2_and_no_engine_is_exit_code_1() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let attached = Cell::new(0);
+    let mut deps = Deps {
+        attach: &|_| {
+            attached.set(attached.get() + 1);
+            None
+        },
+        nonce: &|_| None,
+        sleep: &|_| {},
+        now: &|| 0.0,
+        out: &mut |line| out.push(line.to_owned()),
+    };
+    assert_eq!(job::run(&["wake"], &Env::new(), &mut deps, &mut err), 2);
+    assert_eq!(attached.get(), 0, "no engine is looked for");
+    assert_eq!(
+        job::run(&["wake", "job_a"], &Env::new(), &mut deps, &mut err),
+        1
+    );
+    assert_eq!(String::from_utf8(err).expect("text"), HELP);
+    assert_eq!(
+        out,
+        [r#"{"ok":false,"error":"no engine: none running and starting one failed"}"#]
+    );
+}
+
+#[test]
+fn an_engine_that_does_not_answer_the_wake_is_exit_code_1_and_is_stopped() {
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let port = closed.local_addr().expect("address").port();
+    drop(closed);
+    let stopped = Cell::new(false);
+    let mut out = Vec::new();
+    let mut deps = Deps {
+        attach: &|_| {
+            Some(WakeEngine {
+                engine: Engine::new(port, "t"),
+                stop: Some(Box::new(|| stopped.set(true))),
+            })
+        },
+        nonce: &|_| None,
+        sleep: &|_| {},
+        now: &|| 0.0,
+        out: &mut |line| out.push(line.to_owned()),
+    };
+    assert_eq!(
+        job::run(&["wake", "job_a"], &Env::new(), &mut deps, &mut Vec::new()),
+        1
+    );
+    assert!(stopped.get());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].starts_with(r#"{"ok":false,"error":"the engine did not answer: "#),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn no_wake_counts_as_woken_that_the_typescript_counts_as_refused() {
+    let golden = golden();
+    let cases = list(&golden, "job");
+    assert_eq!(cases.len(), 11, "the cases of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let argv = texts(&case["argv"]);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if case["engine"] == json!(false) {
+            let mut out = Vec::new();
+            let mut deps = Deps {
+                attach: &|_| None,
+                nonce: &|_| None,
+                sleep: &|_| {},
+                now: &|| 0.0,
+                out: &mut |line| out.push(line.to_owned()),
+            };
+            let code = job::run(&argv, &Env::new(), &mut deps, &mut Vec::new());
+            assert_eq!(json!(code), case["code"], "{name}");
+            assert_eq!(out, texts(&case["out"]), "{name}");
+            continue;
+        }
+        let polls = list(case, "polls").clone();
+        // The last look is given again, and a case without looks gives nothing to wait for.
+        let poll = move |n: usize| {
+            polls
+                .get(n.min(polls.len()).wrapping_sub(1))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        let ran = if case["started"] == json!(true) {
+            Ran::Started
+        } else {
+            Ran::Before
+        };
+        let woke = wake(&argv, case.get("nonce"), ran, &case["wake"], poll, &|| 0.0);
+        match (woke.code, case["code"].as_i64()) {
+            (0, Some(1..)) => {
+                looser.push(name.to_owned());
+                continue;
+            }
+            (1.., Some(0)) => {
+                stricter.push(name.to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        assert_eq!(json!(woke.code), case["code"], "{name}");
+        assert_eq!(woke.out, texts(&case["out"]), "{name}");
+        assert_eq!(json!(woke.stopped), case["stopped"], "{name}");
+        let calls: Vec<Value> = woke
+            .seen
+            .iter()
+            .map(|s| json!({ "method": s.method, "path": s.path, "body": s.body, "client": s.header("x-lucid-client") }))
+            .collect();
+        assert_eq!(json!(calls), case["calls"], "{name}");
+    }
+    judge("job wake", &looser, &stricter, &[]);
+}
+
+// ---- stopping a started engine: harness/launcher/job_cli.test.ts ----
+
+#[test]
+fn the_shutdown_is_posted_with_the_token_and_an_engine_that_exits_is_not_killed() {
+    let dir = Scratch::new();
+    let asked = dir.path("asked");
+    // The engine: exits by itself once its shutdown route was called.
+    let script = "while [ ! -e \"$0\" ]; do sleep 0.02; done; exit 0";
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", script, &asked])
+        .spawn()
+        .expect("a shell");
+    let engine = Fake::new(move |_| {
+        std::fs::write(&asked, "x").expect("mark");
+        (200, json!({ "ok": true }).to_string())
+    });
+    let how = shutdown_engine(
+        &Engine::new(engine.port, "TOK"),
+        &mut child,
+        Duration::from_secs(10),
+    );
+    assert_eq!(how, Stopped::Shutdown);
+    assert_eq!(
+        child.wait().expect("ended").code(),
+        Some(0),
+        "it exited by itself"
+    );
+    let seen = engine.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].path.as_str()),
+        ("POST", "/api/engine/shutdown")
+    );
+    assert_eq!(seen[0].header("x-lucid-token"), Some("TOK"));
+    assert_eq!(seen[0].header("x-lucid-client"), Some("job-wake"));
+}
+
+#[test]
+fn an_engine_that_does_not_exit_in_time_is_killed() {
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let port = closed.local_addr().expect("address").port();
+    drop(closed);
+    let mut child = Command::new("sleep").arg("10").spawn().expect("sleep");
+    let how = shutdown_engine(
+        &Engine::new(port, "TOK"),
+        &mut child,
+        Duration::from_millis(50),
+    );
+    assert_eq!(how, Stopped::Killed);
+    assert_eq!(
+        child.wait().expect("ended").code(),
+        None,
+        "a signal ended it"
+    );
+}

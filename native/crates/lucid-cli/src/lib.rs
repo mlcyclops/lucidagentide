@@ -8,8 +8,12 @@
 //! so the program is whole while its modes are ported one by one.
 
 pub mod argv;
+pub mod attach;
 pub mod cli;
+pub mod data_root;
 pub mod delegate;
+pub mod job;
+mod loopback;
 pub mod omp_launch;
 pub mod policy;
 pub mod preflight;

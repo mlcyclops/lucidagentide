@@ -88,7 +88,7 @@ try {
 
   console.log("\n[2] the turn's tool answer came from the engine");
   assert(!rep.isError && /lane/.test(rep.text), `fleet_status answered: "${rep.text.split("\n")[0]}"`);
-  assert(/^tui-[0-9a-f]+$/.test(rep.env.LUCID_INTERJECT_TARGET ?? ""), `the agent speaks as ${rep.env.LUCID_INTERJECT_TARGET}`);
+  assert(/^cli-[0-9a-f]+$/.test(rep.env.LUCID_INTERJECT_TARGET ?? ""), `the agent speaks as ${rep.env.LUCID_INTERJECT_TARGET}`);
 
   console.log("\n[3] no engine token reached the agent");
   const vals = Object.values(rep.env);
