@@ -4,9 +4,13 @@ Status: the group locks are in use, the app lock is not. `lucid-engine-rs` holds
 folder for its run, so a data folder has one front door on a port and LUCIDs on other ports run beside it. At its first
 start of an engine it takes two more when they are free. When another LUCID has them, its engines do without what they
 stand for during its whole run: `lane-holders` in the data folder (its agents then end with the engine) and
-`whisper-<port>` under `~/.omp` (its dictation server then gets another port). While both engines run side by side,
-`lucid-engine-rs` also holds the lock of each group with state files it owns, and the TypeScript engine behind it holds `engine-<port>`
-([README.md](README.md), "Engine owners"). Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
+`whisper-<port>` under `~/.omp` (its dictation server then gets another port). The TypeScript engine holds
+`controller-lanes` in the data folder for its run; an engine that does not get it brings no controller lane back,
+takes none back from a holder and starts none, and asks again every 2 s, so it has them once the other LUCID has closed.
+A change of `controller-pairings.json` or `controller-lanes.json` is made under `locks/<file name>.lock`, held for that
+one change. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
+it owns, and the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
+`desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
 

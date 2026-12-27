@@ -39,7 +39,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
-use lucid_shell::engine::front_door;
+use lucid_shell::engine::front_door::{self, DoorSays};
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
@@ -604,14 +604,15 @@ fn left_running_notice<'a>(
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
-/// The front door's message in `tail` when it is not the one in `heard`, which it replaces.
-fn new_message(heard: &mut Option<String>, tail: &str) -> Option<String> {
-    let now = front_door::for_the_user(tail);
-    if now == heard.as_deref() {
+/// The front door's message when it is not the one in `heard`, which it replaces. Its number is part of it: the same
+/// words said again are a new message, and so is the first message of the next front door.
+fn new_message(heard: &mut Option<(u32, String)>, door: &DoorSays) -> Option<String> {
+    let now = door.for_the_user();
+    if now == heard.as_ref().map(|(n, text)| (*n, text.as_str())) {
         return None;
     }
-    *heard = now.map(str::to_owned);
-    heard.clone()
+    *heard = now.map(|(n, text)| (n, text.to_owned()));
+    now.map(|(_, text)| text.to_owned())
 }
 
 /// One run of the engine.
@@ -621,8 +622,8 @@ pub(crate) struct EngineRun {
     book: Book,
     /// What the user has not been told yet: programs that may still run.
     notice: Option<String>,
-    /// The front door's last message for the user, which has been shown.
-    heard: Option<String>,
+    /// The front door's last message for the user, which has been shown, and its number.
+    heard: Option<(u32, String)>,
     port: u16,
     log: PathBuf,
     output: LatestOutput,
@@ -814,7 +815,7 @@ impl EngineRun {
 
     /// What the front door tells the user, each message once.
     pub(crate) fn take_message(&mut self) -> Option<String> {
-        new_message(&mut self.heard, &self.sup.tail())
+        new_message(&mut self.heard, &self.sup.door())
     }
 
     /// The user-facing reason when a foreign program answered on the port.
@@ -832,19 +833,18 @@ impl EngineRun {
             return damage;
         }
         let port = self.port;
-        let mut tail = self.sup.tail();
         // Its last lines can arrive a moment after its end.
         for _ in 0..20 {
-            if self.sup.exit().is_none() || front_door::refusal(&tail).is_some() {
+            if self.sup.exit().is_none() || self.sup.door().refusal().is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
-            tail = self.sup.tail();
         }
+        let (tail, door) = (self.sup.tail(), self.sup.door());
         let how = match self.sup.exit() {
             Some(e) => match e.code {
                 Some(front_door::EXIT_PORT_BUSY) => return self.foreign_why(),
-                _ if let Some(why) = front_door::refusal(&tail) => {
+                _ if let Some(why) = door.refusal() => {
                     format!("The engine could not be started: {why}.")
                 }
                 Some(c) => format!("The engine exited with code {c}."),
@@ -937,7 +937,7 @@ impl EngineRun {
 
     /// The engine behind the front door has ended, and the next one is not up yet.
     pub(crate) fn is_between_engines(&self) -> bool {
-        front_door::engine_is_down(&self.sup.tail())
+        self.sup.door().engine_is_down()
     }
 
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
@@ -1762,15 +1762,28 @@ mod tests {
 
     #[test]
     fn a_message_of_the_front_door_is_told_once() {
-        let mut heard = None;
-        let line = |text: &str| format!("noise\n[front-door] for the user: {text}\nmore\n");
-        assert_eq!(new_message(&mut heard, "noise\n"), None);
-        assert_eq!(new_message(&mut heard, &line("a")).as_deref(), Some("a"));
-        assert_eq!(new_message(&mut heard, &line("a")), None);
-        assert_eq!(new_message(&mut heard, &line("b")).as_deref(), Some("b"));
-        // It has left the end of the output: the same words are a new message.
-        assert_eq!(new_message(&mut heard, "noise\n"), None);
-        assert_eq!(new_message(&mut heard, &line("b")).as_deref(), Some("b"));
+        let (mut heard, mut door) = (None, DoorSays::default());
+        let say = |door: &mut DoorSays, text: &str| {
+            door.hear(&format!(
+                "[front-door] for the user: {text}\n[front-door] more\n"
+            ));
+        };
+        door.hear("[front-door] noise\n");
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "a");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("a"));
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // Said again, the same words are a new message.
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // The next front door begins again, also when nobody looked in between.
+        door = DoorSays::default();
+        say(&mut door, "c");
+        say(&mut door, "d");
+        say(&mut door, "e");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("e"));
     }
 
     #[test]

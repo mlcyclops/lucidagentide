@@ -172,6 +172,14 @@ export function holderProcessAlive(pid: number, start: string | null, deps: Pick
   return now !== null ? now === start : deps.exists(pid);
 }
 
+/** Whether the holder record of `laneId` in the pool folder `dir` names a holder or agent that still runs. For an
+ *  engine whose own holders are off: it cannot take such a lane back, and must not start it a second time. */
+export function heldLaneAlive(dir: string, laneId: string): boolean {
+  let r: HeldLaneRecord;
+  try { r = JSON.parse(readFileSync(join(dir, `${laneId}.lane.json`), "utf8")) as HeldLaneRecord; } catch { return false; }
+  return holderProcessAlive(r.pid, r.start ?? null) || holderProcessAlive(r.childPid, r.childStart ?? null);
+}
+
 /** LH-05: the last resort when a holder did not confirm a KILL. Ending the holder ends the agent's tree on Windows
  *  (its job object kills on close). Elsewhere the agent leads its own process group, signaled first, while the
  *  holder is alive: the holder never reaps the agent before its own group kill (serve.rs), so a live holder keeps

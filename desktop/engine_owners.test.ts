@@ -495,7 +495,8 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     const e = await boot(h, { internalToken: undefined });
     expect((await ui(e, "GET", "/api/skills")).status).toBe(200);
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
-    expect(readdirSync(join(h.data, "locks"))).toEqual(["alone-0.lock"]);
+    // Its own, and the controller's two, which are no groups.
+    expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
     for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });

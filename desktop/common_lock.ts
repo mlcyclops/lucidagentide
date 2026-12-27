@@ -4,8 +4,8 @@
 // desktop/common_lock.ts
 //
 // One lock protocol for the Electron app, the Bun engine and the Rust app (docs/parity/common-lock.md; the Rust side
-// is native/crates/lucid-base/src/common_lock.rs). engine_owners.ts takes the group locks, and the front door
-// (native/crates/lucid-engine) one of its own; nothing calls the app lock yet.
+// is native/crates/lucid-base/src/common_lock.rs). engine_owners.ts takes the group locks, the front door
+// (native/crates/lucid-engine) one of its own, and the engine takes `controller-lanes` (dev.ts); nothing calls the app lock yet.
 //
 // The lock is an operating system lock on a file, so it ends with the process, however that ends. Node has no call for
 // one, but SQLite takes one: an open BEGIN EXCLUSIVE on an empty database holds a write lock on fixed bytes of the file
@@ -41,7 +41,7 @@ export type AppLock =
   /** Another app holds the lock and did not answer in time: do not start, tell the user. */
   | { kind: "held" };
 
-interface Db { exec(sql: string): unknown; close(): void }
+export interface Db { exec(sql: string): unknown; close(): void }
 /** Garbage collection closes a database nobody refers to, and the lock with it. */
 const heldDbs = new Set<Db>();
 
@@ -81,6 +81,11 @@ function lockDb(db: Db): FileLock | null {
 /** One attempt. Null when it is held, or when another process is just trying: callers retry, see `groupLock`. */
 export async function tryFileLock(path: string): Promise<FileLock | null> {
   return lockDb(openLockFile(await sqlite(), path));
+}
+
+/** `tryFileLock` without a wait, for a caller that has the runtime's SQLite class at hand (controller/store.ts). */
+export function tryFileLockWith(Database: OpenDb, path: string): FileLock | null {
+  return lockDb(openLockFile(Database, path));
 }
 
 /** A random pause, so that two processes trying at once do not keep refusing each other. */

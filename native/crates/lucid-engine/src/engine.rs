@@ -13,8 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, BufReader,
+};
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
@@ -400,6 +402,8 @@ fn start(
         .env("LUCID_PARENT_WATCH_MS", PARENT_WATCH_MS)
         .envs(not_shared)
         .stdout(Stdio::piped())
+        // Its own lines are the only ones on this program's stderr, so whoever reads that knows who wrote them.
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
     engine.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -437,9 +441,7 @@ async fn run(
     stop: &mut (impl Future<Output = ()> + Unpin),
 ) -> Ended {
     let ended = |reason: String, was_up| Ended::Down { reason, was_up };
-    if let Some(output) = child.stdout.take() {
-        tokio::spawn(pass_output(output));
-    }
+    pass_outputs(&mut child);
     let Some(pid) = child.id() else {
         return ended("it ended at once".to_owned(), false);
     };
@@ -582,8 +584,18 @@ const SWITCHING: &str = "a group changes its owner";
 /// Another program is where the engine should be.
 pub(crate) const NOT_IT: &str = "the program on its socket is not the engine that was started";
 
+/// Passes on both streams of the engine.
+fn pass_outputs(child: &mut Child) {
+    if let Some(output) = child.stdout.take() {
+        tokio::spawn(pass_output(output));
+    }
+    if let Some(output) = child.stderr.take() {
+        tokio::spawn(pass_output(output));
+    }
+}
+
 /// Passes the engine's output on.
-async fn pass_output(output: ChildStdout) {
+async fn pass_output(output: impl AsyncRead + Unpin) {
     let mut output = BufReader::new(output);
     loop {
         let mut piece = Vec::new();
