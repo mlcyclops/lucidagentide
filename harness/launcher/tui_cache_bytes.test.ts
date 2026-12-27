@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assets, runTui, type SpawnFn } from "./lucid_acp.ts";
+import { assets, runTui, type RunTuiOpts, type SpawnFn } from "./lucid_acp.ts";
 import { NoopBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
 import { ompHeadLength } from "../../desktop/omp_bin.ts";
 
@@ -21,13 +21,13 @@ const NOOP_SANDBOX: BackendResolution = { ok: true, backend: new NoopBackend(), 
 const BASE_ENV = { LUCID_TUI_ENGINE: "0" };
 
 /** The omp argv one runTui launch builds. */
-async function launchArgv(cwd: string, env: Record<string, string>): Promise<string[]> {
+async function launchArgv(cwd: string, env: Record<string, string>, attach?: RunTuiOpts["attach"]): Promise<string[]> {
   let argv: string[] = [];
   const fn: SpawnFn = (_cmd, args) => {
     argv = args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
     return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } };
   };
-  expect(await runTui({ scannerProbe: async () => ({ ok: true }), spawnFn: fn, cwd, env: { ...BASE_ENV, ...env }, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+  expect(await runTui({ scannerProbe: async () => ({ ok: true }), spawnFn: fn, cwd, env: { ...BASE_ENV, ...env }, sandbox: NOOP_SANDBOX, stderr: () => {}, ...(attach ? { attach } : {}) })).toBe(0);
   return argv;
 }
 function flagValues(argv: string[], flag: string): string[] {
@@ -69,6 +69,35 @@ describe("C1 (Ruling 3): lucid tui carries the cache settings from cache_config.
       expect(y.ask, `${f}: ask`).toBeUndefined();
       expect(Object.keys(y).some((k) => /approv/i.test(k)), `${f}: top-level approval key`).toBe(false);
     }
+  });
+});
+
+describe("Ruling 4: an attached TUI that loads the browser extension gets the GUI's browser approval prompts", () => {
+  // The browser_* approval keys acp_config.yml set before Ruling 4 (base 0708ccb58: browser_open is the one gated,
+  // exec-tier browser tool, harness/omp/browser_extension.ts:15-20; the iterate tools are read-tier and unprompted).
+  const BROWSER_APPROVALS = ["browser_open"];
+  const omp = join(assets().repo, "harness", "omp");
+  const browserExt = join(omp, "browser_extension.ts");
+  /** An engine attach whose extension list is the gate plus `extra`, without a real engine. */
+  const fakeAttach = (extra: string[]): RunTuiOpts["attach"] => (async () => ({
+    env: {}, extArgs: ["-e", assets().gate, ...extra.flatMap((p) => ["-e", p])], notices: [], secretNotice: null, detach: async () => {},
+  })) as unknown as RunTuiOpts["attach"];
+  const mergedSettings = (argv: string[]) => flagValues(argv, "--config").reduce<Record<string, unknown>>((m, f) => merge(m, (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, unknown>), {});
+  const approvals = (argv: string[]) => ((mergedSettings(argv).tools as Record<string, unknown> | undefined)?.approval ?? {}) as Record<string, unknown>;
+
+  test("with browser_extension.ts on the argv, every browser approval the GUI has is prompt", async () => {
+    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach([browserExt]));
+    expect(argv).toContain(browserExt);
+    const got = approvals(argv);
+    for (const k of BROWSER_APPROVALS) expect(got[k], `tools.approval.${k}`).toBe("prompt");
+    // only browser keys: the non-browser approvals stay off the TUI
+    for (const k of Object.keys(got)) expect(k.startsWith("browser_"), `non-browser approval ${k}`).toBe(true);
+  });
+
+  test("without browser_extension.ts the attached argv has no approval keys", async () => {
+    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach([join(omp, "knowledge_extension.ts")]));
+    expect(argv).not.toContain(browserExt);
+    expect(Object.keys(approvals(argv))).toEqual([]);
   });
 });
 
