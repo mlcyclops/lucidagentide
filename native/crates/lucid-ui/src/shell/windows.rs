@@ -208,13 +208,13 @@ impl Shell {
             let tools = UiBuilder::new()
                 .max_rect(free)
                 .layout(Layout::right_to_left(Align::Center));
-            ui.scope_builder(tools, |ui| {
-                ui.reset_style();
-                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
-                    .with_prefs(self.prefs.as_ref())
-                    .with_time(ui.input(|i| i.time));
-                self.areas[slot(id)].head_ui(ui, &ctx);
-            });
+            // A child of its own: the head's tools take no room from the body below.
+            let mut tools = ui.new_child(tools);
+            tools.reset_style();
+            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                .with_prefs(self.prefs.as_ref())
+                .with_time(tools.input(|i| i.time));
+            self.areas[slot(id)].head_ui(&mut tools, &ctx);
         }
         // The page fills the Preview from edge to edge.
         let mut body = ui.available_rect_before_wrap();
