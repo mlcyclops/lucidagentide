@@ -9,5 +9,7 @@
 
 pub mod cli;
 pub mod delegate;
+pub mod omp_launch;
 pub mod repo;
+pub mod start_folder;
 pub mod stats;
