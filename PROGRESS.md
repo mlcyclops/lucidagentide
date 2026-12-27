@@ -7182,6 +7182,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## Issue #888 (ADR-0837): the GUI settings file is out of the agent's reach
+- **shipped (2026-12-21):** `lucid-gui.json` moves from agent-writable `~/.omp` to the engine data root (Electron main's userData, also the wake engine's root); main and the engine copy the old file once, never overwrite, and never read the old one again. The omp overlays and the engine vault stay in `~/.omp`. A `shellPath` in omp's config grants read only for a known shell, by a root that is not a drive, home or a parent of home.
+- **stubbed:** not run on a packaged build; instances on non-default ports now keep their own settings files.
+- **next:** move the engine vault out of `~/.omp` (needs a re-key on macOS and Linux and re-arming scheduled jobs), and look at omp's `agent/models.yml`, which the agent can still edit.
+## P-SEC.AUTOLOAD2: omp starts on LUCID's Bun with the workspace's bunfig.toml and dotenv files unread (ADR-0838)
+- **shipped (2026-12-21):** `ompLaunchArgv` runs omp's `cli.js` on LUCID's Bun with `--config=<null device> --no-env-file` at every omp spawn (main, lanes, utility, built agents, OAuth broker, `lucid acp/tui/rpc`); the relay host and wake launcher pass the same flags; sandbox grant and runtime probe follow the new head; unit tests plus a real Bun run with a planted preload and a control.
+- **stubbed:** none.
+- **next:** omp's worker processes (JS eval, title, embedding) still start `bun cli.js` in the workspace without the flags; needs an omp change.
 ## Release cut: v2.8.2-beta.4 (prerelease): theme picks win over holiday themes, easier document attach, sandboxed fleet lanes
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
@@ -7223,3 +7231,18 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
 - **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+## P-ASK.2: every approval omp asks for goes through LUCID's rules (ADR-0863)
+- **shipped (2026-12-25):** Ask mode asks before every write, edit and run, `eval`, web and folder requests reach their own rules in every mode and in Fleet lanes, and a form LUCID does not know is declined; `make demo-P-ASK.2`.
+- **stubbed:** nothing.
+- **next:** the Rust chat's own rules (#1197) take the same form.
+
+## P-EGRESS.3: a web address given as a path goes through the website rules (ADR-0864)
+- **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
+- **stubbed:** nothing.
+- **next:** nothing planned.
+
+## P-TUI.1: `lucid tui` attaches to the engine (ADR-0868)
+- **shipped (2026-12-26):** the terminal agent gets the engine-backed tools (knowledge, fleet, check-in, traces, memory) on its own channel key, never the agent token; one shared master extension list; `--no-engine` keeps the old launch; `make demo-P-TUI.1`.
+- **stubbed:** request_secret and sandbox_grant stay GUI-only; the beat is not sent from the terminal.
+- **next:** a secret dialog that does not need a master turn, so request_secret can reach the terminal.

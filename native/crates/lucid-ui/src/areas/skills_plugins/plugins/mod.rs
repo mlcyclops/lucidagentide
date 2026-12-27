@@ -9,7 +9,10 @@
 //! `POST /api/plugins/install-offered`, `POST /api/plugins/start`, `POST /api/plugins/uninstall`,
 //! `GET /api/plugins/license?id=`.
 
+mod from_file;
 mod installed;
+mod look;
+mod posters;
 mod view;
 
 use std::collections::HashMap;
@@ -21,7 +24,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::catalog::{self, AddonAction, CardAction, DrawerTab, FreePlugin, PremiumPlugin, Source};
 use super::json::{self, Value, quote};
-use crate::areas::{AreaCtx, EngineCall, EngineError};
+use crate::areas::{AreaCtx, DialogTicket, EngineCall, EngineError};
 use crate::old_window::{self, Place};
 use installed::InstalledPlugin;
 
@@ -65,6 +68,8 @@ pub(crate) enum Sheet {
     AddonRunning(&'static str),
     /// `removeSheetHtml`: id, name, and the "Also delete its data folder" box.
     Remove(String, String, bool),
+    /// The review of a picked package file.
+    Private(from_file::Review),
 }
 
 #[derive(Debug)]
@@ -75,6 +80,10 @@ enum Msg {
     Started(String, Via, u64, Option<Value>),
     License(String, u64, Option<Value>),
     Removed(String, bool, Option<Value>),
+    /// The picked path and what `inspect-file` said.
+    Inspected(String, u64, Option<Value>),
+    /// The id and name of a package installed from a file.
+    FileInstalled(String, String, Option<Value>),
 }
 
 /// Where an Open came from: an add-on's opens its running sheet, and the Installed tab shows its
@@ -104,6 +113,8 @@ pub(crate) enum Act {
     Remove,
     CloseSheet,
     ToggleWorlds,
+    PickFile,
+    InstallFile,
 }
 
 /// The Plugins drawer (`createPluginsFlyout`).
@@ -127,6 +138,11 @@ pub struct PluginsDrawer {
     offered: Option<HashMap<String, String>>,
     /// `GET /api/plugins` rows, the one copy both tabs read; `None` until the first answer.
     installed: Option<Vec<InstalledPlugin>>,
+    /// The last list call brought no list.
+    list_failed: bool,
+    /// The file picker that is open.
+    picking: Option<DialogTicket>,
+    pictures: look::Pictures,
     busy: Vec<String>,
     /// Installed add-ons that stay busy until the next list lands, so Install cannot post twice.
     settling: Vec<String>,
@@ -159,6 +175,8 @@ impl PluginsDrawer {
     pub fn close(&mut self) {
         self.open = false;
         self.sheet = None;
+        self.picking = None;
+        self.pictures.clear();
     }
 
     /// Whether the drawer is open (`isOpen`).
@@ -186,6 +204,7 @@ impl PluginsDrawer {
             self.refresh(ctx);
             self.installed_tab.restore_auto(ctx);
         }
+        self.poll_picker(ctx);
         let had_sheet = self.sheet.is_some();
         self.focus_tab |= fresh;
         let acts = view::draw(ui, ctx, self);
@@ -245,9 +264,12 @@ impl PluginsDrawer {
             Msg::List(v) => {
                 self.busy.retain(|b| !self.settling.contains(b));
                 self.settling.clear();
-                // `installed.clear()` then the rows: a failed list reads as nothing installed.
-                self.installed = Some(v.as_ref().map(rows_of).unwrap_or_default());
-                let Some(v) = v else { return };
+                // A list that did not come says so and keeps the rows of the last one: no answer is
+                // not "nothing installed".
+                let listed = v.filter(|v| v.get("plugins").and_then(Value::as_array).is_some());
+                self.list_failed = listed.is_none();
+                let Some(v) = listed else { return };
+                self.installed = Some(rows_of(&v));
                 self.offered = Some(
                     v.get("offered")
                         .and_then(Value::as_array)
@@ -264,6 +286,8 @@ impl PluginsDrawer {
                 );
             }
             Msg::AddonInstalled(id, v) => self.addon_installed(ctx, id, v),
+            Msg::Inspected(path, opened, v) => self.inspected(ctx, path, opened, v.as_ref()),
+            Msg::FileInstalled(id, name, v) => self.file_installed(ctx, &id, &name, v.as_ref()),
             Msg::Started(id, via, opened, v) => {
                 self.started(ctx, &id, via, opened, v.as_ref());
             }
@@ -477,6 +501,8 @@ impl PluginsDrawer {
             Act::Store => {
                 old_window::open_or(ctx, Place::new("Plugin store", "plugins"), store_toast);
             }
+            Act::PickFile => self.pick_file(ctx),
+            Act::InstallFile => self.install_reviewed(ctx),
             Act::CloseSheet => self.sheet = None,
             Act::ToggleWorlds => self.worlds_open = !self.worlds_open,
             Act::License(id) => {
