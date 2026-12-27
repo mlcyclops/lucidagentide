@@ -40,7 +40,7 @@ import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { attachEngine, tuiEngineWanted } from "./tui_attach.ts"; // P-TUI.1
+import { attachEngine, takeLauncherFlag, tuiEngineWanted } from "./tui_attach.ts"; // P-TUI.1
 import { ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
 
 type Env = Record<string, string | undefined>;
@@ -350,7 +350,7 @@ const liveProxyStart: ProxyStartFn = async () => {
 /** Spawn the gated omp over inherited stdio; resolve the child's exit code (127 on spawn error). The
  *  single spawn path shared by `lucid acp` (ACP passthrough) and `lucid tui` (native terminal), so both
  *  surfaces inherit the same fail-closed launch. */
-async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string; processList?: boolean }): Promise<number> {
+async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
   // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. The interactive
   // launcher session runs trusted-local caps; wrapForProfile owns the fail-closed rules (a managed
   // require-isolation with no backend refuses here, exactly like the scanner preflight).
@@ -365,7 +365,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
   // ADR-0838: omp starts on LUCID's Bun with the project's bunfig.toml and .env unread (omp runs in the project).
-  const d = wrapForProfile({ argv: [...ompLaunch(o.omp, launcherBun(o.env)), ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy, processList: o.processList }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv: [...ompLaunch(o.omp, launcherBun(o.env)), ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);
@@ -481,7 +481,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   // P-TUI.1 Addendum 2: unattended unless asked; the gate then denies what would wait for a person (web_read_gate.ts).
   const mode = { [UNATTENDED_ENV]: att.attended ? "0" : "1" };
-  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", processList: true });
+  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 
   // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
   // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
@@ -497,7 +497,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
-    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", processList: true });
+    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
   } finally {
     process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);
@@ -509,8 +509,8 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
 /** P-TUI.1 Addendum 2 (ADR-0868): `lucid tui` is unattended by default; `--attended` (stripped from passthru so omp
  *  never sees it) or LUCID_ATTENDED=1 makes the web gate wait for a person again. */
 export function tuiAttended(env: Env, passthru: readonly string[]): { attended: boolean; passthru: string[] } {
-  const rest = passthru.filter((a) => a !== "--attended");
-  return { attended: rest.length !== passthru.length || /^(1|on|true)$/i.test((env.LUCID_ATTENDED ?? "").trim()), passthru: rest };
+  const { found, rest } = takeLauncherFlag(passthru, "--attended");
+  return { attended: found || /^(1|on|true)$/i.test((env.LUCID_ATTENDED ?? "").trim()), passthru: rest };
 }
 
 export interface RunRpcOpts extends Omit<RunAcpOpts, "isolate"> {

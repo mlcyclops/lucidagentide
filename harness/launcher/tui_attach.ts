@@ -23,9 +23,17 @@ interface Capabilities { browser: boolean; secretIntake: boolean; creator: boole
 
 /** `--no-engine` (stripped from passthru so omp never sees it) or LUCID_TUI_ENGINE=0|off|false turn the attach off. */
 export function tuiEngineWanted(env: Env, passthru: readonly string[]): { wanted: boolean; passthru: string[] } {
-  const rest = passthru.filter((a) => a !== "--no-engine");
+  const { found, rest } = takeLauncherFlag(passthru, "--no-engine");
   const off = /^(0|off|false)$/i.test((env.LUCID_TUI_ENGINE ?? "").trim());
-  return { wanted: !off && rest.length === passthru.length, passthru: rest };
+  return { wanted: !off && !found, passthru: rest };
+}
+
+/** Remove the launcher's own `flag` from omp's args, only before a `--`: everything after it reaches omp untouched. */
+export function takeLauncherFlag(args: readonly string[], flag: string): { found: boolean; rest: string[] } {
+  const end = args.indexOf("--");
+  const head = end < 0 ? args : args.slice(0, end);
+  const kept = head.filter((a) => a !== flag);
+  return { found: kept.length !== head.length, rest: end < 0 ? kept : [...kept, ...args.slice(end)] };
 }
 
 interface AttachReply { clientId: string; env: Record<string, string>; capabilities: Capabilities }

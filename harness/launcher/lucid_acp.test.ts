@@ -683,3 +683,15 @@ test("P-TUI.1 Addendum 2: lucid tui is unattended by default; --attended or LUCI
   expect((await launch({ LUCID_ATTENDED: "1" }, ["-p", "hi"])).env.LUCID_WEB_UNATTENDED).toBe("0");
   expect((await launch({ LUCID_WEB_UNATTENDED: "0" }, [])).env.LUCID_WEB_UNATTENDED).toBe("1"); // an inherited value never opts in
 });
+
+test("P-TUI.1: --attended and --no-engine after `--` reach omp untouched", async () => {
+  let seen: { args: string[]; env: Record<string, string | undefined> } | null = null;
+  const fn: SpawnFn = (_c, args, o) => { seen = { args, env: o.env }; return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; };
+  expect(await runTui({ scannerProbe: okProbe, spawnFn: fn, env: { LUCID_TUI_ENGINE: "0" }, passthru: ["-p", "x", "--", "--attended", "--no-engine"], sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+  const s = seen!;
+  expect(s.args.slice(-3)).toEqual(["--", "--attended", "--no-engine"]);
+  expect(s.env.LUCID_WEB_UNATTENDED).toBe("1");
+  const before = await (async () => { let a: string[] = []; const f: SpawnFn = (_c, args) => { a = args; return { on(ev: string, cb: (x: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; }; await runTui({ scannerProbe: okProbe, spawnFn: f, env: { LUCID_TUI_ENGINE: "0" }, passthru: ["--attended", "--", "--attended"], sandbox: NOOP_SANDBOX, stderr: () => {} }); return a; })();
+  expect(before.filter((x) => x === "--attended")).toHaveLength(1);
+  expect(before.slice(-2)).toEqual(["--", "--attended"]);
+});
