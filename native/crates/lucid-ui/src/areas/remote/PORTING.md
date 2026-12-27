@@ -69,3 +69,5 @@ Differences from the Electron app:
 The picture is cut out of the window's own, with toasts and docks left out. Pages in a system web view are not in that
 picture; the Preview offers `phone::showing` only for what it draws itself. Sending on its own when an agent opens a
 page (`phoneAutoSend`) waits for the agent's preview lane.
+- A port outside 1 to 65535 is refused with a message.
+- The QR code sits under the phone link, not at the foot of the invite.

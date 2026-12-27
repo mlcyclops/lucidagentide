@@ -30252,7 +30252,6 @@ Relates to ADR-0001, ADR-0533, ADR-0260, ADR-0633 and ADR-0617.
 **Proof.** PR #934: `cargo test -p lucid-webview`, 16 passed; logs and screenshots of the six views, the hide rule, navigation blocks and message passing under Xvfb with openbox.
 
 **Consequences.**
-- Kept and flagged differences from Electron: a view without `allow-same-origin` still has its real origin (no opaque origin; closing this needs a custom scheme per view), and `allow-forms` and `allow-modals` have no WebKitGTK switch and are JavaScript shims behind the navigation gate.
 - Windows (WebView2) and macOS (WKWebView) are untested. The seven checks listed in `docs/parity/evidence/WEBVIEW-ADR.md` must pass on both before any web content row counts as parity there.
 - Linux users on a Wayland-only system without XWayland get no web content surfaces.
 
@@ -30713,3 +30712,26 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `desktop/fleet_answer.test.ts` against a real child process: ids, late, repeated, unnamed and wrong answers, for allow, deny and "for this session", after a respawn and after full auto. The windows: `kgw_asks`, `viz_model`, `hub_tui`, `pwa_view`, `fleet_remote`.
 
 **Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.
+
+## ADR-R011 -- The engine waves go before the UI waves; the Rust engine starts omp through the TypeScript launcher, and the cutover moves one route group at a time (2026-12-26)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-26), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** Alexander Blackwell, 2026-12-26, asked whether `lucid tui` should run on the Rust port: keep ADR-R010 (`harness/launcher/` and LUCID's hooks and tools inside omp stay TypeScript; the terminal TUI is omp's own, ADR-0150), and move the engine ahead of the UI so the engine that `lucid tui` attaches to is Rust sooner. On `staging/rust-integration` at 7320f330 every group in `docs/parity/engine-owners.json` is owned by `typescript`, and `lucid-engine` (the program in front, `docs/parity/engine-start-line.md`) passes every request on to the TypeScript engine. ADR-R001 amendment 3 left two points open: how the Rust engine works with omp, and the order of the cutover. This ADR decides both.
+
+**Decision.**
+1. **Order.** After U0 and U1 (done, unchanged): the engine waves C1 to C7 of `modules.md`, then the "Moves last" modules that ADR-R010 does not keep, then the cutover below. UI waves U2, U3 and U4 start after the cutover. A UI fix found in review is still made when it comes in.
+2. **omp is a child process, started the way the TypeScript engine starts it.** The Rust engine starts omp in ACP mode through LUCID's gated launcher, `bun harness/launcher/lucid_acp.ts` (`desktop/dev.ts:2091`, ADR-0724), with the argv `desktop/acp_backend.ts` builds today (`acp`, the session flags, `--append-system-prompt`, line 558) and the extension list of `desktop/master_extensions.ts` (`-e` per extension). The launcher, the hooks and the tools stay TypeScript (ADR-R010 item 3 and 4), so the gate stays a `pre` hook inside omp's process: invariant 4 holds as written, and invariant 1 holds because nothing in omp changes. The engine speaks ACP over the child's standard streams, as `acp.ts` does.
+3. **What the extensions need.** The engine sets in the child's environment every name of `MASTER_ENGINE_ENV` (`desktop/master_extensions.ts`, PR #1301), each pointing at the public port of the program in front (`publicPort`), never at the engine's socket file. An extension therefore does not know which engine answers; the program in front sends the request to the owner of its route. The config overlays written at each spawn (judgment overlay, model roles, `harness/omp/cache_config.yml`, `browser_approval.yml`) are written by the engine that spawns, from the same files. The extension list and the env names become a data file both engines read before the spawn moves, so the list cannot drift; a test compares the argv both engines build.
+4. **Cutover, group by group.** The unit of progress is one group of `engine-owners.json` whose `owner` changes from `typescript` to `rust`, in its own pull request, with the group's routes answered by `lucid-engine` and its state files written only by it. Groups move in ascending `step` (0 to 5). A group moves as a whole (`docs/parity/README.md`, "Engine owners"); a group that holds routes of a kept page is split first (ADR-R010, Consequences). A flip is reverted by flipping the owner back, nothing else.
+5. **Agents move together.** A new group `agent`, step 4, holds the routes the extensions call that `center` holds today (`/api/checkout/*`, `/api/checkin`, `/api/checkin/reply`, `/api/fleet/status`, `/api/git/exec`, `/api/interject/pending`, `/api/judgment/trace`, `/api/preview/{act,inspect,open,shot}`, `/api/sandbox/grant`, `/api/agent/beat`, `/api/tool/meta`), `/api/browser` and `/api/agent/web-read` once the source names them, and `POST` and `DELETE /api/tui/attach` (PR #1301, ADR-0868). It flips together with `center`, in the same pull request as the omp spawn (point 2), because the engine that starts omp holds the sessions, the channel keys (ADR-0544, ADR-0789) and the env it hands out. Agent routes held by other groups (`creator`, `knowledge`, `personal`, `usage`) flip with their groups.
+6. **The terminal.** `lucid tui` attaches to whatever answers `/api/tui/attach` on the discovered port. At the flip of `agent` the Rust engine registers the terminal as a channel-keyed client bound to the launcher's pid and start time, returns the same env as the main session with every token emptied, and drops the registration on detach, on a dead pid and on a reused pid, as the TypeScript route does. The tests of `desktop/tui_attach_route.test.ts` are ported before the route.
+
+**Rejected.**
+- All groups at once: one change of 564 routes cannot be reviewed or reverted in part, and the program in front already routes per group (`native/crates/lucid-engine/src/owners.rs`).
+- Hosting omp in the Rust process: omp is TypeScript on Bun (ADR-R001), and a fork breaks invariant 1.
+- Moving the gate decision out of the `pre` hook into the Rust engine: it would put a network call between the hook and its verdict, against invariant 4.
+
+**Consequences.** Bun keeps shipping for omp, the launcher and the kept pages. The TypeScript engine runs until the last group flips, then starts only for kept pages (ADR-R010 b). The `agent` group is created in the first pull request after `master` with PR #1301 is merged into staging, since `tools/engine_owners.ts` checks the table against the source.
+
+Relates to ADR-R001 amendment 3, ADR-R008, ADR-R010, ADR-0544, ADR-0724, ADR-0789, ADR-0868.
