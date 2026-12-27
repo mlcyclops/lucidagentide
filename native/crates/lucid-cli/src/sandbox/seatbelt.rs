@@ -1,0 +1,111 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The macOS backend (`seatbeltProfile` and `SeatbeltBackend` of `harness/runs/sandbox_exec.ts`): the start
+//! wrapped in `sandbox-exec -p <profile>`.
+//!
+//! The profile allows everything, then takes away the network (all of it, or all but loopback when a proxy
+//! mediates it) and writing to LUCID's own folders and the start folder.
+
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+use super::folders::{OwnFolders, read_only_roots, real_or, unique};
+use super::{ProfileCaps, SandboxCtx, SandboxPlan, proxy_child_env};
+
+/// The program this backend runs.
+pub const PROGRAM: &str = "sandbox-exec";
+
+/// Whether `sandbox-exec` is on PATH and can apply a profile here (`SeatbeltBackend.available`).
+pub fn available(which: &dyn Fn(&str) -> bool, probe: &dyn Fn(&str) -> bool) -> bool {
+    which(PROGRAM) && probe(PROGRAM)
+}
+
+/// Whether `bin` applies the smallest profile on this host, asked once per process (`seatbeltDefaultProbe`). A
+/// process that is itself sandboxed fails this.
+pub fn probe(bin: &str) -> bool {
+    static WORKS: OnceLock<bool> = OnceLock::new();
+    *WORKS.get_or_init(|| {
+        Command::new(bin)
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// `p` as `JSON.stringify` writes a string.
+fn quoted(p: &str) -> String {
+    serde_json::Value::from(p).to_string()
+}
+
+/// The write rules of LUCID's own folders at one step, by real path: Seatbelt sees real paths only.
+fn rules(o: &OwnFolders) -> Vec<String> {
+    let keep = o
+        .above
+        .iter()
+        .map(|p| format!("(deny file-write-unlink (literal {}))", quoted(&real_or(p))));
+    let deny = o
+        .roots
+        .iter()
+        .map(|p| format!("(deny file-write* (subpath {}))", quoted(&real_or(p))));
+    unique(keep.chain(deny))
+}
+
+/// The Seatbelt profile for `caps` and `ctx` (`seatbeltProfile`). The later rule wins.
+pub fn profile(caps: ProfileCaps, ctx: &SandboxCtx) -> String {
+    let mut lines = vec!["(version 1)".to_owned(), "(allow default)".to_owned()];
+    if caps.can_network && ctx.proxy.is_some() {
+        // Only loopback, so the proxy is the one way out.
+        lines.extend(
+            [
+                "(deny network-outbound)",
+                "(allow network-outbound (remote ip \"localhost:*\"))",
+                "(allow network-outbound (remote unix-socket))",
+            ]
+            .map(str::to_owned),
+        );
+    } else {
+        // No network for a profile without it, and none without a proxy: the network and DNS are cut.
+        lines.extend(
+            [
+                "(deny network*)",
+                "(deny mach-lookup (global-name \"com.apple.mDNSResponder\"))",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    let (after_home, after_workspace) =
+        read_only_roots(&ctx.install_roots, &ctx.home, &ctx.workspace);
+    if !after_home.roots.is_empty() {
+        lines.extend(rules(&after_home));
+        lines.push(format!(
+            "(allow file-write* (subpath {}))",
+            quoted(&real_or(&ctx.workspace))
+        ));
+        lines.extend(rules(&after_workspace));
+    }
+    if let Some(start) = ctx.start_folder.as_deref() {
+        lines.push(format!("(deny file-write* (subpath {}))", quoted(start)));
+    }
+    lines.join("\n")
+}
+
+/// The plan that runs `argv` under the profile (`SeatbeltBackend.wrap`).
+pub fn wrap(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
+    let env = ctx
+        .proxy
+        .as_ref()
+        .filter(|_| caps.can_network)
+        .map(|proxy| proxy_child_env(&proxy.http_proxy_url))
+        .unwrap_or_default();
+    let mut tail = vec!["-p".to_owned(), profile(caps, ctx)];
+    tail.extend(argv.iter().cloned());
+    SandboxPlan {
+        cmd: PROGRAM.to_owned(),
+        args: tail,
+        env,
+    }
+}

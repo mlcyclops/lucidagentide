@@ -10,6 +10,8 @@ on.
 |---|---|---|
 | `harness/launcher/lucid_acp.ts` (`main`: which mode an argv is, the help text, `hub`, the usage line of `agent-firewall`, the `stats` branch; `assets`, `resolveOmp`, `launcherBun`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `2aa3af25` |
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
+| `harness/runs/sandbox_exec.ts` (`resolveBackend`, `wrapForProfile`, `sandboxDisclosure`, `proxyChildEnv`, `BwrapBackend`, `seatbeltProfile`, `SeatbeltBackend`, `NoopBackend`, `installFolders`, `readOnlyRoots`, `pathCovered`, `bwrapExecRoot`, `bwrapHostBinds`, the two probes) | `d4298c19af63182777ebae21cd1a302675e526a3` | `fd19459c` |
+| `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -61,3 +63,40 @@ From `harness/launcher/lucid_acp.test.ts`: the help flags, the default to the se
 `--mode rpc`, `hub`, `assets`, `resolveOmp` (in `src/cli.rs` and `src/repo.rs`). The TypeScript tests pass runners
 in and check which one ran; here `cli::mode` returns the mode. `tests/lucid.rs` runs the built program against
 `tests/fake_bun.sh`: arguments, environment, working folder, exit code, the two signals, and the refusal without Bun.
+
+## Sandbox (`src/sandbox/`)
+
+`resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run
+passes; else the passthrough, which the caller discloses with `sandbox_disclosure`, or a refusal when the managed
+policy requires isolation (`lucid_policy::managed_config`). `wrap_for_profile` returns the program, arguments and
+variables to start, or the refusal. No mode calls it yet: the slice that starts omp does.
+
+Deviations from the TypeScript:
+
+- Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
+  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. The
+  AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane rules, the list of
+  reasons a Windows runtime was passed over) is not ported.
+- The home folder is a field of `SandboxCtx` and an argument of `install_folders`; the TypeScript asks the system
+  where it is not given.
+- `live_resolution` looks for `bwrap` and `sandbox-exec` in the absolute folders of PATH
+  (`lucid_base::exe_path::program_path`); the TypeScript asks `Bun.which`. The plan names the program by its bare
+  name, as the TypeScript's does.
+- `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
+  left out. `ProfileCaps` has no `isolation`.
+- A backend is a value of `Backend`, not an object with `which` and a probe inside: `bwrap::available` and
+  `seatbelt::available` take the two as arguments.
+- `wrap_for_profile` refuses an empty argument list, where the TypeScript passthrough would start `undefined`.
+- Paths are text handled as Node's `path.posix` handles them, on every host.
+
+Tests: the resolve, bwrap, Seatbelt, folders and wrap cases of `harness/runs/sandbox_exec.test.ts` and the bwrap and
+Seatbelt cases of `harness/runs/sandbox_start_folder.test.ts` (`src/sandbox/tests.rs`, `src/sandbox/folders.rs`); the
+two launcher cases of `lucid_acp.test.ts` (a refusal under required isolation, the disclosed passthrough with the
+same arguments) are held here at `wrap_for_profile` and come whole with the slice that starts omp.
+`native/fixtures/lucid-cli/sandbox.json` holds what the TypeScript builds for ten fixed starts (bwrap arguments,
+Seatbelt profile, variables: with and without a proxy, with DNS on port 53, a packaged install, an AppImage, names
+that need escaping), every `resolveBackend` answer per platform, the disclosure lines and the refusals; the Rust must
+equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the
+workspace lands, a write to LUCID's own folder, to the start folder and to a folder outside the plan fails, and no
+network interface but loopback is there. It prints why and passes on a host where bwrap is missing or cannot build a
+sandbox.

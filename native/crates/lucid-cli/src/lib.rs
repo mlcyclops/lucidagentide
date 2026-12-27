@@ -10,4 +10,5 @@
 pub mod cli;
 pub mod delegate;
 pub mod repo;
+pub mod sandbox;
 pub mod stats;
