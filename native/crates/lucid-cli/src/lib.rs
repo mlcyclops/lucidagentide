@@ -10,10 +10,12 @@
 pub mod argv;
 pub mod cli;
 pub mod delegate;
+pub mod omp_launch;
 pub mod policy;
 pub mod preflight;
 pub mod refusal;
 pub mod repo;
 pub mod scanner_probe;
 pub mod session_args;
+pub mod start_folder;
 pub mod stats;
