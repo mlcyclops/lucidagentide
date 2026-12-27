@@ -681,16 +681,25 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
   const own = localProviderOwnVaultRef(clean.id);
   const unnamed = i >= 0 && s.localProviders[i]!.vaultRef === own && clean.vaultRef !== own;
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
-  save(s);
-  if (unnamed) dropOwnKey(clean.id);
+  if (unnamed) saveDroppingOwnKey(s, clean.id); else save(s);
   return clean;
 }
 /** A provider's own key was stored for that provider's host. Once the provider is gone or no longer names it, the key
- *  goes too, so a later provider with the same id cannot take it along to another host. */
-function dropOwnKey(id: string): void { removeSecrets(engineVaultDir(settingsFile()), [localProviderOwnVaultRef(id)]); }
+ *  goes too, so a later provider with the same id cannot take it along to another host. In a sender that is when the
+ *  owner has confirmed the change: a refused or unanswered one leaves the provider and its key as they were. */
+function saveDroppingOwnKey(s: GuiSettings, id: string): void {
+  const ref = localProviderOwnVaultRef(id);
+  const drop = (): void => {
+    if ((load().localProviders ?? []).some((x) => x.id === id && x.vaultRef === ref)) return;
+    removeSecrets(engineVaultDir(settingsFile()), [ref]);
+  };
+  const sent = sender ? saveAsSender(settingsFile(), s, sender) : (save(s), null);
+  if (!sent) return drop();
+  void sent.then((error) => { if (!error) drop(); }).catch((e) => console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+}
 export function removeLocalProvider(id: string): void {
-  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id); save(s);
-  dropOwnKey(id);
+  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id);
+  saveDroppingOwnKey(s, id);
 }
 export function setLocalProviderEnabled(id: string, enabled: boolean): void {
   const s = load(); const e = (s.localProviders ?? []).find((x) => x.id === id); if (e) { e.enabled = enabled; save(s); }
@@ -1234,7 +1243,8 @@ function loadShared(file: string): GuiSettings {
   return s;
 }
 
-function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
+/** Returns the owner's answer to the change it sent (an error, or none when it is on disk); null when nothing changed. */
+function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): Promise<string | null> | null {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const dir = engineVaultDir(file);
@@ -1254,11 +1264,14 @@ function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
   }
   const changes = diffSettings(asWritten(seen.raw), after);
   loaded.set(s, { raw: after, secrets });
+  let sent: Promise<string | null> | null = null;
   if (changes.length) {
     const added = Object.keys(set).filter((ref) => !ref.startsWith("key:"));
-    void to.send(changes).then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
+    sent = to.send(changes);
+    void sent.then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
   }
   if (keys.length) to.credentialsChanged();
+  return sent;
 }
 /** How long after a change nobody answered the file is asked again: by then its time is over everywhere. */
 const UNSURE_MS = 10_000;
