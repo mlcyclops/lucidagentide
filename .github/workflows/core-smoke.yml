@@ -59,10 +59,11 @@ jobs:
           save-if: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       # The runner's image has the screen and the bus.
-      - name: keyring, container and network tools
+      # lucid-audio links ALSA, and the image does not carry its headers.
+      - name: keyring, container and network tools, ALSA headers
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-tools bubblewrap iproute2
+          sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-tools bubblewrap iproute2 libasound2-dev
       - name: the engine's packages
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
