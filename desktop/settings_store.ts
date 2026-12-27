@@ -834,7 +834,7 @@ function readPrimary(file: string, known: (st: Stats) => boolean): { st: Stats; 
       return { st, bytes: known(st) ? null : readFileSync(fd) };
     } finally { closeSync(fd); }
   } catch (e) {
-    if (errCode(e) === "ENOENT") return null;
+    if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return null; // ENOTDIR: a parent is not a folder, so there is no file
     // It exists but cannot be opened or read (a lock that outlived the retries, a permission or I/O
     // error). An empty profile here is what the next read-modify-save would persist over it.
     throw new Error(`settings: ${file} exists but cannot be read (${errCode(e) ?? String(e).slice(0, 120)}); refusing to treat it as an empty profile`, { cause: e });

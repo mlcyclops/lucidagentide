@@ -14,7 +14,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-base` | 31 | 5738 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
-| `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
+| `lucid-policy` | 22 | 5029 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
 | `lucid-models` | 25 | 3978 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
@@ -170,6 +170,8 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `managed_config.ts` | 851 | 1 | 57 in managed_config.test.ts | attach_kinds, exe_path, renderer/mcp_catalog | acp_backend, audit_export, browser_relay_host, checker_model, compliance_report, controller/openapi, dev, egress_policy (+13) |
 | `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, preview_file, preview_resolve, scripts/demo_p_egress_2, scripts/demo_p_netwl_1 (+2) |
 | `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
+| `tool_approval.ts` | 135 | 1 | 13 in tool_approval.test.ts | exec_policy | acp_backend, fleet_lanes |
+| `web_read_policy.ts` | 82 | 5 | 9 in web_read_policy.test.ts | ../harness/omp/web_targets, egress_policy, lockdown_route, managed_config, settings_store | dev, ../harness/omp/web_read_gate |
 | `sandbox_grants.ts` | 378 | 2 | 22 in sandbox_grants.test.ts | exe_path, incident_store, managed_config, sandbox_control | acp_backend, dev |
 | `creator_registry.ts` | 756 | 2 | 34 in creator_registry.test.ts | cui_policy | creator_dgx_avatar, creator_dgx_cad, creator_dgx_vision, creator_drift, creator_mailbox, creator_monitor, creator_probe, cui_policy (+2) |
 | `sandbox_status.ts` | 108 | 0 | 6 in sandbox_status.test.ts | ../harness/runs/sandbox_exec | acp_backend, dev, egress_audit, scripts/demo_p_sandbox_5 |
@@ -511,7 +513,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `acp_backend.ts` | harness/prompt/assembler.ts |
 | `acp.ts` | harness/omp/loaded_marks.ts |
 | `agent_buddy_service.ts` | harness/prompt/untrusted.ts |
-| `agent_run.ts` | harness/security/gate.ts |
+| `agent_run.ts` | harness/omp/web_read_gate.ts |
 | `agent_talk_service.ts` | harness/prompt/untrusted.ts |
 | `ailoc_log.ts` | @oh-my-pi |
 | `ask_lucid_service.ts` | gate decision: withholds a block the injected scan blocked |
@@ -557,6 +559,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/launcher/job_cli.ts` | @oh-my-pi |
 | `harness/launcher/lucid_acp.ts` | @oh-my-pi |
 | `harness/launcher/omp_start.ts` | harness/omp/protection_refusal.ts |
+| `harness/launcher/tui_attach.ts` | @oh-my-pi |
 | `harness/mcp/agent_firewall.ts` | harness/prompt/assembler.ts |
 | `harness/mcp/testing/fake_acp_agent.ts` | harness/omp/engine_channel.ts |
 | `harness/mcp/testing/fake_acp_steps.ts` | harness/omp/loaded_marks.ts |
@@ -621,6 +624,9 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/tool_meta_extension.ts` | harness/omp/tool_meta_extension.ts |
 | `harness/omp/usage_capture_extension.ts` | harness/omp/usage_capture_extension.ts |
 | `harness/omp/vault_redact_extension.ts` | harness/omp/vault_redact_extension.ts |
+| `harness/omp/web_hops.ts` | harness/omp/web_hops.ts |
+| `harness/omp/web_read_gate.ts` | harness/omp/web_read_gate.ts |
+| `harness/omp/web_targets.ts` | harness/omp/web_targets.ts |
 | `harness/personal/agent_kg.ts` | @oh-my-pi |
 | `harness/personal/distiller.ts` | harness/security/gate.ts |
 | `harness/personal/importer.ts` | harness/security/gate.ts |
@@ -665,6 +671,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `lane_holder.ts` | harness/omp/engine_channel.ts |
 | `lane_review.ts` | harness/prompt/untrusted.ts |
 | `latency_log.ts` | @oh-my-pi |
+| `master_extensions.ts` | harness/prompt/assembler.ts |
 | `personal.ts` | @oh-my-pi |
 | `plugins/install.ts` | harness/security/gate.ts |
 | `plugins/restore.ts` | gate decision: quarantines bytes the install gate refused |
@@ -685,6 +692,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `skills_scan_log.ts` | gate decision: stores scan verdicts as trust labels |
 | `trainer_session.ts` | @oh-my-pi |
 | `trivia_seed.ts` | harness/security/gate.ts |
+| `tui_attach.ts` | harness/omp/engine_channel.ts |
 | `turn_recovery.ts` | @oh-my-pi |
 | `turns_log.ts` | @oh-my-pi |
 | `user_commands.ts` | harness/security/scanner_client.ts |
