@@ -16,7 +16,7 @@ and they get two kinds of lock.
 |---|---|---|
 | Question | Is an app already open on this data folder? | May this process write this group of files? |
 | File | `<data folder>/lucid-app.lock` | `<folder of the files>/locks/<group>.lock` |
-| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run (a TypeScript engine holds `engine-<port>` instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
+| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run (a TypeScript engine holds `engine-<port>`, or `alone-<pid>` without a start line, instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
 | Second one | hands over its arguments and quits | gets nothing and does not write |
 
 A table decides which engine owns a group. The lock does not replace the table; it catches the case where two processes

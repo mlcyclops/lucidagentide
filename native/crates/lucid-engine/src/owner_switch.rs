@@ -205,11 +205,11 @@ impl OwnerSwitch {
         // Its own has ended. The engine of another LUCID keeps to its groups until its end, so nothing goes to this program
         // meanwhile. That engine takes its lock first and looks for the groups then, so one of the two sees the other.
         if !taken.is_empty()
-            && let Some(port) = engine_that_runs(&self.folder)?
+            && let Some(which) = engine_that_runs(&self.folder)?
         {
             let place = self.folder.display();
             return Err(format!(
-                "another LUCID on port {port} uses the data folder {place}; quit it first"
+                "another LUCID {which} uses the data folder {place}; quit it first"
             ));
         }
         self.serving.send_replace(table.clone());
@@ -219,15 +219,23 @@ impl OwnerSwitch {
     }
 }
 
-/// The port of a TypeScript engine that holds its lock in `folder` (`takeGroups`, `desktop/engine_owners.ts`).
-fn engine_that_runs(folder: &Path) -> Result<Option<u16>, String> {
+/// Which TypeScript engine holds its lock in `folder`: `engine-<port>` for one behind a program in front (`takeGroups`),
+/// `alone-<pid>` for one without a start line (`noGroupHeld`, both in `desktop/engine_owners.ts`).
+fn engine_that_runs(folder: &Path) -> Result<Option<String>, String> {
     let locks = folder.join("locks");
     let unread = |e| format!("the folder {} cannot be read: {e}", locks.display());
     for file in std::fs::read_dir(&locks).map_err(unread)? {
         let name = file.map_err(unread)?.file_name();
         let group = name.to_str().and_then(|n| n.strip_suffix(".lock"));
-        let port = group.and_then(|g| g.strip_prefix("engine-")?.parse().ok());
-        let (Some(group), Some(port)) = (group, port) else {
+        let which = group.and_then(|g| {
+            let number = |n: &str| n.parse::<u32>().ok();
+            if let Some(port) = g.strip_prefix("engine-") {
+                number(port).map(|p| format!("on port {p}"))
+            } else {
+                number(g.strip_prefix("alone-")?).map(|p| format!("in process {p}"))
+            }
+        });
+        let (Some(group), Some(which)) = (group, which) else {
             continue;
         };
         let lock = group_lock(folder, group, MOMENT).map_err(|e| {
@@ -237,7 +245,7 @@ fn engine_that_runs(folder: &Path) -> Result<Option<u16>, String> {
             )
         })?;
         if lock.is_none() {
-            return Ok(Some(port));
+            return Ok(Some(which));
         }
     }
     Ok(None)
@@ -341,6 +349,28 @@ mod tests {
         assert!(!free(&folder, "b"), "taken");
         drop(switch);
         assert!(free(&folder, "b"), "it goes with the program");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    #[test]
+    fn an_engine_without_a_start_line_keeps_its_groups() {
+        let folder = std::env::temp_dir().join(format!("lal-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let (want, wanted) = watch::channel(table.clone());
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
+        // What `noGroupHeld` in desktop/engine_owners.ts holds for the whole run of such an engine.
+        let other = group_lock(&folder, "alone-4242", Duration::ZERO)
+            .expect("a lock")
+            .expect("free");
+        let why = switch.settle().expect_err("somebody else is there");
+        assert!(why.contains("another LUCID in process 4242"), "{why}");
+        assert!(free(&folder, "a"), "not taken");
+        assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Typescript);
+        drop(other);
+        switch.settle().expect("free now");
+        assert!(!free(&folder, "a"), "taken");
+        drop(switch);
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 }

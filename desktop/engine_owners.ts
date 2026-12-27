@@ -211,30 +211,42 @@ const isFile = (path: string): boolean => { try { return statSync(path).isFile()
  *  for its whole run. */
 const RUNS = /^(front-door|engine)-\d+$/;
 
-/** For an engine that was given no part and so owns every group: throws OwnersError when another engine still holds one of
- *  them after `waitMs`. Takes nothing, and does nothing where no engine has ever locked a group. Whatever else lies in the
- *  folder for the locks is none. `table` gives the text of the owner table. */
-export async function noGroupHeld(folder: string, waitMs: number, table: () => string): Promise<void> {
+/** For an engine that was given no part and so owns every group: takes its lock `alone-<pid>` for its whole run, so that the
+ *  Rust side gives no group to anybody while it runs, then throws OwnersError when another engine still holds one of the
+ *  groups after `waitMs`. Engines like it share the folder, as they always did. Whatever else lies in the folder for the
+ *  locks is none; where no folder for the locks can be made nobody can lock a group, and it takes nothing. `table` gives
+ *  the text of the owner table. Returns its lock, or null. */
+export async function noGroupHeld(folder: string, waitMs: number, table: () => string): Promise<FileLock | null> {
   const locks = join(folder, "locks");
-  let files: string[];
-  try { files = readdirSync(locks); } catch (e) {
+  const { groupLock, isHeld, shutLockFile } = await import("./common_lock.ts");
+  const own = `alone-${process.pid}`;
+  let lock: FileLock | null;
+  try { lock = await groupLock(folder, own, 0); } catch (e) {
     const { code } = e as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "ENOTDIR") return;
-    throw new OwnersError(`${locks} could not be read (${code ?? "error"}). Make sure that your user may read it`);
+    if (code === "ENOTDIR" || code === "EEXIST") return null;
+    throw new OwnersError(`the locks in ${locks} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}`);
   }
-  const there = files.flatMap((f) => { const name = /^([a-z0-9-]{1,64})\.lock$/.exec(f)?.[1]; return name && isFile(join(locks, f)) ? [name] : []; });
-  if (!there.length) return;
-  const known = new Set(parseTable(table()).table?.groups.map((g) => g.name));
-  const { isHeld } = await import("./common_lock.ts");
-  const end = performance.now() + waitMs;
-  // While such a program runs, the groups are not even tried.
-  for (const group of [...there.filter((g) => RUNS.test(g)), ...there.filter((g) => known.has(g))]) {
-    let held: boolean;
-    try { held = await isHeld(folder, group, Math.max(0, end - performance.now())); } catch (e) {
-      throw new OwnersError(`nobody can tell whether another LUCID engine uses ${folder}, because ${join(locks, `${group}.lock`)} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}; if that does not help, delete that file before you start`);
+  // Its pid is its own, so only a lock file nobody may open is in the way.
+  if (!lock) throw new OwnersError(`${join(locks, `${own}.lock`)} cannot be used. ${FREE_IT}; if that does not help, delete that file before you start`);
+  try {
+    // The Rust side takes the lock of a group first and then looks for the locks of engines, so one of the two sees the other.
+    const there = readdirSync(locks).flatMap((f) => { const name = /^([a-z0-9-]{1,64})\.lock$/.exec(f)?.[1]; return name && isFile(join(locks, f)) ? [name] : []; });
+    const known = new Set(parseTable(table()).table?.groups.map((g) => g.name));
+    const end = performance.now() + waitMs;
+    // While such a program runs, the groups are not even tried.
+    for (const group of [...there.filter((g) => RUNS.test(g)), ...there.filter((g) => known.has(g))]) {
+      let held: boolean;
+      try { held = await isHeld(folder, group, Math.max(0, end - performance.now())); } catch (e) {
+        throw new OwnersError(`nobody can tell whether another LUCID engine uses ${folder}, because ${join(locks, `${group}.lock`)} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}; if that does not help, delete that file before you start`);
+      }
+      if (held) throw new OwnersError(`another LUCID runs on ${folder}${RUNS.test(group) ? "" : ` and holds the group "${group}"`}. ${FREE_IT}`);
     }
-    if (held) throw new OwnersError(`another LUCID runs on ${folder}${RUNS.test(group) ? "" : ` and holds the group "${group}"`}. ${FREE_IT}`);
+  } catch (e) {
+    lock.release();
+    throw e instanceof OwnersError ? e : new OwnersError(`${locks} could not be read: ${e instanceof Error ? e.message : String(e)}. Make sure that your user may read it`);
   }
+  if (process.platform !== "win32") setInterval(() => shutLockFile(folder, own), SHUT_EVERY_MS).unref();
+  return lock;
 }
 
 /** Test-only: own everything again. */

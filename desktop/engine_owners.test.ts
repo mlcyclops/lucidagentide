@@ -116,16 +116,18 @@ setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
     await noGroupHeld(data, 1_000, table);
   }, 30_000);
 
-  test("an engine that shares nothing leaves no trace in the folder", async () => {
+  test("an engine that shares nothing holds its own lock and nothing else", async () => {
     const data = folder();
-    await noGroupHeld(data, 0, table);
-    expect(readdirSync(data)).toEqual([]);
+    const own = await noGroupHeld(data, 0, table);
+    expect(readdirSync(join(data, "locks"))).toEqual([`alone-${process.pid}.lock`]);
+    expect(await groupLock(data, `alone-${process.pid}`, 0)).toBeNull();
+    own!.release();
   });
 
   test("only the lock of a group or of a program in front of an engine stops it, whatever else lies there", async () => {
     const data = folder(), locks = join(data, "locks");
-    writeFileSync(locks, ""); // a file in place of the folder
-    await noGroupHeld(data, 0, table);
+    writeFileSync(locks, ""); // a file in place of the folder: nobody can lock there, so nobody takes a group
+    expect(await noGroupHeld(data, 0, table)).toBeNull();
     rmSync(locks);
     mkdirSync(join(locks, "usage.lock"), { recursive: true });
     mkdirSync(join(locks, "x.lock"));
@@ -133,7 +135,7 @@ setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
     writeFileSync(join(locks, "skills (copy).lock"), "x");
     const others = [await groupLock(data, "whisper-9111", 0), await groupLock(data, "lane-holders", 0)];
     expect(others).not.toContain(null);
-    await noGroupHeld(data, 0, table);
+    (await noGroupHeld(data, 0, table))!.release();
     // Something that is no lock of a group stops an engine behind the program in front as little.
     const taken = Bun.spawnSync([process.execPath, "-e", `const o = await import(${JSON.stringify(join(import.meta.dir, "engine_owners.ts"))});
 o.takeOwners(${JSON.stringify(without())}, o.readOwnerTable(${JSON.stringify(REPO)}));
@@ -425,14 +427,16 @@ describe("the real engine", () => {
     const other = (await groupLock(h.data, "skills", 0))!;
     const before = snapshot(...places(h));
     expect(await refuses(h, { internalToken: undefined })).toContain('holds the group "skills"');
-    expect(changed(before, snapshot(...places(h)))).toEqual([]);
+    // Only the file of its own lock, which it held while it looked.
+    expect(changed(before, snapshot(...places(h))).filter((f) => !/\/locks\/alone-\d+\.lock$/.test(f))).toEqual([]);
     other.release();
     // The lock of the program in front is enough.
     const door = (await groupLock(h.data, "front-door-5319", 0))!;
     expect(await refuses(h, { internalToken: undefined })).toContain("another LUCID runs on");
     door.release();
-    await boot(h, { internalToken: undefined });
-    expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["front-door-5319.lock", "skills.lock"]);
+    const e = await boot(h, { internalToken: undefined });
+    expect(readdirSync(join(h.data, "locks")).sort()).toContain(`alone-${e.proc.pid}.lock`);
+    expect(await groupLock(h.data, `alone-${e.proc.pid}`, 0)).toBeNull();
   }, 120_000);
 
   test("a render ends with its engine, however that ends, and the next engine closes its job", async () => {
@@ -481,12 +485,12 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ask(e, "GET", "/api/health", {})).json).not.toHaveProperty("owns");
   }, 120_000);
 
-  test("without owners in the line it is as before: every group answers and no lock is taken", async () => {
+  test("without owners in the line every group answers and only its own lock is taken", async () => {
     const h = newHome();
     const e = await boot(h, { internalToken: undefined });
     expect((await ui(e, "GET", "/api/skills")).status).toBe(200);
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
-    expect(existsSync(join(h.data, "locks"))).toBe(false);
+    expect(readdirSync(join(h.data, "locks"))).toEqual([`alone-${e.proc.pid}.lock`]);
     for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
