@@ -81,7 +81,7 @@ export async function verifyFleetPromote(page, workspace, shots = join(tmpdir(),
   const settleTurn = async (id, before) => {
     await until(async () => {
       const l = await laneView(id);
-      if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId: id, allow: true, scope: "session" });
+      if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId: id, askId: l.pendingApproval?.id, allow: true, scope: "session" });
       const n = (await api(`/api/fleet/transcript?laneId=${encodeURIComponent(id)}`)).data?.turns?.length ?? 0;
       return n >= before + 2 && l && l.status !== "working" && l.status !== "needs-approval";
     }, "the scripted lane turn never settled", 120_000);

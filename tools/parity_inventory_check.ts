@@ -10,9 +10,9 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 export const HEADER = "| ID | Function | Electron location | Rust equivalent | Status | Windows | macOS | Linux |";
-const STATUS = /^(parity|missing|retired|partial|deferred)\b/;
+const STATUS = /^(parity|missing|retired|partial|deferred|kept)\b/;
 const OS = new Set(["yes", "no", "n/a", "untested"]);
-type Counts = { parity: number; partial: number; missing: number; retired: number; deferred: number };
+type Counts = { parity: number; partial: number; missing: number; retired: number; deferred: number; kept: number };
 
 function checkArea(text: string, root: string, counts: Counts): { errors: string[]; rows: number } {
   const errors: string[] = [];
@@ -40,10 +40,10 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
     const s = STATUS.exec(status)?.[1] as keyof Counts | undefined;
     if (!s) errors.push(`${at}: status "${status}"`); else counts[s]++;
     if (s === "partial" && !/^partial: \S/.test(status)) errors.push(`${at}: partial must say what is missing`);
-    if (s === "deferred" && !/^deferred \([^)]*ADR-R\d[^)]*\)$/i.test(status)) errors.push(`${at}: deferred needs a numbered ADR-R reference`);
-    if (s === "missing" ? rust !== "" : s && s !== "retired" && s !== "deferred" && rust === "") errors.push(`${at}: Rust equivalent is empty for missing rows and filled for parity and partial rows`);
+    if ((s === "deferred" || s === "kept") && !new RegExp(`^${s} \\([^)]*ADR-R\\d[^)]*\\)$`, "i").test(status)) errors.push(`${at}: ${s} needs a numbered ADR-R reference`);
+    if (s === "missing" ? rust !== "" : s && s !== "retired" && s !== "deferred" && s !== "kept" && rust === "") errors.push(`${at}: Rust equivalent is empty for missing rows and filled for parity and partial rows`);
     for (const o of os) if (!OS.has(o)) errors.push(`${at}: OS value "${o}"`);
-    if (s === "missing" && os.some((o) => o === "yes")) errors.push(`${at}: a missing row cannot be yes on an OS`);
+    if ((s === "missing" || s === "kept") && os.some((o) => o === "yes")) errors.push(`${at}: a ${s} row cannot be yes on an OS`);
     const refs = [...(loc + " " + rust).matchAll(/`((?:desktop|native|harness|tools)\/[^`:]+)(?::(\d+)(?:-(\d+))?)?`/g)];
     if (!refs.some((r) => (r[1] ?? "").startsWith("desktop/") && r[2])) errors.push(`${at}: location needs a \`desktop/<file>:<line>\` reference`);
     for (const r of refs) {
@@ -59,13 +59,13 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
 }
 
 export function totalsLine(rows: number, c: Counts): string {
-  return `Rows: ${rows}. Parity: ${c.parity}. Partial: ${c.partial}. Missing: ${c.missing}. Retired: ${c.retired}.${c.deferred ? ` Deferred: ${c.deferred}.` : ""}`;
+  return `Rows: ${rows}. Parity: ${c.parity}. Partial: ${c.partial}. Missing: ${c.missing}. Retired: ${c.retired}.${c.deferred ? ` Deferred: ${c.deferred}.` : ""}${c.kept ? ` Kept: ${c.kept}.` : ""}`;
 }
 
 export function checkInventory(text: string, root: string): { errors: string[]; rows: number; perArea: [string, number][]; totals: string } {
   const errors: string[] = [];
   const perArea: [string, number][] = [];
-  const counts: Counts = { parity: 0, partial: 0, missing: 0, retired: 0, deferred: 0 };
+  const counts: Counts = { parity: 0, partial: 0, missing: 0, retired: 0, deferred: 0, kept: 0 };
   if (/[\u2013\u2014]/.test(text)) errors.push("contains an em or en dash");
   const parts = text.split(/^(?=## )/m);
   for (const part of parts.slice(1)) {

@@ -8,10 +8,11 @@ use std::cell::RefCell;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lucid_policy::json::Value;
+use lucid_relay_client::relay_client::RELAY_NOT_ENTITLED_REASON;
 use lucid_relay_client::remote_entitlement::{
-    Account, Admission, CHECKOUT_REPLY_MAX_BYTES, RELAY_NOT_ENTITLED_REASON, REMOTE_ACCESS_ID,
-    RemoteClaims, RemoteGate, create_remote_checkout, decode_claims, entitlement_active,
-    has_remote_access, is_entitlement_denied, remote_gate,
+    Account, Admission, CHECKOUT_REPLY_MAX_BYTES, REMOTE_ACCESS_ID, RemoteClaims, RemoteGate,
+    create_remote_checkout, decode_claims, entitlement_active, has_remote_access,
+    is_entitlement_denied, remote_gate,
 };
 use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 
@@ -301,7 +302,7 @@ fn ts_remote_entitlement_checkout_fail_closed_when_fetch_fails() {
 }
 
 #[test]
-fn stricter_than_the_original_checkout_uses_https_only() {
+fn char_checkout_uses_https_only() {
     for base in [
         "http://fns.example.com",
         "fns.example.com",
@@ -328,7 +329,7 @@ fn stricter_than_the_original_checkout_uses_https_only() {
 }
 
 #[test]
-fn stricter_than_the_original_checkout_sends_only_a_printable_ascii_token() {
+fn char_checkout_sends_only_a_printable_ascii_token() {
     for token in [
         "a\r\nb", "a\nb", "a\0", "a\tb", "a\u{7f}", "\u{e9}", "\u{6f22}",
     ] {
@@ -340,7 +341,7 @@ fn stricter_than_the_original_checkout_sends_only_a_printable_ascii_token() {
 }
 
 #[test]
-fn stricter_than_the_original_checkout_needs_a_host_after_the_scheme() {
+fn char_checkout_needs_a_host_after_the_scheme() {
     for url in [
         "https://#",
         "https://?",
@@ -363,7 +364,7 @@ fn checkout_reads_the_scheme_in_any_case() {
 }
 
 #[test]
-fn stricter_than_the_original_checkout_refuses_any_error_member() {
+fn char_checkout_refuses_any_error_member() {
     for error in ["null", "false", "0", r#""""#] {
         let body = format!(r#"{{"error":{error},"result":{{"url":"{OK_URL}"}}}}"#);
         assert_eq!(checkout(&Script::new(200, &body)), None, "{error}");
@@ -371,7 +372,7 @@ fn stricter_than_the_original_checkout_refuses_any_error_member() {
 }
 
 #[test]
-fn stricter_than_the_original_checkout_reads_a_bounded_reply() {
+fn char_checkout_reads_a_bounded_reply() {
     let body = format!(r#"{{"result":{{"url":"{OK_URL}"}}}}"#);
     let at = format!(
         "{body}{}",
@@ -381,7 +382,7 @@ fn stricter_than_the_original_checkout_reads_a_bounded_reply() {
     assert_eq!(checkout(&Script::new(200, &format!("{at} "))), None);
 }
 
-// Not in the TS file: Debug never prints the claims' values.
+// Debug never prints the claims' values.
 #[test]
 fn debug_redacts_claims() {
     let got = decode_claims(Some(&jwt(

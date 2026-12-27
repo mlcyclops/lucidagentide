@@ -49,7 +49,7 @@ fn whitelist_file_bytes_equal_ts() {
     let f = fixture();
     for (i, c) in arr(get(&f, "whitelist")).iter().enumerate() {
         let p = t.0.join(format!("w{i}.json"));
-        save_whitelist(&p, &sanitize_store(get(c, "raw")));
+        save_whitelist(&p, &sanitize_store(get(c, "raw"))).expect("saved");
         assert_eq!(
             fs::read_to_string(&p).unwrap(),
             s(get(c, "text")).unwrap(),
@@ -57,7 +57,7 @@ fn whitelist_file_bytes_equal_ts() {
         );
         // load then save again is a fixed point
         let q = t.0.join(format!("w{i}b.json"));
-        save_whitelist(&q, &load_whitelist(&p));
+        save_whitelist(&q, &load_whitelist(&p)).expect("saved");
         assert_eq!(
             fs::read(&p).unwrap(),
             fs::read(&q).unwrap(),
@@ -71,7 +71,7 @@ fn whitelist_key_order_and_two_space_indent() {
     let t = Tmp::new("wlorder");
     let p = t.0.join("w.json");
     let raw = Value::parse(r#"{"entries":[{"id":"a","pattern":"x.com","project":"/p","callBudget":3,"addedAt":5,"auth":{"kind":"jwt","vaultRef":"v","note":"n","header":"h","username":"u"}}]}"#).unwrap();
-    save_whitelist(&p, &sanitize_store(&raw));
+    save_whitelist(&p, &sanitize_store(&raw)).expect("saved");
     let text = fs::read_to_string(&p).unwrap();
     assert!(
         text.starts_with(
@@ -118,13 +118,13 @@ fn whitelist_file_is_0600_even_over_a_loose_existing_file() {
     use std::os::unix::fs::PermissionsExt;
     let t = Tmp::new("wlmode");
     let p = t.0.join("w.json");
-    save_whitelist(&p, &empty_store());
+    save_whitelist(&p, &empty_store()).expect("saved");
     assert_eq!(
         fs::metadata(&p).unwrap().permissions().mode() & 0o777,
         0o600
     );
     fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
-    save_whitelist(&p, &empty_store());
+    save_whitelist(&p, &empty_store()).expect("saved");
     assert_eq!(
         fs::metadata(&p).unwrap().permissions().mode() & 0o777,
         0o600
@@ -168,18 +168,37 @@ fn whitelist_behind_a_symlink_is_written_at_its_target() {
     let (link, real) = (t.0.join("w.json"), t.0.join("real.json"));
     fs::write(&real, "{}").unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    save_whitelist(&link, &empty_store());
+    save_whitelist(&link, &empty_store()).expect("saved");
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     assert!(fs::read_to_string(&real).unwrap().contains("\"entries\""));
 }
 
 #[test]
-fn whitelist_unreadable_inputs_load_as_the_empty_store() {
+fn an_update_nobody_asked_for_leaves_a_file_that_cannot_be_read_as_it_is() {
+    let t = Tmp::new("wlkeep");
+    let p = t.0.join("w.json");
+    fs::write(&p, "{ no").unwrap();
+    assert!(!update_whitelist(&p, |store| store));
+    assert_eq!(fs::read_to_string(&p).unwrap(), "{ no");
+    fs::write(&p, "{}").unwrap();
+    assert!(update_whitelist(&p, |store| store));
+}
+
+#[test]
+fn whitelist_unreadable_inputs_are_marked_and_a_missing_file_is_the_default() {
     let t = Tmp::new("wlbad");
     let empty = empty_store();
+    let closed = WhitelistStore {
+        posture: EgressPosture {
+            allow_all: false,
+            allow_web_search: false,
+        },
+        unreadable: true,
+        ..empty_store()
+    };
     // missing file, a directory, BOM (JSON.parse rejects it), garbage, empty file, invalid UTF-8
     assert_eq!(load_whitelist(&t.0.join("nope.json")), empty);
-    assert_eq!(load_whitelist(&t.0), empty);
+    assert_eq!(load_whitelist(&t.0), closed);
     for (i, bytes) in [
         b"\xEF\xBB\xBF{\"entries\":[{\"id\":\"a\",\"pattern\":\"x.com\"}]}".to_vec(),
         b"{".to_vec(),
@@ -192,7 +211,7 @@ fn whitelist_unreadable_inputs_load_as_the_empty_store() {
     {
         let p = t.0.join(format!("b{i}.json"));
         fs::write(&p, bytes).unwrap();
-        assert_eq!(load_whitelist(&p), empty, "case {i}");
+        assert_eq!(load_whitelist(&p), closed, "case {i}");
     }
     // the same JSON without the BOM loads
     let p = t.0.join("ok.json");
@@ -201,11 +220,14 @@ fn whitelist_unreadable_inputs_load_as_the_empty_store() {
 }
 
 #[test]
-fn save_whitelist_to_a_directory_or_missing_parent_is_swallowed() {
+fn a_save_to_a_directory_is_an_error_and_a_missing_folder_is_made() {
     let t = Tmp::new("wlerr");
-    save_whitelist(&t.0, &empty_store());
-    save_whitelist(&t.0.join("no/such/dir/w.json"), &empty_store());
-    assert!(fs::read_dir(&t.0).unwrap().next().is_none());
+    let folder = t.0.join("list");
+    fs::create_dir(&folder).unwrap();
+    assert!(save_whitelist(&folder, &empty_store()).is_err());
+    let p = t.0.join("no/such/dir/w.json");
+    save_whitelist(&p, &empty_store()).expect("saved");
+    assert_eq!(load_whitelist(&p), empty_store());
 }
 
 #[test]

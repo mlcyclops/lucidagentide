@@ -40,7 +40,7 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 ## Deliberate differences (flagged)
 
 - `getData`/`post` return `null` on every failure. `Client::get_data`/`post_data` return `Result<Option<T>>` with a
-  typed `ApiError`; `.ok().flatten()` is the old behavior. HTTP status handling is kept as in the original.
+  typed `ApiError`; `.ok().flatten()` is the old behavior.
 - `ndjson_stream.ts` catches an exception thrown by `onEvent`/`onRecovery` and keeps reading. Rust callbacks cannot
   throw; a panic in one is a bug and propagates.
 - A known event type whose fields do not match (`{"type":"token"}` without `text`) becomes `ChatEvent::Other`
@@ -68,11 +68,10 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 - After a turn ends, `cancelChat` still names the last turn (`chatIdentity` is not cleared by the reader's
   `finally`); `Chat::cancel` does the same. `ChatStop` (from `Chat::begin_prompt` or `Chat::begin_attach`) is
   stricter: it names one turn for good, so a Stop that arrives late never cancels the next turn.
-- The idle deadline applies only to a stream with a reattach path, kept as in the original.
+- The idle deadline applies only to a stream with a reattach path.
 - A settings POST refused by policy answers `{ ok: false, error, data }`; `post` keeps only `data`, so the refusal
   words are dropped. `update_settings` keeps that.
 - `/api/chat/status` answers `{ data }` with no `ok`; the client reads `data` the same way.
-- NDJSON line buffer and JSON body sizes are kept as in the original; the peer is the loopback engine.
 
 ## Route families
 

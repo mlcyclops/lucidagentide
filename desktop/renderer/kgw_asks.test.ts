@@ -7,11 +7,12 @@
 // deny); a failed answer keeps the ask with one error line; an ask past its time drops; stop undoes everything.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import type { LaneView } from "./bridge.ts";
+import type { LaneAnswerView, LaneView } from "./bridge.ts";
 import {
   asMain, createAsksCore, dangerNote, fmtLeft, hostOf, NOT_HERE_LANE, NOT_OFFERED, NO_EXPLANATION, planAnswer, shownIds,
   type KgwAskView, type KgwAsksCore, type KgwAsksDeps, type KgwFleetReply, type KgwMainPermission,
 } from "./kgw_asks.ts";
+import { ASK_CHANGED } from "../collab/fleet_status.ts";
 import { vizBus } from "./viz_bus.ts";
 import { HUB_ID, MAIN_ASK_MS, type VizApproval } from "./viz_model.ts";
 
@@ -20,7 +21,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 12; i++) await Promise.resolve();
 }
 
-const lane = (id: string, name: string, pending?: { summary: string; kind: string }): LaneView =>
+const lane = (id: string, name: string, pending?: { id?: string; summary: string; kind: string }): LaneView =>
   ({ id, name, model: "m-" + id, status: pending ? "needs-approval" : "working", ...(pending ? { pendingApproval: pending } : {}) }) as unknown as LaneView;
 
 const OPTS = [
@@ -36,8 +37,8 @@ interface Rig {
   clock: { t: number };
   fleet: { reply: KgwFleetReply | null };
   main: KgwMainPermission[];
-  calls: { respond: [string, string | null][]; fleet: [string, boolean, string | undefined][]; explain: string[]; arrive: [number, KgwAskView][] };
-  answers: { fleet: { ok: boolean } | null; explain: { ok: boolean; text?: string } | null };
+  calls: { respond: [string, string | null][]; fleet: [string, string, boolean, string | undefined][]; explain: string[]; arrive: [number, KgwAskView][] };
+  answers: { fleet: LaneAnswerView | null; explain: { ok: boolean; text?: string } | null };
   changes: { n: number };
 }
 
@@ -51,12 +52,12 @@ function rig(lanes: LaneView[] = [], main: KgwMainPermission[] = []): Rig {
     fleet: { reply: { lanes, masterModel: "hub-model" } as KgwFleetReply | null },
     main,
     calls,
-    answers: { fleet: { ok: true } as { ok: boolean } | null, explain: { ok: true, text: "It runs the test suite." } as { ok: boolean; text?: string } | null },
+    answers: { fleet: { ok: true } as LaneAnswerView | null, explain: { ok: true, text: "It runs the test suite." } as { ok: boolean; text?: string } | null },
     changes: { n: 0 },
   } as Omit<Rig, "core">;
   const d: Omit<KgwAsksDeps, "stage"> = {
     fleetStatus: async () => r.fleet.reply,
-    fleetAnswer: async (id, allow, scope) => { calls.fleet.push([id, allow, scope]); return r.answers.fleet; },
+    fleetAnswer: async (id, askId, allow, scope) => { calls.fleet.push([id, askId, allow, scope]); return r.answers.fleet; },
     respondMain: (id, opt) => { calls.respond.push([id, opt]); },
     explainCommand: async (c) => { calls.explain.push(c); return r.answers.explain; },
     mainPending: () => r.main,
@@ -206,7 +207,7 @@ describe("answers", () => {
   });
 
   test("lane once, session and deny go through fleetAnswer", async () => {
-    const lanes = ["a", "b", "c"].map((n) => lane(n, n, { summary: "s" + n, kind: "execute" }));
+    const lanes = ["a", "b", "c"].map((n) => lane(n, n, { id: "ask-" + n, summary: "s" + n, kind: "execute" }));
     const r = rig(lanes);
     r.core.start();
     await flush();
@@ -214,7 +215,7 @@ describe("answers", () => {
     expect(await r.core.answer(ids[0]!, "once")).toBe(true);
     expect(await r.core.answer(ids[1]!, "always")).toBe(true);
     expect(await r.core.answer(ids[2]!, "deny")).toBe(true);
-    expect(r.calls.fleet).toEqual([["a", true, "once"], ["b", true, "session"], ["c", false, "once"]]);
+    expect(r.calls.fleet).toEqual([["a", "ask-a", true, "once"], ["b", "ask-b", true, "session"], ["c", "ask-c", false, "once"]]);
     expect(r.core.probe().count).toBe(0);
   });
 
@@ -233,6 +234,34 @@ describe("answers", () => {
     expect(await r.core.answer(id, "once")).toBe(true);
     expect(r.core.probe().count).toBe(0);
     expect(r.calls.fleet).toHaveLength(3);
+  });
+
+  test("an answer to a request that has changed shows the new one, says so, and answers it only when asked again", async () => {
+    const r = rig([lane("a1", "A", { id: "e1", summary: "make", kind: "execute" })]);
+    r.core.start();
+    await flush();
+    r.answers.fleet = { ok: false, changed: true, pendingApproval: { id: "e2", summary: "make install", kind: "execute" } };
+    expect(await r.core.answer(r.core.probe().asks[0]!.id, "once")).toBe(false);
+    expect(r.core.probe().asks).toHaveLength(1);
+    const shown = r.core.probe().asks[0]!;
+    expect(shown).toMatchObject({ summary: "make install", error: ASK_CHANGED, busy: false });
+    expect(r.calls.fleet).toEqual([["a1", "e1", true, "once"]]);
+    r.answers.fleet = { ok: true };
+    expect(await r.core.answer(shown.id, "deny")).toBe(true);
+    expect(r.calls.fleet[1]).toEqual(["a1", "e2", false, "once"]);
+  });
+
+  test("an answer that gets the same request back leaves its card ready for the next answer", async () => {
+    const r = rig([lane("a1", "A", { id: "e1", summary: "make", kind: "execute" })]);
+    r.core.start();
+    await flush();
+    const id = r.core.probe().asks[0]!.id;
+    r.answers.fleet = { ok: false, changed: true, pendingApproval: { id: "e1", summary: "make", kind: "execute" } };
+    expect(await r.core.answer(id, "once")).toBe(false);
+    expect(r.core.probe().asks[0]).toMatchObject({ id, error: ASK_CHANGED, busy: false });
+    r.answers.fleet = { ok: true };
+    expect(await r.core.answer(id, "once")).toBe(true);
+    expect(r.calls.fleet).toEqual([["a1", "e1", true, "once"], ["a1", "e1", true, "once"]]);
   });
 
   test("buttons are disabled while an answer is in flight (a second answer is refused)", async () => {

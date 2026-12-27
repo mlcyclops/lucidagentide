@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::super::super::EngineCall;
 use super::Key2;
 use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::settings::form::clicked_once;
 
 /// The form and the jobs it lists.
 #[derive(Debug, Default)]
@@ -252,7 +253,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                         ));
                     }
                 }
-                if tooltip(ui.button("Delete"), "Delete this schedule").clicked() {
+                if clicked_once(&tooltip(ui.button("Delete"), "Delete this schedule")) {
                     let body = json!({ "id": j.id });
                     calls.push((
                         Key2::JobChange,
@@ -265,7 +266,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
 
 /// The repeat choice and the fields it needs, then the time of day.
 fn fields(ui: &mut Ui, f: &mut ScheduleForm) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         // Deliberate: Once is left out until the shell provides the local zone. Its date check
         // would compare on the UTC clock and the engine could then fire it a year later.
         for (r, label) in REPEATS.into_iter().filter(|(r, _)| *r != Repeat::Once) {
@@ -284,7 +285,7 @@ fn fields(ui: &mut Ui, f: &mut ScheduleForm) {
             });
         }
         Repeat::Weekly => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Days");
                 for (i, n) in (0u8..).zip(DAY_NAMES) {
                     let on = f.days.contains(&i);

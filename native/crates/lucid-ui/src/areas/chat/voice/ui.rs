@@ -275,17 +275,25 @@ impl Part {
         }
     }
 
-    /// The reply's speaker button, at the top right of `body` while the pointer is over it.
-    pub(super) fn read_button(&mut self, ui: &mut Ui, i: usize, turn: &AssistantTurn, body: Rect) {
+    /// The reply's speaker button (`[data-msg-speak]`, last of `.msg-actions`), at the top right
+    /// of `row` while the pointer is over it. Returns the width it takes with its gap.
+    pub(super) fn read_button(
+        &mut self,
+        ui: &mut Ui,
+        i: usize,
+        turn: &AssistantTurn,
+        row: Rect,
+    ) -> f32 {
+        const SIZE: f32 = 27.0;
         if turn.is_live() || turn.text().trim().is_empty() {
-            return;
+            return 0.0;
         }
         let at = Rect::from_min_size(
-            egui::pos2(body.right() - 27.0, body.top() - 3.0),
-            vec2(27.0, 27.0),
+            egui::pos2(row.right() - SIZE, row.top() - 3.0),
+            vec2(SIZE, SIZE),
         );
         let using = self.manual == Some(i);
-        let hovered = ui.rect_contains_pointer(body.expand2(vec2(0.0, 4.0)));
+        let hovered = ui.rect_contains_pointer(row);
         let tip = if using {
             "Stop reading"
         } else {
@@ -307,6 +315,7 @@ impl Part {
         {
             self.clicked = Some((i, turn.text().to_owned()));
         }
+        SIZE + 6.0
     }
 }
 

@@ -59,7 +59,7 @@ impl std::fmt::Debug for Jwt {
 const GOOGLE_SECURETOKEN_JWKS: &str =
     "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
-/// Node `Buffer.from(s, "base64url")` as the original reads it.
+/// Decodes as Node `Buffer.from(s, "base64url")` does.
 fn buffer_b64url(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
@@ -278,8 +278,8 @@ impl FirebaseVerifier {
         if body.is_null() {
             return Err("null is not an object (evaluating 'body.keys')".into());
         }
-        // `body.keys ?? []`: a non-array here throws in the TS iteration; treat it as a failure too.
-        // A string iterates by character and none has a `kid`, so it adds nothing, like a missing list.
+        // A missing, null or string `keys` adds nothing (no character of a string has a `kid`);
+        // any other value that is not an array is a failure.
         match body.get("keys") {
             None | Some(Value::Null | Value::String(_)) => {}
             Some(Value::Array(a)) => {

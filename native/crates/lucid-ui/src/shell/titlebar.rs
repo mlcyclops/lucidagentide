@@ -18,7 +18,8 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::providers::ShowModels;
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
 
 /// `.titlebar` height.
 pub(super) const HEIGHT: f32 = 40.0;
@@ -33,6 +34,7 @@ const SEARCH: (f32, f32) = (340.0, 28.0);
 /// `.win-ctrls button`, and the dead strip before Close.
 const WIN_BUTTON: (f32, f32) = (30.0, 26.0);
 const CLOSE_GAP: f32 = 12.0;
+const ASK_LUCID: &str = "Ask Lucid";
 
 /// What an icon button looks like.
 #[derive(Debug, Clone, Copy)]
@@ -101,7 +103,8 @@ fn drag(ui: &Ui, bar: Rect) {
     let r = ui.interact(
         bar,
         Id::unique("lucid-window-drag"),
-        Sense::click_and_drag(),
+        // Not `click_and_drag()`: that also takes the focus, and there is nothing here to press.
+        Sense::CLICK | Sense::DRAG,
     );
     if r.double_clicked() {
         toggle_maximized(ui);
@@ -115,13 +118,52 @@ pub(super) fn toggle_maximized(ui: &Ui) {
     ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!on));
 }
 
-/// The window buttons, from the right edge `right` leftwards. Returns their left edge.
-fn window_buttons(ui: &Ui, p: &Palette, bar: Rect, right: f32) -> f32 {
+/// Where Minimize, Maximize and Close stand, from the right edge `right` leftwards.
+fn button_rects(bar: Rect, right: f32) -> [Rect; 3] {
     let (w, h) = WIN_BUTTON;
     let at = |right: f32| Rect::from_center_size(pos2(right - w / 2.0, bar.center().y), vec2(w, h));
     let close = at(right);
     let max = at(close.left() - 2.0 - CLOSE_GAP);
-    let min = at(max.left() - 2.0);
+    [at(max.left() - 2.0), max, close]
+}
+
+/// While a dialog's scrim covers the bar, the bar still moves the window, and the window buttons under it
+/// still take a press: the window has no other frame. Nothing here takes the focus from the dialog.
+pub(super) fn window_grip(ui: &Ui, bar: Rect) {
+    let layer = Id::unique("lucid-window-grip");
+    let area = egui::Area::new(layer)
+        .order(egui::Order::Foreground)
+        .fixed_pos(bar.min)
+        .show(ui.ctx(), |ui| {
+            ui.set_min_size(bar.size());
+            let sense = Sense::CLICK | Sense::DRAG;
+            let r = ui.interact(bar, layer.with("bar"), sense);
+            if r.double_clicked() {
+                toggle_maximized(ui);
+            } else if r.drag_started_by(PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            let rects = button_rects(bar, bar.right() - PAD.1);
+            for (n, rect) in rects.into_iter().enumerate() {
+                let r = ui
+                    .interact(rect, layer.with(n), Sense::CLICK)
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if !r.clicked() {
+                    continue;
+                }
+                match n {
+                    0 => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    1 => toggle_maximized(ui),
+                    _ => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                }
+            }
+        });
+    ui.ctx().move_to_top(area.response.layer_id);
+}
+
+/// The window buttons, from the right edge `right` leftwards. Returns their left edge.
+fn window_buttons(ui: &Ui, p: &Palette, bar: Rect, right: f32) -> f32 {
+    let [min, max, close] = button_rects(bar, right);
     // The two sit 2 px apart; each takes presses only in its middle.
     let hit = |r: Rect| r.shrink2(vec2(2.0, 0.0));
     if icon_button(
@@ -214,8 +256,12 @@ struct Chip<'a> {
 }
 
 fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
-    let lead =
-        if chip.icon.is_some() { 19.0 } else { 0.0 } + if chip.dot.is_some() { 13.0 } else { 0.0 };
+    let icon_w = match chip.icon {
+        Some(_) if chip.text.is_empty() => 14.0,
+        Some(_) => 19.0,
+        None => 0.0,
+    };
+    let lead = icon_w + if chip.dot.is_some() { 13.0 } else { 0.0 };
     let tail = if chip.chevron { 20.0 } else { 0.0 };
     let text = paint::line(
         ui,
@@ -283,24 +329,59 @@ impl Shell {
         let bar = ui.max_rect();
         ground(ui, p, bar);
         drag(ui, bar);
-        // The right group's width is last frame's: it is drawn after the left one, so that Tab
-        // walks the bar from left to right.
-        let end = bar.right() - PAD.1 - self.bar_end_w;
-        let left = UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(bar.left() + PAD.0, bar.top()),
-                pos2(end - GAP, bar.bottom()),
-            ))
-            .layout(Layout::left_to_right(Align::Center));
+        let right = bar.right() - PAD.1;
+        let row = |from: f32, to: f32| {
+            UiBuilder::new()
+                .max_rect(Rect::from_x_y_ranges(from..=to.max(from), bar.y_range()))
+                .layout(Layout::left_to_right(Align::Center))
+        };
         let used = ui
-            .scope_builder(left, |ui| {
+            .scope_builder(row(bar.left() + PAD.0, right), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 self.left_group(ui, p, bar.width());
                 ui.min_rect().right()
             })
             .inner;
+        // The right group's width is last frame's: it is drawn last, so that Tab walks the bar
+        // from left to right. Without room for all of it, Ask Lucid gives up his words.
+        let font = FontId::proportional(12.0);
+        let words = paint::line(
+            ui,
+            ASK_LUCID,
+            font,
+            Color32::PLACEHOLDER,
+            0.0,
+            f32::INFINITY,
+        );
+        let words = words.size().x + 5.0;
+        let short = used + GAP + self.bar_end_w > right;
+        let end = right - self.bar_end_w + if short { words } else { 0.0 };
+        // The areas' chips take what is left, and leave the bar when that is too little.
+        let used = ui
+            .scope_builder(row(used + GAP, end - GAP), |ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                for a in &mut self.areas {
+                    a.titlebar_chip_ui(ui, &ctx);
+                }
+                // Nothing drawn leaves the row's left edge.
+                if ui.min_rect().width() > 0.0 {
+                    ui.min_rect().right()
+                } else {
+                    used
+                }
+            })
+            .inner;
         self.search_field(ui, p, bar, (used + GAP, end - GAP));
-        self.right_group(ui, p, bar);
+        let drawn = ui
+            .scope_builder(row(end, right), |ui| self.right_group(ui, p, bar, short))
+            .inner;
+        let w = drawn + if short { words } else { 0.0 };
+        if (w - self.bar_end_w).abs() > 0.5 {
+            self.bar_end_w = w;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn left_group(&mut self, ui: &mut Ui, p: &'static Palette, bar_w: f32) {
@@ -309,14 +390,14 @@ impl Shell {
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.toggle_sidebar();
         }
-        let (id, name) = self.frame.model_id();
+        let (id, name) = self.frame.model();
         let label = format!("Model: {name}");
         let model = chip(
             ui,
             p,
             &Chip {
                 name: &label,
-                text: &name,
+                text: name,
                 icon: None,
                 dot: Some(if self.engine.is_running() {
                     "green"
@@ -330,12 +411,8 @@ impl Shell {
         );
         self.model_chip = Some(model.rect);
         if model.clicked() {
-            self.open_area(AreaId::Providers);
-        }
-        let ctx =
-            AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
-        for a in &mut self.areas {
-            a.titlebar_chip_ui(ui, &ctx);
+            self.open_area(ui.ctx(), AreaId::Providers);
+            AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(ShellEvent::of(ShowModels));
         }
     }
 
@@ -409,44 +486,37 @@ impl Shell {
         }
     }
 
-    /// Zoom, the bell, Ask Lucid and the window buttons, drawn from the right edge.
-    fn right_group(&mut self, ui: &mut Ui, p: &'static Palette, bar: Rect) {
+    /// Zoom, the bell, Ask Lucid (his glyph only when `short`) and the window buttons, in that
+    /// order for Tab too. Returns how wide they are.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    fn right_group(&mut self, ui: &mut Ui, p: &'static Palette, bar: Rect, short: bool) -> f32 {
+        ui.spacing_mut().item_spacing.x = GAP;
+        self.zoom_button(ui, p);
+        let ctx =
+            AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
+        self.mounts.bell.ui(ui, &ctx);
+        let ask = chip(
+            ui,
+            p,
+            &Chip {
+                name: ASK_LUCID,
+                text: if short { "" } else { ASK_LUCID },
+                icon: Some("spark"),
+                dot: None,
+                chevron: false,
+                max_w: 120.0,
+            },
+            "Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.",
+        );
+        if ask.clicked() {
+            self.open_area(ui.ctx(), AreaId::AskLucid);
+        }
         let right = bar.right() - PAD.1;
         let buttons = window_buttons(ui, p, bar, right);
-        let rest = UiBuilder::new()
-            .max_rect(bar.with_max_x(buttons - 4.0 - GAP))
-            .layout(Layout::right_to_left(Align::Center));
-        let left = ui
-            .scope_builder(rest, |ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                let ask = chip(
-                    ui,
-                    p,
-                    &Chip {
-                        name: "Ask Lucid",
-                        text: "Ask Lucid",
-                        icon: Some("spark"),
-                        dot: None,
-                        chevron: false,
-                        max_w: 120.0,
-                    },
-                    "Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.",
-                );
-                if ask.clicked() {
-                    self.open_area(AreaId::AskLucid);
-                }
-                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
-                    .with_prefs(self.prefs.as_ref());
-                self.mounts.bell.ui(ui, &ctx);
-                self.zoom_button(ui, p);
-                ui.min_rect().left()
-            })
-            .inner;
-        let w = right - left;
-        if (w - self.bar_end_w).abs() > 0.5 {
-            self.bar_end_w = w;
-            ui.ctx().request_repaint();
-        }
+        ask.rect.right() - ui.min_rect().left() + GAP + 4.0 + right - buttons
     }
 
     /// `.zoom-wrap`: one magnifier; hovering it, or a press that pins it, drops the zoom controls.

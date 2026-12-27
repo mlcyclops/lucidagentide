@@ -214,9 +214,10 @@ export interface SetWorkspaceFrame { t: "set-workspace"; id: string }
 export interface FleetPromptFrame { t: "fleet-prompt"; laneId: string; text: string }
 /** An EDIT guest stops a fleet lane (same effect as the host's lane Stop button). */
 export interface FleetStopFrame { t: "fleet-stop"; laneId: string }
-/** An EDIT guest answers a lane's pending approval. `scope` "session" remembers the ask's kind for the
+/** An EDIT guest answers a lane's pending approval. `askId` is the `pendingApproval.id` the guest showed; the
+ *  lane manager answers only that request. `scope` "session" remembers the ask's kind for the
  *  lane's lifetime (only on an allow; the lane manager ignores scope on a deny, fail-closed). */
-export interface FleetAnswerFrame { t: "fleet-answer"; laneId: string; allow: boolean; scope?: "once" | "session" }
+export interface FleetAnswerFrame { t: "fleet-answer"; laneId: string; askId?: string; allow: boolean; scope?: "once" | "session" }
 /** An EDIT guest injects a mid-turn operator note. `target` is "master" or a laneId; the note is delivered
  *  OUTSIDE any untrusted-content delimiters, clearly marked operator-origin (AGENTS.md #5). Edit-gated:
  *  a view-only guest cannot steer the agent, so its interject is refused like any other write. */

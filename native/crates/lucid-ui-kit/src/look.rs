@@ -667,6 +667,8 @@ look! {
         badge_cyan: Text [".abadge", ".abadge.set"];
         /// `.abadge.none`.
         badge_neutral: Text [".abadge", ".abadge.none"];
+        /// `.abadge` alone: a word in bold, without a box of its own color.
+        badge_plain: Text [".abadge"];
         /// `.abadge.warn`.
         badge_amber: Text [".abadge", ".abadge.warn"];
         /// `.abadge.danger`.
@@ -832,6 +834,265 @@ look! {
         code_copy: Control [".code-copy-btn"] { hover: [".code-copy-btn:hover"] };
         /// `.code-ide-btn`.
         code_ide: Control [".code-ide-btn"] { hover: [".code-ide-btn:hover"] };
+
+        // Settings (`parts/form.rs`, `areas/settings`).
+        /// `.set-coll-h`: a settings card's header button.
+        settings_head: Control [".set-coll-h", "#settings .set-coll-h"]
+            { hover: [".set-coll-h:hover"], pressed: [".set-coll-h:active"] };
+        /// `.set-coll[data-sec="personal"]`: the Personalization card, with its accent glow.
+        settings_personal: Text [".set-coll", ".set-coll[data-sec=\"personal\"]"]
+            { selected: [".set-coll[data-sec=\"personal\"].open"] };
+        /// `.set-search`: the search box in the Settings head.
+        settings_search: Text [".set-search"] { focus: [".set-search:focus-within"] };
+        /// `.set-nav-it`: a category.
+        nav_item: Control [".set-nav-it"]
+            { hover: [".set-nav-it:hover"], focus: [".set-nav-it:focus-visible"], selected: [".set-nav-it.on"] };
+        /// `.set-tile`: a status tile of the Overview.
+        tile: Control [".set-tile"] { hover: [".set-tile:hover"], focus: [".set-tile:focus-visible"] };
+        /// `.set-tile-b`: its badge.
+        tile_badge: Control [".set-tile-b"];
+        /// `.set-tile-b.t-ok`.
+        tile_badge_ok: Control [".set-tile-b", ".set-tile-b.t-ok"];
+        /// `.set-tile-b.t-warn`.
+        tile_badge_warn: Control [".set-tile-b", ".set-tile-b.t-warn"];
+        /// `.set-tile-b.t-info`.
+        tile_badge_info: Control [".set-tile-b", ".set-tile-b.t-info"];
+        /// `.set-tile-b.t-wait`.
+        tile_badge_wait: Control [".set-tile-b", ".set-tile-b.t-wait"];
+        /// `.set-toggle`: a switch or radio with its text.
+        toggle: Text [".set-toggle"] { hover: [".set-toggle:hover"] };
+        /// `.set-skel`: a bar that stands for what is still loading.
+        skeleton: Text [".set-skel"];
+        /// `.prov-acc`: a provider that folds.
+        accordion: Text [".prov-acc"] { hover: [".prov-acc:hover"] };
+        /// `.role-seg`: a role chip.
+        role: Control [".role-seg"] { hover: [".role-seg:hover"], selected: [".role-seg.on"] };
+        /// `.role-seg-hero`: the wide chip under them.
+        role_hero: Control [".role-seg", ".role-seg-hero"]
+            { hover: [".role-seg-hero:hover"], selected: [".role-seg.on", ".role-seg-hero.on"] };
+        /// `.psc-kg-hero`: the wide button to the knowledge graphs.
+        kg_hero: Control [".role-seg", ".role-seg-hero", ".psc-kg-hero"] { hover: [".psc-kg-hero:hover"] };
+        /// `.ws-current`: the folder in use.
+        folder: Text [".ws-current"];
+        /// `.ws-recent-item`: a recent folder and its remove button.
+        recent: Text [".ws-recent-item"] { hover: [".ws-recent-item:hover"] };
+        /// `.mcpq-chip`: a filter.
+        filter: Control [".mcpq-chip"] { hover: [".mcpq-chip:hover"], selected: [".mcpq-chip.on"] };
+        /// `.mcpq-tile`: a server of the catalog.
+        catalog_tile: Text [".mcpq-tile"];
+        /// `.lp-preset-chip`: fills a form with a known setup.
+        preset: Control [".lp-preset-chip"] { hover: [".lp-preset-chip:hover"] };
+        /// `.lp-row-wrap`: a saved local provider.
+        local_row: Text [".lp-row-wrap"];
+        /// `.lp-add`: the dashed form that adds one.
+        local_add: Text [".lp-add"];
+        /// `.lp-pill`.
+        tag: Text [".lp-pill"];
+        /// `.lp-pill.ok`.
+        tag_ok: Text [".lp-pill", ".lp-pill.ok"];
+        /// `.lp-pill.warn`.
+        tag_warn: Text [".lp-pill", ".lp-pill.warn"];
+        /// `.ds-chip`: a dataset.
+        dataset: Text [".ds-chip"]
+            { hover: [".ds-chip:hover"], focus: [".ds-chip:focus-visible"], selected: [".ds-chip.on"] };
+        /// `.ds-pbtn`: the persona button.
+        persona: Control [".ds-pbtn"] { hover: [".ds-pbtn:hover"], selected: [".ds-pbtn.on"] };
+        /// `.aq`: the monthly allowance.
+        allowance: Text [".aq"];
+        /// `.wl-auth`: the credential part of the whitelist form.
+        auth_box: Text [".wl-auth"];
+        /// `.bg-thumb.empty`: no background image yet.
+        thumb: Text [".bg-thumb", ".bg-thumb.empty"];
+        /// `.theme-opt`: a theme tile.
+        theme_tile: Control [".theme-opt"]
+            { hover: [".theme-opt:hover"], focus: [".theme-opt:focus-visible"], selected: [".theme-opt.on"] };
+        /// `.season-dd`: the box of the special themes; selected is open.
+        season_box: Text [".season-dd"] { selected: [".season-dd.open"] };
+        /// `.season-trigger`: its button.
+        season_trigger: Control [".season-trigger"] { hover: [".season-trigger:hover"] };
+        /// `.season-opt`: one of its rows.
+        season_row: Control [".season-opt"]
+            { hover: [".season-opt:hover"], focus: [".season-opt:hover"], selected: [".season-opt.on"] };
+        /// `.season-kind`: "Holiday" or "Event".
+        season_kind: Text [".season-kind"];
+        /// `.seg.pscope-seg`: the compartments' trough.
+        scope: Text [".seg", ".seg.pscope-seg"];
+        /// `.seg-btn.pscope`: a compartment.
+        scope_item: Control [".seg button", ".seg-btn.pscope"]
+            { hover: [".seg-btn.pscope:hover"], selected: [".seg-btn.pscope.on"] };
+        /// `.pscope-note`: what the chosen compartment means.
+        scope_note: Text [".pscope-note"];
+        /// `.pscope-note.ok`.
+        scope_note_ok: Text [".pscope-note", ".pscope-note.ok"];
+        /// `.pscope-note.warn`.
+        scope_note_warn: Text [".pscope-note", ".pscope-note.warn"];
+        /// `.pscope-note.danger`.
+        scope_note_danger: Text [".pscope-note", ".pscope-note.danger"];
+        /// `.psc`: a count of the store.
+        stat: Text [".psc"];
+
+        // The Fleet (`areas/fleet`).
+        /// `.share-dock-btn`: the button that puts a dock away.
+        dock_button: Control [".share-dock-btn"] { hover: [".share-dock-btn:hover"] };
+        /// `.fleet-next`: "Next that needs you".
+        fleet_next: Control [".btn-mini", ".fleet-next"] { hover: [".btn-mini:hover", ".fleet-next"] };
+        /// `.fleet-hr-lanes`: how many agents run.
+        fleet_count: Text [".fleet-headroom", ".fleet-hr-lanes"];
+        /// `.fleet-hr-hot`: a meter that has held the line.
+        fleet_hot: Text [".fleet-headroom", ".fleet-hr-hot"];
+        /// `.fleet-hr-hot.over`.
+        fleet_hot_over: Text [".fleet-headroom", ".fleet-hr-hot", ".fleet-hr-hot.over"];
+        /// `.fleet-card`: an agent's card, idle or starting.
+        lane: Text [".fleet-card"];
+        /// `.fleet-card.lane-working`.
+        lane_working: Text [".fleet-card", ".fleet-card.lane-working"];
+        /// `.fleet-card.lane-awaiting-input`.
+        lane_awaiting: Text [".fleet-card", ".fleet-card.lane-awaiting-input"];
+        /// `.fleet-card.lane-needs-approval`.
+        lane_approval: Text [".fleet-card", ".fleet-card.lane-needs-approval"];
+        /// `.fleet-card.lane-done`.
+        lane_done: Text [".fleet-card", ".fleet-card.lane-done"];
+        /// `.fleet-card.lane-error`.
+        lane_error: Text [".fleet-card", ".fleet-card.lane-error"];
+        /// `.fleet-card.lane-likely-stuck`.
+        lane_stuck: Text [".fleet-card", ".fleet-card.lane-likely-stuck"];
+        /// `.fleet-card.lane-stopped`.
+        lane_stopped: Text [".fleet-card", ".fleet-card.lane-stopped"];
+        /// `.fleet-card-head`.
+        lane_head: Text [".fleet-card-head"];
+        /// The head of a card that waits for an approval.
+        lane_head_approval: Text [".fleet-card-head", ".fleet-card.lane-needs-approval .fleet-card-head"];
+        /// `.fleet-lane-name`.
+        lane_name: Text [".fleet-lane-name", ".fleet-card-head .fleet-lane-name"];
+        /// `.fleet-model`: the model select in a card's head.
+        lane_model: Control [".fleet-model", ".fleet-card-head .fleet-model"] { focus: [".fleet-model:focus"] };
+        /// `.fleet-card-head .fleet-card-btn`.
+        lane_button: Control [".fleet-card-btn", ".fleet-card-head .fleet-card-btn"]
+            { hover: [".fleet-card-btn:hover", ".fleet-card-head .fleet-card-btn:hover"] };
+        /// `.fleet-send`: the send button of a card's prompt bar.
+        lane_send: Control [".fleet-card-btn", ".fleet-compose .fleet-card-btn", ".fleet-send"] { hover: [".fleet-card-btn:hover"] };
+        /// `.fleet-grp-chip`; selected is a named group.
+        lane_group: Control [".fleet-grp-chip", ".fleet-card-head .fleet-grp-chip"]
+            { hover: [".fleet-grp-chip:hover"], selected: [".fleet-grp-chip.named"] };
+        /// `.fleet-group-head`: the divider over a group.
+        group_head: Text [".fleet-group-head"];
+        /// `.fleet-grp-btn`: its buttons.
+        group_button: Control [".fleet-grp-btn"] { hover: [".fleet-grp-btn:hover"] };
+        /// `.fleet-usage`: how full an agent's context is.
+        lane_usage: Text [".fleet-usage"];
+        /// `.fleet-usage` near its limit.
+        lane_usage_warn: Text [".fleet-usage", ".fleet-usage[data-tone=\"warn\"]"];
+        /// `.fleet-usage` at its limit.
+        lane_usage_danger: Text [".fleet-usage", ".fleet-usage[data-tone=\"danger\"]"];
+        /// `.fleet-quiet`: how long an agent has said nothing.
+        lane_quiet: Text [".fleet-quiet"];
+        /// `.fleet-health`: LUCID asked a quiet agent for its status.
+        lane_probe: Text [".fleet-health", ".fleet-health[data-health-action=\"probe\"]"];
+        /// `.fleet-health`: LUCID restarted an agent in place.
+        lane_recovered: Text [".fleet-health", ".fleet-health[data-health-action=\"recover\"]"];
+        /// `.fleet-approve`: the question of an agent.
+        lane_ask: Text [".fleet-approve"];
+        /// `.fleet-recover`: a stopped agent.
+        lane_recover: Text [".fleet-recover"];
+        /// `.fleet-recover` of a failed agent.
+        lane_recover_error: Text [".fleet-recover", ".fleet-card.lane-error .fleet-recover"];
+        /// `.fleet-tchip`: a tool call in a card.
+        lane_tool: Control [".fleet-tchip"] { hover: [".fleet-tchip:hover"] };
+        /// `.fleet-tchip.fail`.
+        lane_tool_fail: Control [".fleet-tchip", ".fleet-tchip.fail"] { hover: [".fleet-tchip:hover"] };
+        /// `.fleet-tinline`: what a tool call opens.
+        lane_tool_body: Text [".fleet-tinline"];
+        /// `.fleet-jump`: down to the newest line.
+        lane_jump: Control [".fleet-jump"] { hover: [".fleet-jump:hover"] };
+        /// `.fleet-turn-copy`.
+        lane_copy: Control [".fleet-turn-copy"] { hover: [".fleet-turn-copy:hover"] };
+        /// `.fleet-think`.
+        lane_think: Text [".fleet-think"];
+        /// `.fleet-attach`: the images of the next prompt.
+        lane_attach: Text [".fleet-attach"];
+        /// `.fleet-queue`: the staged prompts of a card.
+        lane_queue: Text [".fleet-queue"];
+        /// `.fleet-q-btn`.
+        lane_queue_button: Control [".fleet-q-btn"] { hover: [".fleet-q-btn:hover"] };
+        /// `.fleet-compose`: a card's prompt bar.
+        lane_compose: Text [".fleet-compose"];
+        /// `.fleet-input`.
+        lane_input: Control [".fleet-input"] { focus: [".fleet-input:focus"] };
+        /// `.fleet-checkin`.
+        lane_checkin: Text [".fleet-checkin"];
+        /// `.lane-progress`.
+        lane_progress: Text [".lane-progress"];
+        /// `.lane-alive`.
+        alive: Text [".lane-progress", ".lane-alive"];
+        /// `.lane-alive` of a turn that moves.
+        alive_ok: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"working\"]"];
+        /// `.lane-alive` of a turn that waits.
+        alive_wait: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"waiting\"]"];
+        /// `.lane-alive` of a call without activity.
+        alive_flat: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"flat\"]"];
+        /// `.lane-alive` of a stuck call or a gone process.
+        alive_dead: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"stuck\"]"];
+        /// `.fleet-spawn-in`: a field of the new agent form.
+        spawn_input: Control [".fleet-spawn-in"] { focus: [".fleet-spawn-in:focus"] };
+        /// `.fleet-spawn-err`.
+        spawn_error: Text [".fleet-spawn-err"];
+        /// `.fleet-spawn-more`: a part of the form that folds.
+        spawn_more: Text [".fleet-spawn-more"];
+        /// `.fleet-boards`: the row of board tabs.
+        boards: Text [".fleet-boards"];
+        /// `.fleet-boards-handle`: slides that row open.
+        boards_handle: Control [".fleet-boards-handle"] { hover: [".fleet-boards-handle:hover"] };
+        /// `.fleet-board-tab`.
+        board_tab: Control [".fleet-board-tab"]
+            { hover: [".fleet-board-tab:hover"], selected: [".fleet-board-tab.on"] };
+        /// `.fleet-board-more`: a board's menu button.
+        board_more: Control [".fleet-board-more"] { hover: [".fleet-board-more:hover"] };
+        /// `.fleet-board-add`.
+        board_add: Control [".fleet-board-add"] { hover: [".fleet-board-add:hover:not(:disabled)"] };
+        /// `.fleet-board-rename`.
+        board_rename: Control [".fleet-board-rename"];
+        /// `.goal-modal`: the goal and automations sheet.
+        goal_card: Text [".goal-modal"];
+        /// `.goal-auto`: a saved automation; selected is one that runs.
+        automation: Text [".goal-auto"] { selected: [".goal-auto.on"] };
+        /// `.ga-del`: a button of its row.
+        automation_delete: Control [".ga-run"] { hover: [".ga-del:hover"] };
+        /// `.jobs-card`: the sheet of scheduled jobs.
+        jobs_card: Text [".jobs-card"];
+        /// `.set-close`: the close button of a sheet.
+        sheet_close: Control [".set-close"] { hover: [".set-close:hover"] };
+        /// `.job-row`.
+        job_row: Text [".job-row"];
+        /// `.job-form`.
+        job_form: Text [".job-form"];
+        /// `.dnr-panel`: the review of a lane's changes.
+        review_panel: Text [".dnr-panel"];
+        /// `.dnr-icon-btn`: a button of its head.
+        review_icon: Control [".dnr-icon-btn"] { hover: [".dnr-icon-btn:hover"] };
+        /// `.dnr-file`: one file of the diff.
+        review_file: Text [".dnr-file"];
+        /// `.dnr-st`: what happened to the file.
+        review_state: Text [".dnr-st"];
+        /// `.dnr-hunk`.
+        review_hunk: Text [".dnr-hunk"];
+        /// `.dnr-box`: a note being written.
+        review_box: Text [".dnr-box"];
+        /// `.dnr-input`: its text.
+        review_input: Control [".dnr-input"] { focus: [".dnr-input:focus"] };
+        /// `.dnr-note`: a note kept.
+        review_note: Text [".dnr-note"];
+        /// `.btn-mini.dnr-send`: the buttons of the review's foot.
+        review_send: Control [".btn-mini", ".dnr-send"] { hover: [".btn-mini:hover"] };
+        /// `.gitai-msg`: the commit message.
+        commit_message: Control [".gitai-msg"] { focus: [".gitai-msg:focus"] };
+        /// `.gitai-out`: what a hook printed.
+        commit_output: Text [".gitai-out"];
+        /// `#fleetDockPill`: the Fleet put away; selected is an agent that needs you.
+        fleet_pill: Text [".share-dock-pill", "#fleetDockPill"]
+            { hover: [".share-dock-pill:hover"], selected: ["#fleetDockPill.attn"] };
+        /// `#fleetDockPill` while an agent works.
+        fleet_pill_live: Text [".share-dock-pill", "#fleetDockPill", ".share-dock-pill.live"]
+            { hover: [".share-dock-pill:hover"], selected: ["#fleetDockPill.attn"] };
     }
 }
 

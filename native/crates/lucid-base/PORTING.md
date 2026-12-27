@@ -1,6 +1,6 @@
 # Porting notes: lucid-base
 
-Rust port of 26 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
+Rust port of 27 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
 ## TypeScript copied
 
@@ -16,7 +16,7 @@ commit in the last column, the one that brought the port in.
 
 ```
 cd native && cargo fmt -p lucid-base --check && cargo clippy -p lucid-base --all-targets -- -D warnings && cargo test -p lucid-base
-bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
+bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/cases_leftover_reaper.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
 ```
 
 ## Conventions shared by every module
@@ -25,17 +25,62 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
-- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) has the interface `port/workspace-modules-2` uses; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
 ## Dependencies
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
-- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
-- `libc` (runtime, unix): `kill(2)` for the process group of `child::run_bounded`.
+- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser.
+- `libc` (runtime, unix): signals and process identity for `leftover_reaper`, `waitid` and `getpgid` for `owned_child`, the process group of `child::run_bounded`.
+- `windows-sys` (runtime, Windows): job objects, process and thread handles for `owned_child` and `leftover_reaper`, the process table for `windows_processes`.
+- Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
 
 ## Modules
+
+### leftover_reaper
+
+Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d957b0a`). Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). What is stopped and what is only reported is in the module's own documentation.
+
+- `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections; for an engine that is gone it checks the rules of ADR-0848. Once #1138 is here, regenerate both, drop those exceptions, and have ADR-0848 name that a stop of an engine that had exited can be `verified` here (`lucid-shell/PORTING.md`).
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one: it reads the table from the system (`processes` on Linux and macOS, `windows_processes`) and starts no program. `process_list_spec`, `parse_process_list` and `read_process_list` are the original query and its parsers; the tests compare the system's list with them. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `SystemProcesses` runs a query on a thread of its own, one at a time in the whole process, and answers `TimedOut` when it is not done by its limit. While such a query still runs, every later one answers `TimedOut` at once (`limited`; `lucid-shell`, `a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer` and `a_restart_does_not_wait_for_a_process_list_that_does_not_answer`; `lucid-app`, `a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer`).
+- `ProcRow::argv0` is the first argument as it was given, before it is made printable. An engine is the recorded one when that or the start of the command line is the recorded program (`an_engine_whose_path_is_not_ascii_is_known`).
+- `EngineRecord::start_ticks`: on Linux the record of an engine also has its start in clock ticks since boot. Where the record and the listing both have them, they decide in place of the start time (`char_leftover_reaper_a_moved_clock_does_not_hide_the_recorded_engine`). `run_ledger` neither reads nor writes them; the ledger of `lucid-shell` does.
+
+The list on Linux and macOS (`processes`) has the rows of `ps -e -o pid=,ppid=,lstart=,args=` with `LC_ALL=C TZ=UTC0`:
+
+- Linux reads `/proc/<pid>/stat` and `cmdline`; the start is `btime` of `/proc/stat` plus the ticks, in whole seconds. Arguments read as `procps-ng` prints them: a line break is a blank, other bytes outside printable ASCII are `?`, an empty command line is `[name]`. A command line is cut at 128 KiB.
+- macOS reads the `kinfo_proc` table (`sysctl` `KERN_PROC`), which holds every user's processes, and `KERN_PROCARGS2` for the arguments, written as `strvis` in the C locale writes them. `proc_pidinfo` would give no start time for another user's process.
+- On macOS `ps` runs as root (it is setuid) and shows the arguments of other users' processes. Without that the system does not give them, and the command reads `(name)`.
+- A process that ends while it is read is left out.
+- Asked about one process that runs and that this user may not see, the answer is `PermissionDenied`, not an empty list (`a_process_that_may_not_be_seen_is_not_gone`).
+- Linux: when `/proc/self` does not name this process, `/proc` belongs to another pid namespace and the query fails (`the_proc_of_another_pid_namespace_is_not_read`).
+- macOS: `(name)` stands only for arguments that the system refuses. Any other failure is asked again for a moment and is then an error (`only_a_refusal_hides_the_arguments_of_a_mac_process`, which runs on Linux too).
+
+`processes::pid_alive` is the one "does this pid exist" of the workspace: `kill(pid, 0)` on unix, `OpenProcess` on Windows. Only "no such process" says no. `processes::has_ended` is the one "has it ended": gone, or ended and not yet waited for by its parent (Linux from `/proc/<pid>/stat`, macOS from `KERN_PROC_PID`).
+
+Each with its test:
+
+- Also reported: descendants of a live engine whose start time is unknown.
+- A stop target counts as stopped only when two listings in a row do not show it.
+- SIGKILL goes only to a target that got SIGTERM (`char_leftover_reaper_a_target_that_got_no_sigterm_gets_no_sigkill`).
+- On Windows the job of a running engine has a veto: a target that the job does not hold is reported, not ended. Without an answer of the job, and on Linux and macOS, the parent pids decide (`lucid-shell`, `on_windows_only_what_the_job_holds_is_ended`).
+- Held lanes (`lucid-holder`, known by its program file, and what runs under it) are left out of every list.
+- An engine that a start could not stop stays on record and is ended at a later start, on the same proof: pid, program and start time (`lucid-app`, `recovery_ends_every_recorded_engine_and_names_the_helpers_it_leaves`).
+- When the run that held the ledger dies during ours, its engine is ended then, on the same proof (`lucid-app`, `a_run_that_dies_after_our_start_is_recovered_from`).
+
+Also different: a signal goes through the process itself, checked at that moment: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` in place of `taskkill`). A lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and processes that have ended are left out, also when their parent has not collected them yet.
+
+Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is not understood; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line.
+
+### owned_child
+
+No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
+
+Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
 
 ### url_policy
 
@@ -75,11 +120,11 @@ Differential (unix only, run in a temp dir): RETRYABLE 1, withRetry 11 (scripted
 - `data: string | Uint8Array` becomes `&[u8]` (callers pass `s.as_bytes()`; node writes strings as UTF-8, same bytes). The default `rename = renameSync` becomes two fns: `write_atomic` and `write_atomic_with`.
 - `errCode(e: unknown)` reads `.code` off any thrown value; the Rust `err_code(&io::Error)` maps raw OS error numbers to node's errno names (the libuv mapping on Windows). Errors with no OS code give None, like a plain `new Error()` in TS.
 - `withRetry` blocks the thread with a 15 ms sleep (Bun.sleepSync) up to 9 times, about 135 ms worst case; kept as is.
-- Kept quirk: the temp name is appended to the full target path (`<path>.<pid>.<8hex>.tmp`), so a target name near NAME_MAX can fail with ENAMETOOLONG on the temp file even though the target name itself is valid.
+- The temp name is appended to the full target path (`<path>.<pid>.<8hex>.tmp`), so a target name near NAME_MAX can fail with ENAMETOOLONG on the temp file even though the target name itself is valid.
 - Kept: the returned stat is the temp file's fstat before rename (rename keeps mtime and size).
-- The 0600 chmod is best-effort (errors ignored), matching the TS `try { fchmodSync } catch {}`.
+- The 0600 chmod is best-effort (errors ignored).
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `data` is `&[u8]` (the TS accepts `string | Uint8Array`; Rust callers encode first).
 - `Bun.sleepSync(15)` is `thread::sleep`. The temp suffix is 8 random hex digits from `RandomState` (the TS: `randomUUID().slice(0, 8)`), no extra dependency.
@@ -116,21 +161,21 @@ Source: `desktop/build_capabilities.ts` @ `1d43cca56a6cf128e5116c8e2a4ef3c7e3c48
 | empty by default, the resolved list when given | ts_build_capabilities_empty_by_default_the_resolved_list_when_given |
 | neither the standard build nor the Creator overlay names a capability | ts_build_capabilities_neither_the_standard_build_nor_the_creator_overlay_names_a_capability |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `normalizeBuildCapabilities(raw: unknown)` takes `&serde_json::Value` (Main decision); `undefined` folds into `Value::Null`. `isBuildCapability(1)` and `parseBuildCapabilitiesList(["github"])` assertions: a non-string cannot reach a `&str`/`Option<&str>` parameter, so the type system enforces them (the `1` case is checked as the string "1").
 - `Object.isFrozen(buildCapabilities())` does not port: the returned `&'static [BuildCapability]` is immutable by type.
 - The process list is a `OnceLock`; only one test in tests/ts_build_capabilities.rs touches it (tests in a binary share one process).
 - "packaging stamps nothing by default" reads desktop/package.json (serde_json) and greps desktop/build/electron-builder.creator.cjs for the key, from the repo checkout (crate must stay inside the repo for this test).
-- Stricter than the original: a negative read start (from a negative `offset` string) is `None` here. Other offset handling is kept as in the original (fixture case "offset-negative").
-- Kept quirk: `Number(offset)` treats "" as 0 (fixture "offset-empty" reads package.json). 0x/0o/0b offsets: not required in Rust.
+- A negative read start (from a negative `offset` string) is `None` here (fixture case "offset-negative").
+- `Number(offset)` treats "" as 0 (fixture "offset-empty" reads package.json). 0x/0o/0b offsets: not required in Rust.
 - TextDecoder strips a leading UTF-8 BOM and replaces invalid bytes with U+FFFD; Rust must do the same (fixture "bom-and-invalid-utf8", loose BOM file).
 - A loose `app/package.json` that reads as empty bytes returns Some("") (truthy Uint8Array), not None.
 
 - Inputs typed `unknown` in TS are `&serde_json::Value`; `Env` is `Option<&HashMap<String, String>>`.
 - The per-process list is a `OnceLock` (TS: a module `let`). First call wins; unset reads as none (fail closed). `Object.freeze` has no analogue: the returned slice is immutable by type.
 - `package_json_from_asar` reads the Electron asar layout exactly; text is decoded like `TextDecoder` (lossy UTF-8, one leading BOM stripped).
-- Divergences: a negative asar `start` is `None` here (stricter than the original); `serde_json` stops at nesting depth 128 where `JSON.parse` does not; JS `Number()` accepts `0x`/`0o`/`0b` prefixes, the port does not.
+- Divergences: a negative asar `start` is `None` here; `serde_json` stops at nesting depth 128 where `JSON.parse` does not; JS `Number()` accepts `0x`/`0o`/`0b` prefixes, the port does not.
 
 **Not differentially checked**
 
@@ -178,7 +223,7 @@ Source: `desktop/crash_dumps.ts` @ `463852c8d9b5daff00e2b5e68701fecef5789fce`
 | crash_dumps_installer.test.ts: the dump folder sits under the real LOCALAPPDATA, never APPDATA | ts_crash_dumps_installer_the_dump_folder_sits_under_the_real_localappdata_never_appdata |
 | crash_dumps_installer.test.ts: prune keeps a WER dump of a recorded main pid on NTFS | ts_crash_dumps_installer_prune_keeps_a_wer_dump_of_a_recorded_main_pid_on_ntfs |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - Both TS files map into tests/ts_crash_dumps.rs. The installer test loop over werLocalDumps() values became three named tests (DumpFolder, DumpCount, DumpType).
 - The two `describe.skipIf(process.platform !== "win32")` tests are `#[cfg_attr(not(windows), ignore)]`, so they compile everywhere and run on Windows only.
@@ -189,12 +234,12 @@ Source: `desktop/crash_dumps.ts` @ `463852c8d9b5daff00e2b5e68701fecef5789fce`
 - Only the newest 20 dumps are scanned for a main-process marker (SCAN_FILES); an older main dump is not protected (diff case with 25 GPU dumps).
 - next_main_pids: JS `\s+` split and ASCII `^\d+$`; Arabic-Indic digits are dropped (diff case). U+FEFF is JS whitespace but not Rust White_Space: not exercised, note for the impl.
 - isMainProcessDump needles are length-prefixed ("ptype", "browser" with a u32 LE length); the test's trailing NUL is not part of the needle.
-- wer_local_dumps rejects names containing "..", any of `\/:"*?<>|`, or not ending in .exe (case-insensitive), kept as in the original.
+- wer_local_dumps rejects names containing "..", any of `\/:"*?<>|`, or not ending in .exe (case-insensitive).
 
 - Times are `f64` epoch milliseconds (node `mtimeMs` is fractional). `PruneOptions` fields are optional with the TS defaults; `now` defaults to the system clock.
 - `RegValue.type` rides on the `RegData` variant (`type_name()` returns the REG name).
 - Kept: a dump can hold secrets, so everything older than the age limit goes whatever the count; the newest fresh main-process dump is never evicted by the count; only the newest 20 are scanned for main.
-- Divergences: directory entries are listed sorted by name (node's recursive `readdir` order is OS defined); stricter than the original, symlinked directories are not followed; modification times of equal value keep listing order.
+- Divergences: directory entries are listed sorted by name (node's recursive `readdir` order is OS defined); symlinked directories are not followed; modification times of equal value keep listing order.
 
 **Not differentially checked**
 
@@ -220,7 +265,7 @@ Source: `desktop/exe_path.ts` @ `d9f31aee3b48582fb6cec6ead55af5c4e769c199`
 | exe_path.test.ts: nothing on PATH is an error naming the program, never the bare name back | ts_exe_path_nothing_on_path_is_an_error_naming_the_program_never_the_bare_name_back |
 | exe_path.test.ts: an argv[0] already absolute is kept; a bare one is resolved | ts_exe_path_an_argv0_already_absolute_is_kept_a_bare_one_is_resolved |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - Env params are &HashMap<String, String> (Main's decision); TS defaults (process.env, process.platform, isExecutable) are explicit params. env_value over a HashMap with two keys differing only in case is unspecified (TS: first in insertion order); no test relies on it.
 - The first test changes the process cwd (TS process.chdir) for the duration of the lookups; only this test in its binary touches cwd.
@@ -261,14 +306,14 @@ Differential: parseGitRemote 51, gitHostSlug 16, gitCredRef 16, gitTokenEnvName 
 
 - The TS test imports `isValidRef` from desktop/cred_vault.ts (outside this crate); the Rust test carries its regex `^[A-Za-z0-9_-]{1,120}$` as a local helper.
 - JSON.stringify secret check ported as a `{:?}` check on the parsed remote.
-- Kept as in the original: URL parsing, host classification, slugs and env names, corner cases included (fixtures).
+- Fixtures pin URL parsing, host classification, slugs and env names, corner cases included.
 - JS regex details the port must keep: `.` does not match `\n`/`\r`/U+2028/U+2029 (interior newline -> null); host charset ASCII only (IDN hosts -> null).
 - Not in the fixture: input with U+FEFF (JS trim strips it, Rust str::trim does not); a TS `null`/`undefined` argument (`String(raw ?? "")`) has no Rust equivalent with `&str`.
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - The three regexes are matched by hand (std only) with JS semantics: `.` excludes `\n`, `\r`, U+2028, U+2029; `\d` is ASCII; the scheme words are case-insensitive; host charsets are ASCII.
-- Kept as in the original: URL parsing and host slug corner cases (fixtures).
+- Fixtures pin URL parsing and host slug corner cases.
 
 **Not differentially checked**
 
@@ -354,7 +399,7 @@ Source: `desktop/health_watch.ts` @ `c6018198752799eb723f5ad0c2c34c111eb98664`
 - Test "it stays SHORT" asserts `n.length < 1400` in UTF-16 units; the Rust test counts chars (ASCII input, same number).
 - TS regex `/waiting on:\s*\./` is checked by a small scan in Rust (no regex dependency).
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - Every time, duration, counter and budget is `f64`: the TS contract is defined on NaN, infinities and negatives. `usable`, `threshold` and `count` keep the TS meanings.
 - `CompactionWatch` takes an injected clock (`Default` uses the system clock), like the TS constructor parameter.
@@ -392,19 +437,19 @@ Source: `desktop/origin_guard.ts` @ `5ae401a4af7e2fba9828e10059fc23bd423c7113`
 | fail-closed: no token, a wrong token, or an unset agent token | ts_origin_guard_fail_closed_no_token_a_wrong_token_or_an_unset_agent_token |
 | only this engine's loopback origin | ts_origin_guard_only_this_engine_s_loopback_origin |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `reqShape(Request)`: Rust has no fetch Request; `req_shape(method, &[(name, value)])` with case-insensitive names, duplicate values joined ", " (Headers.get). Method kept as given (fetch uppercases the standard methods). Not differentially checkable.
 - `ApiAuthInput` optional booleans `controllerAuthorized?`/`channelAuthorized?` become `bool` (TS compares `=== true`).
-- Kept as in the original: which token, `Origin` and content type values the guards read and how. The fixtures pin every case.
-- Kept quirk: Origin with an explicit default port ("http://localhost:80" against a server on port 80) is REJECTED, because URL.host drops ":80" and the allowlist expects "localhost:80". Same for https :443. Fixture covers both.
+- The fixtures pin which token, `Origin` and content type values the guards read and how.
+- An Origin with an explicit default port ("http://localhost:80" against a server on port 80) is REJECTED, because URL.host drops ":80" and the allowlist expects "localhost:80". Same for https :443. Fixture covers both.
 - `isEngineDocument`/origin parsing need a WHATWG URL subset (std has no URL parser); the fixture pins whitespace trimming, case folding, userinfo, leading-zero ports, port > 65535 failure, default-port dropping, IPv6 brackets, trailing-dot host.
 - `tokenValid` compares UTF-16 code units in TS; result is the same as byte equality (equal strings, equal lengths), so the Rust compare may run on bytes.
 
 - `req_shape(method, headers)` replaces `reqShape(Request)`: Rust has no fetch `Request`. Header names match case-insensitively; repeated headers join with ", " like `Headers.get`.
 - std has no WHATWG URL parser, so `parse_url` implements the subset the guards read: scheme, userinfo, host (lowercased, IPv6 canonicalized), port (leading zeros dropped, default port dropped, > 65535 fails), tab/newline stripping, special-scheme slash handling.
 - Divergences, all failing closed: IPv4 shorthand and hex hosts, IDNA/punycode and percent-decoded hosts are not modeled, so a non-ASCII host never matches loopback.
-- `token_valid` compares UTF-16 units with no early exit, like the TS.
+- `token_valid` compares UTF-16 units with no early exit.
 
 **Not differentially checked**
 
@@ -434,7 +479,7 @@ Source: `desktop/parent_watch.ts` @ `bb6f0dcb33e4947e5a30f9fb496934dcbc0b4e65`
 - `parentAlive(pid, probe)`: the probe's throw becomes `Err(Option<String>)` carrying the errno code name; `Err(None)` is an Error with no `code`. Only `Err(Some("ESRCH"))` (exact, case-sensitive) means dead (kept: "esrch" and "ESRCH " count as alive).
 - `LUCID_PARENT_WATCH_MS` "0.5" passes the `> 0` check then truncates to 0 and clamps to 100 (kept).
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `LUCID_MAIN_PID` / `LUCID_PARENT_WATCH_MS` go through a `Number()` equivalent (decimal literals only; `0x`/`0o`/`0b` prefixes are NaN here, valid in JS).
 - `parent_alive` takes the probe result as `Result<(), Option<String>>`: `Err(Some(code))` is an errno name, `Err(None)` a failure without a code. Only `ESRCH` means dead.
@@ -459,15 +504,14 @@ Source: `desktop/path_guard.ts` @ `38374565471c5521ecab0ab3739f043bef0697c5`
 Differential: pathWithin 31 (absolute roots only).
 
 - Rust tests are `#![cfg(unix)]`: the TS test leans on node's platform `resolve`, and the POSIX strings are what it pins on Linux/macOS. Windows resolve (drive letters, `\`) is not pinned.
-- Kept quirk: root `/` rejects every descendant, because the check is `startsWith(r + sep)` = `"//"`; only `/` itself (or `..`) passes.
-- Lexical only, kept as in the original.
+- Root `/` rejects every descendant, because the check is `startsWith(r + sep)` = `"//"`; only `/` itself (or `..`) passes.
 - `\` is an ordinary character on POSIX (`a\..\..\b` stays inside); `~` is not expanded.
 - Relative roots resolve against the process cwd, which is asked for only then: an absolute root works from a removed folder (`char_path_guard_absolute_paths_need_no_current_folder`). Not differentially checked (machine-specific path in output).
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
-- Resolves like node `path.resolve`, kept as in the original: no filesystem access.
-- Kept quirk: root `/` rejects every descendant, because the check is a string prefix on `root + sep`, i.e. `//`.
+- Resolves like node `path.resolve`.
+- Root `/` rejects every descendant, because the check is a string prefix on `root + sep`, i.e. `//`.
 - Windows resolve rules (drive letters) are modeled through `std::path` components, not pinned by any test.
 
 **Not differentially checked**
@@ -501,7 +545,7 @@ Source: `desktop/process_view.ts` @ `9365cc28a8c68b97d1dfb20599659ed84f225b9c`
 - TS `Array.isArray(out) ? out : []` guards a source that returns a non-array; the Rust type rules it out, so there is no equivalent branch.
 - `kind` string union becomes `ProcessKind` with `as_str()` giving the TS strings; `startedAt`/`lastActivityAt` `number | null` become `Option<f64>`.
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - The TS keeps the browser source in a module-level `let`; the port makes the caller own a `ProcessRegistry`, which also keeps parallel tests independent.
 - A throwing source is a source returning `Err`; both give an empty list. The `Array.isArray` guard has no analogue (a `Vec` is always a list), and a panicking source is not caught.
@@ -528,7 +572,7 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: a throwing probe is a failed probe, not a crash and not an accepted candidate | ts_repo_root_a_throwing_probe_is_a_failed_probe_not_a_crash_and_not_an_accepted_candidate |
 | repo_root.test.ts: nothing carries the gate: unproven, both probed paths named, root still nameable | ts_repo_root_nothing_carries_the_gate_unproven_both_probed_paths_named_root_still_nameable |
 | repo_root.test.ts: gatePath() resolves to a file that is actually on disk in this checkout | ts_repo_root_gate_path_resolves_to_a_file_that_is_actually_on_disk_in_this_checkout |
-| repo_root.test.ts: every omp -e asset acp_backend names is on disk under the resolved root | ts_repo_root_every_omp_e_asset_acp_backend_names_is_on_disk_under_the_resolved_root |
+| repo_root.test.ts: every extension file a session starts with is on disk under the resolved root | ts_repo_root_every_extension_file_a_session_starts_with_is_on_disk_under_the_resolved_root |
 | repo_root.test.ts: repoAsset builds under the resolved root | ts_repo_root_repo_asset_builds_under_the_resolved_root |
 | repo_root.test.ts: the refusal NAMES every path it probed, so a broken install is diagnosable from the message | ts_repo_root_the_refusal_names_every_path_it_probed_so_a_broken_install_is_diagnosable_from_the_message |
 | repo_root.test.ts: acp_backend.ts derives no repo root from import.meta | ts_repo_root_acp_backend_ts_derives_no_repo_root_from_import_meta |
@@ -542,12 +586,12 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: ../harness/launcher/lucid_acp.ts resolves its paths through repo_root.ts | ts_repo_root_harness_launcher_lucid_acp_ts_resolves_its_paths_through_repo_root_ts |
 | repo_root.test.ts: repo_root.ts is the only production module allowed to read import.meta.dir for the root | ts_repo_root_repo_root_ts_is_the_only_production_module_allowed_to_read_import_meta_dir_for_the_root |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - The 2 test.each guards over 4 cross-process files became 8 named tests. They still guard the TS sources (desktop/acp_backend.ts, agent_run.ts, addon_seam.ts, harness/launcher/lucid_acp.ts), since the forbidden expression lives there; the comment stripper and the regexes are reproduced in the test (whitespace-tolerant sequence match; UTF-16 length for the > 500 check).
 - RepoCandidateInput carries fn-pointer join/dirname like the TS injection; tests supply posix/win32 node-style stand-ins.
 - A throwing probe becomes `FnMut(&str) -> io::Result<bool>`; Err counts as a failed probe.
-- resolved_repo() has no import.meta.dir: source_dir is CARGO_MANIFEST_DIR/../.. (native/, directly under the repo root like desktop/), exec_path is current_exe(). The compile-time path is probed by debug builds only; a release build anchors on the executable, because the build path exists on disk on other machines if someone creates it (the TS virtual root never does). Only absolute keystone paths count.
+- resolved_repo() has no import.meta.dir: source_dir is CARGO_MANIFEST_DIR/../.. (native/, directly under the repo root like desktop/), exec_path is current_exe(). The compile-time path is probed by debug builds only; a release build anchors on the executable, because the build path exists on disk on other machines if someone creates it. Only absolute keystone paths count.
 - gateRefusal's default param became explicit: gate_refusal(resolved_repo()).
 
 - `join` and `dirname` are injected as `fn` pointers like the TS; `resolved_repo()` is memoized in a `OnceLock`.
@@ -576,7 +620,7 @@ Source: `desktop/run_ledger.ts` @ `755aa0acd27eb0b2741feb7b33bdcfe795da20f4`
 | run_ledger.test.ts: the unclean-then-clean lifecycle reads back through the file | ts_run_ledger_the_unclean_then_clean_lifecycle_reads_back_through_the_file |
 | run_ledger.test.ts: an unwritable path reports failure instead of throwing | ts_run_ledger_an_unwritable_path_reports_failure_instead_of_throwing |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - RunLedger drops the constant `version: 1` field; serialize_ledger always writes it. PreviousRun is an enum None | Clean(RunLedger) | Unclean(RunLedger).
 - pid is u64, port u16, times f64. Deliberate difference: TS accepts an integer-valued pid above u64::MAX (e.g. 1e20); Rust rejects it. A pid above 2^53 (9007199254740993) parses to a different value in JS (rounded), so that input is not in the differential fixture.
@@ -616,7 +660,7 @@ Source: `desktop/step_text.ts` @ `c96858f10fc9c103260b247a5633d77e2ade6e0b`
 - "Opens on a new line" is `/^[ \t]*\n/`: "\r\n" does NOT count, so a CRLF chunk after a tool still gets "\n\n" prepended; a leading NBSP also does not count (kept, diff cases).
 - `tool()` before any text in the turn never arms the break (kept).
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - Kept: an empty chunk is returned as is and changes no state; `"\r\n"` does not count as opening on a new line.
 
@@ -638,7 +682,7 @@ Source: `desktop/synced_path.ts` @ `784e12b688343be981edac0b4481a2536b68eca4`
 | synced_path.test.ts: the conventional client folders under home are roots even without env vars | ts_synced_path_the_conventional_client_folders_under_home_are_roots_even_without_env_vars |
 | synced_path.test.ts: Windows and macOS compare case-insensitively | ts_synced_path_windows_and_mac_os_compare_case_insensitively |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - SyncedPathEnv's optional fields (process.env, os.homedir(), process.platform) are required fields; env is &HashMap<String, String>.
 - The TS test uses host node:path; the Rust tests are POSIX-only (`#![cfg(unix)]`) and use literal "/home/ada/..." paths.
@@ -673,7 +717,7 @@ Source: `desktop/util_conn.ts` @ `668b1bd56b94ec4184962e5dc99f63195efcba02`
 
 - `CompletionPath` string union becomes an enum with `as_str()` returning the TS strings. TS `needsChatYield` accepts any string at runtime (only "shared-fallback" yields); the enum makes other strings unrepresentable.
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `CompletionPath` is an enum with `as_str()` for the wire spelling.
 
@@ -698,7 +742,7 @@ Differential: APP_VERSION 1 (the module exports one constant and no functions).
 - The module is 910 lines of release-notes comment plus `export const APP_VERSION`. The unit-prompt lists "omp-legacy-pi-modules" as an external import, but that name only appears inside a comment (desktop/version.ts:458); there is no runtime import, so nothing is left unported.
 - version.ts says desktop/package.json mirrors APP_VERSION. That is not tested from the crate: it would reach outside native/crates/lucid-base and go red on any TS version bump while the port is pinned to the shas.txt snapshot. Rule: Bump APP_VERSION in src/version.rs with each release; regenerating the differential fixture catches drift.
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - The TS file is 910 lines of release-notes comments plus one export, `APP_VERSION`. It imports nothing at runtime (`omp-legacy-pi-modules` appears only inside a comment), so nothing is left unported. The comments are not carried over.
 
@@ -719,7 +763,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 | addon_seam.test.ts: an installed connector is dispatched and its one-line JSON reply is returned | ts_addon_seam_an_installed_connector_is_dispatched_and_its_one_line_json_reply_is_returned |
 | addon_seam.test.ts: a connector that fails, or replies with garbage, is reported as failure, never success | ts_addon_seam_a_connector_that_fails_or_replies_with_garbage_is_reported_as_failure_never_success |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - addon_dir() reads LUCID_ADDON_DIR from the process env at call time, like the TS; the Rust tests serialize env changes behind a Mutex and use unsafe set_var/remove_var (edition 2024).
 - Tests 3 and 4 run real `bun` connectors from PATH, as the TS does.
@@ -728,11 +772,11 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 - On timeout the TS sync form reports "connector exited null" and the async form "connector exited 137" (128 + SIGKILL); the port must keep both (diff case "slow").
 - run_connector treats a JSON array reply as an object (ok false, "connector reported failure"); run_connector_reply treats it as no reply ("connector reply was not JSON: [1,2]" on exit 0). Kept.
 - The sync form ignores the JSON line of a failing connector (detail is the raw line); the async form parses it whatever the exit code (diff cases failJson*).
-- Connector name handling (lexical normalization of the connectors/ path) is kept as in the original.
+- Connector name handling is a lexical normalization of the connectors/ path.
 
 **Intended differences**
 
-- Stricter than the original: a connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
+- A connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
@@ -769,7 +813,7 @@ Source: `desktop/build_flavor.ts` @ `71b2a0bf5cdeb7f4732bf048a7588cacd9ee0e40`
 | reports the running port beside the flavor default and scopes the vault | ts_build_flavor_reports_the_running_port_beside_the_flavor_default_and_scopes_the_vault |
 | carries no credential-shaped field at all (paths only) | ts_build_flavor_carries_no_credential_shaped_field_at_all_paths_only |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `normalizeBuildFlavor`/`normalizeUiMode` raw and `resolveBuildFlavor` packageFlavor take `&serde_json::Value` (`Option<&Value>` for the optional one); TS `undefined` and `null` are `Value::Null` / None.
 - `AGENT_FLAVOR`/`CREATOR_FLAVOR` are `static` so `flavor_info` can return the same reference (`toBe` identity, checked with `std::ptr::eq`).
@@ -817,18 +861,18 @@ Source: `desktop/port_guard.ts` @ `f6b1d47e5d1b8f0776f6935e3c12592389784de6`
 | empty stdout is null on every platform (probe found nothing) | ts_port_guard_empty_stdout_is_null_on_every_platform_probe_found_nothing |
 | garbage is null, never a half-filled SquatterInfo | ts_port_guard_garbage_is_null_never_a_half_filled_squatter_info |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `healthVerdict(body: unknown)` takes `Option<&serde_json::Value>`; None is TS undefined.
 - `ownerProbeSpec` calls `powershellExe()` with process.env in TS; Rust takes `env: &HashMap<String, String>` explicitly. The fixture records the win32 cmd as "<powershell>" so it does not depend on the generating machine's SystemRoot.
 - `test.each(["darwin", "linux"])` is two Rust tests.
 - pid/parentPid are `Option<i64>`. Divergence: a fractional or out-of-range JSON Id gives None in Rust (TS keeps the float); a ps pid longer than i64 likewise. Not in fixture.
 - Divergence: a `/Date(ms)/` beyond the JS Date range gives `started_at` None. Not in fixture.
-- Kept quirk: the `/Date(..)/` regex is unanchored ("prefix /Date(86400000)/ suffix" normalizes); "/Date(123+0200)/" (with offset) is kept verbatim; years beyond 9999 print as "+033658-...".
-- Kept quirk: a first ps line ending in "\r" followed by more lines does NOT match (JS `.` excludes \r and `$` is end of input), so "5 1 a b c d e cmd\r\nnext" is None while "...cmd\r" alone parses (trim removes the \r).
-- Kept quirk: command "/usr/bin/ x" gives name Some("") (basename of a path ending in "/").
-- Kept quirk: JSON duplicate keys: last wins ({"Id":1,"Id":2} -> pid 2). serde_json behaves the same.
-- Kept quirk: an array whose first element is not an object returns None even if a later element is valid.
+- The `/Date(..)/` regex is unanchored ("prefix /Date(86400000)/ suffix" normalizes); "/Date(123+0200)/" (with offset) is kept verbatim; years beyond 9999 print as "+033658-...".
+- A first ps line ending in "\r" followed by more lines does NOT match (JS `.` excludes \r and `$` is end of input), so "5 1 a b c d e cmd\r\nnext" is None while "...cmd\r" alone parses (trim removes the \r).
+- Command "/usr/bin/ x" gives name Some("") (basename of a path ending in "/").
+- JSON duplicate keys: last wins ({"Id":1,"Id":2} -> pid 2). serde_json behaves the same.
+- An array whose first element is not an object returns None even if a later element is valid.
 
 - The health body is `Option<&Value>` (`None` = nothing parsed). The squatter probe scripts are byte-identical to the TS; the port number is substituted into a template.
 - `/Date(ms)/` timestamps are rendered by a small `toISOString` (civil-from-days); the posix `ps` line is matched by hand against `^\s*(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(\S.*)$`.
@@ -865,7 +909,7 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 | aggregateProcs groups by name, sums, sorts by memory and caps | ts_system_profile_aggregate_procs_groups_by_name_sums_sorts_by_memory_and_caps |
 | topProcesses uses a FIXED argv per platform and fails quiet to [] | ts_system_profile_top_processes_uses_a_fixed_argv_per_platform_and_fails_quiet_to |
 
-**Behavior notes and kept quirks**
+**Behavior notes**
 
 - `ProfileIo` is a trait (cpus -> io::Result, totalmem, freemem, sleep synchronous); `sampleSystem` is async in TS only because sleep is. `ExecIo` is `FnMut(&[String]) -> io::Result<String>`.
 - Not ported: REAL_IO (node:os cpus/totalmem/freemem; std has no per-core CPU times API) and realExec (execFileSync with timeout/maxBuffer). TS default args (platform, exec, top = 10, delayMs = 250) become explicit params.
@@ -887,6 +931,15 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
 
+### common_lock
+
+Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens, `windows-sys` for `LockFileEx` on a part of the file (std locks all of it, and SQLite must be able to read the start).
+
+- The Rust side blocks and answers each connection on its own thread; the TypeScript side is asynchronous.
+- `on_second` returns whether it took the arguments. False, a panic or a dropped guard means no `ok`. Dropping the guard does not wait for a running `on_second`, so the callback itself may drop it.
+- A won lock always means `Primary`. When the address cannot be published, `AppGuard::unreachable` has the reason.
+- `fcntl` locks belong to the process, so the Rust side keeps a list of the files it has locked. In TypeScript SQLite does that.
+
 ### model_families
 
 Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integration, identical on master)
@@ -899,10 +952,10 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 - `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
 - List functions return references into the input; only `pending_local_models` builds new options.
 - `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+- `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 
 **Intended differences**
 
-- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 - `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
 
 **Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
@@ -923,7 +976,7 @@ Source: `desktop/renderer/image_data_url.ts` @ `d19c2619`. Tests: the four image
 
 - `parseImageDataUrl` returns a borrow of the payload; its `Debug` prints the length only.
 - `DATA_URL_RE` is not exported: the shape is matched by hand.
-- Other copies of the parser live in `lucid-ui` (`areas/chat/images.rs`, `areas/ask_lucid/image_card.rs`, `areas/fleet/model/lane_view_model.rs`); they can move to this one, with a conversion where they return their own type. `image_card.rs` also changes behavior: it trims with Rust `trim`, so it refuses a leading U+FEFF that the TS and this module accept, and accepts a leading U+0085 that they refuse.
+- Other copies of the parser live in `lucid-ui` (`areas/chat/images.rs`, `areas/ask_lucid/image_card.rs`, `areas/fleet/model/lane_view_model.rs`); they can move to this one, with a conversion where they return their own type. `image_card.rs` also changes behavior: it trims with Rust `trim`, so it refuses a leading U+FEFF that this module accepts, and accepts a leading U+0085 that it refuses.
 
 ### net_status
 
@@ -943,18 +996,30 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
 - `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
 - `linuxPickCommands` takes `$HOME` as a parameter.
+- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
 
 **Intended differences**
 
-- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
-- Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
-- Stricter than the original: at the timeout the child gets SIGKILL.
+- A stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
+- At the timeout the child gets SIGKILL.
 - Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.
-- A NUL in the title on win32: node's `spawn` throws, so the TS answers unsupported with no reason and never tries the helper; here the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code, no Windows run.
-- Stricter than the original: after the child exits, its pipes are read for one second more.
+- A NUL in the title on win32: the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code.
+- After the child exits, its pipes are read for one second more.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
-**Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
+The win32 and darwin dialog flows are tested with a scripted runner.
+
+## omp_helper
+
+No TypeScript original. Its endpoint names, folder rule and requests are omp's (`src/daemon` and
+`crates/natives/src/ipc/endpoint.rs` of oh-my-pi, read at 19.6.0 and 19.8.12). `tests/fixtures/omp_endpoint.json` holds
+examples for the names; `desktop/omp_helper_endpoint.test.ts` gives the same ones to omp's own code.
+
+- The helper tells how many users a unit has and not who they are: one whose last other user leaves during the close, or
+  that somebody takes between the last look and the stop, is stopped too, and omp starts it again for its next user.
+- A unit without a user when the close begins is left to omp's own times.
+- Windows: the helper is not asked (`folders` gives none) until the agents have an orderly end there. A container's
+  helper (`~/.omp/run/daemon-contained`) belongs on that list then.
 
 ## Test layout
 

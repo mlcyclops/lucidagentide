@@ -57,7 +57,7 @@
     "demo-P-MCP-GATE.1": "bun run harness/scripts/demo_pmcpgate1.ts",
     "demo-P-NVIM.1": "bun run harness/scripts/demo_pnvim1.ts",
     "dashboards": "bun run harness/scripts/materialize_dashboards.ts",
-    "omp:secure": "omp -e harness/omp/security_extension.ts -e harness/omp/token_speed_extension.ts",
+    "omp:secure": "bun harness/launcher/lucid_acp.ts tui",
     "dashboard:tui": "bun run tools/dashboard_tui.ts",
     "memory:tui": "bun run tools/memory_tui.ts",
     "dashboard:web": "bun run tools/web/server.ts",

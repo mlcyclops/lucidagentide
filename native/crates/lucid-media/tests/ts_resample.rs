@@ -106,7 +106,7 @@ fn ts_resample_48k_stereo_pcm16_to_mono_float_averages_and_scales() {
 }
 
 #[test]
-fn char_resample_rates_outside_the_accepted_ratio_are_refused_stricter_than_the_original() {
+fn char_resample_rates_outside_the_accepted_ratio_are_refused() {
     // Both directions.
     for (from, to) in [(4_294_967_295.0, 16000.0), (1.0, 16000.0)] {
         assert!(

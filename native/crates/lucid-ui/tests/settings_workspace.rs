@@ -14,6 +14,8 @@
 #[path = "settings_support.rs"]
 mod support;
 
+mod double_press;
+
 use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -454,9 +456,9 @@ fn personal_scope_switch_asks_first() {
     let mut h = open("personal", engine());
     click(&mut h, "Work");
     assert_eq!(h.state().engine.calls_to("/api/personal/scope").len(), 0);
-    h.get_by_label("Switch to Work?");
+    h.get_by_label_contains("Switch to Work?");
     click(&mut h, "Cancel");
-    assert!(h.query_by_label("Switch to Work?").is_none());
+    assert!(h.query_by_label_contains("Switch to Work?").is_none());
     click(&mut h, "CUI");
     click(&mut h, "Switch to CUI");
     assert_eq!(body(&h, "/api/personal/scope")["scope"], "cui");
@@ -536,7 +538,7 @@ fn personal_cui_destroy_asks_then_destroys() {
         h.state().engine.calls_to("/api/personal/cui/destroy").len(),
         0
     );
-    h.get_by_label("Destroy CUI records?");
+    h.get_by_label_contains("Destroy CUI records?");
     let yes = h
         .get_all_by_role_and_label(Role::Button, "Destroy CUI records")
         .last()
@@ -1137,4 +1139,16 @@ fn workspace_card_stills() {
             results.extend(h.take_snapshot_results());
         }
     }
+}
+
+/// The recent folders close up when one is removed.
+#[test]
+fn a_second_press_takes_no_second_recent_folder() {
+    let mut h = open("workspace", engine());
+    double_press::one_each(&mut h, "Remove site from recents", |h| {
+        h.state()
+            .engine
+            .calls_to("/api/workspace/recent-remove")
+            .len()
+    });
 }

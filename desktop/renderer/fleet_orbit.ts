@@ -16,6 +16,7 @@
 
 import { $, el } from "./dom.ts";
 import { gitAuthHint, parseGitRemote, providerLabel } from "../git_url.ts"; // P-FLEET.L18: the on-orbit form clones too
+import { cleared, onAddressChanged, onTokenTyped, readTokenState, tokenForSubmit, writeTokenState } from "./clone_token_host.ts"; // P-FLEET.L21 (ADR-0846)
 import { ageStr, esc } from "./format.ts";
 import { icon, piMark } from "./icons.ts";
 import { webglRenderer } from "./gpu_probe.ts"; // P-VIZ.GPU1 (ADR-0651): one shared GPU probe
@@ -23,14 +24,15 @@ import { popover, setTip, showToast } from "./ui.ts";
 import { tipEsc } from "./tip_text.ts"; // P-TIP.1 (ADR-0599)
 import { openRepoDetails, paintRepoChip } from "./repo_chip.ts"; // P-REPO.1 (ADR-0406): repo + push target per spoke
 import { githubPickNote, mountRepoPicker, repoPickerHtml } from "./repo_picker.ts"; // P-REPO.1: pick a repo instead of typing a URL
-import type { ApprovalScope, FleetStatusView, LaneView, LucidBridge, TimelineEntry } from "./bridge.ts";
+import type { ApprovalScope, FleetStatusView, LaneView, LucidBridge, PendingApproval, TimelineEntry } from "./bridge.ts";
 import { isLaneTarget, type ComposerTarget } from "./composer_target.ts";
 import { cycleSpoke, ghostKey, ghostSpokes, hubLanes, ORBIT_FPS_FLOOR, ORBIT_NODE_H, ORBIT_NODE_W, hubEntries, orbitMode, orbitSlots, readAllPages, spokeClose, spokeGlance, switchEntries, type GhostLists, type GhostMark, type GhostSpoke, type HubEntry, type OrbitMode, type SpokeClose, type SwitchEntry } from "./orbit_layout.ts";
 import { spokeRepo, type SpokeRepo } from "./spoke_repo.ts"; // P-HUB-PICK.1 (ADR-0516): one codebase name + color per spoke
 import { mountOrbitCanvas, type OrbitCanvasHandle, type OrbitRing, type OrbitSpoke } from "./orbit_canvas.ts"; // P-ORBIT-CANVAS.1 (ADR-0522)
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new spokes open on the last spoke's model; colliding names show the route
 import { statusEta } from "./status_prefs.ts"; // P-PROGRESS.3: the experimental estimate is opt-in
-import { LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519)
+import { ASK_CHANGED, LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519)
+import { askPress } from "../collab/ask_press.ts";
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { closeDeployPanel, closeRemotePanel, initOrbitRemote, layoutRemote, onDeployPanelClick, onRemoteHubClick, onRemotePanelClick, paintDeployPanel, paintRemotePanel, reconcileRemote, refreshDeployPanel, refreshRemote, refreshRemotePanel, orbitRemoteList, remoteCounts, remoteDeployVisible, remoteHubSectionHtml, remoteHubVisible, remotePanelNode, type OrbitRemoteDeps } from "./orbit_remote.ts"; // P-IDE-SPOKES.1 (ADR-0506), ADR-0508, P-RS-VIEW.1 (ADR-0539)
@@ -572,6 +574,7 @@ function paintSpawnPanel(): void {
       <button class="btn-mini orbit-btn" data-spawnp-browse data-tip="Browse|Open the OS folder dialog - browse anywhere on this machine, or create a new folder">${icon("folder", 12)} Browse</button></span></label>
     ${repoPickerHtml()}
     <small class="orbit-spawn-note" data-spawnp-repo-note hidden></small>
+    <small class="orbit-spawn-note bad" data-spawnp-pat-note role="status" hidden></small>
     <details class="orbit-spawn-more">
       <summary>Clone from a URL</summary>
       <label class="orbit-spawn-l">repo url <i>optional</i><input type="text" data-spawnp-repo spellcheck="false" autocomplete="off" placeholder="https://github.com/org/repo.git or git@host:org/repo"></label>
@@ -618,6 +621,13 @@ function paintOrbitRepoHint(): void {
   const auth = $("[data-spawnp-auth]", view) as HTMLElement | null;
   const lbl = $("[data-spawnp-cwd-lbl]", view) as HTMLElement | null;
   const remote = raw ? parseGitRemote(raw) : null;
+  // P-FLEET.L21 (ADR-0846): a typed token belongs to the host it was typed for; another address clears it.
+  const patIn = $("[data-spawnp-pat]", view) as HTMLInputElement | null;
+  if (patIn) {
+    const r = onAddressChanged(readTokenState(patIn), raw);
+    writeTokenState(patIn, r.state);
+    if (r.note) showOrbitPatNote(r.note);
+  }
   if (lbl) lbl.textContent = remote ? "clone into" : "folder";
   if (!raw) { if (note) { note.hidden = true; note.textContent = ""; } if (auth) auth.hidden = true; return; }
   if (!remote) {
@@ -637,6 +647,12 @@ function paintOrbitRepoHint(): void {
   if (saveTxt) saveTxt.textContent = vault ? `Remember this token for ${remote.host}, encrypted by this machine` : "This build cannot store tokens - it will be used for this clone only";
   const save = $("[data-spawnp-save]", view) as HTMLInputElement | null;
   if (save) { save.disabled = !vault; if (!vault) save.checked = false; }
+}
+
+/** P-FLEET.L21: the one line that says a token was cleared, and for which host it was typed. "" hides it. */
+function showOrbitPatNote(text: string): void {
+  const el = view ? ($("[data-spawnp-pat-note]", view) as HTMLElement | null) : null;
+  if (el) { el.textContent = text; el.hidden = !text; }
 }
 
 /** Same as the grid form: a long folder path must show its ending inside the panel. */
@@ -668,7 +684,6 @@ async function submitSpawnPanel(): Promise<void> {
   const model = ($("[data-spawnp-model]", view) as HTMLSelectElement | null)?.value ?? "";
   const repoRaw = ($("[data-spawnp-repo]", view) as HTMLInputElement | null)?.value.trim() ?? "";
   const patInput = $("[data-spawnp-pat]", view) as HTMLInputElement | null;
-  const pat = patInput?.value ?? "";
   const remember = ($("[data-spawnp-save]", view) as HTMLInputElement | null)?.checked === true;
   const worktree = ($("[data-spawnp-wt]", view) as HTMLInputElement | null)?.checked === true; // P-FLEET.WT1
   const err = $("[data-spawnp-err]", view) as HTMLElement | null;
@@ -677,21 +692,25 @@ async function submitSpawnPanel(): Promise<void> {
   const remote = repoRaw ? parseGitRemote(repoRaw) : null;
   if (repoRaw && !remote) { if (err) err.textContent = "That is not a repo URL. Paste an https:// link, or a git@host:org/repo remote."; return; }
   if (!repoRaw && !cwd) { if (err) err.textContent = "Pick the folder this agent works in, or paste a repo URL to clone."; return; }
+  // P-FLEET.L21: the same host check as typing, so an address pasted and sent in one step is covered too.
+  const sub = patInput ? tokenForSubmit(readTokenState(patInput), repoRaw) : { note: "" };
+  if (sub.note && patInput) { writeTokenState(patInput, { token: "", host: null }); showOrbitPatNote(sub.note); return; }
   if (err) err.textContent = "";
   const go = $("[data-spawnp-go]", view) as HTMLButtonElement | null;
   if (go) { go.disabled = true; go.innerHTML = remote ? `${icon("git", 12)} Cloning\u2026` : `${icon("bolt", 13)} Spawning\u2026`; }
   // Vault the token BEFORE the clone (a slow clone must not be able to lose it), under the host it was
   // typed for - the same per-host ref the grid form writes. Failing to STORE is a warning, not a stop.
   let warn = "";
-  if (remote && remote.scheme === "https" && pat && remember) {
-    const s = await deps.saveGitToken({ host: remote.host, token: pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
+  // Remember stores the host the token was typed for, port included; the vault name keeps its form, without it.
+  if (remote && sub.pat && sub.patHost && remember) {
+    const s = await deps.saveGitToken({ host: sub.patHost, token: sub.pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
       .catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (!s.ok) warn = `Token not saved (${s.error ?? "vault unavailable"}) - used for this clone only. `;
   }
-  const r = await deps.fleetSpawn({ cwd, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(remote ? { repoUrl: repoRaw } : {}), ...(remote && pat ? { pat } : {}), ...(worktree ? { worktree: true } : {}) }).catch(() => null);
+  const r = await deps.fleetSpawn({ cwd, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(remote ? { repoUrl: repoRaw } : {}), ...(remote && sub.pat ? { pat: sub.pat, patHost: sub.patHost } : {}), ...(worktree ? { worktree: true } : {}) }).catch(() => null);
   // The request is done with the token either way: never leave the plaintext sitting in the DOM (a
   // retry pastes it again; a remembered one is already in the vault).
-  if (patInput) patInput.value = "";
+  if (patInput) writeTokenState(patInput, { token: "", host: null });
   if (!r?.ok) {
     if (err) err.textContent = warn + (r?.reason ?? "The engine did not confirm the spawn.");
     if (go) { go.disabled = false; go.innerHTML = `${icon("bolt", 13)} Create agent`; }
@@ -865,6 +884,15 @@ function buildView(): HTMLElement {
   v.addEventListener("input", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.matches?.("[data-spawnp-repo], [data-spawnp-cwd]")) paintOrbitRepoHint();
+    // P-FLEET.L21: a token binds to the https host in the address field as it is typed or pasted.
+    if (t instanceof HTMLInputElement && t.matches("[data-spawnp-pat]")) {
+      const addr = ($("[data-spawnp-repo]", v) as HTMLInputElement | null)?.value ?? "";
+      const was = readTokenState(t).host;
+      const s = onTokenTyped(readTokenState(t), t.value, addr);
+      const off = s.token !== t.value && was; // the address moved without an input event: the token starts over
+      writeTokenState(t, s);
+      showOrbitPatNote(off ? cleared(off) : "");
+    }
   });
   ($("[data-orbit-hub]", v) as HTMLElement).addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goHome(); }
@@ -895,12 +923,14 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-orbit-spawn]")) { togglePanel("spawn"); return; }
   if (t.closest("[data-orbit-panel]")) { onPanelClick(t); return; }
   if (t.closest("[data-orbit-hub]")) { goHome(); return; }
+  if (t.closest(".orbit-approve button") && askPress.clickHeld()) return; // one press, one answer
+  const askId = (t.closest(".orbit-approve") as HTMLElement | null)?.dataset.askId ?? "";
   const approveSession = t.closest("[data-orbit-allow-session]") as HTMLElement | null;
-  if (approveSession) { void answer(approveSession.dataset.orbitAllowSession!, true, "session"); return; }
+  if (approveSession) { void answer(approveSession.dataset.orbitAllowSession!, askId, true, "session"); return; }
   const approve = t.closest("[data-orbit-allow]") as HTMLElement | null;
-  if (approve) { void answer(approve.dataset.orbitAllow!, true, "once"); return; }
+  if (approve) { void answer(approve.dataset.orbitAllow!, askId, true, "once"); return; }
   const deny = t.closest("[data-orbit-deny]") as HTMLElement | null;
-  if (deny) { void answer(deny.dataset.orbitDeny!, false); return; }
+  if (deny) { void answer(deny.dataset.orbitDeny!, askId, false); return; }
   const respawn = t.closest("[data-orbit-respawn]") as HTMLElement | null;
   if (respawn) { void deps?.fleetRespawn(respawn.dataset.orbitRespawn!); window.setTimeout(() => void refresh(false), 400); return; }
   // P-PREVIEW-CURTAIN.1 (ADR-0621): the ready preview chip opens the lane's preview, never a takeover. The orbit
@@ -966,10 +996,15 @@ function takeover(laneId: string): void {
   closeFleetOrbit();
 }
 
+/** The request that took the place of the one just answered here: the card showing it says so (ASK_CHANGED). */
+let changedAsk = "";
+
 /** P-FLEET.L19: every surface offers the grid's scope choice. "session" also allows every same-kind ask
  *  for the rest of the lane's session; the engine ignores scope on a deny (fail-closed). */
-async function answer(laneId: string, allow: boolean, scope: ApprovalScope = "once"): Promise<void> {
-  await deps?.fleetAnswer(laneId, allow, scope);
+async function answer(laneId: string, askId: string, allow: boolean, scope: ApprovalScope = "once"): Promise<void> {
+  const r = await deps?.fleetAnswer(laneId, askId, allow, scope);
+  // changed: the request is still open (the engine may give the same one back), so the composer's box shows it again
+  if (r?.changed) { changedAsk = r.pendingApproval?.id ?? ""; answeredAsk = null; askPress.changed(); }
   void refresh(false);
   void bannerRefresh(); // the composer's ask dock and the banner chip settle now, not at the next poll
 }
@@ -1164,6 +1199,7 @@ function buildNode(lane: LaneView): HTMLElement {
         <div class="orbit-meta"><span class="spoke-repo-tag orbit-repo-tag"></span><span class="orbit-model"></span></div>
         <div class="orbit-approve" hidden>
           <span class="orbit-approve-sum"></span>
+          <span class="orbit-approve-note" role="status" hidden>${ASK_CHANGED}</span>
           <span class="orbit-approve-btns">
             <button class="btn-mini orbit-allow" data-orbit-allow="${esc(lane.id)}" data-tip="Allow once|Approve only this ask. The next one asks again.">${icon("check", 12)} Once</button>
             <button class="btn-mini orbit-allow" data-orbit-allow-session="${esc(lane.id)}" data-tip="Allow for session|Approve this ask and every same-kind ask for the rest of this agent's session.">${icon("check", 12)} Session</button>
@@ -1212,7 +1248,9 @@ function paintNode(card: HTMLElement, lane: LaneView): void {
   (card.querySelector(".orbit-incomposer") as HTMLElement).hidden = !lane.promoted;
   const ap = card.querySelector(".orbit-approve") as HTMLElement;
   ap.hidden = !lane.pendingApproval;
+  ap.dataset.askId = lane.pendingApproval?.id ?? "";
   if (lane.pendingApproval) setText(card, ".orbit-approve-sum", lane.pendingApproval.summary);
+  (card.querySelector(".orbit-approve-note") as HTMLElement).hidden = !changedAsk || lane.pendingApproval?.id !== changedAsk;
   (card.querySelector(".orbit-revive") as HTMLElement).hidden = !(lane.status === "error" || lane.status === "stopped");
   // P-FLEET.L20: the X RELABELS with the state (stop, then dismiss), so the same glyph never does two
   // different things silently. The act rides on the button, so the click needs no status lookup.
@@ -1486,17 +1524,18 @@ const ASK_ECHO_MS = 3000;
 /** app.ts calls this when a lane stream (prompt or watch) reports a permission ask, so the dock appears
  *  with the ask instead of up to one poll later. Asks from lanes the composer is not driving are ignored;
  *  their cards in the orbit and the grid carry them. */
-export function noteSpokeAsk(laneId: string, ask: { summary: string; kind: string }): void {
+export function noteSpokeAsk(laneId: string, ask: PendingApproval): void {
   const t = deps?.getTarget();
   if (!t || !isLaneTarget(t) || t.laneId !== laneId) return;
   paintAskDock(laneId, t.name, ask);
 }
 
-function paintAskDock(laneId: string | null, name: string, ask: { summary: string; kind: string } | undefined): void {
+function paintAskDock(laneId: string | null, name: string, ask: PendingApproval | undefined): void {
   if (!laneId || !ask) { askDock?.remove(); askDock = null; askKey = ""; return; }
-  const key = `${laneId}\u0001${ask.kind}\u0001${ask.summary}`;
-  if (answeredAsk && answeredAsk.key === key && Date.now() - answeredAsk.at < ASK_ECHO_MS) return;
-  if (askDock?.isConnected && key === askKey) return;
+  const key = `${laneId}\u0001${ask.id}`;
+  if (answeredAsk && answeredAsk.key === key && performance.now() - answeredAsk.at < ASK_ECHO_MS) return;
+  const why = changedAsk && ask.id === changedAsk ? ASK_CHANGED : "Stays here until you answer. Clicking elsewhere never dismisses it.";
+  if (askDock?.isConnected && key === askKey) { ($(".spoke-ask-why", askDock) as HTMLElement).textContent = why; return; }
   const wrap = $(".composer-wrap") as HTMLElement | null;
   if (!wrap) return;
   askDock?.remove();
@@ -1505,7 +1544,7 @@ function paintAskDock(laneId: string | null, name: string, ask: { summary: strin
     <div class="perm perm-egress perm-exec">
       <div class="perm-eg-head">${icon("shield", 13)}<span class="spoke-ask-title"></span></div>
       <div class="perm-egress-target"><code class="perm-url spoke-ask-sum"></code></div>
-      <div class="perm-exec-why"><code class="perm-prog spoke-ask-kind"></code><span>Stays here until you answer. Clicking elsewhere never dismisses it.</span></div>
+      <div class="perm-exec-why"><code class="perm-prog spoke-ask-kind"></code><span class="spoke-ask-why">${why}</span></div>
       <div class="perm-actions perm-actions-col">
         <button class="perm-btn eg-allow" data-spoke-ask="once">Allow once</button>
         <button class="perm-btn eg-allow" data-spoke-ask="session">Allow for this session (every ${esc(ask.kind)} ask on this agent)</button>
@@ -1519,13 +1558,13 @@ function paintAskDock(laneId: string | null, name: string, ask: { summary: strin
   ($(".spoke-ask-kind", node) as HTMLElement).textContent = ask.kind;
   node.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement).closest("[data-spoke-ask]") as HTMLElement | null;
-    if (!b) return;
+    if (!b || askPress.clickHeld()) return;
     const v = b.dataset.spokeAsk;
     for (const btn of node.querySelectorAll("button")) (btn as HTMLButtonElement).disabled = true;
-    answeredAsk = { key, at: Date.now() };
+    answeredAsk = { key, at: performance.now() };
     if (askDock === node) { askDock = null; askKey = ""; }
     node.remove();
-    void answer(laneId, v !== "deny", v === "session" ? "session" : "once");
+    void answer(laneId, ask.id, v !== "deny", v === "session" ? "session" : "once");
   });
   (wrap.querySelector(".composer-row") ?? wrap.firstElementChild)?.before(node);
   askDock = node;
@@ -1549,9 +1588,9 @@ async function openVitals(): Promise<void> {
     // Fail closed: answer only the lane the banner names AND the composer drives right now.
     const l = bannerLane;
     const t = deps?.getTarget();
-    if (!btn || !l || l.id !== bannerLaneId || !t || !isLaneTarget(t) || t.laneId !== l.id) return;
+    if (!btn || askPress.clickHeld() || !l || l.id !== bannerLaneId || !t || !isLaneTarget(t) || t.laneId !== l.id) return;
     const v = btn.dataset.vitAnswer;
-    void answer(l.id, v !== "deny", v === "session" ? "session" : "once");
+    void answer(l.id, (btn.closest(".spoke-vit-ask") as HTMLElement | null)?.dataset.askId ?? "", v !== "deny", v === "session" ? "session" : "once");
   });
 }
 
@@ -1570,7 +1609,7 @@ function paintVitals(node: HTMLElement): void {
     <div class="spoke-vit-h"><b>${esc(l.name)}</b><span>${esc(l.model || "model not reported")}</span></div>
     <div class="spoke-vit-s"><h4>${icon("shield", 13)} Security \u00b7 this agent</h4>
       <div class="spoke-vit-row"><span>approval mode</span><b>${l.autoApprove ? "full auto (risk accepted)" : "ask me each time"}</b></div>
-      ${l.pendingApproval ? `<div class="spoke-vit-ask"><span>${esc(l.pendingApproval.summary)}</span>
+      ${l.pendingApproval ? `<div class="spoke-vit-ask" data-ask-id="${esc(l.pendingApproval.id)}"><span>${esc(l.pendingApproval.summary)}</span>${l.pendingApproval.id === changedAsk ? `<span class="spoke-vit-dim" role="status">${ASK_CHANGED}</span>` : ""}
         <span class="spoke-vit-btns"><button class="btn-mini orbit-allow" data-vit-answer="once">${icon("check", 12)} Allow once</button>
         <button class="btn-mini orbit-allow" data-vit-answer="session">${icon("check", 12)} Allow for session</button>
         <button class="btn-mini orbit-deny" data-vit-answer="deny">${icon("close", 12)} Deny</button></span></div>` : ""}

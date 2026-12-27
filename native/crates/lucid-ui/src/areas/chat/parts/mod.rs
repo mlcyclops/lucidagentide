@@ -49,13 +49,25 @@ use super::events::ChatEvent;
 use super::transcript::AssistantTurn;
 use crate::areas::{AreaCtx, ShellEvent};
 
+pub(crate) mod guest;
+mod old_window;
+mod open_in_editor;
+mod palette;
+pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
+mod slash_commands;
 mod view_code;
 
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(guest::Part::default()),
+        Box::new(old_window::Part),
+        Box::new(palette::Part::default()),
+        Box::new(retry_released::Part::default()),
+        Box::new(open_in_editor::Part::default()),
         Box::new(send_to_chat::Part::default()),
+        Box::new(slash_commands::Part::default()),
         Box::new(view_code::Part),
         Box::new(super::voice::Part::default()),
     ]
@@ -99,8 +111,17 @@ pub(super) trait ChatPart: fmt::Debug {
     /// In the tools row under the composer, after "+": the prompt's own input controls.
     fn input_tools_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
 
-    /// After the answer of the turn at entry `i`, which was drawn in `body`.
-    fn answer_ui(&mut self, _ui: &mut Ui, _i: usize, _turn: &AssistantTurn, _body: Rect) {}
+    /// A button at the top right of the finished reply at entry `i`, which was drawn in `row`;
+    /// Copy and Save go left of it. Returns the width it takes, its gap included.
+    fn reply_action_ui(
+        &mut self,
+        _ui: &mut Ui,
+        _i: usize,
+        _turn: &AssistantTurn,
+        _row: Rect,
+    ) -> f32 {
+        0.0
+    }
 
     /// Just before the composer field draws.
     fn composer_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}

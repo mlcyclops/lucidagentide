@@ -144,7 +144,7 @@ pub fn parse_share_link(input: &str) -> Result<ParsedShareLink, LinkError>;
 ```
 `pwa_base: Some("")` behaves like TS falsy. Trailing `/` runs are stripped as in TS. Error message for bad base64
 is not compared with the TS message (atob's DOMException text is runtime specific); only Err-ness is.
-`mint_room_links` passes the 16-byte write token as is (the TS validates length in `format_share_link`).
+`mint_room_links` passes the 16-byte write token as is (`format_share_link` validates the length).
 
 ## net_addrs
 
@@ -206,7 +206,7 @@ pub struct AuthFromEnv { pub auth: Option<RelayAuthGate>, pub summary: String }
 #[derive(Debug, Clone, PartialEq, Eq)] pub struct AuthEnvError(pub String);   // Display == TS message
 pub fn auth_from_env(env: &std::collections::HashMap<String, String>, fetch: Box<dyn Fetch>) -> Result<AuthFromEnv, AuthEnvError>;
 ```
-`allowed_emails` in the config are trimmed/lowercased/empties dropped by `new` (as TS). Refusal reasons are
+`allowed_emails` in the config are trimmed/lowercased/empties dropped by `new`. Refusal reasons are
 byte-identical to the TS strings; an RSA/JWK import failure yields `verification unavailable: <msg>` (message text
 not compared). JWKS cache semantics (max-age, 60 s refetch floor for unknown kid, ttl fallback) are as TS.
 The WebSocket gate tests in `relay_auth_gate.test.ts` exercise `relay_server`/`CollabSocket` (other crate): not ported.

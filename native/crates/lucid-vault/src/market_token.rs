@@ -114,7 +114,7 @@ pub enum RenewResult {
 
 /// Renew when the ID token has less than this left (ms).
 pub const REFRESH_SKEW_MS: i64 = 5 * 60_000;
-/// The TS transport aborted after this many ms; the injected transport owns the timeout.
+/// The injected transport owns this timeout.
 pub const RENEW_TIMEOUT_MS: u64 = 8_000;
 const MAX_TOKEN: usize = 8192;
 const DEFINITIVE: [&str; 4] = [

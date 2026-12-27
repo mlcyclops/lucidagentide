@@ -394,6 +394,11 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
@@ -529,6 +534,11 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
     h.query_all_by_label(field)
         .last()
         .expect("key field")
+        .scroll_to_me();
+    h.run();
+    h.query_all_by_label(field)
+        .last()
+        .expect("key field")
         .click();
     h.run();
     h.query_all_by_label(field)
@@ -536,7 +546,7 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
         .expect("key field")
         .type_text("sk-test-1234");
     h.run();
-    h.get_by_label("Save").click();
+    press_below(&mut h, "Save");
     h.run();
     h.run();
     let posts = engine.posts("/api/auth/key");
@@ -634,7 +644,7 @@ fn providers_connect_posts_oauth_and_opens_https_only() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         engine.posts("/api/auth/oauth"),
@@ -647,7 +657,7 @@ fn providers_connect_posts_oauth_and_opens_https_only() {
     let mut h = harness("lucid-dark", WIDE, Box::new(evil.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         evil.posts("/api/auth/oauth").len(),
@@ -745,7 +755,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
         h.query_by_label("Work \u{b7} a@x.com").is_some(),
         "row name and identity"
     );
-    assert!(h.query_by_label("PARKED").is_some(), "parked badge");
+    assert!(h.query_by_label("parked").is_some(), "parked badge");
     assert!(
         h.query_by_label("Disconnect all").is_some(),
         "two OAuth accounts: Disconnect all"
@@ -783,12 +793,12 @@ fn providers_accounts_block_switch_add_rename_remove() {
     h.get_by_label("Account name").type_text("Team");
     h.run();
     let key = h
-        .query_all_by_label("ANTHROPIC_API_KEY")
+        .query_all_by_label("Key for the new account")
         .next()
         .expect("add key field");
     key.click();
     h.run();
-    h.query_all_by_label("ANTHROPIC_API_KEY")
+    h.query_all_by_label("Key for the new account")
         .next()
         .expect("add key field")
         .type_text("sk-ant-9");
@@ -802,7 +812,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
         vec![r#"{"key":"sk-ant-9","name":"Team","providerId":"anthropic"}"#.to_string()]
     );
     let shown = h
-        .query_all_by_label("ANTHROPIC_API_KEY")
+        .query_all_by_label("Key for the new account")
         .next()
         .and_then(|n| n.value())
         .unwrap_or_default();
@@ -980,16 +990,8 @@ fn open_ultra(h: &mut Harness<'static, Rig>) {
     h.run();
     h.get_by_label("Google \u{b7} AI Ultra").click();
     h.run();
-    // The opened card can end below the window; a row out of sight has no node.
-    let at = h.get_by_label("Google \u{b7} AI Ultra").rect().center();
-    h.hover_at(at);
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -300.0),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-    });
+    h.get_by_label("Sign in with Google (AI Ultra)")
+        .scroll_to_me();
     h.run();
     h.get_by_label("Sign in with Google (AI Ultra)").click();
     h.run();
@@ -1077,7 +1079,7 @@ fn providers_sign_in_poll_toasts_connected_then_failure() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     h.state().requests.take_toasts();
     for _ in 0..12 {
@@ -1104,7 +1106,7 @@ fn providers_sign_in_poll_toasts_connected_then_failure() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     let far = u64::MAX / 2;
     engine.set_auth(SAMPLE.replace(
@@ -1160,7 +1162,7 @@ fn providers_copilot_domain_box_posts_prompt_answer() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("GitHub \u{b7} Copilot").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     assert!(
         engine.posts("/api/auth/oauth").is_empty(),
@@ -1197,7 +1199,7 @@ fn providers_card_badges_and_extra_fields_post_and_clear() {
     h.get_by_label("Amazon \u{b7} Bedrock").click();
     h.run();
     assert!(
-        h.query_by_label("CONFIGURED").is_some(),
+        h.query_by_label("configured").is_some(),
         "fields set, no key: configured"
     );
     assert!(h.query_by_label("Access key ID").is_some() && h.query_by_label("Region").is_some());
@@ -1250,10 +1252,12 @@ fn providers_card_badges_and_extra_fields_post_and_clear() {
     let report = audit_harness(&h);
     assert!(report.is_clean(), "fields: {report:?}");
 
+    h.get_by_label("Anthropic \u{b7} Claude").scroll_to_me();
+    h.run();
     h.get_by_label("Anthropic \u{b7} Claude").click();
     h.run();
     assert!(
-        h.query_by_label("OAUTH ACTIVE").is_some(),
+        h.query_by_label("OAuth active").is_some(),
         "card head badge"
     );
 }
@@ -1274,17 +1278,21 @@ fn providers_fields_evidence() {
 
 #[test]
 fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
-    let engine = FakeEngine::new(Mode::Ok);
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.oauth_url = "https://auth.openai.com/codex/device";
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
-    h.get_by_label("Connect with a device code").click();
+    press_below(&mut h, "Connect with a device code");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         engine.posts("/api/auth/oauth"),
         vec![r#"{"oauthId":"openai-codex-device"}"#.to_string()]
     );
-    assert_eq!(urls, vec!["https://accounts.example.com/oauth".to_string()]);
+    assert_eq!(
+        urls,
+        vec!["https://auth.openai.com/codex/device".to_string()]
+    );
     assert!(
         h.query_by_label("Enter this code on auth.openai.com/codex/device:")
             .is_some()
@@ -1300,6 +1308,31 @@ fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
             .any(|t| t.title == "Finish the device sign-in in your browser"),
         "{toasts:?}"
     );
+}
+
+#[test]
+fn providers_device_code_sign_in_page_address() {
+    for url in [
+        "https://accounts.example.com/oauth",
+        "http://auth.openai.com/codex/device",
+        "https://auth.openai.com.example.com/",
+        "https://auth.openai.com@example.com/",
+    ] {
+        let mut engine = FakeEngine::new(Mode::Ok);
+        engine.oauth_url = url;
+        let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+        h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+        h.run();
+        press_below(&mut h, "Connect with a device code");
+        assert_eq!(opened_urls(&mut h, 4), Vec::<String>::new(), "{url}");
+    }
+}
+
+/// Scrolls a control of the open card into view (the usage notes sit above it) and clicks it.
+fn press_below(h: &mut Harness<'static, Rig>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    h.get_by_label(label).click();
 }
 
 fn reveal(h: &mut Harness<'static, Rig>) {
@@ -1387,7 +1420,7 @@ fn providers_failed_clear_says_the_key_is_still_stored() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine));
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
-    h.get_by_label("Clear").click();
+    press_below(&mut h, "Clear");
     h.run();
     h.run();
     let toasts = h.state().requests.take_toasts();
@@ -1423,7 +1456,7 @@ fn providers_debug_never_prints_typed_secrets() {
 fn providers_hub_shows_the_subscription_notice() {
     let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
     assert!(
-        h.query_by_label("Subscriptions are not unlimited agent time.")
+        h.query_by_label_contains("Subscriptions are not unlimited agent time.")
             .is_some()
     );
 }
@@ -1473,11 +1506,11 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     h.get_by_label("GitHub \u{b7} Copilot").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     let field = "GitHub Enterprise domain (blank for github.com)";
     assert!(h.query_by_label(field).is_some());
@@ -1501,4 +1534,17 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
         "{toasts:?}"
     );
     assert!(h.query_by_label(field).is_some(), "Copilot box stays open");
+}
+
+#[test]
+fn providers_card_shows_the_budget_or_says_it_is_unknown() {
+    // The fake's `/api/memory` reply holds no `budgets`, which is an unreadable report.
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    assert!(
+        h.query_by_label(lucid_ui::areas::providers::budgets::UNREAD)
+            .is_some()
+    );
 }

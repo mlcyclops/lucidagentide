@@ -10,15 +10,20 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
+use std::rc::Rc;
 
 use lucid_vault::auth_vault;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
+use lucid_vault::engine_vault::{VaultEntryMeta, VaultKind, VaultSource, infer_meta, vault_last4};
+use lucid_vault::fips_crypto::{self, FipsCrypto, FipsPolicy};
 use lucid_vault::secret_fallback::HostEnv;
+use lucid_vault::vault_backup::VaultBackupEnvelope;
+use lucid_vault::vault_store::{self, CredView};
 use lucid_vault::{
-    device_code, market_token, meetings_hub, oauth_failure, oscrypt_seed, secret_intake_view,
-    vault_hint,
+    device_code, env_file, env_name_policy, market_auth_store, market_token, meetings_hub,
+    oauth_failure, oauth_relogin, oscrypt_seed, secret_intake_view, vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -861,5 +866,591 @@ fn diff_landed_identity() {
         };
         auth_vault::landed_identity(&before, &after, exit)
             .map_or(Value::Null, |l| json!({"identityKey": l.identity_key}))
+    });
+}
+
+// ---- env_name_policy ----
+
+#[test]
+fn diff_is_reserved_env_name() {
+    check("is_reserved_env_name", |i| {
+        json!(env_name_policy::is_reserved_env_name(s(i)))
+    });
+}
+
+#[test]
+fn diff_may_hold_global_env() {
+    check("may_hold_global_env", |i| {
+        json!(env_name_policy::may_hold_global_env(s(i)))
+    });
+}
+
+#[test]
+fn diff_may_hold_workspace_env() {
+    check("may_hold_workspace_env", |i| {
+        json!(env_name_policy::may_hold_workspace_env(s(i)))
+    });
+}
+
+#[test]
+fn diff_provider_envs() {
+    let fx = fixtures();
+    assert_eq!(
+        json!(env_name_policy::provider_key_envs()),
+        fx["provider_key_envs"][0]["expected"],
+        "provider_key_envs differs from auth_status.ts"
+    );
+    assert_eq!(
+        json!(env_name_policy::provider_config_envs()),
+        fx["provider_config_envs"][0]["expected"],
+        "provider_config_envs differs from auth_status.ts"
+    );
+}
+
+// ---- env_file ----
+
+fn assignment_json(a: &env_file::DotEnvAssignment) -> Value {
+    json!({"name": a.name, "value": a.value, "startLine": a.start_line, "endLine": a.end_line, "exported": a.exported})
+}
+
+#[test]
+fn diff_parse_dot_env() {
+    check("parse_dot_env", |i| {
+        let p = env_file::parse_dot_env(s(i));
+        json!({
+            "assignments": p.assignments.iter().map(assignment_json).collect::<Vec<_>>(),
+            "entries": p.entries().into_iter().map(assignment_json).collect::<Vec<_>>(),
+            "problems": p.problems.iter().map(|x| json!({"line": x.line, "reason": x.reason})).collect::<Vec<_>>(),
+        })
+    });
+}
+
+#[test]
+fn diff_blank_dot_env() {
+    check("blank_dot_env", |i| {
+        let names = i["names"].as_array();
+        json!(env_file::blank_dot_env(s(&i["text"]), |a| {
+            names.is_none_or(|n| n.iter().any(|x| s(x) == a.name))
+        }))
+    });
+}
+
+#[test]
+fn diff_guess_kind() {
+    check("guess_kind", |i| {
+        json!(env_file::guess_kind(s(&i["name"]), s(&i["value"])).as_str())
+    });
+}
+
+#[test]
+fn diff_map_env_name() {
+    let providers = std::collections::BTreeSet::from(["OPENAI_API_KEY", "PATH"]);
+    check("map_env_name", |i| {
+        let slot = env_file::map_env_name(s(&i["name"]), s(&i["value"]), &providers, |n| {
+            format!("ws:0123456789abcdef:{n}")
+        });
+        match slot {
+            Err(e) => json!({"error": e.to_string()}),
+            Ok(x) => {
+                let kind = match x.slot {
+                    env_file::EnvSlotKind::GitHost => "git-host",
+                    env_file::EnvSlotKind::ProviderKey => "provider-key",
+                    env_file::EnvSlotKind::Workspace => "workspace",
+                };
+                let mut v = json!({"slot": kind, "ref": x.reference, "envName": x.env_name, "kind": x.kind.as_str()});
+                if let Some(host) = x.host {
+                    v["host"] = json!(host);
+                }
+                v
+            }
+        }
+    });
+}
+
+// ---- oauth_relogin ----
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().expect("array input")
+}
+
+fn rows(v: &Value) -> Vec<oauth_relogin::VaultRowLite> {
+    list(v)
+        .iter()
+        .map(|r| oauth_relogin::VaultRowLite {
+            provider: s(&r["provider"]).to_owned(),
+            credential_type: s(&r["credential_type"]).to_owned(),
+            disabled_cause: r["disabled_cause"].as_str().map(str::to_owned),
+        })
+        .collect()
+}
+
+fn memory(v: &Value) -> oauth_relogin::OauthMemory {
+    oauth_relogin::OauthMemory {
+        seen: list(&v["seen"]).iter().map(|x| s(x).to_owned()).collect(),
+        displaced: v["displaced"]
+            .as_object()
+            .expect("object")
+            .iter()
+            .map(|(k, m)| (k.clone(), s(m).to_owned()))
+            .collect(),
+    }
+}
+
+fn memory_json(m: Option<oauth_relogin::OauthMemory>) -> Value {
+    m.map_or(
+        Value::Null,
+        |m| json!({"seen": m.seen, "displaced": m.displaced}),
+    )
+}
+
+fn need_json(n: Option<oauth_relogin::ReloginNeed>) -> Value {
+    n.map_or(Value::Null, |n| {
+        let mut v = json!({"reason": match n.reason {
+            oauth_relogin::ReloginReason::Expired => "expired",
+            oauth_relogin::ReloginReason::Missing => "missing",
+        }});
+        if let Some(detail) = n.detail {
+            v["detail"] = json!(detail);
+        }
+        v
+    })
+}
+
+fn cards(v: &Value) -> Vec<oauth_relogin::ProviderSignIn> {
+    list(v)
+        .iter()
+        .map(|c| oauth_relogin::ProviderSignIn {
+            oauth_id: s(&c["oauthId"]).to_owned(),
+            can_oauth: c["canOauth"] == true,
+            oauth_active: c["oauthActive"] == true,
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[test]
+fn diff_model_provider() {
+    check("model_provider", |i| {
+        json!(oauth_relogin::model_provider(s(i)))
+    });
+}
+
+#[test]
+fn diff_relogin_need() {
+    check("relogin_need", |i| {
+        need_json(oauth_relogin::relogin_need(
+            s(&i["id"]),
+            &rows(&i["rows"]),
+            &memory(&i["memory"]),
+        ))
+    });
+}
+
+#[test]
+fn diff_observe_oauth() {
+    check("observe_oauth", |i| {
+        let current: Vec<&str> = list(&i["current"]).iter().map(s).collect();
+        memory_json(oauth_relogin::observe_oauth(
+            &cards(&i["cards"]),
+            &rows(&i["rows"]),
+            &memory(&i["memory"]),
+            &current,
+        ))
+    });
+}
+
+#[test]
+fn diff_forget_oauth() {
+    check("forget_oauth", |i| {
+        let ids: Vec<&str> = list(&i["ids"]).iter().map(s).collect();
+        memory_json(oauth_relogin::forget_oauth(&memory(&i["memory"]), &ids))
+    });
+}
+
+#[test]
+fn diff_clear_displaced() {
+    check("clear_displaced", |i| {
+        memory_json(oauth_relogin::clear_displaced(
+            &memory(&i["memory"]),
+            s(&i["id"]),
+        ))
+    });
+}
+
+#[test]
+fn diff_annotate_relogin() {
+    check("annotate_relogin", |i| {
+        let mut all = cards(&i["cards"]);
+        oauth_relogin::annotate_relogin(&mut all, &rows(&i["rows"]), &memory(&i["memory"]));
+        all.into_iter()
+            .map(|c| json!({"relogin": need_json(c.relogin), "restoreModel": c.restore_model}))
+            .collect()
+    });
+}
+
+// ---- market_auth_store ----
+
+#[derive(Default, Clone)]
+struct MemVault(Rc<RefCell<BTreeMap<String, String>>>);
+
+impl market_auth_store::MarketVault for MemVault {
+    fn get(&self, reference: &str) -> io::Result<Option<String>> {
+        Ok(self.0.borrow().get(reference).cloned())
+    }
+    fn put_readable(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
+        self.put(write).map(drop)
+    }
+    fn put(
+        &self,
+        write: &market_auth_store::VaultWrite<'_>,
+    ) -> io::Result<Option<std::path::PathBuf>> {
+        self.0
+            .borrow_mut()
+            .insert(write.reference.into(), write.value.into());
+        Ok(None)
+    }
+    fn delete(&self, reference: &str) -> io::Result<()> {
+        self.0.borrow_mut().remove(reference);
+        Ok(())
+    }
+}
+
+fn market_store(
+    reference: &str,
+    seed: &Value,
+) -> (MemVault, market_auth_store::MarketAuthStore<MemVault>) {
+    let vault = MemVault::default();
+    if let Some(raw) = seed.as_str() {
+        vault.0.borrow_mut().insert(reference.into(), raw.into());
+    }
+    let store = market_auth_store::MarketAuthStore::new(vault.clone());
+    (vault, store)
+}
+
+/// A number as the fixture holds it: JS writes integers without `.0`.
+fn js_json(n: f64) -> Value {
+    let text = if n.fract() == 0.0 && n.abs() < 1e18 {
+        format!("{n:.0}")
+    } else {
+        format!("{n:e}")
+    };
+    serde_json::from_str(&text).expect("a finite number")
+}
+
+#[test]
+fn diff_market_auth_read() {
+    check("market_auth_read", |i| {
+        market_store(market_auth_store::MARKET_AUTH_REF, i)
+            .1
+            .read_market_auth()
+            .map_or(Value::Null, |r| rec_json(&r))
+    });
+}
+
+#[test]
+fn diff_market_receipts() {
+    check("market_receipts", |i| {
+        let (vault, store) = market_store(market_auth_store::MARKET_RECEIPTS_REF, &i["raw"]);
+        let counts: Vec<usize> = list(&i["patches"])
+            .iter()
+            .map(|p| {
+                let patch = market_auth_store::ReceiptPatch {
+                    set: p["set"].as_object().cloned().unwrap_or_default(),
+                    drop: p["drop"].as_array().cloned().unwrap_or_default(),
+                };
+                store.write_receipts(&patch).expect("the vault accepts")
+            })
+            .collect();
+        let held: serde_json::Map<String, Value> = store
+            .read_receipts()
+            .into_iter()
+            .map(|(id, at)| (id, js_json(at)))
+            .collect();
+        let stored = vault
+            .0
+            .borrow()
+            .contains_key(market_auth_store::MARKET_RECEIPTS_REF);
+        json!({"counts": counts, "held": held, "stored": stored})
+    });
+}
+
+#[test]
+fn diff_market_auth_renew() {
+    use market_token::{FetchError, FetchRequest, FetchResponse, RenewOptions, RenewStatus};
+    check("market_auth_renew", |i| {
+        let raw = if i["rec"].is_null() {
+            Value::Null
+        } else {
+            Value::String(i["rec"].to_string())
+        };
+        let store = market_store(market_auth_store::MARKET_AUTH_REF, &raw).1;
+        let options = RenewOptions {
+            api_key: "fake-key".into(),
+            now: i["now"].as_i64().expect("now"),
+            ..RenewOptions::default()
+        };
+        let reply = store.renew_market_auth(&options, &mut |_: &FetchRequest| {
+            let fetch = &i["fetch"];
+            if fetch.get("throw").is_some() {
+                return Err(FetchError);
+            }
+            Ok(FetchResponse {
+                status: fetch["status"]
+                    .as_u64()
+                    .and_then(|s| u16::try_from(s).ok())
+                    .expect("status"),
+                body: s(&fetch["body"]).to_owned(),
+            })
+        });
+        let status = match reply.status {
+            RenewStatus::Ok => "ok",
+            RenewStatus::SignedOut => "signed-out",
+            RenewStatus::Unavailable => "unavailable",
+        };
+        json!({
+            "reply": {"status": status, "view": reply.view.as_ref().map(view_json)},
+            "held": store.read_market_auth().map(|r| rec_json(&r)),
+        })
+    });
+}
+
+// ---- fips_crypto ----
+
+/// This machine's module, whatever its own policy says.
+fn crypto() -> FipsCrypto {
+    FipsCrypto::probe(FipsPolicy::new(None, None, None))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        write!(out, "{b:02x}").expect("a String takes any text");
+        out
+    })
+}
+
+/// `det` of `diff/cases_fips_crypto.ts`: SHA-256(label:counter) blocks.
+fn det(label: &str, n: usize) -> Vec<u8> {
+    let c = crypto_once();
+    (0..n.div_ceil(32))
+        .flat_map(|i| c.sha256(format!("{label}:{i}").as_bytes()).expect("sha256"))
+        .take(n)
+        .collect()
+}
+
+fn crypto_once() -> &'static FipsCrypto {
+    static CRYPTO: std::sync::OnceLock<FipsCrypto> = std::sync::OnceLock::new();
+    CRYPTO.get_or_init(crypto)
+}
+
+/// Long outputs are recorded as their hash.
+fn short(bytes: &[u8]) -> String {
+    if bytes.len() <= 100 {
+        hex(bytes)
+    } else {
+        hex(&crypto_once().sha256(bytes).expect("sha256"))
+    }
+}
+
+fn size(v: &Value) -> usize {
+    v.as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .expect("a length")
+}
+
+#[test]
+fn diff_aes_gcm_encrypt() {
+    check("aes_gcm_encrypt", |i| {
+        let (key, iv) = (det("gcm-key", 32), det("gcm-iv", 12));
+        let (plain, aad) = (det("pt", size(&i["n"])), det("aad", size(&i["aad"])));
+        let c = crypto_once();
+        let sealed = c.aes_gcm_encrypt(&key, &iv, &plain, &aad).expect("seal");
+        let back = c.aes_gcm_decrypt(&key, &iv, &sealed.ct, &sealed.tag, &aad);
+        assert_eq!(back.expect("open"), plain);
+        json!({"ct": short(&sealed.ct), "tag": hex(&sealed.tag)})
+    });
+}
+
+#[test]
+fn diff_pbkdf2_sha256() {
+    check("pbkdf2_sha256", |i| {
+        let mut out = vec![0; size(&i["len"])];
+        let rounds = u32::try_from(size(&i["iters"])).expect("rounds");
+        let (pw, salt) = (det("pw", size(&i["pw"])), det("salt", size(&i["salt"])));
+        crypto_once()
+            .pbkdf2_sha256(&pw, &salt, rounds, &mut out)
+            .expect("derive");
+        json!(short(&out))
+    });
+}
+
+#[test]
+fn diff_sha256() {
+    check("sha256", |i| {
+        json!(hex(&crypto_once()
+            .sha256(&det("sha", size(i)))
+            .expect("sha256")))
+    });
+}
+
+#[test]
+fn diff_hmac_sha256() {
+    check("hmac_sha256", |i| {
+        let (key, data) = (det("hk", size(&i["k"])), det("hd", size(&i["n"])));
+        json!(hex(&crypto_once().hmac_sha256(&key, &data).expect("hmac")))
+    });
+}
+
+#[test]
+fn diff_legacy_blob() {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut kek = [0; 32];
+    crypto_once()
+        .pbkdf2_sha256(
+            b"correct horse battery staple",
+            &det("kg-salt", 16),
+            1000,
+            &mut kek,
+        )
+        .expect("derive");
+    for c in fixtures()["legacy_blob"].as_array().expect("cases") {
+        let part = |k: &str| b64.decode(s(&c["expected"][k])).expect("base64");
+        let plain = crypto_once()
+            .aes_gcm_decrypt(&kek, &part("iv"), &part("ct"), &part("tag"), b"")
+            .expect("a blob sealed by node:crypto opens");
+        assert_eq!(plain, s(&c["input"]).as_bytes());
+        // The same nonce, so the same bytes: node:crypto would open ours too.
+        let again = crypto_once()
+            .aes_gcm_encrypt(&kek, &part("iv"), &plain, b"")
+            .expect("seal");
+        assert_eq!((again.ct, again.tag.to_vec()), (part("ct"), part("tag")));
+    }
+}
+
+fn number(v: &Value) -> Option<u32> {
+    v.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
+#[test]
+fn diff_windows_cng_claim() {
+    check("windows_cng_claim", |i| {
+        let build = number(&i["build"]).expect("build");
+        let c = fips_crypto::windows_cng_claim(i["policy"].as_bool(), build, number(&i["ubr"]));
+        json!({"fips": c.fips, "basis": c.basis})
+    });
+}
+
+#[test]
+fn diff_corecrypto_claim() {
+    check("corecrypto_claim", |i| {
+        let c = fips_crypto::corecrypto_claim(s(&i["rel"]), s(&i["arch"]));
+        json!({"fips": c.fips, "basis": c.basis})
+    });
+}
+
+#[test]
+fn diff_requires_fips() {
+    check("requires_fips", |i| json!(fips_crypto::requires_fips(i)));
+}
+
+// ---- engine_vault, vault_store, vault_backup ----
+
+#[test]
+fn diff_is_vault_ref() {
+    check("is_vault_ref", |i| json!(vault_store::is_vault_ref(s(i))));
+}
+
+#[test]
+fn diff_infer_meta() {
+    check("infer_meta", |i| {
+        let m = infer_meta(s(i));
+        json!({"kind": m.kind.as_str(), "label": m.label, "envName": m.env_name})
+    });
+}
+
+#[test]
+fn diff_compare_refs() {
+    check("compare_refs", |i| {
+        let mut refs: Vec<&str> = i.as_array().expect("refs").iter().map(s).collect();
+        refs.sort_by(|a, b| vault_store::compare_refs(a, b));
+        json!(refs)
+    });
+}
+
+#[test]
+fn diff_vault_last4() {
+    check("vault_last4", |i| {
+        let kind = VaultKind::from_name(s(&i["kind"])).expect("kind");
+        json!(vault_last4(s(&i["value"]), kind))
+    });
+}
+
+/// The fixtures were made on a system whose paths are case-sensitive.
+#[cfg(not(windows))]
+#[test]
+fn diff_workspace_ref() {
+    check("workspace_ref", |i| {
+        let r = vault_store::workspace_ref(crypto_once(), s(&i["path"]), s(&i["env"]));
+        json!(r.expect("a ref"))
+    });
+}
+
+#[test]
+fn diff_mint_cred_ref() {
+    check("mint_cred_ref", |i| {
+        let at = i["at"].as_f64().expect("time");
+        let minted = vault_store::mint_cred_ref(s(&i["kind"]), at).expect("random");
+        assert!(vault_store::is_valid_ref(&minted));
+        let (stem, random) = minted.rsplit_once('_').expect("three parts");
+        assert_ne!(random, "");
+        json!(format!("{stem}_"))
+    });
+}
+
+#[test]
+fn diff_cred_view() {
+    check("cred_view", |i| {
+        let text = |k: &str| i[k].as_str().map(str::to_owned);
+        let view = CredView::from(&VaultEntryMeta {
+            reference: text("ref").expect("ref"),
+            label: text("label").expect("label"),
+            kind: VaultKind::from_name(s(&i["kind"])).expect("kind"),
+            source: VaultSource::from_name(s(&i["source"])).expect("source"),
+            workspace: None,
+            host: None,
+            env_name: text("envName"),
+            added_at: i["addedAt"].as_f64().expect("addedAt"),
+            updated_at: i["updatedAt"].as_f64().expect("updatedAt"),
+            rotated_at: i["rotatedAt"].as_f64(),
+            expires_at: i["expiresAt"].as_f64(),
+            rotation_interval_days: i["rotationIntervalDays"].as_f64(),
+            last4: text("last4"),
+        });
+        let number = |n: f64| -> Value { serde_json::from_str(&n.to_string()).expect("number") };
+        let mut out = json!({"ref": view.reference, "kind": view.kind.as_str(), "label": view.label,
+            "createdAt": number(view.created_at), "rotatedAt": number(view.rotated_at)});
+        let optional = [
+            ("last4", view.last4.map(Value::from)),
+            ("expiresAt", view.expires_at.map(number)),
+            (
+                "rotationIntervalDays",
+                view.rotation_interval_days.map(number),
+            ),
+        ];
+        for (k, v) in optional {
+            if let Some(v) = v {
+                out[k] = v;
+            }
+        }
+        out
+    });
+}
+
+#[test]
+fn diff_parse_backup() {
+    check("parse_backup", |i| match VaultBackupEnvelope::parse(s(i)) {
+        Ok(envelope) => json!({"ok": envelope.to_json()}),
+        Err(e) => json!({"code": e.code(), "message": e.to_string()}),
     });
 }

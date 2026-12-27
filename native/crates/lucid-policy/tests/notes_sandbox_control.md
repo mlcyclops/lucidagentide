@@ -1,8 +1,6 @@
 # notes: sandbox_control
 
-TS tests: 16. Rust tests: 14. Not ported (2): managed_config-only tests, no managed_config in this crate:
-- "GPO values parse into security.sandbox, and either knob keeps the switch on" (parseRegistryPolicy, managedSandbox*)
-- "a policy file can override one sandbox knob without wiping the registry's others" (mergeManaged)
+TS tests: 16. Rust tests: 16.
 
 | TS test | Rust test |
 |---|---|
@@ -20,6 +18,8 @@ TS tests: 16. Rust tests: 14. Not ported (2): managed_config-only tests, no mana
 | expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable | ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable |
 | policyfolderplan_bounded_like_user_picks_missing_folders_skipped_rw_wins_over_rx_every_skip_explained | ts_sandbox_control_policyfolderplan_bounded_like_user_picks_missing_folders_skipped_rw_wins_over_rx_every_skip_explained |
 | runtimefolderview_labels_the_policy_folders_as_your_organization_s | ts_sandbox_control_runtimefolderview_labels_the_policy_folders_as_your_organization_s |
+| gpo_values_parse_into_security_sandbox_and_either_knob_keeps_the_switch_on | ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_keeps_the_switch_on |
+| a_policy_file_can_override_one_sandbox_knob_without_wiping_the_registry_s_others | ts_sandbox_control_a_policy_file_can_override_one_sandbox_knob_without_wiping_the_registry_s_others |
 
 ## API choices (ambiguity)
 - `SandboxWindowsMode { Auto, Off }` (as_str/FromStr), Copy.

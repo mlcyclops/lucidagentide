@@ -16,5 +16,6 @@
     "types": ["bun"]
   },
   "include": ["harness/**/*.ts", "tools/**/*.ts", "plugins/**/*.ts"],
-  "exclude": ["node_modules", "vendor", "tools/remote-pwa/app.ts", "tools/world_kgw_check.ts", "tools/world_kgw_check.test.ts"]
+  "comment": "tools/visual_compare is left out: its old.ts runs in a page (needs the DOM lib, which this config does not load) and imports the untyped parity_capture .mjs harness; 61 errors on staging as of 2026-12-23. Its tests still run under `bun test`.",
+  "exclude": ["node_modules", "vendor", "tools/remote-pwa/app.ts", "tools/world_kgw_check.ts", "tools/world_kgw_check.test.ts", "tools/visual_compare"]
 }

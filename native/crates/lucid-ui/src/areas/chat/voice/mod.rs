@@ -756,7 +756,7 @@ impl ChatPart for Part {
         self.speaking_strip(ui);
     }
 
-    fn answer_ui(&mut self, ui: &mut Ui, i: usize, turn: &AssistantTurn, body: Rect) {
-        self.read_button(ui, i, turn, body);
+    fn reply_action_ui(&mut self, ui: &mut Ui, i: usize, turn: &AssistantTurn, row: Rect) -> f32 {
+        self.read_button(ui, i, turn, row)
     }
 }

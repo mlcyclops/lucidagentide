@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `cargo xtask affected <base>`: which test programs a pull request has to run.
+//! `cargo xtask affected [base]`: which test programs a pull request has to run. Without a base,
+//! as on a push, all of them.
 //!
 //! The changed files are those between the merge base of `<base>` and `HEAD`. A file is a document
 //! only if it is on the list in `is_document`; a file of a crate affects that crate and every crate
@@ -10,7 +11,7 @@
 //! Everything is still built by `cargo test --workspace`, so features resolve as they do on a push
 //! (`cargo test -p` would build a narrower set, `serde_json` without `float_roundtrip` for one).
 //! What is narrowed is which programs run: `cargo xtask test-runner` is set as cargo's runner and
-//! skips the programs of unaffected packages.
+//! skips the programs of unaffected packages and notes down the others, for `queue.rs`.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -19,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::Value;
+
+use crate::queue;
 
 /// One workspace package.
 #[derive(Debug)]
@@ -217,27 +220,39 @@ fn output(program: &OsStr, args: &[&str], dir: &Path) -> Result<String, String> 
     String::from_utf8(out.stdout).map_err(|e| format!("{shown}: {e}"))
 }
 
-/// Writes the cargo config that makes this program the test runner for the packages in `names`,
-/// and gives its path. The program is copied, so that cargo may rebuild `xtask` while it runs.
-fn write_runner(names: &str) -> Result<PathBuf, String> {
+/// Writes the cargo config that makes this program the test runner for the packages in `names`
+/// (`*` for all), and gives its path and the empty folder for the noted programs. The program is
+/// copied, so that cargo may rebuild `xtask` while it runs.
+fn write_runner(names: &str) -> Result<(PathBuf, PathBuf), String> {
     let dir = std::env::var_os("RUNNER_TEMP").map_or_else(std::env::temp_dir, PathBuf::from);
     let exe = dir.join(format!("lucid-test-runner{}", std::env::consts::EXE_SUFFIX));
     std::env::current_exe()
         .and_then(|me| std::fs::copy(me, &exe))
         .map_err(|e| format!("{}: {e}", exe.display()))?;
     // TOML literal strings: a Windows path keeps its backslashes.
-    let shown = exe
-        .to_str()
-        .filter(|p| !p.contains('\''))
-        .ok_or_else(|| format!("{}: cannot be written into TOML", exe.display()))?;
+    let queue = dir.join("lucid-test-queue");
+    match std::fs::remove_dir_all(&queue) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::create_dir(&queue),
+    }
+    .map_err(|e| format!("{}: {e}", queue.display()))?;
+    let toml = |p: &Path| {
+        p.to_str()
+            .filter(|p| !p.contains('\''))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{}: cannot be written into TOML", p.display()))
+    };
+    let (shown, noted) = (toml(&exe)?, toml(&queue)?);
     let config = dir.join("lucid-test-runner.toml");
-    let text = format!("[target.'cfg(all())']\nrunner = ['{shown}', 'test-runner', '{names}']\n");
+    let text = format!(
+        "[target.'cfg(all())']\nrunner = ['{shown}', 'test-runner', '{names}', '{noted}']\n"
+    );
     std::fs::write(&config, text).map_err(|e| format!("{}: {e}", config.display()))?;
-    Ok(config)
+    Ok((config, queue))
 }
 
 #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
-fn report_choice(base: &str) -> Result<(), String> {
+fn report_choice(base: Option<&str>) -> Result<(), String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let git = OsStr::new("git");
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -253,18 +268,23 @@ fn report_choice(base: &str) -> Result<(), String> {
     let prefix = output(git, &["rev-parse", "--show-prefix"], &root)?;
     let crates = crates_from_metadata(&meta, prefix.trim(), names_evidence)?;
 
-    let from = output(git, &["merge-base", base, "HEAD"], &root)?;
-    let from = from.trim();
-    // Without rename detection both names of a renamed file are listed.
-    let diff = output(
-        git,
-        &["diff", "--name-only", "--no-renames", "-z", from, "HEAD"],
-        &root,
-    )?;
-    let changed: Vec<&str> = diff.split('\0').filter(|p| !p.is_empty()).collect();
-    let (selection, why) = choose(&changed, &crates);
+    let (selection, why) = match base {
+        None => (Selection::All, vec!["no base given: everything".to_owned()]),
+        Some(base) => {
+            let from = output(git, &["merge-base", base, "HEAD"], &root)?;
+            let from = from.trim();
+            // Without rename detection both names of a renamed file are listed.
+            let diff = output(
+                git,
+                &["diff", "--name-only", "--no-renames", "-z", from, "HEAD"],
+                &root,
+            )?;
+            let changed: Vec<&str> = diff.split('\0').filter(|p| !p.is_empty()).collect();
+            println!("{} changed file(s) since {from}", changed.len());
+            choose(&changed, &crates)
+        }
+    };
 
-    println!("{} changed file(s) since {from}", changed.len());
     for line in &why {
         println!("  {}", line.escape_debug());
     }
@@ -280,10 +300,12 @@ fn report_choice(base: &str) -> Result<(), String> {
         ),
         Selection::All => ("all", String::new()),
     };
-    let config = match selection {
-        Selection::Some(_) => write_runner(&names)?.display().to_string(),
-        _ => String::new(),
+    let (config, queue) = match selection {
+        Selection::Nothing => (PathBuf::new(), PathBuf::new()),
+        Selection::Some(_) => write_runner(&names)?,
+        Selection::All => write_runner("*")?,
     };
+    let (config, queue) = (config.display(), queue.display());
     let smoke = match &selection {
         Selection::Nothing => false,
         Selection::Some(names) => names.contains("lucid-app"),
@@ -295,7 +317,7 @@ fn report_choice(base: &str) -> Result<(), String> {
         Selection::All => println!("tests to run: the whole workspace"),
     }
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
-        let text = format!("scope={scope}\nsmoke={smoke}\nconfig={config}\n");
+        let text = format!("scope={scope}\nsmoke={smoke}\nconfig={config}\nqueue={queue}\n");
         std::fs::OpenOptions::new()
             .append(true)
             .open(path)
@@ -305,13 +327,16 @@ fn report_choice(base: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `cargo xtask affected <base>`.
+/// `cargo xtask affected [base]`.
 #[expect(clippy::print_stderr, reason = "a CLI reports on the terminal")]
 pub(crate) fn affected(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let base = args.next();
-    let Some(base) = base.as_deref().and_then(OsStr::to_str) else {
-        eprintln!("usage: cargo xtask affected <base commit or branch>");
-        return ExitCode::from(2);
+    let base = match base.as_deref().map(OsStr::to_str) {
+        Some(None) => {
+            eprintln!("usage: cargo xtask affected [base commit or branch]");
+            return ExitCode::from(2);
+        }
+        base => base.flatten(),
     };
     match report_choice(base) {
         Ok(()) => ExitCode::SUCCESS,
@@ -322,21 +347,22 @@ pub(crate) fn affected(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     }
 }
 
-/// Whether the runner starts the program of `package`; `names` is comma separated.
+/// Whether the runner starts the program of `package`; `names` is comma separated, `*` is all.
 fn should_run(names: &str, package: Option<&str>) -> bool {
-    package.is_none_or(|p| names.split(',').any(|n| n == p))
+    package.is_none_or(|p| names == "*" || names.split(',').any(|n| n == p))
 }
 
-/// `xtask test-runner <names> <program> [arguments]`: cargo's runner for the test step. It starts
-/// the program only if `CARGO_PKG_NAME`, which cargo sets for it, is one of the names.
+/// `xtask test-runner <names> <folder> <program> [arguments]`: cargo's runner for the test step. It
+/// takes the program only if `CARGO_PKG_NAME`, which cargo sets for it, is one of the names. A test
+/// program is noted down in the folder; a doc test runs at once.
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "a CLI reports on the terminal"
 )]
 pub(crate) fn test_runner(mut args: impl Iterator<Item = OsString>) -> ExitCode {
-    let (Some(names), Some(program)) = (args.next(), args.next()) else {
-        eprintln!("usage: xtask test-runner <names> <program> [arguments]");
+    let (Some(names), Some(noted), Some(program)) = (args.next(), args.next(), args.next()) else {
+        eprintln!("usage: xtask test-runner <names> <folder> <program> [arguments]");
         return ExitCode::from(2);
     };
     let package = std::env::var("CARGO_PKG_NAME").ok();
@@ -347,6 +373,15 @@ pub(crate) fn test_runner(mut args: impl Iterator<Item = OsString>) -> ExitCode 
             package.unwrap_or_default()
         );
         return ExitCode::SUCCESS;
+    }
+    if queue::is_test_program(&program) {
+        return match queue::add(Path::new(&noted), program, args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     match Command::new(&program).args(args).status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,
@@ -554,6 +589,7 @@ mod tests {
         assert!(!should_run("app,mid", Some("other")));
         assert!(!should_run("app,mid", Some("mi")));
         assert!(should_run("app,mid", None), "an unknown package runs");
+        assert!(should_run("*", Some("other")), "a push runs everything");
     }
 
     #[test]

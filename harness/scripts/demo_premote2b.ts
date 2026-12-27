@@ -51,6 +51,7 @@ class MockTransport implements HostTransport {
 }
 const mkDeps = (relay: RelayTarget): CollabManagerDeps => ({
   resolveRelay: () => relay,
+  authorizeRelay: () => ({ ok: true }),
   sessionInfo: () => ({ sessionId: "s1", title: "LUCID session", model: "claude-opus-4-8", hostName: "operator" }),
   makeTransport: () => new MockTransport(),
   now: () => NOW,
