@@ -14,15 +14,15 @@ mod mounts;
 mod nav;
 mod omp_needed;
 mod paint;
-mod places;
-mod rail;
+pub(crate) mod places;
+pub(crate) mod rail;
 mod search;
 mod security;
 mod sidebar;
 pub(crate) mod signals;
 mod statusbar;
 mod titlebar;
-mod windows;
+pub(crate) mod windows;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
@@ -441,17 +441,33 @@ impl Shell {
         }
     }
 
-    /// Draws one frame of the window into the root `ui`.
-    pub fn ui(&mut self, ui: &mut Ui) {
-        let palette = self.palette();
+    /// The theme, once it changed, and the frame's saved state.
+    fn apply_theme(&mut self, ui: &Ui) {
         if self.applied != Some(self.theme.id) {
-            theme::apply(ui.ctx(), palette);
+            theme::apply(ui.ctx(), self.palette());
             // The window has its own zoom keys, with the renderer's steps and range.
             ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
             self.applied = Some(self.theme.id);
         }
         self.requests.set_old_window(old_window::offered(ui.ctx()));
         self.frame.load(self.prefs.as_ref());
+    }
+
+    /// What the frame and every area do each frame, shown or not.
+    fn run_background(&mut self, ui: &Ui, palette: &'static Palette, time: f64) {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        self.frame.poll(ui, &ctx);
+        for area in &mut self.areas {
+            area.background(&ctx);
+        }
+    }
+
+    /// Draws one frame of the window into the root `ui`.
+    pub fn ui(&mut self, ui: &mut Ui) {
+        let palette = self.palette();
+        self.apply_theme(ui);
         let mut window = ui.max_rect();
         // Before a dialog that opens in this frame takes it.
         let focused = ui.memory(egui::Memory::focused);
@@ -459,15 +475,7 @@ impl Shell {
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(ui.ctx(), palette, time);
         self.shortcuts(ui);
-        {
-            let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                .with_prefs(self.prefs.as_ref())
-                .with_time(time);
-            self.frame.poll(ui, &ctx);
-            for area in &mut self.areas {
-                area.background(&ctx);
-            }
-        }
+        self.run_background(ui, palette, time);
 
         // A tooltip of the bar would lie over the old window, and hide it.
         if self.old.is_some() {
@@ -490,8 +498,10 @@ impl Shell {
         let whole = window;
         let mut escapes = self.escape_in_front(ui);
         self.reserve_ask_lucid(ui, palette, &mut window);
-        let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
+        // First, so that Esc in a dock does not reach what lies under it.
+        let docks = self.docks(ui, palette, window, time);
+        let mut avoid = docks.clone();
         let rect = self.center(ui, palette, now_ms, titlebar, &mut avoid, &mut surfaces);
         if surfaces.is_empty() {
             surfaces.push(surface(self.nav.main().title(), "", rect));
@@ -510,9 +520,14 @@ impl Shell {
         }
         // In front first, as Ask Lucid reads them: a side panel lies over the dock.
         let under = usize::from(form(self.nav.main()) == Form::Side);
+        let mut front = Vec::new();
         if let Some(dock) = self.dock_ui(ui, palette, window) {
+            front.push(dock);
             avoid.push(dock);
             surfaces.insert(under, surface(AreaId::Fleet.title(), "", dock));
+        }
+        for dock in docks {
+            surfaces.insert(0, surface("Session Share", "", dock));
         }
         ui.input_mut(|i| i.events.append(&mut escapes));
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
@@ -520,6 +535,7 @@ impl Shell {
         let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
             .then(|| ui.input_mut(take_escape));
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
+            front.push(rect);
             surfaces.insert(0, surface("Dialog", id.title(), rect));
         }
         if let Some(held) = held {
@@ -528,9 +544,17 @@ impl Shell {
         if let Some(over) = bar_on_top {
             self.titlebar_over(ui, palette, whole, over);
         }
-        avoid.extend(self.float_ui(ui, palette, whole));
+        let floats = self.float_ui(ui, palette, whole);
+        front.extend(&floats);
+        avoid.extend(floats);
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        // A picture sent to a phone holds the preview only (`phone`).
+        let all = self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx())
+            || ui.memory(|m| m.top_modal_layer().is_some());
+        areas::remote::phone::in_front(ui.ctx(), &front, all);
         if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
             titlebar::window_grip(ui, titlebar);
         }
@@ -548,6 +572,23 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// The docks of every area ([`Area::docks_ui`]).
+    fn docks(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        window: Rect,
+        time: f64,
+    ) -> Vec<Rect> {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        self.areas
+            .iter_mut()
+            .flat_map(|a| a.docks_ui(ui, window, &ctx))
+            .collect()
     }
 
     /// Under the title bar: the old window, a full view, or the conversation with what is around it.
@@ -807,7 +848,8 @@ impl Shell {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
         // Over the old window a toast would hide the page. It waits for the way back; the page has its own.
-        if self.old.is_none() {
+        // Nor must a toast end up in a picture sent to a phone (`.lucid-capturing`).
+        if self.old.is_none() && !areas::remote::phone::capturing(ui.ctx()) {
             self.toasts.show(ui.ctx(), palette);
         }
     }

@@ -3079,6 +3079,7 @@ dependencies = [
  "lucid-models",
  "lucid-session",
  "lucid-shell",
+ "lucid-skills",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
