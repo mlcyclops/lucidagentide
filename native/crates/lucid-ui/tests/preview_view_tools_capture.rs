@@ -22,8 +22,18 @@ fn stills_of_a_phone_viewport() {
 fn stills_of_pan_mode() {
     stills("APPB-533", |h| {
         open(h, "/home/n/project/chart.png");
+        // Ctrl+wheel: a narrow panel has no "+" (`@container (max-width: 560px)`).
+        let middle = h.ctx.content_rect().center();
+        h.hover_at(middle);
         for _ in 0..25 {
-            click(h, "+");
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::CTRL,
+            });
+            h.run_steps(1);
         }
         click(h, "Pan");
     });

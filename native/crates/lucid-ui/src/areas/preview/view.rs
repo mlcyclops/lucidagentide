@@ -108,7 +108,8 @@ pub(super) fn row(
     // `@container (max-width: 640px)` and `(max-width: 560px)`.
     let (bare, tight) = (all.width() <= 640.0, all.width() <= 560.0);
     let (side, gap, pad) = match (bare, tight) {
-        (_, true) => (6.0, 5.0, 8.0),
+        // `gap: 5px`, widened to the least room two buttons keep here.
+        (_, true) => (6.0, 6.0, 8.0),
         (true, false) => (10.0, 8.0, 10.0),
         _ => (10.0, 8.0, 14.0),
     };
@@ -244,7 +245,8 @@ fn zoom_group(
 fn path_field(ui: &mut Ui, path: &str, field: &mut String, id: Id, palette: &Palette) -> bool {
     let color = |name| palette.color(name).unwrap_or(Color32::GRAY);
     let style = LABEL.mono();
-    let width = ui.available_width().max(60.0);
+    // `min-width: 0`: it gives way to the tabs and tools instead of lying over them.
+    let width = ui.available_width().max(0.0);
     let format = style.format(ui.ctx(), color("txt"));
     let (font, hint) = (
         format.font_id,
