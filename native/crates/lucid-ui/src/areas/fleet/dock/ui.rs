@@ -234,8 +234,6 @@ fn more_button(ui: &mut Ui, f: &mut Fleet) {
     if more.clicked() {
         f.dock.menu = if open { Menu::None } else { Menu::More };
     }
-    // Focus comes back here from what the menu opened.
-    f.builder.return_focus(&more);
     more_menu(ui, f, more.rect, more.id);
 }
 
@@ -348,7 +346,11 @@ fn more_menu(ui: &Ui, f: &mut Fleet, anchor: Rect, opener: Id) {
         menu_line(ui);
         done |= f.automations.menu_item(ui, opener);
         done |= f.jobs.menu_item(ui, opener);
-        done |= f.builder.menu_item(ui);
+        let tip = "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it";
+        if tooltip(menu_row(ui, "spark", "Agent Builder", false), tip).clicked() {
+            f.builder_asked = true;
+            done = true;
+        }
         close_rows(ui);
     });
     if (done || !open) && f.dock.menu == Menu::More {

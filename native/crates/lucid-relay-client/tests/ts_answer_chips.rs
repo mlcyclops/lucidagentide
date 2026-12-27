@@ -198,7 +198,7 @@ fn ts_answer_chips_chips_interleave_only_when_a_chip_is_sandwiched() {
     assert!(!chips_interleave(&[TurnPart::Chip { chip, data: 0 }]));
 }
 
-/// Not in the TS file: anchors and the detail cap count UTF-16 units, as the TS does.
+/// Anchors and the detail cap count UTF-16 units.
 #[test]
 fn anchors_and_truncation_count_utf16_units() {
     let chip = chip("read", "x");
@@ -219,7 +219,7 @@ fn anchors_and_truncation_count_utf16_units() {
     );
 }
 
-/// Not in the TS file: file content, commands and prose stay out of `Debug`.
+/// File content, commands and prose stay out of `Debug`.
 #[test]
 fn debug_prints_no_content() {
     let code = ChipCode {

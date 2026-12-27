@@ -67,6 +67,8 @@ pub struct Reasoning {
     /// How wide the text wants to be, and the length and pixels per point it was measured at. The fold
     /// keeps that width while it is closed, and measuring lays the whole text out.
     width: Option<(usize, f32, f32)>,
+    /// The head of a restored turn's block, in place of the live wording.
+    label: Option<String>,
 }
 
 /// Whether a reasoning block settled, and how long it took.
@@ -82,11 +84,22 @@ impl Default for Reasoning {
             open: true,
             finished: Finished::Live,
             width: None,
+            label: None,
         }
     }
 }
 
 impl Reasoning {
+    /// The collapsed block of a restored turn under the head `label`.
+    pub(super) fn restored(label: String) -> Self {
+        Self {
+            open: false,
+            finished: Finished::After(None),
+            width: None,
+            label: Some(label),
+        }
+    }
+
     /// Collapses to the summary; only the first call counts.
     pub fn finish(&mut self, ms: Option<f64>) {
         if matches!(self.finished, Finished::Live) {
@@ -98,6 +111,9 @@ impl Reasoning {
     /// The head text.
     #[must_use]
     pub fn head(&self) -> String {
+        if let Some(label) = &self.label {
+            return label.clone();
+        }
         match self.finished {
             Finished::Live => "Thinking\u{2026}".to_owned(),
             Finished::After(ms) => thought_label(ms),
@@ -117,7 +133,7 @@ impl Reasoning {
             _ => text_width(ui, style, text),
         };
         self.width = Some((text.len(), ppp, width));
-        let pressed = Fold::new(
+        let fold = Fold::new(
             Id::unique(("lucid-reasoning", salt)),
             &head,
             Lead::Icon("bulb"),
@@ -130,9 +146,14 @@ impl Reasoning {
         )
         .edge(l.accent_dim)
         .body_width(width + 24.0)
-        .max_height(280.0)
-        .follow()
-        .show(ui, Open::from(self.open), |ui| {
+        .max_height(280.0);
+        // Restored thinking is complete: it opens at its beginning.
+        let fold = if self.label.is_some() {
+            fold
+        } else {
+            fold.follow()
+        };
+        let pressed = fold.show(ui, Open::from(self.open), |ui| {
             padded(ui, vec2(12.0, 2.0), |ui| {
                 style.label(ui, text, l.txt_3);
             });

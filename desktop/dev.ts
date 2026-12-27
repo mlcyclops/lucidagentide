@@ -31,8 +31,8 @@ import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281):
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
 import { buildChangeGraph, buildSchemaChanges, renderAnnexes } from "../harness/brief/change_graph.ts"; // P-REPORT.8: report annexes
-import { foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
-import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
+import { clean, foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
+import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, windowDiff, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
 import { loadChatBg, saveChatBg, type ChatBg } from "./chat_bg.ts"; // P-APPEAR.1: personalized chat background
 import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1: workspace code graph
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
@@ -98,6 +98,7 @@ import { ScannerClient } from "../harness/security/scanner_client.ts";
 import { startAgentRun, approveAgentRun } from "./agent_run.ts"; // P-AGENT.4-live/.11a: gated runs + enforced approval halts
 import { listTraces, loadTrace } from "../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { probeEnabledServers } from "./mcp_probe.ts"; // P-AGENT.12: MCP tool discovery for the Builder catalog
+import { cleanCopies, removeOldCopies } from "./report_copy.ts";
 import { archiveBrief, deleteBrief, listBriefs, readBrief, restoreBrief, saveBrief } from "./report_store.ts";
 import { OpenAiCompatibleTtsBackend } from "../harness/brief/tts_backend.ts";
 import { ElevenLabsTtsBackend, ElevenLabsSttBackend, elevenLabsMusic, elevenLabsSpeak, listElevenVoices } from "../harness/voice/elevenlabs.ts";
@@ -151,6 +152,7 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
+import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
@@ -158,7 +160,7 @@ import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REA
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
-import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
+import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy, managedMcpListed } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
@@ -167,7 +169,7 @@ import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFo
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
+import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHost, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
@@ -232,7 +234,7 @@ import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairK
 import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
 import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
-import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
+import { attachmentRetentionDays, managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
@@ -514,7 +516,7 @@ function whisperDeps(): WhisperRuntimeDeps {
 }
 import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
+import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { absoluteProgram, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
 import { brokerScope, refusedGitCall, runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
@@ -534,7 +536,7 @@ import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";
 import { installRegistrySkill, type RegistrySkillArtifact } from "./skills_registry.ts"
-import { CollabManager } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
+import { CollabManager, hostingRelayAuthzNow, isHostedRelay, tokenTransportOk, isRelayWsUrl, RelayRefusedError, type RelayTarget } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
 import { CollabSocket } from "./collab/relay_client.ts";
 import { RelayTokenCache } from "./collab/relay_token_cache.ts"; // P-REMOTE.2c: renderer-pushed relay auth token
 import { CollabGuest } from "./collab/guest.ts"; // P-COLLAB.10 (ADR-0196): watch a shared session read-only
@@ -651,7 +653,7 @@ import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
-import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, restoreGoalReport } from "./goal_memory.ts";
+import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
 import { createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
@@ -754,6 +756,11 @@ keyVaultStatus(); // asks it
 if (!(await keyringAnswered(keyVaultDir(), 1000))) console.error("[vault] the keyring has not answered yet; the engine starts without waiting for it");
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
+{ // P-POLICY.5 (ADR-0844): once per start, for the administrator reading the engine log
+  const { damaged, reason, ignoredVariablePath } = managedConfig();
+  if (damaged) console.error(`[policy] the company policy at ${damaged} cannot be read (${reason}); the strictest settings apply until the administrator repairs it and LUCID is restarted`);
+  if (ignoredVariablePath) console.error(`[policy] ${ignoredVariablePath} (LUCID_MANAGED_CONFIG) is not used: the machine policy file or Group Policy is the policy on this computer`);
+}
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
@@ -765,6 +772,11 @@ if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compre
 let collabRelay: RelayHandle | null = null;
 const DEFAULT_RELAY_PORT = Number(process.env.LUCID_RELAY_PORT) > 0 ? Number(process.env.LUCID_RELAY_PORT) : 8790;
 
+/** The address of the relay this device serves now (an IPv6 host in brackets), or null. */
+function servingRelayBase(): string | null {
+  return collabRelay ? `ws://${collabRelay.hostname.includes(":") ? `[${collabRelay.hostname}]` : collabRelay.hostname}:${collabRelay.port}` : null;
+}
+
 function relayServeStatus() {
   const mc = managedConfig().config;
   return {
@@ -772,7 +784,7 @@ function relayServeStatus() {
     hostname: collabRelay?.hostname,
     port: collabRelay?.port,
     // The address a guest points at (only reachable per the bind: loopback = same machine / a tunnel).
-    wsBase: collabRelay ? `ws://${collabRelay.hostname}:${collabRelay.port}` : undefined,
+    wsBase: servingRelayBase() ?? undefined,
     rooms: collabRelay?.roomCount() ?? 0,
     // P-COLLAB.14: this machine's bindable addresses (loopback / LAN / VPN) for the toggle to offer, so a peer
     // on your network can reach the relay directly. Each is still bind-authorized fail-closed on serve.
@@ -863,7 +875,7 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   const envPwaBase = process.env.LUCID_REMOTE_PWA_BASE?.trim() || undefined;
   const gatedEnv = process.env.LUCID_RELAY_GATED?.trim();
   if (collabRelay) {
-    const origin = `${collabRelay.hostname}:${collabRelay.port}`;
+    const origin = servingRelayBase()!.slice("ws://".length);
     return { wsBase: `ws://${origin}`, httpBase: `http://${origin}`, label: "this device (embedded relay)", source: "embedded", pwaBase: envPwaBase, gated: false };
   }
   const r = collabRelayConfig();
@@ -874,9 +886,10 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   // (b) mints PHONE-openable PWA invite links that CARRY the write token for EDIT shares (the relay-host
   // fallback link is view-only, which is why an edit share showed the phone as view). All WITHOUT a
   // per-machine LUCID_RELAY_GATED / LUCID_REMOTE_PWA_BASE env var (that dance was lost on every restart).
-  const hosted = /^wss?:\/\/relay\.aiworkshopapps\.com(?:[:/]|$)/i.test(r.wsBase);
+  const hosted = isHostedRelay(r.wsBase);
   const pwaBase = envPwaBase ?? (hosted ? "https://lucid-agent.web.app/remote" : undefined);
-  const gated = gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted);
+  // P-COLLAB.22: the token goes over wss, or over plain ws only to this machine, whatever turned it on.
+  const gated = (gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted)) && tokenTransportOk(r.wsBase);
   // P-SHARE.RELAY1 (ADR-0700): the hosted relay is TechLead 187 LLC's (Google Cloud), never "self-hosted", however
   // its URL was saved (the LUCID relay button or typed into the self-hosted field).
   return { wsBase: r.wsBase, httpBase: r.httpBase, label: r.label, source: hosted ? "lucid" : r.source, pwaBase, gated };
@@ -957,8 +970,22 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
+/** P-COLLAB.22: why the relay check last ended the engine share; shown by status until the next start. */
+let collabShareEnded: string | null = null;
+
+/** P-COLLAB.22: the /api/collab/status relay fields - `relay` only when approved, else `relayRefused`. */
+function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTarget }): { relay: RelayTarget | null; relayRefused?: string } {
+  return { relay: authz.relay ?? null, ...(authz.reason ? { relayRefused: authz.reason } : {}) };
+}
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
+  authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
+  onRelayEnded: (reason, share) => {
+    collabShareEnded = reason;
+    pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
+    recordCollabShareStopped({ transport: "relay", access: share.allowEdit ? "edit" : "view", roomId: share.roomId, relaySource: share.relaySource, reason: "relay_not_approved" });
+  },
   sessionInfo: () => {
     const s = loadSettings();
     return {
@@ -972,9 +999,9 @@ const collabManager = new CollabManager({
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
   // auth-ok). Gated + empty cache -> null -> the relay refuses, never a silent unauthenticated session.
-  makeTransport: ({ wsUrl, key }) => new CollabSocket({
-    wsUrl, role: "host", key,
-    ...(effectiveRelay()?.gated ? { authToken: () => relayTokenCache.get() } : {}),
+  makeTransport: ({ wsUrl, key, relay, authorizeDial }) => new CollabSocket({
+    wsUrl, role: "host", key, authorizeDial,
+    ...(relay.gated ? { authToken: () => relayTokenCache.get() } : {}),
   }),
   now: () => Date.now(),
   onGuestPrompt: (text, guest, images, audio, sttSource) => {
@@ -2163,6 +2190,14 @@ const jobScheduler = new JobScheduler({
   },
   ledgerLookup,
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
+  setModel: (laneId, model) => fleet.setModel(laneId, model),
+  report: (job, run, answer) => {
+    const { html, headline } = renderReport({ agent: job.target.name, jobName: job.name, prompt: job.prompt, folder: job.target.cwd, ...run }, answer);
+    const path = saveReport(job.target.name, job.id, run.startedAt, html);
+    openReport(path);
+    return { path, headline };
+  },
+  ownReport: newReportIn,
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
@@ -2178,7 +2213,6 @@ const jobScheduler = new JobScheduler({
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
-  git: gitExe,
   lanes: async () => (await fleet.status()).lanes,
   main: {
     folder: currentWorkspace,
@@ -2322,7 +2356,8 @@ async function promptWithAttachments(prompt: string, rawIds: unknown): Promise<{
 function scheduleAttachmentSweep(): void {
   const tick = (delay: number): void => {
     const t = setTimeout(() => {
-      try { sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays: managedAttachmentPolicy().retentionDays }); }
+      const retentionDays = attachmentRetentionDays();
+      try { if (retentionDays !== null) sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays }); }
       catch (e) { console.error(`[attachments] retention sweep failed: ${e instanceof Error ? e.message : String(e)}`); }
       tick(AUTO_ARCHIVE_EVERY_MS);
     }, delay);
@@ -2385,6 +2420,8 @@ backend.startHealthWatch();
 // ADR-0827: import the old folder grant list from the agent-writable ~/.omp as unconfirmed rows (listed and
 // revocable, never launched until the user adds the folder again), then delete it. Never throws.
 migrateLegacyGrants();
+cleanCopies(); // ADR-0851: each report copy's config is its plain format at start
+void removeOldCopies(); // ADR-0851: the copies are kept in the app's data folder
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
 // P-LIVENESS.1 (ADR-0418): evidence for OPEN tool calls. The watchdog above never touches a turn with an open
 // call (ADR-0263), so a hung command and a long build looked identical. While any worker has an open call
@@ -2933,15 +2970,6 @@ function listAgentTemplates(): AgentTemplateSummary[] {
   return out;
 }
 
-// P-REPORT.8: gather the git change inputs (numstat + name-status) for the report annexes. Default range
-// is the recent cycle (up to the last 10 commits); on a shallow/single-commit repo it falls back to the
-// working tree. Fail-soft: any git error → empty strings (the annex then reports "no changes detected").
-function gitOut(repo: string, args: string[]): string {
-  try {
-    const r = Bun.spawnSync([gitExe(), ...args], { cwd: repo, stdout: "pipe", stderr: "ignore", timeout: 8000 });
-    return r.exitCode === 0 ? r.stdout.toString() : "";
-  } catch { return ""; }
-}
 /** P-REPORTS.FIT1 (ADR-0701): the brief's update from the repos it is about: each one's own PROGRESS.md and
  *  DECISIONS.md, dated to the period. (It read the engine's own folder, which an installed app ships without
  *  either file, so the installed brief said nothing shipped while its annex listed every commit.) */
@@ -2961,14 +2989,6 @@ function exportSlug(label: string): string {
 /** The update for a route that follows a generated brief, or (none generated yet) the current workspace's. */
 function briefUpdateOrWorkspace(): EngineeringUpdate {
   return lastBrief?.u ?? repoLogsUpdate([currentWorkspace()].filter((p) => p && existsSync(p)), 7);
-}
-
-/** The change graph's input: the diff of the report period (P-REPORTS.FIT1, ADR-0701; it was the last 10
- *  commits), from the last commit before `since` (or the empty tree when all history is newer) to HEAD. */
-function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; nameStatus: string; range: string } {
-  if (!gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]).trim()) return { numstat: "", nameStatus: "", range: "the working tree" };
-  const base = gitOut(repo, ["rev-list", "-1", `--before=${periodStart(sinceDays)}`, "HEAD"]).trim() || "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-  return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
 /** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
@@ -3160,6 +3180,7 @@ enforceOneActiveAccounts();
 // act on, and exit with ENGINE_EXIT_PORT_BUSY so main names the owning process instead of guessing.
 // The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
 const server = startEngineServer();
+recoverHalfMoves(currentWorkspace()); // P-GOAL.15: finish report moves that stopped half way, once, at start
 function startEngineServer() {
 // Bun reads idleTimeout with a socket file too; its types leave it out, hence the cast.
 const where = (SOCKET ? { unix: SOCKET } : { port: PORT, hostname: "127.0.0.1" }) as { port: number; hostname: string };
@@ -3650,8 +3671,8 @@ return Bun.serve({
         // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
         // schema-change annexes of the first selected repo appended (page-broken in print).
         if ((role === "developer" || role === "security") && sel[0]) {
-          const gi = gitChangeInputs(sel[0].path, days);
-          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
+          const gi = await windowDiff(sel[0].path, periodStart(days));
+          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, `the last ${days} days`), buildSchemaChanges(gi.numstat, gi.nameStatus), gi.why && `Not read: ${clean(gi.why, 200)}`);
         }
         // P-REPORT.9: the cross-repo activity annex, for ALL roles, when repos were selected.
         if (picked.length) brief += "\n\n" + renderRepoActivityAnnex(activities, { periodDays: days });
@@ -6147,8 +6168,18 @@ return Bun.serve({
         // `pat` (ADR-0216): an OPTIONAL, freshly-entered git token passed inline so a private clone works THIS
         // session before the vault-injected env var lands on the next launch. It is used only to spawn git
         // (redacted from any error) and is never logged, persisted here, or forwarded to the agent.
-        const { url, pat } = await readBody<{ url?: unknown; pat?: unknown }>(req);
-        const r = await cloneRepo(String(url ?? ""), typeof pat === "string" ? pat : undefined);
+        // P-FLEET.L21 (ADR-0846): a typed token names the host it was typed for (`patHost`) and is used only
+        // there. `patSaved` marks the general Settings token (the one main injects as LUCID_GIT_PAT): it goes
+        // only to the public hosts that token is for; elsewhere the host's own token applies.
+        const { url, pat, patHost, patSaved } = await readBody<{ url?: unknown; pat?: unknown; patHost?: unknown; patSaved?: unknown }>(req);
+        const u = String(url ?? "");
+        const p = typeof pat === "string" ? pat : undefined;
+        let r: CloneResult;
+        if (patSaved === true) {
+          const use = !!p && generalTokenHost(u);
+          r = await cloneWithToken(u, use ? p : undefined);
+          if (!r.ok && p && !use) r = { ...r, error: `The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host. ${r.error ?? ""}`.trim() };
+        } else r = await cloneRepo(u, p, undefined, typeof patHost === "string" ? patHost : undefined);
         if (r.ok && r.path) { setWorkspace(r.path); await settingsSaved(); backend.restart(); }
         return json({ ok: r.ok, data: { ...workspaceInfo(), cloned: r.ok, error: r.error } });
       }
@@ -6193,6 +6224,7 @@ return Bun.serve({
           // Enforce enterprise-managed attribution policy server-side (the UI also reflects it).
           if (b.skip && !skipAllowed()) return json({ ok: false, error: "Your organization requires a corporate email.", data: settingsData() });
           if (b.email != null && String(b.email).trim() && !emailDomainAllowed(String(b.email))) {
+            if (managedConfig().damaged) return json({ ok: false, error: "The company policy cannot be read, so no work email can be accepted. Ask your administrator to repair it.", data: settingsData() });
             const ds = managedConfig().config?.attribution?.allowedEmailDomains ?? [];
             return json({ ok: false, error: `Use your corporate email${ds.length ? " (" + ds.map((d) => "@" + d).join(", ") + ")" : ""}.`, data: settingsData() });
           }
@@ -6212,6 +6244,10 @@ return Bun.serve({
           asksageOnly: managedAsksageOnly(mc.config),
           locks: managedLocks(mc.config),
           mcpCatalog: managedMcpCatalog(mc.config), // P-SETUX.1 (ADR-0616): org-authorized Quick connect list
+          mcpListed: managedMcpListed(mc.config),
+          damaged: mc.damaged, // P-POLICY.5 (ADR-0844)
+          reason: mc.reason,
+          ignoredVariablePath: mc.ignoredVariablePath,
         } });
       }
       // P-IDE.1c (ADR-0029): the China-origin data-sovereignty acknowledgment gate. GET returns the
@@ -7482,7 +7518,7 @@ return Bun.serve({
         if (!current) return json({ ok: false, error: "no such job" });
         const elsewhere = osTasks.refusal(current); // an edit or a disarm would take another install's task away
         if (elsewhere) return json({ ok: false, error: elsewhere });
-        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
+        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, model: current.model, report: current.report === true, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
@@ -7850,7 +7886,7 @@ return Bun.serve({
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
       if (p === "/api/fleet/spawn" && req.method === "POST") {
-        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
+        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; patHost?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
         // lands INSIDE the folder the user picked in the OS dialog (or under ~/.omp/lucid-workspaces when
         // they picked none) and an existing clone is reused, so re-spawning the same repo is idempotent.
@@ -7860,11 +7896,12 @@ return Bun.serve({
         const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
         let cwd = String(b.cwd ?? "");
         if (repoUrl) {
-          let pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
+          const pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
           // P-REPO.1 (ADR-0406): a private repo the picker listed through the GitHub CLI sign-in clones with
-          // that same sign-in when no token was typed or saved for github.com.
-          if (!pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable()) pat = (await ghToken()) || undefined;
-          const c = await cloneRepo(repoUrl, pat, cwd || undefined);
+          // that same sign-in when no token was typed or saved for github.com. That token is bound to github.com
+          // by this check, so it skips the typed-token host rule (P-FLEET.L21) that `pat` + `patHost` go through.
+          const gh = !pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable() ? (await ghToken()) || undefined : undefined;
+          const c = gh ? await cloneWithToken(repoUrl, gh, cwd || undefined) : await cloneRepo(repoUrl, pat, cwd || undefined, typeof b.patHost === "string" ? b.patHost : undefined);
           if (!c.ok || !c.path) return json({ ok: true, data: { ok: false, reason: c.error || "git clone failed" } });
           cwd = c.path;
         }
@@ -8337,7 +8374,9 @@ return Bun.serve({
       // P-COLLAB.3 (ADR-0192): live session sharing. `status` is the Share panel's poll; `start` mints a
       // room + view/full links + stands up the host (fail-closed if no relay is authorized); `stop` ends it.
       // `relay` GET/POST reads + configures the authorized relay (self-hosted default, public opt-in).
-      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), relay: effectiveRelay() } });
+      // P-COLLAB.22 (ADR-0847): `relay` is what the renderer's direct peer-to-peer host signals through, so it is
+      // handed out only when hosting policy approves it; otherwise `relayRefused` carries the reason.
+      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), ...relayForHosting(collabManager.authorizedRelay()), ...(collabShareEnded && !collabManager.active ? { shareEnded: collabShareEnded } : {}) } });
       // P-REMOTE.2c: the renderer pushes a fresh Firebase ID token for the GATED hosted relay. Token-gated like
       // every /api call; the token itself is never logged or echoed back (only whether one is now cached).
       if (p === "/api/collab/token" && req.method === "POST") {
@@ -8354,15 +8393,17 @@ return Bun.serve({
         collabFavModels = Array.isArray(b.favModels) ? b.favModels.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // fresh inbox per share
         try {
+          collabShareEnded = null;
           const status = await collabManager.start({ allowEdit: b.allowEdit === true });
           // P-COLLAB.18: audit the RELAY share start (metadata only).
           recordCollabShareStarted({ transport: "relay", access: status.allowEdit ? "edit" : "view", roomId: status.roomId, relaySource: status.relaySource });
           return json({ ok: true, data: status });
         }
-        catch (e) { return json({ ok: false, error: clientError(e, "could not start the share") }); }
+        catch (e) { return json({ ok: false, error: e instanceof RelayRefusedError ? e.message : clientError(e, "could not start the share") }); }
       }
       if (p === "/api/collab/stop" && req.method === "POST") {
         const prev = collabManager.status(); // capture the roomId/access before the share is torn down
+        collabShareEnded = null;
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null;
         const data = collabManager.stop("host ended the session");
         if (prev.active) recordCollabShareStopped({ transport: "relay", access: prev.allowEdit ? "edit" : "view", roomId: prev.roomId, relaySource: prev.relaySource });
@@ -8416,6 +8457,8 @@ return Bun.serve({
       if (p === "/api/collab/relay" && req.method === "GET") return json({ ok: true, data: { relay: collabRelayConfig() } });
       if (p === "/api/collab/relay" && req.method === "POST") {
         const b = await readBody<{ url?: unknown; publicOptIn?: unknown }>(req);
+        if (typeof b.url === "string" && b.url.trim() && !isRelayWsUrl(b.url.trim())) return json({ ok: false, error: "a relay address starts with ws:// or wss://" });
+        collabShareEnded = null;
         setCollabRelay({
           ...(typeof b.url === "string" ? { url: b.url } : {}),
           ...(typeof b.publicOptIn === "boolean" ? { publicOptIn: b.publicOptIn } : {}),
@@ -8450,6 +8493,15 @@ return Bun.serve({
         const authz = authorizeRelayConnect(endpoint, managedConfig().config);
         return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
       }
+      // P-COLLAB.22 (ADR-0847): the hosting relay check for the renderer's direct peer-to-peer share, asked
+      // again on each reconnect.
+      if (p === "/api/collab/authorize-host" && req.method === "POST") {
+        const b = await readBody<{ wsBase?: unknown }>(req);
+        const wsBase = String(b.wsBase ?? "").trim();
+        if (!wsBase) return json({ ok: false, error: "no relay endpoint" });
+        const authz = hostingRelayAuthzNow({ wsBase, httpBase: "", label: "", source: "external" }, servingRelayBase());
+        return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
+      }
       // P-COLLAB.18 (ADR-0204): the RENDERER hosts a direct-P2P share itself (RTCPeerConnection is renderer-only)
       // and can't write the audit log, so it reports its share/join lifecycle here. Fail-closed: the action is a
       // CLOSED set (recordCollabAudit refuses anything else) and the metadata is whitelisted - the renderer can
@@ -8457,6 +8509,7 @@ return Bun.serve({
       if (p === "/api/collab/audit" && req.method === "POST") {
         const b = await readBody<{ action?: unknown; meta?: unknown }>(req);
         const ok = recordCollabAudit(b.action, b.meta);
+        if (ok && b.action === "share_started") collabShareEnded = null; // P-COLLAB.22: a direct share started
         return json({ ok });
       }
       // P-COLLAB.7 (ADR-0193): the "be the relay" toggle - host the embedded relay on this device.
@@ -8526,7 +8579,7 @@ return Bun.serve({
       // P-GOAL.10 (ADR-0055): cross-run evaluation — success rate / avg iters / failure breakdown + recent runs.
       if (p === "/api/goal/stats") return json({ ok: true, data: backend.loopRunStats() });
       // P-GOAL.12 (ADR-0057): Pre-Flight Audit — git scopes for the picker, and the readiness/design pass.
-      if (p === "/api/goal/scopes") return json({ ok: true, data: backend.loopScopes() });
+      if (p === "/api/goal/scopes") return json({ ok: true, data: await backend.loopScopes() });
       if (p === "/api/goal/preflight" && req.method === "POST") {
         const b = await readBody<Record<string, unknown>>(req);
         const spec = {

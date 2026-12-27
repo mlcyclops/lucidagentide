@@ -239,7 +239,7 @@ describe("what another build wrote", () => {
     mkdirSync(dir, { recursive: true });
     const entry = (ref: string): Record<string, unknown> => ({
       ref, label: ref, kind: "pat", source: "typed", addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`,
-      host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
+      region: "eu-1", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
     });
     const written = { git_pat_a: entry("git_pat_a"), git_pat_b: entry("git_pat_b"), git_pat_c: entry("git_pat_c") };
     writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
@@ -247,12 +247,12 @@ describe("what another build wrote", () => {
     // Another entry changes, one gets a new label, one a new value.
     updateVault(dir, { set: { other: "another-secret-0002", git_pat_b: "value-of-git_pat_b-0001", git_pat_c: "a-new-value-0003" }, del: [], meta: { git_pat_b: { label: "B" } } });
     const now = stored(dir, key);
-    const unknown = { host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null };
+    const unknown = { region: "eu-1", zeta: { deep: [1, 2] }, alpha: null };
     expect(now.git_pat_a).toMatchObject(unknown);
     expect(now.git_pat_b).toMatchObject({ ...unknown, label: "B" });
-    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "host", "zeta"]); // after the known fields, by name
+    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "region", "zeta"]); // after the known fields, by name
     for (const name of Object.keys(unknown)) expect(now.git_pat_c).not.toHaveProperty(name);
-    expect(now.other).not.toHaveProperty("host");
+    expect(now.other).not.toHaveProperty("region");
     // The metadata for the UI has the known fields only.
     expect(Object.keys(metaOf(readVault(dir).entries.git_pat_a!)).sort()).toEqual(["addedAt", "kind", "label", "last4", "ref", "source", "updatedAt"]);
     // A write that changes nothing writes nothing.
@@ -372,6 +372,136 @@ describe("real OS backend", () => {
     expect(readVault(dir).secrets).toEqual(MAP);
     expect(vaultStatus(dir)).toEqual({ custody: "dpapi", state: "ok" });
     for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8")).not.toContain("ROUNDTRIP");
+  });
+});
+
+describe("a keyring that does not store a new key", () => {
+  const leftLocks = (dir: string): string[] => readdirSync(dir).filter((n) => n.endsWith(".lock"));
+  /** The engine's start: the keyring is read in the background, and it has said that there is no key yet. */
+  async function started(store: OsKeyStore): Promise<string> {
+    const dir = scratch();
+    useStore(store);
+    readKeyringInBackground(() => {});
+    vaultStatus(dir);
+    expect(await keyringAnswered(dir, 1000)).toBe(true);
+    return dir;
+  }
+  /** Reads as GET /api/jobs makes them, and how long the slowest one took. */
+  function reads(dir: string, n = 5): { keys: (Buffer | null)[]; slowestMs: number } {
+    const keys: (Buffer | null)[] = [];
+    let slowestMs = 0;
+    for (let i = 0; i < n; i++) { const t = performance.now(); keys.push(vaultDerivedKey(dir, "jobs")); slowestMs = Math.max(slowestMs, performance.now() - t); }
+    return { keys, slowestMs };
+  }
+
+  test("a store that never answers is asked once, and no read waits for it", async () => {
+    const base = fakeStore();
+    const never = Promise.withResolvers<boolean>();
+    let later = 0;
+    const dir = await started({ ...base, readLater: async () => base.read(), create: (k) => base.create(k), createLater: () => { later++; return never.promise; } });
+    const during = reads(dir);
+    expect(during.keys.every((k) => k === null)).toBe(true);
+    expect(during.slowestMs).toBeLessThan(100);
+    expect([later, base.creates]).toEqual([1, 0]);
+    expect(() => put(dir, MAP)).toThrow(/has not answered yet/); // a save says so and can be made again
+    never.resolve(false); // its limit
+    await Bun.sleep(0);
+    const after = reads(dir);
+    expect(after.keys.every((k) => k === null)).toBe(true);
+    expect(after.slowestMs).toBeLessThan(100);
+    expect([later, base.creates]).toEqual([1, 0]);
+    expect(leftLocks(dir)).toEqual([]);
+    // The user saves a key: that asks again, and what the reads need is there.
+    put(dir, MAP);
+    expect(base.creates).toBe(1);
+    expect(Buffer.isBuffer(vaultDerivedKey(dir, "jobs"))).toBe(true);
+  });
+
+  test("a store that answers later: the reads get the key once it is there, made once", async () => {
+    const base = fakeStore();
+    const answer = Promise.withResolvers<void>();
+    let later = 0;
+    const dir = await started({ ...base, readLater: async () => base.read(), create: (k) => base.create(k), createLater: async (k) => { later++; await answer.promise; return base.create(k); } });
+    expect(reads(dir).keys.every((k) => k === null)).toBe(true);
+    expect(leftLocks(dir).sort()).toEqual(["master.lock", "secrets.lock"]); // no other engine makes a key meanwhile
+    answer.resolve();
+    await Bun.sleep(0);
+    const [one, two] = reads(dir, 2).keys;
+    expect(Buffer.isBuffer(one) && one.equals(two!)).toBe(true);
+    expect([later, base.creates]).toEqual([1, 1]);
+    expect(leftLocks(dir)).toEqual([]);
+  });
+
+  test("a read does not wait for the lock of another engine that is making the key", async () => {
+    const base = fakeStore();
+    const dir = await started({ ...base, readLater: async () => base.read(), create: (k) => base.create(k), createLater: async (k) => base.create(k) });
+    const lock = join(dir, "secrets.lock");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+    const during = reads(dir);
+    expect(during.keys.every((k) => k === null)).toBe(true);
+    expect(during.slowestMs).toBeLessThan(100);
+    expect(base.creates).toBe(0);
+    rmSync(lock);
+    expect(vaultDerivedKey(dir, "jobs")).toBeNull(); // starts making the key
+    await Bun.sleep(0);
+    expect(Buffer.isBuffer(vaultDerivedKey(dir, "jobs"))).toBe(true);
+    expect(base.creates).toBe(1);
+    // A key that is there is read while another engine holds the lock for a save.
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+    const saved = reads(dir);
+    expect(saved.keys.every((k) => Buffer.isBuffer(k))).toBe(true);
+    expect(saved.slowestMs).toBeLessThan(100);
+    rmSync(lock);
+  });
+
+  test("without the background a refused key is not asked for again by a read", () => {
+    const base = fakeStore();
+    let asked = 0;
+    const dir = scratch();
+    useStore({ ...base, create: () => { asked++; return false; } });
+    expect(reads(dir).keys.every((k) => k === null)).toBe(true);
+    expect(asked).toBe(1);
+    expect(() => put(dir, MAP)).toThrow(/refused to store/);
+    expect(asked).toBe(2);
+  });
+
+  // The real libsecret store with a stand-in for its tool on PATH: the key reaches the tool on stdin and never on argv.
+  test.skipIf(process.platform !== "linux")("the real store hands the key to its tool in the background", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "lucid-vault-tool-"));
+    dirs.push(bin);
+    const kept = join(bin, "kept"), argv = join(bin, "argv");
+    writeFileSync(join(bin, "secret-tool"), `#!/bin/sh\necho "$@" >> "${argv}"\ncase "$1" in\n  store) cat > "${kept}" ;;\n  lookup) [ -f "${kept}" ] && cat "${kept}" || exit 1 ;;\n  search) exit 0 ;;\nesac\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const dir = scratch();
+      _setVaultBackendForTest(null);
+      readKeyringInBackground(() => {});
+      vaultStatus(dir);
+      expect(await keyringAnswered(dir, 5000)).toBe(true);
+      expect(vaultDerivedKey(dir, "jobs")).toBeNull();
+      for (let i = 0; i < 100 && !existsSync(kept); i++) await Bun.sleep(20);
+      await Bun.sleep(50);
+      const key = vaultDerivedKey(dir, "jobs");
+      expect(Buffer.isBuffer(key)).toBe(true);
+      const stored = readFileSync(kept, "utf8");
+      expect(Buffer.from(stored, "base64")).toHaveLength(32);
+      expect(readFileSync(argv, "utf8")).not.toContain(stored);
+      expect(readFileSync(argv, "utf8").split("\n").filter((l) => l.startsWith("store "))).toHaveLength(1);
+      expect(leftLocks(dir)).toEqual([]);
+    } finally { process.env.PATH = path; }
+  });
+
+  test("no key is made in the background over sealed data", async () => {
+    const base = fakeStore();
+    let later = 0;
+    const dir = await started({ ...base, readLater: async () => base.read(), create: (k) => base.create(k), createLater: async () => { later++; return true; } });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${SECRETS_FILE}.unreadable-1`), "{}");
+    expect(reads(dir).keys.every((k) => k === null)).toBe(true);
+    expect(later).toBe(0);
+    expect(leftLocks(dir)).toEqual([]);
   });
 });
 

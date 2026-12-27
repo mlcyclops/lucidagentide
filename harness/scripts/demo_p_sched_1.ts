@@ -58,7 +58,7 @@ function harness(o: { lanes?: SchedulerLaneView[]; busy?: Set<string>; exists?: 
     prompt: o.prompt ?? (async (laneId, text) => { log.prompts.push(`${laneId}:${text}`); }),
     recover: async (hit) => { log.recovered.push(`${hit.name}@${hit.cwd} ${hit.model} ${hit.sessionId}`); const l = { id: "lane-new", name: hit.name, cwd: hit.cwd, model: hit.model ?? "", status: "done", autoApprove: false }; lanes.push(l); return { ok: true, lane: l }; },
     ledgerLookup: () => ({ laneId: "lane-old", name: "Lane A", cwd: "C:\\work\\a", model: "anthropic/claude-haiku-5-5", sessionId: "sess-1" }),
-    setAuto: (id, on) => { log.auto.push(`${id}=${on}`); },
+    setModel: async () => ({ ok: true }), setAuto: (id, on) => { log.auto.push(`${id}=${on}`); },
     cancel: () => {},
     audit: (e) => { log.audit.push(e.outcome); },
     now: () => clock,

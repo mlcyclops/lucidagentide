@@ -105,6 +105,8 @@ const RAW: Record<string, string> = {
   mic: P("M12 4.5a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 12 4.5z") + P("M6.5 11a5.5 5.5 0 0 0 11 0") + P("M12 16.5v3") + P("M9 19.5h6"),
   // P-VOICE.1: speaker / read-aloud (text-to-speech) — cone + two sound waves
   volume: P("M5 9.5h3l4-3v11l-4-3H5z") + P("M15 9a4 4 0 0 1 0 6") + P("M17.5 7a7 7 0 0 1 0 10"),
+  // P-PREVIEW.MUTE1: the same speaker, silenced
+  volumeOff: P("M5 9.5h3l4-3v11l-4-3H5z") + P("M15.5 9.8l4.4 4.4") + P("M19.9 9.8l-4.4 4.4"),
   // P-REPORT.1: engineering reports — a document (folded corner) with two text lines
   report: P("M6.5 4.5h7l4 4v10.5a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-13.5a1 1 0 0 1 1-1z") + P("M13.5 4.5v4h4") + P("M8.8 12.5h6.4") + P("M8.8 15.3h6.4"),
   // P-REPORT.2: archive (box + lid + handle), restore (counter-clockwise arrow). `trash` already exists.

@@ -1083,7 +1083,7 @@ fn covers(entry: &str, host: &str, port: f64) -> bool {
     let (want, want_port) = split_host_port(entry);
     #[expect(
         clippy::float_cmp,
-        reason = "ports are whole numbers, compared exactly as the TS does"
+        reason = "ports are whole numbers, compared exactly"
     )]
     let port_ok = want_port.is_none_or(|p| p == port);
     !want.is_empty() && want == bare_host(host) && port_ok
