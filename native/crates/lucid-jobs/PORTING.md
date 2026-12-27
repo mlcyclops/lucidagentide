@@ -8,6 +8,8 @@
 | src/goal_verdict.rs | desktop/goal_verdict.ts | b70f0b0039764371856de965c639e1a93aea8b65 |
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
+| src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/goal_memory.rs (reading side only) | desktop/goal_memory.ts | 9954609c156a6fb0c135287634bde3bd9b521120 |
 
 ## Test mapping
 
@@ -99,6 +101,21 @@ in JS (`"\u00e9passed"`), `-0` printing in `format_tokens`, `Math.max/min` NaN p
 `String()` of array, object and big-number reasons, `Number(" 2.5 ")` text coercion, nbsp in cron whitespace.
 Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin JS `toLowerCase` and `trim` behavior.
 
+### Report stores (tests/ts_reports_differential.rs, native/fixtures/lucid-jobs/reports.json)
+
+Regenerate from the repo root with a home of its own: `HOME=$(mktemp -d) bun native/crates/lucid-jobs/diff/gen_reports.ts`.
+The generator builds file trees (links, FIFOs, a file over 8 MiB, mtimes to the nanosecond), calls the TypeScript and
+records `JSON.stringify` of each answer; Rust builds the same trees and compares the same text. Unix only.
+
+| Rust public function | Test | Cases |
+| --- | --- | --- |
+| `summarize_report` | `summaries_match_the_typescript` | 21 |
+| `BriefStore::list`, `read`, `archive`, `restore`, `delete`, `list_goal_reports`, `read_goal_report` | `stores_answer_as_the_typescript_does` | 9 trees, 70 calls |
+
+`desktop/goal_memory.test.ts` tests of the reading side are in the fixture: titles and outcomes, newest first, a
+traversal rel, links at `.omp`, `loops`, `archived` and the file, a linked workspace, the linked `.omp` of the home
+folder, a FIFO and the 8 MiB cap. `report_store.ts` has no tests of its own.
+
 ## Behavior notes
 
 - cron: time functions take `&jiff::Zoned`; its time zone stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `at` (jiff `compatible` disambiguation): a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
@@ -113,6 +130,10 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 - An empty `fields.minute` (only reachable by building `CronFields` by hand) returns `None` where JS would yield an Invalid Date.
 
 ## Not ported / known gaps
+
+- goal_memory: only listing and reading reports. Writing memory files, reports and the run log, moving and deleting
+  reports, resuming and `recoverHalfMoves` stay in TypeScript with the group `center`, which owns `.omp/loops`.
+- report_store: `saveBrief` is not ported; the routes that save briefs are still answered by TypeScript.
 
 - goal_verdict reads the reply with `lucid_base::json::parse`: a lone surrogate escape reads as U+FFFD, like `JSON.parse`. A number past a double (`1e999`) or nesting past 127 cannot be held, and the reply is "not done" without the keyword guess (JS would read it, and could say done). Exact JS `Number` text for integers above 2^53 follows the f64 value.
 - `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.

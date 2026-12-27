@@ -11,7 +11,7 @@ still has to show the result of each row. The rows of the controls and views tha
 The format is the inventory's, so `bun tools/parity_inventory_check.ts docs/parity/engine-behaviors.md` checks
 this file too.
 
-Rows: 1300. Parity: 0. Partial: 4. Missing: 1296. Retired: 0.
+Rows: 1300. Parity: 0. Partial: 5. Missing: 1295. Retired: 0.
 
 ## SHELL (5 rows)
 
@@ -1112,7 +1112,7 @@ Rows: 1300. Parity: 0. Partial: 4. Missing: 1296. Retired: 0.
 | ENGINE-131 | Export STIG Viewer checklist `<label>-crosswalk.ckl` and eMASS POA&M CSV `<label>-poam.csv` | Control, Reports > Security exports, `desktop/dev.ts:3568-3581` /api/brief/ckl, /api/brief/poam |  | missing | no | no | no |
 | ENGINE-132 | Per-turn Model-Evaluation report saved to Reports; settled turn shows "Open in Reports" | Control, Chat settled turn > evaluation report, `desktop/dev.ts:3582-3619` /api/eval/report |  | missing | no | no | no |
 | ENGINE-133 | Cross-run "Model Evaluation Rollup" report with per-model metrics and latency p50/p95 | Control, Reports > rollup, `desktop/dev.ts:3620-3643` /api/eval/rollup |  | missing | no | no | no |
-| ENGINE-134 | Reports list (loop AARs + briefs, newest first), open report, Archive view, archive/restore, permanent delete only of archived | Panel, Reports panel, `desktop/dev.ts:3644-3674` /api/reports, /api/report, /archive, /restore, /delete |  | missing | no | no | no |
+| ENGINE-134 | Reports list (loop AARs + briefs, newest first), open report, Archive view, archive/restore, permanent delete only of archived | Panel, Reports panel, `desktop/dev.ts:3644-3674` /api/reports, /api/report, /archive, /restore, /delete | `lucid-engine/src/reports.rs:131` plan, `:226` answer, `:288` change; `lucid-jobs/src/report_store.rs:68`, `lucid-jobs/src/goal_memory.rs:75`; tests `reports_door.rs:151`, `reports_live.rs:423`, `ts_reports_differential.rs:217` | partial: archive, restore and delete of a loop report stay in TypeScript (group `center`) | no | no | yes |
 | ENGINE-135 | Send report to knowledge graph into personal/work/cui compartment | Control, Reports > report > add to KG, `desktop/dev.ts:3675-3686` /api/report/to-kg |  | missing | no | no | no |
 | ENGINE-136 | Workspace code graph view (file import graph or symbol call graph), ingest/re-sync | View, Knowledge/code graph panel > ingest, `desktop/dev.ts:3687-3701` /api/codegraph |  | missing | no | no | no |
 | ENGINE-137 | Expose code graph to agent (`codegraph_query` tool) toggle; restarts agent | Setting, Code graph panel toggle, `desktop/dev.ts:3702-3707` /api/codegraph/agent |  | missing | no | no | no |

@@ -20,6 +20,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
@@ -31,6 +32,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -159,14 +161,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Start(_) => EngineState::Down("it is starting".to_owned()),
     };
     let (state, engine) = watch::channel(begin);
-    let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
-    // A task of its own: nothing the supervisor does may hold up a request.
-    let door = tokio::spawn(door.serve(listener));
-    match target {
-        Target::Attach(_) => stop.await,
+    let mut door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
+    let start = match target {
+        Target::Attach(_) => None,
         Target::Start(command) => {
-            let folder = data_folder().ok_or("there is no home folder")?;
-            let nonce = nonce()?;
             let (first, told) = match told {
                 Some(told) => (FirstStart::GiveUp, told),
                 // As an engine does that is given no token.
@@ -178,6 +176,26 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     },
                 ),
             };
+            // It does not know the token of an engine it attaches to, so it answers for no group then.
+            if let Some(home) = std::env::home_dir() {
+                let config = reports::Config::new(
+                    home,
+                    command.folder.clone(),
+                    |name| std::env::var(name).ok(),
+                    told.main_token.clone(),
+                );
+                door = door.with_reports(Arc::new(Reports::new(config)));
+            }
+            Some((command, first, told))
+        }
+    };
+    // A task of its own: nothing the supervisor does may hold up a request.
+    let door = tokio::spawn(door.serve(listener));
+    match start {
+        None => stop.await,
+        Some((command, first, told)) => {
+            let folder = data_folder().ok_or("there is no home folder")?;
+            let nonce = nonce()?;
             let old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,

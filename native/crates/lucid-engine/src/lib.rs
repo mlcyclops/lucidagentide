@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
-//! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
+//! (`desktop/dev.ts`) on a socket file. It passes every request on, except those of a group the owner table gives to
+//! this program and that it serves: so far part of the group `reports` ([`reports`]).
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and
 //! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
@@ -31,6 +32,7 @@ pub mod owners;
 pub mod parent;
 pub mod proof;
 pub mod proxy;
+pub mod reports;
 pub mod start_line;
 
 use log::log;

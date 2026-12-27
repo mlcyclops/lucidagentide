@@ -3035,6 +3035,8 @@ dependencies = [
  "hyper-util",
  "libc",
  "lucid-base",
+ "lucid-jobs",
+ "lucid-settings",
  "lucid-shell",
  "rustix 1.1.6",
  "serde",
@@ -3076,6 +3078,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "lucid-base",
+ "rustix 1.1.6",
  "serde_json",
 ]
 

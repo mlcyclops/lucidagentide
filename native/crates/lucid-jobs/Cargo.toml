@@ -11,5 +11,11 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 lucid-base.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
 [lints]
 workspace = true
