@@ -465,7 +465,9 @@ and is not a port target. What is already merged in Rust stays. The routes the k
 
 - Hooks and tools inside omp: `harness/omp/`, `harness/hooks/`, `harness/tools/`. The scanner and the gate decision
   move to Rust.
-- Terminal launcher and hub: `harness/launcher/`.
+- The terminal hub and what only Bun can host: `harness/launcher/hub_*.ts`, and the subcommands `browser-relay
+  native-host`, `agent-firewall`, `kb` and `herd`, which the Rust `lucid` passes on to `lucid_acp.ts` (ADR-R012).
+  The rest of `harness/launcher/` is ported to `lucid-cli`.
 - Test and maintainer code, and the 43 engine sources the port plan counts as not needed.
 - Sources that serve only the kept pages (Agent Worlds, Knowledge World, visualizations, games, trainer, Creator
   Studio, guides), for example `kgw_*`, `creator_*` (not `creator_monitor.ts` or `creator_preamble.ts`),
