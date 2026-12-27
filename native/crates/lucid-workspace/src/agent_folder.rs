@@ -2792,9 +2792,11 @@ fn commit_state<H: FolderHost>(
         return Ok(moved);
     };
     let rules = PathRules::HOST;
-    let origin = match look(from)? {
-        There::Nothing => Origin::Gone,
-        There::Folder | There::Other => Origin::Here,
+    // Like `existsSync`: a link whose target is gone counts as gone.
+    let origin = match fs::metadata(from) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Origin::Gone,
+        Err(e) => return Err(e),
+        Ok(_) => Origin::Here,
     };
     let real = |p: &str| match before.get(p) {
         Some(real) => real.clone(),

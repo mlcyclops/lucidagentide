@@ -2048,6 +2048,25 @@ fn ts_agent_folder_paths_a_link_whose_target_is_gone_can_still_be_pointed_elsewh
 
 #[cfg(unix)]
 #[test]
+fn ts_agent_folder_paths_point_away_from_a_link_whose_target_is_gone_moves_main_too() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let moved = join(&r, "moved-by-hand");
+    put(&moved, "AGENTS.md", "x");
+    let app = join(&r, "app");
+    link(&join(&r, "gone"), &app);
+    let host = Fake::default().main_in(&app);
+    let done = run(&app, &moved, FolderMode::Point, &host).unwrap();
+    assert!(done.main_moved);
+    let seen = host.seen();
+    assert_eq!(
+        fwd(seen.settings.workspace.as_deref().unwrap()),
+        fwd(&moved)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn ts_agent_folder_paths_a_linked_home_keeps_the_tilde_spelling() {
     let t = tmp();
     let r = real_dir(&s(t.path()));
