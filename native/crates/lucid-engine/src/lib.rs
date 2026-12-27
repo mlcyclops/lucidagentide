@@ -24,6 +24,7 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod bundled;
 pub mod compare;
 pub mod engine;
 mod health;

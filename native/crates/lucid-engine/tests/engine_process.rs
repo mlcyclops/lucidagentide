@@ -391,6 +391,41 @@ async fn the_engine_runs_in_its_own_folder() {
     assert_ne!(cwd, real(&own), "not the folder the front door runs in");
 }
 
+/// The group `bundled` comes from `desktop/` in the engine's folder, for the UI token of the start line.
+#[tokio::test]
+async fn the_guides_come_from_the_desktop_folder_of_the_engine() {
+    let (data, install) = (Folder::new(), Folder::new());
+    let guide = install.0.join("desktop/renderer/guides/openai_plans.html");
+    std::fs::create_dir_all(guide.parent().expect("a folder")).expect("a folder");
+    std::fs::write(&guide, "guide").expect("written");
+    let watch = repo().join("desktop");
+    let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
+    let program = Program::spawn(
+        free_port(),
+        &data.0,
+        &install.0,
+        &engine,
+        &[],
+        Some(LINE),
+        &[],
+    )
+    .read();
+    program.until_up().await;
+    let mut client = Conn::open(program.addr).await;
+    let ask = |token: &str| {
+        format!(
+            "GET /api/guides HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {token}\r\n\r\n",
+            program.addr
+        )
+    };
+    let (code, _, body) = client.ask(ask("SECRET-main-token-of-this-start-0")).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(code, 200, "{body}");
+    let path = body["data"]["openai"].as_str().expect("the guide");
+    assert_eq!(Path::new(path), guide);
+    assert_eq!(client.ask(ask("SECRET-header")).await.0, 403);
+}
+
 #[tokio::test]
 async fn the_engine_ends_with_a_killed_front_door_and_the_next_one_waits_for_that() {
     let data = Folder::new();
