@@ -96,7 +96,7 @@ impl Host {
         self.inner.place(place, scale);
     }
 
-    /// Whether GTK has work. A program that does not call [`wait`] has to draw frames for it then.
+    /// Whether GTK has work. A program that does not call `wait` (Linux) has to draw frames for it then.
     pub fn needs_frames(&self) -> bool {
         #[cfg(target_os = "linux")]
         return self.inner.turns();
