@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
-//! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
+//! (`desktop/dev.ts`) on a socket file. It answers the group `bundled` itself ([`bundled`]) and passes every other
+//! request on.
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and
 //! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
@@ -21,6 +22,7 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod bundled;
 pub mod engine;
 mod health;
 mod line;

@@ -25,13 +25,15 @@ use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
 
+use crate::bundled::{Asked, Bundled};
 use crate::engine::{Engine, EngineState, NOT_IT};
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::log;
-use crate::owners::{Owner, OwnerTable, engine_path};
+use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::proof::CHALLENGE_HEADER;
 
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
@@ -129,6 +131,8 @@ pub struct FrontDoor {
     limits: Limits,
     late: Arc<Semaphore>,
     kept: Arc<Kept>,
+    /// The group `bundled`, for when the table gives it to this program.
+    bundled: Option<Arc<Bundled>>,
 }
 
 impl FrontDoor {
@@ -146,7 +150,16 @@ impl FrontDoor {
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             kept: Arc::default(),
+            bundled: None,
         }
+    }
+
+    /// Answers the routes of the group `bundled` with `bundled` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_bundled(mut self, bundled: Arc<Bundled>) -> Self {
+        self.bundled = Some(bundled);
+        self
     }
 
     /// Serves `listener`. Never returns.
@@ -208,7 +221,10 @@ impl FrontDoor {
                     };
                     async move {
                         let result = match started {
-                            Ok(exchange) => exchange.reply().await,
+                            Ok(Started::Passed(exchange)) => exchange.reply().await,
+                            Ok(Started::Own(answer)) => answer
+                                .await
+                                .unwrap_or_else(|e| Err(Refusal::Broken(e.to_string()))),
                             Err(refusal) => Err(refusal),
                         };
                         Ok::<_, std::convert::Infallible>(result.unwrap_or_else(|refusal| {
@@ -232,7 +248,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         label: &Arc<str>,
         talk: &Talk,
-    ) -> Result<Exchange, Refusal> {
+    ) -> Result<Started, Refusal> {
         if !is_allowed_request(&shape(&request), self.public_port) {
             return Err(Refusal::Forbidden);
         }
@@ -254,9 +270,18 @@ impl FrontDoor {
         if first == Some("internal") {
             return Err(Refusal::Forbidden);
         }
-        match self.owners.owner_of(request.method().as_str(), &path) {
-            Owner::Typescript => {}
-            Owner::Rust => return Err(Refusal::NotServed),
+        let group = self.owners.group_of(request.method().as_str(), &path);
+        if group.map(Group::owner) == Some(Owner::Rust) {
+            let bundled = self
+                .bundled
+                .as_ref()
+                .filter(|_| group.is_some_and(|g| g.name() == "bundled"))
+                .ok_or(Refusal::NotServed)?;
+            return Ok(Started::Own(answer_bundled(
+                Arc::clone(bundled),
+                &request,
+                path,
+            )));
         }
         let mut state = self.engine.clone();
         let engine = match &*state.borrow_and_update() {
@@ -291,8 +316,31 @@ impl FrontDoor {
             kept: Arc::clone(&self.kept),
         };
         tokio::spawn(delivery.run(Request::from_parts(parts, body), reply, left));
-        Ok(Exchange { answer, line })
+        Ok(Started::Passed(Exchange { answer, line }))
     }
+}
+
+/// What became of a request: it is on its way to the engine, or this program is making the answer.
+enum Started {
+    Passed(Exchange),
+    Own(Own),
+}
+
+type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
+
+/// This program's own answer to a request of the group `bundled`. The body of the request is not read.
+fn answer_bundled<B>(bundled: Arc<Bundled>, request: &Request<B>, path: String) -> Own {
+    let query = request.uri().query().map(str::to_owned);
+    let token = joined(request.headers(), "x-lucid-token");
+    tokio::spawn(async move {
+        let asked = Asked {
+            path: &path,
+            query: query.as_deref(),
+            token: token.as_deref(),
+        };
+        let answer = bundled.answer(asked).await.ok_or(Refusal::NotServed)?;
+        Ok(answer.map(Either::Left))
+    })
 }
 
 /// A request on its way. Dropping it, or the reply it gives before its end, closes the connection to the engine.
@@ -419,22 +467,24 @@ fn reply(status: StatusCode, content_type: &'static str, body: String) -> Respon
 
 /// What the guard reads of a request.
 fn shape<B>(request: &Request<B>) -> ReqShape {
-    // Several values for one name are joined, as `Headers.get` does; for Host and Origin that never matches.
-    let get = |name: HeaderName| {
-        let values: Vec<_> = request
-            .headers()
-            .get_all(name)
-            .iter()
-            .map(|v| String::from_utf8_lossy(v.as_bytes()))
-            .collect();
-        (!values.is_empty()).then(|| values.join(", "))
-    };
+    // For Host and Origin a joined value never matches.
+    let get = |name: HeaderName| joined(request.headers(), name);
     ReqShape {
         method: request.method().as_str().to_owned(),
         host: get(header::HOST),
         origin: get(header::ORIGIN),
         content_type: get(header::CONTENT_TYPE),
     }
+}
+
+/// The values of a header, joined as `Headers.get` does.
+fn joined(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<String> {
+    let values: Vec<_> = headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()))
+        .collect();
+    (!values.is_empty()).then(|| values.join(", "))
 }
 
 /// Removes the headers that speak about one connection only. `Transfer-Encoding` stays: it says how the body that

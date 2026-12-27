@@ -4,7 +4,7 @@
     {
       "name": "bundled",
       "step": 0,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/guides",
         "ANY /vendor/monaco-worker.js",

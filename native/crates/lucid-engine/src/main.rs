@@ -4,14 +4,16 @@
 //! `lucid-engine-rs --port N --engine-folder DIR -- PROGRAM ARGS...`
 //!
 //! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a socket file, keeps it running and passes every
-//! request on to it. DIR is where the engine is installed and becomes its process folder. PROGRAM has to be the engine
+//! request on to it that the owner table does not give to this program. DIR is where the engine is installed and becomes
+//! its process folder; the files of the group `bundled` are read from `DIR/desktop`. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
 //! With `LUCID_ENGINE_HANDOFF=stdin` it is told the tokens as one line on its standard input
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
-//! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
+//! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
+//! no folder and no UI token, so it answers the routes this program owns with 501.
 
 use std::cell::Cell;
 use std::error::Error;
@@ -20,9 +22,11 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::bundled::Bundled;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -159,14 +163,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Start(_) => EngineState::Down("it is starting".to_owned()),
     };
     let (state, engine) = watch::channel(begin);
-    let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
-    // A task of its own: nothing the supervisor does may hold up a request.
-    let door = tokio::spawn(door.serve(listener));
-    match target {
-        Target::Attach(_) => stop.await,
+    let mut door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
+    let started = match &target {
+        Target::Attach(_) => None,
         Target::Start(command) => {
-            let folder = data_folder().ok_or("there is no home folder")?;
-            let nonce = nonce()?;
             let (first, told) = match told {
                 Some(told) => (FirstStart::GiveUp, told),
                 // As an engine does that is given no token.
@@ -178,6 +178,18 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     },
                 ),
             };
+            // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
+            let desktop = command.folder.join("desktop");
+            door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
+            Some((first, told))
+        }
+    };
+    // A task of its own: nothing the supervisor does may hold up a request.
+    let door = tokio::spawn(door.serve(listener));
+    match (target, started) {
+        (Target::Start(command), Some((first, told))) => {
+            let folder = data_folder().ok_or("there is no home folder")?;
+            let nonce = nonce()?;
             let old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
@@ -187,6 +199,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let sockets = SocketFolder::new(&folder, port)?;
             supervise(command, first, what, sockets, old, state, stop).await?;
         }
+        _ => stop.await,
     }
     if let Some(helpers) = helpers.take() {
         // Free for the next start of the app.
