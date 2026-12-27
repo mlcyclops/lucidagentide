@@ -7241,3 +7241,13 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## P-AUTO.FULL2: Agent can run in full auto, and full auto covers sub-agents (ADR-0865)
+- **shipped (2026-12-25):** the mode picker's Agent opens Agent and Full auto; full auto asks about nothing in the main chat as in Fleet, sub-agents run their commands instead of being refused, and a bolt on the model badge shows it; `make demo-P-AUTO.FULL2`.
+- **stubbed:** nothing.
+- **next:** the /goal dial holds in Shell only; its other rows are P-GOAL.DIAL2.
+
+## P-GOAL.DIAL2: every row of the /goal dial holds (ADR-0866)
+- **shipped (2026-12-25):** edits, deletes, web pages, searches and sub-agents of a `/goal` stop at their row of the dial, for its sub-agents too; unmoved rows let a goal write, look things up and delegate, and delete nothing; `make demo-P-GOAL.DIAL2`.
+- **stubbed:** nothing.
+- **next:** nothing planned.

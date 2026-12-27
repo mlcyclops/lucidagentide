@@ -20,8 +20,9 @@
 // The store is a single JSON array at `<workspace>/.omp/automations.json`, confined via pathWithin and
 // fully fail-safe: any read/parse/write error degrades to "no automations", never throws into the loop.
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathWithin } from "./path_guard.ts";
 
 export type Cadence =
@@ -172,6 +173,14 @@ export function deleteAutomation(workspace: string, id: string): boolean {
   const next = list.filter((a) => a.id !== id);
   if (next.length === list.length) return false;
   return writeAutomations(workspace, next);
+}
+
+/** P-AUTO.FULL2 (ADR-0865): what the user's "full auto" for a schedule stands for: this folder, this id, this text and
+ *  this cadence. The choice is kept in the user's settings, not in the workspace file: a file that comes with a cloned
+ *  folder cannot hold it, and a schedule whose text or time was changed in the file has lost it. */
+export function automationDigest(workspace: string, a: Automation): string {
+  const c = a.cadence.kind === "interval" ? a.cadence.everyMin : a.cadence.hhmm;
+  return createHash("sha256").update(JSON.stringify([resolve(workspace), a.id, a.goal, a.condition, a.command ?? "", a.maxIters, a.cadence.kind, c])).digest("hex");
 }
 
 /** PURE: is this automation due to run at `now` (ms)? Disabled ⇒ never. The timer calls this each tick. */

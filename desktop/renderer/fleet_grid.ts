@@ -2648,6 +2648,7 @@ export function autoRiskModal(onAccept: (allLanes: boolean) => void): void {
       <h2 class="modal-title" id="fleetAutoRiskTitle">Enable full auto-mode?</h2>
       <p class="modal-desc">Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.</p>
       <p class="modal-desc">LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.</p>
+      <p class="modal-desc">Whoever you give an edit link to a shared session can use it too, your phone included.</p>
       <p class="modal-desc">By enabling it you accept the risk of the commands the agent chooses to run.</p>
       <label class="fleet-auto-all"><input type="checkbox" data-auto-all /><span>Apply to all agents, including new ones</span></label>
       <div class="modal-actions">

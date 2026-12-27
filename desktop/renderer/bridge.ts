@@ -585,7 +585,10 @@ export interface EvalReportTurn {
 }
 export interface EvalReportResult { kind: string; id: string; rel: string | null; title: string }
 export interface ModeOption { id: string; name: string; description?: string }
-export interface ModeState { available: ModeOption[]; current: string; ui?: "agent" | "creator" | "ask" | "plan"; permissionMode?: "auto" | "ask" }
+/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, was its risk accepted before, and do prompts from an edit link follow it. */
+export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: FullAutoState }
+export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
+export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
 export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
@@ -867,10 +870,12 @@ export interface Automation {
   id: string; goal: string; condition: string; command?: string; maxIters: number;
   cadence: Cadence; enabled: boolean; createdAt: number; lastRunAt?: number; lastResult?: string;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; // P-AUTO.FULL2: the user put this schedule in full auto
 }
 export interface AutomationSpec {
   goal: string; condition?: string; command?: string; maxIters?: number; cadence: Cadence;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; acceptRisk?: boolean; // P-AUTO.FULL2
 }
 // P-GOAL.6: the /goal checker-model picker state.
 export interface ModelOption { value: string; name?: string; description?: string }
@@ -1271,6 +1276,7 @@ export interface LucidBridge {
   automations(): Promise<Automation[] | null>;
   automationCreate(spec: AutomationSpec): Promise<Automation | null>;
   automationEnable(id: string, enabled: boolean): Promise<Automation | null>;
+  automationFullAuto(id: string, on: boolean, acceptRisk: boolean): Promise<Automation | null>;
   automationDelete(id: string): Promise<unknown>;
   automationRun(id: string, onEvent: (e: ChatEvent) => void): Promise<void>;
   // P-GOAL.6 (ADR-0048): the loop's checker-model picker (auto recommendation + override).
@@ -1293,7 +1299,8 @@ export interface LucidBridge {
   setMode(modeId: string): Promise<ModeState | null>;
   // P-ACP.3: the composer's Plan/Ask/Agent + answering a forwarded permission request.
   // CREATOR-0: `creator` is offered only in a Creator build; the backend folds it to `agent` elsewhere.
-  setUiMode(uiMode: "agent" | "creator" | "ask" | "plan"): Promise<ModeState | null>;
+  setUiMode(uiMode: UiModeId, acceptRisk?: boolean): Promise<ModeState | null>;
+  setGuestFullAuto(on: boolean): Promise<FullAutoState | null>;
   respondPermission(id: string, optionId: string | null): Promise<unknown>;
   // P-ACP.4: Stop the in-flight turn (interrupt reply + tool calls).
   cancelChat(): Promise<unknown>;
@@ -1903,7 +1910,7 @@ export interface LucidBridge {
   // limit, and the 8-note-per-target cap). ADR-0414: `live` marks the user's own push, which the engine
   // refuses as `idle` when the turn is not running. Never rejects: a refusal resolves with the engine's
   // typed code + reason, and a transport failure with code "unreachable", so the caller can say which.
-  interject(target: string, text: string, opts?: { live?: boolean }): Promise<InterjectResult>;
+  interject(target: string, text: string, opts?: { live?: boolean; guest?: boolean }): Promise<InterjectResult>;
   /** P-LIVENESS.1 (ADR-0418): end only the processes the open call of `target` ("master" or a laneId)
    *  started; the agent gets a note and the turn continues. Null on transport failure. */
   stopCall(target: string): Promise<{ ok: boolean; stopped: string[]; reason: string } | null>;
@@ -2435,6 +2442,7 @@ export const bridge: LucidBridge = {
   automations: () => getData("/api/automations"),
   automationCreate: (spec) => post("/api/automations", spec),
   automationEnable: (id, enabled) => post("/api/automations/enable", { id, enabled }),
+  automationFullAuto: (id, on, acceptRisk) => post("/api/automations/full-auto", { id, on, acceptRisk }),
   automationDelete: (id) => post("/api/automations/delete", { id }),
   automationRun: (id, onEvent) => streamNdjson("/api/automations/run", { id }, onEvent),
   checkerModel: () => getData("/api/checker-model"),
@@ -2447,7 +2455,8 @@ export const bridge: LucidBridge = {
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
   modes: () => getData("/api/modes"),
   setMode: (modeId) => post("/api/modes", { modeId }),
-  setUiMode: (uiMode) => post("/api/uimode", { uiMode }),
+  setGuestFullAuto: (on) => post("/api/collab/guest-auto", { on }),
+  setUiMode: (uiMode, acceptRisk) => post("/api/uimode", { uiMode, ...(acceptRisk ? { acceptRisk } : {}) }),
   respondPermission: (id, optionId) => post("/api/chat/permission", { id, optionId }),
   cancelChat: async () => {
     chatAbort?.abort();
@@ -3201,7 +3210,7 @@ export const bridge: LucidBridge = {
   // ADR-0414: NOT `post()`, which keeps only `data` and so turned every refusal into the same null.
   interject: async (target, text, opts) => {
     try {
-      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}) }) });
+      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}), ...(opts?.guest ? { guest: true } : {}) }) });
       const j = await r.json() as { ok?: unknown; code?: unknown; error?: unknown; data?: { pending?: unknown } };
       if (j?.ok === true) return { ok: true, pending: Number(j.data?.pending) || 0 };
       const reason = typeof j?.error === "string" && j.error ? j.error : "the engine refused the note";

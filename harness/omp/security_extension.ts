@@ -24,6 +24,7 @@ import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
 import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
+import { callGate } from "./call_gate.ts"; // P-AUTO.FULL2 (ADR-0865)
 import { webReadGate } from "./web_read_gate.ts"; // P-EGRESS.3 (ADR-0864)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
@@ -195,8 +196,9 @@ export default function securityExtension(pi: any): void {
     const isTask = toolName === "task"; // omp's subagent-spawn tool — gate + bind it to lineage
     if (!decision.block) {
       // P-EGRESS.3: omp opens a web address given as a path without asking anybody.
-      const web = await webReadGate(toolName, event?.input, ctx);
-      if (web) return web;
+      // P-AUTO.FULL2: omp has nobody to ask for a sub-agent, so the engine decides its commands here.
+      const no = await webReadGate(toolName, event?.input, ctx) ?? await callGate(toolName, event?.input, ctx);
+      if (no) return no;
       if (isTask) void recordTaskDispatch(decision); // dispatched: subagent run + sandbox profile
       if (text.trim()) void rememberActivity(toolName, text); // allow + remember (provenance/memory)
       return;

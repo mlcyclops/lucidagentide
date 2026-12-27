@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -168,6 +168,7 @@ import { hostedAnswerToKeep, startP2PHost, stopP2PHost, p2pHostActive, p2pHostSt
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
+import { DIAL_DEFAULT, ROW_TIER } from "../goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
@@ -357,7 +358,8 @@ const state = {
   config: [] as ConfigOption[],
   configCached: false, // P-IDE.1d: current config came from the local cache; live refresh pending
   configWarming: false, // P-IDE.1d: a warm cycle is in flight (session still starting); picker shows the spinner
-  uiMode: "agent" as "agent" | "creator" | "ask" | "plan", // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
+  uiMode: "agent" as UiModeId, // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
+  fullAuto: { allowed: true, accepted: false, guests: true }, // P-AUTO.FULL2: may it be chosen, was its risk accepted, do edit links follow it
   // CREATOR-0 (ADR-0279): this build's identity. Null until /api/build-info answers, and the ONLY thing
   // that may reveal a Creator surface - never a persisted setting, never a role.
   buildInfo: null as BuildInfoView | null,
@@ -2704,6 +2706,7 @@ async function resyncFromSession(): Promise<boolean> {
 }
 
 async function send(): Promise<void> {
+  const givenFrom = nextTurnFrom; nextTurnFrom = null; // for this send only: it must not stick to the user's next prompt
   if (agentTierApplying) { showToast({ title: "Confirming model change", desc: "Wait a moment for the engine to confirm the model before sending.", timeout: 2500 }); return; }
   const ta = $("#input") as HTMLTextAreaElement;
   const text = ta.value.trim();
@@ -2795,7 +2798,7 @@ async function send(): Promise<void> {
   const withFiles = fileIds.length ? fileIds : undefined;
   addMessage("user", text, atts, sentFiles);
   jumpToEnd(); // P-SCROLL.1: a prompt you just sent is always in view, and its reply follows
-  const turnFrom = nextTurnFrom; nextTurnFrom = null;
+  const turnFrom = givenFrom ?? guestPrompts.get(text) ?? null;
   p2pTeeUserTurn(sendText, turnFrom ?? undefined);
   const p2pShare = p2pHostActive() ? accessCounts(p2pHostStatus()?.participants ?? []) : undefined;
   const lane = isLaneTarget(state.composerTarget) ? state.composerTarget : null;
@@ -3758,7 +3761,7 @@ function releaseHeldPrompt(): void {
  *  next prompt (the turn had ended), staged at `at` (its old slot in the stack), or back in the input. */
 async function pushMidTurn(text: string, at = state.queuedItems.length): Promise<void> {
   const laneId = isLaneTarget(state.composerTarget) ? state.composerTarget.laneId : null;
-  const r = await bridge.interject(laneId ?? "master", text, { live: true });
+  const r = await bridge.interject(laneId ?? "master", text, { live: true, guest: guestPrompts.has(text) });
   if (r.ok) { addNoteChip(`Pushed mid-turn: ${text}`); return; }
   // The engine is the authority on whether the lane's turn runs. A missed `done` on the watch left this
   // flag set, and a send() with it set would open the chooser again for a turn that no longer exists.
@@ -6274,7 +6277,7 @@ async function enterAgentFlow(): Promise<void> {
   agentPrior = { model: state.model, uiMode: state.uiMode, autoSpeak: !!state.voice?.ttsAutoSpeak, conversation: !!state.voice?.ttsConversation };
   conversationArmed = false;
   lastSpokenGap = "";
-  if (state.uiMode !== "agent") void applyConfig("mode", "agent"); // full agent mode for the hands-free session
+  if (state.uiMode !== "agent" && state.uiMode !== "auto") void applyConfig("mode", "agent"); // full agent mode for the hands-free session
   await applyAgentTier().catch(() => {}); // Failed confirmation is surfaced by applyConfig; keep the previous model.
   if (!agentPrior || state.userRole !== "lucid-agent") return;
   await agentFlowStep();
@@ -15607,6 +15610,15 @@ function updateComposerTools(): void {
       pBtn.setAttribute("data-tip", "AskSage persona|Server-supplied role guidance - scanned before use");
     }
   }
+  // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
+  const badge = $("#modelBadge");
+  if (badge) {
+    const on = state.uiMode === "auto";
+    badge.classList.toggle("full-auto", on);
+    badge.setAttribute("data-tip", on ? "Full auto is on|The agent never asks. Click to change the model, mode or thinking." : "Model \u00b7 mode \u00b7 thinking|Click to choose");
+    if (!on) badge.querySelector(".mb-auto")?.remove();
+    else if (!badge.querySelector(".mb-auto")) badge.prepend(el(`<span class="mb-auto" role="img" aria-label="Full auto is on">${icon("bolt", 12)}</span>`));
+  }
   updateDatasetButton(); // ADR-0219: datasets chip visibility + count
   renderSessionMode();   // ADR-0219: CUI/Search toggle + violet banner (lockdown-gated)
 }
@@ -16514,9 +16526,9 @@ function openGoalForm(): void {
         </div>
         <div class="goal-ckr-why" id="goalCkrWhy"></div>
         <details class="goal-dial" id="goalDial">
-          <summary>${icon("shield", 13)} Speed vs risk <span class="goal-opt">per-command auto-run ceiling for this unattended run</span> ${goalInfoDot("Speed ↔ risk dial|The loop runs with no human to ask, so you set a STANDING posture per command type: how risky a command may be before it auto-runs. Slide left (green) for the safest, most-blocking run; right (red) to let more through. Anything past the dial is BLOCKED and logged in the After-Action Report. Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only with the dial at T4, full auto; your organization's policy can still block them.")}</summary>
+          <summary>${icon("shield", 13)} Speed vs risk <span class="goal-opt">per-command auto-run ceiling for this unattended run</span> ${goalInfoDot("Speed ↔ risk dial|The loop runs with no human to ask, so you set a STANDING posture per command type: how risky a command may be before it auto-runs. Slide left (green) for the safest, most-blocking run; right (red) to let more through. Anything past the dial is BLOCKED and logged in the After-Action Report, for its sub-agents too. Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only with the dial at T4, full auto; your organization's policy can still block them.")}</summary>
           <div class="goal-dial-grid" id="goalDialGrid"></div>
-          <div class="goal-dial-foot">${icon("info", 11)} Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only at T4, full auto. Default is the safest (T0) posture.</div>
+          <div class="goal-dial-foot">${icon("info", 11)} <span id="goalDialFoot">${state.uiMode === "auto" ? "Full auto is on, so this goal runs with every row at T4." : "Until you move a row, the goal may edit files, use the web and delegate, but runs read-only commands only and deletes nothing. Catastrophic commands (rm -rf, sudo, pipe-to-shell) run only at T4, full auto."}</span></div>
         </details>
       </section>
       <section class="goal-step" data-step="5">
@@ -16532,6 +16544,7 @@ function openGoalForm(): void {
           <span id="goalCadInterval" hidden><input id="goalCadEvery" class="prov-key goal-cadn" type="number" min="1" value="60" /><select id="goalCadUnit" class="prov-key goal-cadu"><option value="min">minutes</option><option value="hour">hours</option></select></span>
           <input id="goalCadTime" class="prov-key goal-cadt" type="time" value="09:00" hidden />
         </div>
+        <label class="share-check goal-auto-check" id="goalAutoRow" hidden><input type="checkbox" id="goalAutoOn" ${state.uiMode === "auto" ? "checked" : ""} /> <span><b>Run it in full auto</b> - each run uses every tool without asking, while nobody is at the desk. Off, it keeps to the limits a /goal has by default.</span></label>
         <details class="goal-eu">
           <summary>${icon("spark", 13)} Engineering Update <span class="goal-opt">exec brief + podcast · from your repo logs</span> ${goalInfoDot("Engineering Update (repo brief + podcast)|A curated executive brief and two-host podcast built from this repo's DECISIONS.md + PROGRESS.md - NOT the loop's After-Action Report (that appears in chat after a loop finishes). Pick an audio provider to turn the script into a downloadable WAV: Local TTS (Kokoro, air-gap, no key) or ChatGPT/OpenAI TTS (uses your OpenAI key). 'Script only' just writes the two-host script.")}</summary>
           <div class="goal-eu-body">
@@ -16623,6 +16636,7 @@ function openGoalForm(): void {
     const k = kindSel.value;
     ($("#goalCadInterval", ov) as HTMLElement).hidden = k !== "interval";
     ($("#goalCadTime", ov) as HTMLElement).hidden = k !== "daily";
+    ($("#goalAutoRow", ov) as HTMLElement).hidden = k === "off" || !state.fullAuto.allowed;
     render();
   };
   kindSel.addEventListener("change", syncCadence);
@@ -16721,14 +16735,18 @@ function openGoalForm(): void {
     close();
     void runGoalLoop({ goal, condition: command || goal, command: command || undefined, maxIters, budgetUsd, criteria, dial });
   });
-  $("#goalSave", ov)?.addEventListener("click", async () => {
+  $("#goalSave", ov)?.addEventListener("click", () => {
     const { goal, command, maxIters } = readSpec();
     if (!goal) { showToast({ tone: "warn", title: "Add a goal", desc: "An automation needs a goal to pursue.", timeout: 2400 }); return; }
     const cadence = readCadence();
     if (!cadence) return;
-    const a = await bridge.automationCreate({ goal, command: command || undefined, condition: command || goal, maxIters, cadence });
-    if (a) { showToast({ tone: "ok", title: "Automation saved", desc: "It's disabled until you enable it below.", timeout: 2600 }); void renderAutomations(ov, close); }
-    else showToast({ tone: "warn", title: "Could not save", desc: "Check the goal and schedule.", timeout: 2600 });
+    const fullAuto = state.fullAuto.allowed && ($("#goalAutoOn", ov) as HTMLInputElement).checked;
+    const save = async () => {
+      const a = await bridge.automationCreate({ goal, command: command || undefined, condition: command || goal, maxIters, cadence, fullAuto, acceptRisk: fullAuto });
+      if (a) { showToast({ tone: "ok", title: "Automation saved", desc: "It's disabled until you enable it below.", timeout: 2600 }); void renderAutomations(ov, close); }
+      else showToast({ tone: "warn", title: "Could not save", desc: "Check the goal and schedule.", timeout: 2600 });
+    };
+    if (fullAuto) withAutoRisk(() => void save()); else void save();
   });
   ($("#goalGoal", ov) as HTMLTextAreaElement)?.focus();
   // P-GOAL.4: offer to resume any loop that stopped without meeting its condition.
@@ -17684,6 +17702,15 @@ async function openPreflight(goalOv: HTMLElement): Promise<void> {
   });
 }
 
+/** P-AUTO.FULL2 (ADR-0865): the risk note of full auto, once for everything; after that `then` runs at once. */
+function withAutoRisk(then: () => void): void {
+  if (state.fullAuto.accepted) { then(); return; }
+  autoRiskModal((allLanes) => {
+    state.fullAuto = { ...state.fullAuto, accepted: true };
+    then();
+    if (allLanes) void bridge.fleetAuto({ on: true, acceptRisk: true }).catch(() => { /* Fleet shows its own state */ });
+  });
+}
 async function renderAutomations(ov: HTMLElement, close: () => void): Promise<void> {
   const sec = $("#goalAutoSec", ov); if (!sec) return;
   const list = await bridge.automations();
@@ -17697,6 +17724,7 @@ async function renderAutomations(ov: HTMLElement, close: () => void): Promise<vo
         <div class="ga-goal">${esc(a.goal.slice(0, 80))}</div>
         <div class="ga-meta">${icon("refresh", 10)} ${esc(cadLabel(a.cadence))}${a.lastResult ? ` · last: ${esc(a.lastResult.slice(0, 60))}` : " · not run yet"}</div>
       </div>
+      ${a.kind === "agent" || !state.fullAuto.allowed ? "" : `<button class="ga-auto" aria-pressed="${!!a.fullAuto}" data-tip="${a.fullAuto ? "Full auto is on|Each run uses every tool without asking. Click to put it back to the limits a /goal has by default." : "Full auto is off|Each run keeps to the limits a /goal has by default. Click to let it use every tool without asking."}">Full auto</button>`}
       <button class="ga-run" aria-label="Run now" data-tip="Run now">${icon("bolt", 12)}</button>
       <button class="ga-del" aria-label="Delete" data-tip="Delete">${icon("trash", 12)}</button>
     </div>`).join("");
@@ -17704,6 +17732,13 @@ async function renderAutomations(ov: HTMLElement, close: () => void): Promise<vo
     const id = (row as HTMLElement).dataset.id!;
     const a = list.find((x) => x.id === id)!;
     $(".ga-toggle", row as HTMLElement)?.addEventListener("click", async () => { await bridge.automationEnable(id, !a.enabled); void renderAutomations(ov, close); });
+    $(".ga-auto", row as HTMLElement)?.addEventListener("click", () => {
+      const set = async () => {
+        if (!(await bridge.automationFullAuto(id, !a.fullAuto, true))) showToast({ tone: "warn", title: "Not changed", desc: "The schedule keeps its setting.", timeout: 3000 });
+        void renderAutomations(ov, close);
+      };
+      if (a.fullAuto) void set(); else withAutoRisk(() => void set());
+    });
     $(".ga-del", row as HTMLElement)?.addEventListener("click", async () => { await bridge.automationDelete(id); void renderAutomations(ov, close); });
     $(".ga-run", row as HTMLElement)?.addEventListener("click", () => {
       close();
@@ -17725,18 +17760,23 @@ function loadGoalDial(): GoalDial {
   try { const v = JSON.parse(localStorage.getItem("lucid.goalDial") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 /** Build the slider matrix into #goalDialGrid and return a reader for the current dial. Persists to
- *  localStorage so the user's posture sticks across runs. Default = T0 (the safest, most-blocking). */
+ *  localStorage so the user's posture sticks across runs. A row never moved stands at DIAL_DEFAULT; in full auto every
+ *  row stands at T4 and cannot be moved (ADR-0865). */
 function buildGoalDial(ov: HTMLElement): () => GoalDial {
   const dial = loadGoalDial();
   const grid = $("#goalDialGrid", ov) as HTMLElement | null;
   if (!grid) return () => ({});
-  const tierOf = (k: keyof NonNullable<GoalDial>) => (dial[k] ?? "T0") as typeof GOAL_DIAL_TIERS[number];
+  const auto = state.uiMode === "auto";
+  const tierOf = (k: keyof NonNullable<GoalDial>) => auto ? "T4" as const : dial[k] ?? DIAL_DEFAULT[k];
+  // Only a shell command has a tier of its own. Every other row is one kind of call, so its stop means yes or no.
+  const labelOf = (k: keyof NonNullable<GoalDial>, i: number) =>
+    k === "shell" || i === GOAL_DIAL_MAX ? GOAL_DIAL_TIER_LABEL[GOAL_DIAL_TIERS[i]!] : i >= GOAL_DIAL_TIERS.indexOf(ROW_TIER[k]) ? "allowed" : "blocked";
   grid.innerHTML = GOAL_DIAL_ROWS.map(([k, label]) => {
     const idx = Math.max(0, GOAL_DIAL_TIERS.indexOf(tierOf(k)));
     return `<div class="goal-dial-row">
       <span class="goal-dial-name">${esc(label)}</span>
-      <input type="range" class="goal-dial-slider" min="0" max="${GOAL_DIAL_MAX}" step="1" value="${idx}" data-dk="${esc(String(k))}" style="--dial:${idx / GOAL_DIAL_MAX}" aria-label="${esc(label)} auto-run ceiling"/>
-      <span class="goal-dial-tier" data-dt="${esc(String(k))}">${GOAL_DIAL_TIERS[idx]}<i>${GOAL_DIAL_TIER_LABEL[GOAL_DIAL_TIERS[idx]!]}</i></span>
+      <input type="range" class="goal-dial-slider" min="0" max="${GOAL_DIAL_MAX}" step="1" value="${idx}" data-dk="${esc(String(k))}" style="--dial:${idx / GOAL_DIAL_MAX}" aria-label="${esc(label)} auto-run ceiling"${auto ? " disabled" : ""}/>
+      <span class="goal-dial-tier" data-dt="${esc(String(k))}">${GOAL_DIAL_TIERS[idx]}<i>${labelOf(k, idx)}</i></span>
     </div>`;
   }).join("");
   grid.addEventListener("input", (e) => {
@@ -17748,7 +17788,7 @@ function buildGoalDial(ov: HTMLElement): () => GoalDial {
     try { localStorage.setItem("lucid.goalDial", JSON.stringify(dial)); } catch { /* private mode */ }
     s.style.setProperty("--dial", String(Number(s.value) / GOAL_DIAL_MAX));
     const badge = $(`[data-dt="${k}"]`, ov) as HTMLElement | null;
-    if (badge) badge.innerHTML = `${tier}<i>${GOAL_DIAL_TIER_LABEL[tier]}</i>`;
+    if (badge) badge.innerHTML = `${tier}<i>${labelOf(k, Number(s.value))}</i>`;
   });
   return () => ({ ...dial });
 }
@@ -18146,6 +18186,11 @@ const RELAY_GLYPH = `<svg class="relay-glyph" viewBox="0 0 24 24" width="22" hei
   + `<path class="rg-w1" d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>`
   + `<path class="rg-w2" d="M5.1 5.1a9.8 9.8 0 0 0 0 13.8M18.9 5.1a9.8 9.8 0 0 1 0 13.8"/></svg>`;
 
+/** P-AUTO.FULL2 (ADR-0865): whether prompts from an edit link run in the main chat's full auto. On, so the user's own
+ *  phone is not stopped by a card it cannot answer; the words say what that means for anybody else with the link. */
+function guestAutoHtml(): string {
+  return `<label class="share-check"><input type="checkbox" id="shareGuestAuto" ${state.fullAuto.guests ? "checked" : ""} /> <span><b>Prompts from the edit link follow my full auto</b> - while this chat is in full auto, they run without asking, from your phone too. <b>Anyone with that link can then run commands on this computer.</b> Off, each risky step waits for you at this desk.</span></label>`;
+}
 function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | null, auth?: { gated: boolean; signedIn: boolean; email?: string }, collapsed: Record<string, boolean> = {}, ui?: { allowEdit: boolean; preferDirect: boolean }): string {
   if (!st) return `<div class="share-err">${icon("info", 14)} Couldn't reach the backend. Is the GUI server running?</div>`;
   if (st.active) {
@@ -18191,7 +18236,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
         <p class="share-hint">${hint}</p>
         ${v.showQr ? qrOf(v.phoneLink, v.phoneReach === "lan" ? "lan" : "public") : ""}`, collapsed);
     };
-    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through <b>your</b> approvals + security gate. The room key rides the link end-to-end; the relay never reads it.";
+    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate, and outside of full auto your approvals. The room key rides the link end-to-end; the relay never reads it.";
     const viewHint = st.allowEdit
       ? "Send this to someone who should only WATCH. Same room, same end-to-end key path - but no write token, so this link can never drive. Stop + reshare to rotate."
       : "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.";
@@ -18201,6 +18246,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
       : inviteSec("sec-invite", "Invite link + QR", "View-only invite link", st.viewLink ?? "", st.browserLink || st.browserViewLink || "", viewHint, "shareViewLink");
     return `<div class="share-live-head"><span class="share-live-dot"></span> Live · ${esc(st.relayLabel ?? src)}${st.direct ? ` <span class="share-peer-tag direct">direct P2P</span>` : ""}${st.allowEdit ? ` <span class="share-peer-tag edit">can edit</span>` : ""}</div>`
       + inviteSections
+      + (st.allowEdit ? dockSec("sec-guest-auto", "Full auto", true, guestAutoHtml(), collapsed) : "")
       + dockSec("sec-participants", "Participants", true, `<ul class="share-peers" id="shareParticipants">${roster}</ul>`, collapsed)
       + `<div class="dock-foot"><button class="btn-mini danger" data-share-stop>${icon("close", 12)} Stop sharing</button></div>`;
   }
@@ -18238,6 +18284,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
     + dockSec("sec-options", "Sharing options", true, `
     <p class="share-hint">Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.</p>
     <label class="share-check"><input type="checkbox" id="shareAllowEdit" ${allowEditChecked ? "checked" : ""} /> <span><b>Let a guest drive this session</b> (edit) - their prompts run here, through <b>your</b> approvals + security gate. Otherwise guests are view-only.</span></label>
+    ${guestAutoHtml()}
     <label class="share-check"><input type="checkbox" id="sharePreferP2P" ${preferDirect ? "checked" : ""} /> <span><b>Prefer a direct connection (WebRTC)</b> - the relay only helps you connect, then session data flows <b>peer-to-peer</b>. Falls back to the relay automatically if a direct link can't be formed.</span></label>
     <details class="share-ice" ${preferDirect ? "open" : ""}>
       <summary>STUN/TURN servers (help connect across networks / NAT)</summary>
@@ -18338,6 +18385,10 @@ function stopRelayTokenPush(): void {
 // the host's own. Shared by the relay inbox poller (P-COLLAB.13) AND the direct-P2P host callback (P-COLLAB.17).
 // P-COLLAB.15: set by runGuestPromptLocally so the NEXT send() attributes the broadcast to the guest author.
 let nextTurnFrom: string | null = null;
+/** P-AUTO.FULL2 (ADR-0865): what guests asked for, by its text, and who. A prompt can wait in the queue, for the
+ *  network or for a retry, and it is still the guest's when it goes out: the user may have full auto off for them
+ *  (Share). Edited by the user, it is the user's. At most 50, the oldest go first. */
+const guestPrompts = new Map<string, string>();
 function runGuestPromptLocally(text: string, from: string, images?: string[]): void {
   const imgN = images?.length ?? 0;
   showToast({ title: `Running ${from}'s prompt`, desc: text.slice(0, 90) || `${imgN} image${imgN === 1 ? "" : "s"}`, timeout: 4000 });
@@ -18351,6 +18402,12 @@ function runGuestPromptLocally(text: string, from: string, images?: string[]): v
   }
   const ta = $("#input") as HTMLTextAreaElement | null;
   // If a turn is already running, send() queues it - the guest's turn runs after the current one.
+  const said = text.trim();
+  if (said) {
+    guestPrompts.delete(said);
+    guestPrompts.set(said, from);
+    if (guestPrompts.size > 50) guestPrompts.delete(guestPrompts.keys().next().value!);
+  }
   if (ta) { nextTurnFrom = from; ta.value = text; autosize(ta); void send(); }
 }
 
@@ -18634,6 +18691,13 @@ function openSharePanel(): void {
   ov.addEventListener("change", async (ev) => {
     const t = ev.target as HTMLElement;
     if (t.id === "reconnEnable") { setReconnEnabled((t as HTMLInputElement).checked); return; } // P-REMOTE.10b
+    if (t.id === "shareGuestAuto") {
+      const on = (t as HTMLInputElement).checked;
+      const now = await bridge.setGuestFullAuto(on).catch(() => null);
+      if (now) state.fullAuto = now;
+      else { (t as HTMLInputElement).checked = !on; showToast({ tone: "warn", title: "Not saved", desc: "The engine did not answer, so the switch stands as it was.", timeout: 4000 }); }
+      return;
+    }
     if (t.id === "shareAllowEdit") { allowEditPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "sharePreferP2P") { preferP2PPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "shareServeHostSel") {
@@ -21894,6 +21958,7 @@ async function syncMode(): Promise<void> {
   const m = await bridge.modes();
   if (!m) return;
   if (m.ui) state.uiMode = m.ui;
+  if (m.fullAuto) state.fullAuto = m.fullAuto;
   updateComposerTools();
 }
 
@@ -22137,12 +22202,22 @@ async function applyConfig(configId: string, value: string, opts: { system?: boo
     // CREATOR-0: `creator` is only reachable in a Creator build; anywhere else it folds to `agent`, and
     // the backend re-normalizes independently (a forged POST cannot open a surface this build lacks).
     const creatorBuild = !!state.buildInfo?.creatorBuild;
-    const ui = value === "ask" || value === "plan" ? value : value === "creator" && creatorBuild ? "creator" : "agent";
+    const ui = value === "ask" || value === "plan" || value === "auto" ? value : value === "creator" && creatorBuild ? "creator" : "agent";
+    const before = state.uiMode;
+    if (ui === "auto" && !state.fullAuto.accepted) {
+      // P-AUTO.FULL2: the same risk note as Fleet's full auto-mode, the first time only.
+      withAutoRisk(() => void applyConfig("mode", "auto"));
+      return;
+    }
     state.uiMode = ui; // optimistic
-    try { const m = await bridge.setUiMode(ui); if (m?.ui) state.uiMode = m.ui; } catch { /* keep optimistic */ }
+    try {
+      const m = await bridge.setUiMode(ui, ui === "auto");
+      if (m?.ui) state.uiMode = m.ui;
+      else if (ui === "auto") state.uiMode = before; // refused: never show full auto that is not on
+    } catch { if (ui === "auto") state.uiMode = before; /* else keep optimistic */ }
     updateComposerTools();
     if (state.uiMode === "creator") openCreatorStudio();
-    showToast({ title: `Mode \u2192 ${modeUiOptions(creatorBuild).find((o) => o.value === state.uiMode)?.name ?? state.uiMode}`, desc: MODE_DESC[state.uiMode] ?? "Applied to the active session.", actions: [{ label: "OK" }], timeout: 2400 });
+    showToast({ title: `Mode \u2192 ${modeUiOptions(creatorBuild).find((o) => o.value === state.uiMode)?.name ?? (state.uiMode === "auto" ? "Full auto" : state.uiMode)}`, desc: MODE_DESC[state.uiMode] ?? "Applied to the active session.", actions: [{ label: "OK" }], timeout: 2400 });
     return;
   }
   const opt = state.config.find((c) => c.id === configId);
@@ -22617,7 +22692,7 @@ const THINK_DESC: Record<string, string> = {
 };
 // P-ACP.2/3: the composer's 3-way edit mode (Claude-Code-style). "Ask" is a client posture, not an
 // omp mode - see acp_backend.setUiMode. Order: Agent (autonomous) · Ask (approve each) · Plan (read-only).
-type UiModeOption = { value: "agent" | "creator" | "ask" | "plan"; name: string };
+type UiModeOption = { value: UiModeId; name: string };
 const MODE_UI_OPTS: UiModeOption[] = [
   { value: "agent", name: "Agent" }, { value: "ask", name: "Ask" }, { value: "plan", name: "Plan" },
 ];
@@ -22627,8 +22702,11 @@ const CREATOR_MODE_OPT: UiModeOption = { value: "creator", name: "Creator" };
 function modeUiOptions(creatorBuild: boolean): UiModeOption[] {
   return creatorBuild ? [MODE_UI_OPTS[0]!, CREATOR_MODE_OPT, ...MODE_UI_OPTS.slice(1)] : MODE_UI_OPTS;
 }
+/** P-AUTO.FULL2 (ADR-0865): the two ways Agent works. */
+const AGENT_KINDS: readonly UiModeId[] = ["agent", "auto"];
 const MODE_DESC: Record<string, string> = {
-  agent: "Edits files and runs tools autonomously.",
+  agent: "Works on its own and asks before a risky command or a new site.",
+  auto: "Never asks. Runs every command and opens every site; only CUI lockdown and your organization's policy stop it.",
   creator: "Agent autonomy plus the Creator studio, integrations, and live resource limits.",
   ask: "Asks you to approve each tool call before it runs.",
   plan: "Read-only - drafts a plan, makes no changes.",
@@ -23051,8 +23129,13 @@ function openConfigPopover(anchor: HTMLElement): void {
       <div class="cfg-list" id="cfgModelList"></div>
       <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("plug", 13)} Add or manage providers</button></div>` : "";
   const modeSec = `<div class="cfg-sec"><div class="cfg-lbl">Mode</div>
-      <div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) =>
-        `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div></div>`;
+      <div class="mode-pick"><div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) => o.value === "agent"
+        ? `<button class="${AGENT_KINDS.includes(state.uiMode) ? "on" : ""}" data-agent-kinds aria-haspopup="menu" aria-expanded="false" aria-controls="agentKinds"><span>${state.uiMode === "auto" ? "Full auto" : "Agent"}</span>${icon("chevron", 11)}</button>`
+        : `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div>
+      <div class="mode-kinds" id="agentKinds" role="menu" aria-label="How Agent works" hidden>${AGENT_KINDS.map((k) => {
+        const off = k === "auto" && !state.fullAuto.allowed;
+        return `<button role="menuitemradio" aria-checked="${k === state.uiMode}" data-val="${k}"${off ? " disabled" : ""}><span class="mode-kind-ic">${icon(k === "auto" ? "bolt" : "spark", 14)}</span><span class="mode-kind-tx"><b>${k === "auto" ? "Full auto" : "Agent"}</b><small>${off ? "Your organization turned full auto off." : esc(MODE_DESC[k] ?? "")}</small></span></button>`;
+      }).join("")}</div></div></div>`;
   const thinkCur = think?.options.find((o) => o.value === think.currentValue);
   const thinkSec = think ? `<div class="cfg-sec"><div class="cfg-lbl">Thinking</div>
       <div class="cfg-dd" data-dd="thinking">
@@ -23138,6 +23221,24 @@ function openConfigPopover(anchor: HTMLElement): void {
     for (const c of modeEl.children) c.classList.toggle("on", c === b);
     applyConfig("mode", b.dataset.val!);
   });
+  // P-AUTO.FULL2 (ADR-0865): Agent opens its two kinds, on hover and on click (touch, keyboard). A click keeps them open.
+  const pick = $(".mode-pick", node), kindsBtn = $("[data-agent-kinds]", node), kinds = $("#agentKinds", node) as HTMLElement | null;
+  if (pick && kindsBtn && kinds) {
+    let pinned = false;
+    const show = (on: boolean) => { kinds.hidden = !on; kindsBtn.setAttribute("aria-expanded", String(on)); };
+    kindsBtn.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") show(true); });
+    pick.addEventListener("pointerleave", (e) => { if ((e as PointerEvent).pointerType === "mouse" && !pinned) show(false); });
+    kindsBtn.addEventListener("click", () => {
+      pinned = !pinned; show(pinned);
+      if (pinned) (kinds.querySelector("[aria-checked=true]") ?? kinds.querySelector("button"))?.scrollIntoView({ block: "nearest" });
+    });
+    kinds.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest("[data-val]") as HTMLElement | null;
+      if (!b) return;
+      close();
+      void applyConfig("mode", b.dataset.val!);
+    });
+  }
   // thinking dropdown
   const dd = $(".cfg-dd[data-dd='thinking']", node) as HTMLElement | null;
   if (dd && think) {
