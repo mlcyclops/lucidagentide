@@ -174,11 +174,23 @@ fn last_line(tail: &Mutex<Vec<u8>>) -> String {
         .unwrap_or_default()
 }
 
+/// The tail of a started engine's stderr, and the thread that reads it.
+type Tail = (Arc<Mutex<Vec<u8>>>, Option<std::thread::JoinHandle<()>>);
+
+/// Give the reader of an ended engine's stderr up to half a second to store its last words. Not a join:
+/// a process the engine started may hold the pipe open.
+fn settle(reader: Option<&std::thread::JoinHandle<()>>) {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while reader.is_some_and(|r| !r.is_finished()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Keep the last 4000 bytes of `stderr` until it closes.
-fn keep_tail(mut stderr: impl std::io::Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
+fn keep_tail(mut stderr: impl std::io::Read + Send + 'static) -> Tail {
     let tail = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&tail);
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
         let mut chunk = [0_u8; 4096];
         while let Ok(n @ 1..) = stderr.read(&mut chunk) {
             let Ok(mut tail) = kept.lock() else { return };
@@ -187,7 +199,7 @@ fn keep_tail(mut stderr: impl std::io::Read + Send + 'static) -> Arc<Mutex<Vec<u
             tail.drain(..over);
         }
     });
-    tail
+    (tail, Some(reader))
 }
 
 /// The environment of a headless engine this program starts for a session: an OS-chosen port (the
@@ -231,7 +243,7 @@ pub fn start_headless(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("the headless engine did not start: {e}"))?;
-    let tail = child.stderr.take().map(keep_tail).unwrap_or_default();
+    let (tail, reader) = child.stderr.take().map(keep_tail).unwrap_or_default();
     let said = || {
         let line = last_line(&tail);
         if line.is_empty() {
@@ -243,6 +255,7 @@ pub fn start_headless(
     match await_engine(&mut child, dir, Whose::Child, within) {
         Ok(engine) => Ok(Attached::started(engine, Some(child))),
         Err(NotUp::Exited(code)) => {
+            settle(reader.as_ref());
             let how = code.map_or_else(|| "by a signal".to_owned(), |c| format!("code {c}"));
             Err(format!("the headless engine exited ({how}){}", said()))
         }
