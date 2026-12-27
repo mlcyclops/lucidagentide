@@ -46,6 +46,8 @@ The help text, and what `stats` prints for one session, are compared with files 
 - The Bun flags of the TypeScript launcher's start name `harness/omp/empty_bunfig.toml` and
   `harness/omp/empty_tsconfig.json`, the files `harness/omp/omp_bun` names, where `bunFlags` names the two files of
   LUCID's start folder. The start folder (`desktop/start_folder.ts`) comes with the slice that ports the start of omp.
+- The TypeScript launcher is started without `BUN_OPTIONS`, as `startEnv` of `desktop/start_folder.ts` starts every
+  program of LUCID's.
 - While the child runs, SIGTERM and SIGHUP are passed on to it, and SIGINT is left to the terminal, which sends it
   to the child as well. A child that a signal ended gives exit code 128 plus the signal.
 - `stats`: the numbers print as `JSON.stringify` prints them (`121984`, not `121984.0`). The home folder and the
