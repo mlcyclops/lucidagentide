@@ -59,15 +59,22 @@ pub(super) struct Relay {
     asked: Option<Arc<Mutex<Option<Option<Command>>>>>,
     /// The command the page works on, and when to give up on it.
     waiting: Option<(Command, f64)>,
-    /// A command that came while its page was still loading.
-    held: Option<Command>,
+    /// A command that came while its page was still loading, and which load of the tab that was.
+    held: Option<(Command, u64)>,
     /// When to give up on the page of the command held or handed out again.
     load_until: Option<f64>,
 }
 
 impl Relay {
-    /// Moves on; returns a command to hand to the page now.
-    pub(super) fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, device: Device) -> Option<Command> {
+    /// Moves on; returns a command to hand to the page now. `load` is the load of the Agent tab
+    /// that is there now: a command held for an earlier one is refused, not handed to this page.
+    pub(super) fn poll(
+        &mut self,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+        device: Device,
+        load: u64,
+    ) -> Option<Command> {
         let now = ui.input(|i| i.time);
         if self
             .waiting
@@ -78,8 +85,8 @@ impl Relay {
         }
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(EVERY_S));
-        if let Some(command) = self.held.take() {
-            if self.load_until.is_some_and(|until| now < until) {
+        if let Some((command, held_for)) = self.held.take() {
+            if held_for == load && self.load_until.is_some_and(|until| now < until) {
                 return Some(command);
             }
             self.refuse(command, device, ctx);
@@ -107,11 +114,11 @@ impl Relay {
         got.flatten()
     }
 
-    /// Keeps `command` until its page has loaded; [`Self::poll`] hands it out again, and refuses
-    /// it when the page has not loaded in time.
-    pub(super) fn hold(&mut self, command: Command, now: f64) {
+    /// Keeps `command` until the page of `load` has loaded; [`Self::poll`] hands it out again, and
+    /// refuses it when the page has not loaded in time or the tab holds another load by then.
+    pub(super) fn hold(&mut self, command: Command, now: f64, load: u64) {
         self.load_until.get_or_insert(now + LOAD_S);
-        self.held = Some(command);
+        self.held = Some((command, load));
     }
 
     /// The page has it.

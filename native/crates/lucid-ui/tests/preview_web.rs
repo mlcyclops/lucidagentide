@@ -573,6 +573,54 @@ fn the_agents_command_waits_for_its_page_to_load_and_gives_up_on_one_that_never_
 }
 
 #[test]
+fn a_command_that_waits_for_one_page_is_not_handed_to_the_next() {
+    let mut h = web();
+    agent(&mut h, "/tmp/page.html");
+    let ask = json!({"id": "i1", "command": {"action": "click", "selector": "button"}});
+    h.state()
+        .engine
+        .commands
+        .lock()
+        .expect("commands")
+        .push_back(ask);
+    h.run_steps(6);
+    let first = commands(&h);
+    loaded(&first);
+    assert_eq!(
+        calls(&first, "post"),
+        Vec::<&Value>::new(),
+        "held while the first page loads"
+    );
+    // The agent opens another page before the first has loaded.
+    agent(&mut h, "/tmp/wide.html");
+    let mut sent = Vec::new();
+    for _ in 0..10 {
+        h.run_steps(1);
+        let more = commands(&h);
+        // Whatever is loaded from here on is the other page.
+        let views: Vec<ViewId> = more
+            .iter()
+            .filter_map(|c| match c {
+                Command::Load(id, _) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        sent.extend(more);
+        for view in views {
+            page(&mut h, view, Event::Loaded);
+        }
+    }
+    assert!(
+        !calls(&sent, "post").iter().any(|p| p["id"] == "i1"),
+        "the other page got the first page's command"
+    );
+    let posts = std::mem::take(&mut *h.state().engine.posts.lock().expect("posts"));
+    assert_eq!(posts.len(), 1, "the tool is told");
+    assert_eq!(posts[0].1["id"], "i1");
+    assert!(posts[0].1["result"]["error"].is_string());
+}
+
+#[test]
 fn pan_turned_off_after_a_reload_reaches_the_page() {
     let mut h = web();
     let id = opened(&mut h, "/tmp/page.html");

@@ -711,7 +711,8 @@ impl PreviewArea {
         if self.agent.path.is_empty() {
             return;
         }
-        if let Some(command) = self.relay.poll(ui, ctx, self.device) {
+        let load = self.agent.load;
+        if let Some(command) = self.relay.poll(ui, ctx, self.device, load) {
             if matches!(self.agent.shown, Shown::Waiting(_)) {
                 self.agent.fetch(ctx);
             }
@@ -720,7 +721,7 @@ impl PreviewArea {
                     page.view.post("inspect", command.message());
                     self.relay.sent(command, now);
                 }
-                Shown::Web(_) | Shown::Loading(..) => self.relay.hold(command, now),
+                Shown::Web(_) | Shown::Loading(..) => self.relay.hold(command, now, load),
                 _ => self.relay.refuse(command, self.device, ctx),
             }
         }
