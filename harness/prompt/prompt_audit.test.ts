@@ -26,16 +26,16 @@ import {
   renderReport,
   type AuditCapture,
 } from "./prompt_audit.ts";
+import { MASTER_APPENDED_POLICY } from "../../desktop/master_extensions.ts";
 
 const ACP_BACKEND = join(import.meta.dir, "..", "..", "desktop", "acp_backend.ts");
 
 describe("drift guards against the production spawn (acp_backend.ts)", () => {
   test("composeAppendedPolicy mirrors acp_backend's appendedPolicy interpolation byte for byte", async () => {
     const src = await Bun.file(ACP_BACKEND).text();
-    // The literal template expression in acp_backend.ts (backslash-n in source):
-    const needle =
-      "${DELEGATION_POLICY}\\n\\n${BUILD_POLICY}\\n\\n${PREVIEW_POLICY}\\n\\n${ENGAGEMENT_POLICY}\\n\\n${AGENT_BUILDER_POLICY}\\n\\n${SLASH_COMMAND_POLICY}\\n\\n${DATA_INTEGRATION_POLICY}\\n\\n${JEV_POLICY}";
-    expect(src).toContain(needle);
+    // P-TUI.1: acp_backend passes the shared constant, and the audit measures that same constant.
+    expect(src).toContain("const appendedPolicy = MASTER_APPENDED_POLICY;");
+    expect(composeAppendedPolicy()).toBe(MASTER_APPENDED_POLICY);
     // And the audit joins the same 8 policies in the same order with the same separator.
     const composed = composeAppendedPolicy();
     let cursor = -1;

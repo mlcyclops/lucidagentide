@@ -1,0 +1,11 @@
+# harness/omp/lucid_tui_session.yml
+#
+# P-TUI.1 (ADR-0868, Addendum 1): what `lucid tui` sets back after harness/omp/acp_config.yml. The launcher passes
+# acp_config.yml (the overlay the GUI master and `lucid acp` load, which carries the prompt-cache settings) and then
+# this file, so omp's deep merge leaves the terminal session the same settings except the keys below, which exist
+# only because the desktop has no UI for them.
+#
+# ask.enabled: acp_config.yml turns omp's `ask` tool off because the desktop has no question card (P-ASK.1, ADR-0523).
+# omp's own terminal UI shows the question, so the terminal keeps the tool (omp default: true).
+ask:
+  enabled: true

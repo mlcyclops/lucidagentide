@@ -32,6 +32,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { MASTER_APPENDED_POLICY } from "../../desktop/master_extensions.ts";
 import type { Tokenizer } from "@oh-my-pi/pi-agent-core";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -60,7 +61,7 @@ import {
 
 /** The desktop master chat's exact --append-system-prompt bytes (acp_backend.ts appendedPolicy). */
 export function composeAppendedPolicy(): string {
-  return `${DELEGATION_POLICY}\n\n${BUILD_POLICY}\n\n${PREVIEW_POLICY}\n\n${ENGAGEMENT_POLICY}\n\n${AGENT_BUILDER_POLICY}\n\n${SLASH_COMMAND_POLICY}\n\n${DATA_INTEGRATION_POLICY}\n\n${JEV_POLICY}`;
+  return MASTER_APPENDED_POLICY; // P-TUI.1: the one constant acp_backend and an attached `lucid tui` pass
 }
 
 /** The 8 policies, individually countable (informational sub-rows of the appended total). */

@@ -23,6 +23,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
+import { MASTER_APPENDED_POLICY } from "../../desktop/master_extensions.ts"; // P-TUI.1: the attached TUI's policy
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
 import { formatStats, rateLimits, sessionStats } from "../../tools/session_metrics.ts";
@@ -133,13 +134,15 @@ export interface LaunchAssets {
   lucidWelcome: string;
   /** The `startup.quiet` config overlay that suppresses omp's own welcome box for the gated TUI. */
   lucidTuiConfig: string;
-  /** Task-isolation config overlay (ADR-0028) — used only with --isolate. */
+  /** The ACP config overlay (ADR-0028 and on): `lucid acp` and `lucid tui` (prompt-cache settings) load it. */
   acpConfig: string;
+  /** P-TUI.1: the keys `lucid tui` sets back after acpConfig (ask.enabled). */
+  lucidTuiSession: string;
 }
 
 export function assets(repo: string = repoRoot()): LaunchAssets {
   const omp = (f: string) => join(repo, "harness", "omp", f);
-  return { repo, gate: omp("security_extension.ts"), asksage: omp("asksage_extension.ts"), azureEntra: omp("azure_entra_extension.ts"), acpConfig: omp("acp_config.yml"), mcpResultGate: omp("mcp_result_gate.ts"), lucidTheme: omp("lucid_theme_extension.ts"), lucidWelcome: omp("lucid_welcome_extension.ts"), lucidTuiConfig: omp("lucid_tui.config.yml") };
+  return { repo, gate: omp("security_extension.ts"), asksage: omp("asksage_extension.ts"), azureEntra: omp("azure_entra_extension.ts"), acpConfig: omp("acp_config.yml"), mcpResultGate: omp("mcp_result_gate.ts"), lucidTheme: omp("lucid_theme_extension.ts"), lucidWelcome: omp("lucid_welcome_extension.ts"), lucidTuiConfig: omp("lucid_tui.config.yml"), lucidTuiSession: omp("lucid_tui_session.yml") };
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
@@ -168,8 +171,9 @@ export function launcherBun(env: Env = process.env, repo: string = repoRoot()): 
 
 const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
 
-/** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
- *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
+/** The appended policy of `lucid acp` and an unattached `lucid tui`: DELEGATION then BUILD, no per-session bytes
+ *  (inv. #6). The GUI master and an engine-attached TUI pass desktop/master_extensions.ts MASTER_APPENDED_POLICY,
+ *  which starts with these same bytes and adds the policies for its engine-backed tools. */
 export const APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`;
 
 export interface BuildArgsOpts {
@@ -230,6 +234,13 @@ export interface BuildTuiOpts {
   /** P-TUI.1: the engine-attached master extension argv (gate first). When set it REPLACES the
    *  gate/mcp/asksage/azure `-e` pairs; absent keeps the argv byte-identical to the unattached TUI. */
   engineExtensions?: string[];
+  /** P-TUI.1 Addendum 1: harness/omp/acp_config.yml, the overlay the GUI master loads (prompt-cache settings:
+   *  providers.anthropic.cacheKeepalive and compaction.idleEnabled off), then lucid_tui_session.yml, which sets back
+   *  the keys only the desktop needs. Passed before quietConfig. */
+  acpConfig?: string;
+  tuiSession?: string;
+  /** The --append-system-prompt text; APPENDED_POLICY when absent. */
+  appendedPolicy?: string;
 }
 
 /** Assemble the omp argv for the gated INTERACTIVE terminal session. Same gated `-e` extensions (gate
@@ -244,8 +255,10 @@ export function buildTuiArgs(o: BuildTuiOpts): string[] {
   }
   if (o.lucidTheme) args.push("-e", o.lucidTheme);
   if (o.lucidWelcome) args.push("-e", o.lucidWelcome);
+  if (o.acpConfig) args.push("--config", o.acpConfig);
+  if (o.tuiSession) args.push("--config", o.tuiSession);
   if (o.quietConfig) args.push("--config", o.quietConfig);
-  args.push("--append-system-prompt", APPENDED_POLICY);
+  args.push("--append-system-prompt", o.appendedPolicy ?? APPENDED_POLICY);
   if (o.passthru?.length) args.push(...o.passthru);
   return args;
 }
@@ -433,6 +446,8 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
 
   const omp = resolveOmp(env, a.repo);
   if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
+  // P-TUI.1 Addendum 1: the prompt-cache settings are not optional; a checkout without them is broken, not a variant.
+  for (const f of [a.acpConfig, a.lucidTuiSession]) if (!existsSync(f)) { err(`[lucid tui] missing ${f}; refusing to start without LUCID's prompt-cache settings.\n`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   const mcpResultGate = existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined;
@@ -449,7 +464,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   for (const n of eng?.notices ?? []) err(n);
   if (eng?.secretNotice) err(eng.secretNotice);
   const passthru = o.passthru ? want.passthru : undefined;
-  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs });
+  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs, acpConfig: a.acpConfig, tuiSession: a.lucidTuiSession, appendedPolicy: eng ? MASTER_APPENDED_POLICY : undefined });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   if (!eng) return await execGated({ omp, args, cwd, env, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });

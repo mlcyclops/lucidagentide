@@ -9,6 +9,12 @@
 // The gate is a required string and always first: a caller with no gate path REFUSES the spawn
 // (invariant 3, fail-closed, ADR-0356) instead of calling this. Every other entry is fail-soft.
 import { existsSync } from "node:fs";
+import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
+
+/** The master session's `--append-system-prompt` text: byte-stable layer-3 policy, no per-session bytes (no time,
+ *  folder, session id or agent name), so it caches. The GUI master and an engine-attached `lucid tui` pass this one
+ *  constant. It starts with the launcher's APPENDED_POLICY (DELEGATION then BUILD), which an unattached TUI passes. */
+export const MASTER_APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}\n\n${PREVIEW_POLICY}\n\n${ENGAGEMENT_POLICY}\n\n${AGENT_BUILDER_POLICY}\n\n${SLASH_COMMAND_POLICY}\n\n${DATA_INTEGRATION_POLICY}\n\n${JEV_POLICY}`;
 
 export type ExtSurface = "gui" | "tui";
 export type ExtId = "gate" | "mcp_result_gate" | "asksage" | "azure_entra" | "preview" | "codegraph" | "knowledge"
