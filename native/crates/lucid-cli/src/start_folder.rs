@@ -1183,8 +1183,9 @@ mod tests {
                 }
                 _ => {}
             }
-            if let Some(root_mode) = mode(&case["root_mode"]) {
-                chmod(&root, root_mode);
+            // Whatever the umask of the test run is, a root without a mode of its own is closed to others.
+            if case["root"] == "dir" {
+                chmod(&root, mode(&case["root_mode"]).unwrap_or(0o755));
             }
             let before = inode(&found);
             let ours = match start_folder(&root) {
