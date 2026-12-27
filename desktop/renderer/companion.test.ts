@@ -59,6 +59,13 @@ describe("the window beside the Rust app", () => {
     expect(unsentPrompts([{ text: "for the agent", mode: "hold" as const }], () => [], () => false, true)).toEqual([]);
   });
 
+  test("with the message box on a Fleet agent, the prompts kept for Main go with the window and the agent's stay", () => {
+    const main = { text: "for Main", mode: "hold" as const }, note = { text: "pushed on Main", mode: "push" as const }, lane = { text: "for the agent", mode: "hold" as const };
+    const file = { id: "f2", name: "b.pdf" };
+    expect(unsentPrompts([lane], (q) => (q === main ? [file] : []), () => false, true, [note, main])).toEqual([{ text: "for Main", pictures: [], files: [file] }]);
+    expect(unsentPrompts([main], () => [], () => false, false, [lane])).toEqual([{ text: "for Main", pictures: [], files: [] }]);
+  });
+
   test("a turn that ended before this window asked is shown once; what ended before it opened is not", () => {
     const ended = { turnId: "t2", running: false }, runs = { turnId: "t3", running: true };
     expect(turnToShow(null, undefined)).toBeNull();

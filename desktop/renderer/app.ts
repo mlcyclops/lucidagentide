@@ -23549,7 +23549,7 @@ if (beside) {
     return {
       lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
       pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
-      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q), toLane),
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q), toLane, parkedStacks.get("master")?.items),
     };
   });
   adaptivePoll(2000, () => {
