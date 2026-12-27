@@ -188,6 +188,35 @@ fn the_list_classifies_roots_and_a_rescan_labels_and_locks() {
 }
 
 #[test]
+fn a_rescan_waits_for_an_install_another_engine_has_under_way() {
+    let e = Engine::new();
+    let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");
+    // Another engine is swapping the skill's folder, under its lock.
+    let held = lucid_base::common_lock::group_lock(
+        &e.ws().join(".omp"),
+        "skills",
+        std::time::Duration::ZERO,
+    )
+    .expect("lock")
+    .expect("free");
+    let aside = dir.with_file_name(".mine.x.old");
+    std::fs::rename(&dir, &aside).expect("aside");
+    let r = std::thread::scope(|s| {
+        let rescan = s.spawn(|| e.call(skills_rescan, &json!({ "name": "mine" })));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::rename(&aside, &dir).expect("back");
+        drop(held);
+        rescan.join().expect("rescan")
+    });
+    assert_eq!(
+        (r["trust"].as_str(), r["blocked"].as_bool()),
+        (Some("trusted"), Some(false)),
+        "{r}"
+    );
+    assert!(locked(&e.host.blocks).is_empty());
+}
+
+#[test]
 fn a_rescan_without_a_scanner_or_a_readable_file_quarantines() {
     let e = Engine::with(Host {
         dead: true,

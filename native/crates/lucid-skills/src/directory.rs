@@ -201,6 +201,15 @@ impl Directory<'_> {
         }
     }
 
+    /// The lock a registry install swaps a workspace skill under, so a read never sees the swap half done.
+    /// A workspace that cannot hold it is read without it.
+    fn reading(&self) -> Option<lucid_base::common_lock::FileLock> {
+        let omp = self.workspace.join(".omp");
+        omp.is_dir()
+            .then(|| lock::writer(&omp, "skills", LOCK_WAIT).ok())
+            .flatten()
+    }
+
     fn find(&self, name: &str, host: &dyn SkillsHost) -> Option<(DiscoveredSkill, SkillRoot)> {
         let skill = host
             .discover(self.workspace)
@@ -245,6 +254,7 @@ impl Directory<'_> {
             reason: Some(reason.to_owned()),
             ..Inspect::default()
         };
+        let reading = self.reading();
         let Some((skill, root)) = self.find(name, host) else {
             return failed("skill not found");
         };
@@ -270,6 +280,7 @@ impl Directory<'_> {
                 (!files.is_empty()).then_some(ResourceDir { dir, files })
             })
             .collect();
+        drop(reading);
         let verdict = self
             .verdicts
             .verdicts()
@@ -290,6 +301,7 @@ impl Directory<'_> {
     /// The whole `SKILL.md` of one skill for publishing, never the capped body.
     #[must_use]
     pub fn file_for_publish(&self, name: &str, host: &dyn SkillsHost) -> Option<(String, String)> {
+        let _reading = self.reading();
         let (skill, _) = self.find(name, host)?;
         let file = real_file::real_path(&within(&skill.base_dir, &skill.file_path)?).ok()?;
         let max = u64::try_from(MAX_TEXT_BYTES).unwrap_or(u64::MAX);
@@ -322,6 +334,7 @@ impl Directory<'_> {
     /// Runs the gate over the skill and records the verdict.
     #[must_use]
     pub fn rescan(&self, name: &str, host: &dyn SkillsHost) -> Rescan {
+        let reading = self.reading();
         let Some((skill, root)) = self.find(name, host) else {
             return Rescan {
                 name: name.to_owned(),
@@ -352,6 +365,7 @@ impl Directory<'_> {
         let content = within(&skill.base_dir, &skill.file_path)
             .and_then(|f| real_file::real_path(&f).ok())
             .and_then(|f| capped(&f, MAX_SCANNED_BYTES));
+        drop(reading); // the verdict goes to a ledger with a lock of its own
         let Some(content) = content else {
             quarantine("the skill could not be read", "unreadable");
             return done(
