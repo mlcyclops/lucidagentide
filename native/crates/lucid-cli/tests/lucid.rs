@@ -64,6 +64,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
             .args(argv)
             .env("LUCID_BUN_BIN", FAKE_BUN)
             .env("LUCID_CLI_TEST_MARK", "kept")
+            .env("BUN_OPTIONS", "--preload ./x.ts")
             .current_dir(&cwd)
             .output()
             .expect("run lucid");
@@ -75,6 +76,8 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
         ];
         expected.extend(argv.iter().map(|a| (*a).replace("session", old)));
         expected.push("mark=kept".to_owned());
+        // Bun reads flags from this variable too, so the child does not get it.
+        expected.push("bun_options=unset".to_owned());
         expected.push(format!("cwd={}", cwd.display()));
         let stdout = text(&out.stdout);
         assert_eq!(stdout.lines().collect::<Vec<_>>(), expected, "{argv:?}");
