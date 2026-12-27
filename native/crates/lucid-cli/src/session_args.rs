@@ -83,6 +83,12 @@ pub struct SessionStart<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRefusal(String);
 
+impl SessionRefusal {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+}
+
 impl fmt::Display for SessionRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
