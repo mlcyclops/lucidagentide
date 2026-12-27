@@ -431,21 +431,27 @@ impl FrontDoor {
         request: Request<Incoming>,
     ) -> Own {
         let limit = self.limits.body;
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+            wait: self.limits.body_wait,
+            pause: None,
+        };
         tokio::spawn(async move {
-            let body = Limited::new(
-                request.into_body(),
-                usize::try_from(limit).unwrap_or(usize::MAX),
-            )
-            .collect()
-            .await
-            .map_err(|e| {
-                if e.is::<LengthLimitError>() {
-                    Refusal::TooLarge(limit)
-                } else {
-                    Refusal::ClientLeft
-                }
-            })?
-            .to_bytes();
+            let body = upload
+                .collect()
+                .await
+                .map_err(|e| {
+                    if e.is::<LengthLimitError>() {
+                        Refusal::TooLarge(limit)
+                    } else if e.is::<Stalled>() {
+                        Refusal::Stalled
+                    } else {
+                        Refusal::ClientLeft
+                    }
+                })?
+                .to_bytes();
             let answer = tokio::task::spawn_blocking(move || incidents.answer(plan, &body))
                 .await
                 .map_err(|e| Refusal::Broken(e.to_string()))?;

@@ -9,6 +9,7 @@
 //! empty and no report is found, as in the TypeScript engine.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
@@ -18,9 +19,10 @@ use lucid_policy::incident_store::{
     IncidentMeta, IncidentPatch, incident_dir, incident_report, list_incidents, mark_incident_seen,
     update_incident,
 };
+use lucid_policy::json::Value as Body;
 use lucid_session::util::{js_trim, len_utf16};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The longest note of an update (`INCIDENT_NOTE_MAX`).
 const NOTE_MAX: usize = 300;
@@ -33,6 +35,9 @@ pub struct Incidents {
     dir: Option<PathBuf>,
     home: String,
     ui_token: String,
+    /// Held by each change to an incident: both read the record, change it and write it back, under one name for
+    /// the file in between.
+    changing: Mutex<()>,
 }
 
 /// What a request of the group asks.
@@ -100,9 +105,12 @@ fn view(m: &IncidentMeta) -> View<'_> {
     }
 }
 
-/// `isIncidentId` of a JSON value.
-fn is_incident_id(v: &Value) -> Option<&str> {
-    v.as_str().filter(|id| incident_id_shaped(id))
+/// `isIncidentId` of a value of the body.
+fn is_incident_id(v: &Body) -> Option<&str> {
+    match v {
+        Body::String(id) if incident_id_shaped(id) => Some(id),
+        _ => None,
+    }
 }
 
 /// At most 64 characters of the shape `[0-9TZ]+-[0-9a-z]{4}`.
@@ -121,12 +129,11 @@ fn incident_id_shaped(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
 }
 
-/// The body as `readBody` gives it, `null` when it is not JSON.
-fn body_object(body: &[u8]) -> Option<serde_json::Map<String, Value>> {
-    match lucid_base::json::from_slice::<Value>(body) {
-        Ok(Value::Object(o)) => Some(o),
-        _ => None,
-    }
+/// The body as `readBody` gives it (`JSON.parse` of its text) when it is an object.
+fn body_object(body: &[u8]) -> Option<Body> {
+    Body::parse(&String::from_utf8_lossy(body))
+        .ok()
+        .filter(|b| matches!(b, Body::Object(_)))
 }
 
 fn now_ms() -> i64 {
@@ -146,6 +153,7 @@ impl Incidents {
             dir: incident_dir(Some(data_root.unwrap_or_default()), &home),
             home,
             ui_token,
+            changing: Mutex::default(),
         }
     }
 
@@ -188,6 +196,7 @@ impl Incidents {
                 let Some(id) = body.as_ref().and_then(|b| is_incident_id(b.get("id")?)) else {
                     return Answer::error(StatusCode::BAD_REQUEST, BAD_ID);
                 };
+                let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
                 Answer::data(&json!({ "ok": mark_incident_seen(id, dir) }))
             }
             Plan::Update => match parse_update(body) {
@@ -199,6 +208,7 @@ impl Incidents {
                         events,
                         summary: None,
                     };
+                    let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
                     let meta = update_incident(&id, &patch, dir, &self.home);
                     Answer::data(&meta.as_ref().map(view))
                 }
@@ -213,12 +223,12 @@ fn parse_update(body: &[u8]) -> Result<(String, IncidentOutcome, Option<String>)
     let id = body.get("id").and_then(is_incident_id).ok_or(BAD_ID)?;
     let outcome = body
         .get("outcome")
-        .and_then(Value::as_str)
+        .and_then(Body::as_str)
         .and_then(|o| o.parse().ok())
         .ok_or("outcome must be recovered, not-recovered or pending")?;
     let note = match body.get("note") {
         None => "",
-        Some(Value::String(note)) => js_trim(note),
+        Some(Body::String(note)) => js_trim(note),
         Some(_) => return Err("note must be a string"),
     };
     if len_utf16(note) > NOTE_MAX {
@@ -234,10 +244,13 @@ fn parse_update(body: &[u8]) -> Result<(String, IncidentOutcome, Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn incident_ids_must_have_the_store_shape() {
-        assert!(is_incident_id(&json!("20260923T101500Z-a1b2")).is_some());
+        let shaped =
+            |v: &Value| is_incident_id(&Body::parse(&v.to_string()).expect("JSON")).is_some();
+        assert!(shaped(&json!("20260923T101500Z-a1b2")));
         for id in [
             json!("../20260923T101500Z-a1b2"),
             json!("20260923T101500Z-A1B2"),
@@ -247,7 +260,7 @@ mod tests {
             json!("1-a1b2-c3d4"),
             json!(format!("{}-a1b2", "1".repeat(60))),
         ] {
-            assert!(is_incident_id(&id).is_none(), "{id}");
+            assert!(!shaped(&id), "{id}");
         }
     }
 
@@ -275,5 +288,53 @@ mod tests {
             Ok((id.to_owned(), IncidentOutcome::Pending, None))
         );
         assert_eq!(parse_update(b"{not json"), Err(BAD_ID));
+    }
+
+    #[test]
+    fn a_seen_and_an_update_at_once_both_hold() {
+        use lucid_policy::incident_report::{IncidentInput, IncidentKind};
+        use lucid_policy::incident_store::record_incident;
+        let root = std::env::temp_dir().join(format!("lucid-incidents-{}", std::process::id()));
+        let incidents = Incidents::new(Path::new("/nohome"), root.to_str(), String::new());
+        let dir = incidents.dir.clone().expect("a folder");
+        let input = IncidentInput {
+            kind: IncidentKind::UncleanShutdown,
+            outcome: IncidentOutcome::Pending,
+            product: "p".into(),
+            version: "v".into(),
+            platform: "linux".into(),
+            arch: "x64".into(),
+            summary: "s".into(),
+            events: Vec::new(),
+            processes: None,
+            logs: None,
+            home: None,
+        };
+        let mut lost = 0;
+        for round in 0..25 {
+            let _ = std::fs::remove_dir_all(&dir);
+            let ids: Vec<String> = (0..20)
+                .map(|n| {
+                    record_incident(&input, Some(&dir), 1_790_000_000_000 + round * 100 + n)
+                        .expect("recorded")
+                        .id
+                })
+                .collect();
+            std::thread::scope(|s| {
+                for id in &ids {
+                    let seen = json!({ "id": id }).to_string();
+                    let update = json!({ "id": id, "outcome": "recovered" }).to_string();
+                    let incidents = &incidents;
+                    s.spawn(move || incidents.answer(Plan::Seen, seen.as_bytes()));
+                    s.spawn(move || incidents.answer(Plan::Update, update.as_bytes()));
+                }
+            });
+            lost += list_incidents(Some(&dir))
+                .iter()
+                .filter(|m| !m.seen || m.outcome != IncidentOutcome::Recovered)
+                .count();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(lost, 0);
     }
 }

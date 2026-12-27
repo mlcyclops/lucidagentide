@@ -97,6 +97,10 @@ struct Front {
 impl Front {
     /// A front door whose engine answers `engine` to everything.
     async fn start(owner: &str, incidents: Option<Arc<Incidents>>) -> Self {
+        Self::with(owner, incidents, Limits::default()).await
+    }
+
+    async fn with(owner: &str, incidents: Option<Arc<Incidents>>, limits: Limits) -> Self {
         let engine = SmallEngine::start(|mut c| async move {
             while let Some(head) = c.head().await {
                 let _ = c.body(&head).await;
@@ -112,7 +116,7 @@ impl Front {
             .expect("binds");
         let addr = listener.local_addr().expect("bound");
         let (state, watched) = watch::channel(up(engine.addr));
-        let mut door = FrontDoor::new(addr.port(), watched, table(owner), Limits::default());
+        let mut door = FrontDoor::new(addr.port(), watched, table(owner), limits);
         if let Some(incidents) = incidents {
             door = door.with_incidents(incidents);
         }
@@ -424,4 +428,35 @@ async fn the_typescript_engine_answers_while_it_owns_the_group() {
     let front = Front::start("rust", None).await;
     let (status, _, _) = front.send("GET", "/api/incidents", TOKEN, "").await;
     assert_eq!(status, 501);
+}
+
+#[tokio::test]
+async fn an_upload_that_stops_half_way_is_given_up() {
+    let place = Place::new();
+    let limits = Limits {
+        body_wait: std::time::Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let front = Front::with("rust", Some(place.incidents()), limits).await;
+    let request = format!(
+        "POST /api/incidents/seen HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{{\"id\":",
+        front.addr
+    );
+    let mut client = Conn::open(front.addr).await;
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(5), client.ask(request));
+    let (status, _, _) = asked.await.expect("an answer within 5 s");
+    assert_eq!(status, 408);
+}
+
+#[tokio::test]
+async fn a_number_json_parse_takes_does_not_spoil_the_body() {
+    let place = Place::new();
+    let id = place.record(IncidentKind::UncleanShutdown, 1_790_000_000_000);
+    let front = Front::start("rust", Some(place.incidents())).await;
+    let body = format!(r#"{{"id":"{id}","x":1e999}}"#);
+    let (status, answer) = front.json("POST", "/api/incidents/seen", &body).await;
+    assert_eq!(
+        (status, answer),
+        (200, json!({ "ok": true, "data": { "ok": true } }))
+    );
 }
