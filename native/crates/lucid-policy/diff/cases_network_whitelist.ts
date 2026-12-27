@@ -64,6 +64,8 @@ export default function cases(): Record<string, Case[]> {
       { id: "b", pattern: "y.com", auth: { kind: "jwt" } }, { id: "c", pattern: "z.com", auth: { kind: "nope", vaultRef: "r" } }] },
     { entries: [{ id: "a", pattern: "x", kind: "ip", zone: "internal", scope: "loop", project: "/p", callBudget: 3.7, addedAt: 12.5 }] },
     { entries: [{ id: "a", pattern: "x", callBudget: -1 }, { id: "b", pattern: "y", callBudget: "3" }, { id: "", pattern: "z" }] },
+    { entries: [{ id: "a", pattern: "x", scope: "projct" }, { id: "b", pattern: "y", callBudget: "5" }, { id: "c", pattern: "z", callBudget: null, scope: null }] },
+    { entries: [{ id: "a", pattern: "x", localAddress: true, loopbackAddress: false, noLookup: "true" }, { id: "b", pattern: "  ", scope: 5 }, { id: "d", pattern: "y".repeat(300), scope: "nope" }] },
     { posture: { allowAll: false }, entries: [{ id: "ü", pattern: "bücher.de", project: 5 }] },
     { posture: { allowAll: "no", allowWebSearch: false } },
   ];
@@ -90,7 +92,7 @@ export default function cases(): Record<string, Case[]> {
     "localhost.:80", "\texa\nmple.com", "ws://s.test", "u".repeat(1012) + "@example.com", "u".repeat(1013) + "@example.com",
     "https://" + "u".repeat(1012) + "@example.com", "https://" + "u".repeat(1013) + "@example.com",
     "\u00fc".repeat(1013) + "@example.com", "\ud83d\ude00".repeat(507) + "@example.com");
-  const entries = ["", " ", "*", "*.", ".", "example.com", "*.example.com", ".example.com", "EXAMPLE.com.", "example.com:443",
+  const entries = ["", " ", "*", "*.", ".", "build01:443x", "name:", "name:80", "https:/exa mple.org", "metadata", "fd00:42::42", "169.254.42.42", "example.com", "*.example.com", ".example.com", "EXAMPLE.com.", "example.com:443",
     "https://example.com/x", "http://", "exa mple.com", "*example.com", "api.*.example.com", "a_b-c", "b\u00fccher.example", "build01:443",
     "10.0.0.0/8", " 10.1.0.0/16 ", "10.0.0.0/33", "10.0.0.0/x", "*.10.0.0.0/8", "fd00::/8", "fd00::5", "[fd00::5]", "[fd00::5]:80",
     "example.com/path", "10.0.0.1", "127.1", "~/x", "/abs", "\\\\srv", "name:abc", "ftp://files.test", "https://[::1]/x", "a..b"];

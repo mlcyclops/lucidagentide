@@ -14,14 +14,17 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_base::json;
+use lucid_policy::egress_policy::is_private_or_lan_host;
 use lucid_policy::network_whitelist::{
-    AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, update_whitelist,
-    upsert_entry,
+    AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, ipv4_of, match_ip,
+    normalize_host, update_whitelist, upsert_entry,
 };
+use lucid_policy::resolved::{Resolver, look_up};
 use serde_json::{Map, Value};
+use tokio::task::JoinSet;
 
 use crate::local_providers::{
     EgressKind, LocalAuthKind, LocalProviderDef, OmpConfigOverlay, Skipped, Zone, egress_proposal,
@@ -258,7 +261,15 @@ pub fn materialize_local_providers(
 
 /// The whitelist entry an enabled provider needs (stable id `lp_<id>`, the credential by vault
 /// reference). None when disabled or the base URL has no host. `now` is JS epoch milliseconds.
-pub fn local_provider_egress_entry(def: &LocalProviderDef, now: f64) -> Option<WhitelistEntry> {
+///
+/// `addresses` is where the endpoint is now ([`provider_addresses`]). The user typed the endpoint, so the entry keeps
+/// the answer for the local network or for this machine when its address is there; with addresses both answers are
+/// named, so a server that moved loses the mark. `None`, the name could not be looked up: the marks the entry has stay.
+pub fn local_provider_egress_entry(
+    def: &LocalProviderDef,
+    now: f64,
+    addresses: Option<&[String]>,
+) -> Option<WhitelistEntry> {
     if !def.enabled {
         return None;
     }
@@ -277,6 +288,14 @@ pub fn local_provider_egress_entry(def: &LocalProviderDef, now: f64) -> Option<W
         TrustScope::Always,
     );
     entry.added_at = Some(now);
+    if let Some(addresses) = addresses {
+        entry.local_address = Some(
+            addresses
+                .iter()
+                .any(|a| is_private_or_lan_host(a) && !is_loopback(a)),
+        );
+        entry.loopback_address = Some(addresses.iter().any(|a| is_loopback(a)));
+    }
     entry.auth = proposal
         .vault_ref
         .filter(|r| !r.is_empty())
@@ -295,16 +314,45 @@ pub fn local_provider_egress_entry(def: &LocalProviderDef, now: f64) -> Option<W
     Some(entry)
 }
 
-/// Upsert each enabled provider's endpoint into the whitelist at `whitelist` (idempotent); returns
-/// how many. One step within this process; none when the file cannot be read or written, and it stays as it is.
-pub fn register_local_provider_egress(
+fn is_loopback(address: &str) -> bool {
+    address == "::1" || match_ip("127.0.0.0/8", address)
+}
+
+/// The addresses a provider's endpoint is at now (the address itself when typed as one); `None` when it cannot be
+/// found within the time limit of a lookup.
+pub async fn provider_addresses(def: &LocalProviderDef, resolve: &Resolver) -> Option<Vec<String>> {
+    let host = normalize_host(&def.base_url)?;
+    if ipv4_of(&host).is_some() || host.contains(':') {
+        return Some(vec![host]);
+    }
+    let found = look_up(resolve, &host).await.ok()?;
+    Some(found.iter().map(|a| a.ip().to_string()).collect())
+}
+
+/// Upsert each enabled provider's endpoint into the whitelist at `whitelist` (idempotent), looking its name up first
+/// for the local marks; returns how many. One step under the lock of the file; none when the file cannot be read whole
+/// or written, and it stays as it is.
+pub async fn register_local_provider_egress(
     defs: &[LocalProviderDef],
     now: f64,
     whitelist: &Path,
+    resolve: &Resolver,
 ) -> usize {
-    let entries: Vec<_> = defs
+    // The lookups run at once: one slow name does not add to another.
+    let mut lookups = JoinSet::new();
+    for (i, def) in defs.iter().enumerate() {
+        if local_provider_egress_entry(def, now, None).is_some() {
+            let (def, resolve) = (def.clone(), Arc::clone(resolve));
+            lookups.spawn(async move { (i, provider_addresses(&def, &resolve).await) });
+        }
+    }
+    let mut found = lookups.join_all().await;
+    found.sort_unstable_by_key(|(i, _)| *i);
+    let entries: Vec<_> = found
         .iter()
-        .filter_map(|d| local_provider_egress_entry(d, now))
+        .filter_map(|(i, addresses)| {
+            local_provider_egress_entry(&defs[*i], now, addresses.as_deref())
+        })
         .collect();
     let saved = !entries.is_empty()
         && update_whitelist(whitelist, |store| {
