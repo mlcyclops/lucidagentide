@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Only for examples/old_pages, which measures the old window: lets it run scripts in the page.
+trial = []
+
 [dependencies]
 lucid-base.workspace = true
 serde_json.workspace = true
@@ -18,9 +22,17 @@ raw-window-handle = "0.6"
 wry = "0.58"
 
 [target.'cfg(all(target_os = "linux", lucid_webkitgtk))'.dependencies]
+gdkx11 = "0.19"
+glib-unix = "0.22"
 gtk = "0.19"
+x11rb = "0.13"
 png.workspace = true
 webkit2gtk = { version = "3", features = ["v2_38"] }
+
+# The event wry does not pass on (src/host/frames_windows.rs).
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
 
 # Loads the web view library of a package with the first page (src/library.rs).
 [target.'cfg(all(target_os = "linux", not(lucid_webkitgtk)))'.dependencies]

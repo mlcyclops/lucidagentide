@@ -50,6 +50,17 @@ fn on_demand() -> bool {
     crate::library::exists()
 }
 
+/// Linux: gives GTK its turns until `fd` has something to read or it is `until`, and returns `false` at once when GTK has
+/// no work: then the caller waits by itself. GTK has no loop of its own in this process, and a page whose frames wait
+/// for the window's next one loses a third of them.
+#[cfg(target_os = "linux")]
+pub fn wait(fd: std::os::fd::RawFd, until: Option<std::time::Instant>) -> bool {
+    #[cfg(web_host)]
+    return native::wait(fd, until);
+    #[cfg(not(web_host))]
+    crate::library::wait(fd, until)
+}
+
 /// The native views of one window.
 pub struct Host {
     #[cfg(web_host)]
@@ -85,8 +96,7 @@ impl Host {
         self.inner.place(place, scale);
     }
 
-    /// Whether the window system needs the app's frames to keep the views alive: GTK has no loop of
-    /// its own in this process.
+    /// Whether GTK has work. A program that does not call `wait` (Linux) has to draw frames for it then.
     pub fn needs_frames(&self) -> bool {
         #[cfg(target_os = "linux")]
         return self.inner.turns();
@@ -141,11 +151,19 @@ impl Host {
     }
 }
 
+#[cfg(all(windows, web_host))]
+#[path = "host/frames_windows.rs"]
+mod frames_windows;
+#[cfg(all(target_os = "linux", web_host))]
+#[path = "host/keyboard_x11.rs"]
+mod keyboard_x11;
+
 #[cfg(web_host)]
 mod native {
     use std::borrow::Cow;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::{Arc, Mutex, PoisonError};
 
@@ -153,7 +171,10 @@ mod native {
     use serde_json::{Value, json};
     use wry::dpi::{PhysicalPosition, PhysicalSize};
     use wry::http::{Response, header};
-    use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebView, WebViewBuilder};
+    use wry::{
+        NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, WebContext, WebView,
+        WebViewBuilder,
+    };
 
     use super::{Scale, Wake};
     use crate::geom::Bounds;
@@ -161,9 +182,16 @@ mod native {
     use crate::nav::{NavDecision, NavGate};
     use crate::policy::{self, ORIGIN, SCHEME};
     use crate::views::{Command, Event, Source, ViewId, Views};
+    use crate::window::{self, OldWindow, Said, WindowGate};
 
     /// The largest message a page may send.
     const MESSAGE_MAX: usize = 32 * 1024 * 1024;
+
+    /// Where a view waits for its place. It is not hidden: one that starts hidden stays black in `WebKitGTK`.
+    const OUT_OF_SIGHT: wry::Rect = wry::Rect {
+        position: wry::dpi::Position::Physical(PhysicalPosition::new(-1, -1)),
+        size: wry::dpi::Size::Physical(PhysicalSize::new(1, 1)),
+    };
 
     /// The document the scheme serves now, under its path.
     type Served = Arc<Mutex<Option<(String, &'static str, Vec<u8>)>>>;
@@ -173,8 +201,13 @@ mod native {
     }
 
     struct Open {
+        /// First, so it goes before the view it speaks of.
+        #[cfg(target_os = "linux")]
+        keyboard: Option<Rc<super::keyboard_x11::Keyboard>>,
         web: WebView,
         gate: Rc<NavGate>,
+        /// The old window this view is, and the text zoom it asked for.
+        old: Option<(OldWindow, Rc<Cell<f64>>)>,
         served: Served,
         /// Our own page runs, so calls reach it.
         ready: Rc<Cell<bool>>,
@@ -196,8 +229,20 @@ mod native {
         }
 
         fn send(&mut self, loads: Option<String>, call: &Value) {
+            let name = if self.old.is_some() {
+                "lucidWindow"
+            } else {
+                "lucidView"
+            };
+            #[cfg(feature = "trial")]
+            if let (Some(id), Some(js)) = (call["eval"]["id"].as_u64(), call["eval"]["js"].as_str())
+            {
+                let script = format!("lucidWindow({{ ran: [{id}, () => ({js})] }})");
+                self.waiting.push((loads, script));
+                return self.flush();
+            }
             // JSON is a JavaScript expression, so what it holds cannot leave the call.
-            self.waiting.push((loads, format!("lucidView({call})")));
+            self.waiting.push((loads, format!("{name}({call})")));
             self.flush();
         }
 
@@ -214,6 +259,17 @@ mod native {
             }
         }
 
+        /// Gives the keyboard back, and the text the view copied when only this thread could hand it out.
+        fn blur(&self) -> Option<String> {
+            #[cfg(target_os = "linux")]
+            if let Some(keyboard) = &self.keyboard {
+                keyboard.to_window();
+                return super::keyboard_x11::copied();
+            }
+            let _ = self.web.focus_parent();
+            None
+        }
+
         fn load(&mut self, source: Source) {
             self.loads += 1;
             let (src, sandbox) = match source {
@@ -228,16 +284,130 @@ mod native {
                     (src, sandbox)
                 }
                 Source::Remote { url, sandbox } => (url, Some(sandbox)),
+                Source::Window(w) => return self.call(&json!({ "open": w.place })),
             };
             let call = json!({ "frame": { "src": src, "sandbox": sandbox } });
             self.send(Some(src), &call);
         }
     }
 
+    /// Tells the panel of one view something.
+    #[derive(Clone)]
+    struct Say {
+        views: Views,
+        wake: Wake,
+        id: ViewId,
+    }
+
+    impl Say {
+        fn event(&self, event: Event) {
+            self.views.push(self.id, event);
+            (self.wake)();
+        }
+    }
+
+    /// What of the old window leaves it: links, downloads, and what it may ask of the system.
+    fn leaves_the_window<'a>(
+        builder: WebViewBuilder<'a>,
+        w: &OldWindow,
+        say: Say,
+    ) -> WebViewBuilder<'a> {
+        let begun = Rc::new(RefCell::new(Vec::<(String, PathBuf)>::new()));
+        let running = Rc::clone(&begun);
+        let (engine, origin, linked) = (w.engine.clone(), w.engine.clone(), say.clone());
+        builder
+            .with_new_window_req_handler(move |url, _| {
+                if let Some(message) = window::outside(&origin, &url) {
+                    linked.event(Event::Message(message));
+                }
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(move |url, path| {
+                let home = std::env::home_dir().map(|h| h.join("Downloads"));
+                let to = window::download_to(&engine, &url, path, home, Path::exists);
+                let Some(to) = to else { return false };
+                // No folder: the download fails, and the app hears it.
+                let _ = to.parent().map(std::fs::create_dir_all);
+                path.clone_from(&to);
+                begun.borrow_mut().push((url, to));
+                true
+            })
+            .with_download_completed_handler(move |url, _, ok| {
+                let mut running = running.borrow_mut();
+                let Some(at) = running.iter().position(|(u, _)| *u == url) else {
+                    return;
+                };
+                let (_, path) = running.remove(at);
+                say.event(Event::Message(window::downloaded(&path, ok)));
+            })
+            .with_permission_handler(|what| match what {
+                PermissionKind::Microphone | PermissionKind::ClipboardRead => {
+                    PermissionResponse::Allow
+                }
+                _ => PermissionResponse::Deny,
+            })
+    }
+
     /// How long GTK still gets its turns after the last view closed. The end of a view's processes is work for its
     /// loop, and it is done well before this.
     #[cfg(target_os = "linux")]
     const LAST_TURNS: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Until when GTK has work.
+    #[cfg(target_os = "linux")]
+    #[derive(Clone, Copy)]
+    enum Work {
+        None,
+        Until(std::time::Instant),
+        /// A view is open.
+        Open,
+    }
+
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        static WORK: Cell<Work> = const { Cell::new(Work::None) };
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn wait(fd: std::os::fd::RawFd, until: Option<std::time::Instant>) -> bool {
+        use gtk::glib;
+        let end = match WORK.get() {
+            Work::Open => None,
+            Work::Until(at) if at > std::time::Instant::now() => Some(at),
+            Work::Until(_) | Work::None => {
+                WORK.set(Work::None);
+                return false;
+            }
+        };
+        let (over, read) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let ready = (Rc::clone(&over), Rc::clone(&read));
+        let input = glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, _| {
+            ready.0.set(true);
+            ready.1.set(true);
+            glib::ControlFlow::Break
+        });
+        let rung = Rc::new(Cell::new(false));
+        let timer = [until, end].into_iter().flatten().min().map(|at| {
+            let (over, rung) = (Rc::clone(&over), Rc::clone(&rung));
+            let left = at.saturating_duration_since(std::time::Instant::now());
+            glib::timeout_add_local_once(left, move || {
+                over.set(true);
+                rung.set(true);
+            })
+        });
+        let turns = glib::MainContext::default();
+        while !over.get() {
+            turns.iteration(true);
+        }
+        // A source that fired is gone already.
+        if !read.get() {
+            input.remove();
+        }
+        if let Some(timer) = timer.filter(|_| !rung.get()) {
+            timer.remove();
+        }
+        true
+    }
 
     pub(super) struct Native {
         views: Views,
@@ -303,6 +473,12 @@ mod native {
                         }
                     }
                     Command::Shot(id) => self.shot(id),
+                    Command::Blur(id) => {
+                        if let Some(text) = self.open.get(&id).and_then(Open::blur) {
+                            self.views.push(id, Event::Message(window::copied(&text)));
+                            (self.wake)();
+                        }
+                    }
                     Command::Close(id) => {
                         self.open.remove(&id);
                     }
@@ -311,9 +487,42 @@ mod native {
             for open in self.open.values_mut() {
                 open.flush();
             }
+            #[cfg(target_os = "linux")]
+            self.note_work();
+        }
+
+        #[cfg(target_os = "linux")]
+        fn note_work(&self) {
+            WORK.set(match self.turns_until {
+                _ if !self.open.is_empty() => Work::Open,
+                Some(at) => Work::Until(at),
+                None => Work::None,
+            });
         }
 
         fn load<W: HasWindowHandle>(&mut self, window: &W, id: ViewId, source: Source) {
+            // Also for a view that closes again before the first turn.
+            #[cfg(target_os = "linux")]
+            {
+                self.turns_until = Some(std::time::Instant::now() + LAST_TURNS);
+            }
+            if let Source::Window(w) = &source {
+                let at = self.open.get_mut(&id);
+                if let Some(open) =
+                    at.filter(|o| o.old.as_ref().is_some_and(|(old, _)| old.same(w)))
+                {
+                    return open.load(source);
+                }
+                self.open.remove(&id);
+                match self.start_window(window, id, w) {
+                    Ok(open) => drop(self.open.insert(id, open)),
+                    Err(why) => {
+                        self.views.push(id, Event::Failed(why));
+                        (self.wake)();
+                    }
+                }
+                return;
+            }
             let allowed = policy::frame_src(&source);
             let old = self.open.remove(&id);
             let mut open = match old {
@@ -364,14 +573,7 @@ mod native {
                     .with_focused(false)
                     .with_hotkeys_zoom(false)
                     .with_back_forward_navigation_gestures(false)
-                    // Out of sight until it has its place, and not hidden: a view that starts hidden stays black in
-                    // WebKitGTK.
-                    .with_bounds(rect(Bounds {
-                        x: -1,
-                        y: -1,
-                        w: 1,
-                        h: 1,
-                    }))
+                    .with_bounds(OUT_OF_SIGHT)
                     .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
                         serve(request.uri().path(), &allowed, &served)
                     })
@@ -402,8 +604,11 @@ mod native {
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
             Ok(Open {
+                #[cfg(target_os = "linux")]
+                keyboard: None,
                 web,
                 gate,
+                old: None,
                 served,
                 ready,
                 waiting: Vec::new(),
@@ -416,23 +621,116 @@ mod native {
             })
         }
 
+        /// The whole old window. Its document is the engine's and may do what it may in Electron: use the microphone
+        /// and the clipboard, and keep its settings from one opening to the next.
+        fn start_window<W: HasWindowHandle>(
+            &self,
+            window: &W,
+            id: ViewId,
+            w: &OldWindow,
+        ) -> Result<Open, String> {
+            #[cfg(target_os = "linux")]
+            gtk::init().map_err(|e| format!("GTK could not start: {e}"))?;
+            let address = w.address();
+            let gate = Rc::new(WindowGate::new(&w.engine, &address)?);
+            let zoom = Rc::new(Cell::new(1.0));
+            let ready = Rc::new(Cell::new(false));
+            let mut store = WebContext::new(Some(w.store.clone()));
+            let web = {
+                let (navigations, loads, frames) =
+                    (Rc::clone(&gate), Rc::clone(&gate), Rc::clone(&gate));
+                let say = Say {
+                    views: self.views.clone(),
+                    wake: Arc::clone(&self.wake),
+                    id,
+                };
+                let (loaded, said) = (say.clone(), say.clone());
+                let (is_ready, ticket, zoomed) =
+                    (Rc::clone(&ready), w.ticket.clone(), Rc::clone(&zoom));
+                let builder = WebViewBuilder::new_with_web_context(&mut store);
+                #[cfg(feature = "trial")]
+                let builder = builder.with_initialization_script_for_main_only(
+                    window::TRIAL.get().map_or("", |t| t.everywhere),
+                    false,
+                );
+                let builder = builder
+                    .with_url(&address)
+                    .with_devtools(false)
+                    .with_clipboard(true)
+                    .with_focused(false)
+                    .with_hotkeys_zoom(false)
+                    .with_back_forward_navigation_gestures(false)
+                    .with_bounds(OUT_OF_SIGHT)
+                    .with_initialization_script_for_main_only(w.script(), true)
+                    .with_navigation_handler(move |to| navigations.navigate(&to))
+                    .with_on_page_load_handler(move |event, _| match event {
+                        PageLoadEvent::Started => loads.committed(),
+                        PageLoadEvent::Finished => {
+                            is_ready.set(true);
+                            loaded.event(Event::Loaded);
+                        }
+                    })
+                    .with_ipc_handler(move |request| {
+                        match window::message(request.body(), &ticket) {
+                            // At once: the frame's own request comes right behind this message.
+                            Some(Said::Frame(url)) => frames.frame(&url),
+                            Some(Said::Download(url)) => frames.download(&url),
+                            Some(Said::Zoom(to)) => {
+                                zoomed.set(to);
+                                (said.wake)();
+                            }
+                            Some(Said::App(message)) => said.event(Event::Message(message)),
+                            None => {}
+                        }
+                    });
+                leaves_the_window(builder, w, say)
+                    .build_as_child(window)
+                    .map_err(|e| format!("the system web view could not start: {e}"))?
+            };
+            #[cfg(windows)]
+            super::frames_windows::guard(&web, gate)?;
+            Ok(Open {
+                #[cfg(target_os = "linux")]
+                keyboard: super::keyboard_x11::Keyboard::new(&web, window),
+                web,
+                gate: Rc::new(NavGate::new()),
+                old: Some((w.clone(), zoom)),
+                served: Served::default(),
+                ready,
+                waiting: Vec::new(),
+                layout: None,
+                pan: None,
+                allowed: String::new(),
+                loads: 0,
+                bounds: None,
+                zoom: 1.0,
+            })
+        }
+
         pub(super) fn place(&mut self, place: impl Fn(ViewId) -> Option<Bounds>, scale: Scale) {
             if !self.views.take_shown() {
                 for id in std::mem::take(&mut self.open).into_keys() {
                     self.views.push(id, Event::Closed);
                 }
+                #[cfg(target_os = "linux")]
+                self.note_work();
                 return;
             }
             for (id, open) in &mut self.open {
                 let want = place(*id);
-                if let Some(bounds) = want
-                    && open.bounds != want
-                {
-                    let zoom = own_zoom(&open.web, scale);
+                if want.is_some() && (open.bounds != want || open.old.is_some()) {
+                    let zoom = open.old.as_ref().map_or_else(
+                        || own_zoom(&open.web, scale),
+                        |(_, asked)| asked.get() * system_zoom(&open.web, scale),
+                    );
                     if (zoom - open.zoom).abs() > 0.001 {
                         open.zoom = zoom;
                         let _ = open.web.zoom(zoom);
                     }
+                }
+                if let Some(bounds) = want
+                    && open.bounds != want
+                {
                     let _ = open.web.set_bounds(rect(bounds));
                 }
                 if want.is_some() != open.bounds.is_some() {
@@ -477,6 +775,20 @@ mod native {
     #[cfg(not(target_os = "linux"))]
     fn own_zoom(_web: &WebView, scale: Scale) -> f64 {
         scale.pixels_per_point / scale.native_pixels_per_point.max(0.1)
+    }
+
+    /// The zoom at which the old window is as large as in Electron, whose pixels are the system's points.
+    #[cfg(target_os = "linux")]
+    fn system_zoom(web: &WebView, scale: Scale) -> f64 {
+        use gtk::prelude::WidgetExt as _;
+        use wry::WebViewExtUnix as _;
+        scale.native_pixels_per_point / f64::from(web.webview().scale_factor().max(1))
+    }
+
+    /// As the system does it.
+    #[cfg(not(target_os = "linux"))]
+    fn system_zoom(_web: &WebView, _scale: Scale) -> f64 {
+        1.0
     }
 
     /// Answers the view's own scheme: our page at `/`, else the document shown now.

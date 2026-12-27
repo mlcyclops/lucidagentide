@@ -13,13 +13,14 @@ import { dirname, join } from "node:path";
 import { FolderChanges, type FolderRunDeps, type FolderState, type JobLike } from "./agent_folder.ts";
 import { withRetry } from "./atomic_file.ts";
 import { _setVaultBackendForTest, engineVaultDir, readVault, updateVault, type OsKeyStore } from "./engine_vault.ts";
+import type { LocalProviderDef } from "./local_providers.ts";
 import {
   applySettings, diffSettings, openChanges, ORDINARY_SETTINGS, SECURITY_SETTINGS, SETTINGS_ELSEWHERE, SETTINGS_MAPS, SETTINGS_OWNER_DOWN, SETTINGS_TOKEN_HEADER, SETTINGS_UNCONFIRMED, settingsOwner,
   type ChangeResult, type SettingsChange, type SettingsEffect,
 } from "./settings_path.ts";
 import {
   _setSettingsIoForTest, addKeyAccount, addModelsSeen, applyEnv, asksageOnly, configureSettingsPath, flushPendingSettings, load, lastModel, listMcpServers, noteJudgeFailure, providerAccounts, reloadEnv, removeMcpServer, save, setAsksage,
-  setCollabP2P, setDeveloperMode, setKey, setLastModel, setMcpServerEnabled, setSessionMode, setThemeId, settingsRoute, settingsSaved, undoSettings, upsertMcpServer, withSettingsSaved,
+  removeLocalProvider, setCollabP2P, setDeveloperMode, setKey, setLastModel, setMcpServerEnabled, setSessionMode, setThemeId, settingsRoute, settingsSaved, undoSettings, upsertLocalProvider, upsertMcpServer, withSettingsSaved,
   type GuiSettings, type SettingsPathConfig,
 } from "./settings_store.ts";
 
@@ -543,6 +544,48 @@ describe("secrets", () => {
     expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://old", "tok-old"]]);
     expect([load().collabTurnCredential, load().collabIceUrls, providerAccounts("p")[0]!.key]).toEqual(["turn-old", undefined, "acct-old"]);
   });
+
+  test("a local provider's own key goes only when the owner has confirmed the change", async () => {
+    const own = "lpkey_lp_x";
+    const def = (vaultRef?: string): LocalProviderDef => ({
+      id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl: "https://a.example/v1", api: "openai-completions", authKind: vaultRef ? "bearer" : "none", vaultRef,
+      zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1,
+    });
+    const file = scratch({});
+    updateVault(engineVaultDir(file), { set: { [own]: "key-a" }, del: [] });
+    upsertLocalProvider(def(own));
+    asSender(await deadPort(), { waitMs: 50 });
+    expect(await answer(() => removeLocalProvider("lp_x"))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+    expect(await answer(() => upsertLocalProvider(def()))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+    expect([onDisk(file).localProviders[0].vaultRef, secretsIn(file)]).toEqual([own, { [own]: "key-a" }]);
+    asSender(ownerHere(file).port);
+    removeLocalProvider("lp_x");
+    await settingsSaved();
+    await until(() => !(own in secretsIn(file)));
+    expect(onDisk(file).localProviders).toEqual([]);
+  });
+
+  test("a local provider removed without an answer and written later: its own key goes once the file no longer names it", async () => {
+    const own = "lpkey_lp_x";
+    const file = scratch({});
+    updateVault(engineVaultDir(file), { set: { [own]: "key-a" }, del: [] });
+    upsertLocalProvider({ id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl: "https://a.example/v1", api: "openai-completions", authKind: "bearer", vaultRef: own, zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1 });
+    const late = Promise.withResolvers<void>();
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const msg = await req.json() as { changes: SettingsChange[] };
+      await late.promise; // never answered; written after the sender gave up
+      const s = onDisk(file); applySettings(s, msg.changes); writeFileSync(file, JSON.stringify(s));
+      return new Response();
+    } });
+    cleanup.push(() => { late.resolve(); return srv.stop(true); });
+    asSender(srv.port!, { waitMs: 200 });
+    expect(await answer(() => removeLocalProvider("lp_x"))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
+    expect(secretsIn(file)).toEqual({ [own]: "key-a" });
+    late.resolve();
+    await until(() => onDisk(file).localProviders.length === 0);
+    // Real time: the sender asks the file again only after UNSURE_MS, when the change is over everywhere.
+    await until(() => !(own in secretsIn(file)));
+  }, 30_000);
 
   test("an entry and its secret change together: confirmed, the owner removes the old secret", async () => {
     const file = scratch({});

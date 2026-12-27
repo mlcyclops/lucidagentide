@@ -15,12 +15,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot;
+mod calls;
 mod dialogs;
 mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
 mod software_gl;
+mod web;
 
 use std::cell::Cell;
 use std::mem;
@@ -184,6 +186,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// The engine of the old window, once it runs.
+    old: web::Engine,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -222,6 +226,7 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    *lock(&self.old) = lock(&w.run).take_old();
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -452,6 +457,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--check-install") {
         return check_install();
     }
+    lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
     let software_gl = std::env::current_exe()
@@ -476,6 +482,12 @@ fn main() -> eframe::Result {
         Err(_) => None,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
+    let old = web::Engine::default();
+    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
+        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
+        let without = if creator { &[] } else { web::CREATOR };
+        (Arc::clone(&old), without)
+    });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {
@@ -505,7 +517,8 @@ fn main() -> eframe::Result {
             }))
     };
     let relaunch = RelaunchCell::default();
-    let mut app = App {
+    let app = App {
+        old,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
         make_shell: Box::new(make_shell),
@@ -517,19 +530,7 @@ fn main() -> eframe::Result {
         prefs_set_aside,
         restarting: None,
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
-            .with_decorations(false)
-            .with_inner_size(START_SIZE)
-            .with_min_inner_size(MIN_SIZE),
-        ..Default::default()
-    };
-    let r = eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
-        let _ = ctx_cell.set(ui.ctx().clone());
-        app.frame(ui);
-    });
+    let r = show(app, ctx_cell, offers_old);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -544,6 +545,39 @@ fn main() -> eframe::Result {
         software_gl::no_window(&e.to_string());
     }
     r
+}
+
+/// Opens the window and draws `app` in it until it closes.
+fn show(
+    mut app: App,
+    ctx_cell: Arc<OnceLock<egui::Context>>,
+    offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(WINDOW_TITLE)
+            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+            .with_decorations(false)
+            .with_inner_size(START_SIZE)
+            .with_min_inner_size(MIN_SIZE),
+        ..Default::default()
+    };
+    web::run(
+        WINDOW_TITLE,
+        options,
+        Box::new(move |cc| {
+            let _ = ctx_cell.set(cc.egui_ctx.clone());
+            #[cfg(target_os = "linux")]
+            web::keep_errors_apart(cc);
+            Ok(Box::new(web::Window::new(
+                &cc.egui_ctx,
+                offers_old,
+                move |ui| {
+                    app.frame(ui);
+                },
+            )))
+        }),
+    )
 }
 
 #[cfg(test)]

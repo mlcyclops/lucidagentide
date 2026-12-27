@@ -1,0 +1,1245 @@
+{
+ "_about": "A name is judged together with the addresses it stands for. Each case: the target, the addresses its name resolves to, the lists, and the decision. `question`: the sentence shown when the address is on the local network. `public_addresses`: addresses a resolver gives for the everyday targets of network.json, which still do not ask.",
+ "cases": [
+  {
+   "id": "all-01-public",
+   "url": "https://example.com/",
+   "addresses": [
+    "93.184.215.14"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-02-private",
+   "url": "https://example.com/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-03-loopback",
+   "url": "https://example.com/",
+   "addresses": [
+    "127.0.0.1"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-04-metadata-v4",
+   "url": "https://example.com/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-05-metadata-v6",
+   "url": "https://example.com/",
+   "addresses": [
+    "fd00:ec2::254"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-06-metadata-v4-in-v6",
+   "url": "https://example.com/",
+   "addresses": [
+    "::ffff:169.254.169.254"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-07-metadata-second",
+   "url": "https://example.com/",
+   "addresses": [
+    "93.184.215.14",
+    "169.254.170.2"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-08-metadata-alibaba",
+   "url": "https://example.org/",
+   "addresses": [
+    "100.100.100.200"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-09-public-v6",
+   "url": "https://example.com/",
+   "addresses": [
+    "2606:4700::1111"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-10-local-name-private",
+   "url": "https://nas.local/",
+   "addresses": [
+    "192.168.1.5"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-11-local-name-metadata",
+   "url": "https://nas.local/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-12-one-word-metadata",
+   "url": "http://build01/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-13-localhost",
+   "url": "http://localhost:8080/",
+   "addresses": [
+    "127.0.0.1",
+    "::1"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-14-name-asks-anyway",
+   "url": "https://example.de/",
+   "addresses": [
+    "93.184.215.14"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "all-15-literal-no-lookup",
+   "url": "https://10.1.2.3/",
+   "addresses": [],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "all-16-user-pin-still-asks",
+   "url": "https://example.com/",
+   "addresses": [
+    "93.184.215.14"
+   ],
+   "whitelist": null,
+   "egress": {
+    "alwaysAskHosts": [
+     "example.com"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "org-01-denied-range",
+   "url": "https://example.com/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": {
+    "deniedHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "org-02-denied-range-v4-in-v6",
+   "url": "https://example.com/",
+   "addresses": [
+    "::ffff:10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": {
+    "deniedHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "org-03-denied-address",
+   "url": "https://example.com/",
+   "addresses": [
+    "93.184.215.14",
+    "192.168.4.4"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": {
+    "deniedHosts": [
+     "192.168.4.4"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "org-04-exact-allowed-private",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": {
+    "allowedHosts": [
+     "git.corp.example"
+    ]
+   },
+   "verdict": "allow"
+  },
+  {
+   "id": "org-05-wildcard-allowed-private",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": {
+    "allowedHosts": [
+     "*.corp.example"
+    ]
+   },
+   "verdict": "allow"
+  },
+  {
+   "id": "org-06-exact-allowed-metadata",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": {
+    "allowedHosts": [
+     "git.corp.example"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-01-public",
+   "url": "https://docs.example.com/",
+   "addresses": [
+    "93.184.215.14"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "d",
+      "kind": "domain",
+      "pattern": "docs.example.com",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "wl-02-exact-private-asks",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 10.1.2.3 on your local network"
+  },
+  {
+   "id": "wl-03-exact-private-remembered",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "wl-04-wildcard-loopback",
+   "url": "https://api.example.com/",
+   "addresses": [
+    "127.0.0.1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "w",
+      "kind": "domain",
+      "pattern": "*.example.com",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-05-range-covers",
+   "url": "https://docs.example.com/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "d",
+      "kind": "domain",
+      "pattern": "docs.example.com",
+      "zone": "external",
+      "scope": "always"
+     },
+     {
+      "id": "r",
+      "kind": "ip",
+      "pattern": "10.1.2.0/24",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "wl-06-metadata-remembered-still-asks",
+   "url": "https://example.com/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "e",
+      "kind": "domain",
+      "pattern": "example.com",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-07-metadata-exact-entry",
+   "url": "https://example.com/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "e",
+      "kind": "domain",
+      "pattern": "example.com",
+      "zone": "external",
+      "scope": "always"
+     },
+     {
+      "id": "m",
+      "kind": "ip",
+      "pattern": "169.254.169.254",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "wl-08-metadata-range-not-enough",
+   "url": "https://example.com/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "e",
+      "kind": "domain",
+      "pattern": "example.com",
+      "zone": "external",
+      "scope": "always"
+     },
+     {
+      "id": "m",
+      "kind": "ip",
+      "pattern": "169.254.0.0/16",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-09-every-address",
+   "url": "https://docs.example.com/",
+   "addresses": [
+    "93.184.215.14",
+    "10.0.0.1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "d",
+      "kind": "domain",
+      "pattern": "docs.example.com",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "docs.example.com is at 10.0.0.1 on your local network"
+  },
+  {
+   "id": "wl-10-link-local",
+   "url": "https://docs.example.com/",
+   "addresses": [
+    "fe80::1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "d",
+      "kind": "domain",
+      "pattern": "docs.example.com",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-11-unique-local",
+   "url": "https://docs.example.com/",
+   "addresses": [
+    "fd12:3456::1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "d",
+      "kind": "domain",
+      "pattern": "docs.example.com",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "wl-12-local-name-keeps-rule",
+   "url": "https://nas.local/",
+   "addresses": [
+    "192.168.1.5"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [
+     {
+      "id": "n",
+      "kind": "domain",
+      "pattern": "nas.local",
+      "zone": "external",
+      "scope": "always"
+     }
+    ],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "wl-13-egress-allow-host-private",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "entries": [],
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    }
+   },
+   "egress": {
+    "allowHosts": [
+     "git.corp.example"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "pin-01-address-under-allow-all",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {
+    "alwaysAskHosts": [
+     "10.1.2.3"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "pin-02-range-under-allow-all",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {
+    "alwaysAskHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "pin-03-public-address",
+   "url": "https://example.com/",
+   "addresses": [
+    "93.184.215.14"
+   ],
+   "whitelist": null,
+   "egress": {
+    "alwaysAskHosts": [
+     "93.184.215.14"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "eg-01-danger-mode-private",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": []
+   },
+   "egress": {
+    "dangerMode": true
+   },
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "eg-02-allow-host-address",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {
+    "allowHosts": [
+     "10.1.2.3"
+    ]
+   },
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "eg-03-allow-host-range",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {
+    "allowHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "eg-04-danger-mode-metadata",
+   "url": "https://example.com/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": []
+   },
+   "egress": {
+    "dangerMode": true
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "spec-01-benchmark-allow-all",
+   "url": "https://example.com/",
+   "addresses": [
+    "198.18.0.5"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "spec-02-benchmark-closed",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "198.18.0.5"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 198.18.0.5, an address set aside for special use"
+  },
+  {
+   "id": "spec-03-unspecified",
+   "url": "https://example.com/",
+   "addresses": [
+    "0.0.0.0"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "spec-04-unspecified-v6",
+   "url": "https://example.com/",
+   "addresses": [
+    "::"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "spec-05-local-translation",
+   "url": "https://example.com/",
+   "addresses": [
+    "64:ff9b:1::a01:203"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "spec-06-translated-v4",
+   "url": "https://example.com/",
+   "addresses": [
+    "::ffff:0:a01:203"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "mem-01-loopback-after-network",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "127.0.0.1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 127.0.0.1 on your local network"
+  },
+  {
+   "id": "mem-02-loopback-remembered",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "127.0.0.1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "loopbackAddress": true
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "mem-03-metadata-says-why",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 169.254.169.254, the address of a cloud metadata service"
+  },
+  {
+   "id": "mem-04-scope-id-local-name",
+   "url": "https://printer.local/",
+   "addresses": [
+    "fe80::1%2"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "v4in6-01-metadata-translation-prefix",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "64:ff9b:1::a9fe:a9fe"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-02-denied-range-translation-prefix",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "64:ff9b:1::a01:203"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": {
+    "allowedHosts": [
+     "git.corp.example"
+    ],
+    "deniedHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-03-pinned-translated",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "::ffff:0:a01:203"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ]
+   },
+   "egress": {
+    "alwaysAskHosts": [
+     "10.1.2.3"
+    ]
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-04-loopback-6to4",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "2002:7f00:1::"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always",
+      "localAddress": true
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-05-denied-compatible",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "::a01:203"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": {
+    "allowedHosts": [
+     "git.corp.example"
+    ],
+    "deniedHosts": [
+     "10.0.0.0/8"
+    ]
+   },
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-06-public-6to4",
+   "url": "https://example.com/",
+   "addresses": [
+    "2002:5db8:d70e::"
+   ],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "allow"
+  },
+  {
+   "id": "worst-01-metadata-after-local",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3",
+    "169.254.169.254"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 169.254.169.254, the address of a cloud metadata service"
+  },
+  {
+   "id": "worst-02-loopback-after-local",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3",
+    "127.0.0.1"
+   ],
+   "whitelist": {
+    "version": 1,
+    "posture": {
+     "allowAll": false,
+     "allowWebSearch": true
+    },
+    "entries": [
+     {
+      "id": "g",
+      "kind": "domain",
+      "pattern": "git.corp.example",
+      "zone": "external",
+      "scope": "always"
+     }
+    ]
+   },
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt",
+   "question": "git.corp.example is at 127.0.0.1 on your local network"
+  },
+  {
+   "id": "unread-01-local-address-pins-unknown",
+   "url": "https://git.corp.example/",
+   "addresses": [
+    "10.1.2.3"
+   ],
+   "whitelist": null,
+   "egress": {
+    "unreadable": true
+   },
+   "managed": null,
+   "verdict": "prompt"
+  },
+  {
+   "id": "v4in6-07-typed-6to4-asks",
+   "url": "https://[2002:a01:203::]/",
+   "addresses": [],
+   "whitelist": null,
+   "egress": {},
+   "managed": null,
+   "verdict": "prompt"
+  }
+ ],
+ "public_addresses": [
+  "93.184.215.14",
+  "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+ ]
+}
