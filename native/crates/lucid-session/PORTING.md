@@ -60,8 +60,8 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - chat_gate: `when_idle` blocks a thread (Condvar) instead of returning a Promise.
 - chat_stream: only framing, heartbeat rule and failure path. Bun `Response`, `AbortSignal` and timers are not ported; the caller drives `tick` every `HEARTBEAT_CHECK_MS`.
 - turn_recovery: no `AbortSignal`, no `ended` promise; `detach` is the abort path. `attach` adds the observer after replaying (a closure cannot re-enter the turn). `snowflake_next` is a process-local time-ordered 16-digit hex id, not omp's Snowflake format (`@oh-my-pi/pi-utils` has no Rust equivalent).
-- turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}` where TS would throw on null.
-- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the original throws, kept as in the original; `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs. Paths join with `/`, no `..` normalization.
+- turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}`.
+- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md) is for the tests; the library itself calls only `try_parse_subagent_transcript`, so `list_subagent_runs` skips a run it cannot read. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.
