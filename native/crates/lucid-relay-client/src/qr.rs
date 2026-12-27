@@ -245,7 +245,7 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
     let finder = |mods: &mut Grid, fixed: &mut Grid, cr: usize, cc: usize| {
         for dr in -4isize..=4 {
             for dc in -4isize..=4 {
-                // Off-grid cells (negative or past the edge) are skipped, as the TS bounds check does.
+                // Off-grid cells (negative or past the edge) are skipped.
                 if let (Some(r), Some(c)) = (cr.checked_add_signed(dr), cc.checked_add_signed(dc))
                     && r < size
                     && c < size

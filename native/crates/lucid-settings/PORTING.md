@@ -48,7 +48,7 @@ CI does that in `.github/workflows/settings-path.yml` on Linux and Windows.
   nothing in between. A count is then right, and every secret an entry names is there. In TypeScript a load and a save
   without an `await` have the same effect.
 - `Sender::save` uses the settings up: whoever saves again loads again. TypeScript's setters do that too.
-- The secrets the file itself still holds move before an own save stores new ones, as in the original, and the older
+- The secrets the file itself still holds move before an own save stores new ones, and the older
   copies beside the file are cleaned after each move.
 - A write that stores no new secret reads the vault first and leaves one that cannot be read as it is.
 - A save that cannot write the file puts back only the names that still hold what it stored.

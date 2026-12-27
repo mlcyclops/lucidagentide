@@ -166,7 +166,7 @@ fn hand_over(
 
 /// The variables an engine without a start line reads its tokens from. This program reads none of them, and the engine
 /// does not get them.
-const TOKENS: [&str; 3] = [
+pub(crate) const TOKENS: [&str; 3] = [
     "LUCID_MAIN_TOKEN",
     "LUCID_VAULT_MAIN_TOKEN",
     "LUCID_SETTINGS_TOKEN",
