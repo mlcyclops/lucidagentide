@@ -1,0 +1,15 @@
+# Standalone on purpose: wry links WebKitGTK, which the CI image does not have (ADR-R002, item 6).
+[package]
+name = "lucid-webview-open-close"
+version = "0.0.0"
+edition = "2024"
+license = "BUSL-1.1"
+publish = false
+
+[workspace]
+
+[dependencies]
+lucid-webview = { path = "../.." }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+raw-window-handle = "0.6"
+x11rb = "0.13"

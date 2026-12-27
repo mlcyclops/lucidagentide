@@ -144,15 +144,18 @@ pub trait HostHooks {
     fn guest_fleet_prompt(&self, _lane_id: &str, _text: &str, _guest: &Participant) {}
     /// An edit guest stops a lane.
     fn guest_fleet_stop(&self, _lane_id: &str, _guest: &Participant) {}
-    /// An edit guest answers a lane's approval.
+    /// An edit guest answers the approval `ask_id` names (empty: the guest named none). A returned text is why
+    /// the answer was refused; the guest is told.
     #[expect(clippy::fn_params_excessive_bools, reason = "the TS callback")]
     fn guest_fleet_answer(
         &self,
         _lane_id: &str,
+        _ask_id: &str,
         _allow: bool,
         _scope: Option<AnswerScope>,
         _guest: &Participant,
-    ) {
+    ) -> Option<String> {
+        None
     }
     /// An edit guest injects a mid-turn note into `"master"` or a lane.
     fn guest_interject(&self, _target: &str, _text: &str, _guest: &Participant) {}
@@ -593,11 +596,18 @@ impl CollabHost {
             }
             GuestFrame::FleetAnswer {
                 lane_id,
+                ask_id,
                 allow,
                 scope,
             } => {
                 if is_id(&lane_id) {
-                    hooks.guest_fleet_answer(&lane_id, allow, scope, &guest);
+                    // An id that is none counts as not named, which the engine refuses.
+                    let ask = ask_id.filter(|id| is_id(id)).unwrap_or_default();
+                    if let Some(why) =
+                        hooks.guest_fleet_answer(&lane_id, &ask, allow, scope, &guest)
+                    {
+                        self.refuse(why, from);
+                    }
                 }
             }
             GuestFrame::Interject { target, text } => {

@@ -11,8 +11,10 @@ use super::status::{StatusIn, display_status};
 use serde_json::Value as Json;
 
 /// A pending approval on a lane.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Approval {
+    /// The engine's id of the request, which the answer sends back; empty from an engine that sends none.
+    pub(crate) id: String,
     /// What the agent asks to do.
     pub(crate) summary: String,
     /// The ask kind.
@@ -166,6 +168,15 @@ fn repo_hue(key: &str) -> u16 {
     u16::try_from(h % 360).unwrap_or(0)
 }
 
+/// `PendingApproval`.
+pub(crate) fn approval(v: &Json) -> Approval {
+    Approval {
+        id: str_of(v, "id").to_owned(),
+        summary: str_of(v, "summary").to_owned(),
+        kind: str_of(v, "kind").to_owned(),
+    }
+}
+
 /// One `LaneView`.
 pub(crate) fn lane(v: &Json) -> Lane {
     let status = str_of(v, "status");
@@ -192,10 +203,7 @@ pub(crate) fn lane(v: &Json) -> Lane {
         shown,
         turns: count(v, "turns"),
         respawns: count(v, "respawns"),
-        approval: v.get("pendingApproval").map(|a| Approval {
-            summary: str_of(a, "summary").to_owned(),
-            kind: str_of(a, "kind").to_owned(),
-        }),
+        approval: v.get("pendingApproval").map(approval),
         acts: super::actions::read_lane(v),
         card: super::lane::LaneWire::read(v),
     }

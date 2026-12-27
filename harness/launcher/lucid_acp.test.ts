@@ -63,38 +63,34 @@ function spawnSpy(opts: { exit?: number; error?: Error } = {}) {
 }
 
 // ── command assembly ────────────────────────────────────────────────────────
+const REPO = repoRoot();
+const SESSION_CONFIG = join(REPO, "harness", "omp", "session_config.yml");
+/** The values after each `flag` in omp's arguments. */
+const values = (args: readonly string[], flag: string): string[] => args.flatMap((a, i) => (args[i - 1] === flag ? [a] : []));
+const trusted = (args: readonly string[]): string[] => values(args, "--trusted-extension");
+const configs = (args: readonly string[]): string[] => values(args, "--config");
+const convenience = (args: readonly string[]): string[] => values(args, "--lucid-extensions")[0]?.split(",") ?? [];
+
 test("buildAcpArgs reproduces the exact gated command (gate first, policy last)", () => {
-  const a = assets("/repo");
-  const args = buildAcpArgs({ gate: a.gate, asksage: a.asksage, acpConfig: a.acpConfig });
+  const a = assets(REPO);
+  const args = buildAcpArgs({ repo: REPO });
   expect(args[0]).toBe("acp");
-  expect(args[1]).toBe("-e");
-  expect(args[2]).toBe(a.gate); // the security gate is the FIRST -e (mandatory)
-  expect(args).toContain(a.asksage);
+  expect(trusted(args)[0]).toBe(a.gate);
+  expect(trusted(args).at(-1)).toEndWith("session_guard_extension.ts");
+  // Azure sign-in (ADR-0504) after AskSage, in the ACP and the TUI command
+  expect(convenience(args)).toEqual(["asksage_extension", "azure_entra_extension"]);
+  expect(convenience(buildTuiArgs({ repo: REPO })).slice(0, 2)).toEqual(["asksage_extension", "azure_entra_extension"]);
   expect(args[args.length - 2]).toBe("--append-system-prompt");
   expect(args[args.length - 1]).toBe(APPENDED_POLICY);
   // the ACP overlay (ask off, approval prompts) loads like the desktop's; --isolate omitted by default
-  expect(args[args.indexOf("--config") + 1]).toBe(a.acpConfig);
+  expect(configs(args)).toEqual([a.acpConfig, SESSION_CONFIG]);
   expect(args).not.toContain("--isolate");
+  expect(args).not.toContain("-e");
 });
 
 test("--isolate adds the isolation overlay; omitted otherwise", () => {
-  const a = assets("/repo");
-  const withIso = buildAcpArgs({ gate: a.gate, acpConfig: a.acpConfig, isolate: true });
-  expect(withIso[withIso.indexOf("--isolate") + 1]).toBe(a.acpConfig);
-  const noAsksage = buildAcpArgs({ gate: a.gate });
-  expect(noAsksage.filter((x) => x === "-e").length).toBe(1); // gate only when asksage absent
-});
-
-test("the Azure Entra ID extension (ADR-0504) rides after asksage in both the ACP and the TUI command", () => {
-  const a = assets("/repo");
-  expect(a.azureEntra.replace(/\\/g, "/")).toBe("/repo/harness/omp/azure_entra_extension.ts");
-  expect(existsSync(join(repoRoot(), "harness", "omp", "azure_entra_extension.ts"))).toBe(true);
-  for (const args of [buildAcpArgs({ gate: a.gate, asksage: a.asksage, azureEntra: a.azureEntra }), buildTuiArgs({ gate: a.gate, asksage: a.asksage, azureEntra: a.azureEntra })]) {
-    const i = args.indexOf(a.azureEntra);
-    expect(args[i - 1]).toBe("-e");
-    expect(i).toBeGreaterThan(args.indexOf(a.asksage));
-    expect(args.indexOf(a.gate)).toBeLessThan(i); // the gate stays the first -e
-  }
+  const withIso = buildAcpArgs({ repo: REPO, isolate: true });
+  expect(withIso[withIso.indexOf("--isolate") + 1]).toBe(assets(REPO).acpConfig);
 });
 
 test("APPENDED_POLICY is byte-identical to acp_backend's DELEGATION+BUILD order (invariant #6)", () => {
@@ -105,7 +101,6 @@ test("APPENDED_POLICY is byte-identical to acp_backend's DELEGATION+BUILD order 
 test("assets resolve under the repo root", () => {
   const a = assets("/repo");
   expect(a.gate.replace(/\\/g, "/")).toBe("/repo/harness/omp/security_extension.ts");
-  expect(a.asksage.replace(/\\/g, "/")).toBe("/repo/harness/omp/asksage_extension.ts");
   // host-independent: repoRoot() must point at a real repo (the gate file lives under it). NOT a string
   // match on the folder name — the CI checkout dir is lowercase `lucidagentide`, case-sensitive on Linux.
   expect(existsSync(join(repoRoot(), "harness", "omp", "security_extension.ts"))).toBe(true);
@@ -118,6 +113,9 @@ test("resolveOmp prefers an existing LUCID_OMP_BIN and never uses a bogus one", 
     writeFileSync(fakeOmp, "#!/bin/sh\n");
     // an existing explicit binary wins over every fallback
     expect(resolveOmp({ LUCID_OMP_BIN: fakeOmp }, dir)).toBe(fakeOmp);
+    // the packaged Rust app names its own omp: that one or none
+    expect(resolveOmp({ LUCID_OMP_ONLY: fakeOmp, LUCID_OMP_BIN: "/other/omp" }, dir)).toBe(fakeOmp);
+    expect(resolveOmp({ LUCID_OMP_ONLY: join(dir, "gone"), LUCID_OMP_BIN: fakeOmp }, dir)).toBeNull();
     // a NON-existent LUCID_OMP_BIN is never returned blindly — it falls through to repo/bun/PATH
     // (resolves to a real omp by absolute path or to null, machine-dependent, but never the bogus path and
     // never the bare name a working folder could supply: P-SEC.SPAWNPATH1, ADR-0833)
@@ -208,7 +206,7 @@ test("resolveScannerEnv still finds a project venv when nothing is bundled (dev 
 test("preflight fails closed when the gate extension is missing", async () => {
   const r = await preflight({ gate: "/does/not/exist/security_extension.ts", scannerProbe: okProbe });
   expect(r.ok).toBe(false);
-  expect(r.reason).toMatch(/gate extension missing/);
+  expect(r.reason).toContain("security_extension");
 });
 
 test("preflight fails closed when the scanner is unreachable (kill-the-sidecar)", async () => {
@@ -235,11 +233,11 @@ test("runAcp NEVER spawns omp when the scanner is down — returns 1, no ungated
 
 // ── ADR-0724: the browser relay's native host and the side panel's gated RPC session ─────────────────
 test("buildRpcArgs is the ACP session's gated argv without `acp`, with the native host's args last", () => {
-  const args = buildRpcArgs({ gate: "/r/gate.ts", mcpResultGate: "/r/mcp.ts", acpConfig: "/r/acp.yml", passthru: ["--mode", "rpc", "--resume", "s1"] });
-  expect(args.slice(0, 2)).toEqual(["-e", "/r/gate.ts"]); // the gate is first
+  const args = buildRpcArgs({ repo: REPO, passthru: ["--mode", "rpc", "--resume", "s1"] });
+  expect(args.slice(0, 2)).toEqual(["--trusted-extension", assets(REPO).gate]); // the gate is first
   expect(args).not.toContain("acp");
-  expect(args).toContain("/r/mcp.ts");
-  expect(args[args.indexOf("--config") + 1]).toBe("/r/acp.yml");
+  expect(trusted(args)[1]).toEndWith("mcp_result_gate.ts");
+  expect(configs(args)).toEqual([assets(REPO).acpConfig, SESSION_CONFIG]);
   expect(args).toContain(APPENDED_POLICY);
   expect(args.slice(-4)).toEqual(["--mode", "rpc", "--resume", "s1"]);
 });
@@ -258,7 +256,7 @@ function expectStart(call: { cwd: string; args: string[] }, project: string): vo
   expect(basename(call.cwd)).toBe("omp-start");
   expect(readdirSync(call.cwd).sort()).toEqual(["bunfig.toml", "tsconfig.json"]);
   const at = call.args[0] === "acp" ? 1 : 0;
-  expect(call.args.slice(at, at + 3)).toEqual(["--cwd", resolve(project), "-e"]);
+  expect(call.args.slice(at, at + 3)).toEqual(["--cwd", resolve(project), "--trusted-extension"]);
   expect(call.args[at + 3]).toBe(assets().gate); // the gate is the first extension
 }
 
@@ -267,7 +265,8 @@ test("runRpc spawns the gated omp in RPC mode and sends it to the directory the 
   const code = await runRpc({ passthru: ["--mode", "rpc"], scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/panel/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
-  expect(call.args.some((a) => a.endsWith("lucid_welcome_extension.ts") || a.endsWith("lucid_theme_extension.ts"))).toBe(false);
+  expect(trusted(call.args)[0]).toBe(assets().gate);
+  expect(convenience(call.args).some((n) => /welcome|theme/.test(n))).toBe(false);
   expect(call.args.slice(-2)).toEqual(["--mode", "rpc"]);
   expectStart(call, "/panel/dir");
 });
@@ -315,7 +314,7 @@ test("runAcp spawns the gated omp when preflight passes, and sends it to the wor
   expect(spy.calls.length).toBe(1);
   const call = spy.calls[0]!;
   expect(call.args[0]).toBe("acp");
-  expect(call.args).toContain("-e");
+  expect(call.args).toContain("--trusted-extension");
   expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true); // gate loaded
   expect(call.args[call.args.length - 1]).toBe(APPENDED_POLICY);
   expectStart(call, "/work/dir");
@@ -465,20 +464,14 @@ test("main: `acp` still routes to the ACP runner, never the TUI", async () => {
 
 // ── lucid tui: the gated native terminal UI ──────────────────────────────────
 test("buildTuiArgs reproduces the gated command WITHOUT the acp subcommand (gate first, passthru last)", () => {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, asksage: a.asksage, passthru: ["--model", "haiku", "-p", "hi"] });
+  const args = buildTuiArgs({ repo: REPO, passthru: ["--model", "haiku", "-p", "hi"] });
   expect(args).not.toContain("acp"); // native TUI, not the ACP stdio passthrough
-  expect(args[0]).toBe("-e");
-  expect(args[1]).toBe(a.gate); // the security gate is the FIRST -e (mandatory)
-  expect(args).toContain(a.asksage);
+  expect(trusted(args)[0]).toBe(assets(REPO).gate);
+  expect(convenience(args)).toContain("asksage_extension");
   const p = args.indexOf("--append-system-prompt");
   expect(args[p + 1]).toBe(APPENDED_POLICY);
   expect(args.slice(-4)).toEqual(["--model", "haiku", "-p", "hi"]); // passthru appended verbatim, last
   expect(p + 1).toBeLessThan(args.length - 4); // policy comes BEFORE the passthru
-});
-
-test("buildTuiArgs omits asksage when absent and needs no passthru", () => {
-  expect(buildTuiArgs({ gate: "/g/gate.ts" })).toEqual(["-e", "/g/gate.ts", "--append-system-prompt", APPENDED_POLICY]);
 });
 
 test("runTui NEVER spawns omp when the scanner is down — returns 1, no ungated terminal agent", async () => {
@@ -506,6 +499,8 @@ test("runTui spawns the gated omp (native TUI, no acp) with passthru, sent to th
   expect(spy.calls.length).toBe(1);
   const call = spy.calls[0]!;
   expect(call.args).not.toContain("acp");
+  expect(trusted(call.args)[0]).toBe(assets().gate);
+  expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true); // gate loaded
   expect(call.args.some((a) => a.endsWith("mcp_result_gate.ts"))).toBe(true); // MCP result gate loaded too (parity with acp)
   expect(call.args).toContain("--append-system-prompt");
   expect(call.args.slice(-2)).toEqual(["--model", "haiku"]); // passthru threaded through
@@ -528,40 +523,23 @@ test("runTui returns the child's exit code, and 127 on spawn error", async () =>
 });
 
 // ── lucid theme: the cosmetic skin -e (P-THEME.1, ADR-0160) ──────────────────
-test("buildTuiArgs threads the theme -e AFTER the gate (gate first, policy after the -e block, passthru last)", () => {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, mcpResultGate: a.mcpResultGate, asksage: a.asksage, lucidTheme: a.lucidTheme, passthru: ["-p", "hi"] });
-  expect(args[0]).toBe("-e");
-  expect(args[1]).toBe(a.gate); // the skin NEVER displaces the mandatory first -e
-  const themeIdx = args.indexOf(a.lucidTheme);
-  expect(args[themeIdx - 1]).toBe("-e");
-  expect(themeIdx).toBeGreaterThan(args.indexOf(a.gate));
-  expect(themeIdx).toBeGreaterThan(args.indexOf(a.mcpResultGate));
-  expect(themeIdx).toBeLessThan(args.indexOf("--append-system-prompt"));
+test("buildTuiArgs adds the theme by name (gate first, policy after the extensions, passthru last)", () => {
+  const args = buildTuiArgs({ repo: REPO, passthru: ["-p", "hi"] });
+  expect(trusted(args)[0]).toBe(assets(REPO).gate); // the skin NEVER displaces the gate
+  expect(convenience(args)).toContain("lucid_theme_extension");
+  expect(args.indexOf("--lucid-extensions")).toBeLessThan(args.indexOf("--append-system-prompt"));
   expect(args.slice(-2)).toEqual(["-p", "hi"]);
+  expect(convenience(buildAcpArgs({ repo: REPO }))).not.toContain("lucid_theme_extension");
 });
 
-test("buildTuiArgs without lucidTheme carries no theme extension (cosmetic = optional, never load-bearing)", () => {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, asksage: a.asksage });
-  expect(args.some((x) => x.endsWith("lucid_theme_extension.ts"))).toBe(false);
-});
-
-test("assets exposes the theme extension beside the gates", () => {
-  // join() emits host separators; the asset path feeds a spawn argv where either form works,
-  // so the assertion is separator-agnostic instead of failing on every Windows checkout.
-  expect(assets("/repo").lucidTheme.replace(/\\/g, "/")).toBe("/repo/harness/omp/lucid_theme_extension.ts");
-});
-
-test("runTui loads the skin -e in the spawned argv (repo asset exists), gate still first", async () => {
-  expect(existsSync(assets().lucidTheme)).toBe(true); // the bundled asset ships with the repo
+test("runTui loads the skin, gate still first", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
   expectStart(call, process.cwd());
-  expect(call.args.some((x) => x.endsWith("lucid_theme_extension.ts"))).toBe(true); // the skin rides along
-  expect(call.args.indexOf(call.args.find((x) => x.endsWith("lucid_theme_extension.ts"))!)).toBeGreaterThan(call.args.indexOf(call.args.find((x) => x.endsWith("security_extension.ts"))!));
+  expect(trusted(call.args)[0]).toBe(assets().gate);
+  expect(convenience(call.args)).toContain("lucid_theme_extension"); // the skin rides along
 });
 
 // ── lucid kb: read-only KG viewer routing (P-NVIM.6) ─────────────────────────
@@ -600,49 +578,40 @@ test("main: kb list --json routes to the kb handler, never tui/acp", async () =>
 
 // ── lucid welcome: the branded splash -e + startup.quiet overlay (P-BRAND.1, issue #314) ──────────
 
-test("buildTuiArgs threads welcome -e AFTER gate+theme and includes --config quietConfig", () => {
-  const a = assets("/repo");
-  const args = buildTuiArgs({
-    gate: a.gate,
-    mcpResultGate: a.mcpResultGate,
-    asksage: a.asksage,
-    lucidTheme: a.lucidTheme,
-    lucidWelcome: a.lucidWelcome,
-    quietConfig: a.lucidTuiConfig,
-    passthru: ["-p", "hi"],
-  });
-  // gate is the first -e
-  expect(args[1]).toBe(a.gate);
-  // welcome index > theme index > gate index (ordering invariant)
-  const welcomeIdx = args.indexOf(a.lucidWelcome);
-  const themeIdx = args.indexOf(a.lucidTheme);
-  const gateIdx = args.indexOf(a.gate);
-  expect(welcomeIdx).toBeGreaterThan(themeIdx);
-  expect(themeIdx).toBeGreaterThan(gateIdx);
-  // --config immediately followed by the quiet overlay
-  const configIdx = args.indexOf("--config");
-  expect(configIdx).toBeGreaterThan(-1);
-  expect(args[configIdx + 1]).toBe(a.lucidTuiConfig);
-  // --append-system-prompt present
+test("buildTuiArgs with the welcome: after gate and theme, with the quiet overlay before LUCID's session settings", () => {
+  const a = assets(REPO);
+  const args = buildTuiArgs({ repo: REPO, welcome: true, passthru: ["-p", "hi"] });
+  expect(trusted(args)[0]).toBe(a.gate);
+  expect(convenience(args).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
+  expect(configs(args)).toEqual([a.lucidTuiConfig, SESSION_CONFIG]);
   expect(args).toContain("--append-system-prompt");
-  // passthru comes last
   expect(args.slice(-2)).toEqual(["-p", "hi"]);
 });
 
-test("buildTuiArgs WITHOUT lucidWelcome/quietConfig has no --config entry", () => {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, asksage: a.asksage });
-  expect(args).not.toContain("--config");
+test("buildTuiArgs without the welcome has only LUCID's session settings", () => {
+  expect(configs(buildTuiArgs({ repo: REPO }))).toEqual([SESSION_CONFIG]);
 });
 
-test("assets exposes the welcome extension and quiet config", () => {
-  const posixy = (p: string): string => p.replace(/\\/g, "/");
-  expect(posixy(assets("/repo").lucidWelcome)).toBe("/repo/harness/omp/lucid_welcome_extension.ts");
-  expect(posixy(assets("/repo").lucidTuiConfig)).toBe("/repo/harness/omp/lucid_tui.config.yml");
+test("LUCID's session settings follow the user's own --config, before a `--`", () => {
+  const args = buildTuiArgs({ repo: REPO, passthru: ["--config", "/mine.yml", "--", "--config is a word here"] });
+  expect(configs(args)).toEqual([SESSION_CONFIG, "/mine.yml", SESSION_CONFIG]);
+  expect(args.slice(-2)).toEqual(["--", "--config is a word here"]);
 });
 
-test("runTui welcome ON: spawned argv includes welcome -e after theme and --config for quiet overlay", async () => {
-  expect(existsSync(assets().lucidWelcome)).toBe(true);
+test("runTui takes no extension of the user, and says so; after `--` the words are a prompt", async () => {
+  for (const flag of [["-e", "/mine.ts"], ["--extension=/mine.ts"], ["--hook", "/mine.ts"], ["--trusted-extension", "/mine.ts"]]) {
+    const spy = spawnSpy({ exit: 0 });
+    let errOut = "";
+    expect(await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, passthru: flag, env: {}, sandbox: NOOP_SANDBOX, stderr: (s) => (errOut += s) })).toBe(2);
+    expect(spy.calls).toEqual([]);
+    expect(errOut).toContain("LUCID loads only its own extensions");
+  }
+  const spy = spawnSpy({ exit: 0 });
+  expect(await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, passthru: ["--", "-e"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+  expect(spy.calls[0]!.args.slice(-2)).toEqual(["--", "-e"]);
+});
+
+test("runTui welcome ON: the welcome loads after the theme, with --config for the quiet overlay", async () => {
   expect(existsSync(assets().lucidTuiConfig)).toBe(true);
   const spy = spawnSpy({ exit: 0 });
   const code = await runTui({
@@ -655,11 +624,7 @@ test("runTui welcome ON: spawned argv includes welcome -e after theme and --conf
   });
   expect(code).toBe(0);
   const spawnArgs = spy.calls[0]!.args;
-  // welcome -e present and appears after the theme -e
-  const welcomeIdx = spawnArgs.findIndex((x) => x.endsWith("lucid_welcome_extension.ts"));
-  const themeIdx = spawnArgs.findIndex((x) => x.endsWith("lucid_theme_extension.ts"));
-  expect(welcomeIdx).toBeGreaterThan(-1);
-  expect(welcomeIdx).toBeGreaterThan(themeIdx);
+  expect(convenience(spawnArgs).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
   // --config immediately followed by lucid_tui.config.yml
   const configIdx = spawnArgs.indexOf("--config");
   expect(configIdx).toBeGreaterThan(-1);
@@ -678,13 +643,11 @@ test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, ga
   });
   expect(code).toBe(0);
   const spawnArgs = spy.calls[0]!.args;
-  // no welcome -e
-  expect(spawnArgs.some((x) => x.endsWith("lucid_welcome_extension.ts"))).toBe(false);
+  expect(convenience(spawnArgs)).not.toContain("lucid_welcome_extension");
   // no --config pointing at the quiet overlay
   const configIdx = spawnArgs.indexOf("--config");
   if (configIdx >= 0) {
     expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_tui\.config\.yml$/);
   }
-  // gate is still the first -e
-  expect(spawnArgs[spawnArgs.indexOf("-e") + 1]).toBe(assets().gate);
+  expect(trusted(spawnArgs)[0]).toBe(assets().gate);
 });

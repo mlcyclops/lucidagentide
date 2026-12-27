@@ -104,37 +104,41 @@ impl Card for Appearance {
         let cur = self.cur.clone().unwrap_or(Value::Null);
         let has_image = !s(&cur, "image").is_empty();
         let busy = self.save.busy();
-        let row = vec2(ui.available_width(), THUMB.y);
-        let center = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(row, center, |ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            thumb(ui, if has_image { "image set" } else { "no image" });
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                // The file picker belongs to the shell (Electron's hidden <input type=file>); until it
-                // has one the button says so instead of pretending.
-                ui.add_enabled(
-                    false,
-                    Button::new(if has_image {
-                        "Replace image…"
-                    } else {
-                        "Choose image…"
-                    })
-                    .icon("folder"),
-                )
+        // The file picker belongs to the shell (Electron's hidden <input type=file>); until it has
+        // one the button says so instead of pretending.
+        let choose = Button::new(if has_image {
+            "Replace image…"
+        } else {
+            "Choose image…"
+        })
+        .icon("folder");
+        let remove = has_image.then(|| Button::new("Remove").kind(ButtonKind::Danger));
+        let shown = if has_image { "image set" } else { "no image" };
+        let remove_w = remove.as_ref().map_or(0.0, |r| 6.0 + r.measure(ui));
+        // Where the buttons do not fit beside the picture they go under it.
+        let beside = THUMB.x + 12.0 + choose.measure(ui) + remove_w <= ui.available_width();
+        let buttons = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_enabled(false, choose)
                 .on_disabled_hover_text("Choosing a file is not ported to the Rust app yet.");
-                if has_image
-                    && ui
-                        .add_enabled_ui(!self.save.busy(), |ui| {
-                            ui.add(Button::new("Remove").kind(ButtonKind::Danger))
-                        })
-                        .inner
-                        .clicked()
-                {
-                    self.post(ctx, &json!({ "image": "", "mode": "off" }));
-                }
+            if let Some(remove) = remove
+                && ui.add_enabled(!busy, remove).clicked()
+            {
+                self.post(ctx, &json!({ "image": "", "mode": "off" }));
+            }
+        };
+        if beside {
+            let row = vec2(ui.available_width(), THUMB.y);
+            let center = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, center, |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                thumb(ui, shown);
+                ui.horizontal_centered(buttons);
             });
-        });
+        } else {
+            thumb(ui, shown);
+            ui.horizontal_wrapped(buttons);
+        }
         let mut mode = MODES
             .iter()
             .find(|(v, _)| *v == s(&cur, "mode"))

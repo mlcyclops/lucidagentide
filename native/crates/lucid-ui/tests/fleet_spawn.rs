@@ -807,3 +807,41 @@ fn spawn_repo_placeholder_stills() {
         }
     }
 }
+
+/// The first fleet status arrives while the pointer is down on "+ Agent": the meters come into the
+/// head beside the button, and the press is still the button's.
+#[test]
+fn a_press_on_add_holds_while_the_first_status_arrives() {
+    use egui::{Event, Modifiers, PointerButton};
+
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, None, |e| {
+        e.hold = vec!["/api/fleet/status"];
+    });
+    // The harness opened the form; this press closes it again.
+    h.get_by_label("The folder this agent works in");
+    let at = h.get_by_label("+ Agent").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.input_mut().events.push(Event::PointerMoved(at));
+    h.input_mut().events.push(button(true));
+    h.step();
+    assert!(h.query_by_label("CPU").is_none(), "no status yet");
+    // Answered by hand and one frame only: a press held through `release`'s frames is no click.
+    let held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+    for (method, path, reply) in held {
+        let body = h.state().engine.answer(method, &path).expect("body");
+        reply(Ok(body));
+    }
+    h.step();
+    h.get_by_label("CPU");
+    h.input_mut().events.push(button(false));
+    h.run();
+    assert!(
+        h.query_by_label("The folder this agent works in").is_none(),
+        "the press that began on the button counts"
+    );
+}

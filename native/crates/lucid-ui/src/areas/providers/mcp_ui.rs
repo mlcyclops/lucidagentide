@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Margin, RichText, Role, ScrollArea, Stroke, Ui, vec2,
 };
@@ -897,13 +898,11 @@ fn server_row(ui: &mut Ui, ctx: &AreaCtx<'_>, m: &McpServer, act: &mut Option<Ac
                 {
                     *act = Some(Action::Toggle(m.id.clone(), !m.enabled));
                 }
-                if named(
+                if clicked_once(&named(
                     button(ui, "Remove"),
                     Role::Button,
                     &format!("Remove {}", m.name),
-                )
-                .clicked()
-                {
+                )) {
                     *act = Some(Action::Remove(m.id.clone()));
                 }
             });

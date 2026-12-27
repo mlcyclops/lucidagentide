@@ -127,7 +127,8 @@ jobs:
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
           cargo xtask test-queue "$QUEUE" 4
           exit "$built"
-      # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox.
+      # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
+      # do the vault's tests of the lock, which holds the start of its owner.
       # Everything is built by then: this only starts the test programs again.
       - name: process tests where ps is forbidden (macOS)
         if: runner.os == 'macOS' && steps.tests.outputs.scope != 'none'
@@ -140,7 +141,10 @@ jobs:
             real:: owned_child::tests:: engine::discovery::tests:: \
             steps_the_change_of_a_process_that_still_runs_is_left_alone \
             this_process_and_its_child arguments_read_as_ps a_reaped_child only_no_such_process \
-            an_engine_whose_path_is_not_ascii
+            an_engine_whose_path_is_not_ascii \
+            a_lock_says_when_its_holder_started a_live_pid_that_started_at_another_time_owns_no_lock \
+            a_live_owner_keeps_its_lock_however_old_it_is a_live_owners_lock_is_never_stolen \
+            the_start_of_this_process_reads_as_ps_prints_it
       - name: doc (-D warnings)
         if: steps.tests.outputs.scope != 'none'
         env:

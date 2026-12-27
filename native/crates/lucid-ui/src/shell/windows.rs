@@ -5,8 +5,8 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align2, Area as EguiArea, AreaState, Color32, CursorIcon, FontId, Frame, Id, Key, LayerId,
+    Modal, Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 
@@ -66,6 +66,12 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
     icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
 }
 
+/// The layer of the open side panel. The docks share its order, so it can lie over them and still
+/// under every popover and dialog.
+pub(super) fn side_layer() -> LayerId {
+    LayerId::new(Order::Middle, Id::unique("lucid-side-layer"))
+}
+
 /// `.modal-ov`. It also blurs what is under it by 3 px, which egui cannot do.
 pub(super) fn modal_scrim(p: &Palette) -> Color32 {
     paint::alpha(p, "scrim-rgb", 0.6)
@@ -79,33 +85,62 @@ impl Shell {
         self.areas[slot(id)].ui(ui, &ctx);
     }
 
-    /// `.kg`, `#preview`: a column beside the chat. Returns the rect of the area's content.
-    pub(super) fn side_panel(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
+    /// `.kg`, `#preview`: a column beside the chat, drawn over the docks (places.md, Stacking).
+    /// Returns the rect of the panel and of the area's content in it.
+    pub(super) fn side_panel(
+        &mut self,
+        ui: &mut Ui,
+        p: &'static Palette,
+        id: AreaId,
+    ) -> (Rect, Rect) {
         let window = ui.ctx().content_rect().width();
         let width = places::side_width(id, window, ui.available_width());
+        // The panel takes the room from the chat; its content lies in a layer above the docks.
         Panel::right("lucid-side")
-            .frame(Frame::new().fill(color(p, "bg-1")))
+            .frame(Frame::NONE)
             .exact_size(width.round())
             .resizable(false)
             .show(ui, |ui| {
                 let all = ui.max_rect();
-                ui.painter().vline(
-                    all.left() + 0.5,
-                    all.y_range(),
-                    Stroke::new(1.0, color(p, "line-soft")),
-                );
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if head(ui, p, id) {
-                    self.nav = self.nav.to_chat();
-                }
-                let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
-                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                    ui.reset_style();
-                    self.draw_area(ui, p, id);
+                let layer = side_layer();
+                ui.ctx().memory_mut(|m| {
+                    let state = AreaState {
+                        pivot_pos: Some(all.min),
+                        size: Some(all.size()),
+                        ..AreaState::default()
+                    };
+                    m.areas_mut().set_state(layer, state);
+                    // Every frame: a press on a dock raises the dock.
+                    m.areas_mut().move_to_top(layer);
                 });
-                body
+                let over = UiBuilder::new().layer_id(layer).max_rect(all);
+                let content = ui
+                    .scope_builder(over, |ui| self.side_content(ui, p, id))
+                    .inner;
+                (all, content)
             })
             .inner
+    }
+
+    /// The side panel's ground, head and area. Returns the rect of the area.
+    fn side_content(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
+        let all = ui.max_rect();
+        ui.painter().rect_filled(all, 0, color(p, "bg-1"));
+        ui.painter().vline(
+            all.left() + 0.5,
+            all.y_range(),
+            Stroke::new(1.0, color(p, "line-soft")),
+        );
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if head(ui, p, id) {
+            self.nav = self.nav.to_chat();
+        }
+        let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
+        ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            ui.reset_style();
+            self.draw_area(ui, p, id);
+        });
+        body
     }
 
     /// `.orbit-view`, `.viz-view`: everything under the title bar.

@@ -178,8 +178,11 @@ fn is_quoted_text(bare: &str, body: &str) -> bool {
     })
 }
 
-/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `line`? The `%` of a format (`%h %s`, `+%Y%m%d`) is text.
+/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `line`? The `%` of a format (`%h %s`, `+%Y%m%d`) is text. In a line
+/// with a quote a name of one or two letters counts too: cmd replaces it when it is set, and what it puts there can end
+/// the quote.
 fn holds_cmd_variable(line: &str) -> bool {
+    let quoted = line.contains('"');
     // Between the first `%` and the last one.
     let inside = line
         .split_once('%')
@@ -188,6 +191,7 @@ fn holds_cmd_variable(line: &str) -> bool {
     inside.into_iter().flat_map(|t| t.split('%')).any(|part| {
         let name = part.split(':').next().unwrap_or_default();
         let set = name.len() > 2
+            || (quoted && !name.is_empty())
             || name.starts_with('=')
             || ["cd", "os"].iter().any(|n| name.eq_ignore_ascii_case(n));
         set && !name.contains(crate::jsutil::is_js_ws)

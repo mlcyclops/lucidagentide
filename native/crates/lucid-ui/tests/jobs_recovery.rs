@@ -5,6 +5,8 @@
 //! (`recovery_supervisor.ts`, `incident_notice.ts`, `app.ts` 2600-2700) driven through the UI
 //! against a fake engine and an injected clock.
 
+mod double_press;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -1566,4 +1568,25 @@ fn security_227_235_each_kind_opens_the_engines_redacted_report() {
             assert!(!copied.contains(secret), "{kind}: {secret}");
         }
     }
+}
+
+/// The notices stack and close up when one is dismissed.
+#[test]
+fn a_second_press_takes_no_second_notice() {
+    let mut h = harness();
+    for id in [
+        "20261221T101500Z-ab12",
+        "20261221T101500Z-ab13",
+        "20261221T101500Z-ab14",
+    ] {
+        let mut v = incident_json(GOOD_URL);
+        v["id"] = id.into();
+        let inc = IncidentView::from_json(&v).expect("shape");
+        h.state_mut().sup.show_incident_notice(inc, None);
+    }
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("Dismiss").count(), 3);
+    double_press::one_each(&mut h, "Dismiss", |h| {
+        3 - h.query_all_by_label("Dismiss").count()
+    });
 }

@@ -126,7 +126,10 @@ fn providers_area_finishes_a_key_save_after_leaving_the_tab() {
         .take()
         .expect("vault call");
     reply(Ok(r#"{"ok":true}"#.into()));
+    // The fake answers inside the call and wakes no one, unlike the engine: the list read after the
+    // store is one frame further on.
     h.run();
+    h.step();
     assert_eq!(
         *engine.posts.lock().expect("posts"),
         ["/api/vault/put", "/api/local-providers"]

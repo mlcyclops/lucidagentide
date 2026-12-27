@@ -27,7 +27,7 @@ import { accessSync, closeSync, constants, existsSync, openSync, readlinkSync, r
 import { basename, dirname, posix, resolve, win32 } from "node:path";
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { repoAsset } from "./repo_root.ts";
-import { headLength, startBunfig, StartFolderError, startTsconfig } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { assertNoProjectValues, headLength, startBunfig, StartFolderError, startTsconfig } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 /** The file to start for `candidate`: omp's own script when that is a link to it (`node_modules/.bin/omp` everywhere
  *  but on Windows), else `candidate`. omp looks for its data beside the file it is started from, and a held lane's
@@ -70,11 +70,16 @@ export interface OmpCandidateInput {
    *  binary is spawned with the agent's workspace as its working folder, and Windows searches that folder
    *  before PATH, so a bare `omp` would run an omp.exe the agent wrote there, outside the sandbox. */
   pathBin?: string | null;
+  /** LUCID_OMP_ONLY, set by the packaged Rust app: the omp of the package, and no other candidate. Omitted: read from
+   *  the environment. */
+  only?: string | undefined;
 }
 
 /** The candidate order, most specific first. Pure. Exported for the test and for diagnostics: when every
  *  candidate fails a probe, the caller logs THIS list so the failure names what it tried. */
 export function ompCandidates(i: OmpCandidateInput): string[] {
+  const only = ("only" in i ? i.only : process.env.LUCID_OMP_ONLY)?.trim();
+  if (only) return [only];
   const out: string[] = [];
   if (i.envBin && i.envBin.trim()) out.push(i.envBin.trim());
   for (const c of i.installed ?? []) if (c && c.trim()) out.push(c.trim());
@@ -323,6 +328,13 @@ export function ompLaunch(bin: string, bun: string | undefined = process.env.LUC
   if (argv.length > 1) for (const [file, mode] of [[preload, constants.R_OK], ...(process.platform === "win32" ? [] : [[repoAsset("harness", "omp", "omp_bun"), constants.X_OK]])] as [string, number][]) {
     try { accessSync(file, mode); } catch { throw new StartFolderError(`omp was not started. Install LUCID again: its file ${file} is missing or cannot be used.`); }
   }
+  return argv;
+}
+
+/** ompLaunch for a session in `workspace`. A launcher that does not start on LUCID's Bun reads the workspace's env files. */
+export function ompSessionLaunch(bin: string, workspace: string, env: Record<string, string | undefined> = process.env, bun?: string): string[] {
+  const argv = ompLaunch(bin, bun);
+  if (argv.length === 1) assertNoProjectValues(workspace, env);
   return argv;
 }
 

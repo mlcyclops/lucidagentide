@@ -4,6 +4,8 @@
 //! The session list (`desktop/renderer/app.ts` `renderSessions`) drawn through the UI against a
 //! fake engine.
 
+mod double_press;
+
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -398,4 +400,36 @@ fn narrow_rows_stay_one_line_each() {
     );
     let rect = h.get_by_label(&format!("Session: {long}")).rect();
     assert!(rect.height() < 60.0, "{rect:?}");
+}
+
+/// A session that is archived leaves the list, and the next one's button moves under the pointer.
+#[test]
+fn a_second_press_archives_no_second_session() {
+    for mouse in [true, false] {
+        let rows = [
+            row("s1", "first", 60.0, 2, ""),
+            row("s2", "second", 120.0, 2, ""),
+            row("s3", "third", 180.0, 2, ""),
+        ];
+        let engine = Fake::answering([Some(list(&rows))]);
+        let mut h = harness(engine.clone());
+        h.query_all_by_label_contains("Session: ")
+            .next()
+            .expect("a row")
+            .hover();
+        h.run_steps(3);
+        let button = h.query_all_by_label("Archive session").next();
+        let button = button.expect("the row's button");
+        if mouse {
+            let at = button.rect().center();
+            double_press::double_click(&mut h, at);
+        } else {
+            button.focus();
+            h.run_steps(3);
+            double_press::enter_held(&mut h);
+        }
+        let asked = lock(&engine.calls);
+        let archived = asked.iter().filter(|p| p.contains("archive")).count();
+        assert_eq!(archived, 1, "mouse {mouse}: {asked:?}");
+    }
 }

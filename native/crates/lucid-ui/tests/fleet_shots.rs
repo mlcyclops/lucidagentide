@@ -7,6 +7,8 @@
 
 mod unlocked;
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Key;
@@ -545,4 +547,14 @@ fn a_long_goal_keeps_save_inside_the_window() {
     h.run();
     let save = h.get_by_label("Save automation").rect();
     assert!(save.bottom() <= NARROW.y, "{save:?}");
+}
+
+#[test]
+fn a_second_press_takes_no_second_automation() {
+    let mut h = harness("lucid-dark", WIDE, Some(AUTOMATIONS));
+    open_panel(&mut h);
+    double_press::one_each(&mut h, "Delete", |h| {
+        let deleted = |p: &&(String, serde_json::Value)| p.0 == "/api/automations/delete";
+        posts(h).iter().filter(deleted).count()
+    });
 }

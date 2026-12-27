@@ -6,10 +6,11 @@
 //! image count, Update and Send now on "next turn" items, remove, and a context menu with Copy
 //! prompt, Copy and remove, and Steer running turn.
 
-use egui::{Align, Layout, Sense, Ui, vec2};
+use egui::accesskit::Role;
+use egui::{Align, Layout, Sense, Ui, UiBuilder, vec2};
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::Button;
 use lucid_ui_kit::parts::thread::boxed;
-use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 
@@ -22,6 +23,8 @@ const TEXT: TypeStyle = CAPTION;
 const COUNT: TypeStyle = TINY.weight(600.0);
 /// `.q-pill { gap }`.
 const GAP: f32 = 7.0;
+/// The least of a prompt that is shown.
+const LEAST_TEXT: f32 = 20.0;
 
 /// What the user asked of one staged item (by index).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +139,9 @@ pub fn stack_ui(
         let all = ui.available_width() - 4.0;
         let margin = l.queued.margin();
         let push = &l.queued_push;
-        let fixed = margin.sum().x
-            + text_width(ui, BADGE, &badge.to_uppercase())
-            + GAP
+        let badge_w = text_width(ui, BADGE, &badge.to_uppercase()) + GAP;
+        let mut fixed = margin.sum().x
+            + badge_w
             + images
                 .as_deref()
                 .map_or(0.0, |t| text_width(ui, COUNT, t) + GAP)
@@ -149,51 +152,73 @@ pub fn stack_ui(
             + 18.0
             + GAP;
         let wanted = text_width(ui, TEXT, &q.text.replace('\n', " ")) + 1.0;
-        let text_w = wanted.min((all * 0.72 - fixed).max(90.0)).max(20.0);
+        // A narrow column goes without the badge; the tip says the same.
+        let badged = fixed + LEAST_TEXT <= all;
+        if !badged {
+            fixed -= badge_w;
+        }
+        let text_w = wanted
+            .min((all * 0.72 - fixed).max(90.0))
+            .min(all - fixed)
+            .max(LEAST_TEXT);
         let width = (fixed + text_w).min(all);
         // By the prompt itself: a sent one leaves, and a second Enter must not remove the next.
-        let pill = keyed(ui, std::sync::Arc::as_ptr(q), |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space((all - width).max(0.0) + 2.0);
-                boxed(ui, &l.queued, None, |ui| {
-                    let row = vec2(width - margin.sum().x, 18.0);
-                    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = GAP;
-                        caps(ui, BADGE, badge, l.txt_4);
-                        if let Some(t) = &images {
-                            tooltip(
-                                COUNT.line_label(ui, t, l.txt_3),
-                                &format!("{t} ride with this prompt"),
-                            );
-                        }
-                        let text = ui
-                            .allocate_ui_with_layout(
-                                vec2(text_w, 18.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.set_min_width(text_w);
-                                    TEXT.line_label(ui, &q.text, l.txt_2)
-                                        .interact(Sense::click())
-                                },
-                            )
-                            .inner;
-                        for (label, tip, what) in &buttons {
-                            let b = part_button(ui, push, None, label, PartSize::Fit);
-                            if tooltip(b, tip).clicked() {
-                                act = Some(*what);
-                            }
-                        }
-                        if close_button(ui, "Remove staged prompt") {
-                            act = Some(QueueAct::Remove(i));
-                        }
-                        text
+        // The buttons of two pills have the same names: the group says whose they are.
+        let start: String = q.text.chars().take(40).collect();
+        let group = UiBuilder::new()
+            .scope_id(ui.scope_id().with(std::sync::Arc::as_ptr(q)))
+            .accessibility_role(Role::Group)
+            .accessibility_label(format!("Queued prompt: {start}"));
+        let pill = ui
+            .scope_builder(group, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space((all - width).max(0.0) + 2.0);
+                    boxed(ui, &l.queued, None, |ui| {
+                        let row = vec2(width - margin.sum().x, 18.0);
+                        ui.allocate_ui_with_layout(
+                            row,
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = GAP;
+                                if badged {
+                                    caps(ui, BADGE, badge, l.txt_4);
+                                }
+                                if let Some(t) = &images {
+                                    tooltip(
+                                        COUNT.line_label(ui, t, l.txt_3),
+                                        &format!("{t} ride with this prompt"),
+                                    );
+                                }
+                                let text = ui
+                                    .allocate_ui_with_layout(
+                                        vec2(text_w, 18.0),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.set_min_width(text_w);
+                                            TEXT.line_label(ui, &q.text, l.txt_2)
+                                                .interact(Sense::click())
+                                        },
+                                    )
+                                    .inner;
+                                for (label, tip, what) in &buttons {
+                                    let b = part_button(ui, push, None, label, PartSize::Fit);
+                                    if tooltip(b, tip).clicked() {
+                                        act = Some(*what);
+                                    }
+                                }
+                                if close_button(ui, "Remove staged prompt") {
+                                    act = Some(QueueAct::Remove(i));
+                                }
+                                text
+                            },
+                        )
+                        .inner
                     })
-                    .inner
                 })
+                .inner
             })
-            .inner
-        });
+            .inner;
         // The text is the menu target: a sense over the whole pill would sit above its buttons.
         let moved = from_before.iter().any(|b| std::sync::Arc::ptr_eq(b, q));
         let tip = match (q.mode, stop_holds) {
