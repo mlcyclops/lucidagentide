@@ -4,11 +4,12 @@
 // tools/lean_measure.test.ts: the rules of the measurement. They read no /proc, so they run everywhere.
 
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   addSums, appProcesses, fold, graphicsOf, loadRefusal, type OldFile, oldSide, parseDrmFdinfo, parsePssKb,
-  appEnv, limits, parseTicks, readFlags, renderTable, roleOf, rustSide, shipRule, spread,
+  appEnv, duMb, header, limits, parseTicks, readFlags, renderTable, roleOf, shipRule, spread, startTimes, writeParts,
 } from "./lean_measure.ts";
 
 test("PSS is the Pss line, not the Pss_Anon or SwapPss next to it", () => {
@@ -139,12 +140,12 @@ test("the command line: a package is not built, and one side alone needs a file 
   expect(pkg.app).toBe(resolve("pkg/lucid-app"));
   expect(pkg.build).toBe(false);
   // The release is measured beside the package, but is not the package's payload.
-  expect(pkg.released).toBe("/r/opt/LucidAgentIDE");
+  expect(pkg.released).toBe(resolve("/r/opt/LucidAgentIDE"));
   expect(pkg.payload).toBeUndefined();
 
   const plain = readFlags(["--released", "/r"]);
-  expect([plain.payload, plain.build, plain.only, plain.runs, plain.rest, plain.idle]).toEqual(["/r", true, undefined, 3, 105, 60]);
-  expect(readFlags(["--payload", "/p", "--released", "/r", "--no-build"])).toMatchObject({ payload: "/p", build: false });
+  expect([plain.payload, plain.build, plain.only, plain.runs, plain.rest, plain.idle]).toEqual([resolve("/r"), true, undefined, 3, 105, 60]);
+  expect(readFlags(["--payload", "/p", "--released", "/r", "--no-build"])).toMatchObject({ payload: resolve("/p"), build: false });
 
   expect(readFlags(["--only", "rust", "--app", "/pkg/lucid-app", "--json", "out.json"])).toMatchObject({ only: "rust", json: "out.json" });
   expect(readFlags(["--only", "electron", "--released", "/r", "--json", "o.json"]).build).toBe(false);
@@ -155,24 +156,11 @@ test("the command line: a package is not built, and one side alone needs a file 
   expect(() => readFlags(["--runs", "0"])).toThrow("positive");
 });
 
-test("a package is started with nothing named for it, also beside a release that has a Python and a bun", () => {
-  const everything = () => true;
-  const side = rustSide("/pkg/lucid-app", true, "/r", everything);
-  expect(side).toEqual({ exe: "/pkg/lucid-app", bunDir: null, env: {} });
-  const env = appEnv(side, "/h", "/h/rt", "/tool/bun/bin");
+test("a package is started with nothing named for it and no bun on PATH; Electron gets this script's bun", () => {
+  const env = appEnv({ bunDir: null, env: {} }, "/h", "/h/rt", "/tool/bun/bin");
   expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]);
   expect(env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
-
-  // The layout of the script gets what it does not find by itself, and a bun first on PATH.
-  const layout = rustSide("/w/layout/lucid-app", false, "/r", everything);
-  expect(layout.env).toEqual({
-    LUCID_OMP_BIN: "/w/layout/resources/repo/node_modules/.bin/omp",
-    SCANNER_PYTHON: `/r/resources/runtimes/python-linux-${process.arch}/bin/python3`,
-  });
-  expect(appEnv(layout, "/h", "/h/rt", "/tool/bun/bin").PATH).toBe("/r/resources/runtimes:/usr/local/bin:/usr/bin:/bin");
-  const bare = rustSide("/w/layout/lucid-app", false, undefined, everything);
-  expect(Object.keys(bare.env)).toEqual(["LUCID_OMP_BIN"]);
-  expect(appEnv(bare, "/h", "/h/rt", "/tool/bun/bin").PATH).toBe("/tool/bun/bin:/usr/local/bin:/usr/bin:/bin");
+  expect(appEnv({ bunDir: "", env: {} }, "/h", "/h/rt", "/tool/bun/bin").PATH).toBe("/tool/bun/bin:/usr/local/bin:/usr/bin:/bin");
 });
 
 test("the closing sentences say what was measured: a package's folder, or the script's layout", () => {
@@ -194,4 +182,61 @@ test("the rows after one chat turn stand beside the rows at rest", () => {
   expect(table).toContain("| processes at rest, count | - | 3 |");
   expect(table).toContain("| after one chat turn and 60 s of rest: PSS total, MB | - | 690 |");
   expect(table).toContain("| after one chat turn and 60 s of rest: processes, count | - | 5 |");
+});
+
+test("engine ready is taken from the start, also while the window is not there yet", async () => {
+  const started = performance.now();
+  let windowAt = 0;
+  setTimeout(() => (windowAt = performance.now()), 400);
+  const t = await startTimes(started, () => windowAt, async () => (performance.now() - started > 50 ? "up" : null));
+  expect(t.engine).toBe("up");
+  expect(t.windowMs).toBeGreaterThanOrEqual(390);
+  expect(t.readyMs).toBeLessThan(300);
+});
+
+test("the size of several folders is all of them, not the first", () => {
+  const base = mkdtempSync(join(tmpdir(), "lean-du-"));
+  try {
+    for (const d of ["a", "b"]) {
+      mkdirSync(join(base, d));
+      writeFileSync(join(base, d, "f"), Buffer.alloc(2 * 1024 * 1024, 1));
+    }
+    const one = duMb(join(base, "a"));
+    expect(duMb(join(base, "a"), join(base, "b"))).toBeCloseTo(2 * one, 1);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the script's layout carries a list of parts, so the app takes it for a package and not a broken one", () => {
+  const resources = mkdtempSync(join(tmpdir(), "lean-parts-"));
+  try {
+    mkdirSync(join(resources, "repo", "desktop"), { recursive: true });
+    writeFileSync(join(resources, "repo", "desktop", "dev.ts"), "engine");
+    writeParts(resources, { "repo/desktop/dev.ts": "the engine", "repo/scanner-sidecar/server.py": "the scanner" });
+    const list = JSON.parse(readFileSync(join(resources, "parts.json"), "utf8"));
+    expect(list).toEqual({
+      needs: { "repo/desktop/dev.ts": { what: "the engine", size: 6, sha256: new Bun.CryptoHasher("sha256").update("engine").digest("hex") } },
+    });
+  } finally {
+    rmSync(resources, { recursive: true, force: true });
+  }
+});
+
+test("without a run of the released app the report says that the old numbers are from the file", () => {
+  const old: OldFile = { label: "o", source: "v1 on frmwrk", date: "2026-11-01", host: "frmwrk", graphics: "software", values: {} };
+  const base = { tool: false, commit: "c", date: "d", host: "h", runs: 3, rest: 105, idle: 60, old, graphics: ["software", "software"] as [string, string] };
+  const fromFile = header({ ...base, measuredOld: false }).join("\n");
+  expect(fromFile).toContain("3 run(s) of the Rust app");
+  expect(fromFile).toContain("Old numbers: v1 on frmwrk (2026-11-01, frmwrk), not measured in this run.");
+  expect(header({ ...base, measuredOld: true })[0]).toContain("3 run(s) per side");
+});
+
+test("the first chat goes out once the engine answers, without waiting for the window", async () => {
+  const started = performance.now();
+  let windowAt = 0;
+  setTimeout(() => (windowAt = performance.now()), 400);
+  const t = await startTimes(started, () => windowAt, async () => "up", () => {}, async (engine) => ({ engine, windowSeen: windowAt }));
+  expect(t.after).toEqual({ engine: "up", windowSeen: 0 });
+  expect(t.windowMs).toBeGreaterThanOrEqual(390);
 });

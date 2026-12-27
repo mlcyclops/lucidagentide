@@ -41,11 +41,14 @@ import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { homedir, hostname, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { requireProgram } from "../desktop/exe_path.ts";
 import { DEFAULT_WHISPER_TIER, WHISPER_MODELS } from "../desktop/whisper_install.ts";
 import { startFakeModel } from "../harness/omp/gate_probe/fake_model.ts";
 import { checkInventory } from "./parity_inventory_check.ts";
 
 export const MAX_LOAD = 48;
+/** The part of the app that omp is (a name in the table, not a program to start). */
+const OMP_ROLE = "omp";
 /** Seconds between the answer of the chat and the reading after it. */
 export const AFTER_TURN_S = 60;
 const MARK = "LEAN_RESULT ";
@@ -100,7 +103,7 @@ export function roleOf(argv: string[]): string {
     return "electron main";
   }
   if (exe === "whisper-server") return "whisper-server";
-  if (/__omp_|pi-coding-agent|(^|\/)omp(\s|$)|\sacp(\s|$)/.test(line)) return "omp";
+  if (/__omp_|pi-coding-agent|(^|\/)omp(\s|$)|\sacp(\s|$)/.test(line)) return OMP_ROLE;
   if (/^python/.test(exe) && /scanner|sidecar|(^|[\s/])server\.py(\s|$)/.test(line)) return "scanner";
   if (exe === "lucid-engine" || /desktop\/dev\.(ts|js)/.test(line)) return "engine";
   return `other: ${exe}`;
@@ -304,10 +307,45 @@ function processes(): Proc[] {
   }).filter((p) => p.argv.length);
 }
 
-const duMb = (...args: string[]): number => {
-  const out = Bun.spawnSync(["du", "-sk", ...args], { stderr: "ignore" }).stdout.toString();
-  return Number(/^(\d+)/.exec(out)?.[1] ?? 0) / 1024;
+/** MB on disk of all the folders together: the `total` line of `du -c`. */
+export const duMb = (...args: string[]): number => {
+  const out = Bun.spawnSync(["du", "-skc", ...args], { stderr: "ignore" }).stdout.toString();
+  return Number(/^(\d+)\ttotal$/m.exec(out)?.[1] ?? 0) / 1024;
 };
+
+/** Times from `started` to the first window and to an engine that answers, waited for side by side: the released
+ *  app opens its window only once its engine answers, the Rust app while its engine starts. `onEngine` runs as soon
+ *  as the engine answers, also while the window is not there yet. */
+export async function startTimes<E, R = undefined>(
+  started: number,
+  windowAt: () => number,
+  engineUp: () => Promise<E | null>,
+  alive: () => void = () => {},
+  onEngine?: (engine: E) => Promise<R>,
+): Promise<{ windowMs: number; readyMs: number; engine: E; after: R | undefined }> {
+  let readyMs = 0;
+  const [, [engine, after]] = await Promise.all([
+    waitFor("window", 60_000, () => (alive(), windowAt())),
+    waitFor("engine", 120_000, async () => (alive(), engineUp())).then(async (e) => {
+      readyMs = performance.now() - started;
+      return [e, await onEngine?.(e)] as const;
+    }),
+  ]);
+  return { windowMs: windowAt() - started, readyMs, engine, after };
+}
+
+/** `resources/parts.json` as `cargo xtask package` writes it, for the files of `needs` that are there. Without it
+ *  lucid-app takes a `resources/repo` for an incomplete package (`native/crates/lucid-app/src/packaged.rs`). */
+export function writeParts(resources: string, needs: Record<string, string>): void {
+  const list: Record<string, { what: string; size: number; sha256: string }> = {};
+  for (const [path, what] of Object.entries(needs)) {
+    const at = join(resources, path);
+    if (!existsSync(at)) continue;
+    const bytes = readFileSync(at);
+    list[path] = { what, size: bytes.length, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") };
+  }
+  writeFileSync(join(resources, "parts.json"), JSON.stringify({ needs: list }));
+}
 
 async function inner(spec: Spec): Promise<Result> {
   if (Bun.spawnSync(["ip", "link", "set", "lo", "up"]).exitCode !== 0) throw new Error("loopback did not come up");
@@ -357,13 +395,9 @@ async function inner(spec: Spec): Promise<Result> {
   const alive = () => {
     if (app.exitCode !== null) throw new Error(`the app ended with code ${app.exitCode}: ${read(join(spec.dir, "app.log")).slice(-800)}`);
   };
-  await waitFor("window", 60_000, () => (alive(), windowAt));
-  const values: Values = { windowMs: windowAt - started };
-
   // The engine tells local clients its port and token in a file in its data folder (ADR-0419).
   const config = join(home, ".config");
-  const engine = await waitFor("engine", 120_000, async () => {
-    alive();
+  const times = await startTimes(started, () => windowAt, async () => {
     if (!existsSync(config)) return null;
     for (const path of new Bun.Glob("*/engine-discovery-*.json").scanSync({ cwd: config, absolute: true })) {
       const found = JSON.parse(read(path) || "null") as { port: number; token: string } | null;
@@ -373,8 +407,25 @@ async function inner(spec: Spec): Promise<Result> {
       if (ok) return { base, token: found.token };
     }
     return null;
+  }, alive, async (engine) => {
+    if (spec.phase !== "start") return undefined;
+    // The chat goes out when the engine answers, not when the window is there.
+    const sent = performance.now();
+    const reply = await fetch(`${engine.base}/api/chat`, {
+      method: "POST",
+      headers: { "x-lucid-token": engine.token, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Say hello." }),
+      signal: AbortSignal.timeout(180_000),
+    });
+    let seen = "";
+    for await (const chunk of reply.body ?? []) {
+      seen += Buffer.from(chunk).toString();
+      if (seen.includes("FINISHED")) break;
+    }
+    if (!seen.includes("FINISHED")) throw new Error(`the chat gave no answer (HTTP ${reply.status}): ${seen.slice(-600)}`);
+    return { answerMs: performance.now() - started, sendAnswerMs: performance.now() - sent };
   });
-  values.readyMs = performance.now() - started;
+  const values: Values = { windowMs: times.windowMs, readyMs: times.readyMs, ...times.after };
 
   const graphics = () => graphicsOf(tree().flatMap((p) => list(`/proc/${p.pid}/fdinfo`).map((fd) => parseDrmFdinfo(read(`/proc/${p.pid}/fdinfo/${fd}`))).filter((c) => c !== null)));
 
@@ -395,21 +446,6 @@ async function inner(spec: Spec): Promise<Result> {
   };
 
   if (spec.phase === "start") {
-    const sent = performance.now();
-    const reply = await fetch(`${engine.base}/api/chat`, {
-      method: "POST",
-      headers: { "x-lucid-token": engine.token, "content-type": "application/json" },
-      body: JSON.stringify({ text: "Say hello." }),
-      signal: AbortSignal.timeout(180_000),
-    });
-    let seen = "";
-    for await (const chunk of reply.body ?? []) {
-      seen += Buffer.from(chunk).toString();
-      if (seen.includes("FINISHED")) break;
-    }
-    if (!seen.includes("FINISHED")) throw new Error(`the chat gave no answer (HTTP ${reply.status}): ${seen.slice(-600)}`);
-    values.answerMs = performance.now() - started;
-    values.sendAnswerMs = performance.now() - sent;
     // The same launch rests and is read: here both sides have run a chat and have their agent up.
     await Bun.sleep(AFTER_TURN_S * 1000);
     alive();
@@ -456,7 +492,7 @@ async function launch(spec: Spec): Promise<Result> {
   mkdirSync(spec.dir, { recursive: true });
   const child = Bun.spawn(
     ["unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--pid", "--fork", "--mount-proc", "--kill-child", process.execPath, import.meta.path, "--inner", JSON.stringify(spec)],
-    { stdout: "pipe", stderr: "inherit" },
+    { cwd: repo, stdout: "pipe", stderr: "inherit" },
   );
   const limit = setTimeout(() => child.kill("SIGKILL"), (spec.rest + spec.idle + AFTER_TURN_S + 420) * 1000);
   const out = await new Response(child.stdout).text();
@@ -505,6 +541,18 @@ function rustLayout(dir: string, app: string, payload: string | undefined): stri
       if (existsSync(join(payload, "resources", part))) symlinkSync(join(payload, "resources", part), join(resources, part));
     }
   }
+  // With parts.json the layout is a package: lucid-app names its own bun, omp and Python for the engine
+  // (`Package::env`). Without the release's runtimes this script's bun and the host's Python stand in.
+  const runtimes = join(resources, "runtimes");
+  const python = join(runtimes, `python-linux-${process.arch}`, "bin", "python3");
+  const hostPython = Bun.which("python3");
+  if (!existsSync(runtimes)) {
+    mkdirSync(dirname(python), { recursive: true });
+    symlinkSync(process.execPath, join(runtimes, "bun"));
+    if (hostPython) symlinkSync(hostPython, python);
+  }
+  const parts = JSON.parse(readFileSync(join(repo, "native", "packaging", "parts.json"), "utf8")) as { needs: Record<string, string> };
+  writeParts(resources, Object.fromEntries(Object.entries(parts.needs).map(([p, what]) => [p.replace("{exe}", ""), what])));
   return exe;
 }
 
@@ -581,14 +629,12 @@ export function readFlags(argv: string[]): Flags {
   };
 }
 
-/** How the Rust side is started. A package is started as it is; the layout of this script gets what Electron
- *  names at launch and the app under test does not find by itself yet. */
-export function rustSide(exe: string, packaged: boolean, payload: string | undefined, exists: (path: string) => boolean = existsSync): Pick<Spec, "exe" | "bunDir" | "env"> {
-  if (packaged) return { exe, bunDir: null, env: {} };
-  const env: Record<string, string> = { LUCID_OMP_BIN: join(dirname(exe), "resources", "repo", "node_modules", ".bin", "omp") };
-  const python = payload ? join(payload, "resources", "runtimes", `python-linux-${process.arch}`, "bin", "python3") : "";
-  if (python && exists(python)) env.SCANNER_PYTHON = python;
-  return { exe, bunDir: payload && exists(join(payload, "resources", "runtimes", "bun")) ? join(payload, "resources", "runtimes") : "", env };
+/** The opening lines: when, where and how each side was measured. */
+export function header(o: { tool: boolean; commit: string; date: string; host: string; runs: number; rest: number; idle: number; measuredOld: boolean; old: OldFile; graphics: [string, string] }): string[] {
+  return [
+    `${o.tool ? "Tool at commit" : "Commit"} ${o.commit}, ${o.date}, host ${o.host}, ${o.runs} run(s) ${o.measuredOld ? "per side" : "of the Rust app"}, memory read ${o.rest} s after start, idle CPU over the next ${o.idle} s.`,
+    `Graphics: old ${o.graphics[0]}; new ${o.graphics[1]}.${o.measuredOld ? "" : ` Old numbers: ${o.old.source} (${o.old.date}, ${o.old.host}), not measured in this run.`}`,
+  ];
 }
 
 /** The closing sentences: what the Rust side was and what it cannot do yet. */
@@ -600,7 +646,7 @@ export function limits(o: { packageDir?: string; payload: boolean; sized: boolea
       ]
     : [
         `- No Rust package was measured. It ran from a packaged layout made by this script${o.payload ? " with the release's runtimes and whisper-server" : " without the release's runtimes and whisper-server"}. Measure a package with --app.`,
-        `- It does not set up its runtimes there: the script names ${o.payload ? "the release's omp and Python" : "the checkout's omp"} for the engine, as Electron does for its own.`,
+        `- The layout has a list of parts, so lucid-app starts it as a package with its own runtimes: ${o.payload ? "those of the release" : "this script's bun and the host's Python"}, and the checkout's omp.`,
         o.sized ? `- Its size on disk is that of this layout; lucid-app itself is ${fmt(o.appMb)} MB of it.` : `- Without the release's runtimes (--payload) its size on disk cannot be compared; lucid-app itself is ${fmt(o.appMb)} MB.`,
       ];
   return [
@@ -649,7 +695,8 @@ async function main(): Promise<void> {
 
   const sides = [
     ...(released && flags.only !== "rust" ? [{ kind: "electron" as const, exe: join(released, "lucidagentide-desktop"), bunDir: "", env: {} }] : []),
-    ...(measuresRust ? [{ kind: "rust" as const, ...rustSide(layout ? rustLayout(join(work, "layout"), app, payload) : app, !layout, payload) }] : []),
+    // A package, the layout too, is started as it is: nothing named for it, no bun on PATH.
+    ...(measuresRust ? [{ kind: "rust" as const, exe: layout ? rustLayout(join(work, "layout"), app, payload) : app, bunDir: null, env: {} }] : []),
   ];
   const results = new Map<string, Result[]>();
   // Sides take turns, so a change of the host's load hits both.
@@ -671,7 +718,8 @@ async function main(): Promise<void> {
     }
   }
 
-  const commit = sh(["git", "rev-parse", "--short=10", "HEAD"], repo) + (sh(["git", "status", "--porcelain", "--untracked-files=no"], repo) ? " with local changes" : "");
+  const git = requireProgram("git"); // P-SEC.SPAWNPATH1 (ADR-0833): by absolute path, never the bare name
+  const commit = sh([git, "rev-parse", "--short=10", "HEAD"], repo) + (sh([git, "status", "--porcelain", "--untracked-files=no"], repo) ? " with local changes" : "");
   if (flags.only) {
     writeFileSync(flags.json!, JSON.stringify({ commit, host: hostname(), app: flags.app, released, runs: Object.fromEntries(results) }, null, 2) + "\n");
     if (!flags.keep) rmSync(work, { recursive: true, force: true });
@@ -694,8 +742,7 @@ async function main(): Promise<void> {
 
   const parity = checkInventory(readFileSync(join(repo, "docs", "parity", "inventory.md"), "utf8"), repo).totals;
   const report = [
-    `${packageDir ? "Tool at commit" : "Commit"} ${commit}, ${new Date().toISOString().slice(0, 10)}, host ${hostname()}, ${runs} run(s) per side, memory read ${rest} s after start, idle CPU over the next ${idle} s.`,
-    `Graphics: old ${older.graphics}; new ${newer.graphics}.${released ? "" : ` Old numbers: ${oldFile.source} (${oldFile.date}, ${oldFile.host}).`}`,
+    ...header({ tool: !!packageDir, commit, date: new Date().toISOString().slice(0, 10), host: hostname(), runs, rest, idle, measuredOld: !!released, old: oldFile, graphics: [older.graphics, newer.graphics] }),
     "Middle of the runs, the spread in brackets. MB is 1024 * 1024 bytes.",
     "",
     renderTable(older, newer),
