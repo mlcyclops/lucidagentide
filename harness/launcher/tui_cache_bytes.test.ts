@@ -1,0 +1,79 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// harness/launcher/tui_cache_bytes.test.ts - P-TUI.1 Addendum 1 (KV cache in `lucid tui`).
+// C1: the gated terminal loads the same cache overlay file the GUI master's ompConfigArgs loads
+//     (harness/omp/acp_config.yml), so providers.anthropic.cacheKeepalive and compaction.idleEnabled are false
+//     after omp merges every --config file in order.
+// C3: no per-launch bytes in the appended policy or the overlays: two launches in different working folders and
+//     session environments hand omp byte-identical --append-system-prompt text and --config file contents.
+
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assets, runTui, type SpawnFn } from "./lucid_acp.ts";
+import { NoopBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
+import { ompHeadLength } from "../../desktop/omp_bin.ts";
+
+const NOOP_SANDBOX: BackendResolution = { ok: true, backend: new NoopBackend(), disclosed: true };
+// The engine path is not what these tests are about; LUCID_TUI_ENGINE=0 keeps them hermetic.
+const BASE_ENV = { LUCID_TUI_ENGINE: "0" };
+
+/** The omp argv one runTui launch builds. */
+async function launchArgv(cwd: string, env: Record<string, string>): Promise<string[]> {
+  let argv: string[] = [];
+  const fn: SpawnFn = (_cmd, args) => {
+    argv = args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
+    return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } };
+  };
+  expect(await runTui({ scannerProbe: async () => ({ ok: true }), spawnFn: fn, cwd, env: { ...BASE_ENV, ...env }, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+  return argv;
+}
+function flagValues(argv: string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length - 1; i++) if (argv[i] === flag) out.push(argv[i + 1]!);
+  return out;
+}
+/** omp deep-merges later --config files over earlier ones. */
+function merge(into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> {
+  for (const [k, v] of Object.entries(from)) {
+    const cur = into[k];
+    into[k] = v && typeof v === "object" && !Array.isArray(v) && cur && typeof cur === "object" ? merge({ ...(cur as Record<string, unknown>) }, v as Record<string, unknown>) : v;
+  }
+  return into;
+}
+
+describe("C1: lucid tui carries the GUI master's cache settings from the same file", () => {
+  test("the acp_config.yml overlay is on the tui argv, and the merged cache keys are off", async () => {
+    const argv = await launchArgv(process.cwd(), {});
+    const configs = flagValues(argv, "--config");
+    const acp = realpathSync(assets().acpConfig);
+    expect(configs.map((c) => realpathSync(c))).toContain(acp);
+    const merged = configs.reduce<Record<string, unknown>>((m, f) => merge(m, (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, unknown>), {});
+    const anthropic = (merged.providers as Record<string, Record<string, unknown>> | undefined)?.anthropic;
+    expect(anthropic?.cacheKeepalive).toBe(false);
+    expect((merged.compaction as Record<string, unknown> | undefined)?.idleEnabled).toBe(false);
+  });
+});
+
+describe("C3: no per-launch bytes in the appended policy or the overlays", () => {
+  test("two launches in different folders and session envs give identical policy and overlay bytes", async () => {
+    const a = mkdtempSync(join(tmpdir(), "lucid-tui-cache-a-"));
+    const b = mkdtempSync(join(tmpdir(), "lucid-tui-cache-b-"));
+    try {
+      const one = await launchArgv(a, { LUCID_WORKSPACE: a, PI_SESSION_ID: "sess-one", LUCID_AGENT_NAME: "alpha", TZ: "UTC" });
+      const two = await launchArgv(b, { LUCID_WORKSPACE: b, PI_SESSION_ID: "sess-two", LUCID_AGENT_NAME: "beta", TZ: "Asia/Tokyo" });
+      const policyOne = flagValues(one, "--append-system-prompt");
+      expect(policyOne.length).toBe(1);
+      expect(flagValues(two, "--append-system-prompt")).toEqual(policyOne);
+      for (const s of [a, b, "sess-one", "sess-two", "alpha", "beta"]) expect(policyOne[0]!.includes(s)).toBe(false);
+      const bytes = (argv: string[]) => flagValues(argv, "--config").map((f) => readFileSync(f, "utf8"));
+      expect(bytes(one).length).toBeGreaterThan(0);
+      expect(bytes(two)).toEqual(bytes(one));
+    } finally {
+      rmSync(a, { recursive: true, force: true });
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+});
