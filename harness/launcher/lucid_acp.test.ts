@@ -668,3 +668,18 @@ test("P-TUI.1 Ruling 4: browser_approval.yml rides the tui argv exactly when bro
   expect(configs(buildTuiArgs({ ...base, engineExtensions: ["-e", a.gate, "-e", "/repo/harness/omp/fleet_extension.ts"] }))).toEqual([a.cacheConfig]);
   expect(configs(buildTuiArgs(base))).toEqual([a.cacheConfig]);
 });
+
+test("P-TUI.1 Addendum 2: lucid tui is unattended by default; --attended or LUCID_ATTENDED=1 opts back in", async () => {
+  const launch = async (env: Record<string, string>, passthru: string[]) => {
+    let seen: { args: string[]; env: Record<string, string | undefined> } | null = null;
+    const fn: SpawnFn = (_c, args, o) => { seen = { args, env: o.env }; return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; };
+    expect(await runTui({ scannerProbe: okProbe, spawnFn: fn, env: { LUCID_TUI_ENGINE: "0", ...env }, passthru, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+    return seen!;
+  };
+  expect((await launch({}, ["-p", "hi"])).env.LUCID_WEB_UNATTENDED).toBe("1");
+  const flag = await launch({}, ["--attended", "-p", "hi"]);
+  expect(flag.env.LUCID_WEB_UNATTENDED).toBe("0");
+  expect(flag.args).not.toContain("--attended");
+  expect((await launch({ LUCID_ATTENDED: "1" }, ["-p", "hi"])).env.LUCID_WEB_UNATTENDED).toBe("0");
+  expect((await launch({ LUCID_WEB_UNATTENDED: "0" }, [])).env.LUCID_WEB_UNATTENDED).toBe("1"); // an inherited value never opts in
+});

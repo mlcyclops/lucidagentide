@@ -192,6 +192,11 @@ export interface SandboxCtx {
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
    *  AppContainer can read NOTHING its SID was not granted, unlike bwrap/Seatbelt's read-only host view. */
   grantRx?: string[];
+  /** P-TUI.1 Addendum 2 (ADR-0868): macOS only. Let the child run `/bin/ps` to list processes. Seatbelt never lets a
+   *  sandboxed process exec a set-uid binary (`execvp() of '/bin/ps' failed: Operation not permitted`), and /bin/ps is
+   *  set-uid root, so no process-info rule can open it; the one rule that does is an exec of that exact file outside
+   *  the profile. `lucid tui` sets it; the desktop does not. */
+  processList?: boolean;
   /** P-SANDBOX.9: extra dirs the contained child must READ+WRITE (omp's own state dir, ~/.omp). */
   grantRw?: string[];
   /** P-SANDBOX.9: TEMP/TMP for the contained child. The user's %TEMP% is not granted to the container,
@@ -660,6 +665,10 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     // network-off, or network-capable but unmediated (fail-closed): cut network AND DNS.
     lines.push("(deny network*)", '(deny mach-lookup (global-name "com.apple.mDNSResponder"))');
   }
+  // Exactly /bin/ps (Apple's signed binary on the sealed system volume), started outside the profile: it lists
+  // processes as it does for this user outside a sandbox and exits. Nothing else gains exec outside the profile, and
+  // the sandboxed process itself gets no new signal or task_for_pid right.
+  if (ctx.processList) lines.push('(allow process-exec (literal "/bin/ps") (with no-sandbox))');
   return lines.join("\n");
 }
 

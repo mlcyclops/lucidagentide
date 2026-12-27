@@ -24,6 +24,7 @@ import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { MASTER_APPENDED_POLICY } from "../../desktop/master_extensions.ts"; // P-TUI.1: the attached TUI's policy
+import { UNATTENDED_ENV } from "../omp/web_read_gate.ts"; // P-TUI.1 Addendum 2
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
 import { formatStats, rateLimits, sessionStats } from "../../tools/session_metrics.ts";
@@ -349,7 +350,7 @@ const liveProxyStart: ProxyStartFn = async () => {
 /** Spawn the gated omp over inherited stdio; resolve the child's exit code (127 on spawn error). The
  *  single spawn path shared by `lucid acp` (ACP passthrough) and `lucid tui` (native terminal), so both
  *  surfaces inherit the same fail-closed launch. */
-async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
+async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string; processList?: boolean }): Promise<number> {
   // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. The interactive
   // launcher session runs trusted-local caps; wrapForProfile owns the fail-closed rules (a managed
   // require-isolation with no backend refuses here, exactly like the scanner preflight).
@@ -364,7 +365,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
   // ADR-0838: omp starts on LUCID's Bun with the project's bunfig.toml and .env unread (omp runs in the project).
-  const d = wrapForProfile({ argv: [...ompLaunch(o.omp, launcherBun(o.env)), ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv: [...ompLaunch(o.omp, launcherBun(o.env)), ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy, processList: o.processList }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);
@@ -469,7 +470,8 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const lucidWelcome = wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined;
   const quietConfig = wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined;
   // P-TUI.1: attach AFTER the fail-closed preflight; --no-engine / LUCID_TUI_ENGINE=0 keeps today's argv and env.
-  const want = tuiEngineWanted(env, o.passthru ?? []);
+  const att = tuiAttended(env, o.passthru ?? []);
+  const want = tuiEngineWanted(env, att.passthru);
   const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, repo: a.repo, gate: a.gate, stderr: err }) : null;
   for (const n of eng?.notices ?? []) err(n);
   if (eng?.secretNotice) err(eng.secretNotice);
@@ -477,7 +479,9 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs, cacheConfig: a.cacheConfig, browserApproval: a.browserApproval, appendedPolicy: eng ? MASTER_APPENDED_POLICY : undefined });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
-  if (!eng) return await execGated({ omp, args, cwd, env, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  // P-TUI.1 Addendum 2: unattended unless asked; the gate then denies what would wait for a person (web_read_gate.ts).
+  const mode = { [UNATTENDED_ENV]: att.attended ? "0" : "1" };
+  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", processList: true });
 
   // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
   // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
@@ -493,13 +497,20 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
-    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", processList: true });
   } finally {
     process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);
     process.off("SIGHUP", onTerm);
     await eng.detach();
   }
+}
+
+/** P-TUI.1 Addendum 2 (ADR-0868): `lucid tui` is unattended by default; `--attended` (stripped from passthru so omp
+ *  never sees it) or LUCID_ATTENDED=1 makes the web gate wait for a person again. */
+export function tuiAttended(env: Env, passthru: readonly string[]): { attended: boolean; passthru: string[] } {
+  const rest = passthru.filter((a) => a !== "--attended");
+  return { attended: rest.length !== passthru.length || /^(1|on|true)$/i.test((env.LUCID_ATTENDED ?? "").trim()), passthru: rest };
 }
 
 export interface RunRpcOpts extends Omit<RunAcpOpts, "isolate"> {
@@ -662,6 +673,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
         "                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;\n" +
         "                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.\n" +
+        "                  Unattended by default: a website not on the allowed list is refused at once, never asked about;\n" +
+        "                  `--attended` or LUCID_ATTENDED=1 asks instead. Allow a site: add it to allowHosts in ~/.omp/lucid-egress.json.\n" +
         "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +

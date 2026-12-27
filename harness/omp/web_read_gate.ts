@@ -14,6 +14,10 @@ import { type WebTarget, webTargets } from "./web_targets.ts";
 
 /** The engine's route. Blank or absent: no engine runs, or it cannot answer while this agent runs. */
 export const WEB_READ_ENV = "LUCID_WEB_READ_URL";
+/** P-TUI.1 Addendum 2 (ADR-0868): "1" in an unattended session (`lucid tui` by default). There the gate never waits
+ *  for a person: what LUCID's rules leave to a person is denied at once, with an audit event, and the reason names the
+ *  host and how the owner allows it. Any other value (the desktop, `lucid tui --attended`) keeps the wait. */
+export const UNATTENDED_ENV = "LUCID_WEB_UNATTENDED";
 /** Longer than the engine leaves a card open (5 minutes), shorter than omp waits for a hook (acp_config.yml). */
 const ANSWER_MS = 320_000;
 
@@ -47,14 +51,42 @@ async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promis
   return { allow: true, reason: "" };
 }
 
+/** The reason a model gets for an address nobody may be asked about. Names the host and the owner's two ways to
+ *  allow it, so the agent reports instead of retrying. */
+export function unattendedReason(url: string): string {
+  let host = url.slice(0, 200);
+  try { host = new URL(url).hostname || host; } catch { /* the address itself, cut */ }
+  return `${host} is not on the user's list of allowed sites, and this terminal session asks nobody (unattended). ` +
+    `The owner can allow it by adding "${host}" to "allowHosts" in ~/.omp/lucid-egress.json, or start \`lucid tui --attended\` to be asked. ` +
+    `Do not retry or look for another way to reach it; tell the user`;
+}
+
+/** Unattended: the same local rules as decideHere, and no person: "ask" is a deny, audited. Never reaches the engine
+ *  or a dialog, so nothing waits. */
+async function decideUnattended(tool: string, targets: WebTarget[]): Promise<Answer> {
+  const { webReadRule } = await import("../../desktop/web_read_policy.ts"); // lazy: see decideHere
+  for (const t of targets) {
+    const rule = webReadRule(t, null, { project: process.cwd() });
+    if (rule.verdict === "allow") continue;
+    const reason = rule.verdict === "block" ? rule.reason : unattendedReason(t.url);
+    try {
+      const { emitSecurityEvent } = await import("../../desktop/audit_export.ts");
+      emitSecurityEvent({ category: "egress", type: "web_read_unattended", decision: "block", severity: "medium", tool, reason: `${t.url.slice(0, 200)}: ${rule.verdict === "block" ? rule.reason : "not allowed, nobody asked (unattended)"}` });
+    } catch { /* auditing never turns a deny into an allow */ }
+    return { allow: false, reason };
+  }
+  return { allow: true, reason: "" };
+}
+
 /** The block for a tool call that names a web address LUCID does not let through, else undefined. */
 export async function webReadGate(tool: string, input: unknown, ctx?: Dialog, env: Record<string, string | undefined> = process.env): Promise<Block | undefined> {
   const targets = webTargets(tool, input);
   if (targets.length === 0) return undefined;
   const url = env[WEB_READ_ENV]?.trim();
+  const unattended = env[UNATTENDED_ENV] === "1";
   const decide = async (which: WebTarget[]): Promise<Answer> => {
     try {
-      return await (url ? askEngine(url, tool, which, env) : decideHere(which, ctx));
+      return await (unattended ? decideUnattended(tool, which) : url ? askEngine(url, tool, which, env) : decideHere(which, ctx));
     } catch (e) {
       return { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})` };
     }
