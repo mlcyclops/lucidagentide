@@ -66,7 +66,7 @@ pub fn assets(repo: &str) -> LaunchAssets {
         repo: repo.to_owned(),
         gate: omp("security_extension.ts"),
         acp_config: omp("acp_config.yml"),
-        terminal_config: omp("lucid_tui.config.yml"),
+        terminal_config: omp("lucid_cli.config.yml"),
         cache_config: omp("cache_config.yml"),
         browser_approval: omp("browser_approval.yml"),
     }

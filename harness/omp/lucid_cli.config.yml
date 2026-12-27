@@ -1,7 +1,7 @@
-# harness/omp/lucid_tui.config.yml
+# harness/omp/lucid_cli.config.yml
 #
-# omp settings overlay for the gated LUCID TUI (P-BRAND.1, issue #314). The launcher
-# (harness/launcher/lucid_acp.ts, TUI only) passes it via `--config` so omp SKIPS its built-in
+# omp settings overlay for lucid in a terminal (P-BRAND.1, issue #314). The launcher
+# (harness/launcher/lucid_acp.ts, the session only) passes it via `--config` so omp SKIPS its built-in
 # welcome box — the block-Π logo and the "omp v…" title — leaving the LUCID welcome extension
 # (lucid_welcome_extension.ts) to paint the brand instead.
 #
