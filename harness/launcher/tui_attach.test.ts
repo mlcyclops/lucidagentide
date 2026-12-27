@@ -158,13 +158,13 @@ describe("A7: a headless engine gets no browser and no secret intake, with one s
     expect(eng.calls.some((c) => c.method === "DELETE" && new URL(c.url).pathname === "/api/tui/attach")).toBe(true);
   });
 
-  test("GUI engine: browser and secret intake load, no notice", async () => {
+  test("GUI engine: browser loads, secret intake stays out (documented TUI exclusion), no notice", async () => {
     const eng = engineFake({ browser: true, secretIntake: true, creator: false, codeGraphAgent: false });
     let err = "";
     const r = await attachEngine({ env: { HOME: emptyRoot() }, repo: join(import.meta.dir, "..", ".."), gate: assets().gate, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn: eng.fetchFn });
     const paths = r!.extArgs.filter((_, i) => i % 2 === 1);
     expect(paths.some((p) => p.endsWith("browser_extension.ts"))).toBe(true);
-    expect(paths.some((p) => p.endsWith("secret_intake_extension.ts"))).toBe(true);
+    expect(paths.some((p) => p.endsWith("secret_intake_extension.ts"))).toBe(false);
     expect(err).toBe("");
     expect(r!.notices).toEqual([]);
     await r!.detach();

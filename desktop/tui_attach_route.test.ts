@@ -44,7 +44,10 @@ const t = setInterval(() => {
 // Isolated engine: its own data root, no inherited LUCID_* (packaged_boot.test.ts explains why).
 const ENV: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUCID_/i.test(k)));
 ENV.LUCID_DATA_ROOT = join(ROOT, "data");
-const PORT = 5800 + Math.floor(Math.random() * 400);
+// A port the OS just handed out, so a busy random port cannot fail the boot (ENGINE_EXIT_PORT_BUSY = 48).
+const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+const PORT = probe.port!;
+probe.stop(true);
 ENV.PORT = String(PORT);
 const BASE = `http://127.0.0.1:${PORT}`;
 

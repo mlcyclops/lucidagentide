@@ -26,9 +26,9 @@ function extPaths(args: string[]): string[] {
   return out;
 }
 
-describe("A4: the TUI loads the GUI master's extensions, minus only sandbox_grant", () => {
-  test("the documented exclusion is sandbox_grant alone", () => {
-    expect([...TUI_EXCLUDED]).toEqual(["sandbox_grant"]);
+describe("A4: the TUI loads the GUI master's extensions, minus only the documented exclusions", () => {
+  test("the documented exclusions are sandbox_grant and secret_intake (spec Lead Ruling 2, ADR-0868)", () => {
+    expect([...TUI_EXCLUDED]).toEqual(["sandbox_grant", "secret_intake"]);
   });
 
   for (const caps of MATRIX) {
@@ -56,12 +56,14 @@ describe("A4: the TUI loads the GUI master's extensions, minus only sandbox_gran
     for (const id of core) expect(gui.ids).toContain(id);
   });
 
-  test("the TUI on a GUI engine gets the browser and the secret intake dialog", () => {
+  test("the TUI on a GUI engine gets the browser; secret intake and sandbox grant are omitted with a tui reason", () => {
     const tui = masterExtensionArgs(base({ surface: "tui", hasMain: true }));
     expect(tui.ids).toContain("browser");
-    expect(tui.ids).toContain("secret_intake");
     expect(tui.ids).toContain("vault_redact");
-    expect(tui.ids).not.toContain("sandbox_grant");
+    for (const id of ["secret_intake", "sandbox_grant"] as const) {
+      expect(tui.ids).not.toContain(id);
+      expect(tui.omitted.find((o) => o.id === id)?.reason).toMatch(/^tui: \S/);
+    }
   });
 
   test("a missing extension file is omitted on both surfaces with a reason; the gate path is always first", () => {
