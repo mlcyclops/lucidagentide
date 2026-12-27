@@ -689,13 +689,17 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
  *  owner has confirmed the change: a refused or unanswered one leaves the provider and its key as they were. */
 function saveDroppingOwnKey(s: GuiSettings, id: string): void {
   const ref = localProviderOwnVaultRef(id);
+  const file = settingsFile();
   const drop = (): void => {
-    if ((load().localProviders ?? []).some((x) => x.id === id && x.vaultRef === ref)) return;
-    removeSecrets(engineVaultDir(settingsFile()), [ref]);
+    try {
+      if ((sharedFile(file).localProviders ?? []).some((x) => x.id === id && x.vaultRef === ref)) return;
+      removeSecrets(engineVaultDir(file), [ref]);
+    } catch (e) { console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
   };
-  const sent = sender ? saveAsSender(settingsFile(), s, sender) : (save(s), null);
+  const sent = sender ? saveAsSender(file, s, sender) : (save(s), null);
   if (!sent) return drop();
-  void sent.then((error) => { if (!error) drop(); }).catch((e) => console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+  // Unanswered: the owner may have written it, so the file is asked again once the change is over everywhere.
+  void sent.then((error) => { if (!error) drop(); else if (error === SETTINGS_UNCONFIRMED) setTimeout(drop, UNSURE_MS).unref(); });
 }
 export function removeLocalProvider(id: string): void {
   const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id);

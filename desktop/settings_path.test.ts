@@ -565,6 +565,28 @@ describe("secrets", () => {
     expect(onDisk(file).localProviders).toEqual([]);
   });
 
+  test("a local provider removed without an answer and written later: its own key goes once the file no longer names it", async () => {
+    const own = "lpkey_lp_x";
+    const file = scratch({});
+    updateVault(engineVaultDir(file), { set: { [own]: "key-a" }, del: [] });
+    upsertLocalProvider({ id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl: "https://a.example/v1", api: "openai-completions", authKind: "bearer", vaultRef: own, zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1 });
+    const late = Promise.withResolvers<void>();
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const msg = await req.json() as { changes: SettingsChange[] };
+      await late.promise; // never answered; written after the sender gave up
+      const s = onDisk(file); applySettings(s, msg.changes); writeFileSync(file, JSON.stringify(s));
+      return new Response();
+    } });
+    cleanup.push(() => { late.resolve(); return srv.stop(true); });
+    asSender(srv.port!, { waitMs: 200 });
+    expect(await answer(() => removeLocalProvider("lp_x"))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
+    expect(secretsIn(file)).toEqual({ [own]: "key-a" });
+    late.resolve();
+    await until(() => onDisk(file).localProviders.length === 0);
+    // Real time: the sender asks the file again only after UNSURE_MS, when the change is over everywhere.
+    await until(() => !(own in secretsIn(file)));
+  }, 30_000);
+
   test("an entry and its secret change together: confirmed, the owner removes the old secret", async () => {
     const file = scratch({});
     const m = upsertMcpServer({ name: "m", url: "https://old", token: "tok-old" });
