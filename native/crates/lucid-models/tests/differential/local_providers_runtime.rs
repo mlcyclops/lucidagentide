@@ -122,7 +122,7 @@ pub(crate) fn run(fx: &Value) {
     }
     run_materialize(fx);
     for c in each(fx, "egress_entry") {
-        let got = local_provider_egress_entry(&def_from(&c["in"]), 1_700_000_000_000.0).map(|e| {
+        let got = local_provider_egress_entry(&def_from(&c["in"]), 1_700_000_000_000.0, None).map(|e| {
             let mut v = json!({
                 "id": e.id, "kind": e.kind.as_str(), "pattern": e.pattern, "zone": e.zone.as_str(),
                 "scope": e.scope.as_str(), "addedAt": 1_700_000_000_000_u64,
