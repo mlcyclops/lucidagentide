@@ -95,6 +95,44 @@ pub fn resolve_whisper_bin(io: &BinResolveIo<'_>) -> Option<ResolvedBin> {
     found(on_path, BinSource::Path)
 }
 
+/// In the environment of a server on Linux: the process id of the engine that started it.
+const STARTED_BY: &str = "LUCID_WHISPER_STARTED_BY";
+
+/// Linux, from `/proc`: the servers of engines that have ended without stopping them, on any port. A server holds the
+/// process id of its engine in its environment, and it gets another parent only when that engine has ended. Empty on
+/// other systems.
+pub fn left_whisper_servers() -> Vec<u32> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let args = crate::whisper_install::whisper_server_args("", 0);
+    let args = args[2..args.len() - 1].join("\0");
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| is_left(*pid, &args).unwrap_or(false))
+        .collect()
+}
+
+/// `None` when it has ended or is another user's.
+fn is_left(pid: u32, args: &str) -> Option<bool> {
+    let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
+    if !String::from_utf8_lossy(&read("cmdline")?).contains(args) {
+        return Some(false);
+    }
+    let environ = read("environ")?;
+    let prefix = format!("{STARTED_BY}=");
+    let engine = environ
+        .split(|b| *b == 0)
+        .find_map(|e| e.strip_prefix(prefix.as_bytes()))?;
+    let stat = String::from_utf8_lossy(&read("stat")?).into_owned();
+    // The parent is the second field after the name, which is in brackets and may hold anything.
+    let parent = stat.get(stat.rfind(')')? + 2..)?.split(' ').nth(1)?;
+    Some(engine != parent.as_bytes())
+}
+
 /// Start the native server without a shell (stdin/stdout ignored, stderr piped and bounded to its last
 /// 2000 chars). On Linux `LD_LIBRARY_PATH` is prefixed with the binary's directory. A launch error is not
 /// returned as `Err`: it surfaces through `WhisperProc::failure` as
@@ -114,6 +152,7 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             lib_path.push(prev);
         }
         cmd.env("LD_LIBRARY_PATH", lib_path);
+        cmd.env(STARTED_BY, std::process::id().to_string());
     }
     #[cfg(windows)]
     {

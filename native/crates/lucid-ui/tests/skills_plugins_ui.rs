@@ -915,3 +915,85 @@ fn an_engine_that_is_not_ready_is_asked_again() {
     h.run_steps(4);
     assert!(h.query_by_label("Show the list").is_some(), "the note");
 }
+
+/// The rail's button named `label`: the leftmost, since the overlay has a Skills | Plugins switch of the same names.
+fn rail_press(h: &mut Harness<'_, Shell>, label: &str) {
+    let at = h
+        .get_all_by_label(label)
+        .map(|n| n.rect())
+        .min_by(|a, b| a.min.x.total_cmp(&b.min.x))
+        .expect("rail button");
+    h.event(egui::Event::PointerMoved(at.center()));
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+#[test]
+fn the_rails_plugins_button_opens_the_plugins_drawer() {
+    let mut shell = Shell::new(Box::new(FakeEngine::standard()));
+    shell.set_theme("lucid-dark");
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_max_steps(20)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run();
+    // While the overlay shows, its backdrop takes rail presses: close it between presses.
+    let shows = |h: &mut Harness<'_, Shell>, button: &str| {
+        rail_press(h, button);
+        h.run();
+        assert_eq!(
+            h.state().nav().overlay(),
+            Some(AreaId::SkillsPlugins),
+            "{button}"
+        );
+        let plugins = h.query_by_label("Search plugins").is_some();
+        let nav = h.state().nav().back();
+        h.state_mut().set_nav(nav);
+        h.run();
+        plugins
+    };
+    assert!(shows(&mut h, "Plugins"), "Plugins from a fresh start");
+    assert!(!shows(&mut h, "Skills"), "Skills after Plugins");
+    assert!(shows(&mut h, "Plugins"), "Plugins after Skills");
+    assert!(shows(&mut h, "Plugins"), "Plugins again");
+    assert!(!shows(&mut h, "Skills"), "Skills after Plugins again");
+}
+
+#[test]
+fn an_open_from_elsewhere_shows_the_skills_after_the_rails_plugins() {
+    // The composer's "+" Skills row and Ask Lucid's skills card open the overlay with no surface named.
+    let mut shell = Shell::new(Box::new(FakeEngine::standard()));
+    shell.set_theme("lucid-dark");
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_max_steps(20)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run();
+    rail_press(&mut h, "Plugins");
+    h.run();
+    assert!(
+        h.query_by_label("Search plugins").is_some(),
+        "Plugins first"
+    );
+    let nav = h.state().nav().back();
+    h.state_mut().set_nav(nav);
+    h.run();
+    let nav = h.state().nav().open(AreaId::SkillsPlugins);
+    h.state_mut().set_nav(nav);
+    h.run();
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+    assert!(
+        h.query_by_label("Search plugins").is_none(),
+        "an open that names no surface shows the skills"
+    );
+}
