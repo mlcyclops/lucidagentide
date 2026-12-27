@@ -870,10 +870,12 @@ export interface Automation {
   id: string; goal: string; condition: string; command?: string; maxIters: number;
   cadence: Cadence; enabled: boolean; createdAt: number; lastRunAt?: number; lastResult?: string;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; // P-AUTO.FULL2: the user put this schedule in full auto
 }
 export interface AutomationSpec {
   goal: string; condition?: string; command?: string; maxIters?: number; cadence: Cadence;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; acceptRisk?: boolean; // P-AUTO.FULL2
 }
 // P-GOAL.6: the /goal checker-model picker state.
 export interface ModelOption { value: string; name?: string; description?: string }
@@ -1274,6 +1276,7 @@ export interface LucidBridge {
   automations(): Promise<Automation[] | null>;
   automationCreate(spec: AutomationSpec): Promise<Automation | null>;
   automationEnable(id: string, enabled: boolean): Promise<Automation | null>;
+  automationFullAuto(id: string, on: boolean, acceptRisk: boolean): Promise<Automation | null>;
   automationDelete(id: string): Promise<unknown>;
   automationRun(id: string, onEvent: (e: ChatEvent) => void): Promise<void>;
   // P-GOAL.6 (ADR-0048): the loop's checker-model picker (auto recommendation + override).
@@ -2439,6 +2442,7 @@ export const bridge: LucidBridge = {
   automations: () => getData("/api/automations"),
   automationCreate: (spec) => post("/api/automations", spec),
   automationEnable: (id, enabled) => post("/api/automations/enable", { id, enabled }),
+  automationFullAuto: (id, on, acceptRisk) => post("/api/automations/full-auto", { id, on, acceptRisk }),
   automationDelete: (id) => post("/api/automations/delete", { id }),
   automationRun: (id, onEvent) => streamNdjson("/api/automations/run", { id }, onEvent),
   checkerModel: () => getData("/api/checker-model"),

@@ -163,6 +163,8 @@ export interface GuiSettings {
   mainFullAuto?: boolean;
   /** Prompts that come over an edit link (the user's own phone, a guest) follow the main chat's full auto. Absent: yes. */
   guestFullAuto?: boolean;
+  /** Scheduled goals the user put in full auto (`automationDigest`). */
+  autoSchedules?: string[];
   // P-WSINIT.1: workspaces already offered the init/.agents-framework popup (path -> epoch ms of the
   // offer). Bounded to the 50 most recent so the map can never grow without limit.
   workspaceSetupAsked?: Record<string, number>;

@@ -80,7 +80,8 @@ import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see i
 import { parseGoalVerdict } from "./goal_verdict.ts";
 import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
-import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
+import { DIAL_TYPES, type DialType, type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
+import { DIAL_DEFAULT, dialRow, ROW_TIER } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
 import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
@@ -95,7 +96,7 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
+import { type Automation, agentAutomationGate, automationDigest, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
 import { type EgressChoice, type EgressDecision, egressDecisionDetailed, fullAutoEgress, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
@@ -929,14 +930,28 @@ class Backend {
   // decision instead of being auto-approved. The composer's 3-way Plan/Ask/Agent is derived from
   // (currentModeId, permissionMode). Fail-closed: no decision (timeout / disconnect) ⇒ deny.
   permissionMode: "auto" | "ask" = "auto";
-  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. */
+  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. A
+   *  scheduled goal goes by its own switch instead: a timer starts it, from a file in the workspace, so the choice made
+   *  in the chat is not for it. */
   private fullAutoOn = false;
+  private scheduleFullAuto = false;
   /** The words of this turn came over the edit link of a shared session, and the user turned full auto off for those
    *  (Share, `guestFullAuto`): the turn asks as Agent does. */
   private guestSpeaks = false;
-  get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
-  /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until a turn ends. */
-  guestSpoke(): void { if (loadSettings().guestFullAuto === false) this.guestSpeaks = true; }
+  get fullAuto(): boolean {
+    return (this.autoOwnsMain ? this.scheduleFullAuto : this.fullAutoOn) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
+  }
+  /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
+  guestSpoke(): void {
+    if (loadSettings().guestFullAuto !== false) return;
+    // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
+    if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
+    this.guestSpeaks = true;
+  }
+  private dialFrom(set: LoopDial): LoopDial {
+    const max = managedConfig().config?.security?.loop?.maxAutoTier;
+    return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
+  }
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace
@@ -979,7 +994,10 @@ class Backend {
   private openCalls = new Map<string, PendingCall>();
   /** The current turn's assistant text across its tool steps; reset at each turn start. */
   private stepText = new StepTextJoiner();
-  private static readonly PERM_MS = 300_000; // 5 min to decide, then fail-closed (deny)
+  /** How long a question waits before it is a no: 5 min, and no time at all in a goal the timer started (ADR-0865):
+   *  nobody sees its card, so waiting would only hold the run up. */
+  private get permMs(): number { return this.unattended ? 0 : 300_000; }
+  private unattended = false;
   // -- P-PROGRESS.1: progress and the estimate; P-WAIT.1: the file-scoped write claims ---------------------
   /** Turn and tool lengths behind the estimate. dev.ts hands in the instance shared with the fleet lanes
    *  (seeded from the latency ledger); a backend built without one keeps its own. */
@@ -1180,11 +1198,25 @@ class Backend {
   /** A call no rule of LUCID's covers: Ask mode asks the user, Agent and Plan mode allow it. In Ask mode a turn
    *  whose window is gone has nobody to ask, so the call is refused. */
   private permitByMode(params: any, opts: any[]): Promise<any> {
+    const tc = params?.toolCall ?? params?.tool_call ?? {};
+    const row = dialRow(String(params?.tool ?? tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput) ?? dialRow(String(tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput);
+    if (row && this.dialStops(row, String(params?.tool ?? tc.kind ?? row))) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     if (this.permissionMode === "ask" && this.askActive) {
       return this.listener ? this.askUser(params, opts) : Promise.resolve({ outcome: { outcome: "cancelled" } });
     }
     const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
+  }
+
+  /** P-GOAL.DIAL2 (ADR-0866): whether the running /goal's dial keeps `tool` from running; the report lists the block.
+   *  False outside of a goal. A shell command is decided by its own tier, not here. */
+  private dialStops(row: DialType, tool: string): boolean {
+    if (!this.goalActive || !this.loopDial || row === "shell") return false;
+    const tier = ROW_TIER[row];
+    if (loopVerdict(this.loopDial[row], tier) === "auto") return false;
+    this.loopBlocks.push({ iter: this.loopIter, tool: tool.slice(0, 40), tier, reason: "risk-dial" });
+    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.sessionId ?? undefined });
+    return true;
   }
 
   // Turn-lifecycle diagnostics (developer mode). Prints to the dev-server console so a hung long
@@ -1548,8 +1580,7 @@ class Backend {
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
               // P-GOAL.13 (ADR-0067): an unattended /goal loop is governed by the per-command-type DIAL,
-              // not the interactive allowlist — a command auto-runs iff its tier ≤ the shell dial; T4
-              // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
+              // not the interactive allowlist: a command auto-runs iff its tier ≤ the shell dial. A block is recorded for the AAR.
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
                 const managedDenied = denies(execStore(), cls.key);
@@ -1599,6 +1630,7 @@ class Backend {
                 emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "egress-lockdown-cui", reason: `public web egress blocked: CUI session under AskSage lockdown · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } };
               }
+              if (this.dialStops(isWebSearch ? "web-search" : "web-fetch", toolName)) return { outcome: { outcome: "cancelled" } };
               if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -1849,7 +1881,7 @@ class Backend {
     });
     return new Promise((resolve) => {
       const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
-      const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), Backend.PERM_MS); // fail-closed
+      const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), this.permMs); // fail-closed
       this.permPending.set(id, (optionId) => settle(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }));
     });
   }
@@ -1874,7 +1906,7 @@ class Backend {
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${gateDenyReason(null, true)} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
         settle(block());
-      }, Backend.PERM_MS);
+      }, this.permMs);
       this.permPending.set(id, (optionId) => {
         const choice = String(optionId ?? "").replace(/^egress:/, "") as EgressChoice;
         const denied = !optionId || choice === "deny";
@@ -1914,6 +1946,7 @@ class Backend {
       const r = webReadRule(t, mine ? this.sessionId : null, { project: currentWorkspace(), loop: this.goalActive });
       if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
       if (r.verdict === "block") return r;
+      if (this.dialStops("web-fetch", tool)) return { verdict: "block", reason: "this goal may not open web pages (its dial for Web fetch)" };
       if (this.fullAuto && fullAutoEgress(t.url, managedConfig().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
       if (r.verdict === "ask") return r;
       if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
@@ -1933,6 +1966,12 @@ class Backend {
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
   async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
+    // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
+    // moment to say no, in Ask mode too.
+    const row = dialRow(tool, "", input);
+    if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
+      return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
+    }
     const ask = mine ? this.acp?.onRequest : undefined;
     const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
     return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };
@@ -1992,7 +2031,7 @@ class Backend {
     const t = setTimeout(() => {
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${gateDenyReason(null, true)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       settle(block());
-    }, Backend.PERM_MS);
+    }, this.permMs);
     this.permPending.set(id, (optionId) => {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2028,7 +2067,7 @@ class Backend {
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: `${gateDenyReason(null, true)} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         settle(block());
-      }, Backend.PERM_MS);
+      }, this.permMs);
       this.permPending.set(id, (optionId) => {
         const choice = String(optionId ?? "").replace(/^exec:/, "") as ExecChoice;
         // P-ENT.2 (ADR-0069): record the human's exec decision as a SecurityEvent (fail-safe). P-ENT.4: the
@@ -2405,7 +2444,7 @@ class Backend {
       this.progressTick = null;
       if (this.recoveryTurn === turn) {
       this.writeClaims.endTurn("master"); // P-WAIT.1: the files this turn wrote are free for other workers
-      this.guestSpeaks = false;
+      if (!this.goalActive) this.guestSpeaks = false; // in a goal it holds for every round
       this.openCalls.clear(); // P-STALL.2: pending-call tracking is per-turn
       this.aiLoc.clear();
       this.askActive = false;
@@ -2503,11 +2542,9 @@ class Backend {
     let settleGoal: () => void = () => {};
     this.goalSettled = new Promise<void>((r) => { settleGoal = r; });
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
-    // loop ceiling (ADR-0068, tighten-only). An unset dial defaults to the safest posture (T0 only).
-    const loopMax = managedConfig().config?.security?.loop?.maxAutoTier;
+    // loop ceiling (ADR-0068, tighten-only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
     // P-AUTO.FULL2 (ADR-0865): a goal started in full auto runs in full auto; the organization's ceiling still caps it.
-    const rawDial: LoopDial = this.fullAuto ? { shell: "T4", edit: "T4", delete: "T4", "web-fetch": "T4", "web-search": "T4", subagent: "T4" } : opts.dial ?? {};
-    this.loopDial = { shell: clampDialRow(rawDial.shell, loopMax), edit: clampDialRow(rawDial.edit, loopMax), delete: clampDialRow(rawDial.delete, loopMax), "web-fetch": clampDialRow(rawDial["web-fetch"], loopMax), "web-search": clampDialRow(rawDial["web-search"], loopMax), subagent: clampDialRow(rawDial.subagent, loopMax) };
+    this.loopDial = this.dialFrom(this.fullAuto ? Object.fromEntries(DIAL_TYPES.map((row) => [row, "T4"])) : opts.dial ?? {});
     this.loopBlocks = []; this.loopIter = 0; this.loopHostCalls.clear();
     // P-GOAL.3/4: durable on-disk memory (best-effort). `resume` continues an existing loop-memory file
     // and injects its prior progress; otherwise start a fresh record.
@@ -2653,6 +2690,7 @@ class Backend {
         onEvent({ type: "goal-report", path, summary: summarizeLoop(metrics), markdown });
       } catch { /* the report never blocks the loop's completion */ }
       // P-GOAL.13: clear the loop's exec posture so a later interactive turn isn't governed by a stale dial.
+      this.guestSpeaks = false;
       this.loopDial = null; this.loopBlocks = []; this.loopIter = 0;
       // #460 case 1: release the forced-switch waiter. Placed before the `done` emit on purpose: both run
       // in this same synchronous frame, so `done` still reaches the stream before any waiter resumes, and
@@ -2774,6 +2812,8 @@ class Backend {
     const a: Automation | undefined = listAutomations(ws).find((x) => x.id === id);
     if (!a) return { ran: false };
     this.autoRunning = true;
+    this.scheduleFullAuto = dangerModeAllowed("exec") && dangerModeAllowed("egress") && !!loadSettings().autoSchedules?.includes(automationDigest(ws, a));
+    this.unattended = a.kind !== "agent" && !onEvent;
     this.autoOwnsMain = a.kind !== "agent"; // agent runs live in startAgentRun's child, never Main's session
     // Stamp lastRunAt up-front so a slow run can't be re-fired by the next tick before it finishes.
     updateAutomation(ws, id, { lastRunAt: Date.now() });
@@ -2826,6 +2866,7 @@ class Backend {
     } finally {
       this.autoRunning = false;
       this.autoOwnsMain = false;
+      this.unattended = false;
       updateAutomation(ws, id, { lastRunAt: Date.now(), lastResult: result.slice(0, 200) });
     }
     return { ran: true, result };
