@@ -15,7 +15,7 @@ import type { LaneView } from "../fleet_lanes.ts";
 import { apiAuthorized } from "../origin_guard.ts";
 import { ControllerLaneStore } from "./lane_store.ts";
 import { CONTROLLER_ROUTES, controllerPreamble, handleController, LANES_ELSEWHERE_ERROR, ownControllerLanes, type ControllerDeps } from "./routes.ts";
-import { CHANGE_WAIT_MS, PairingStore, type Pairing } from "./store.ts";
+import { CHANGE_WAIT_MS, PairingStore, StoreBusy, type Pairing } from "./store.ts";
 
 let dir: string;
 let ws: string;
@@ -495,6 +495,37 @@ describe("two LUCIDs on one data folder", () => {
     expect(held).toEqual(["all"]);
     expect(r.spawns).toEqual([]);
     expect(r.deps.lanesElsewhere).toBe(false);
+  });
+
+  test("a lane whose agent still runs under a holder that this engine cannot take back is not started again", async () => {
+    const r = rig();
+    const { pairing } = await r.pair("hermes");
+    r.store.addLane(pairing.id, "lane-0000000c");
+    r.deps.lanes.put({ id: "lane-0000000c", pairingId: pairing.id, name: "left", cwd: ws, model: "m", sessionId: "sess-c", turns: 0, transcript: [] });
+    // Holders are off here (the second LUCID), and the first one's holder still runs this lane's agent.
+    r.deps.fleet.laneRunning = () => null;
+    r.deps.heldElsewhere = (id) => id === "lane-0000000c";
+    expect(await ownControllerLanes(r.deps, async () => true, 10)).toEqual([]);
+    expect(r.spawns).toEqual([]);
+    expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
+    expect(r.deps.lanes.get("lane-0000000c")?.id).toBe("lane-0000000c");
+    // Its holder has ended: the next start brings it back.
+    r.deps.heldElsewhere = () => false;
+    expect(await ownControllerLanes(r.deps, async () => true, 10)).toEqual(["lane-0000000c"]);
+    expect(r.spawns.length).toBe(1);
+  });
+
+  test("a spawn whose lane cannot be written down ends its agent again", async () => {
+    const r = rig();
+    const { pairing } = await r.pair("hermes");
+    r.deps.lanes.put = () => { throw new StoreBusy("another LUCID is changing controller-lanes.json; retry shortly"); };
+    const busy = await r.call("spawn", pairing, {});
+    expect(busy.status).toBe(503);
+    expect(r.spawns.length).toBe(1);
+    const id = [...r.lanes.keys()].find((k) => k !== "lane-user");
+    expect(id).toBeUndefined();
+    expect(r.removed.length).toBe(1);
+    expect(r.store.byId(pairing.id)?.lanes).toEqual([]);
   });
 
   test("the one that does not have the controller lanes starts none", async () => {

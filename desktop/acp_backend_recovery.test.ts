@@ -97,6 +97,8 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
         continue;
       }
       if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); reportStarted("models-1"); continue; }
+      // A loaded session's extensions report too, or the engine waits for them (session_start.ts).
+      if (m.method === "session/load") { model = "acme/own"; reportStarted(m.params.sessionId); say({ id: m.id, result: options() }); continue; }
       if (m.method === "session/prompt") {
         say({ method: "session/update", params: { sessionId: "models-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "by " + model } } } });
         say({ id: m.id, result: { stopReason: "end_turn" } });
@@ -318,6 +320,19 @@ describe("the model of a prompt sent while a fresh session still switches to it"
     await backend.loadSession("fake-session-1");
     expect(await shown()).not.toBe("acme/chosen");
     expect(backend.activeModelName()).not.toBe("acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch that ends after another session was opened leaves that session's model alone", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    const shown = async () => (await backend.getConfig()).find((c) => c?.id === "model")?.currentValue;
+    expect(await shown()).toBe("acme/chosen"); // the first session is open, and its switch runs
+    await backend.loadSession("fake-session-1");
+    const other = await shown();
+    expect(other).not.toBe("acme/chosen");
+    await Bun.sleep(2500); // the switch of the first session answers now
+    expect(await shown()).toBe(other);
     setChosenModel("");
   }, 30_000);
 

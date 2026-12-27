@@ -102,6 +102,9 @@ export interface ControllerDeps {
   /** Another LUCID on the same data folder has the controller lanes (`ownControllerLanes`). This engine then brings
    *  none back and starts none: the same lane id, folder and omp session would otherwise run twice. */
   lanesElsewhere?: boolean;
+  /** Whether a holder this engine does not take back (its own holders are off) still runs this lane's agent. Such a
+   *  lane is not started again over it. Absent: this engine takes every holder back itself. */
+  heldElsewhere?(laneId: string): boolean;
 }
 
 /** How long a controller request waits for the boot-time lane restore before it is told to retry. Below the spoke
@@ -353,9 +356,19 @@ async function route(req: Request, path: string, pairing: Pairing | null, deps: 
       if (wt?.ok) await removeLaneWorktree(wt);
       return reply(503, { ok: false, error: r.reason ?? "lane did not start" });
     }
-    deps.store.addLane(pairing.id, id);
     const rec: ControllerLane = { id, pairingId: pairing.id, name: r.lane.name, cwd, model: r.lane.model, sessionId: r.lane.sessionId, turns: 0, transcript: [], ...(wt?.ok ? { worktree: { root: wt.root, path: wt.path, branch: wt.branch } } : {}) };
-    deps.lanes.put(rec);
+    let added = false;
+    try {
+      deps.store.addLane(pairing.id, id);
+      added = true;
+      deps.lanes.put(rec);
+    } catch (e) {
+      // Not written down (StoreBusy: 503 below), the lane would run with nothing that knows it as a controller's.
+      await deps.fleet.remove(id, true).ended;
+      if (added) { try { deps.store.removeLane(pairing.id, id); } catch { /* the next restore drops a slot without a record */ } }
+      if (wt?.ok) await removeLaneWorktree(wt);
+      throw e;
+    }
     return reply(200, { ok: true, data: { lane: laneOut(r.lane, rec) } });
   }
 
@@ -514,6 +527,13 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
     const unreached = deps.fleet.unreachedHolder?.(rec.id) ?? null;
     if (unreached !== null) {
       emit(deps, "controller_ruling", ids, { pairing: pairing?.name ?? "", lane_id: rec.id, ruling: "lane_not_restored", backend: "lane-lifecycle", reason: `its holder did not answer; tried again at the next start (${unreached})`.slice(0, 200) });
+      kept.push(rec.id);
+      continue;
+    }
+    // Its agent still runs under the holder of an engine that has closed, and this one cannot take it back: starting
+    // the lane again would run a second agent on the same session.
+    if (deps.fleet.laneRunning(rec.id) === null && deps.heldElsewhere?.(rec.id)) {
+      emit(deps, "controller_ruling", ids, { pairing: pairing?.name ?? "", lane_id: rec.id, ruling: "lane_not_restored", backend: "lane-lifecycle", reason: "its agent still runs under a holder this engine does not take back; tried again at the next start" });
       kept.push(rec.id);
       continue;
     }

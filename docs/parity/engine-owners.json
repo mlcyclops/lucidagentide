@@ -714,6 +714,7 @@
         { "file": "data:attention-inbox.json", "by": ["desktop/attention_center.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
+        { "file": "data:lucid-app.lock", "by": ["desktop/common_lock.ts"] },
         { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] },
         { "file": "omp:lucid-fleet-goal.json", "by": ["desktop/fleet_goal.ts"] },
         { "file": "omp:lucid-fleet-lanes.jsonl", "by": ["desktop/timeline.ts"] },

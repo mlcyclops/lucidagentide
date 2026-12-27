@@ -2060,7 +2060,10 @@ class Backend {
   async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
-    const r: any = await this.acp!.request("session/set_config_option", { sessionId: this.sessionId, configId, value }).catch(() => null);
+    const sid = this.sessionId;
+    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch(() => null);
+    // A late answer for a session that is no longer the open one says nothing about the open one.
+    if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
     return this.configOptions;
