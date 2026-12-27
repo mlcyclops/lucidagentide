@@ -15,7 +15,7 @@
 // Run with: LUCID_TUI_CACHE_DEMO=1 bun run desktop/scripts/demo_p_tui_1_cache.ts
 // LUCID_OMP_BIN picks the omp (the launcher's own lookup otherwise). Model: omp's configured default.
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { assets, buildTuiArgs, resolveOmp } from "../../harness/launcher/lucid_acp.ts";
@@ -36,6 +36,13 @@ const omp = resolveOmp(process.env, repo);
 assert(omp, `omp found (${omp})`);
 const ws = mkdtempSync(join(tmpdir(), "lucid-tui1-cache-"));
 const started = Date.now();
+/** The file's text when it changed since `started`, else null. One open file: its time and its text come from the same
+ *  handle, never a check on the path and then a read of it. */
+function readSince(path: string): string | null {
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return null; }
+  try { return fstatSync(fd).mtimeMs >= started ? readFileSync(fd, "utf8") : null; } finally { closeSync(fd); }
+}
 
 try {
   console.log("[1] the launcher's overlays, as omp resolves them");
@@ -58,10 +65,10 @@ try {
 
   console.log("\n[3] cache reads in the session file");
   const sessions = join(homedir(), ".omp", "agent", "sessions");
-  const files = readdirSync(sessions, { recursive: true }).map(String).filter((f) => f.endsWith(".jsonl")).map((f) => join(sessions, f))
-    .filter((f) => statSync(f).mtimeMs >= started && readFileSync(f, "utf8").includes(ws));
-  assert(files.length === 1, `one session file for the scratch folder (${files[0]})`);
-  const usages = readFileSync(files[0]!, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { message?: { role?: string; usage?: { cacheRead?: number; cacheWrite?: number; input?: number } } })
+  const files = readdirSync(sessions, { recursive: true }).map(String).filter((f) => f.endsWith(".jsonl")).map((f) => ({ f: join(sessions, f), text: readSince(join(sessions, f)) }))
+    .filter((x) => x.text?.includes(ws));
+  assert(files.length === 1, `one session file for the scratch folder (${files[0]?.f})`);
+  const usages = files[0]!.text!.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { message?: { role?: string; usage?: { cacheRead?: number; cacheWrite?: number; input?: number } } })
     .filter((e) => e.message?.role === "assistant" && e.message.usage).map((e) => e.message!.usage!);
   for (const [i, u] of usages.entries()) console.log(`    turn ${i + 1}: input ${u.input ?? 0}, cacheWrite ${u.cacheWrite ?? 0}, cacheRead ${u.cacheRead ?? 0}`);
   assert(usages.length >= 2, "two assistant replies recorded");
@@ -69,7 +76,9 @@ try {
 
   console.log("\n[4] no keepalive request");
   const logs = join(homedir(), ".omp", "logs");
-  const touched = existsSync(logs) && readdirSync(logs).map((f) => join(logs, f)).filter((f) => statSync(f).mtimeMs >= started).some((f) => readFileSync(f, "utf8").includes("cache_touch"));
+  let names: string[] = [];
+  try { names = readdirSync(logs); } catch { /* no log folder: nothing was logged */ }
+  const touched = names.some((f) => readSince(join(logs, f))?.includes("cache_touch") === true);
   assert(!touched, "omp's logs for the run name no cache_touch");
   console.log("\nP-TUI.1 cache demo passed.");
 } finally {
