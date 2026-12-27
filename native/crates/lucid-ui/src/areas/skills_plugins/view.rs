@@ -13,6 +13,7 @@ use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
 use super::gov::{Trust, readiness_checklist, trust_tip};
+use super::left_out;
 use super::{Candidate, Inspect, InspectView, Load, Studio, StudioBody, Window};
 use crate::areas::AreaCtx;
 
@@ -46,6 +47,7 @@ pub(crate) enum Act {
 #[derive(Debug)]
 pub(crate) struct State<'a> {
     pub(crate) rows: &'a [SkillDirRow],
+    pub(crate) left_out: &'a left_out::LeftOut,
     pub(crate) load: &'a Load,
     pub(crate) confirm: Option<&'a str>,
     pub(crate) inspect: Option<&'a Inspect>,
@@ -65,10 +67,8 @@ fn muted(ctx: &AreaCtx<'_>) -> Color32 {
 pub(crate) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, st: &mut State<'_>) -> Vec<Act> {
     let mut acts = Vec::new();
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-    ui.horizontal(|ui| {
-        ui.heading("Skills");
-        one_line_label(ui, "directory & governance");
-    });
+    // The title is in the panel's head, drawn by the shell.
+    one_line_label(ui, "directory & governance");
     ui.horizontal(|ui| {
         let r = button(ui, "Draft skills from recent work");
         if tooltip(
@@ -96,7 +96,7 @@ pub(crate) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, st: &mut State<'_>) -> Vec<Ac
             if let Load::Failed(why) = load {
                 ui.label(RichText::new(why.as_str()).color(tok(ctx, "amber", Color32::YELLOW)));
             }
-            directory(ui, ctx, st.rows, &mut acts);
+            directory(ui, ctx, st.rows, st.left_out, &mut acts);
         }
     }
 
@@ -143,7 +143,13 @@ fn confirm_bar(ui: &mut Ui, ctx: &AreaCtx<'_>, name: &str, acts: &mut Vec<Act>) 
         });
 }
 
-fn directory(ui: &mut Ui, ctx: &AreaCtx<'_>, rows: &[SkillDirRow], acts: &mut Vec<Act>) {
+fn directory(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    rows: &[SkillDirRow],
+    unused: &left_out::LeftOut,
+    acts: &mut Vec<Act>,
+) {
     let (active, total) = counts(rows);
     ui.label(
         RichText::new(format!(
@@ -155,6 +161,7 @@ fn directory(ui: &mut Ui, ctx: &AreaCtx<'_>, rows: &[SkillDirRow], acts: &mut Ve
     let gs = groups(rows);
     if gs.is_empty() {
         ui.label(RichText::new("No skills discovered.").color(muted(ctx)));
+        left_out::section(ui, ctx, unused);
         return;
     }
     let max_h = (ui.ctx().content_rect().height() * 0.6).max(200.0);
@@ -179,6 +186,7 @@ fn directory(ui: &mut Ui, ctx: &AreaCtx<'_>, rows: &[SkillDirRow], acts: &mut Ve
                     row(ui, ctx, i, r, acts);
                 }
             }
+            left_out::section(ui, ctx, unused);
         });
 }
 

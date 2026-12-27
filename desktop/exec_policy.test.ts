@@ -558,3 +558,33 @@ describe("elicitationAnswer (the response shape omp requires)", () => {
     expect(offered).toContain(a.content?.value);
   });
 });
+
+describe("a multi-line command is rated like any other compound command", () => {
+  const compound = classifyCommand("ls; npm install x");
+  test("E1: a line break between two commands rates risky T3 with no program key", () => {
+    for (const cmd of ["ls\nnpm install x", "ls\r\nnpm install x", "ls\rnpm install x", "ls\npwd\nnpm install x", "ls\ncat README.md"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.risk, c.tier, c.key]).toEqual([cmd, compound.risk, compound.tier, compound.key]);
+      expect([cmd, c.risk, c.tier, c.key]).toEqual([cmd, "risky", "T3", null]);
+    }
+  });
+  test("E2: a catastrophic later line stays T4 and always prompts", () => {
+    for (const cmd of ["ls\nrm -rf x", "ls\r\nrm -rf x", "ls\rrm -rf x", "ls\npwd\nrm -rf x"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.tier, c.alwaysPrompt]).toEqual([cmd, "T4", true]);
+    }
+  });
+  test("E3: leading and trailing line breaks around one command change nothing", () => {
+    for (const cmd of ["\nls\n", "ls\n", "\nls", "\r\nls\r\n", "\rls\r"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.risk, c.tier]).toEqual([cmd, "safe", "T0"]);
+    }
+  });
+  test("E5: execVerdict gates a multi-line command even when the first program is allowed", () => {
+    const store: ExecStore = { allowPrograms: ["ls"] };
+    for (const cmd of ["ls\nnpm install x", "ls\r\nnpm install x", "ls\rnpm install x"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, execVerdict(store, c), execVerdict(store, c, { unattended: true })]).toEqual([cmd, "prompt", "block"]);
+    }
+  });
+});

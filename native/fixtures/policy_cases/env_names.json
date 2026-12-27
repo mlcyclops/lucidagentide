@@ -1,0 +1,1994 @@
+[
+  {
+    "name": "BASHOPTS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "BROWSER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLASSPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOTNET_STARTUP_HOOKS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "EDITOR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GCONV_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "JAVA_TOOL_OPTIONS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "JDK_JAVA_OPTIONS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "_JAVA_OPTIONS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LESSCLOSE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LESSOPEN",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MAKEFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENSSL_CONF",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENSSL_ENGINES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENSSL_MODULES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PAGER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PERL5DB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PERL5LIB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PERL5OPT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PS4",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PSMODULEPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUBYLIB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUBYOPT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTC_WRAPPER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTC_WORKSPACE_WRAPPER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SHELLOPTS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SSH_ASKPASS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SUDO_ASKPASS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "VISUAL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "XDG_CONFIG_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "ZDOTDIR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "NPM_CONFIG_SCRIPT_SHELL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "ELECTRON_RUN_AS_NODE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SSLKEYLOGFILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "NPM_CONFIG_REGISTRY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENAI_API_BASE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AWS_ENDPOINT_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AWS_ENDPOINT_URL_S3",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DENO_AUTH_TOKENS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DENO_CERT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "YARN_RC_FILENAME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "YARN_YARN_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "YARN_NPM_REGISTRY_SERVER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_INDEX_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_EXTRA_INDEX_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_TRUSTED_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_CONFIG_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_CERT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_INDEX_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_EXTRA_INDEX_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_DEFAULT_INDEX",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_INDEX",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_CONFIG_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_PYTHON",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GEM_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GEM_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PERLLIB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PHPRC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PHP_INI_SCAN_DIR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MAVEN_OPTS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MAVEN_ARGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GRADLE_OPTS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GRADLE_USER_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "JAVA_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOPROXY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GONOSUMDB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOSUMDB",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOINSECURE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOPRIVATE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GONOPROXY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOTOOLCHAIN",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOENV",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CGO_CFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CGO_LDFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_BUILD_RUSTC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_BUILD_RUSTC_WRAPPER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTDOC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTDOCFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_HTTP_CAINFO",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTUP_DIST_SERVER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTUP_UPDATE_ROOT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RUSTUP_TOOLCHAIN",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOTNET_ADDITIONAL_DEPS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOTNET_ROOT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CORECLR_PROFILER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CORECLR_PROFILER_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MAKEFILES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CMAKE_TOOLCHAIN_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CXX",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CXXFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CPPFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LDFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LIBRARY_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "C_INCLUDE_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "COMPILER_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GCC_EXEC_PREFIX",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SSH_AUTH_SOCK",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CURL_HOME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "WGETRC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOCKER_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOCKER_CONTEXT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "BUILDKIT_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOCKER_CONFIG",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOCKER_CERT_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DOCKER_TLS_VERIFY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "KUBECONFIG",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AWS_CONFIG_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AWS_SHARED_CREDENTIALS_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLOUDSDK_CONFIG",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AZURE_CONFIG_DIR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "TF_CLI_CONFIG_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "TF_CLI_ARGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "TF_PLUGIN_CACHE_DIR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LESSKEY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LESSEDIT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MANPAGER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MANOPT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "VIMINIT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "EXINIT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MYVIMRC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "VIMRUNTIME",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PS0",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PS1",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "FPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "INPUTRC",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LOCPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "NLSPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "HOSTALIASES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LOCALDOMAIN",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RES_OPTIONS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENSSL_CONF_INCLUDE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PLAYWRIGHT_BROWSERS_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PLAYWRIGHT_DOWNLOAD_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OLLAMA_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "NODE_OPTIONS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LD_PRELOAD",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DYLD_INSERT_LIBRARIES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PYTHONPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "BASH_ENV",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GIT_SSH_COMMAND",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "HTTPS_PROXY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENAI_BASE_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AZURE_OPENAI_ENDPOINT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SSL_CERT_FILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "REQUESTS_CA_BUNDLE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CURL_CA_BUNDLE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "node_options",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "npm_config_script_shell",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "Ld_Preload",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "perl5opt",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "java_tool_options",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "Rustc_Wrapper",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "https_proxy",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "goproxy",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "docker_host",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "openai_api_base",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DEBUGINFOD_URLS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "KUBECTL_EXTERNAL_DIFF",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "KUBE_EDITOR",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "BUNDLE_GEMFILE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CORECLR_ENABLE_PROFILING",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DATABASE_URL",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "STRIPE_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "STRIPE_SECRET_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "STRIPE_PUBLISHABLE_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "STRIPE_WEBHOOK_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GITHUB_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GH_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GITLAB_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "NPM_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PYPI_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CARGO_REGISTRY_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DOCKERHUB_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DOCKER_PASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SLACK_BOT_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SLACK_WEBHOOK_URL",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SLACK_SIGNING_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DISCORD_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DISCORD_WEBHOOK_URL",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TWILIO_ACCOUNT_SID",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TWILIO_AUTH_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SENDGRID_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MAILGUN_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "POSTMARK_SERVER_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "RESEND_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SENTRY_DSN",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SENTRY_AUTH_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DATADOG_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DD_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "NEW_RELIC_LICENSE_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "HONEYCOMB_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PAGERDUTY_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CLOUDFLARE_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "VERCEL_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "NETLIFY_AUTH_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "HEROKU_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "FLY_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DIGITALOCEAN_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "LINODE_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SUPABASE_URL",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SUPABASE_ANON_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SUPABASE_SERVICE_ROLE_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "FIREBASE_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MONGODB_URI",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "REDIS_URL",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "POSTGRES_PASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "POSTGRES_USER",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MYSQL_PASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PGPASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DB_PASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DB_HOST",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "JWT_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SESSION_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SECRET_KEY_BASE",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DJANGO_SECRET_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "NEXTAUTH_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "AUTH0_CLIENT_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "OKTA_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CLERK_SECRET_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GOOGLE_CLIENT_ID",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GOOGLE_CLIENT_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GOOGLE_MAPS_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "FACEBOOK_APP_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TWITTER_BEARER_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SHOPIFY_API_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "ALGOLIA_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PINECONE_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "HUGGINGFACE_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "HF_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "REPLICATE_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "COHERE_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MISTRAL_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TOGETHER_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "LINEAR_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "NOTION_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "AIRTABLE_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "JIRA_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "ATLASSIAN_API_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "ASANA_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CIRCLECI_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CODECOV_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SONAR_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SNYK_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TF_VAR_db_password",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MAPBOX_ACCESS_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PLAID_SECRET",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "ANTHROPIC_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "OPENAI_API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "AWS_REGION",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "AZURE_OPENAI_BASE_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": true
+  },
+  {
+    "name": "NODE_EXTRA_CA_CERTS",
+    "group": "reserved",
+    "workspace": false,
+    "global": true
+  },
+  {
+    "name": "GOOGLE_APPLICATION_CREDENTIALS",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "CARGO_BUILD_RUSTFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_ENCODED_RUSTFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GNUMAKEFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GH_PAGER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GH_BROWSER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AWS_PAGER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_INIT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_INIT_5_4",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "ANTHROPIC_CUSTOM_HEADERS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OPENAI_TTS_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RELAY_FIRESTORE_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RELAY_JWKS_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "RELAY_METADATA_TOKEN_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "cargo_encoded_rustflags",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CARGO_REGISTRIES_MY_REGISTRY_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "cargo_registry_token",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "LUA_INIT_5_2",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_INIT_5_3",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_INIT_5_5",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_CPATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_PATH_5_4",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "LUA_CPATH_5_3",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOCACHEPROG",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOAUTH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GOROOT",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CGO_CPPFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CGO_CXXFLAGS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CPLUS_INCLUDE_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OBJC_INCLUDE_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "TF_CLI_ARGS_plan",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PIP_FIND_LINKS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_FIND_LINKS",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "UV_INSECURE_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "COR_PROFILER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CORECLR_PROFILER_PATH_64",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLOUDSDK_API_ENDPOINT_OVERRIDES_COMPUTE",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLOUDSDK_PYTHON",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PERL5SHELL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SSH_SK_PROVIDER",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "GLIBC_TUNABLES",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MODULE_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "NULLCMD",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "READNULLCMD",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PLAYWRIGHT_FIREFOX_DOWNLOAD_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "COREPACK_NPM_REGISTRY",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "BASH_LOADABLES_PATH",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "CLAUDE_CODE_SHELL_PREFIX",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "SCANNER_PYTHON",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "MNEMOPI_EMBEDDING_API_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "FIRECRAWL_API_URL",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "AZURE_OPENAI_RESOURCE_NAME",
+    "group": "reserved",
+    "workspace": false,
+    "global": true
+  },
+  {
+    "name": "NODE_AUTH_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "GIT_TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "LD_SDK_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "MYSQL_PWD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "SECRET_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "API_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "TOKEN",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PASSWORD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DD_APP_KEY",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DB_PASSWD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "PWD",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "OLDPWD",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "pwd",
+    "group": "reserved",
+    "workspace": false,
+    "global": false
+  },
+  {
+    "name": "DB_PWD",
+    "group": "credential",
+    "workspace": true,
+    "global": true
+  },
+  {
+    "name": "DATABASE_DSN",
+    "group": "ask",
+    "workspace": true,
+    "global": true
+  }
+]

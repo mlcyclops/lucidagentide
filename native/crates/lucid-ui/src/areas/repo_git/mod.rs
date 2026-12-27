@@ -13,7 +13,7 @@ mod chip;
 mod glyph;
 mod repo;
 mod search;
-mod sessions;
+pub(crate) mod sessions;
 mod setup;
 mod switch;
 mod transfer;
@@ -319,7 +319,8 @@ impl Area for RepoGitArea {
             ui.ctx().request_repaint();
         }
         if ws_bar != view::WsBar::Hidden {
-            ui.add_space(10.0);
+            // `.ws-bar` margin and `.side-head` padding.
+            ui.add_space(2.0 + 13.0);
         }
         let now_ms = self.now_ms.unwrap_or_else(|| {
             SystemTime::now()
@@ -477,6 +478,9 @@ impl Area for RepoGitArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get() == Some(&crate::areas::palette::NewSession) {
+            self.switcher.new_session(ctx);
+        }
         match event {
             ShellEvent::SessionSwitching => self.switcher.on_switching(ctx),
             ShellEvent::SessionOpened { .. }

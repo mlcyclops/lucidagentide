@@ -42,7 +42,7 @@ use lucid_models::usage_meter::{self, UsageMeterStore};
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::engine::{MAIN_TOKEN, SETTINGS_TOKEN, VAULT_TOKEN};
+use crate::engine::TOKENS;
 use crate::log::log;
 
 /// How long a usage or memory answer stands (`SNAP_TTL_MS` in `dev.ts`).
@@ -178,7 +178,7 @@ impl Usage {
     /// As [`Usage::new`], with the readings of the meter somewhere else.
     pub(crate) fn with_meter(config: Config, meter: Arc<Mutex<Readings>>) -> Self {
         let mut env = config.env;
-        for token in [MAIN_TOKEN, VAULT_TOKEN, SETTINGS_TOKEN] {
+        for token in TOKENS {
             env.retain(|name, _| !name.eq_ignore_ascii_case(token));
         }
         let env = Arc::new(env);

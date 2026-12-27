@@ -4,6 +4,7 @@
 //! `sanitize_store`, the module's own JSON reader (fixture stores are already sanitized shape).
 use super::common::*;
 use lucid_policy::json::Value;
+use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::*;
 
 const M: &str = "network_whitelist";
@@ -36,6 +37,24 @@ fn posture_v(p: EgressPosture) -> Value {
     vobj(vec![
         ("allowAll", vb(p.allow_all)),
         ("allowWebSearch", vb(p.allow_web_search)),
+    ])
+}
+
+/// The lists as they stand, not as a loaded policy reads them.
+fn managed_of(v: &Value) -> Option<ManagedEgressPolicy> {
+    let Value::Object(_) = v else { return None };
+    Some(ManagedEgressPolicy {
+        allowed_hosts: PolicyList::from_value(v.get("allowedHosts")),
+        denied_hosts: PolicyList::from_value(v.get("deniedHosts")),
+        ..ManagedEgressPolicy::default()
+    })
+}
+
+fn host_entry_v(e: &HostEntry) -> Value {
+    vobj(vec![
+        ("host", vs(&e.host)),
+        ("sub", vb(e.sub)),
+        ("cidr", vopt(e.cidr.as_deref())),
     ])
 }
 
@@ -116,6 +135,18 @@ pub(crate) fn run(m: &Value) {
             let a = arr(i);
             let got = match func.as_str() {
                 "normalizeHost" => vopt(normalize_host(str_of(i)).as_deref()),
+                "parseHostEntry" => {
+                    parse_host_entry(str_of(i)).map_or(Value::Null, |e| host_entry_v(&e))
+                }
+                "ipv4Of" => vopt(ipv4_of(str_of(i)).as_deref()),
+                "ipv6Groups" => ipv6_groups(str_of(i)).map_or(Value::Null, |g| {
+                    varr(g.into_iter().map(|x| vn(f64::from(x))).collect())
+                }),
+                "isMetadataHost" => vb(is_metadata_host(str_of(i))),
+                "managedHostProblem" => vopt(
+                    managed_host_problem(managed_of(&a[0]).as_ref(), str_of(&a[1]))
+                        .map(ManagedHostProblem::as_str),
+                ),
                 "isIpv4" => vb(is_ipv4(str_of(i))),
                 "ipv4ToInt" => ipv4_to_int(str_of(i)).map_or(Value::Null, |x| vn(f64::from(x))),
                 "matchDomain" => vb(match_domain(str_of(&a[0]), str_of(&a[1]))),
