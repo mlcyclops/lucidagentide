@@ -9,9 +9,9 @@
 
 import { describe, expect, test } from "bun:test";
 import { chatSession } from "../harness/launcher/omp_start.ts";
-import { TUI_EXCLUDED, tuiMasterSession, type TuiMasterOpts } from "./master_extensions.ts";
+import { TUI_EXCLUDED, cliMasterSession, type CliMasterOpts } from "./master_extensions.ts";
 
-const MATRIX: TuiMasterOpts[] = [];
+const MATRIX: CliMasterOpts[] = [];
 for (const hasMain of [true, false]) for (const creator of [true, false]) for (const codeGraph of [true, false]) MATRIX.push({ hasMain, creator, codeGraph });
 const CREATOR = ["design_extension", "drift_extension", "openfilm_extension", "img2threejs_extension"];
 
@@ -23,7 +23,7 @@ describe("A4: the TUI loads the GUI master's extensions, minus only the document
   for (const caps of MATRIX) {
     test(`same inputs, same set: ${JSON.stringify(caps)}`, () => {
       const chat = chatSession({ codeGraph: caps.codeGraph });
-      const tui = tuiMasterSession(caps);
+      const tui = cliMasterSession(caps);
       expect(tui.protects).toEqual(chat.protects);
       // chat order kept; every chat extension is either loaded or omitted with a reason, never dropped silently
       expect(tui.convenience).toEqual(chat.convenience.filter((n) => !tui.omitted.some((o) => o.name === n)));
@@ -34,7 +34,7 @@ describe("A4: the TUI loads the GUI master's extensions, minus only the document
   }
 
   test("the TUI on a GUI engine gets the browser; secret intake and sandbox grant are omitted with a tui reason", () => {
-    const tui = tuiMasterSession({ hasMain: true, creator: true, codeGraph: true });
+    const tui = cliMasterSession({ hasMain: true, creator: true, codeGraph: true });
     expect(tui.convenience).toContain("browser_extension");
     expect(tui.protects).toContain("vault_redact_extension");
     for (const n of ["secret_intake_extension", "sandbox_grant_extension"]) {
@@ -46,7 +46,7 @@ describe("A4: the TUI loads the GUI master's extensions, minus only the document
 
 describe("A7 (function level): a headless engine loads no GUI-window extension", () => {
   test("no browser, no secret intake; the browser's omission says headless", () => {
-    const tui = tuiMasterSession({ hasMain: false, creator: true, codeGraph: true });
+    const tui = cliMasterSession({ hasMain: false, creator: true, codeGraph: true });
     expect(tui.convenience).not.toContain("browser_extension");
     expect(tui.convenience).not.toContain("secret_intake_extension");
     expect(tui.omitted.find((o) => o.name === "browser_extension")?.reason).toMatch(/headless/i);
