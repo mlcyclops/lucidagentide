@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `lucid-engine-rs --port N --engine-folder DIR -- PROGRAM ARGS...`
+//! `lucid-engine-rs --port N [--owners FILE] --engine-folder DIR -- PROGRAM ARGS...`
 //!
 //! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a socket file, keeps it running and passes every
 //! request on to it. DIR is where the engine is installed and becomes its process folder. PROGRAM has to be the engine
@@ -12,17 +12,24 @@
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
+//!
+//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
+//! program was built with. With `LUCID_ENGINE_COMPARE=1` this
+//! program answers the reads of the groups the TypeScript engine owns as well and logs where the two differ.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -32,13 +39,16 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::{self, Refused, Told};
+use lucid_engine::usage::{Config, Usage};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
 const EXIT_PORT_BUSY: u8 = 48;
-const USAGE: &str = "usage: lucid-engine-rs --port N (--engine-folder DIR -- PROGRAM ARGS... | --attach PORT), \
-                     DIR and a PROGRAM with a folder in it as full paths";
+const USAGE: &str = "usage: lucid-engine-rs --port N ([--owners FILE] --engine-folder DIR -- PROGRAM ARGS... | --attach PORT), \
+                     DIR and a PROGRAM with a folder in it as full paths; FILE a full path";
+/// Set to `1`: compare the groups of the TypeScript engine with this program's answers.
+const COMPARE: &str = "LUCID_ENGINE_COMPARE";
 
 #[derive(Debug)]
 enum Target {
@@ -46,14 +56,24 @@ enum Target {
     Start(EngineCommand),
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(u16, Target)> {
-    let (mut port, mut folder, mut attach, mut program) = (None, None, None, None);
+/// The command line.
+#[derive(Debug)]
+struct Args {
+    port: u16,
+    owners: Option<PathBuf>,
+    target: Target,
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
+    let (mut port, mut folder, mut attach, mut program, mut owners) =
+        (None, None, None, None, None);
     let number = |v: &OsString| v.to_str()?.parse::<u16>().ok().filter(|p| *p > 0);
     while let Some(flag) = args.next() {
         let value = args.next()?;
         match flag.to_str()? {
             "--port" => port = Some(number(&value)?),
             "--attach" => attach = Some(number(&value)?),
+            "--owners" => owners = Some(PathBuf::from(value)),
             "--engine-folder" => folder = Some(PathBuf::from(value)),
             "--" => {
                 program = Some(value);
@@ -63,11 +83,14 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(u16, Target)> {
         }
     }
     let target = match (attach, folder, program) {
-        (Some(port), None, None) => Target::Attach(port),
+        (Some(port), None, None) if owners.is_none() => Target::Attach(port),
         (None, Some(folder), Some(program)) => {
             // A relative path would mean one thing here and another in the engine's folder.
             let path = Path::new(&program);
-            if !folder.is_absolute() || !(path.is_absolute() || path.components().count() == 1) {
+            if !folder.is_absolute()
+                || !(path.is_absolute() || path.components().count() == 1)
+                || owners.as_ref().is_some_and(|o| !o.is_absolute())
+            {
                 return None;
             }
             Target::Start(EngineCommand {
@@ -78,7 +101,26 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(u16, Target)> {
         }
         _ => return None,
     };
-    Some((port?, target))
+    Some(Args {
+        port: port?,
+        owners,
+        target,
+    })
+}
+
+/// The table this program was built with and the owners in `file`. A file that is named and cannot be used stops the
+/// program: nobody may guess who writes a file.
+fn owner_table(file: Option<&Path>) -> Result<OwnerTable, String> {
+    let table = OwnerTable::embedded();
+    let Some(file) = file else {
+        return Ok(table);
+    };
+    let place = file.display();
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("the owners in {place} cannot be read: {e}"))?;
+    table
+        .with_owners(&text)
+        .map_err(|e| format!("the owners in {place} cannot be used: {e}"))
 }
 
 fn main() -> ExitCode {
@@ -138,7 +180,12 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
 }
 
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
-    let (port, target) = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
+    let Args {
+        port,
+        owners,
+        target,
+    } = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
+    let owners = owner_table(owners.as_deref())?;
     let told = take_line().await?;
     // Before the engine starts: without the public port there is nothing to start it for.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
@@ -159,11 +206,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Start(_) => EngineState::Down("it is starting".to_owned()),
     };
     let (state, engine) = watch::channel(begin);
-    let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
-    // A task of its own: nothing the supervisor does may hold up a request.
-    let door = tokio::spawn(door.serve(listener));
-    match target {
-        Target::Attach(_) => stop.await,
+    let mut door = FrontDoor::new(port, engine, owners, limits);
+    let start = match target {
+        // It does not know that engine's token, so it answers nothing itself.
+        Target::Attach(_) => None,
         Target::Start(command) => {
             let folder = data_folder().ok_or("there is no home folder")?;
             let nonce = nonce()?;
@@ -178,6 +224,29 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     },
                 ),
             };
+            let home = std::env::home_dir().ok_or("there is no home folder")?;
+            let group = Config::new(
+                home,
+                command.folder.clone(),
+                environment(),
+                told.main_token.clone(),
+            );
+            door = door.with_usage(Arc::new(Usage::new(group.clone())));
+            if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
+                let report = Box::new(|line: String| log(format_args!("{line}")));
+                match Compare::new(group, folder.join("engine-compare"), report) {
+                    Ok(compare) => door = door.with_compare(Arc::new(compare)),
+                    Err(e) => log(format_args!("nothing is compared: {e}")),
+                }
+            }
+            Some((command, folder, nonce, first, told))
+        }
+    };
+    // A task of its own: nothing the supervisor does may hold up a request.
+    let door = tokio::spawn(door.serve(listener));
+    match start {
+        None => stop.await,
+        Some((command, folder, nonce, first, told)) => {
             let old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
@@ -194,6 +263,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The environment as text; a variable that is none is of no use to the group.
+fn environment() -> HashMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
 }
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.

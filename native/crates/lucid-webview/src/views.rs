@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Map, Value, json};
 
 use crate::message::LucidMessage;
+use crate::window::OldWindow;
 
 /// Unread events kept per view. A page can send without end, so older ones make room.
 const EVENTS_MAX: usize = 256;
@@ -56,6 +57,8 @@ pub enum Source {
         /// The `sandbox` attribute of its frame.
         sandbox: &'static str,
     },
+    /// The whole old window. It has the engine's token, so it is no page's frame: see [`crate::window`].
+    Window(Box<OldWindow>),
 }
 
 /// Without the document or the address: either can carry a credential.
@@ -68,6 +71,7 @@ impl fmt::Debug for Source {
                 .field("len", &body.len())
                 .finish_non_exhaustive(),
             Self::Remote { .. } => f.debug_struct("Remote").finish_non_exhaustive(),
+            Self::Window(w) => w.fmt(f),
         }
     }
 }
@@ -97,6 +101,8 @@ pub enum Command {
     Call(ViewId, Value),
     /// Photograph what the view shows; answered with [`Event::Shot`].
     Shot(ViewId),
+    /// The user pressed outside the page: the keyboard is the window's again.
+    Blur(ViewId),
     /// The page is done with.
     Close(ViewId),
 }
@@ -258,6 +264,16 @@ impl View {
     pub fn post(&self, kind: &str, mut fields: Map<String, Value>) {
         fields.insert("__lucid".to_owned(), kind.into());
         self.call(json!({ "post": fields }));
+    }
+
+    /// Says `fields` to the old window (`lucidWindow` in `window.js`).
+    pub fn tell(&self, fields: Map<String, Value>) {
+        self.call(Value::Object(fields));
+    }
+
+    /// Gives the keyboard back to the window, for a press outside the page.
+    pub fn blur(&self) {
+        self.views.lock().commands.push(Command::Blur(self.id));
     }
 
     /// Asks for a photograph of what the view shows.

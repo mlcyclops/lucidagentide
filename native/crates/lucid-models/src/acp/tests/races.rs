@@ -351,7 +351,10 @@ fn an_answer_is_reported_only_when_it_was_sent_before_a_detach() {
         let text = "{\"id\":\"p\",\"method\":\"ask\"}\n";
         link.sink().stdout(text.as_bytes(), len(text));
         let responder = asked.recv_timeout(SOON).expect("responder");
-        together(n, || responder.respond(json!(1)), || acp.detach());
+        let answer = || {
+            responder.respond(json!(1));
+        };
+        together(n, answer, || acp.detach());
         let sent = link.sent().len();
         assert_eq!(
             answered.load(SeqCst),
