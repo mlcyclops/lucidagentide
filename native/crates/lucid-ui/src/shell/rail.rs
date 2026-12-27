@@ -12,7 +12,8 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::{Awaiting, Inspector, Tab};
 use super::paint::{self, color};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::skills_plugins::{ShowSurface, Surface};
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
 use crate::old_window::{self, Place};
 
 /// `.rail`: 54 wide, `padding: 10px 0; gap: 4px`.
@@ -40,6 +41,8 @@ enum Press {
     Sidebar,
     Open(AreaId),
     Inspect(Tab),
+    /// Opens the Skills and plugins overlay on its Plugins surface.
+    Plugins,
     /// Session Share, a dock over the page.
     Share,
     /// Not ported: this place of the old window, or a note when that is off.
@@ -106,7 +109,7 @@ const ITEMS: &[Item] = &[
     item(
         "plugins",
         "Plugins|Premium LUCID apps and Lucid Agent Worlds. Free integrations (Excalidraw, Git, Obsidian, Whisper and more) are one tab over.",
-        Press::Open(AreaId::SkillsPlugins),
+        Press::Plugins,
     ),
     item(
         "report",
@@ -319,6 +322,8 @@ impl Shell {
                 self.nav = super::Nav::default();
                 self.frame.inspector = Inspector::Rail(self.frame.inspector.tab());
             }
+            Press::Open(AreaId::SkillsPlugins) => self.press_surface(Surface::Skills),
+            Press::Plugins => self.press_surface(Surface::Plugins),
             Press::Open(id) => self.open_area(ui.ctx(), id),
             Press::Inspect(tab) => self.inspect(tab),
             Press::Share => {
@@ -331,6 +336,14 @@ impl Shell {
                 old_window::open_or(&ctx, place, || old_window::missing(name_of(i.tip)));
             }
         }
+    }
+
+    /// A press on the Skills or the Plugins button shows the overlay on that surface. While the
+    /// overlay shows, its backdrop takes rail presses.
+    fn press_surface(&mut self, s: Surface) {
+        AreaCtx::new(self.palette(), &self.requests, self.engine.as_ref())
+            .raise(ShellEvent::of(ShowSurface(s)));
+        self.show_area(AreaId::SkillsPlugins);
     }
 
     /// What is lit: the open drawer or side panel, else the open inspector tab, else the chat.
