@@ -600,7 +600,7 @@ fn prefs_of(data: Option<Value>) -> Option<BTreeMap<String, String>> {
 impl Client {
     /// The scheduled jobs and the next fires (`jobsList`).
     ///
-    /// `Ok(None)` when the engine sends no data. Stricter than the original: a failure is an error, so an
+    /// `Ok(None)` when the engine sends no data. A failure is an error, so an
     /// unreadable list never reads as empty.
     ///
     /// # Errors

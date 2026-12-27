@@ -123,7 +123,7 @@ pub struct ApiAuthInput<'a> {
 }
 
 /// May this /api request proceed? Each token opens its own kind of route (UI, agent, controller) and anything
-/// else is refused (fail-closed). Where `?t=` is read is kept as in the original.
+/// else is refused (fail-closed).
 pub fn api_authorized(i: &ApiAuthInput<'_>) -> bool {
     let query = if i.query_routes.contains(i.path) {
         i.query_token

@@ -261,6 +261,10 @@ function bindingCases(): Case[] {
     { def: def({ baseUrl: "garbage" }), providers: [def({ baseUrl: "also garbage" })], vault: {} },
     { def: def(), providers: [bad, other, def({ id: "lp_3", name: "Third", baseUrl: "HTTPS://10.20.30.40:8000/x" })], vault: { cred_apikey_1_abc: true } },
     { def: def({ baseUrl: "https://10.20.30.40:443/v1" }), providers: [def({ baseUrl: "https://10.20.30.40/v1" })], vault: {} },
+    { def: def({ vaultRef: "lpkey_lp_dgx_x", baseUrl: "https://10.20.30.41/v1" }), providers: [def({ vaultRef: "lpkey_lp_dgx_x" })], vault: {} },
+    { def: def({ vaultRef: "lpkey_lp_dgx_x", baseUrl: "https://10.20.30.41/v1" }), providers: [def({ vaultRef: "lpkey_lp_dgx_x" })], vault: { lpkey_lp_dgx_x: null } },
+    { def: def({ vaultRef: "lpkey_lp_dgx_x", baseUrl: "https://10.20.30.40:8000/other" }), providers: [def({ vaultRef: "lpkey_lp_dgx_x" })], vault: { lpkey_lp_dgx_x: true } },
+    { def: def({ vaultRef: "lpkey_lp_dgx_x" }), providers: [def()], vault: { lpkey_lp_dgx_x: true } },
   ];
   return rows.map((r) => ({
     in: j(r),

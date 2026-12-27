@@ -80,7 +80,7 @@ pub(crate) fn run(m: &Value) {
         let index = dir.join("assets.json");
         std::fs::write(&index, input["index"].as_str().expect("index")).expect("index");
         let text = input["index"].as_str().expect("index");
-        // Stricter than the original: an index that does not parse is left alone.
+        // An index that does not parse is left alone.
         if serde_json::from_str::<Value>(text).is_err() {
             refused(&dir, text);
             let _ = std::fs::remove_dir_all(&dir);
