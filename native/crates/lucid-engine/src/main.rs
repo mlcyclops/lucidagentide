@@ -41,6 +41,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
@@ -231,6 +232,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 ),
             };
             let home = std::env::home_dir().ok_or("there is no home folder")?;
+            let reports = reports::Config::new(
+                home.clone(),
+                command.folder.clone(),
+                |name| std::env::var(name).ok(),
+                told.main_token.clone(),
+            );
+            door = door.with_reports(Arc::new(Reports::new(reports)));
             let group = Config::new(
                 home,
                 command.folder.clone(),
