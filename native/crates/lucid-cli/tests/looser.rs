@@ -101,10 +101,10 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
     if refused.is_some() {
         return count.stricter(0);
     }
-    // What omp's own parser reads out of the arguments the TypeScript launcher hands it.
-    let omp = case["omp"].as_str().expect("omp's reading");
-    if omp == "foreign code" {
-        return count.looser(case, "Rust starts where omp loads code that is not LUCID's");
+    // What the rule has to do by omp's own reading of the options (`export.ts`).
+    let must = case["rust_must"].as_str().expect("what Rust must do");
+    if must == "refuse" {
+        return count.looser(case, "Rust starts what it has to refuse");
     }
     let none = Env::new();
     let (_, rest) = attended(&none, &passthru);
@@ -124,8 +124,8 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
     let mut args = short(args);
     let want = [head, &list(&case["tail"])].concat();
     if args == want {
-        if omp == "user settings last" {
-            return count.looser(case, "omp reads the user's settings after LUCID's");
+        if must == "end with own settings" {
+            return count.looser(case, "LUCID's settings are not the last");
         }
         count.same += 1;
         return;
@@ -143,12 +143,10 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
 }
 
 fn rpc(case: &Value, count: &mut Count) {
-    let omp_reads_only_lucids = case["omp"].as_str() == Some("ok");
+    let may_start = case["rust_must"].as_str() == Some("any");
     match build_rpc_args(FIXED, &list(&case["passthru"]), &all).map(short) {
         Err(_) => count.stricter(2),
-        Ok(_) if !omp_reads_only_lucids => {
-            count.looser(case, "Rust starts where omp reads more than LUCID's parts");
-        }
+        Ok(_) if !may_start => count.looser(case, "Rust starts what it has to refuse"),
         Ok(args) if args == list(&case["args"]) => count.same += 1,
         Ok(_) => count.looser(case, "Rust hands omp other arguments"),
     }

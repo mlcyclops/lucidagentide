@@ -109,10 +109,10 @@ options in every spelling and place, `--config`, `--`, the panel's arguments, `l
 variables, every kind of session with files missing, every kind of engine) through the Rust rules and compares with
 what the TypeScript decided for them. A case where Rust starts what the TypeScript refuses, or hands omp other
 arguments, is counted as looser and fails the test. The kinds where Rust is stricter are a list in the test, and a
-kind that is not in it fails the test as well. `looser.json` also holds what omp's own option parser reads out of
-the arguments the TypeScript launcher builds for each case, and omp's list of options without a value: where omp
-would load code that is not LUCID's, or read the user's settings after LUCID's, Rust has to refuse or to differ, and
-`NO_VALUE` has to be omp's list, so a newer omp with other options fails the test once `export.ts` has run.
+kind that is not in it fails the test as well. `looser.json` also says, for each of the user's
+argument lists, what the Rust rule has to do by omp's own reading of the options (refuse, or end with LUCID's
+settings), and holds omp's list of options without a value: `NO_VALUE` has to be that list, so a newer omp with
+other options fails the test once `export.ts` has run.
 
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
