@@ -14,6 +14,8 @@
 #[path = "settings_support.rs"]
 mod support;
 
+mod double_press;
+
 use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -1137,4 +1139,16 @@ fn workspace_card_stills() {
             results.extend(h.take_snapshot_results());
         }
     }
+}
+
+/// The recent folders close up when one is removed.
+#[test]
+fn a_second_press_takes_no_second_recent_folder() {
+    let mut h = open("workspace", engine());
+    double_press::one_each(&mut h, "Remove site from recents", |h| {
+        h.state()
+            .engine
+            .calls_to("/api/workspace/recent-remove")
+            .len()
+    });
 }

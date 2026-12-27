@@ -49,6 +49,9 @@ export interface ActivityLine {
   added: number;
   removed: number;
   files: number;
+  /** Why nothing of this repo was read, or which parts of it were not (markdown-safe text). */
+  notRead?: string;
+  gap?: string;
 }
 
 export interface EngineeringUpdate {
@@ -271,8 +274,9 @@ const plural = (n: number, word: string): string => `${n.toLocaleString("en-US")
 
 /** P-REPORTS.FIT1: the summed activity of every repo in the update, or null when none was measured. */
 export function activityTotals(u: EngineeringUpdate): { commits: number; prsMerged: number; prsOpen: number } | null {
-  if (!u.activity?.length) return null;
-  return u.activity.reduce((t, a) => ({ commits: t.commits + a.commits, prsMerged: t.prsMerged + a.prsMerged, prsOpen: t.prsOpen + a.prsOpen }), { commits: 0, prsMerged: 0, prsOpen: 0 });
+  const read = u.activity?.filter((a) => !a.notRead) ?? [];
+  if (!read.length) return null;
+  return read.reduce((t, a) => ({ commits: t.commits + a.commits, prsMerged: t.prsMerged + a.prsMerged, prsOpen: t.prsOpen + a.prsOpen }), { commits: 0, prsMerged: 0, prsOpen: 0 });
 }
 
 /** P-REPORTS.FIT1: "Activity in the last N days", one line per repo, measured from git (and `gh` when on). */
@@ -280,11 +284,14 @@ function activitySection(u: EngineeringUpdate): string[] {
   const days = u.periodDays ?? 7;
   const out = [`## Activity in the last ${plural(days, "day")}`, ""];
   for (const a of u.activity ?? []) {
+    if (a.notRead) { out.push(`- **${a.repo}**: not read: ${a.notRead}`); continue; }
+    const gap = a.gap ? ` Could not read ${a.gap}` : "";
+    if (gap && !a.commits && !a.prsMerged && !a.prsOpen) { out.push(`- **${a.repo}**:${gap}`); continue; }
     if (!a.commits && !a.prsMerged && !a.prsOpen) { out.push(`- **${a.repo}**: no commits or pull requests in this period.`); continue; }
     const prs = a.prsKnown
       ? `${plural(a.prsMerged, "pull request")} merged, ${a.prsOpen} open`
       : `${plural(a.prsMerged, "pull request")} merged (from merge commits)`;
-    out.push(`- **${a.repo}**: ${plural(a.commits, "commit")} on ${a.branches} branch${a.branches === 1 ? "" : "es"}, ${prs}, +${a.added.toLocaleString("en-US")} / -${a.removed.toLocaleString("en-US")} lines in ${plural(a.files, "file")}.`);
+    out.push(`- **${a.repo}**: ${plural(a.commits, "commit")} on ${a.branches} branch${a.branches === 1 ? "" : "es"}, ${prs}, +${a.added.toLocaleString("en-US")} / -${a.removed.toLocaleString("en-US")} lines in ${plural(a.files, "file")}.${gap}`);
   }
   out.push("");
   return out;
@@ -401,10 +408,12 @@ export function buildPodcastScript(u: EngineeringUpdate, role?: BriefRole): Podc
   if (act && (act.commits || act.prsMerged)) {
     say(ANALYST, `In the last ${u.periodDays ?? 7} days: ${plural(act.commits, "commit")} and ${plural(act.prsMerged, "pull request")} merged${act.prsOpen ? `, with ${act.prsOpen} still open` : ""}.`);
   }
+  const unread = (u.activity ?? []).filter((a) => a.notRead || a.gap).map((a) => a.repo);
+  if (unread.length) say(ANALYST, `This update does not cover all of ${unread.join(", ")}: LUCID could not read it.`);
   if (shows("recentlyShipped") && shipped.length) {
     say(ANALYST, `The headline is what shipped: ${list(shipped)}.`);
     say(ANCHOR, shows("loadBearingDependencies") ? `Good momentum. What's holding the weight underneath all that?` : `Good momentum.`);
-  } else if (shows("recentlyShipped") && !(act && act.commits)) {
+  } else if (shows("recentlyShipped") && !(act && act.commits) && !unread.length) {
     say(ANALYST, `Quiet cycle on shipping, so let's focus on what's coming.`);
   }
   if (shows("loadBearingDependencies") && deps.length) {

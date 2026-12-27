@@ -143,6 +143,10 @@ fn credentials(all: &Map<String, Value>) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes
+/// (`docs/parity/lean-start.md`).
+const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Line<'a> {
@@ -157,6 +161,8 @@ struct Line<'a> {
     settings_token: Option<&'a str>,
     engine_socket: &'a Path,
     engine_secret: &'a str,
+    omp_idle_ms: u32,
+    whisper_idle_ms: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_token: Option<&'a str>,
     owners: BTreeMap<&'a str, Owner>,
@@ -179,6 +185,8 @@ pub(crate) fn write(
         settings_token: what.told.settings_token.as_deref(),
         engine_socket: socket,
         engine_secret: secret.expose(),
+        omp_idle_ms: IDLE_STOP_MS,
+        whisper_idle_ms: IDLE_STOP_MS,
         internal_token: what.internal_token.as_deref(),
         owners: owners
             .groups()
@@ -211,8 +219,16 @@ mod tests {
             if accept.is_null() {
                 let why = case["refuse"].as_str().expect("a reason");
                 // Fields that this program sets and does not read.
-                let ours = "publicPort engineSocket engineSecret internalToken owners";
-                if ours.split(' ').any(|field| field == why) {
+                let own = [
+                    "publicPort",
+                    "engineSocket",
+                    "engineSecret",
+                    "ompIdleMs",
+                    "whisperIdleMs",
+                    "internalToken",
+                    "owners",
+                ];
+                if own.contains(&why) {
                     continue;
                 }
                 let got = got.expect_err("refused");

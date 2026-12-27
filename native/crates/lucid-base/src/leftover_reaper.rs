@@ -37,21 +37,23 @@
 //!
 //! Every call here blocks, and every call takes the moment by which the whole job must be over
 //! (`end`, on the clock of [`ProcessOps::now`]): a query gets what is left of it, at most
-//! [`QUERY_LIMIT`]. The callers' budgets are in `lucid_shell::engine::supervisor`.
+//! [`QUERY_LIMIT`]. The callers' budgets are in `lucid_shell::engine::supervisor`. A query of
+//! [`SystemProcesses`] runs on a thread of its own, one at a time in this process: when it is not done by
+//! its limit, it and every later one until it ends answer `TimedOut`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::BuildHasher;
 use std::io;
 use std::num::NonZeroU32;
-use std::process::Command;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::child::run_bounded;
 use crate::exe_path::powershell_exe;
 use crate::jsnode::{is_js_space, js_trim};
+use crate::limited::Slot;
 use crate::run_ledger::EngineRecord;
 
 /// One process-table row. `Debug` never prints the command line: arguments can hold tokens.
@@ -68,6 +70,9 @@ pub struct ProcRow {
     pub exe: Option<String>,
     /// Full command line (POSIX `args`); `None` on win32.
     pub command: Option<String>,
+    /// The first argument alone and unprinted, as it was given: the program as it was started (Linux and
+    /// macOS). `command` has only its printable form.
+    pub argv0: Option<String>,
     /// Creation time, epoch ms. POSIX `lstart` has one-second resolution.
     pub started_at: Option<f64>,
     /// Start in clock ticks since boot (Linux only): exact, and not moved by setting the clock.
@@ -88,6 +93,7 @@ impl fmt::Debug for ProcRow {
             .field("name", &self.name)
             .field("exe", &self.exe)
             .field("command", &self.command.as_ref().map(|_| "<redacted>"))
+            .field("argv0", &self.argv0.as_ref().map(|_| "<redacted>"))
             .field("started_at", &self.started_at)
             .field("start_ticks", &self.start_ticks)
             .field("holder", &self.holder)
@@ -184,6 +190,9 @@ fn same_image(platform: &str, row: &ProcRow, exe: &str) -> bool {
     if let Some(x) = row.exe.as_deref().filter(|x| !x.is_empty()) {
         return x == exe;
     }
+    if row.argv0.as_deref() == Some(exe) {
+        return true;
+    }
     // ps has no image-path column: the recorded exe is the command that was spawned, so the command
     // line must start with it as a whole token.
     row.command.as_deref().is_some_and(|c| {
@@ -260,7 +269,7 @@ fn walk<'a>(
 }
 
 /// Whether a program file is a lane holder's.
-fn is_holder(file: &str) -> bool {
+pub(crate) fn is_holder(file: &str) -> bool {
     let name = file.rsplit(['\\', '/']).next().unwrap_or(file);
     // Linux says so when the file was replaced under the running program.
     let name = name.strip_suffix(" (deleted)").unwrap_or(name);
@@ -391,10 +400,15 @@ pub fn plan_leftovers(
     let is_prev = |pid: u32| u64::from(pid) == prev.pid;
     let skip = never_ours(rows, self_pid);
     let holder = rows.iter().find(|r| is_prev(r.pid));
+    // Clock ticks since boot are exact and stay when the clock is set, so where both know them they decide.
+    let same_start = |r: &ProcRow| match (prev.start_ticks, r.start_ticks, r.started_at) {
+        (Some(then), Some(now), _) => then == now,
+        (_, _, Some(now)) => (now - prev.started_at).abs() <= tolerance,
+        _ => false,
+    };
     if let Some(engine) = holder
         && same_image(platform, engine, &prev.exe)
-        && let Some(started) = engine.started_at
-        && (started - prev.started_at).abs() <= tolerance
+        && same_start(engine)
     {
         let why = "the previous run's engine (pid, image path and start time match the run ledger)";
         return live_plan(rows, engine, why, platform, &skip, listed_at);
@@ -469,6 +483,7 @@ pub fn engine_record_from_probe(
     EngineRecord {
         pid: u64::from(pid),
         started_at: row.and_then(|r| r.started_at).unwrap_or(spawned_at),
+        start_ticks: row.and_then(|r| r.start_ticks),
         exe: image.unwrap_or(spawned_cmd).to_owned(),
     }
 }
@@ -591,20 +606,26 @@ fn parse_ps_line(line: &str) -> Option<ProcRow> {
             (days * 86_400.0 + hours * 3600.0 + minutes * 60.0 + seconds) * 1000.0
         })
         .filter(|ms| ms.abs() <= MAX_DATE_MS);
-    let command = js_trim(rest);
+    Some(posix_row(pid, parent, rest, started_at))
+}
+
+/// The row of a Linux or macOS process, named by the first word of its command line.
+pub(crate) fn posix_row(pid: u32, parent: u32, command: &str, started_at: Option<f64>) -> ProcRow {
+    let command = js_trim(command);
     let first = command.split(is_js_space).next().unwrap_or("");
-    Some(ProcRow {
+    ProcRow {
         pid,
         ppid: parent,
         name: first.rsplit(['\\', '/']).next().unwrap_or(first).to_owned(),
         exe: None,
         command: Some(command.to_owned()),
+        argv0: None,
         started_at,
         start_ticks: None,
         holder: false,
         cpu_ms: None,
         io_bytes: None,
-    })
+    }
 }
 
 /// The process id a JS number names: a whole number in `u32` range.
@@ -628,6 +649,7 @@ fn parse_win_row(item: &Value) -> Option<ProcRow> {
         name: string("n").unwrap_or("").to_owned(),
         exe: exe.map(str::to_owned),
         command: None,
+        argv0: None,
         started_at: number("c").filter(|c| c.is_finite() && *c > 0.0),
         start_ticks: None,
         holder: exe.is_some_and(is_holder),
@@ -723,9 +745,6 @@ pub trait ProcessOps {
 
 /// Longest one process query may take, however much time its caller has left.
 pub const QUERY_LIMIT: Duration = Duration::from_secs(5);
-/// The most a query may print.
-const QUERY_MAX_BYTES: u64 = 16 * 1024 * 1024;
-
 /// Lists the whole table, or one pid, in the time left until `end` ([`QUERY_LIMIT`] at most).
 ///
 /// # Errors
@@ -743,26 +762,42 @@ pub fn list_until(
     ops.list(pid, limit)
 }
 
-/// The real process table: `ps` and signals, or the system's own table and `TerminateProcess`.
+/// How a process table is read, without a time limit.
+type Reader = fn(Option<NonZeroU32>) -> io::Result<Vec<ProcRow>>;
+
+/// The real process table, read from the system, and signals or `TerminateProcess`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
-    platform: String,
-    env: HashMap<String, String>,
     started: Instant,
+    read: Reader,
+    slot: Arc<Slot>,
 }
 
 impl SystemProcesses {
-    /// This machine's table, for a `process.platform` string.
-    pub fn new(platform: impl Into<String>) -> Self {
-        let env = std::env::var_os("SystemRoot")
-            .into_iter()
-            .map(|root| ("SystemRoot".to_owned(), root.to_string_lossy().into_owned()))
-            .collect();
+    /// This machine's table.
+    pub fn new() -> Self {
+        /// One for the whole process, so that at most one thread of it waits for the system.
+        static SLOT: LazyLock<Arc<Slot>> = LazyLock::new(Arc::default);
         Self {
-            platform: platform.into(),
-            env,
-            started: Instant::now(),
+            slot: Arc::clone(&SLOT),
+            ..Self::reading(system_list)
         }
+    }
+
+    /// The same over a table that `read` gives, for tests.
+    #[doc(hidden)]
+    pub fn reading(read: Reader) -> Self {
+        Self {
+            started: Instant::now(),
+            read,
+            slot: Arc::default(),
+        }
+    }
+}
+
+impl Default for SystemProcesses {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -772,58 +807,6 @@ fn signalable(pid: u32) -> Option<i32> {
     i32::try_from(pid)
         .ok()
         .filter(|_| pid > 4 && pid != std::process::id())
-}
-
-/// The one-letter state and the start in clock ticks since boot, from `/proc/<pid>/stat`.
-#[cfg(target_os = "linux")]
-fn proc_stat(pid: u32) -> io::Result<(u8, u64)> {
-    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
-    // The name in field 2 may hold spaces and parentheses; field 3 follows its last ')'.
-    let after = stat.iter().rposition(|&b| b == b')').map_or(0, |i| i + 1);
-    let fields = String::from_utf8_lossy(stat.get(after..).unwrap_or_default());
-    let mut fields = fields.split_ascii_whitespace();
-    let state = fields.next().and_then(|s| s.bytes().next());
-    let ticks = fields.nth(18).and_then(|t| t.parse().ok());
-    state
-        .zip(ticks)
-        .ok_or_else(|| io::ErrorKind::InvalidData.into())
-}
-
-/// Adds what `ps` does not say, and drops processes that ended since it ran, zombies included.
-#[cfg(target_os = "linux")]
-fn add_proc_facts(rows: &mut Vec<ProcRow>) {
-    rows.retain_mut(|r| {
-        let proc = |what: &str| format!("/proc/{}/{what}", r.pid);
-        let ticks = match proc_stat(r.pid) {
-            // A process whose first thread has ended shows as a zombie while others still run.
-            Ok((b'Z', _)) if std::fs::read_dir(proc("task")).map_or(0, Iterator::count) < 2 => {
-                return false;
-            }
-            Ok((b'X', _)) => return false,
-            Ok((_, ticks)) => Some(ticks),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
-            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return false,
-            Err(_) => None,
-        };
-        r.start_ticks = ticks;
-        r.holder = std::fs::read_link(proc("exe")).is_ok_and(|f| is_holder(&f.to_string_lossy()));
-        true
-    });
-}
-
-/// Adds what `ps` does not say.
-#[cfg(target_os = "macos")]
-fn add_proc_facts(rows: &mut Vec<ProcRow>) {
-    let mut path = [0_u8; 4096];
-    for r in rows {
-        let Ok(pid) = i32::try_from(r.pid) else {
-            continue;
-        };
-        // SAFETY: `path` is writable for the 4096 bytes given, the most this call takes.
-        let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), 4096) };
-        let file = usize::try_from(len).ok().and_then(|len| path.get(..len));
-        r.holder = file.is_some_and(|f| is_holder(&String::from_utf8_lossy(f)));
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -840,7 +823,7 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
         .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
     // Read after the pidfd is open: it stays with the process we compare here.
     let same = row.start_ticks.is_some()
-        && proc_stat(row.pid).is_ok_and(|(_, ticks)| row.start_ticks == Some(ticks));
+        && crate::processes::start_ticks(row.pid).is_ok_and(|ticks| row.start_ticks == Some(ticks));
     if !same {
         return;
     }
@@ -933,14 +916,10 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
     }
 }
 
-/// The answer to the win32 query of [`process_list_spec`] without starting PowerShell for it. It takes milliseconds, so
-/// it needs no limit.
+/// The answer to the win32 query of [`process_list_spec`] without starting PowerShell for it.
 #[cfg(windows)]
-fn windows_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+fn system_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
     let rows = crate::windows_processes::list(pid.map(NonZeroU32::get))?;
-    if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
-        return Err(incomplete());
-    }
     let row = |p: crate::windows_processes::Process| ProcRow {
         pid: p.pid,
         ppid: p.parent,
@@ -948,6 +927,7 @@ fn windows_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
         holder: p.exe.as_deref().is_some_and(is_holder),
         exe: p.exe,
         command: None,
+        argv0: None,
         started_at: p.started_at,
         start_ticks: None,
         cpu_ms: p.cpu_ms,
@@ -956,33 +936,24 @@ fn windows_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
     Ok(rows.into_iter().map(row).collect())
 }
 
+/// The answer to the POSIX query of [`process_list_spec`] without starting `ps` for it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn system_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+    crate::processes::list(pid.map(NonZeroU32::get))
+}
+
 fn incomplete() -> io::Error {
     io::Error::other("the process list is incomplete: this process is missing")
 }
 
 impl ProcessOps for SystemProcesses {
     fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
-        #[cfg(windows)]
-        if self.platform == "win32" {
-            return windows_list(pid);
+        let read = self.read;
+        let rows = self.slot.run(limit, move || read(pid))?;
+        if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
+            return Err(incomplete());
         }
-        let spec = process_list_spec(&self.platform, pid, &self.env);
-        let mut command = Command::new(&spec.cmd);
-        command.args(&spec.args).envs(spec.env.iter().copied());
-        let out = run_bounded(command, limit, QUERY_MAX_BYTES)?;
-        let rows = read_process_list(
-            &self.platform,
-            pid,
-            std::process::id(),
-            out.code,
-            &String::from_utf8_lossy(&out.stdout),
-        );
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let rows = rows.map(|mut rows| {
-            add_proc_facts(&mut rows);
-            rows
-        });
-        rows
+        Ok(rows)
     }
 
     fn signal(&mut self, row: &ProcRow, signal: Signal) {

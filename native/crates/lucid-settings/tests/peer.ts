@@ -45,3 +45,5 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   say(`${again} ${error}`);
 }
+// The test closed the pipe or is gone: an owner would serve forever.
+process.exit(0);

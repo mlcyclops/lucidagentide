@@ -48,6 +48,7 @@ import { join } from "node:path";
 import { engineFetch } from "../../omp/engine_channel.ts";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
 import { stepsAgent } from "./fake_acp_steps.ts";
+import { reportStarted } from "./fake_started.ts";
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
 let compactionSent = false;
@@ -55,8 +56,10 @@ const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
 const INIT_MS = Math.max(0, Math.min(120_000, Number(process.env.FAKE_ACP_INIT_MS) || 0));
 // P-ACCT.2: FAKE_ACP_MODEL makes session/new report an active model the way omp does (its `model` config option),
 // so a UI check can see which provider a turn ran on. Unset (every existing test): no config options, as before.
-const MODEL_CONFIG = process.env.FAKE_ACP_MODEL
-  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: process.env.FAKE_ACP_MODEL, options: [{ value: process.env.FAKE_ACP_MODEL, name: process.env.FAKE_ACP_MODEL }] }] }
+// A comma-separated list offers several, the first one active (P-SCHED.MODEL1's demo picks another).
+const MODELS = (process.env.FAKE_ACP_MODEL ?? "").split(",").filter(Boolean);
+const MODEL_CONFIG = MODELS.length
+  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: MODELS[0], options: MODELS.map((m) => ({ value: m, name: m })) }] }
   : {};
 const ZWSP = String.fromCodePoint(0x200b);
 let hangingPromptId: number | undefined;
@@ -225,6 +228,7 @@ async function handle(line: string): Promise<void> {
     if (INIT_MS > 0) setTimeout(reply, INIT_MS); else reply();
     return;
   }
+  if (method === "session/load") reportStarted(String(params?.sessionId));
   if (method === "session/load" && LOAD_SESSION) { write({ jsonrpc: "2.0", id, result: {} }); return; }
   // A fresh id per session/new, like a real agent: a client that closes its session and opens another
   // (the master's New session) must see the id change, or a hub-per-session check cannot tell them apart.
@@ -243,10 +247,13 @@ async function handle(line: string): Promise<void> {
       const sessionId = `fake-session-${tag}${++sessions}-${Date.now().toString(36)}`;
       const cwd = typeof params?.cwd === "string" && params.cwd ? params.cwd : process.cwd();
       scriptSessions.set(sessionId, { file: openSessionFile(sessionId, cwd), cwd, asked: false, turn: 0, cancelled: false, parentId: null });
+      reportStarted(sessionId);
       write({ jsonrpc: "2.0", id, result: { sessionId, ...MODEL_CONFIG } });
       return;
     }
-    write({ jsonrpc: "2.0", id, result: { sessionId: `fake-session-${tag}${++sessions}`, ...MODEL_CONFIG } });
+    const sessionId = `fake-session-${tag}${++sessions}`;
+    reportStarted(sessionId);
+    write({ jsonrpc: "2.0", id, result: { sessionId, ...MODEL_CONFIG } });
     return;
   }
   if (method === "session/prompt") {

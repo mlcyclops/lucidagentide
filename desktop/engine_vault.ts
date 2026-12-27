@@ -74,7 +74,11 @@ export interface VaultStatus { custody: VaultCustody; state: VaultState; detail?
 export interface MasterMiss { missing: "absent" | "unavailable" | "unreadable"; detail?: string; slow?: boolean }
 export type MasterRead = Buffer | MasterMiss;
 /** One OS key store bound to one vault directory. Injectable (`_setVaultBackendForTest`). */
-export interface OsKeyStore { readonly kind: VaultBackendKind; read(): MasterRead; readLater?(): Promise<MasterRead>; create(key: Buffer): boolean }
+export interface OsKeyStore {
+  readonly kind: VaultBackendKind; read(): MasterRead; readLater?(): Promise<MasterRead>; create(key: Buffer): boolean;
+  /** `create` without holding the event loop, for a store whose answer can take as long as a person takes. */
+  createLater?(key: Buffer): Promise<boolean>;
+}
 export type OsKeyStoreFactory = (vaultDir: string) => OsKeyStore | null;
 
 /** The vault directory for a settings file: `LUCID_ENGINE_VAULT_DIR`, else beside the settings file, so the
@@ -104,6 +108,8 @@ export interface VaultEntryMeta {
   ref: string; label: string; kind: VaultKind; source: VaultSource;
   scope?: { workspace?: string };
   envName?: string;
+  /** P-FLEET.L21 (ADR-0846): for a git token, the host (and port) it was saved for, lower case. */
+  host?: string;
   addedAt: number; updatedAt: number; rotatedAt?: number; expiresAt?: number; rotationIntervalDays?: number;
   last4?: string;
 }
@@ -132,8 +138,27 @@ export function inferMeta(ref: string): { kind: VaultKind; label: string; envNam
 }
 const finite = (n: unknown): number | undefined => (typeof n === "number" && Number.isFinite(n) ? n : undefined);
 
-/** Build one entry in canonical field order (so a sealed record and its read-back compare byte-for-byte). */
-function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fallbackAt: number, fallbackSource: VaultSource): VaultEntry {
+/** The fields of a stored entry that this build knows. */
+const ENTRY_FIELDS: ReadonlySet<string> = new Set(["ref", "label", "kind", "source", "scope", "envName", "host", "addedAt", "updatedAt", "rotatedAt", "expiresAt", "rotationIntervalDays", "last4", "value"]);
+/** Does this build know the stored value of one of its own fields? Only `kind`, `source` and `scope` are asked. */
+function knownValue(k: string, v: unknown): boolean {
+  if (k === "kind") return VAULT_KINDS.some((x) => x === v);
+  if (k === "source") return VAULT_SOURCES.some((x) => x === v);
+  if (k !== "scope") return true;
+  return !!v && typeof v === "object" && !Array.isArray(v) && Object.entries(v).every(([name, w]) => name === "workspace" && typeof w === "string");
+}
+/** What a stored entry holds that this build cannot read, by name: the fields it does not know (the Rust app
+ *  keeps the `host` of a git token there), and a `kind`, `source` or `scope` whose stored value it does not know.
+ *  Another build wrote them. A write keeps them as they are while the value stays and drops them with a new
+ *  value, and one that sets such a field drops its stored value; metaOf never shows them. */
+function unknownFields(e: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(e).filter(([k, v]) => (!ENTRY_FIELDS.has(k) || !knownValue(k, v)) && k !== "__proto__" && v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** Build one entry in canonical field order (so a sealed record and its read-back compare byte-for-byte). `other`
+ *  (unknownFields) goes after the fields this build knows; a `kind`, `source` or `scope` in it stands where that
+ *  field stands. */
+function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fallbackAt: number, fallbackSource: VaultSource, other: Record<string, unknown> = {}): VaultEntry {
   const inferred = inferMeta(ref);
   const kind = VAULT_KINDS.find((k) => k === m.kind) ?? inferred.kind;
   const addedAt = finite(m.addedAt) ?? fallbackAt;
@@ -148,17 +173,31 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   };
   const ws = m.scope && typeof m.scope === "object" && typeof m.scope.workspace === "string" && m.scope.workspace ? m.scope.workspace : undefined;
   if (ws) e.scope = { workspace: ws };
+  else if ("scope" in other) Object.assign(e, { scope: other.scope });
   const envName = m.envName === undefined ? inferred.envName : m.envName;
   if (isEnvName(envName)) e.envName = envName;
+  if (isSavedHost(m.host)) e.host = m.host.toLowerCase();
   const rotatedAt = finite(m.rotatedAt); if (rotatedAt !== undefined) e.rotatedAt = rotatedAt;
   const expiresAt = finite(m.expiresAt); if (expiresAt !== undefined) e.expiresAt = expiresAt;
   const interval = finite(m.rotationIntervalDays); if (interval !== undefined && interval > 0) e.rotationIntervalDays = interval;
   const last4 = vaultLast4(value, kind); if (last4) e.last4 = last4;
-  return e;
+  return Object.assign(e, other);
 }
-/** The metadata of an entry (the value dropped). */
+/** An entry as this build reads it: its own `kind`, `source` and `scope` where the stored value is one it does
+ *  not know. */
+export function asRead(e: VaultEntry): VaultEntry {
+  const out = { ...e };
+  if (!knownValue("kind", e.kind)) out.kind = inferMeta(e.ref).kind;
+  if (!knownValue("source", e.source)) out.source = "migrated-settings";
+  if (!knownValue("scope", e.scope)) delete out.scope;
+  return out;
+}
+/** A saved token's host: host[:port], lower case on read. */
+export const isSavedHost = (s: unknown): s is string => typeof s === "string" && s.length <= 260 && /^[A-Za-z0-9._-]+(?::\d{1,5})?$/.test(s);
+/** The metadata of an entry: the value dropped, and what this build cannot read. */
 export function metaOf(e: VaultEntry): VaultEntryMeta {
-  const { value: _value, ...meta } = e;
+  const { value: _value, ...meta } = asRead(e);
+  for (const k of Object.keys(unknownFields(e))) if (!ENTRY_FIELDS.has(k)) delete (meta as Record<string, unknown>)[k];
   return meta;
 }
 
@@ -249,7 +288,7 @@ export function openVault(key: Buffer, sealed: unknown, upgradeAt: number): Open
   for (const [ref, e] of Object.entries(raw)) {
     if (!e || typeof e !== "object" || !("value" in e) || typeof e.value !== "string") throw new Error(`sealed entry ${ref} has no string value`);
     const stored: Partial<VaultEntryMeta> = e; // canonEntry validates every field it keeps
-    entries[ref] = canonEntry(ref, e.value, stored, upgradeAt, "migrated-settings");
+    entries[ref] = canonEntry(ref, e.value, stored, upgradeAt, "migrated-settings", unknownFields(e));
   }
   return { version: 2, entries };
 }
@@ -372,26 +411,33 @@ function readNow(steps: KeySteps): MasterRead {
     s = steps.next({ status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(error ? { error } : {}) });
   }
 }
+/** One call of a tool without holding the event loop. `input` goes to its stdin. */
+async function toolLater({ bin, args }: ToolCall, limitMs: number, input?: string): Promise<ToolResult> {
+  const done = Promise.withResolvers<ToolResult>();
+  const child = spawn(bin, args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout!.setEncoding("utf8").on("data", (t: string) => { stdout += t; });
+  child.stderr!.setEncoding("utf8").on("data", (t: string) => { stderr += t; });
+  child.on("error", (e) => done.resolve({ status: null, stdout, stderr, error: errCode(e) ?? e.message }));
+  child.on("close", (status) => done.resolve({ status, stdout, stderr }));
+  if (input !== undefined) { child.stdin!.on("error", () => { /* the tool ended first: `close` says how */ }); child.stdin!.end(input); }
+  const timer = setTimeout(() => { child.kill("SIGKILL"); done.resolve({ status: null, stdout, stderr, slow: true }); }, limitMs);
+  timer.unref();
+  const r = await done.promise;
+  clearTimeout(timer);
+  return r;
+}
 /** The same steps without holding the event loop. The user may have to type a password first, hence the longer limit. */
 async function readLater(steps: KeySteps): Promise<MasterRead> {
   for (let s = steps.next(); ; ) {
     if (s.done) return s.value;
-    const { bin, args } = s.value;
-    const done = Promise.withResolvers<ToolResult>();
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (t: string) => { stdout += t; });
-    child.stderr.setEncoding("utf8").on("data", (t: string) => { stderr += t; });
-    child.on("error", (e) => done.resolve({ status: null, stdout, stderr, error: errCode(e) ?? e.message }));
-    child.on("close", (status) => done.resolve({ status, stdout, stderr }));
-    const timer = setTimeout(() => { child.kill("SIGKILL"); done.resolve({ status: null, stdout, stderr, slow: true }); }, BACKGROUND_LIMIT_MS);
-    timer.unref();
-    const r = await done.promise;
-    clearTimeout(timer);
+    const r = await toolLater(s.value, BACKGROUND_LIMIT_MS);
     if (r.slow) return slowMiss(NOT_ANSWERED);
     s = steps.next(r);
   }
 }
+/** Whether a tool stored the key. */
+const stored = (r: ToolResult): boolean => !r.error && !r.slow && r.status === 0;
 
 function keychainStore(dir: string): OsKeyStore | null {
   if (!existsSync(SECURITY_BIN)) return null;
@@ -403,6 +449,7 @@ function keychainStore(dir: string): OsKeyStore | null {
     if (r.status !== 0) return { missing: "unreadable", detail: `security exited ${r.status}: ${r.stderr.trim().slice(0, 120)}` };
     return decodeKey(r.stdout);
   }
+  const add = (key: Buffer): string => `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${account}" -l "${KEYCHAIN_SERVICE}" -w "${key.toString("base64")}"\n`;
   return {
     kind: "keychain",
     read: () => readNow(steps()),
@@ -412,10 +459,10 @@ function keychainStore(dir: string): OsKeyStore | null {
       // One command, then EOF ends the session: `security -i` has no `quit` command, and the old trailing
       // `quit` line made it exit 1 after a successful add, so no Mac ever got a master key (found by
       // vault-backends.yml on a real Keychain, v2.5.1 beta review).
-      const line = `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${account}" -l "${KEYCHAIN_SERVICE}" -w "${key.toString("base64")}"\n`;
-      const r = spawnSync(SECURITY_BIN, ["-i"], { input: line, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+      const r = spawnSync(SECURITY_BIN, ["-i"], { input: add(key), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
       return !r.error && r.status === 0;
     },
+    createLater: async (key) => stored(await toolLater({ bin: SECURITY_BIN, args: ["-i"] }, SPAWN_TIMEOUT_MS, add(key))),
   };
 }
 
@@ -440,14 +487,16 @@ function libsecretStore(dir: string): OsKeyStore {
     }
     return { missing: "unavailable", detail: `secret-tool exited ${r.status}${stderr ? `: ${stderr.slice(0, 120)}` : ""}` };
   }
+  const store = ["store", "--label=LUCID engine vault", "service", LIBSECRET_SERVICE, "account", account];
   return {
     kind: "libsecret",
     read: () => readNow(steps()),
     readLater: () => readLater(steps()),
     create(key) {
-      const r = spawnSync("secret-tool", ["store", "--label=LUCID engine vault", "service", LIBSECRET_SERVICE, "account", account], { input: key.toString("base64"), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+      const r = spawnSync("secret-tool", store, { input: key.toString("base64"), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
       return !r.error && r.status === 0;
     },
+    createLater: async (key) => stored(await toolLater({ bin: "secret-tool", args: store }, SPAWN_TIMEOUT_MS, key.toString("base64"))),
   };
 }
 
@@ -464,15 +513,23 @@ const masters = new Map<string, { at: number; read: MasterRead; fileSig: string 
 const reads = new Map<string, { mtimeMs: number; size: number; kid: string; version: 1 | 2; secrets: Readonly<Record<string, string>>; entries: VaultEntries }>();
 /** A secrets file (by `<mtimeMs>:<size>`) that this master key could not open: not retried until either changes. */
 const failures = new Map<string, { sig: string; kid: string; problem: string }>();
+/** The file and key (`<sig> <kid>`) that did not fit, after which the keyring was asked once more. The answer can come
+ *  in the background, so that the next readVault() has to know that this was the second look. */
+const reread = new Map<string, string>();
 /** How long a miss is trusted before the backend is asked again (spawning `security` per load is not free). */
 const MISS_TTL_MS: Record<MasterMiss["missing"], number> = { absent: 5_000, unavailable: 30_000, unreadable: 30_000 };
 const NO_FILE = "none";
+/** A master key that could not be stored in this run of the engine, by vault directory, and why. A read does not ask
+ *  again; a save does, because the user wants it. */
+const refused = new Map<string, string>();
+/** The master keys being stored in the background, by vault directory. */
+const minting = new Set<string>();
 
 /** Test-only: replace the OS backend (a factory returning null = no backend); null restores the real one.
  *  Clears every cache so the next call sees the new backend. */
 export function _setVaultBackendForTest(f: OsKeyStoreFactory | null): void {
   factory = f ?? defaultFactory;
-  stores.clear(); masters.clear(); reads.clear(); failures.clear();
+  stores.clear(); masters.clear(); reads.clear(); failures.clear(); reread.clear(); refused.clear(); minting.clear();
   asking.clear(); onKey = null;
 }
 
@@ -560,8 +617,15 @@ function readLockFile(path: string): { raw: string; mtimeMs: number } {
 /** Run `fn` holding an exclusive owner-token lock file (`wx` create; body `{ pid, token, ts }`). A held lock
  *  is taken over only when it is older than `staleMs` AND its owner pid is gone; a lock still owned by a
  *  live process is waited for, up to `timeoutMs`, then this throws (it never proceeds without the lock).
- *  Release unlinks the file only while it still carries OUR token. */
-export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
+ *  Release unlinks the file only while it still carries OUR token. `fn` gets `stillOurs`: another engine may
+ *  take the lock over from a holder that stood still for long (a laptop that slept), so a holder asks right
+ *  before it puts its result in place and writes nothing when the answer is no. */
+export function withFileLock<T>(path: string, fn: (stillOurs: () => boolean) => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
+  const { stillOurs, release } = takeFileLock(path, opts);
+  try { return fn(stillOurs); } finally { release(); }
+}
+/** Take the lock of withFileLock, for a holder that awaits. */
+function takeFileLock(path: string, opts: { timeoutMs?: number; staleMs?: number } = {}): { stillOurs: () => boolean; release: () => void } {
   const timeoutMs = opts.timeoutMs ?? LOCK_WAIT_MS;
   const staleMs = opts.staleMs ?? LOCK_STALE_MS;
   const token = randomBytes(12).toString("hex");
@@ -576,9 +640,8 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
     }
     if (fd !== null) {
       try { writeFileSync(fd, JSON.stringify({ pid: process.pid, token, ts: Date.now() })); } finally { closeSync(fd); }
-      try { return fn(); } finally {
-        try { if (readLockFile(path).raw.includes(token)) unlinkSync(path); } catch { /* already gone */ }
-      }
+      const stillOurs = (): boolean => { try { return readLockFile(path).raw.includes(token); } catch { return false; } };
+      return { stillOurs, release: () => { try { if (stillOurs()) unlinkSync(path); } catch { /* already gone */ } } };
     }
     let holder = "a lock being released";
     try {
@@ -612,6 +675,30 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
   }
 }
 
+const NOT_STORED = (store: OsKeyStore): string => `${store.kind} refused to store a new master key`;
+
+/** Store a new master key without holding the engine up, under the rules of ensureMasterKey and mutateVault: both locks
+ *  are held until the store has answered, and no key is made over sealed data. One attempt: a store that refuses, or
+ *  does not answer within SPAWN_TIMEOUT_MS, is remembered in `refused`. A lock another engine holds means that engine
+ *  is at it; its key is found by the next read. */
+function mintLater(dir: string, store: OsKeyStore): void {
+  const held: (() => void)[] = [];
+  const release = (): void => { for (const free of held.splice(0).reverse()) free(); };
+  try {
+    for (const lock of [SECRETS_LOCK, MASTER_LOCK]) held.push(takeFileLock(join(dir, lock), { timeoutMs: 0 }).release);
+    const now = store.read();
+    if (Buffer.isBuffer(now) || now.missing !== "absent" || sealedFilesIn(dir).length) { release(); return; }
+  } catch { release(); return; }
+  const key = randomBytes(32);
+  minting.add(dir);
+  void store.createLater!(key).catch(() => false).then((created) => {
+    key.fill(0);
+    release();
+    if (!minting.delete(dir)) return; // another backend was set meanwhile
+    if (created) masters.delete(dir); else refused.set(dir, NOT_STORED(store));
+  });
+}
+
 /** Read the master key, creating it when (and only when) no record exists. Creation runs under the
  *  `master.lock` owner-token lock and re-reads afterwards, so two engines racing at first start agree on
  *  one key. A record that exists but cannot be read is reported, never replaced. `mayCreate: false` reads
@@ -620,13 +707,15 @@ export function ensureMasterKey(store: OsKeyStore, dir: string, opts: { mayCreat
   const first = store.read();
   if (Buffer.isBuffer(first) || first.missing !== "absent" || opts.mayCreate === false) return first;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return withFileLock(join(dir, MASTER_LOCK), (): MasterRead => {
+  return withFileLock(join(dir, MASTER_LOCK), (stillOurs): MasterRead => {
     const r = store.read();
     if (Buffer.isBuffer(r) || r.missing !== "absent") return r;
+    if (!stillOurs()) return { missing: "unavailable", detail: `lock ${MASTER_LOCK}: no longer held by this writer, no master key was created` };
     const key = randomBytes(32);
     const created = store.create(key);
     key.fill(0);
-    if (!created) return { missing: "unavailable", detail: `${store.kind} refused to store a new master key` };
+    if (!created) { refused.set(dir, NOT_STORED(store)); return { missing: "unavailable", detail: NOT_STORED(store) }; }
+    refused.delete(dir);
     const stored = store.read(); // the stored record, not the local copy, is the truth both racers agree on
     return Buffer.isBuffer(stored) || stored.missing !== "absent" ? stored : { missing: "unavailable", detail: `${store.kind} stored the master key but cannot read it back` };
   });
@@ -676,7 +765,7 @@ export function readVault(vaultDir: string): VaultRead {
     let sealed: unknown = null;
     try { sealed = JSON.parse(readFileSync(fd, "utf8")); } catch { /* openVault names the bad shape */ }
     // A cached key that no longer opens the file (another engine replaced the vault) is re-read once.
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       if (!Buffer.isBuffer(master)) {
         return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: master.missing === "absent" ? "the master key for this vault is missing" : master.slow ? NOT_ANSWERED : `the master key could not be read (${master.detail ?? master.missing})` };
       }
@@ -691,7 +780,8 @@ export function readVault(vaultDir: string): VaultRead {
         const fips = fipsRefusal(e);
         if (fips) return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: fips }; // not cached: policy may change
         if (e instanceof VaultFormatTooNewError) return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: e.message };
-        if (attempt === 0) { masters.delete(dir); master = masterForRead(dir, store, sig); continue; }
+        const tried = `${sig} ${kidOf(key)}`;
+        if (reread.get(dir) !== tried) { reread.set(dir, tried); masters.delete(dir); master = masterForRead(dir, store, sig); continue; }
         const problem = `${SECRETS_FILE} could not be decrypted: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
         failures.set(dir, { sig, kid: kidOf(key), problem });
         return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem };
@@ -738,9 +828,9 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
   const dir = resolve(vaultDir);
   const store = storeFor(dir);
   if (!store) throw new Error(`no OS vault backend on ${process.platform}`);
-  if (silent(dir, store)) throw new Error(`${NOT_ANSWERED}, so nothing was saved. Try again in a moment.`);
+  if (silent(dir, store) || minting.has(dir)) throw new Error(`${NOT_ANSWERED}, so nothing was saved. Try again in a moment.`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return withFileLock(join(dir, SECRETS_LOCK), () => {
+  return withFileLock(join(dir, SECRETS_LOCK), (stillOurs) => {
     // Security review VAULT-MASTER-RECREATE: a key is minted only for a directory holding no sealed data.
     // Inside secrets.lock no other engine can create or set aside a secrets file, so this check holds.
     const sealed = sealedFilesIn(dir);
@@ -777,16 +867,28 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       const prev = current[ref];
       // An explicit `undefined` in a patch means "not given", never "clear the stored field".
       const patch: VaultMetaPatch = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([, v]) => v !== undefined));
+      // P-FLEET.L21 (ADR-0846): a saved token's host belongs to that token. A new value written without one
+      // drops it ("" is discarded by canonEntry); a rotation names the stored host again to keep it.
+      if (prev && prev.value !== value && patch.host === undefined) patch.host = "";
       const base: Partial<VaultEntryMeta> = prev ? metaOf(prev) : { source: delta.source ?? "typed", addedAt: now };
-      const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed");
+      // What this build cannot read of an entry belongs to its value: it stays while the value does. A stored
+      // field that this write sets anew goes.
+      const other = prev && prev.value === value ? unknownFields(prev) : {};
+      if (patch.kind !== undefined && patch.kind !== base.kind) delete other.kind;
+      if (patch.source !== undefined && patch.source !== base.source) delete other.source;
+      if (patch.scope !== undefined && (patch.scope?.workspace || undefined) !== base.scope?.workspace) delete other.scope;
+      const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed", other);
       const same = prev !== undefined && JSON.stringify(merged) === JSON.stringify(prev);
-      next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed");
+      next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed", other);
     }
     const refs = Object.keys(next);
     const unchanged = refs.length === Object.keys(current).length && refs.every((r) => current[r] === next[r]);
     // Nothing to write: a v1 file stays v1 until a real change, and an empty no-op never creates a file.
     if (unchanged && (prior || refs.length === 0)) return freezeEntries(next);
-    const st = writeAtomic(file, JSON.stringify(sealEntries(master, next), null, 2));
+    const st = writeAtomic(file, JSON.stringify(sealEntries(master, next), null, 2), (from, to) => {
+      if (!stillOurs()) throw new Error(`lock ${join(dir, SECRETS_LOCK)}: no longer held by this writer, nothing was written`);
+      renameSync(from, to);
+    });
     const back = openVault(master, JSON.parse(readFileSync(file, "utf8")), now).entries;
     if (Object.keys(back).length !== refs.length || refs.some((r) => JSON.stringify(back[r]) !== JSON.stringify(next[r]))) {
       throw new Error("the vault did not read back what was written");
@@ -828,14 +930,26 @@ export function vaultStatus(vaultDir: string): VaultStatus {
 /** P-WAKE.1 (ADR-0483): a 32-byte key for one engine-internal `purpose`, derived from this vault's master key
  *  (HMAC-SHA-256 as the PRF, through the FIPS module). Never stored and never listed, so it adds no vault entry
  *  the user sees. The master key is minted on first use only under the same rule as mutateVault (no sealed data
- *  on disk). Null when the backend or the master key is unavailable. */
+ *  on disk). Null when the backend or the master key is unavailable.
+ *
+ *  This is a read: it never waits for a store that has to make the key. Where the store can answer later (the engine,
+ *  readKeyringInBackground), the key is made in the background and this returns null until it is there; a store that
+ *  did not take the key is not asked again by a read, and the engine does not wait for a lock another engine holds. */
 export function vaultDerivedKey(vaultDir: string, purpose: string): Buffer | null {
   if (typeof Bun === "undefined") return null;
   const dir = resolve(vaultDir);
   const store = storeFor(dir);
-  if (!store || silent(dir, store)) return null;
+  if (!store || silent(dir, store) || minting.has(dir)) return null;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const master = withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: sealedFilesIn(dir).length === 0 }));
-  if (!Buffer.isBuffer(master)) return null;
+  const later = !!onKey && !!store.createLater;
+  // In the engine this only reads, so it takes no lock: another engine holding it may be making the key, which can
+  // take as long as a person takes. mintLater takes the locks without waiting.
+  const master = later
+    ? ensureMasterKey(store, dir, { mayCreate: false })
+    : withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: !refused.has(dir) && sealedFilesIn(dir).length === 0 }));
+  if (!Buffer.isBuffer(master)) {
+    if (later && master.missing === "absent" && !refused.has(dir)) mintLater(dir, store);
+    return null;
+  }
   return hmacSha256(master, Buffer.from(`lucid-engine-vault-derived-key-v1:${purpose}`, "utf8"));
 }

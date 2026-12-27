@@ -117,6 +117,8 @@ impl Program {
             .arg("--")
             .args(engine)
             .env("LUCID_DATA_ROOT", data)
+            // Never the helper of whoever runs the tests.
+            .env("OMP_DAEMON_DIR", data)
             // It has a lock in the user's folder.
             .env("HOME", data.join("home"))
             .env("USERPROFILE", data.join("home"))
@@ -217,6 +219,42 @@ async fn closed(file: &Path) {
         }
     })
     .await;
+}
+
+/// omp's helper in `folder`, with one language server whose user leaves after the first look. Gives what it is asked to
+/// stop.
+#[cfg(unix)]
+fn omp_helper(folder: &Path) -> std::sync::mpsc::Receiver<Value> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    std::fs::write(folder.join("token"), "0".repeat(64)).expect("written");
+    let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
+    let listener = listener.expect("free");
+    let (tell, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let lines = BufReader::new(stream.try_clone().expect("the same")).lines();
+        let mut leases = 2;
+        for line in lines.map_while(Result::ok) {
+            let request: Value = serde_json::from_str(&line).expect("JSON");
+            let answer = match request["op"].as_str() {
+                None => serde_json::json!({ "v": 1, "daemon": {} }),
+                Some("list") => {
+                    leases = i32::from(leases == 2);
+                    let unit = serde_json::json!({
+                        "id": "lsp", "generation": "1", "state": "ready", "leases": leases,
+                        "policy": { "hold": "leases" },
+                    });
+                    serde_json::json!({ "id": request["id"], "ok": true, "result": { "units": [unit] } })
+                }
+                Some(_) => {
+                    let _ = tell.send(request);
+                    return;
+                }
+            };
+            writeln!(stream, "{answer}").expect("sent");
+        }
+    });
+    stopped
 }
 
 #[tokio::test]
@@ -341,6 +379,32 @@ async fn the_engine_runs_in_its_own_folder() {
     let own = std::env::current_dir().expect("a folder");
     assert_eq!(cwd, real(&install.0), "where it is installed");
     assert_ne!(cwd, real(&own), "not the folder the front door runs in");
+}
+
+/// The group `bundled` comes from `desktop/` in the engine's folder, for the UI token of the start line.
+#[tokio::test]
+async fn the_guides_come_from_the_desktop_folder_of_the_engine() {
+    let (data, install) = (Folder::new(), Folder::new());
+    let guide = install.0.join("desktop/renderer/guides/openai_plans.html");
+    std::fs::create_dir_all(guide.parent().expect("a folder")).expect("a folder");
+    std::fs::write(&guide, "guide").expect("written");
+    let watch = repo().join("desktop");
+    let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
+    let program = Program::spawn(free_port(), &data.0, &install.0, &engine, &[], Some(LINE)).read();
+    program.until_up().await;
+    let mut client = Conn::open(program.addr).await;
+    let ask = |token: &str| {
+        format!(
+            "GET /api/guides HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {token}\r\n\r\n",
+            program.addr
+        )
+    };
+    let (code, _, body) = client.ask(ask("SECRET-main-token-of-this-start-0")).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(code, 200, "{body}");
+    let path = body["data"]["openai"].as_str().expect("the guide");
+    assert_eq!(Path::new(path), guide);
+    assert_eq!(client.ask(ask("SECRET-header")).await.0, 403);
 }
 
 #[tokio::test]
@@ -496,7 +560,7 @@ async fn it_ends_with_the_program_that_started_it() {
     let data = Folder::new();
     let mut parent = Command::new("bun");
     parent
-        .args(["-e", "setInterval(() => {}, 1000)"])
+        .args(["-e", "setTimeout(() => {}, 600_000)"])
         .kill_on_drop(true);
     let mut parent = parent.spawn().expect("starts");
     let pid = parent.id().expect("runs").to_string();
@@ -517,6 +581,29 @@ async fn it_ends_with_the_program_that_started_it() {
         "it waits for nobody"
     );
     closed(behind(&answer)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_killed_app_it_settles_omps_helper() {
+    let data = Folder::new();
+    let stopped = omp_helper(&data.0);
+    let mut parent = Command::new("bun");
+    parent
+        .args(["-e", "setInterval(() => {}, 1000)"])
+        .kill_on_drop(true);
+    let mut parent = parent.spawn().expect("starts");
+    let pid = parent.id().expect("runs").to_string();
+    let mut program = Program::start(&data.0, &[("LUCID_MAIN_PID", pid.as_str())]);
+    program.until_up().await;
+    assert!(stopped.try_recv().is_err(), "nothing while the app runs");
+    parent.kill().await.expect("it can be killed");
+    soon("the end", program.child.wait()).await.expect("ends");
+    let asked = stopped.try_recv().expect("it was asked");
+    assert_eq!(
+        (&asked["op"], &asked["unit"]),
+        (&"stop".into(), &"lsp".into())
+    );
 }
 
 #[tokio::test]
@@ -712,6 +799,32 @@ async fn front_doors_on_two_ports_share_a_data_folder() {
     assert!(behind(&after).exists(), "with its socket file");
 }
 
+/// The agents of the folder stay with the LUCID that has them, also after it ended: they wait for its next start. The one
+/// beside it, whose engine starts anew meanwhile, does not take them.
+#[tokio::test]
+async fn an_engine_that_starts_again_takes_no_agents_of_another_lucid() {
+    let data = Folder::new();
+    let holders = |answer: &Value| answer["env"]["LUCID_LANE_HOLDERS"].clone();
+    let mut first = Program::start(&data.0, &[]);
+    let (had, _) = first.until_up().await;
+    assert_eq!(holders(&had), Value::Null);
+    // Its own engine keeps them when it starts again.
+    first.ask("/die").await;
+    let (had, _) = first.until_up().await;
+    assert_eq!(holders(&had), Value::Null);
+    let second = Program::start(&data.0, &[]);
+    let (before, _) = second.until_up().await;
+    assert_eq!(holders(&before), "0");
+    first.child.kill().await.expect("it ends");
+    second.ask("/die").await;
+    let (after, _) = second.until_up().await;
+    assert_ne!(after["pid"], before["pid"]);
+    assert_eq!(holders(&after), "0");
+    let back = Program::start(&data.0, &[]);
+    let (back, _) = back.until_up().await;
+    assert_eq!(holders(&back), Value::Null, "the next start has them");
+}
+
 /// Many started in one moment.
 #[tokio::test]
 async fn many_front_doors_at_once_each_start_an_engine() {
@@ -862,11 +975,21 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
             .await;
             let (code, body) = program.ask("/die").await;
             assert_eq!(code, 502, "{body}");
+        } else {
+            soon("the place to be taken", async {
+                while of(&taken.places) == 0 {
+                    tokio::time::sleep(AGAIN).await;
+                }
+            })
+            .await;
         }
         let began = std::time::Instant::now();
         while began.elapsed() < Duration::from_secs(3) {
-            let (code, body) = program.ask("/env?t=SECRET-query").await;
-            assert!([200, 502, 503].contains(&code), "{body}");
+            // Several at once: one of them has a kept connection, the others need new ones.
+            let ask = || program.ask("/env?t=SECRET-query");
+            for (code, body) in <[_; 3]>::from(tokio::join!(ask(), ask(), ask())) {
+                assert!([200, 502, 503].contains(&code), "{body}");
+            }
             tokio::time::sleep(AGAIN).await;
         }
         assert!(of(&taken.places) > 0, "{when:?}: it took a place");

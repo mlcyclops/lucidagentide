@@ -40,8 +40,7 @@ pub struct Group {
     /// `METHOD /path` of requests this program may still ask the TypeScript engine for when it owns the group itself.
     #[serde(default)]
     lent: Vec<String>,
-    #[serde(rename = "files")]
-    _files: Vec<StateFile>,
+    files: Vec<StateFile>,
 }
 
 impl Group {
@@ -64,6 +63,11 @@ impl Group {
     /// The engine that answers its routes and writes its files.
     pub fn owner(&self) -> Owner {
         self.owner
+    }
+
+    /// Whether it has state files. One without them has nothing that two programs could write at once.
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty()
     }
 }
 

@@ -7,6 +7,7 @@
 //! `fleet_grid.ts`), the drained turn's text (`maybeDrain`), the model list (`fillModelSelect`) and
 //! the stage id (`stageKeyFor`, `stageSignature`, `newStageId`).
 
+use super::super::spawn::ModelOption;
 use lucid_base::number::to_fixed;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, RandomState};
@@ -205,14 +206,18 @@ pub(crate) fn drained_text(text: &str, images: u64, files: u64) -> String {
     }
 }
 
-/// `fillModelSelect`: the lane's current model stays an option even when the list lacks it.
-pub(crate) fn model_options(current: &str, opts: &[String]) -> Vec<String> {
-    let mut all = Vec::with_capacity(opts.len() + 1);
-    if !current.is_empty() && !opts.iter().any(|o| o == current) {
-        all.push(current.to_owned());
-    }
-    all.extend(opts.iter().cloned());
-    all
+/// `fillModelSelect`: the lane's current model stays an option even when the list lacks it. Each is its
+/// value and its label.
+pub(crate) fn model_options<'a>(
+    current: &'a str,
+    opts: &'a [ModelOption],
+) -> Vec<(&'a str, &'a str)> {
+    let missing = !current.is_empty() && !opts.iter().any(|o| o.value == current);
+    missing
+        .then_some((current, current))
+        .into_iter()
+        .chain(opts.iter().map(|o| (o.value.as_str(), o.label.as_str())))
+        .collect()
 }
 
 /// A stage id and the draft it was minted for.
@@ -335,10 +340,16 @@ mod tests {
 
     #[test]
     fn model_keeps_current() {
-        let opts = vec!["a".to_owned(), "b".to_owned()];
-        assert_eq!(model_options("b", &opts), ["a", "b"]);
-        assert_eq!(model_options("z", &opts), ["z", "a", "b"]);
-        assert_eq!(model_options("", &opts), ["a", "b"]);
+        let opts = [("a", "A"), ("b", "B")].map(|(value, label)| ModelOption {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        });
+        assert_eq!(model_options("b", &opts), [("a", "A"), ("b", "B")]);
+        assert_eq!(
+            model_options("z", &opts),
+            [("z", "z"), ("a", "A"), ("b", "B")]
+        );
+        assert_eq!(model_options("", &opts), [("a", "A"), ("b", "B")]);
     }
 
     #[test]

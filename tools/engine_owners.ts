@@ -34,6 +34,7 @@ export const NOT_OWNING: Record<string, string> = {
 
 /** Data file names engine modules spell out that are no state of the engine. */
 export const NOT_STATE: Record<string, string> = {
+  "changes.jsonl": "omp's own record of changed files in a session folder; the engine only skips it",
   ":(exclude)*.lock": "a git pathspec",
   "Thumbs.db": "a file the project scan skips",
   "package.json": "read to tell what a project or plugin is",
@@ -49,6 +50,9 @@ export const NOT_STATE: Record<string, string> = {
   "manifest.json": "inside a package or a browser extension",
   "hub-endpoint.json": "the meetings hub writes it",
   "installs.json": "omp writes it",
+  "omp-plugins.lock.json": "omp writes it",
+  "installed_plugins.json": "omp writes it",
+  "acp-session-handles.json": "omp writes it",
   "mcp-session.json": "Drift writes it",
   "lucid-app.lock": "the lock of the app, not of an engine",
   "design.json": "a file name ending in a type table",

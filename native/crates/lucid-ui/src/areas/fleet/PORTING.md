@@ -100,10 +100,10 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-679: done (`seed_appends_only_new_records`)
 - FLEET-709: done (`lane_transcript_lucid_{dark,light}_{wide,narrow}`)
 - FLEET-710: done (`lane_states_show_as_the_engine_reports_them`)
-- FLEET-711: left: engine is request/reply, no token stream
-- FLEET-712: done, drawn only (no test)
+- FLEET-711: done (`lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record`, `lane_live_turn_*`); left: the cursor does not blink
+- FLEET-712: done (`lane_keeps_following_within_28_px_of_the_end`)
 - FLEET-716: done (`chip_kinds_and_diffstat`, `body_kinds`, `caps_are_visible`, `doing_line`)
-- FLEET-717: done (`chip_kinds_and_diffstat`); left: running spinner, a polled card never sees a running call
+- FLEET-717: done (`chip_kinds_and_diffstat`, `lane_live_turn_*`)
 - FLEET-718: done (`chip_kinds_and_diffstat`, `body_kinds`, `caps_are_visible`, `doing_line`)
 - FLEET-719: done (`lane_chip_open_survives_polls_and_nothing_paints_twice`)
 - FLEET-720: done (`chip_kinds_and_diffstat`, `body_kinds`, `caps_are_visible`, `doing_line`)
@@ -183,7 +183,8 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-075: done, no direct test
 - FLEET-076: done, no direct test
 - FLEET-077: done (`actions_stop_then_dismiss`)
-- FLEET-078: done (`actions_allow_session_deny_post_answers`)
+- FLEET-078: done (`actions_allow_session_deny_post_answers`, `an_answer_names_the_request_on_the_card`,
+  `a_refused_answer_shows_the_new_request_and_says_so`)
 - FLEET-079: done (`actions_recovery_and_drain`)
 - FLEET-081: done (`actions_card_chips_and_bars`)
 - FLEET-082: done (`actions_card_chips_and_bars`)
@@ -577,7 +578,7 @@ Differences from the TS:
 - FLEET-519: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-520: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-525: done for the logic (`restore_prior_model`); left: switching the role in and out (composer)
-- FLEET-526: done (`escape_closes_the_flyout_then_the_builder`); opens from a Fleet header button
+- FLEET-526: done (`the_rail_button_opens_it_beside_the_chat_and_closes_it`)
 - FLEET-527: left: panel not resizable
 - FLEET-528: done (`resumes_the_latest_agent_and_save_posts_it`)
 - FLEET-529: done (`builder_canvas_*`); list of step cards, not pan/zoom graph
@@ -734,6 +735,21 @@ Code: `allowed.rs` (the pure filter), `policy.rs` (its settings), `spawn/`, `vie
 - `allowed.rs` mirrors the model picker's filter (`providers::picker::curated_models`) and is meant to be replaced by it once both are on one branch.
 - Not ported here: the rest of `curatedModels` (deprecated, data sovereignty and other hidden kinds, order, duplicate rows). A card lists the models the fleet's lanes run, not the whole catalog.
 
+## A running turn
+
+Code: `lane/live.rs`, `lane/view.rs` (`live_block`).
+
+- A busy card holds one `POST /api/fleet/watch` open (`StreamCall::Lines`) and draws what arrives: thinking, tool calls, text. At most `FOLLOW_MAX` (2) cards are watched at a time.
+- When the turn ends the card reads the lane's transcript, and the record takes the place of what streamed.
+- A prompt shows in its card as soon as it is sent. The record is not read while its turn streams, or the prompt would show twice.
+- `bun tools/fleet_engine_check.ts` works the Fleet against the real engine and omp with a scripted model: start, watch, allow, deny, cancel, review, stop, respawn, remove.
+
+## Place in the window
+
+- Minimized, the Fleet is a pill at the right end of the status bar (`shell/windows.rs`, `dock_pill_ui`).
+- Automations and Jobs are in the head's More menu.
+- The Agent Builder is a side panel beside the chat (`AreaId::AgentBuilder`), opened from the rail, search and the head's More menu.
+
 ## PR1 as built (grid read side)
 
 Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`.
@@ -748,9 +764,6 @@ Deliberate differences:
 - `wire.rs` parses with serde_json, which rejects a lone surrogate escape (JSON.parse keeps it), so such a reply reads as offline.
 - One status poll in flight at a time (TS overlaps polls and orders them by ask time, P-FLEET.DRAIN1).
 - Board tab row always open with no handle; board options and "+ Board" omitted; a tab click filters locally only (no storage).
-- Displayed status shown as a label under the lane name; TS shows it only through LED, border and tooltip.
-- Approval text and Allow/Session/Deny on two lines; buttons disabled with tooltip "Arrives in the next fleet PR". "Next that needs you (N)" disabled.
-- Prompt slot: disabled single-line field and disabled send (glyph », the test font lacks U+27A4); the chat unit's composer replaces it later.
-- Not drawn yet: recovery bar, progress strip and ring, model select, header card buttons, usage/health/quiet chips, remote lanes, group chips, pill.
+- Not drawn yet: remote lanes.
 
 Snapshots: FLEET-001 populated, FLEET-017 offline, FLEET-019 empty (dark and light, wide 1320x860 and narrow 940x600), FLEET-020 board empty (dark, wide).

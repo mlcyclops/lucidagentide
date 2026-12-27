@@ -23966,5 +23966,1071 @@
     ]
    }
   }
+ ],
+ "interject_store": [
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "master",
+      "text": "  first  "
+     },
+     {
+      "op": "add",
+      "t": " master ",
+      "text": "second"
+     },
+     {
+      "op": "count",
+      "t": "master"
+     },
+     {
+      "op": "drain",
+      "t": "master"
+     },
+     {
+      "op": "drain",
+      "t": "master"
+     },
+     {
+      "op": "count",
+      "t": "master"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    2,
+    [
+     "first",
+     "second"
+    ],
+    [],
+    0
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "",
+      "text": "x"
+     },
+     {
+      "op": "add",
+      "t": "  ",
+      "text": "x"
+     },
+     {
+      "op": "add",
+      "t": "",
+      "text": "x"
+     },
+     {
+      "op": "add",
+      "t": "﻿",
+      "text": "x"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": false,
+     "code": "no-target",
+     "reason": "target required"
+    },
+    {
+     "ok": false,
+     "code": "no-target",
+     "reason": "target required"
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "code": "no-target",
+     "reason": "target required"
+    }
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "m",
+      "text": ""
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": " \n\t "
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": "﻿"
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": ""
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": " a "
+     },
+     {
+      "op": "drain",
+      "t": "m"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": false,
+     "code": "empty",
+     "reason": "empty note refused"
+    },
+    {
+     "ok": false,
+     "code": "empty",
+     "reason": "empty note refused"
+    },
+    {
+     "ok": false,
+     "code": "empty",
+     "reason": "empty note refused"
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    [
+     "",
+     "a"
+    ]
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "m",
+      "text": [
+       "x",
+       4000,
+       ""
+      ]
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": [
+       "y",
+       4001,
+       ""
+      ]
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": [
+       "😀",
+       2000,
+       ""
+      ]
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": [
+       "😀",
+       2000,
+       "a"
+      ]
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": [
+       " ",
+       3,
+       "z"
+      ]
+     },
+     {
+      "op": "count",
+      "t": "m"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "code": "too-long",
+     "reason": "note too long (4001 chars; max 4000)"
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "code": "too-long",
+     "reason": "note too long (4001 chars; max 4000)"
+    },
+    {
+     "ok": true
+    },
+    3
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n0"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n1"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n2"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n3"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n4"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n5"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n6"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "n7"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "ninth"
+     },
+     {
+      "op": "add",
+      "t": "k",
+      "text": "other"
+     },
+     {
+      "op": "drain",
+      "t": "l"
+     },
+     {
+      "op": "add",
+      "t": "l",
+      "text": "again"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "code": "cap",
+     "reason": "8 earlier notes are still waiting for the agent's next tool step"
+    },
+    {
+     "ok": true
+    },
+    [
+     "n0",
+     "n1",
+     "n2",
+     "n3",
+     "n4",
+     "n5",
+     "n6",
+     "n7"
+    ],
+    {
+     "ok": true
+    }
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": null,
+       "live": true
+      }
+     },
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": null,
+       "live": false
+      }
+     },
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": false,
+       "live": true
+      }
+     },
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": false,
+       "live": false
+      }
+     },
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": true,
+       "live": true
+      }
+     },
+     {
+      "op": "add",
+      "t": "s",
+      "text": "v",
+      "state": {
+       "running": true,
+       "live": false
+      }
+     },
+     {
+      "op": "drain",
+      "t": "s"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": false,
+     "code": "unknown-target",
+     "reason": "that session is no longer running"
+    },
+    {
+     "ok": false,
+     "code": "unknown-target",
+     "reason": "that session is no longer running"
+    },
+    {
+     "ok": false,
+     "code": "idle",
+     "reason": "the turn had already ended"
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    [
+     "v",
+     "v",
+     "v"
+    ]
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "s",
+      "text": "",
+      "state": {
+       "running": null,
+       "live": true
+      }
+     },
+     {
+      "op": "add",
+      "t": "",
+      "text": "x",
+      "state": {
+       "running": null,
+       "live": true
+      }
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n0"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n1"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n2"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n3"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n4"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n5"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n6"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "n7"
+     },
+     {
+      "op": "add",
+      "t": "f",
+      "text": "x",
+      "state": {
+       "running": false,
+       "live": true
+      }
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": false,
+     "code": "empty",
+     "reason": "empty note refused"
+    },
+    {
+     "ok": false,
+     "code": "no-target",
+     "reason": "target required"
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "code": "idle",
+     "reason": "the turn had already ended"
+    }
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "m",
+      "text": "Operator note from the LUCID harness: this session has gone quiet with a turn still in flight. Status? Answer in one short line: what you are working on right now, what you are waiting on, and your next step. This is not a stop order. After that one line, continue the work you were already doing."
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": "one"
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": "Operator note from the LUCID harness: this session has gone quiet with a turn still in flight. Status? Answer in one short line: what you are working on right now, what you are waiting on, and your next step. This is not a stop order. After that one line, continue the work you were already doing. not quite"
+     },
+     {
+      "op": "add",
+      "t": "m",
+      "text": "two\nlines"
+     },
+     {
+      "op": "carry",
+      "t": "m"
+     },
+     {
+      "op": "carry",
+      "t": "m"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    "[LUCID OPERATOR NOTE - sent while no tool step was running, so it is delivered with this prompt; weigh it, then handle the request below]\none\n\n[LUCID OPERATOR NOTE - sent while no tool step was running, so it is delivered with this prompt; weigh it, then handle the request below]\nOperator note from the LUCID harness: this session has gone quiet with a turn still in flight. Status? Answer in one short line: what you are working on right now, what you are waiting on, and your next step. This is not a stop order. After that one line, continue the work you were already doing. not quite\n\n[LUCID OPERATOR NOTE - sent while no tool step was running, so it is delivered with this prompt; weigh it, then handle the request below]\ntwo\nlines",
+    ""
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "m",
+      "text": "Operator note from the LUCID harness: this session has gone quiet with a turn still in flight. Status? Answer in one short line: what you are working on right now, what you are waiting on, and your next step. This is not a stop order. After that one line, continue the work you were already doing."
+     },
+     {
+      "op": "carry",
+      "t": " m "
+     },
+     {
+      "op": "count",
+      "t": "m"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    "",
+    0
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "add",
+      "t": "b",
+      "text": "operator"
+     },
+     {
+      "op": "peer",
+      "t": " b ",
+      "from": " a ",
+      "name": "  ",
+      "text": "  hi  "
+     },
+     {
+      "op": "peer",
+      "t": "b",
+      "from": "a",
+      "name": "alpha",
+      "text": "again"
+     },
+     {
+      "op": "drainPeer",
+      "t": "b"
+     },
+     {
+      "op": "drainPeer",
+      "t": "b"
+     },
+     {
+      "op": "count",
+      "t": "b"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    [
+     {
+      "from": "a",
+      "name": "a",
+      "text": "hi"
+     },
+     {
+      "from": "a",
+      "name": "alpha",
+      "text": "again"
+     }
+    ],
+    [],
+    1
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "peer",
+      "t": "",
+      "from": "a",
+      "text": "x"
+     },
+     {
+      "op": "peer",
+      "t": "b",
+      "from": " ",
+      "text": "x"
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": " a ",
+      "text": "x"
+     },
+     {
+      "op": "peer",
+      "t": "b",
+      "from": "a",
+      "text": " "
+     },
+     {
+      "op": "peer",
+      "t": "b",
+      "from": "a",
+      "text": [
+       "x",
+       4001,
+       ""
+      ]
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "a",
+      "text": ""
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": false,
+     "reason": "from and to required"
+    },
+    {
+     "ok": false,
+     "reason": "from and to required"
+    },
+    {
+     "ok": false,
+     "reason": "a session cannot check in with itself"
+    },
+    {
+     "ok": false,
+     "reason": "empty note refused"
+    },
+    {
+     "ok": false,
+     "reason": "note too long (4001 chars; max 4000)"
+    },
+    {
+     "ok": false,
+     "reason": "a session cannot check in with itself"
+    }
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p0"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p1"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p2"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p3"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p4"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p5"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p6"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "p7"
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "c",
+      "name": "n",
+      "text": "ninth"
+     },
+     {
+      "op": "expect",
+      "t": "q",
+      "from": "a",
+      "key": 1
+     },
+     {
+      "op": "peer",
+      "t": "q",
+      "from": "a",
+      "name": "A",
+      "text": "through"
+     },
+     {
+      "op": "take",
+      "key": 1
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "too many pending peer notes for \"q\" (cap 8) - wait for the agent's next tool result to drain them"
+    },
+    {
+     "ok": true
+    },
+    {
+     "from": "a",
+     "name": "A",
+     "text": "through"
+    }
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "b",
+      "name": "beta",
+      "text": "1"
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "m",
+      "name": "main",
+      "text": "2"
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "b",
+      "name": "beta",
+      "text": "3"
+     },
+     {
+      "op": "await",
+      "t": "a",
+      "from": " b "
+     },
+     {
+      "op": "await",
+      "t": "a",
+      "from": "b"
+     },
+     {
+      "op": "await",
+      "t": "a",
+      "from": "b"
+     },
+     {
+      "op": "drainPeer",
+      "t": "a"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "ok": true
+    },
+    {
+     "from": "b",
+     "name": "beta",
+     "text": "1"
+    },
+    {
+     "from": "b",
+     "name": "beta",
+     "text": "3"
+    },
+    null,
+    [
+     {
+      "from": "m",
+      "name": "main",
+      "text": "2"
+     }
+    ]
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "expect",
+      "t": "a",
+      "from": "c",
+      "key": 1
+     },
+     {
+      "op": "expect",
+      "t": "a",
+      "from": "b",
+      "key": 2
+     },
+     {
+      "op": "expect",
+      "t": "a",
+      "from": "b",
+      "key": 3
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "b",
+      "name": "n",
+      "text": "one"
+     },
+     {
+      "op": "take",
+      "key": 2
+     },
+     {
+      "op": "take",
+      "key": 3
+     },
+     {
+      "op": "take",
+      "key": 1
+     },
+     {
+      "op": "peer",
+      "t": "a",
+      "from": "b",
+      "name": "n",
+      "text": "late"
+     },
+     {
+      "op": "drainPeer",
+      "t": "a"
+     }
+    ]
+   },
+   "out": [
+    {
+     "ok": true
+    },
+    {
+     "from": "b",
+     "name": "n",
+     "text": "one"
+    },
+    null,
+    null,
+    {
+     "ok": true
+    },
+    [
+     {
+      "from": "b",
+      "name": "n",
+      "text": "late"
+     }
+    ]
+   ]
+  },
+  {
+   "in": {
+    "ops": [
+     {
+      "op": "await",
+      "t": "",
+      "from": "b"
+     },
+     {
+      "op": "await",
+      "t": "a",
+      "from": " "
+     },
+     {
+      "op": "await",
+      "t": "a",
+      "from": "b"
+     }
+    ]
+   },
+   "out": [
+    null,
+    null,
+    null
+   ]
+  }
  ]
 }

@@ -40,10 +40,7 @@ For more information, please refer to http://unlicense.org/
 //! reversed subpaths. It is deterministic, pixels with alpha below 128 are never traced, the fitting
 //! recursion runs on an explicit stack and the output is capped.
 
-#![expect(
-    clippy::manual_midpoint,
-    reason = "the TypeScript's `(a + b) / 2`, overflow included"
-)]
+#![expect(clippy::manual_midpoint, reason = "`(a + b) / 2`, overflow included")]
 
 use super::{js_max, js_min};
 use crate::color::to_hex;
@@ -674,7 +671,7 @@ fn append_hole(d: &mut Vec<PathCmd>, segments: &[Segment]) {
     d.push(PathCmd::Z);
 }
 
-/// The settings clamped as the TypeScript clamps them: palette size, minimum area, tolerance.
+/// The settings clamped to their ranges: palette size, minimum area, tolerance.
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,

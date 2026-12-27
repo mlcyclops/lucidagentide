@@ -261,7 +261,8 @@ mod tests {
     #[tokio::test]
     async fn a_listener_that_has_ended_is_not_named() {
         use socket2::{Domain, SockAddr, Socket, Type};
-        let file = std::env::temp_dir().join(format!("le-{}.sock", std::process::id()));
+        let folder = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let file = folder.path().join("e.sock");
         let socket = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
         socket
             .bind(&SockAddr::unix(&file).expect("a path"))
@@ -279,12 +280,12 @@ mod tests {
         socket.listen(8).expect("listens");
         let (_, listener) = connect_to_file(&file).await.expect("connects");
         assert_eq!(listener, Some(std::process::id()), "one that runs is");
-        std::fs::remove_file(&file).expect("it is ours");
     }
 
     #[test]
     fn each_engine_gets_a_new_path_in_a_folder_of_the_user_and_old_files_go() {
-        let data = std::env::temp_dir().join(format!("ll-{}", std::process::id()));
+        let short = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let data = short.path().join("data");
         let sockets = SocketFolder::new(&data, 5319).expect("a name");
         let first = sockets.next().expect("a path");
         let own = data.join("engine-socket-5319");

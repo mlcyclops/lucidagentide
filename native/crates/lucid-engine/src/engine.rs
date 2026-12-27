@@ -110,7 +110,7 @@ impl Engine {
         self.started.is_some()
     }
 
-    /// Who must answer on a connection before a request goes out on it. `None` for an engine that somebody else started.
+    /// Who must answer on a connection before the first request goes out on it. `None` for an engine that somebody else started.
     pub(crate) fn identity(&self) -> Option<Arc<Identity>> {
         self.started.as_ref().map(|s| Arc::clone(&s.who))
     }
@@ -203,7 +203,7 @@ fn hand_over(
 
 /// The variables an engine without a start line reads its tokens from. This program reads none of them, and the engine
 /// does not get them.
-const TOKENS: [&str; 3] = [
+pub(crate) const TOKENS: [&str; 3] = [
     "LUCID_MAIN_TOKEN",
     "LUCID_VAULT_MAIN_TOKEN",
     "LUCID_SETTINGS_TOKEN",

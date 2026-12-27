@@ -14,6 +14,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use lucid_base::omp_helper::IDLE_GRACE;
+
 use super::front_door::StartLine;
 use super::js;
 use super::launch_keys::{Nonce, Token};
@@ -201,8 +203,7 @@ pub fn user_data_dir(base: &Path, identity_port: f64, default_port: u16) -> Path
 }
 
 /// `desktop/main.ts:64`: started inside another LUCID's tree (`LUCID_MAIN_PID` non-empty) → drop every
-/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped. Case handling on `win32` is kept as in
-/// the original.
+/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped.
 pub fn scrub_inherited_env(env: &mut Vec<(String, String)>, platform: &str) -> usize {
     let keys = EnvKeys::for_platform(platform);
     if !env
@@ -393,6 +394,8 @@ pub struct EngineEnvInputs<'a> {
     pub main_pid: u32,
     /// `process.execPath`: the host executable.
     pub host_exe: &'a Path,
+    /// The Bun that runs server plugins (`LUCID_ELECTRON_EXE`).
+    pub plugin_exe: &'a Path,
     /// `process.platform` string (Windows env keys ignore case).
     pub platform: &'a str,
 }
@@ -512,7 +515,7 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
-    env.set("LUCID_ELECTRON_EXE", i.host_exe.display().to_string());
+    env.set("LUCID_ELECTRON_EXE", i.plugin_exe.display().to_string());
     env
 }
 
@@ -553,13 +556,23 @@ pub fn repo_root(resources_path: Option<&Path>, app_path: &Path) -> PathBuf {
     )
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`].
-pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> SpawnPlan {
+/// Tells omp's helper how long to stay when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
+fn set_idle_grace(env: &mut EnvPlan) {
+    let (name, ms) = IDLE_GRACE;
+    if env.get(name).is_none() {
+        env.set(name, ms);
+    }
+}
+
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and `set_idle_grace`.
+pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
+    let mut env = engine_env(inputs);
+    set_idle_grace(&mut env);
     SpawnPlan {
         program: spawn.cmd,
         args: spawn.args,
         cwd: repo_root.to_owned(),
-        env: engine_env(env),
+        env,
         compiled: spawn.compiled,
         line: None,
     }
@@ -725,7 +738,6 @@ mod tests {
             ("LUCID_Y".to_owned(), "z".to_owned()),
         ];
         assert_eq!(scrub_inherited_env(&mut env.clone(), "linux"), 0);
-        // `win32`: case handling as in the original.
         assert_eq!(scrub_inherited_env(&mut env, "win32"), 1);
         assert_eq!(
             env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
@@ -757,6 +769,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 1,
             host_exe: Path::new("C:/l/lucid.exe"),
+            plugin_exe: Path::new("C:/l/bun.exe"),
             platform: "win32",
         };
         let win = engine_env(&inputs);
@@ -772,6 +785,14 @@ mod tests {
         let posix = engine_env(&inputs);
         assert_eq!(posix.get("Path"), Some("C:\\old"));
         assert_eq!(posix.get("PATH"), Some("C:\\bun;C:\\old"));
+    }
+
+    #[test]
+    fn the_users_own_idle_grace_stays() {
+        let mut env = EnvPlan::default();
+        env.set("OMP_DAEMON_IDLE_GRACE_MS", "9");
+        set_idle_grace(&mut env);
+        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
     }
 
     #[test]
@@ -806,6 +827,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 4242,
             host_exe: Path::new("/opt/lucid/lucid-app"),
+            plugin_exe: Path::new("/b/bun"),
             platform: "linux",
         };
         let spawn = resolve_engine_spawn(
@@ -842,8 +864,9 @@ mod tests {
             ("LUCID_WHISPER_PORT", "9112"),
             ("LUCID_RESOURCES", ""),
             ("LUCID_HOST_EXE", "lucid-app"),
-            ("LUCID_ELECTRON_EXE", "/opt/lucid/lucid-app"),
+            ("LUCID_ELECTRON_EXE", "/b/bun"),
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
+            ("OMP_DAEMON_IDLE_GRACE_MS", "1000"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
         }

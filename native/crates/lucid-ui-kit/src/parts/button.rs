@@ -122,6 +122,9 @@ impl<'a> Button<'a> {
     /// How wide it draws itself without a fixed width.
     pub fn measure(&self, ui: &Ui) -> f32 {
         let part = self.kind.part(look(ui.ctx()));
+        if let Some(pad) = self.glyph {
+            return self.icon_size + 2.0 * (part.rest.border.width + pad.x);
+        }
         let text = if self.kind == ButtonKind::Link {
             &ROW
         } else {

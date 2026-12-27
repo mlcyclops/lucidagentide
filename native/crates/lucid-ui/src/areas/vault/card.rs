@@ -27,7 +27,7 @@ use lucid_ui_kit::widgets::tip_text::tip_esc;
 use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, tooltip};
 
 use super::super::settings::form::{
-    COL_GAP, ROW_GAP, icon_btn, note, note_icon, note_lead, prov, prov_head,
+    COL_GAP, ROW_GAP, icon_btn, note, note_icon, note_lead, prov, prov_head, said_as,
 };
 use super::super::{
     Area, AreaCtx, AreaId, DialogTicket, Engine, EngineCall, EngineError, FileDialog,
@@ -934,11 +934,11 @@ fn row(ui: &mut Ui, m: &VaultMeta, confirming: Option<&str>) -> RowOut {
         };
         ui.horizontal(|ui| {
             let r = icon_btn(ui, "refresh", "Rotate", ButtonKind::Default);
-            let r = tooltip(r, ROTATE_TIP);
+            let r = tooltip(said_as(r, format!("Rotate {label}")), ROTATE_TIP);
             out.rotate = r.clicked();
             out.rotate_rect = r.rect;
             let r = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
-            out.remove = tooltip(r, REMOVE_TIP).clicked();
+            out.remove = tooltip(said_as(r, format!("Remove {label}")), REMOVE_TIP).clicked();
         });
         if confirming == Some(m.reference.as_str()) {
             let desc = remove_desc(&m.reference);

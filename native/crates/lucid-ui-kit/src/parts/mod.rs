@@ -16,20 +16,26 @@ mod input;
 mod menu;
 mod row;
 mod segmented;
+mod settle;
 mod surface;
 pub mod thread;
 pub(crate) mod toast;
 
 pub use button::{Button, ButtonKind};
-pub use chip::{PillButton, Tone, badge, badge_icon, count_badge, fact, pill, stat_chip, tag};
+pub use chip::{
+    PillButton, Tone, badge, badge_icon, count_badge, fact, fact_toned, pill, stat_chip, tag,
+};
 pub use floating::{Dialog, Dock, Drawer, Scrim, dialog_actions, dialog_header, panel_header};
 pub use icon_button::{IconButton, IconButtonKind};
 pub(crate) use input::frame_field;
 pub use input::{SearchInput, TextInput};
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
-pub use segmented::{Tab, segmented, tab_strip};
-pub use surface::{NoteTone, card, card_dashed, dashed, empty_state, note, section, surface};
+pub use segmented::{Tab, segmented, segmented_tips, tab_strip};
+pub use settle::{SETTLE_SECS, Settling, settling};
+pub use surface::{
+    NoteTone, card, card_dashed, dashed, empty_state, note, section, section_sub, surface,
+};
 
 use egui::{Color32, Context, Painter, Rect, Response, Ui, UiBuilder};
 

@@ -7,6 +7,9 @@
 //! engine: the old one has ended before this program takes or gives a lock, and the new one starts after that. At no
 //! moment do two programs own a group. What a client asks for in between is refused, and it is told so.
 //!
+//! A lock is for the state files of a group. A group without any is this program's without a lock, so other LUCIDs on the
+//! data folder answer its routes as well.
+//!
 //! The whole engine ends, whichever group moves, and its other work with it. So a wish waits until the engine is not busy.
 
 use std::collections::BTreeMap;
@@ -182,9 +185,10 @@ impl OwnerSwitch {
         drop(wish);
         let table = self.goal.clone();
         let mut taken = BTreeMap::new();
+        // Only a group with state files has something to lock.
         let mine = |name: &str| {
             let mut groups = table.groups();
-            groups.any(|g| g.name() == name && g.owner() == Owner::Rust)
+            groups.any(|g| g.name() == name && g.owner() == Owner::Rust && g.has_files())
         };
         for group in table.groups().filter(|g| mine(g.name())) {
             if self.held.contains_key(group.name()) {
@@ -256,8 +260,11 @@ mod tests {
     use super::*;
 
     const TABLE: &str = r#"{ "version": 1, "groups": [
-        { "name": "a", "step": 1, "owner": "typescript", "routes": ["GET /a"], "files": [] },
-        { "name": "b", "step": 1, "owner": "typescript", "routes": ["GET /b"], "files": [] }] }"#;
+        { "name": "a", "step": 1, "owner": "typescript", "routes": ["GET /a"],
+          "files": [{ "file": "data:a.json", "by": ["a.ts"] }] },
+        { "name": "b", "step": 1, "owner": "typescript", "routes": ["GET /b"],
+          "files": [{ "file": "data:b.json", "by": ["b.ts"] }] },
+        { "name": "c", "step": 1, "owner": "typescript", "routes": ["GET /c"], "files": [] }] }"#;
 
     fn free(folder: &Path, group: &str) -> bool {
         group_lock(folder, group, Duration::ZERO)
@@ -349,6 +356,23 @@ mod tests {
         assert!(!free(&folder, "b"), "taken");
         drop(switch);
         assert!(free(&folder, "b"), "it goes with the program");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    #[test]
+    fn a_group_without_state_files_is_owned_beside_another_lucid() {
+        let folder = std::env::temp_dir().join(format!("lnf-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let table = table.with_owners(r#"{ "c": "rust" }"#).expect("owners");
+        let (_want, wanted) = watch::channel(table);
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        // The engine of another LUCID runs on the folder.
+        let _other = group_lock(&folder, "engine-5320", Duration::ZERO)
+            .expect("a lock")
+            .expect("free");
+        switch.settle().expect("nothing to lock");
+        assert_eq!(served.borrow().owner_of("GET", "/c"), Owner::Rust);
+        assert!(free(&folder, "c"), "the next LUCID owns it as well");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 

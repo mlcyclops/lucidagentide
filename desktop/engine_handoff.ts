@@ -35,9 +35,14 @@ export interface EngineHandoff {
   internalToken?: string;
   /** Who owns each group of routes and files in this run (engine_owners.ts). */
   owners?: Record<string, string>;
+  /** Stop omp after this many milliseconds without use, and start it when it is needed (docs/parity/lean-start.md).
+   *  Without it omp runs all the time. */
+  ompIdleMs?: number;
+  /** The same for whisper-server. */
+  whisperIdleMs?: number;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners" | "ompIdleMs" | "whisperIdleMs";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -53,6 +58,8 @@ const WHY: Record<HandoffRefusal, string> = {
   internalToken: "internalToken in the line on standard input is not a token of its own, or there is no engineSocket with it",
   owners: "owners in the line on standard input does not name one engine for each group",
   engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
+  ompIdleMs: "ompIdleMs in the line on standard input is not a time in milliseconds",
+  whisperIdleMs: "whisperIdleMs in the line on standard input is not a time in milliseconds",
 };
 /** The message never holds any part of the line. */
 export class HandoffError extends Error {
@@ -66,6 +73,8 @@ const TOKEN_RE = /^[\x21-\x7e]{32,512}$/;
 const CREDENTIAL_NAME_RE = /^LUCID_[A-Z0-9_]+$/;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isPort = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 65535;
+/** A time a timer can wait. */
+const isTime = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 0x7fff_ffff;
 const isToken = (v: unknown): v is string => typeof v === "string" && TOKEN_RE.test(v);
 
 /** The line, its newline included. */
@@ -89,6 +98,8 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken, o.engineSecret].includes(o.internalToken))) throw new HandoffError("internalToken");
   if (o.owners !== undefined && !(isObject(o.owners) && Object.values(o.owners).every((v) => v === "typescript" || v === "rust"))) throw new HandoffError("owners");
   if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
+  if (o.ompIdleMs !== undefined && !isTime(o.ompIdleMs)) throw new HandoffError("ompIdleMs");
+  if (o.whisperIdleMs !== undefined && !isTime(o.whisperIdleMs)) throw new HandoffError("whisperIdleMs");
   const credentials: Record<string, string> = {};
   for (const [name, value] of Object.entries(o.credentials ?? {})) {
     if (CREDENTIAL_NAME_RE.test(name) && typeof value === "string" && value && !value.includes("\0")) credentials[name] = value;
@@ -101,6 +112,8 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.internalToken === undefined ? {} : { internalToken: o.internalToken as string }),
     ...(o.owners === undefined ? {} : { owners: o.owners as Record<string, string> }),
     ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
+    ...(o.ompIdleMs === undefined ? {} : { ompIdleMs: o.ompIdleMs }),
+    ...(o.whisperIdleMs === undefined ? {} : { whisperIdleMs: o.whisperIdleMs }),
   };
 }
 

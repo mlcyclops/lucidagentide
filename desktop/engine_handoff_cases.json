@@ -61,25 +61,29 @@
     },
     {
       "name": "a program in front that has the engine listen on a socket file",
-      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"}",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"ompIdleMs\":600000,\"whisperIdleMs\":600000}",
       "accept": {
         "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "credentials": {},
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "engineSocket": "/data/engine-socket/0a1b.sock",
-        "engineSecret": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+        "engineSecret": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "ompIdleMs": 600000,
+        "whisperIdleMs": 600000
       }
     },
     {
       "name": "a Rust engine beside it: the token for its calls and the owner of each group",
-      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\",\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"owners\":{\"skills\":\"rust\",\"usage\":\"typescript\"}}",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\",\"ompIdleMs\":600000,\"whisperIdleMs\":600000,\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"owners\":{\"skills\":\"rust\",\"usage\":\"typescript\"}}",
       "accept": {
         "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "engineSocket": "/data/engine-socket/0a1b.sock",
         "engineSecret": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+        "ompIdleMs": 600000,
+        "whisperIdleMs": 600000,
         "internalToken": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
         "owners": {
           "skills": "rust",
@@ -192,6 +196,21 @@
       "name": "an empty socket file",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
       "refuse": "engineSocket"
+    },
+    {
+      "name": "an idle time of 0",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":0}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time written as text",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":\"600000\"}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time no timer can wait",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"whisperIdleMs\":2147483648}",
+      "refuse": "whisperIdleMs"
     },
     {
       "name": "a secret without a public port",

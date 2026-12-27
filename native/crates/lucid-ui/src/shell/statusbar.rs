@@ -73,6 +73,15 @@ impl Shell {
             ui.spacing_mut().item_spacing.x = 16.0;
             self.context_segment(ui, p);
             self.network_segment(ui, p);
+            // `.share-dock-pill`: what is minimized, at the right end.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                for area in self.areas.iter_mut().rev() {
+                    area.status_ui(ui, &ctx);
+                }
+            });
         });
     }
 
@@ -92,9 +101,14 @@ impl Shell {
         let y = rect.center().y;
         ring(ui, p, pos2(rect.left() + 11.5, y), share);
         paint::put(ui.painter(), rect.left() + 26.0, y, text);
+        let live = if self.frame.context_is_live() {
+            " · live this session"
+        } else {
+            ""
+        };
         let tip = if fill.is_some() {
             format!(
-                "Context window|{} / {} tokens used ({percent})",
+                "Context window|{} / {} tokens used ({percent}){live}",
                 fmt_num(used),
                 fmt_num(of)
             )

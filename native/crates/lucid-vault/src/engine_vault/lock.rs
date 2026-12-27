@@ -9,11 +9,13 @@
 //! lock whose body is empty (its owner died between create and write) is judged by its file time. A lock
 //! that cannot be had is an error, never a reason to go on without it.
 //!
-//! `start` is the holder's start mark ([`start_mark`]): a live process whose mark differs only got the pid
-//! later and owns nothing. No clock is compared for that. Where the mark of the live process cannot be read,
-//! the live pid owns the lock. A lock without a `start` is its live pid's until it is three times as old as
+//! `start` is the holder's start mark ([`start_mark`]): a live process whose mark is another one only got
+//! the pid later and owns nothing. No clock is compared for that. A lock is taken from a live pid only when
+//! the two marks show two processes. Where the mark of the live process cannot be read, or is no further
+//! from the lock's than its form can tell, the live pid owns the lock. A lock without a `start`, or with one
+//! that is no mark of the form read now, is its live pid's until it is three times as old as
 //! [`LockOptions::stale`]: long enough for the slowest write, and a pid used again does not hold it for
-//! ever. A process that ended and that its parent has not waited for is gone (read on Linux).
+//! ever. A process that ended and that its parent has not waited for is gone.
 //!
 //! One process at a time judges and removes a dead owner's lock: it holds an operating system lock on
 //! `<lock>.takeover`, a file that is never deleted.
@@ -32,10 +34,10 @@ use lucid_base::atomic_file::{RETRYABLE, err_code, with_retry};
 use serde_json::{Value, json};
 
 use super::VaultError;
-use super::start_mark::{has_ended, own_start_mark, start_mark};
+use super::start_mark::{Told, own_start_mark, start_mark, told};
 use crate::files::{open_no_follow, read_open};
 use crate::js;
-use crate::secret_fallback::{create_new_private, pid_alive};
+use crate::secret_fallback::create_new_private;
 
 /// A lock body is under 100 bytes.
 const MAX_LOCK_BYTES: u64 = 4096;
@@ -190,13 +192,16 @@ impl Owner {
     }
 
     /// The process that wrote the lock still runs, as far as can be told for one that is `age` old, in
-    /// units of the stale time.
-    fn is_alive(&self, age: f64) -> bool {
+    /// units of the stale time. `read` gives the start mark of a pid now.
+    fn is_alive(&self, age: f64, read: impl FnOnce(i64) -> Option<String>) -> bool {
         self.pid.is_some_and(|pid| {
-            pid_alive(pid)
-                && !has_ended(pid)
+            !lucid_base::processes::has_ended(pid)
                 && self.start.as_ref().map_or(age <= 3.0, |then| {
-                    start_mark(pid).is_none_or(|now| *then == now)
+                    read(pid).is_none_or(|now| match told(then, &now) {
+                        Told::Same => true,
+                        Told::Other => false,
+                        Told::Nothing => age <= 3.0,
+                    })
                 })
         })
     }
@@ -204,7 +209,7 @@ impl Owner {
     /// Old, and nobody is behind it. A time in the future counts by its distance: the clock was set back.
     fn is_stale(&self, stale: Duration) -> bool {
         let age = (js::now_ms() - self.since).abs() / (stale.as_secs_f64() * 1000.0);
-        age > 1.0 && !self.is_alive(age)
+        age > 1.0 && !self.is_alive(age, start_mark)
     }
 }
 
@@ -375,6 +380,92 @@ pub(super) fn with_held_lock<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a lock of this process says, with `start` in it.
+    fn own(start: Option<&str>) -> Owner {
+        Owner {
+            raw: Vec::new(),
+            pid: Some(i64::from(std::process::id())),
+            since: 0.0,
+            start: start.map(str::to_owned),
+        }
+    }
+
+    const OLD: f64 = 1000.0;
+
+    #[test]
+    fn a_live_holder_whose_start_cannot_be_read_keeps_its_lock() {
+        for start in ["Wed Dec 23 21:40:01 2026", "b:100", "another start"] {
+            assert!(own(Some(start)).is_alive(OLD, |_| None), "{start}");
+        }
+        // Without a start in the lock: three times the stale time, read or not.
+        for now in [None, Some("b:100")] {
+            let read = |_| now.map(str::to_owned);
+            assert!(own(None).is_alive(3.0, read), "{now:?}");
+            assert!(!own(None).is_alive(3.1, read), "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_within_the_resolution_of_its_form_is_the_same_process() {
+        for (then, now, same) in [
+            // Whole seconds: one writer may cut, another round.
+            ("Wed Dec 23 21:40:01 2026", "Wed Dec 23 21:40:02 2026", true),
+            ("Wed Dec 23 21:40:02 2026", "Wed Dec 23 21:40:01 2026", true),
+            ("Thu Dec 31 23:59:59 2026", "Fri Jan  1 00:00:00 2027", true),
+            (
+                "Wed Dec 23 21:40:01 2026",
+                "Wed Dec 23 21:40:03 2026",
+                false,
+            ),
+            (
+                "Wed Dec 23 21:40:01 2026",
+                "Thu Dec 24 21:40:01 2026",
+                false,
+            ),
+            // 100 ns ticks: a millisecond.
+            ("134000000000000000", "134000000000010000", true),
+            ("134000000000010000", "134000000000000000", true),
+            ("134000000000000000", "134000000000010001", false),
+            // Clock ticks of one boot are exact.
+            ("b:100", "b:100", true),
+            ("b:100", "b:101", false),
+            ("b:100", "c:100", false),
+        ] {
+            let read = |_| Some(now.to_owned());
+            assert_eq!(own(Some(then)).is_alive(OLD, read), same, "{then} / {now}");
+        }
+    }
+
+    #[test]
+    fn a_start_of_another_form_than_the_one_read_goes_by_age() {
+        for (then, now) in [
+            ("another start", "b:100"),
+            ("b:100", "Wed Dec 23 21:40:01 2026"),
+            ("134000000000000000", "b:100"),
+            ("Wed Dec 23 21:40:01 2026", "134000000000000000"),
+        ] {
+            let read = |_| Some(now.to_owned());
+            assert!(own(Some(then)).is_alive(3.0, read), "{then} / {now}");
+            assert!(!own(Some(then)).is_alive(3.1, read), "{then} / {now}");
+        }
+    }
+
+    #[test]
+    fn a_holder_that_is_gone_owns_nothing_whatever_can_be_read() {
+        let mut ended = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("a child");
+        ended.wait().expect("ended");
+        let gone = Owner {
+            pid: Some(i64::from(ended.id())),
+            ..own(Some("b:100"))
+        };
+        assert!(!gone.is_alive(0.1, |_| None));
+        assert!(!gone.is_alive(0.1, |_| Some("b:100".to_owned())));
+    }
 
     /// A scratch directory holding a lock with `body`.
     fn lock(name: &str, body: &str) -> (PathBuf, PathBuf) {

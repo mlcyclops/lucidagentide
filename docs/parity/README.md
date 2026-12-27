@@ -164,10 +164,11 @@ the engine does not start.
 
 **The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
 names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups. One without
-such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group it
-owns. Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. So two LUCIDs share a
-folder as long as all groups are TypeScript, and no group moves while both run: the user is told the port of
-the other one, or that it has no start line.
+such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
+with state files that it owns. Before such a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held.
+A group without state files, like `bundled`, has nothing to lock: every `lucid-engine-rs` on the folder answers its routes.
+So two LUCIDs share a folder as long as all groups with state files are TypeScript, and no such group moves while both run:
+the user is told the port of the other one, or that it has no start line.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
 `front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and

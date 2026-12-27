@@ -9,7 +9,7 @@
 //   (1) the PURE builder maps a git fetch to an egress/report_fetch/allow SecurityEvent, host in reason;
 //   (2) a SKIPPED PR list performed no reach-out → emits NOTHING; a real gh pr list → report_pr_list;
 //   (3) a token-bearing remote leaks NO credential into the reason (metadata-only, host-only);
-//   (4) LIVE + OFFLINE: a real `git fetch` from a LOCAL bare origin flows through collectRepoActivity →
+//   (4) LIVE + OFFLINE: a real `git fetch` from an https origin nobody serves flows through collectRepoActivity →
 //       the REAL SecurityEvent dispatcher → ring buffer → an OCSF Detection Finding a SOC can ingest.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -45,29 +45,30 @@ const tokEvs = reachoutAuditEvents(tok, { fetched: true, fetchOk: true, prStatus
 for (const e of tokEvs) if ((e.reason ?? "").includes("ghp_secrettoken") || (e.reason ?? "").includes("@") || (e.reason ?? "").includes("user:")) fail("credential leaked into an audit reason");
 ok("pure: token-bearing remote → host-only reason, no credential leak (metadata-only)");
 
-// (4) LIVE end-to-end (offline): a real git fetch from a LOCAL bare origin flows through collectRepoActivity
-//     → the REAL SecurityEvent dispatcher → ring buffer → OCSF. Zero network.
+// (4) LIVE end-to-end (offline): a real git fetch from an https origin on this computer that nobody serves (a report
+//     fetches only https and ssh) fails, and the attempt flows through collectRepoActivity → the REAL SecurityEvent dispatcher → ring buffer → OCSF. Zero network.
 const gitOk = Bun.spawnSync(["git", "--version"], { stdout: "pipe", stderr: "pipe" }).success;
 if (gitOk) {
   const g = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", ...a], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
-  const bare = mkdtempSync(join(homedir(), ".lucid-r10demo-bare-"));
+  const data = mkdtempSync(join(homedir(), ".lucid-r10demo-data-"));
+  process.env.LUCID_PERSONAL_DIR = data; // the report's copies stay out of the real data folder
   const work = mkdtempSync(join(homedir(), ".lucid-r10demo-work-"));
   try {
-    g(bare, "init", "-q", "--bare", "-b", "main");
     g(work, "init", "-q", "-b", "main"); g(work, "config", "user.email", "t@t.test"); g(work, "config", "user.name", "T");
     writeFileSync(join(work, "a.txt"), "hi\n"); g(work, "add", "-A"); g(work, "commit", "-q", "-m", "init");
-    g(work, "remote", "add", "origin", bare); g(work, "push", "-q", "origin", "main");
+    g(work, "remote", "add", "origin", "https://127.0.0.1:1/acme/widgets.git");
     // default (real) emitSecurityEvent — flows to the dispatcher + ring + file sink.
-    await collectRepoActivity([{ path: work, fetch: true, prs: false }], { fetch: true, prs: false, window: 5 });
+    await collectRepoActivity([{ path: work, fetch: true, prs: false }], { fetch: true, prs: false, sinceDays: 7 });
     const ev = audit.recent(20).find((e) => e.type === "report_fetch");
     if (!ev) fail("live: report_fetch never reached the audit dispatcher");
+    if (ev!.reason !== "report: git fetch 127.0.0.1 (failed)") fail(`live: the reason must name the host and the outcome, got: ${ev!.reason}`);
     if (ev!.category !== "egress" || ev!.decision !== "allow" || ev!.severity !== "info") fail("live: audited event shape wrong");
     const ocsf = toOcsf(ev!);
     if (ocsf.category_uid !== 2 || ocsf.class_uid !== 2004) fail("live: OCSF mapping is not a Detection Finding");
     ok(`live: real git fetch → SecurityEvent ${ev!.id} (egress/allow) → OCSF Detection Finding a SOC can ingest`);
     console.log("     OCSF: " + JSON.stringify({ class_uid: ocsf.class_uid, disposition_id: ocsf.disposition_id, message: ocsf.message }));
   } finally {
-    rmSync(bare, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true });
   }
 } else {
   ok("live reach-out audit skipped (git not available)");

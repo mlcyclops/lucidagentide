@@ -12,6 +12,7 @@ use egui::{
     Shape, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
+use super::settle::Settling;
 use super::{Button, IconButton, surface};
 use crate::look::{Look, Part, look};
 use crate::paint::{Fill, fill_rect, paint_icon};
@@ -45,7 +46,8 @@ impl Scrim {
         }
     }
 
-    fn color(self, l: &Look) -> Color32 {
+    /// Its flat color, for a dialog that lays itself out.
+    pub fn color(self, l: &Look) -> Color32 {
         match self.part(l).rest.fills.first() {
             Some(Fill::Solid(c)) => *c,
             _ => Color32::TRANSPARENT,
@@ -61,6 +63,7 @@ pub struct Dialog<'a> {
     id: Id,
     name: &'a str,
     width: f32,
+    settling: Option<Settling>,
 }
 
 impl<'a> Dialog<'a> {
@@ -70,7 +73,15 @@ impl<'a> Dialog<'a> {
             id,
             name,
             width: 440.0,
+            settling: None,
         }
+    }
+
+    /// Its [`Settling`]: while that holds, its content is disabled, only its controls look it, and nothing asks
+    /// it to close. After its content moved it takes no press.
+    pub fn settling(mut self, rule: Settling) -> Self {
+        self.settling = Some(rule);
+        self
     }
 
     /// Its width; it never passes 90% of the window.
@@ -91,6 +102,14 @@ impl<'a> Dialog<'a> {
         }
         let l = look(ctx);
         let part = &l.dialog;
+        let held = self.settling.is_some_and(Settling::held);
+        let add = |ui: &mut Ui| {
+            let out = ui.scope(add);
+            if let Some(rule) = self.settling {
+                rule.painted(ui, out.response.rect);
+            }
+            out.inner
+        };
         let window = ctx.content_rect();
         let width = self.width.min(window.width() * 0.9);
         let area = Modal::default_area(self.id)
@@ -101,17 +120,26 @@ impl<'a> Dialog<'a> {
             .frame(Frame::NONE)
             .backdrop_color(Scrim::Dialog.color(l))
             .show(ctx, |ui| {
+                if held {
+                    ui.visuals_mut().disabled_alpha = 1.0;
+                    ui.disable();
+                }
                 surface(ui, part, &part.rest, |ui| {
                     ui.set_width(width - part.margin().sum().x);
+                    // A centered area offers only the room below its middle; ask for the full
+                    // height, or a tall dialog scrolls its buttons away.
+                    let max = (window.height() * 0.86 - part.margin().sum().y).max(0.0);
                     ScrollArea::vertical()
-                        .max_height((window.height() * 0.86 - part.margin().sum().y).max(0.0))
+                        .max_height(max)
+                        .min_scrolled_height(max)
                         .auto_shrink([false, true])
                         .show(ui, add)
                         .inner
                 })
                 .inner
             });
-        if out.should_close() {
+        // Asked either way: it also takes the Escape key.
+        if out.should_close() && !held {
             *open = false;
         }
         Some(out.inner)

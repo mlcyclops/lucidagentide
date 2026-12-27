@@ -8,8 +8,9 @@
 //! a folder for socket files of their own and run beside it. An engine can outlive its front door by a moment, and does
 //! not hold that lock: a note about each engine lies in the folder, and the noted one is asked whether it still runs.
 //!
-//! Two things exist only once. Their locks are taken when they are free, and an engine without one does without
-//! ([`OldEngine::not_shared`]): the folder's agent holders, and the port of the user's dictation server.
+//! Two things exist only once: the folder's agent holders, and the port of the user's dictation server. The first start
+//! of an engine takes their locks when they are free. A program that did not get one does without for its whole run
+//! ([`OldEngine::not_shared`]), also when the other LUCID ends: its agents wait for its own next start.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -68,14 +69,23 @@ const ANSWER: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub struct DataFolder {
     folder: PathBuf,
-    lock: Option<FileLock>,
-    holders: Option<FileLock>,
+    /// Asked for at the first start only; `None` before it.
+    holders: Option<Holders>,
     whisper: Option<FileLock>,
     /// The dictation server's port when another LUCID has the usual one. It stays for the run: the next engine finds and
     /// ends the server of one that was killed.
     whisper_port: Option<u16>,
     public_port: u16,
     nonce: String,
+    /// Dropped last: whoever gets it next finds the others free.
+    lock: Option<FileLock>,
+}
+
+/// Who has the folder's agent holders during this run.
+#[derive(Debug)]
+enum Holders {
+    Ours { _lock: FileLock },
+    AnotherLucid,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,12 +104,12 @@ impl DataFolder {
     pub fn new(folder: &Path, public_port: u16, nonce: &str) -> Self {
         Self {
             folder: folder.to_owned(),
-            lock: None,
             holders: None,
             whisper: None,
             whisper_port: None,
             public_port,
             nonce: nonce.to_owned(),
+            lock: None,
         }
     }
 
@@ -114,15 +124,12 @@ impl DataFolder {
     }
 }
 
-/// Whether this program has the lock of `group` in `folder`, taken now if it is free.
-fn has(lock: &mut Option<FileLock>, folder: &Path, group: &str) -> bool {
+/// The lock of `group` in `folder`, if it is free.
+fn take(folder: &Path, group: &str) -> Option<FileLock> {
     // A program that has just ended gives its locks back one after the other.
     const MOMENT: Duration = Duration::from_millis(50);
-    if lock.is_none() {
-        // Without a lock file it is the other one's: that costs little, and the opposite takes something away.
-        *lock = group_lock(folder, group, MOMENT).ok().flatten();
-    }
-    lock.is_some()
+    // Without a lock file it is the other one's: that costs little, and the opposite takes something away.
+    group_lock(folder, group, MOMENT).ok().flatten()
 }
 
 /// A port that is free now.
@@ -178,7 +185,13 @@ impl OldEngine for DataFolder {
     fn not_shared(&mut self) -> Vec<(&'static str, String)> {
         const PORT: &str = "LUCID_WHISPER_PORT";
         let mut env = Vec::new();
-        if !has(&mut self.holders, &self.folder, HOLDERS) {
+        let holders = self
+            .holders
+            .get_or_insert_with(|| match take(&self.folder, HOLDERS) {
+                Some(lock) => Holders::Ours { _lock: lock },
+                None => Holders::AnotherLucid,
+            });
+        if matches!(holders, Holders::AnotherLucid) {
             // The engine's own switch: its agents then end with it.
             env.push(("LUCID_LANE_HOLDERS", "0".to_owned()));
         }
@@ -187,10 +200,11 @@ impl OldEngine for DataFolder {
         // One for each user, whatever the data folder is.
         let user = std::env::home_dir().map(|home| home.join(".omp"));
         let group = format!("whisper-{port}");
-        if self.whisper_port.is_none()
-            && !user.is_some_and(|user| has(&mut self.whisper, &user, &group))
-        {
-            self.whisper_port = free_port().ok();
+        if self.whisper.is_none() && self.whisper_port.is_none() {
+            self.whisper = user.and_then(|user| take(&user, &group));
+            if self.whisper.is_none() {
+                self.whisper_port = free_port().ok();
+            }
         }
         if let Some(port) = self.whisper_port {
             env.push((PORT, port.to_string()));

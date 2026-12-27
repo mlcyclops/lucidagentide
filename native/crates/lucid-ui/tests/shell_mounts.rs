@@ -5,6 +5,8 @@
 //! What's new after an upgrade, the update card, the "Needs you" bell and the recovery
 //! supervisor. Snapshot evidence and a box audit of each.
 
+mod lockdown_off;
+
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -55,6 +57,9 @@ impl fmt::Debug for Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         lock(&self.calls).push(call);
         let data = match path.as_str() {

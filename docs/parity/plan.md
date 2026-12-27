@@ -57,12 +57,22 @@ the TypeScript engine, and a crate with its own tests does not change the status
 The modules that depend on omp, the gate or prompt assembly move last, unless ADR-R010 keeps them: `dev.ts`, a module with a value import from
 `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client, prompt
 assembly or the event log, a router that wires one, and a source that acts on a gate verdict or a trust label.
-The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`). How the Rust
-engine works with omp and the order of the cutover are not decided.
+The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`).
+
+### Order: the engine before the UI (ADR-R011)
+
+1. U0 and U1 (done).
+2. Engine waves C1 to C7 above.
+3. The "Moves last" modules that ADR-R010 does not keep.
+4. The cutover: one pull request per group of `engine-owners.json`, in ascending `step`, flips its `owner` to
+   `rust`. The group `agent` (the extensions' routes and `/api/tui/attach`) flips with `center`, in the same pull
+   request as the omp spawn: `lucid-engine` starts omp through `harness/launcher/lucid_acp.ts` with today's argv,
+   extension list and `MASTER_ENGINE_ENV`, every URL pointing at the public port.
+5. UI waves U2, U3 and U4.
 
 ## App and UI (r630, frmwrk, the Mac)
 
-Waves run in order; everything inside a wave runs at once.
+Waves run in order; everything inside a wave runs at once. U2 to U4 start after the engine cutover (ADR-R011).
 
 ### Wave U0: foundations (r630, integration lead)
 
@@ -81,10 +91,11 @@ Waves run in order; everything inside a wave runs at once.
 | Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
 | OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself is a `lucid-vault` row in modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
-| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts` | | `lucid-webview/` | r630, after ADR-R002 |
+| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts`, `preview_mute.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | none: ADR-R010 keeps both views | |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
+| One press, one answer | `collab/ask_press.ts` (a held key never answers a request) | 61 | `lucid-ui-kit/src/parts/settle.rs` | r630 |
 
 ### Wave U2: areas of `lucid-ui` (all parallel, after Skeleton, API client and Theme and kit)
 
@@ -95,7 +106,7 @@ rows belong to.
 | Area module | Source in `desktop/renderer/` (prefix globs) | Lines | Host |
 | --- | --- | --- | --- |
 | `shell` | `titlebar*`, `boot_*`, `status*`, `overlays`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 720 plus `app.ts` share | r630 |
-| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue*`, `timeline*`, `steps*`, `tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
+| `chat` | `composer_*`, `chat_*`, `left_out.ts`, `answer_*`, `queue*`, `timeline*`, `steps*`, `tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
 | `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,320 plus `app.ts` share | r630 |
 | `providers` | `provider_*`, `model_*`, `local_*`, `role_*`, `relogin`, `mcp_*` | 1,640 | r630 |
 | `vault` | `vault_*`, `secret_*` | 1,330 | r630 |
@@ -126,6 +137,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 | Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | kept (ADR-R010) | |
 | Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | kept (ADR-R010) | |
 | Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | kept (ADR-R010) | |
+| Old window beside the Rust app | `renderer/companion.ts` | 50 | kept (ADR-R010) | |
 
 ### Wave U4: shipping (after U2)
 

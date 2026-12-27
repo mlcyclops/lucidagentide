@@ -71,8 +71,8 @@ describe("clampToManaged (tier ceiling — user may go safer, never riskier)", (
     expect(clampToManaged("nope" as never, "T3")).toBe("T0");
     expect(clampToManaged(undefined, undefined)).toBe("T0");
   });
-  test("a garbage ceiling is treated as no ceiling (user's valid choice stands)", () => {
-    expect(clampToManaged("T3", "T9" as never)).toBe("T3");
+  test("a ceiling that is not a tier is the safest tier (T0)", () => {
+    expect(clampToManaged("T3", "T9" as never)).toBe("T0");
   });
 });
 
@@ -147,11 +147,11 @@ describe("parseRegistryPolicy (Windows GPO channel)", () => {
     expect(cfg.security?.loop?.maxAutoTier).toBe("T1");
     expect(cfg.models?.lock).toBe(true);
   });
-  test("0x0 dword is false; an invalid tier is dropped (fail-closed, not adopted)", () => {
+  test("0x0 dword is false; an invalid tier allows only T0", () => {
     const out = "k\r\n    AsksageOnly    REG_DWORD    0x0\r\n    ExecMaxAutoTier    REG_SZ    T9\r\n";
     const cfg = parseRegistryPolicy(out)!;
     expect(cfg.asksageOnly).toBe(false);
-    expect(cfg.security?.exec?.maxAutoTier).toBeUndefined();
+    expect(clampToManaged("T3", cfg.security?.exec?.maxAutoTier)).toBe("T0");
   });
   test("a `Json` blob is the base; flat values overlay it", () => {
     const out = [
@@ -278,7 +278,7 @@ import { afterEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __resetManagedCache, managedConfig, managedPolicyDamaged, managedRequireFipsBy, registryJsonDamaged, requireFipsFrom } from "./managed_config.ts";
+import { __resetManagedCache, __setWindowsFoldersForTest, managedConfig, managedPolicyDamaged, managedRequireFipsBy, registryJsonDamaged, requireFipsFrom } from "./managed_config.ts";
 
 describe("requireFips is the OR of every policy source (no source can turn it off)", () => {
   const ON: ManagedConfig = { security: { crypto: { requireFips: true } } };
@@ -303,6 +303,7 @@ describe("requireFips is the OR of every policy source (no source can turn it of
     if (saved.cfg === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved.cfg;
     if (saved.pd === undefined) delete process.env.ProgramData; else process.env.ProgramData = saved.pd;
     for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+    __setWindowsFoldersForTest(null);
     __resetManagedCache();
   });
   const policyFile = (dir: string, cfg: ManagedConfig): string => {
@@ -324,12 +325,12 @@ describe("requireFips is the OR of every policy source (no source can turn it of
     const root = mkdtempSync(join(tmpdir(), "lucid-fips-policy-"));
     roots.push(root);
     process.env.ProgramData = join(root, "ProgramData");
+    __setWindowsFoldersForTest({ programData: process.env.ProgramData, windows: "C:\\Windows" });
     policyFile(join(root, "ProgramData", "LucidAgentIDE"), ON);
     process.env.LUCID_MANAGED_CONFIG = policyFile(join(root, "user"), OFF);
     __resetManagedCache();
-    // The merged config still follows the first-file rule (pre-existing; ADR-0473 follow-up) ...
-    expect(managedConfig().config?.security?.crypto?.requireFips).toBe(false);
-    // ... but the requirement is read per source, so the machine mandate stands.
+    // The machine file is the policy, and the requirement is read per source as well.
+    expect(managedConfig().config?.security?.crypto?.requireFips).toBe(true);
     expect(managedRequireFipsBy().some((s) => s.includes("machine policy file"))).toBe(true);
   });
 });
@@ -342,6 +343,7 @@ describe("managedPolicyDamaged", () => {
     if (saved.cfg === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved.cfg;
     if (saved.pd === undefined) delete process.env.ProgramData; else process.env.ProgramData = saved.pd;
     for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+    __setWindowsFoldersForTest(null);
     __resetManagedCache();
   });
 
@@ -349,6 +351,7 @@ describe("managedPolicyDamaged", () => {
     const root = mkdtempSync(join(tmpdir(), "lucid-damaged-policy-"));
     roots.push(root);
     process.env.ProgramData = join(root, "ProgramData"); // the Windows machine file lives under it: absent here
+    __setWindowsFoldersForTest({ programData: process.env.ProgramData, windows: "C:\\Windows" });
     mkdirSync(join(root, "user"));
     const p = join(root, "user", "managed-config.json");
     process.env.LUCID_MANAGED_CONFIG = p;

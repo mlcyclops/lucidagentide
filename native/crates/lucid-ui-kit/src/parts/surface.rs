@@ -82,6 +82,19 @@ pub fn section<R>(
     open: &mut bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    section_sub(ui, title, "", count, open, add)
+}
+
+/// [`section`] with a quiet line beside the title (`.acc-head .sub`). With one, the accessible
+/// name is `title (count)`.
+pub fn section_sub<R>(
+    ui: &mut Ui,
+    title: &str,
+    sub: &str,
+    count: &str,
+    open: &mut bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     let l = look(ui.ctx());
     let face = if *open {
         &l.section.selected
@@ -94,7 +107,7 @@ pub fn section<R>(
     let out = egui::Frame::new().inner_margin(border).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.set_width(width - 2.0 * border);
-        header(ui, title, count, open);
+        header(ui, title, sub, count, open);
         open.then(|| {
             // `.acc-pad`.
             let pad = crate::look::MarginPx {
@@ -117,7 +130,7 @@ pub fn section<R>(
     out.inner
 }
 
-fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
+fn header(ui: &mut Ui, title: &str, sub: &str, count: &str, open: &mut bool) -> Response {
     const CHEVRON: f32 = 14.0;
     let l = look(ui.ctx());
     let part = &l.section_head;
@@ -128,8 +141,12 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| {
-        let name = format!("{title} {count}");
-        WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, name.trim_end())
+        let name = match (sub.is_empty(), count.is_empty()) {
+            (_, true) => title.to_owned(),
+            (true, false) => format!("{title} {count}"),
+            (false, false) => format!("{title} ({count})"),
+        };
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, name)
     });
     if resp.clicked() {
         *open = !*open;
@@ -164,11 +181,17 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
         right = at.left() - part.gap;
     }
     let g = title_style.one_line(ui.ctx(), title, l.txt, (right - inner.left()).max(0.0));
+    let after = inner.left() + g.size().x + part.gap;
     painter.galley(
         pos2(inner.left(), inner.center().y - g.size().y / 2.0),
         g,
         l.txt,
     );
+    if !sub.is_empty() {
+        let style = crate::type_scale::CAPTION;
+        let g = style.one_line(ui.ctx(), sub, l.txt_4, (right - after).max(0.0));
+        painter.galley(pos2(after, inner.center().y - g.size().y / 2.0), g, l.txt_4);
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

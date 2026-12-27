@@ -866,7 +866,7 @@ pub(crate) struct ProjectScan {
 
 /// Walk the project and collect external references.
 ///
-/// Stricter than the original: a locked run also reads markup files, counts every URL anywhere in a page or
+/// A locked run also reads markup files, counts every URL anywhere in a page or
 /// stylesheet and outside the comments of a script, and lists as not scanned a file that holds a NUL and a
 /// path the walk does not read. The scan refuses early and readably. What keeps a locked run off the network
 /// is the block [`HyperframesSpawn::network`] answers for.

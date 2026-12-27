@@ -1,7 +1,7 @@
 {
   "name": "lucidagentide-desktop",
   "private": true,
-  "version": "2.8.2-beta.4",
+  "version": "2.8.2-beta.5",
   "trustedDependencies": [
     "electron",
     "@resvg/resvg-js"
@@ -24,6 +24,7 @@
     "compile-lucid": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig ../harness/launcher/lucid_acp.ts --outfile ../bin/lucid && bun run natives",
     "compile-engine": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig dev.ts --outfile ../bin/lucid-engine --external '*.node' --external 'omp-legacy-pi-modules'",
     "build-holder": "bun run build/build-holder.ts",
+    "build-scanner": "bun run build/build-scanner.ts",
     "compile-sep": "bun run build/compile-sep.ts",
     "stage-mac": "bun run build/stage-mac-arch.ts",
     "compile-appcontainer": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig ../tools/appcontainer/lucid_appcontainer.ts --target=bun-windows-x64 --outfile ../bin/lucid-appcontainer.exe",

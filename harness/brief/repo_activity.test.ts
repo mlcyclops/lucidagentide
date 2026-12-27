@@ -76,6 +76,9 @@ describe("clean (untrusted-text hygiene)", () => {
     expect(clean("a|b")).toBe("a&#124;b"); // pipe → entity: table-safe, renders as `|`, no backslash escaping
     expect(clean("xxxxxxxxxx", 5)).toBe("xxxx…");
   });
+  test("www. makes no link wherever it stands", () => {
+    for (const s of ["_www.example.com", "xwww.example.com", "1WWW.example.com"]) expect(clean(s)).not.toMatch(/www\./i);
+  });
   test("empty → dash placeholder", () => expect(clean("")).toBe("-"));
 });
 
@@ -221,5 +224,37 @@ describe("foldActivity", () => {
     const md = renderRepoActivityAnnex([buildRepoActivity(raw)], { periodDays: 7 });
     expect(md).toContain("from the last 7 days");
     expect(md).not.toContain("\u2014");
+  });
+});
+
+// Commit subjects, author names, branch names and PR titles are plain text in the rendered report: the Reports
+// panel renders the brief with marked, and no link or image may come from repository text.
+describe("repository text renders as plain text", () => {
+  const md = "![pic](https://example.com/p.png) and [site](https://example.com/l) and https://example.org/z and <https://example.org/y>";
+  const raw: RepoRaw = {
+    label: "widget", path: "/r/widget", remoteUrl: "https://example.com/acme/widget.git", fetchOk: true,
+    branchLogs: [{ branch: "[b](https://example.com/b)", remote: false, log: `a1b2c3d\x1f[Ann](https://example.com/a)\x1f2026-12-20\x1f${md}` }],
+    numstat: "", nameStatus: "",
+    prJson: JSON.stringify([{ number: 4, title: md, author: { login: "[Bo](https://example.com/bo)" }, state: "OPEN", url: "https://example.com/pr/4", updatedAt: "2026-12-20" }]),
+    prStatus: "ok",
+  };
+  const act = buildRepoActivity(raw);
+
+  test("the annex has no link or image from a subject, author, branch or PR title", async () => {
+    const { marked } = await import("marked");
+    const html = await marked.parse(renderRepoActivityAnnex([act], { periodDays: 7 }));
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<a ");
+  });
+
+  test("the brief has no link or image from a commit subject or PR title", async () => {
+    const { marked } = await import("marked");
+    const noPrs = buildRepoActivity({ ...raw, prStatus: "skipped-off" });
+    for (const a of [act, noPrs]) {
+      const u = foldActivity(buildEngineeringUpdate({ label: "widget", progressMd: "", decisionsMd: "", sinceDate: "2026-12-01" }), [a], 7);
+      const html = await marked.parse(renderEngineeringBrief(u));
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain("<a ");
+    }
   });
 });
