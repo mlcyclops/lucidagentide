@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::old_window;
 use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
@@ -45,6 +46,7 @@ pub mod preview;
 pub mod providers;
 pub mod remote;
 pub mod repo_git;
+pub mod reports;
 pub mod settings;
 pub mod shell;
 pub mod skills_plugins;
@@ -82,6 +84,8 @@ pub enum AreaId {
     RepoGit,
     /// Remote agents and collaboration.
     Remote,
+    /// Engineering Reports, a dialog in the original.
+    Reports,
     /// The Meetings panel.
     Meetings,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
@@ -108,7 +112,7 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
@@ -123,6 +127,7 @@ impl AreaId {
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
+        Self::Reports,
         Self::Design,
         Self::Mascot,
         Self::Onboarding,
@@ -149,6 +154,7 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Reports => "reports",
             Self::Meetings => "meetings",
             Self::Preview => "preview",
             Self::AgentBuilder => "fleet/builder",
@@ -178,6 +184,7 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Reports => "Engineering Reports",
             Self::Meetings => "Meetings",
             Self::Preview => "Preview",
             Self::AgentBuilder => "Agent Builder",
@@ -207,6 +214,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Reports => "report",
             Self::Meetings => "calendar",
             Self::Preview => "eye",
             Self::Ide => "terminal",
@@ -288,6 +296,16 @@ pub trait Area: fmt::Debug {
     /// Metrics rail slot: one tile in the right inspector (the Jobs tile). The shell calls it
     /// for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
     fn metrics_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
+    /// Docks the area floats over the page (`.share-dock`), drawn every frame whatever area is
+    /// open. `window` is the whole window. Returns where they are. The default draws nothing.
+    fn docks_ui(&mut self, _ui: &mut Ui, _window: Rect, _ctx: &AreaCtx<'_>) -> Vec<Rect> {
+        Vec::new()
+    }
+
+    /// Status bar slot, laid out from the right: what the area has minimized. The shell calls it
+    /// for every area each frame, last [`AreaId::ALL`] entry first; the default draws nothing.
+    fn status_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
 
     /// Asked every frame for every area, drawn or not: true asks the shell to float this area
     /// (a dialog shown whatever area is active, as the vault's agent credential request). The
@@ -615,6 +633,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::SkillsPlugins => skills_plugins::area(),
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
+        AreaId::Reports => reports::area(),
         AreaId::Remote => remote::area(),
         AreaId::Meetings => meetings::area(),
         AreaId::Preview => preview::area(),
@@ -769,6 +788,17 @@ impl<'a> AreaCtx<'a> {
     /// Takes how the relaunch `ticket` names ended, once it did. Handed out once.
     pub fn relaunch_result(&self, ticket: RelaunchTicket) -> Option<RelaunchOutcome> {
         self.requests.relaunch_results.borrow_mut().remove(&ticket)
+    }
+
+    /// Whether what is not ported opens in the old window.
+    pub fn old_window(&self) -> bool {
+        self.requests.has_old_window()
+    }
+
+    /// Whether this build has the area `id` in the old window.
+    pub(crate) fn in_old_window(&self, id: AreaId) -> bool {
+        let without = self.requests.old_window.get();
+        without.is_some_and(|w| !w.contains(&id))
     }
 
     /// The active palette, for token colors (`palette().color("accent")`).
@@ -1003,9 +1033,27 @@ pub struct Requests {
     recovery: RefCell<Vec<RecoveryMsg>>,
     /// The startup recovery is restoring the previous session.
     restoring: Cell<bool>,
+    /// What is not ported opens in the old window ([`crate::old_window`]).
+    /// `Some`: with the areas this build does not have.
+    old_window: Cell<Option<&'static [AreaId]>>,
 }
 
 impl Requests {
+    /// Whether what is not ported opens in the old window.
+    pub(crate) fn has_old_window(&self) -> bool {
+        self.old_window.get().is_some()
+    }
+
+    /// Raises `event` for every area at the start of the next frame.
+    pub(crate) fn raise(&self, event: ShellEvent) {
+        self.events.borrow_mut().push(event);
+    }
+
+    /// Says whether the app offers the old window, and which areas this build does not have.
+    pub(crate) fn set_old_window(&self, without: Option<&'static [AreaId]>) {
+        self.old_window.set(without);
+    }
+
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
@@ -1194,7 +1242,7 @@ pub trait Engine: fmt::Debug {
 }
 
 /// A turn stream an area asks for ([`Engine::stream`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum StreamCall {
     /// Send a prompt and stream its turn (`sendPrompt`, `POST /api/chat`).
@@ -1214,6 +1262,21 @@ pub enum StreamCall {
         /// The JSON request body.
         body: String,
     },
+}
+
+/// As [`EngineCall`]'s: a [`StreamCall::Lines`] body can carry an invite link.
+impl fmt::Debug for StreamCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Send(prompt) => f.debug_tuple("Send").field(prompt).finish(),
+            Self::Attach { turn_id } => f.debug_struct("Attach").field("turn_id", turn_id).finish(),
+            Self::Lines { path, body } => f
+                .debug_struct("Lines")
+                .field("path", path)
+                .field("body_len", &body.len())
+                .finish(),
+        }
+    }
 }
 
 /// One thing an [`EngineStream`] delivered.
@@ -1459,9 +1522,13 @@ impl Area for NotPorted {
         self.id
     }
 
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.heading(self.id.title());
-        not_ported_note(ui, self.id.title());
+        let open = format!("Open {}", self.id.title());
+        let place = old_window::of_area(self.id);
+        if place.is_none_or(|p| !old_window::button_to(ui, ctx, &open, p)) {
+            not_ported_note(ui, self.id.title());
+        }
     }
 }
 
@@ -1532,6 +1599,7 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "reports",
             "meetings",
             "preview",
             "fleet/builder",

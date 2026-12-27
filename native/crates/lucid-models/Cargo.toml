@@ -13,10 +13,15 @@ publish.workspace = true
 [dependencies]
 lucid-base.workspace = true
 lucid-policy.workspace = true
+lucid-vault.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 url = "2"
 regex = "1"
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

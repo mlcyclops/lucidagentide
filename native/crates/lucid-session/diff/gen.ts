@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential fixture generator: runs the original desktop/*.ts modules and records inputs and outputs.
 // Regenerate from the repo root: bun native/crates/lucid-session/diff/gen.ts
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -31,6 +34,8 @@ const fail = await import(d("tool_failure.ts"));
 const { toolInput, toolIntent } = await import(d("tool_input.ts"));
 const pend = await import(d("turn_pending.ts"));
 const { LiveTurn } = await import(d("turn_recovery.ts"));
+const ij = await import(d("interject_store.ts"));
+const { HEALTH_PROBE_NOTE } = await import(d("health_watch.ts"));
 
 type Case = { in: unknown; out: unknown };
 const fx: Record<string, Case[]> = {};
@@ -354,6 +359,49 @@ for (const sc of trScen) {
   probes.push({ subscribers: t.subscriberCount, running: t.running });
   add("live_turn", { scenario: sc }, { logs, probes });
 }
+
+// ---------- interject_store ----------
+// A text is a string, or [unit, count, suffix] for long ones.
+type IText = string | [string, number, string];
+type IOp = { op: string; t?: string; from?: string; name?: string; text?: IText; state?: { running: boolean | null; live: boolean }; key?: number };
+const itext = (t: IText) => (typeof t === "string" ? t : t[0].repeat(t[1]) + t[2]);
+const add8 = (t: string): IOp[] => Array.from({ length: 8 }, (_, i) => ({ op: "add", t, text: `n${i}` }));
+const peer8 = (t: string): IOp[] => Array.from({ length: 8 }, (_, i) => ({ op: "peer", t, from: "c", name: "n", text: `p${i}` }));
+const iScen: IOp[][] = [
+  [{ op: "add", t: "master", text: "  first  " }, { op: "add", t: " master ", text: "second" }, { op: "count", t: "master" }, { op: "drain", t: "master" }, { op: "drain", t: "master" }, { op: "count", t: "master" }],
+  ["", "  ", "\u0085", "\uFEFF"].map((t) => ({ op: "add", t, text: "x" })),
+  ["", " \n\t ", "\uFEFF", "\u0085", "\u00a0a\u2028"].map((text) => ({ op: "add", t: "m", text })).concat([{ op: "drain", t: "m" } as any]),
+  [{ op: "add", t: "m", text: ["x", 4000, ""] }, { op: "add", t: "m", text: ["y", 4001, ""] }, { op: "add", t: "m", text: ["\u{1F600}", 2000, ""] }, { op: "add", t: "m", text: ["\u{1F600}", 2000, "a"] }, { op: "add", t: "m", text: [" ", 3, "z"] }, { op: "count", t: "m" }],
+  [...add8("l"), { op: "add", t: "l", text: "ninth" }, { op: "add", t: "k", text: "other" }, { op: "drain", t: "l" }, { op: "add", t: "l", text: "again" }],
+  [null, false, true].flatMap((running) => [true, false].map((live) => ({ op: "add", t: "s", text: "v", state: { running, live } }) as IOp)).concat([{ op: "drain", t: "s" }]),
+  [{ op: "add", t: "s", text: "", state: { running: null, live: true } }, { op: "add", t: "", text: "x", state: { running: null, live: true } }, ...add8("f"), { op: "add", t: "f", text: "x", state: { running: false, live: true } }],
+  [{ op: "add", t: "m", text: HEALTH_PROBE_NOTE }, { op: "add", t: "m", text: "one" }, { op: "add", t: "m", text: HEALTH_PROBE_NOTE + " not quite" }, { op: "add", t: "m", text: "two\nlines" }, { op: "carry", t: "m" }, { op: "carry", t: "m" }],
+  [{ op: "add", t: "m", text: HEALTH_PROBE_NOTE }, { op: "carry", t: " m " }, { op: "count", t: "m" }],
+  [{ op: "add", t: "b", text: "operator" }, { op: "peer", t: " b ", from: " a ", name: "  ", text: "  hi  " }, { op: "peer", t: "b", from: "a", name: "alpha", text: "again" }, { op: "drainPeer", t: "b" }, { op: "drainPeer", t: "b" }, { op: "count", t: "b" }],
+  [{ op: "peer", t: "", from: "a", text: "x" }, { op: "peer", t: "b", from: " ", text: "x" }, { op: "peer", t: "a", from: " a ", text: "x" }, { op: "peer", t: "b", from: "a", text: " " }, { op: "peer", t: "b", from: "a", text: ["x", 4001, ""] }, { op: "peer", t: "a", from: "a", text: "" }],
+  [...peer8("q"), { op: "peer", t: "q", from: "c", name: "n", text: "ninth" }, { op: "expect", t: "q", from: "a", key: 1 }, { op: "peer", t: "q", from: "a", name: "A", text: "through" }, { op: "take", key: 1 }],
+  [{ op: "peer", t: "a", from: "b", name: "beta", text: "1" }, { op: "peer", t: "a", from: "m", name: "main", text: "2" }, { op: "peer", t: "a", from: "b", name: "beta", text: "3" }, { op: "await", t: "a", from: " b " }, { op: "await", t: "a", from: "b" }, { op: "await", t: "a", from: "b" }, { op: "drainPeer", t: "a" }],
+  [{ op: "expect", t: "a", from: "c", key: 1 }, { op: "expect", t: "a", from: "b", key: 2 }, { op: "expect", t: "a", from: "b", key: 3 }, { op: "peer", t: "a", from: "b", name: "n", text: "one" }, { op: "take", key: 2 }, { op: "take", key: 3 }, { op: "take", key: 1 }, { op: "peer", t: "a", from: "b", name: "n", text: "late" }, { op: "drainPeer", t: "a" }],
+  [{ op: "await", t: "", from: "b" }, { op: "await", t: "a", from: " " }, { op: "await", t: "a", from: "b" }],
+];
+for (const ops of iScen) {
+  ij.__resetInterjects();
+  const pending = new Map<number, Promise<unknown>>();
+  const res: unknown[] = [];
+  for (const o of ops) {
+    if (o.op === "add") res.push(ij.addInterject(o.t!, itext(o.text!), o.state));
+    else if (o.op === "drain") res.push(ij.drainInterjects(o.t!));
+    else if (o.op === "carry") res.push(ij.carryPendingNotes(o.t!));
+    else if (o.op === "count") res.push(ij.pendingInterjectCount(o.t!));
+    else if (o.op === "peer") res.push(ij.addPeerNote(o.t!, o.from!, o.name ?? "", itext(o.text!)));
+    else if (o.op === "drainPeer") res.push(ij.drainPeerNotes(o.t!));
+    else if (o.op === "await") res.push(await ij.awaitPeerReply(o.t!, o.from!, 0));
+    else if (o.op === "expect") pending.set(o.key!, ij.awaitPeerReply(o.t!, o.from!, 5));
+    else res.push(await pending.get(o.key!)!);
+  }
+  add("interject_store", { ops }, res);
+}
+ij.__resetInterjects();
 
 // ---------- write ----------
 const out = join(here, "..", "tests", "fixtures", "differential.json");

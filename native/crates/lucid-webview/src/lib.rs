@@ -23,5 +23,6 @@ pub mod nav;
 pub mod policy;
 pub mod sandbox;
 pub mod views;
+pub mod window;
 #[cfg(any(test, target_os = "linux"))]
 mod wire;
