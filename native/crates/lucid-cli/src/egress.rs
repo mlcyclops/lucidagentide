@@ -7,18 +7,15 @@
 //! The proxy runs in this program, not in omp. It never asks: only what the rules allow passes. When it
 //! cannot be started the caller starts omp without a network.
 
-use std::collections::HashSet;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lucid_base::repo_root::join_path;
 use lucid_policy::egress_proxy::{
-    Bind, BlockAudit, EgressProxy, Options, ProxyEvent, block_audit, live_decide,
+    Bind, BlockAudit, Options, audit_sink, ensure_egress_proxy, stop_egress_proxy,
 };
 use lucid_policy::managed_config::managed_config;
-use lucid_policy::network_whitelist::WhitelistContext;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -79,31 +76,29 @@ fn ocsf(audit: &BlockAudit, id: &str, ms: u64, host: &str, org: Option<&str>) ->
     })
 }
 
-/// Writes one audit line per refused host. A host is written once however often it is asked for, so a
-/// program that asks in a loop does not fill the trail.
+/// The audit file: one line per refused host. The proxy reports a host once however often it is asked
+/// for, so a program that asks in a loop does not fill the file.
 #[derive(Debug)]
-pub struct AuditSink {
+pub struct AuditFile {
     /// The file, or `None` when the managed policy turns logging off.
     path: Option<String>,
     host: String,
     org: Option<String>,
-    seen: Mutex<HashSet<String>>,
     count: AtomicU64,
 }
 
-impl AuditSink {
-    /// A sink that appends to `path`; `None` writes nothing.
+impl AuditFile {
+    /// A file at `path`; `None` writes nothing.
     pub fn new(path: Option<String>, org: Option<String>) -> Self {
         Self {
             path,
             host: host_name(),
             org,
-            seen: Mutex::new(HashSet::new()),
             count: AtomicU64::new(0),
         }
     }
 
-    /// The sink of this machine: the file of [`audit_path`], the organization of the managed policy, and
+    /// The file of this machine: the one of [`audit_path`], the organization of the managed policy, and
     /// nothing at all when that policy turns logging off.
     pub fn live(env: &Env, home: &str) -> Self {
         let config = managed_config().policy.config();
@@ -115,18 +110,10 @@ impl AuditSink {
         Self::new((!off).then(|| audit_path(env, home)), org)
     }
 
-    /// Takes one decision of the proxy. An allowed request and a host already written are passed over.
-    /// A line that cannot be written changes nothing: the request stays refused.
-    pub fn observe(&self, event: &ProxyEvent) {
-        let Some(audit) = block_audit(event) else {
-            return;
-        };
-        let new = self
-            .seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(audit.host.clone());
-        let (true, Some(path)) = (new, self.path.as_deref()) else {
+    /// Appends the line of one refusal. A line that cannot be written changes nothing: the request stays
+    /// refused.
+    pub fn write(&self, audit: &BlockAudit) {
+        let Some(path) = self.path.as_deref() else {
             return;
         };
         let ms = SystemTime::now()
@@ -138,7 +125,7 @@ impl AuditSink {
             "{:016x}",
             (ms << 22) | (u64::from(std::process::id() & 0x3ff) << 12) | (n & 0xfff)
         );
-        let line = ocsf(&audit, &id, ms, &self.host, self.org.as_deref());
+        let line = ocsf(audit, &id, ms, &self.host, self.org.as_deref());
         let _ = append(path, &format!("{line}\n"));
     }
 }
@@ -154,41 +141,34 @@ fn append(path: &str, line: &str) -> std::io::Result<()> {
     file.write_all(line.as_bytes())
 }
 
-/// A running proxy. Dropping it ends it.
-#[derive(Debug)]
-pub struct Mediated {
-    /// What the sandbox steers the child with.
-    pub sandbox: SandboxProxy,
-    _proxy: EgressProxy,
-}
-
-/// Starts the proxy on `runtime` with the live rules, DNS on port 53 when that can be bound, and `sink`
-/// told of every decision. `None` when it cannot be started: the caller then starts without a network.
-/// The proxy serves while `runtime` runs, which it does while the child is waited for.
-pub fn start(runtime: &Runtime, sink: Arc<AuditSink>) -> Option<Mediated> {
-    let mut options = Options::new(live_decide(WhitelistContext::default()));
-    options.on_event = Some(Arc::new(move |event| sink.observe(event)));
+/// Starts the proxy of this process on `runtime` with the live rules, DNS on port 53 when that can be
+/// bound, and the first refusal of each host written to `file`. `None` when it cannot be started: the
+/// caller then starts without a network. The proxy serves while `runtime` runs, which it does while the
+/// child is waited for.
+pub fn start(runtime: &Runtime, file: AuditFile) -> Option<SandboxProxy> {
+    let options = Options::live(Some(audit_sink(move |audit| file.write(audit))));
     let bind = Bind {
         dns_port: 53,
         ..Bind::default()
     };
-    let proxy = runtime.block_on(EgressProxy::start(options, bind)).ok()?;
-    let at = proxy.endpoint();
-    // The proxy's `resolv.conf` is of use only when it answers on the port a resolver asks.
-    let resolv_conf_path =
-        (at.dns_port == 53).then(|| at.resolv_conf.to_string_lossy().into_owned());
-    Some(Mediated {
-        sandbox: SandboxProxy {
-            http_proxy_url: at.http_proxy_url.clone(),
-            resolv_conf_path,
-        },
-        _proxy: proxy,
+    let at = runtime.block_on(ensure_egress_proxy(options, bind))?;
+    Some(SandboxProxy {
+        // The proxy's `resolv.conf` is of use only when it answers on the port a resolver asks.
+        resolv_conf_path: at
+            .resolv_conf_to_bind()
+            .map(|file| file.to_string_lossy().into_owned()),
+        http_proxy_url: at.http_proxy_url,
     })
+}
+
+/// Ends the proxy of this process and removes its `resolv.conf`.
+pub fn stop(runtime: &Runtime) {
+    runtime.block_on(stop_egress_proxy());
 }
 
 #[cfg(test)]
 mod tests {
-    use lucid_policy::egress_proxy::{Action, Channel, ProxyDecision};
+    use lucid_policy::egress_proxy::{Action, Channel, ProxyDecision, ProxyEvent, block_audit};
 
     use super::*;
 
@@ -208,10 +188,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("lucid-cli-egress-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("deep")
-            .join("audit.jsonl")
-            .to_string_lossy()
-            .into_owned()
+        let file = dir.join("deep").join("audit.jsonl");
+        file.to_string_lossy().into_owned()
     }
 
     fn lines(path: &str) -> Vec<Value> {
@@ -226,28 +204,24 @@ mod tests {
         let named = Env::from([("LUCID_AUDIT_PATH".to_owned(), " /var/a.jsonl ".to_owned())]);
         assert_eq!(audit_path(&named, "/home/u"), "/var/a.jsonl");
         let blank = Env::from([("LUCID_AUDIT_PATH".to_owned(), "  ".to_owned())]);
-        assert_eq!(
-            audit_path(&blank, "/home/u"),
-            "/home/u/.omp/lucid-audit.jsonl"
-        );
-        assert_eq!(
-            audit_path(&Env::new(), "/home/u"),
-            "/home/u/.omp/lucid-audit.jsonl"
-        );
+        let own = "/home/u/.omp/lucid-audit.jsonl";
+        assert_eq!(audit_path(&blank, "/home/u"), own);
+        assert_eq!(audit_path(&Env::new(), "/home/u"), own);
     }
 
     // desktop/egress_audit.test.ts: one event per refused host, none for an allowed request.
     #[test]
     fn a_refused_host_is_written_once_and_an_allowed_request_never() {
         let path = scratch("once");
-        let sink = AuditSink::new(Some(path.clone()), Some("Acme".to_owned()));
-        sink.observe(&event(Channel::Connect, Action::Allow, "ok.example"));
+        let file = AuditFile::new(Some(path.clone()), Some("Acme".to_owned()));
+        let sink = audit_sink(move |audit| file.write(audit));
+        sink(&event(Channel::Connect, Action::Allow, "ok.example"));
         assert_eq!(lines(&path), Vec::<Value>::new());
         for _ in 0..3 {
-            sink.observe(&event(Channel::Dns, Action::Deny, "evil.example"));
+            sink(&event(Channel::Dns, Action::Deny, "evil.example"));
         }
-        sink.observe(&event(Channel::Connect, Action::Deny, "evil.example"));
-        sink.observe(&event(Channel::Connect, Action::Deny, "other.example"));
+        sink(&event(Channel::Connect, Action::Deny, "evil.example"));
+        sink(&event(Channel::Connect, Action::Deny, "other.example"));
         let written = lines(&path);
         assert_eq!(written.len(), 2, "{written:?}");
         let first = &written[0];
@@ -301,10 +275,11 @@ mod tests {
     }
 
     #[test]
-    fn a_sink_without_a_file_and_a_file_that_cannot_be_written_change_nothing() {
-        AuditSink::new(None, None).observe(&event(Channel::Dns, Action::Deny, "evil.example"));
-        let sink = AuditSink::new(Some("/proc/lucid-cli/no/audit.jsonl".to_owned()), None);
-        sink.observe(&event(Channel::Dns, Action::Deny, "evil.example"));
+    fn no_file_and_a_file_that_cannot_be_written_change_nothing() {
+        let refused = block_audit(&event(Channel::Dns, Action::Deny, "evil.example"));
+        let refused = refused.expect("a refusal");
+        AuditFile::new(None, None).write(&refused);
+        AuditFile::new(Some("/proc/lucid-cli/no/audit.jsonl".to_owned()), None).write(&refused);
     }
 
     #[test]
@@ -313,13 +288,13 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime");
-        let sink = Arc::new(AuditSink::new(None, None));
-        let mediated = start(&rt, sink).expect("a loopback proxy starts");
-        let url = &mediated.sandbox.http_proxy_url;
+        let proxy = start(&rt, AuditFile::new(None, None)).expect("a loopback proxy starts");
+        let url = &proxy.http_proxy_url;
         assert!(url.starts_with("http://127.0.0.1:"), "{url}");
         // Port 53 needs a privilege a test run does not have; with it the file is named and is there.
-        if let Some(file) = &mediated.sandbox.resolv_conf_path {
+        if let Some(file) = &proxy.resolv_conf_path {
             assert!(std::path::Path::new(file).exists(), "{file}");
         }
+        stop(&rt);
     }
 }

@@ -34,7 +34,7 @@ use crate::start_folder::{in_workspace, is_js_space, lucid_start, resolve};
 
 mod live;
 
-pub use live::{acp_here, rpc_here, session_here};
+pub use live::start_here;
 
 /// What the user reads when there is no omp, without the program's prefix.
 pub const NO_OMP: &str = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
@@ -356,7 +356,7 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     let (attended, rest) = attended(&env, passthru);
     let (wanted, rest) = engine_wanted(&env, &rest);
     // Only after the check before a start passed.
-    let mut engine = if wanted {
+    let mut engine = if wanted && !crate::attach::engine_off(&env) {
         (host.attach)(&env, err)
     } else {
         None
@@ -462,6 +462,21 @@ pub fn run_rpc(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut dyn
         env: &env,
     };
     exec_gated(&gated, host, err)
+}
+
+/// The run `argv` asks for, one of the three: `acp [--isolate]`, `--mode rpc ..` with the whole argv
+/// handed on, else the session, whose own word (`session`, or the older one) is not omp's.
+pub fn run_argv(argv: &[String], env: Env, host: &Host<'_>, err: &mut dyn Write) -> i32 {
+    let word = |i: usize| argv.get(i).map(String::as_str);
+    match word(0) {
+        Some("acp") if argv[1..].iter().any(|a| a == "--isolate") => {
+            run_acp(Isolate::Yes, env, host, err)
+        }
+        Some("acp") => run_acp(Isolate::No, env, host, err),
+        Some("--mode") if word(1) == Some("rpc") => run_rpc(argv, env, host, err),
+        Some("session" | crate::cli::OLD_SESSION) => run_session(&argv[1..], env, host, err),
+        _ => run_session(argv, env, host, err),
+    }
 }
 
 #[cfg(test)]

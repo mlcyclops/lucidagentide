@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Which mode an argv is (port of `main` in `harness/launcher/lucid_acp.ts`). The session, `acp`,
-//! `--mode rpc`, `check`, `stats`, `hub` and the help are run here; `job`, `herd`, `kb`, `agent-firewall`
+//! `--mode rpc`, `check`, `job`, `stats`, `hub` and the help are run here; `herd`, `kb`, `agent-firewall`
 //! and `browser-relay native-host` are passed on to the TypeScript launcher.
 
 use std::ffi::OsString;
@@ -44,8 +44,6 @@ pub const AGENT_FIREWALL_USAGE: &str = "usage: lucid agent-firewall --conn <id>\
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Delegated {
-    /// `lucid job ..`.
-    Job,
     /// `lucid herd [args]`.
     Herd,
     /// `lucid kb ..`.
@@ -77,6 +75,8 @@ pub enum Mode {
     Rpc,
     /// `lucid check`.
     Check,
+    /// `lucid job ..`.
+    Job,
     /// Run by the TypeScript launcher.
     Delegate(Delegated),
 }
@@ -104,7 +104,7 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
         "stats" => return Mode::Stats,
         "kb" => Delegated::Kb,
         "hub" => return Mode::Hub,
-        "job" => Delegated::Job,
+        "job" => return Mode::Job,
         "herd" => Delegated::Herd,
         // The second is the launcher's older word for it, still accepted.
         "session" | OLD_SESSION => return Mode::Session,
@@ -118,7 +118,7 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
 }
 
 /// The word the TypeScript launcher knows the explicit session by.
-const OLD_SESSION: &str = "tui";
+pub(crate) const OLD_SESSION: &str = "tui";
 
 /// Run `lucid` with `argv` (the arguments after the program name) and return its exit code.
 ///
@@ -148,6 +148,17 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             )
         }
         Mode::Session | Mode::Acp | Mode::Rpc => start(&text, argv, err),
+        Mode::Job => {
+            let home = std::env::home_dir().unwrap_or_default();
+            crate::job::run_here(
+                &text[1..],
+                &process_env(),
+                &home.to_string_lossy(),
+                repo_root(),
+                out,
+                err,
+            )
+        }
         Mode::Delegate(_) => delegate::run(argv, err),
     }
 }
@@ -155,23 +166,8 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
 /// The session, `acp` or `--mode rpc` of `text`, which is `argv` as text.
 #[cfg(unix)]
 fn start<S: AsRef<str>>(text: &[S], _argv: &[OsString], err: &mut dyn Write) -> i32 {
-    use crate::run::{Isolate, acp_here, rpc_here, session_here};
-
     let words: Vec<String> = text.iter().map(|a| a.as_ref().to_owned()).collect();
-    match mode(text) {
-        Mode::Acp if words[1..].iter().any(|a| a == "--isolate") => acp_here(Isolate::Yes, err),
-        Mode::Acp => acp_here(Isolate::No, err),
-        Mode::Rpc => rpc_here(&words, err),
-        // The word that names the session is not omp's.
-        _ if matches!(
-            text.first().map(AsRef::as_ref),
-            Some("session" | OLD_SESSION)
-        ) =>
-        {
-            session_here(&words[1..], err)
-        }
-        _ => session_here(&words, err),
-    }
+    crate::run::start_here(&words, err)
 }
 
 /// Windows keeps the TypeScript launcher for the runs that start omp (ADR-R012 point 1).
@@ -287,7 +283,7 @@ mod tests {
     fn the_other_subcommands_route_to_their_handlers() {
         assert_eq!(mode(&["check"]), Mode::Check);
         assert_eq!(mode(&["kb", "list", "--json"]), D(Delegated::Kb));
-        assert_eq!(mode(&["job", "wake", "j1"]), D(Delegated::Job));
+        assert_eq!(mode(&["job", "wake", "j1"]), Mode::Job);
         assert_eq!(mode(&["herd"]), D(Delegated::Herd));
         assert_eq!(mode(&["stats", "--json"]), Mode::Stats);
     }

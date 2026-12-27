@@ -10,16 +10,24 @@
 //! builds the same folders ([`World`]), fills the placeholders in ([`Case`]), runs the mode ([`launch`]) and
 //! compares what it saw, with the placeholders back in ([`normalised`]), with the file.
 //!
-//! The run itself is not in this crate yet, so the test of each mode is ignored. The checks of the files and of
-//! the helpers run now.
+//! The run is `lucid_cli::run` with the test's own scanner, sandbox, proxy, engine and spawn behind its `Host`.
+//! This program may refuse or protect more than the TypeScript launcher and never less: [`judge`] sorts every
+//! difference into one of the kinds this program is known to be stricter in, or counts it as looser, and
+//! [`this_program_is_never_looser_than_the_typescript_launcher`] fails on the first looser one.
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
-use lucid_cli::cli::{Delegated, Mode, mode};
+use lucid_cli::cli::{Mode, mode};
+use lucid_cli::policy::{EngineKind, cli_master_session};
+use lucid_cli::preflight::resolve_scanner_env;
 use lucid_cli::repo::Env;
+use lucid_cli::run::{Engine, Host, run_argv};
+use lucid_cli::sandbox::{ResolveOpts, SandboxProxy, resolve_backend};
+use lucid_cli::signals::Ended;
 use serde_json::{Map, Value, json};
 
 /// The golden files.
@@ -343,33 +351,297 @@ fn expected(file: &Value) -> Value {
     json!({ "calls": file["calls"], "spawn": file["spawn"], "stderr": lines, "exit": file["exit"] })
 }
 
-/// Runs `case` in `world` with this crate's launcher, its spawn, scanner probe, sandbox, proxy and engine replaced
-/// as `case.stubs` says, and returns what it did.
-///
-/// The run (`src/run.rs`) is not in this crate yet. The change that adds it writes this body and takes the
-/// `#[ignore]` off the tests of the modes.
-fn launch(case: &Case, world: &World) -> Observed {
-    unimplemented!(
-        "{} in {}: this crate cannot run a session, `acp` or `--mode rpc` yet",
-        case.mode,
-        world.root
-    )
+/// The folder the stand-in sandbox program is found in.
+const PROGRAMS: &str = "/usr/bin";
+
+/// The engine a case's stub stands for, as the attach hands it to the run: the reply's variables, what the
+/// session loads for the reply's capabilities, and the line the attach prints for that kind of engine. The
+/// attach itself is compared with the TypeScript in `tests/engine.rs`.
+fn engine<'a>(reply: &Value, detach: Box<dyn FnMut() + 'a>) -> Engine<'a> {
+    let can = |name: &str| reply["capabilities"][name] == json!(true);
+    let kind = EngineKind {
+        window: can("browser"),
+        creator: can("creator"),
+        code_graph: can("codeGraphAgent"),
+    };
+    let notice = if kind.window {
+        "[lucid] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n"
+    } else {
+        "[lucid] engine is headless: browser and request_secret tools are off\n"
+    };
+    Engine {
+        env: string_map(&reply["env"]),
+        session: cli_master_session(kind).session,
+        notices: vec![notice.to_owned()],
+        detach,
+    }
 }
 
-/// The test of one mode.
-fn compare(mode: &str) {
+/// Runs `case` in `world` with this crate's launcher, its spawn, scanner probe, sandbox, proxy and engine replaced
+/// as `case.stubs` says, and returns what it did.
+fn launch(case: &Case, world: &World) -> Observed {
+    let calls = RefCell::new(Vec::new());
+    let call = |name: &str| calls.borrow_mut().push(name.to_owned());
+    let spawned = RefCell::new(None);
+    let stubs = &case.stubs;
+    let host = Host {
+        repo: &world.repo,
+        home: &world.home,
+        cwd: &case.cwd,
+        data_root: None,
+        probe: &|env| {
+            call("preflight");
+            // The launcher's own step before the probe, which the exporter runs too.
+            resolve_scanner_env(env, &world.repo, &world.home);
+            stubs.preflight.clone()
+        },
+        attach: &|_, err| {
+            call("attach");
+            let Some(reply) = &stubs.engine else {
+                let line = "[lucid] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools\n";
+                err.write_all(line.as_bytes()).expect("stderr");
+                return None;
+            };
+            Some(engine(reply, Box::new(|| call("detach"))))
+        },
+        watch: &|| {},
+        sandbox: &|_| {
+            resolve_backend(&ResolveOpts {
+                platform: "linux",
+                require_isolation: stubs.sandbox == Sandbox::Required,
+                which: &|_| stubs.sandbox == Sandbox::Bwrap,
+                probe: Some(&|_| true),
+            })
+        },
+        program: &|name, _| Some(format!("{PROGRAMS}/{name}")),
+        proxy: &|| {
+            call("proxy");
+            stubs.proxy.map(|port| SandboxProxy {
+                http_proxy_url: format!("http://127.0.0.1:{port}"),
+                resolv_conf_path: None,
+            })
+        },
+        spawn: &|launch| {
+            call("spawn");
+            *spawned.borrow_mut() = Some(Spawned {
+                cmd: launch.cmd.clone(),
+                args: launch.args.clone(),
+                cwd: launch.cwd.clone(),
+                env: launch.env.clone(),
+            });
+            Ok(Ended::Code(0))
+        },
+    };
+    let mut stderr = Vec::new();
+    let exit = run_argv(&case.argv, case.env.clone(), &host, &mut stderr);
+    Observed {
+        calls: calls.into_inner(),
+        spawn: spawned.into_inner(),
+        stderr: String::from_utf8(stderr).expect("stderr is text"),
+        exit,
+    }
+}
+
+/// How this program differs from the TypeScript launcher in one mode.
+#[derive(Debug, Default)]
+struct Judged {
+    /// The kinds of difference in which this program refuses or protects more.
+    stricter: BTreeSet<&'static str>,
+    /// Every other difference: this program does something the TypeScript launcher does not, or the two
+    /// differ in a way no stricter kind explains.
+    looser: Vec<String>,
+}
+
+/// The arguments of the sandbox program without the read-only mounts this program adds: a `--ro-bind` of a
+/// folder onto itself that `theirs` does not have. `None` when nothing was added.
+fn without_added_mounts(ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> {
+    let has = |args: &[Value], at: usize| {
+        args.get(at) == Some(&json!("--ro-bind")) && args.get(at + 1) == args.get(at + 2)
+    };
+    let known: BTreeSet<&str> = (0..theirs.len())
+        .filter(|&i| has(theirs, i))
+        .filter_map(|i| theirs[i + 1].as_str())
+        .collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < ours.len() {
+        let added = has(ours, i) && ours[i + 1].as_str().is_some_and(|p| !known.contains(p));
+        if added {
+            i += 3;
+        } else {
+            out.push(ours[i].clone());
+            i += 1;
+        }
+    }
+    (out.len() != ours.len()).then_some(out)
+}
+
+/// Sorts the differences between what this program did (`seen`) and what the TypeScript launcher did (`want`),
+/// both in the form of a golden file.
+fn judge(seen: &Value, want: &Value) -> Judged {
+    let mut judged = Judged::default();
+    let (ours, theirs) = (&seen["spawn"], &want["spawn"]);
+    if theirs.is_null() != ours.is_null() {
+        if theirs.is_null() {
+            let what = "omp was started where the TypeScript launcher refuses";
+            judged.looser.push(what.to_owned());
+        } else {
+            judged
+                .stricter
+                .insert("refused where the TypeScript launcher starts omp");
+        }
+        return judged;
+    }
+    for part in ["exit", "stderr", "calls"] {
+        if seen[part] != want[part] {
+            judged
+                .looser
+                .push(format!("{part}: {} is not {}", seen[part], want[part]));
+        }
+    }
+    if ours.is_null() {
+        return judged;
+    }
+    for part in ["cwd", "env"] {
+        if ours[part] != theirs[part] {
+            judged.looser.push(format!(
+                "spawn.{part}: {} is not {}",
+                ours[part], theirs[part]
+            ));
+        }
+    }
+    // The sandbox program is started by its absolute path, where the TypeScript names it bare.
+    let (cmd, bare) = (
+        ours["cmd"].as_str().unwrap_or(""),
+        theirs["cmd"].as_str().unwrap_or(""),
+    );
+    if cmd == format!("{PROGRAMS}/{bare}") && !bare.contains('/') {
+        judged
+            .stricter
+            .insert("the sandbox program is started by its absolute path");
+    } else if cmd != bare {
+        judged
+            .looser
+            .push(format!("spawn.cmd: {cmd} is not {bare}"));
+    }
+    // More folders are read-only in the sandbox; everything the TypeScript mounts is there, in its order.
+    let empty = Vec::new();
+    let (args, their_args) = (
+        ours["args"].as_array().unwrap_or(&empty),
+        theirs["args"].as_array().unwrap_or(&empty),
+    );
+    if args != their_args {
+        if without_added_mounts(args, their_args).as_ref() == Some(their_args) {
+            judged
+                .stricter
+                .insert("the folders of omp, Bun and the scanner are read-only in the sandbox");
+        } else {
+            judged.looser.push(format!(
+                "spawn.args: {} is not {}",
+                ours["args"], theirs["args"]
+            ));
+        }
+    }
+    judged
+}
+
+/// What this program did in `mode`, judged against the golden file.
+fn judged(mode: &str) -> Judged {
     let file = golden(mode);
     let (world, case) = case_in_world(&format!("run-{mode}"), &file);
     let seen = normalised(&launch(&case, &world), &case, &world);
-    let want = expected(&file);
-    // Never looser than the TypeScript: where it refuses, nothing starts here.
-    assert!(
-        !want["spawn"].is_null() || seen["spawn"].is_null(),
-        "{mode}: omp was started where the TypeScript launcher refuses"
-    );
-    for part in ["exit", "stderr", "calls", "spawn"] {
-        assert_eq!(seen[part], want[part], "{mode}: {part}");
+    judge(&seen, &expected(&file))
+}
+
+/// The test of one mode: nothing differs but in a stricter kind.
+fn compare(mode: &str) {
+    let judged = judged(mode);
+    assert!(judged.looser.is_empty(), "{mode}: {:#?}", judged.looser);
+}
+
+/// Over every mode: the count of differences in which this program is looser than the TypeScript launcher is 0.
+/// The kinds in which it is stricter are fixed: a new one has to be named here.
+#[test]
+fn this_program_is_never_looser_than_the_typescript_launcher() {
+    let mut looser = Vec::new();
+    let mut stricter = BTreeSet::new();
+    for mode in MODES {
+        let judged = judged(mode);
+        looser.extend(
+            judged
+                .looser
+                .into_iter()
+                .map(|what| format!("{mode}: {what}")),
+        );
+        stricter.extend(judged.stricter);
     }
+    println!(
+        "looser={} stricter={} kinds: {stricter:?}",
+        looser.len(),
+        stricter.len()
+    );
+    assert_eq!(looser.len(), 0, "{looser:#?}");
+    assert_eq!(
+        stricter.into_iter().collect::<Vec<_>>(),
+        [
+            "the folders of omp, Bun and the scanner are read-only in the sandbox",
+            "the sandbox program is started by its absolute path",
+        ]
+    );
+}
+
+#[test]
+fn a_difference_is_looser_unless_it_is_one_of_the_stricter_kinds() {
+    let spawn =
+        |cmd: &str, args: &[&str]| json!({ "cmd": cmd, "args": args, "cwd": "/s", "env": {} });
+    let run = |spawn: Value| json!({ "calls": ["spawn"], "spawn": spawn, "stderr": [], "exit": 0 });
+    let theirs = run(spawn(
+        "bwrap",
+        &["--bind", "/h", "/h", "--ro-bind", "/r", "/r", "--", "omp"],
+    ));
+    assert_eq!(judge(&theirs, &theirs).looser.len(), 0);
+    // One more read-only folder and the absolute program: stricter.
+    let more = [
+        "--bind",
+        "/h",
+        "/h",
+        "--ro-bind",
+        "/h/bin",
+        "/h/bin",
+        "--ro-bind",
+        "/r",
+        "/r",
+        "--",
+        "omp",
+    ];
+    let ours = judge(&run(spawn("/usr/bin/bwrap", &more)), &theirs);
+    assert_eq!((ours.looser.len(), ours.stricter.len()), (0, 2), "{ours:?}");
+    // A mount that is missing, another program, another argument, a start where they refuse: looser.
+    let fewer = ["--bind", "/h", "/h", "--", "omp"];
+    assert_eq!(judge(&run(spawn("bwrap", &fewer)), &theirs).looser.len(), 1);
+    assert_eq!(
+        judge(&run(spawn("/tmp/bwrap", &more[..0])), &theirs)
+            .looser
+            .len(),
+        2
+    );
+    let other = [
+        "--bind",
+        "/h",
+        "/h",
+        "--ro-bind",
+        "/r",
+        "/r",
+        "--",
+        "omp",
+        "-e",
+        "x.ts",
+    ];
+    assert_eq!(judge(&run(spawn("bwrap", &other)), &theirs).looser.len(), 1);
+    let refused = json!({ "calls": [], "spawn": null, "stderr": [], "exit": 1 });
+    assert_eq!(judge(&theirs, &refused).looser.len(), 1);
+    let stricter = judge(&refused, &theirs);
+    assert_eq!((stricter.looser.len(), stricter.stricter.len()), (0, 1));
 }
 
 /// One test per mode, and the list of them.
@@ -378,7 +650,6 @@ macro_rules! modes {
         const MODES: &[&str] = &[$(stringify!($mode)),*];
         $(
             #[test]
-            #[ignore = "needs slice F"]
             fn $mode() {
                 compare(stringify!($mode));
             }
@@ -478,7 +749,10 @@ fn check_stubs(case: &Case, world: &World, seen: &Observed) {
     }
     let cmd = spawn.map(|s| s.cmd.as_str());
     match case.stubs.sandbox {
-        Sandbox::Bwrap => assert_eq!(cmd, Some("bwrap"), "{mode}: wrapped"),
+        Sandbox::Bwrap => assert!(
+            cmd.is_some_and(|c| c == "bwrap" || c.ends_with("/bwrap")),
+            "{mode}: wrapped"
+        ),
         Sandbox::Required => assert_eq!((cmd, seen.exit), (None, 1), "{mode}: refused"),
         Sandbox::None => assert!(cmd.is_none_or(|c| c == world.bun), "{mode}: not wrapped"),
     }
@@ -517,15 +791,13 @@ fn golden_files_go_through_the_helpers_unchanged() {
         let back = with_strings(&filled, &|text| world.placeholders(text));
         assert_eq!(back, file, "{name}: paths filled in and taken out again");
         let kind = match *name {
-            "acp" | "acp_isolate" => Delegated::Acp,
-            "rpc" => Delegated::Rpc,
-            _ => Delegated::Session,
+            "acp" | "acp_isolate" => Mode::Acp,
+            "rpc" => Mode::Rpc,
+            _ => Mode::Session,
         };
-        assert_eq!(
-            mode(&case.argv),
-            Mode::Delegate(kind),
-            "{name}: the mode of its argv"
-        );
+        assert_eq!(mode(&case.argv), kind, "{name}: the mode of its argv");
+        // What this program did holds what the stubs stand for, too.
+        check_stubs(&case, &world, &launch(&case, &world));
         // A run that does what the file records normalises to what the file expects.
         let seen = recorded(&file, &case, &world);
         assert_eq!(normalised(&seen, &case, &world), expected(&file), "{name}");

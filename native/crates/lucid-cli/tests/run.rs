@@ -331,15 +331,15 @@ impl GateRun {
     }
 }
 
-/// A home folder with the user's lists, the gate runner, and the Bun that runs it. `None` with a line
-/// that says why when this machine cannot run the gate.
+/// A home folder with the user's lists, the gate runner, and the Bun that runs it.
 struct Gate {
     world: World,
     bun: String,
 }
 
 impl Gate {
-    fn new(name: &str) -> Option<Self> {
+    /// `Err` says why this machine cannot run the gate.
+    fn new(name: &str) -> Result<Self, String> {
         let path = std::env::var("PATH").unwrap_or_default();
         let bun = path
             .split(':')
@@ -347,8 +347,7 @@ impl Gate {
             .find(|bun| bun.starts_with('/') && std::path::Path::new(bun).exists());
         let packages = format!("{}/node_modules", repo());
         let Some(bun) = bun.filter(|_| std::path::Path::new(&packages).exists()) else {
-            println!("skipped: the web gate needs a Bun on PATH and {packages}");
-            return None;
+            return Err(format!("the web gate needs a Bun on PATH and {packages}"));
         };
         let world = World::new(name);
         let omp = world.root.join("home").join(".omp");
@@ -378,7 +377,7 @@ process.exit(0);
 "#
         );
         std::fs::write(world.root.join("gate_runner.ts"), runner).expect("runner");
-        Some(Self { world, bun })
+        Ok(Self { world, bun })
     }
 
     /// The `LUCID_*` variables `lucid` hands omp for `args` and `env`.
@@ -422,8 +421,12 @@ process.exit(0);
 
 #[test]
 fn unattended_by_default_a_host_nobody_allowed_is_refused_at_once_and_audited() {
-    let Some(gate) = Gate::new("unattended") else {
-        return;
+    let gate = match Gate::new("unattended") {
+        Ok(gate) => gate,
+        Err(why) => {
+            println!("skipped: {why}");
+            return;
+        }
     };
     let (env, _) = gate.launch(&[], &[]);
     let refused = gate.ask("https://blocked.example/page", &env, "never");
@@ -447,8 +450,12 @@ fn unattended_by_default_a_host_nobody_allowed_is_refused_at_once_and_audited() 
 
 #[test]
 fn attended_the_gate_asks_the_person_again() {
-    let Some(gate) = Gate::new("attended-gate") else {
-        return;
+    let gate = match Gate::new("attended-gate") {
+        Ok(gate) => gate,
+        Err(why) => {
+            println!("skipped: {why}");
+            return;
+        }
     };
     // By the variable: the person's yes lets the call through.
     let (env, _) = gate.launch(&[("LUCID_ATTENDED", "1")], &[]);

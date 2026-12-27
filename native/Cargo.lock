@@ -3057,8 +3057,8 @@ version = "0.1.0"
 dependencies = [
  "lucid-base",
  "lucid-features",
- "lucid-policy",
  "lucid-models",
+ "lucid-policy",
  "rustix 1.1.6",
  "serde_json",
  "tokio",

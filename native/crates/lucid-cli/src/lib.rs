@@ -14,10 +14,10 @@ pub mod data_root;
 pub mod delegate;
 #[cfg(unix)]
 pub mod egress;
-pub mod omp_launch;
-pub mod policy;
 pub mod job;
 mod loopback;
+pub mod omp_launch;
+pub mod policy;
 pub mod preflight;
 pub mod refusal;
 pub mod repo;

@@ -53,7 +53,7 @@
    "--config",
    "<repo>/harness/omp/cache_config.yml",
    "--config",
-   "<repo>/harness/omp/lucid_tui.config.yml",
+   "<repo>/harness/omp/lucid_cli.config.yml",
    "--config",
    "<repo>/harness/omp/session_config.yml",
    "--append-system-prompt",

@@ -45,8 +45,7 @@ fn code(out: &Output) -> Option<i32> {
 fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
     let repo = repo();
     let cwd = scratch("delegate");
-    let modes: [&[&str]; 5] = [
-        &["job", "wake", "j1"],
+    let modes: [&[&str]; 4] = [
         &["herd", "two words"],
         &["kb", "list", "--json"],
         &["agent-firewall", "--conn", "c1"],

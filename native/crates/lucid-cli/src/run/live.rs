@@ -6,14 +6,14 @@
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::process::Command;
-use std::sync::Arc;
-
-use tokio::runtime::Runtime;
 
 use lucid_base::exe_path::{is_executable, program_path};
+use tokio::runtime::Runtime;
 
-use super::{Engine, Host, Isolate, Launch, run_acp, run_rpc, run_session};
-use crate::egress::{self, AuditSink, Mediated};
+use super::{Engine, Host, Launch, SESSION, run_argv};
+use crate::attach::attach_here;
+use crate::egress::{self, AuditFile};
+use crate::policy::{EngineKind, cli_master_session};
 use crate::preflight::resolve_scanner_env;
 use crate::repo::{Env, process_env, repo_root};
 use crate::sandbox::{host_platform, live_resolution};
@@ -26,7 +26,8 @@ struct Machine {
     home: String,
     cwd: String,
     watch: RefCell<Option<Watch>>,
-    proxy: RefCell<Option<Mediated>>,
+    /// The audit file of the proxy, until the proxy is started with it.
+    audit: RefCell<Option<AuditFile>>,
 }
 
 impl Machine {
@@ -40,7 +41,7 @@ impl Machine {
                 .unwrap_or_default(),
             cwd: std::env::current_dir()?.to_string_lossy().into_owned(),
             watch: RefCell::new(None),
-            proxy: RefCell::new(None),
+            audit: RefCell::new(None),
         })
     }
 
@@ -57,17 +58,39 @@ impl Machine {
     }
 }
 
-/// The engine attach of this machine.
-fn attach<'a>(_env: &Env, err: &mut dyn Write) -> Option<Engine<'a>> {
-    // The attach is its own slice; until it is merged every session starts without an engine.
-    let _ = err.write_all(
-        b"[lucid] engine unavailable (this build cannot attach yet); starting without engine-backed tools\n",
-    );
-    None
+/// A line of the attach as the session writes it: the attach still starts its lines as the TypeScript
+/// launcher does, and the session's lines start with `[lucid]` (ADR-R012 point 10).
+fn own_prefix(line: &str) -> String {
+    match line.strip_prefix("[lucid tui]") {
+        Some(rest) => format!("[{SESSION}]{rest}"),
+        None => line.to_owned(),
+    }
 }
 
-/// Runs `run` with the environment of this process and the real machine behind [`Host`].
-fn here(err: &mut dyn Write, run: impl FnOnce(Env, &Host<'_>, &mut dyn Write) -> i32) -> i32 {
+/// The engine attach of this machine: a running engine of any data folder, else a headless one started
+/// from `repo`. What the session loads follows from what the engine can do.
+fn attach<'a>(env: &Env, home: &str, repo: &str, err: &mut dyn Write) -> Option<Engine<'a>> {
+    let mut attached = attach_here(env, home, repo, &mut |line| {
+        let _ = err.write_all(own_prefix(line).as_bytes());
+    })?;
+    let can = attached.capabilities;
+    let kind = EngineKind {
+        window: can.window,
+        creator: can.creator,
+        code_graph: can.code_graph,
+    };
+    let notices = attached.notices.iter().chain(&attached.secret_notice);
+    Some(Engine {
+        env: attached.env.clone(),
+        session: cli_master_session(kind).session,
+        notices: notices.map(|line| own_prefix(line)).collect(),
+        detach: Box::new(move || attached.detach()),
+    })
+}
+
+/// The session, `acp` or `--mode rpc` that `argv` asks for ([`run_argv`]), with the environment of this
+/// process and the real machine behind [`Host`]. Returns the exit code.
+pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
     let machine = match Machine::new() {
         Ok(machine) => machine,
         Err(e) => {
@@ -77,7 +100,7 @@ fn here(err: &mut dyn Write, run: impl FnOnce(Env, &Host<'_>, &mut dyn Write) ->
     };
     let env = process_env();
     let repo = repo_root();
-    let sink = Arc::new(AuditSink::live(&env, &machine.home));
+    *machine.audit.borrow_mut() = Some(AuditFile::live(&env, &machine.home));
     let host = Host {
         repo,
         home: &machine.home,
@@ -87,33 +110,18 @@ fn here(err: &mut dyn Write, run: impl FnOnce(Env, &Host<'_>, &mut dyn Write) ->
             resolve_scanner_env(env, repo, &machine.home);
             probe_scanner(env, repo, PROBE_TIMEOUT)
         },
-        attach: &attach,
+        attach: &|env, err| attach(env, &machine.home, repo, err),
         // Signals that cannot be watched keep what the system does with them.
         watch: &|| *machine.watch.borrow_mut() = Watch::new(&machine.runtime).ok(),
         sandbox: &live_resolution,
         program: &|name, env| program_path(name, env, host_platform(), is_executable),
         proxy: &|| {
-            let mediated = egress::start(&machine.runtime, Arc::clone(&sink))?;
-            let sandbox = mediated.sandbox.clone();
-            *machine.proxy.borrow_mut() = Some(mediated);
-            Some(sandbox)
+            let file = machine.audit.borrow_mut().take()?;
+            egress::start(&machine.runtime, file)
         },
         spawn: &|launch| machine.spawn(launch),
     };
-    run(env, &host, err)
-}
-
-/// The session in a terminal on this machine ([`run_session`]).
-pub fn session_here(passthru: &[String], err: &mut dyn Write) -> i32 {
-    here(err, |env, host, err| run_session(passthru, env, host, err))
-}
-
-/// `lucid acp` on this machine ([`run_acp`]).
-pub fn acp_here(isolate: Isolate, err: &mut dyn Write) -> i32 {
-    here(err, |env, host, err| run_acp(isolate, env, host, err))
-}
-
-/// `lucid --mode rpc` on this machine ([`run_rpc`]).
-pub fn rpc_here(passthru: &[String], err: &mut dyn Write) -> i32 {
-    here(err, |env, host, err| run_rpc(passthru, env, host, err))
+    let code = run_argv(argv, env, &host, err);
+    egress::stop(&machine.runtime);
+    code
 }
