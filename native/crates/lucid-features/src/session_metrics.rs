@@ -244,7 +244,7 @@ fn mtime_ms(st: &std::fs::Metadata) -> f64 {
     st.modified()
         .ok()
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0.0, |d| d.as_millis() as f64)
+        .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
 /// The file's first line, from a bounded head (never the whole file).

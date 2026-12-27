@@ -390,6 +390,9 @@ pub struct CollabTranscriptLine {
     pub role: String,
     /// Text.
     pub text: String,
+    /// The turn still runs: this is its text so far.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// The frames `/api/collab/join` streams (`CollabGuestFrame`).

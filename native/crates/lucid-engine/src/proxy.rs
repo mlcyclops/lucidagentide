@@ -28,6 +28,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
 
+use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
 use crate::line::{Kept, Line};
@@ -139,6 +140,8 @@ pub struct FrontDoor {
     /// The group `usage`, for when the table gives it to this program.
     usage: Option<Arc<Usage>>,
     compare: Option<Arc<Compare>>,
+    /// The group `bundled`, for when the table gives it to this program.
+    bundled: Option<Arc<Bundled>>,
     kept: Arc<Kept>,
 }
 
@@ -158,6 +161,7 @@ impl FrontDoor {
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             usage: None,
             compare: None,
+            bundled: None,
             kept: Arc::default(),
             reports: None,
         }
@@ -176,6 +180,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_reports(mut self, reports: Arc<Reports>) -> Self {
         self.reports = Some(reports);
+        self
+    }
+
+    /// Answers the routes of the group `bundled` with `bundled` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_bundled(mut self, bundled: Arc<Bundled>) -> Self {
+        self.bundled = Some(bundled);
         self
     }
 
@@ -301,16 +313,7 @@ impl FrontDoor {
             let Some(reports) = self.reports.as_ref() else {
                 return Err(Refusal::NotServed);
             };
-            let asked = reports::Asked {
-                method: request.method().as_str(),
-                path: &path,
-                query: request.uri().query(),
-                token: request
-                    .headers()
-                    .get("x-lucid-token")
-                    .and_then(|v| v.to_str().ok()),
-            };
-            match reports.plan(asked) {
+            match report_plan(reports, &request, &path) {
                 reports::Plan::Answer(read) => {
                     let reports = Arc::clone(reports);
                     return Ok(Started::Own(tokio::spawn(async move {
@@ -321,21 +324,24 @@ impl FrontDoor {
                             .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
                     })));
                 }
-                reports::Plan::Change(change)
-                    if request
-                        .body()
-                        .size_hint()
-                        .exact()
-                        .is_some_and(|n| n <= reports::CHANGE_MAX) =>
-                {
-                    return self
-                        .change(Arc::clone(reports), change, request, label)
-                        .map(Started::Own);
+                reports::Plan::Change(change) => {
+                    let reports = Arc::clone(reports);
+                    return Ok(Started::Own(self.change(reports, change, request, label)));
                 }
-                // A body that is large or of unknown length goes on unread.
-                reports::Plan::Pass | reports::Plan::Change(_) => {}
+                reports::Plan::Pass => {}
             }
         } else if group.map(Group::owner) == Some(Owner::Rust) {
+            if let Some(files) = self
+                .bundled
+                .as_ref()
+                .filter(|_| group.is_some_and(|g| g.name() == "bundled"))
+            {
+                return Ok(Started::Own(answer_bundled(
+                    Arc::clone(files),
+                    &request,
+                    path,
+                )));
+            }
             let Some(usage) = self.usage.as_ref().filter(|_| is_usage) else {
                 return Err(Refusal::NotServed);
             };
@@ -373,21 +379,35 @@ impl FrontDoor {
 
     /// A way to the engine, when it is up.
     fn delivery(&self, label: &Arc<str>) -> Result<Delivery, Refusal> {
+        self.delivery_later(label)()
+    }
+
+    /// A way to the engine that is looked up when the answer is called, for a request that may not need the engine.
+    fn delivery_later(
+        &self,
+        label: &Arc<str>,
+    ) -> impl FnOnce() -> Result<Delivery, Refusal> + Send + use<> {
         let mut state = self.engine.clone();
-        let engine = match &*state.borrow_and_update() {
-            EngineState::Up(engine) => engine.clone(),
-            EngineState::Down(reason) => return Err(Refusal::EngineDown(reason.clone())),
-        };
-        Ok(Delivery {
-            engine,
-            state,
-            connect_wait: self.limits.connect_wait,
-            proof_wait: self.limits.proof_wait,
-            body_limit: self.limits.body,
-            label: Arc::clone(label),
-            late: Arc::clone(&self.late),
-            kept: Arc::clone(&self.kept),
-        })
+        let limits = self.limits;
+        let label = Arc::clone(label);
+        let late = Arc::clone(&self.late);
+        let kept = Arc::clone(&self.kept);
+        move || {
+            let engine = match &*state.borrow_and_update() {
+                EngineState::Up(engine) => engine.clone(),
+                EngineState::Down(reason) => return Err(Refusal::EngineDown(reason.clone())),
+            };
+            Ok(Delivery {
+                engine,
+                state,
+                connect_wait: limits.connect_wait,
+                proof_wait: limits.proof_wait,
+                body_limit: limits.body,
+                label,
+                late,
+                kept,
+            })
+        }
     }
 
     /// Sends a request on to the engine.
@@ -493,20 +513,20 @@ impl FrontDoor {
     }
 
     /// Reads the body of a brief's archive, restore or delete and answers it, or sends it on to the engine with the
-    /// body as read when it does not name a brief.
+    /// body as read when it does not name a brief. Only then does the engine have to be up.
     fn change(
         &self,
         reports: Arc<Reports>,
         change: reports::Change,
         request: Request<Incoming>,
         label: &Arc<str>,
-    ) -> Result<Own, Refusal> {
-        let delivery = self.delivery(label)?;
+    ) -> Own {
+        let delivery = self.delivery_later(label);
         let wait = self.limits.body_wait;
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
-        Ok(tokio::spawn(async move {
+        tokio::spawn(async move {
             let limit = usize::try_from(reports::CHANGE_MAX).unwrap_or(usize::MAX);
             let body = timeout(wait, Limited::new(body, limit).collect())
                 .await
@@ -521,11 +541,11 @@ impl FrontDoor {
                 return Ok(data_reply(answer));
             }
             let request = Request::from_parts(parts, Full::new(body));
-            let (mut parts, reply) = delivery.ask_whole(request).await?.into_parts();
+            let (mut parts, reply) = delivery()?.ask_whole(request).await?.into_parts();
             parts.version = Version::HTTP_11;
             drop_connection_headers(&mut parts.headers);
             Ok(Response::from_parts(parts, Either::Left(Full::new(reply))))
-        }))
+        })
     }
 
     /// Asks the engine once more and compares its answer with this program's, after the request has gone on.
@@ -579,6 +599,40 @@ enum Started {
 }
 
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
+
+/// What happens with a request of the group `reports`. A change with a body that is large or of unknown length goes
+/// on unread.
+fn report_plan(reports: &Reports, request: &Request<Incoming>, path: &str) -> reports::Plan {
+    let asked = reports::Asked {
+        method: request.method().as_str(),
+        path,
+        query: request.uri().query(),
+        token: request
+            .headers()
+            .get("x-lucid-token")
+            .and_then(|v| v.to_str().ok()),
+    };
+    let small = request.body().size_hint().exact() <= Some(reports::CHANGE_MAX);
+    match reports.plan(asked) {
+        reports::Plan::Change(_) if !small => reports::Plan::Pass,
+        plan => plan,
+    }
+}
+
+/// This program's own answer to a request of the group `bundled`. The body of the request is not read.
+fn answer_bundled<B>(files: Arc<Bundled>, request: &Request<B>, path: String) -> Own {
+    let query = request.uri().query().map(str::to_owned);
+    let token = joined(request.headers(), "x-lucid-token");
+    tokio::spawn(async move {
+        let asked = bundled::Asked {
+            path: &path,
+            query: query.as_deref(),
+            token: token.as_deref(),
+        };
+        let answer = files.answer(asked).await.ok_or(Refusal::NotServed)?;
+        Ok(answer.map(Either::Left))
+    })
+}
 
 /// The parts of a request that decide what the group `usage` does with it.
 fn asked<'a, B>(request: &'a Request<B>, path: &'a str) -> Asked<'a> {
@@ -754,22 +808,24 @@ fn reply(status: StatusCode, content_type: &'static str, body: String) -> Respon
 
 /// What the guard reads of a request.
 fn shape<B>(request: &Request<B>) -> ReqShape {
-    // Several values for one name are joined, as `Headers.get` does; for Host and Origin that never matches.
-    let get = |name: HeaderName| {
-        let values: Vec<_> = request
-            .headers()
-            .get_all(name)
-            .iter()
-            .map(|v| String::from_utf8_lossy(v.as_bytes()))
-            .collect();
-        (!values.is_empty()).then(|| values.join(", "))
-    };
+    // For Host and Origin a joined value never matches.
+    let get = |name: HeaderName| joined(request.headers(), name);
     ReqShape {
         method: request.method().as_str().to_owned(),
         host: get(header::HOST),
         origin: get(header::ORIGIN),
         content_type: get(header::CONTENT_TYPE),
     }
+}
+
+/// The values of a header, joined as `Headers.get` does.
+fn joined(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<String> {
+    let values: Vec<_> = headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()))
+        .collect();
+    (!values.is_empty()).then(|| values.join(", "))
 }
 
 /// Removes the headers that speak about one connection only. `Transfer-Encoding` stays: it says how the body that

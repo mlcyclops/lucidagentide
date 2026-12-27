@@ -1,273 +1,754 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of the reading side of `desktop/goal_memory.ts` (P-GOAL.14, ADR-0112; P-GOAL.15, ADR-0845): the
-//! After-Action Reports in `<workspace>/.omp/loops/` and its `archived/` shelf.
+//! Port of `desktop/goal_memory.ts` (ADR-0046, ADR-0054, ADR-0055, ADR-0112, ADR-0117, ADR-0845): the loop's
+//! files under `<workspace>/.omp/loops/`: its memory, After-Action and Pre-Flight reports, the run
+//! log, and resume.
 //!
-//! Writing, moving and deleting them stays with the engine that owns `.omp/loops` (the group `center` in
-//! `docs/parity/engine-owners.json`). A report is read only as a plain file directly in the real loops folder: a link
-//! at `.omp`, `loops`, `archived` or the file is refused, a FIFO never blocks, and a file over [`READ_CAP`] is left
-//! out. The workspace path itself may hold links, and a linked `.omp` is allowed when the workspace is the home
-//! folder.
+//! Every file is a plain one directly in the real `.omp/loops` folder or its `archived` shelf, reached through
+//! `PlainDir`. The workspace path itself may hold links, and a linked `~/.omp` is allowed when the workspace is the
+//! home folder ([`GoalStore::with_home`]).
 
-use std::fs::{self, File};
-use std::io::Read as _;
-use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use crate::goal_verdict::GoalVerdict;
+use crate::js;
+use crate::loop_runlog::{LoopRunRecord, parse_run_log, run_record_line};
+use crate::plain_dir::{
+    Links, Lock, Missing, PlainDir, READ_CAP, is_file_name, read_whole, refused, text,
+};
+use crate::report_store::{Shelf, epoch_ms, slug};
+use std::fmt;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use crate::js_text::{JsText, is_line_end, line_starts, mtime_ms, rest_of_line};
-use crate::report_store::Shelf;
+/// How much of the run log is read, from its end: the newest runs.
+pub const MAX_RUN_LOG_BYTES: u64 = READ_CAP;
 
-/// The most of a report that is read.
-pub const READ_CAP: u64 = 8 * 1024 * 1024;
+const RUN_LOG: &str = "run-log.jsonl";
+const REPORT: &str = ".report.md";
+const PREFLIGHT: &str = ".preflight.md";
+const SLUG_BYTES: usize = 40;
+const SUMMARY_UNITS: usize = 1200;
+const TITLE_UNITS: usize = 120;
+/// How long a report with a name on both shelves must be left alone before its move counts as stopped. A store that
+/// moves with link and unlink has both names for well under a second.
+const STOPPED_MOVE: Duration = Duration::from_secs(60);
 
-/// What the list of past reports shows of one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PastReport {
-    /// `.omp/loops/<name>` or `.omp/loops/archived/<name>`, with the system's separator.
+/// A started loop memory file. `Debug` leaves out both paths: the file name holds the goal.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GoalMemory {
+    /// The file.
+    pub path: PathBuf,
+    /// The same file relative to the workspace.
     pub rel: String,
-    /// The loop id, the file name up to its first `-`.
-    pub id: String,
-    /// The goal from the title, at most 120 UTF-16 units.
-    pub goal: JsText,
-    /// The outcome badge, or empty.
+    store: GoalStore,
+}
+
+impl fmt::Debug for GoalMemory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoalMemory").finish_non_exhaustive()
+    }
+}
+
+/// The goal and outcome badge of a report. `Debug` leaves out the goal.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReportSummary {
+    /// The goal title, `loop` without one.
+    pub goal: String,
+    /// The outcome badge, or `""`.
     pub outcome: String,
-    /// `mtimeMs` of the file.
-    pub updated_at: f64,
 }
 
-/// The goal title and outcome badge of a report (`summarizeReport`).
-pub fn summarize_report(markdown: &str) -> (JsText, String) {
-    const TITLE: &str = "After-Action Report:";
-    let goal = line_starts(markdown)
-        .find_map(|i| {
-            let rest = markdown[i..].strip_prefix('#')?;
-            // `\s+` before the title has to take every space: the title starts with a letter.
-            let ws = rest.len() - rest.trim_start_matches(crate::js::is_ws).len();
-            let after = rest[ws..].strip_prefix(TITLE).filter(|_| ws > 0)?;
-            rest_of_line(after, 0)
-        })
-        .map_or("loop", crate::js::trim);
-    (
-        JsText::slice(goal, 120),
-        outcome(markdown).unwrap_or_default(),
-    )
+impl fmt::Debug for ReportSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReportSummary")
+            .field("outcome", &self.outcome)
+            .finish_non_exhaustive()
+    }
 }
 
-/// The capture of `/\*\*(✅[^*]+|⏹️[^*]+|🛑[^*]+|❗[^*]+)\*\*/`, trimmed.
-fn outcome(md: &str) -> Option<String> {
-    const BADGES: [&str; 4] = ["\u{2705}", "\u{23f9}\u{fe0f}", "\u{1f6d1}", "\u{2757}"];
-    // Every start of `**`, overlapping ones included: `***✅ x**` matches from the second star.
-    (0..md.len())
-        .filter(|&i| md.as_bytes()[i..].starts_with(b"**"))
-        .find_map(|i| {
-            let rest = &md[i + 2..];
-            BADGES.iter().find_map(|badge| {
-                let after = rest.strip_prefix(badge)?;
-                let run = after.find('*').unwrap_or(after.len());
-                (run > 0 && after[run..].starts_with("**"))
-                    .then(|| crate::js::trim(&rest[..badge.len() + run]).to_owned())
-            })
-        })
+/// One saved After-Action Report. `Debug` leaves out the goal.
+#[derive(Clone, PartialEq)]
+pub struct PastReport {
+    /// Path relative to the workspace, the handle for the other calls.
+    pub rel: String,
+    /// The loop id.
+    pub id: String,
+    /// The goal title.
+    pub goal: String,
+    /// The outcome badge.
+    pub outcome: String,
+    /// Modification time, epoch ms.
+    pub updated_at_ms: f64,
 }
 
-/// The workspace's saved reports, newest first, at most `limit` (`listGoalReports`). `home` is the user's home
-/// folder.
-pub fn list_goal_reports(
-    workspace: &Path,
-    home: &Path,
-    limit: usize,
-    on: Shelf,
-) -> Vec<PastReport> {
-    let Some(dir) = loops_dir(workspace, home, on) else {
-        return Vec::new();
-    };
-    let Ok(files) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for f in files.flatten() {
-        let f = f.file_name().to_string_lossy().into_owned();
-        if !f.ends_with(".report.md") {
-            continue;
+impl fmt::Debug for PastReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PastReport")
+            .field("id", &self.id)
+            .field("outcome", &self.outcome)
+            .field("updated_at_ms", &self.updated_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a memory file says. `Debug` leaves out the goal, commands and result.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ParsedGoalMemory {
+    /// The goal.
+    pub goal: String,
+    /// The stop condition.
+    pub condition: String,
+    /// The verification command.
+    pub command: Option<String>,
+    /// Iterations recorded.
+    pub iterations: usize,
+    /// The result says the goal was met, so there is nothing to resume.
+    pub succeeded: bool,
+    /// The Result section.
+    pub result: Option<String>,
+}
+
+impl fmt::Debug for ParsedGoalMemory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ParsedGoalMemory")
+            .field("iterations", &self.iterations)
+            .field("succeeded", &self.succeeded)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A stopped loop. `Debug` leaves out the goal and commands.
+#[derive(Clone, PartialEq)]
+pub struct ResumableLoop {
+    /// Path relative to the workspace.
+    pub rel: String,
+    /// The goal.
+    pub goal: String,
+    /// The stop condition.
+    pub condition: String,
+    /// The verification command.
+    pub command: Option<String>,
+    /// Iterations recorded.
+    pub iterations: usize,
+    /// Modification time, epoch ms.
+    pub updated_at_ms: f64,
+}
+
+impl fmt::Debug for ResumableLoop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResumableLoop")
+            .field("iterations", &self.iterations)
+            .field("updated_at_ms", &self.updated_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The loop files of one workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoalStore {
+    workspace: PathBuf,
+    home: Option<PathBuf>,
+}
+
+/// Splits `.omp/loops/<name>` or `.omp/loops/archived/<name>`; nothing else names a loop file.
+fn parse_rel(rel: &str) -> io::Result<(Shelf, &str)> {
+    let slash = ['\\', '/'];
+    if rel.ends_with(slash) {
+        return Err(refused("not a loop file"));
+    }
+    // A run of separators is one; a leading one leaves an empty first part.
+    let mut parts = rel
+        .split(slash)
+        .enumerate()
+        .filter(|(i, part)| *i == 0 || !part.is_empty())
+        .map(|(_, part)| part);
+    let found = match (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) {
+        (Some(".omp"), Some("loops"), Some(name), None, None) => (Shelf::Active, name),
+        (Some(".omp"), Some("loops"), Some("archived"), Some(name), None) => {
+            (Shelf::Archived, name)
         }
-        let Some((text, updated_at)) = read_in(&dir, &f) else {
-            continue;
+        _ => return Err(refused("not a loop file")),
+    };
+    if is_file_name(found.1) {
+        Ok(found)
+    } else {
+        Err(refused("not a loop file"))
+    }
+}
+
+fn rel_of(which: Shelf, name: &str) -> String {
+    let mut rel = Path::new(".omp").join("loops");
+    if which == Shelf::Archived {
+        rel.push("archived");
+    }
+    rel.push(name);
+    rel.to_string_lossy().into_owned()
+}
+
+/// A goal memory file name: `*.md`, not a report or a preflight.
+fn is_memory_name(name: &str) -> bool {
+    name.strip_suffix(".md").is_some() && !name.ends_with(REPORT) && !name.ends_with(PREFLIGHT)
+}
+
+impl GoalStore {
+    /// The store of `workspace`; a relative path is taken from the current folder, now.
+    pub fn new(workspace: &Path) -> Self {
+        let given = if workspace.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            workspace
         };
-        let (goal, outcome) = summarize_report(&text);
-        let rel = match on {
-            Shelf::Active => [".omp", "loops", &f].join(MAIN_SEPARATOR_STR),
-            Shelf::Archived => [".omp", "loops", "archived", &f].join(MAIN_SEPARATOR_STR),
+        Self {
+            workspace: std::path::absolute(given).unwrap_or_else(|_| given.to_path_buf()),
+            home: None,
+        }
+    }
+
+    /// The user's home folder (on Windows, `USERPROFILE`): a workspace that is this folder may have a linked `.omp`.
+    #[must_use]
+    pub fn with_home(mut self, home: &Path) -> Self {
+        self.home = Some(home.to_path_buf());
+        self
+    }
+
+    /// The real loops folder or its archive.
+    fn dir(&self, which: Shelf, missing: Missing) -> io::Result<PlainDir> {
+        let workspace = PlainDir::root(&self.workspace)?;
+        let home = self.home.as_ref().and_then(|h| h.canonicalize().ok());
+        let links = if home.is_some_and(|h| h == workspace.path()) {
+            Links::Follow
+        } else {
+            Links::Refuse
         };
-        out.push(PastReport {
+        let loops =
+            workspace
+                .child(".omp", missing, links)?
+                .child("loops", missing, Links::Refuse)?;
+        match which {
+            Shelf::Active => Ok(loops),
+            Shelf::Archived => loops.child("archived", missing, Links::Refuse),
+        }
+    }
+
+    /// Write `<id>-<slug of goal><suffix>` whole and return its path and relative path.
+    fn write_named(
+        &self,
+        id: &str,
+        goal: &str,
+        suffix: &str,
+        markdown: &str,
+    ) -> io::Result<(PathBuf, String)> {
+        let name = format!("{id}-{}{suffix}", slug(goal, SLUG_BYTES, "goal"));
+        if !is_file_name(&name) {
+            return Err(refused("not a loop file"));
+        }
+        let dir = self.dir(Shelf::Active, Missing::Create)?;
+        // A report may be on its way to the other shelf.
+        let _lock = (suffix == REPORT).then(|| dir.lock());
+        dir.write(&name, markdown.as_bytes())?;
+        Ok((dir.join(&name), rel_of(Shelf::Active, &name)))
+    }
+
+    /// Create the memory file of a loop and write its header. The caller mints `id`; the loop runs
+    /// without a memory when this fails.
+    ///
+    /// # Errors
+    ///
+    /// `id` is not part of one file name, or the file cannot be written.
+    pub fn start_memory(
+        &self,
+        id: &str,
+        goal: &str,
+        condition: &str,
+        command: Option<&str>,
+    ) -> io::Result<GoalMemory> {
+        let verify = command
+            .filter(|c| !c.is_empty())
+            .map_or_else(String::new, |c| format!("- verify: `{c}`\n"));
+        let head = format!(
+            "# Goal loop: {goal}\n\n- condition: {condition}\n{verify}- status: running\n\n"
+        );
+        let (path, rel) = self.write_named(id, goal, ".md", &head)?;
+        Ok(GoalMemory {
+            path,
             rel,
-            id: loop_id(&f).to_owned(),
-            goal,
-            outcome,
-            updated_at,
+            store: self.clone(),
+        })
+    }
+
+    /// Write the After-Action Report next to the memory file and return its relative path.
+    ///
+    /// # Errors
+    ///
+    /// `id` is not part of one file name, or the file cannot be written.
+    pub fn save_report(&self, id: &str, goal: &str, markdown: &str) -> io::Result<String> {
+        self.write_named(id, goal, REPORT, markdown)
+            .map(|(_, rel)| rel)
+    }
+
+    /// Write a Pre-Flight Audit's Loop Design report and return its relative path.
+    ///
+    /// # Errors
+    ///
+    /// `id` is not part of one file name, or the file cannot be written.
+    pub fn save_preflight_report(
+        &self,
+        id: &str,
+        goal: &str,
+        markdown: &str,
+    ) -> io::Result<String> {
+        self.write_named(id, goal, PREFLIGHT, markdown)
+            .map(|(_, rel)| rel)
+    }
+
+    /// What `parse` makes of each file of `which` that `wanted` picks, by name, from its name, text and modification
+    /// time. One text is held at a time. A missing folder or an unreadable file is left out.
+    fn read_each<T>(
+        &self,
+        which: Shelf,
+        wanted: impl Fn(&str) -> bool,
+        parse: impl Fn(&str, &str, SystemTime) -> Option<T>,
+    ) -> Vec<T> {
+        let Ok(dir) = self.dir(which, Missing::Fail) else {
+            return Vec::new();
+        };
+        let mut names = dir.names().unwrap_or_default();
+        names.retain(|name| wanted(name));
+        names.sort_unstable();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let (text, modified) = dir.read(&name).ok()?;
+                parse(&name, &text, modified)
+            })
+            .collect()
+    }
+
+    /// Up to `limit` After-Action Reports of `which`, newest first (the TS default is 50).
+    ///
+    /// A report with a name on both shelves is on its way between them and is listed in the archive only. Listing
+    /// changes no file.
+    pub fn list_reports(&self, limit: usize, which: Shelf) -> Vec<PastReport> {
+        let shelves = (which == Shelf::Active)
+            .then(|| {
+                let active = self.dir(Shelf::Active, Missing::Fail).ok()?;
+                let archived = active.child("archived", Missing::Fail, Links::Refuse);
+                Some((active, archived.ok()?))
+            })
+            .flatten();
+        let is_report = |name: &str| {
+            name.ends_with(REPORT)
+                && !shelves
+                    .as_ref()
+                    .is_some_and(|(active, archived)| active.shares(name, archived))
+        };
+        let mut out = self.read_each(which, is_report, |name, markdown, modified| {
+            let ReportSummary { goal, outcome } = summarize_report(markdown);
+            Some(PastReport {
+                rel: rel_of(which, name),
+                id: name.split_once('-').map_or(name, |(id, _)| id).to_owned(),
+                goal,
+                outcome,
+                updated_at_ms: epoch_ms(modified),
+            })
         });
+        out.sort_by(|a, b| b.updated_at_ms.total_cmp(&a.updated_at_ms));
+        out.truncate(limit);
+        out
     }
-    out.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-    out.truncate(limit);
-    out
-}
 
-/// One saved report's markdown, from `.omp/loops/<name>` or `.omp/loops/archived/<name>` (`readGoalReport`).
-pub fn read_goal_report(workspace: &Path, home: &Path, rel: &str) -> Option<String> {
-    let (shelf, name) = parse_rel(rel)?;
-    let dir = loops_dir(workspace, home, shelf)?;
-    read_in(&dir, name).map(|(text, _)| text)
-}
-
-/// `f.replace(/-.*$/, "")`.
-fn loop_id(f: &str) -> &str {
-    f.char_indices()
-        .find(|&(i, c)| c == '-' && !f[i..].contains(is_line_end))
-        .map_or(f, |(i, _)| &f[..i])
-}
-
-/// Only `.omp/loops/<name>` or `.omp/loops/archived/<name>`, split on runs of `/` and `\`.
-fn parse_rel(rel: &str) -> Option<(Shelf, &str)> {
-    let parts: Vec<&str> = rel.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-    // `split(/[\\/]+/)` keeps an empty first and last part; a rel with either has the wrong shape anyway.
-    if rel.starts_with(['/', '\\']) || rel.ends_with(['/', '\\']) {
-        return None;
+    /// The markdown of a file on either shelf.
+    ///
+    /// # Errors
+    ///
+    /// `rel` names no plain file of bounded size directly on a shelf.
+    pub fn read_report(&self, rel: &str) -> io::Result<String> {
+        let (which, name) = parse_rel(rel)?;
+        Ok(self.dir(which, Missing::Fail)?.read(name)?.0)
     }
-    if parts.first() != Some(&".omp") || parts.get(1) != Some(&"loops") {
-        return None;
-    }
-    let archived = parts.len() == 4 && parts[2] == "archived";
-    if parts.len() != 3 && !archived {
-        return None;
-    }
-    let name = parts[parts.len() - 1];
-    let shelf = if archived {
-        Shelf::Archived
-    } else {
-        Shelf::Active
-    };
-    (name != "." && name != "..").then_some((shelf, name))
-}
 
-/// The real `.omp/loops` folder of `workspace`, or its `archived` shelf.
-fn loops_dir(workspace: &Path, home: &Path, on: Shelf) -> Option<PathBuf> {
-    let ws = fs::canonicalize(workspace).ok()?;
-    let omp = ws.join(".omp");
-    let omp = if fs::symlink_metadata(&omp).ok()?.is_symlink() {
-        // Only the home folder's `.omp` may be a link, to a real folder.
-        let real = fs::canonicalize(&omp).ok()?;
-        let at_home = fs::canonicalize(home).is_ok_and(|h| h == ws);
-        (at_home && fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir())).then_some(real)?
-    } else {
-        real_dir(&ws, ".omp")?
-    };
-    let loops = real_dir(&omp, "loops")?;
-    match on {
-        Shelf::Active => Some(loops),
-        Shelf::Archived => real_dir(&loops, "archived"),
+    /// The name of the report `rel` on the shelf `which`.
+    fn report_on(rel: &str, which: Shelf) -> io::Result<&str> {
+        match parse_rel(rel)? {
+            (shelf, name) if shelf == which && name.ends_with(REPORT) => Ok(name),
+            _ => Err(refused("not a report on that shelf")),
+        }
     }
-}
 
-/// A folder `name` in `parent` that is no link.
-fn real_dir(parent: &Path, name: &str) -> Option<PathBuf> {
-    let dir = parent.join(name);
-    fs::symlink_metadata(&dir).ok()?.is_dir().then_some(dir)
-}
-
-/// The text and `mtimeMs` of a plain file `name` in `dir`, opened without following a link; `None` past the cap.
-fn read_in(dir: &Path, name: &str) -> Option<(String, f64)> {
-    // `join(dir, name)` as text: `Path::join` would let a name such as `C:x` on Windows replace `dir`.
-    let mut path = dir.as_os_str().to_owned();
-    path.push(MAIN_SEPARATOR_STR);
-    path.push(name);
-    let mut file = open_plain(Path::new(&path))?;
-    let meta = file.metadata().ok()?;
-    if meta.len() > READ_CAP {
-        return None;
+    /// Runs `act` on the report `rel` of the shelf `which` with the active folder, the archive and their lock. A move
+    /// of it that stopped at least `quiet` ago is finished first.
+    fn change(
+        &self,
+        rel: &str,
+        which: Shelf,
+        quiet: Duration,
+        act: impl FnOnce(&str, &PlainDir, &PlainDir, &Lock) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let name = Self::report_on(rel, which)?;
+        let missing = match which {
+            Shelf::Active => Missing::Create,
+            Shelf::Archived => Missing::Fail,
+        };
+        let active = self.dir(Shelf::Active, Missing::Fail)?;
+        let archived = active.child("archived", missing, Links::Refuse)?;
+        let lock = active.lock();
+        if active.finish_move(name, &archived, &lock, quiet)? && which == Shelf::Active {
+            return Ok(()); // finishing it archived the report
+        }
+        act(name, &active, &archived, &lock)
     }
-    let mut bytes = Vec::new();
-    file.by_ref().take(READ_CAP).read_to_end(&mut bytes).ok()?;
-    Some((
-        String::from_utf8_lossy(&bytes).into_owned(),
-        mtime_ms(&meta),
-    ))
-}
 
-/// Opens a regular file to read; never a link, and a FIFO without waiting for a writer.
-#[cfg(unix)]
-fn open_plain(path: &Path) -> Option<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(
-            (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
-                .bits()
-                .cast_signed(),
+    /// Soft delete: move a report to the archive.
+    ///
+    /// # Errors
+    ///
+    /// `rel` is no active report, the archive has that name, or the move fails.
+    pub fn archive_report(&self, rel: &str) -> io::Result<()> {
+        self.change(rel, Shelf::Active, STOPPED_MOVE, archive)
+    }
+
+    /// Move an archived report back.
+    ///
+    /// # Errors
+    ///
+    /// `rel` is no archived report, an active report has that name, or the move fails.
+    pub fn restore_report(&self, rel: &str) -> io::Result<()> {
+        self.change(rel, Shelf::Archived, STOPPED_MOVE, restore)
+    }
+
+    /// Delete an archived report for good. An active report is never touched.
+    ///
+    /// # Errors
+    ///
+    /// `rel` is no archived report, it is being moved, or the removal fails.
+    pub fn delete_report(&self, rel: &str) -> io::Result<()> {
+        self.change(rel, Shelf::Archived, STOPPED_MOVE, delete)
+    }
+
+    /// Append one finished loop to the run log.
+    ///
+    /// # Errors
+    ///
+    /// The log is not a plain file or cannot be written.
+    pub fn append_run_log(&self, record: &LoopRunRecord) -> io::Result<()> {
+        self.dir(Shelf::Active, Missing::Create)?.append(
+            RUN_LOG,
+            &format!("{}\n", run_record_line(record)),
+            Missing::Create,
         )
-        .open(path)
-        .ok()?;
-    file.metadata().is_ok_and(|m| m.is_file()).then_some(file)
+    }
+
+    /// The run log, most recent first; empty when it is missing or unreadable.
+    pub fn read_run_log(&self) -> Vec<LoopRunRecord> {
+        let text = self
+            .dir(Shelf::Active, Missing::Fail)
+            .and_then(|dir| dir.read_tail(RUN_LOG));
+        let mut records = text.map_or_else(|_| Vec::new(), |t| parse_run_log(&t));
+        records.sort_by(|a, b| b.ts.total_cmp(&a.ts));
+        records
+    }
+
+    /// The loops that did not meet their condition, most recent first.
+    pub fn list_resumable(&self) -> Vec<ResumableLoop> {
+        let mut out = self.read_each(Shelf::Active, is_memory_name, |name, text, modified| {
+            let parsed = parse_goal_memory(text).filter(|p| !p.succeeded)?;
+            Some(ResumableLoop {
+                rel: rel_of(Shelf::Active, name),
+                goal: parsed.goal,
+                condition: parsed.condition,
+                command: parsed.command,
+                iterations: parsed.iterations,
+                updated_at_ms: epoch_ms(modified),
+            })
+        });
+        out.sort_by(|a, b| b.updated_at_ms.total_cmp(&a.updated_at_ms));
+        out
+    }
+
+    /// Mark a memory file resumed and return it with its earlier content, for the maker's prompt.
+    ///
+    /// # Errors
+    ///
+    /// `rel` names no goal memory of bounded size directly in the loops folder, or it cannot be written.
+    pub fn resume(&self, rel: &str) -> io::Result<(GoalMemory, String)> {
+        let name = match parse_rel(rel)? {
+            (Shelf::Active, name) if is_memory_name(name) => name,
+            _ => return Err(refused("not a goal memory")),
+        };
+        let dir = self.dir(Shelf::Active, Missing::Fail)?;
+        // One handle: read, then append.
+        let mut file = dir.open_append(name)?;
+        let prior = text(read_whole(&mut file)?);
+        if parse_goal_memory(&prior).is_none() {
+            return Err(refused("not a goal memory"));
+        }
+        file.write_all(b"\n## Resumed\n\n")?;
+        let memory = GoalMemory {
+            path: dir.join(name),
+            rel: rel.to_owned(),
+            store: self.clone(),
+        };
+        Ok((memory, prior))
+    }
 }
 
-/// Opens a regular file to read; never a link or junction, which is opened as itself and then refused.
-#[cfg(windows)]
-fn open_plain(path: &Path) -> Option<File> {
-    use std::os::windows::fs::OpenOptionsExt as _;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-        .ok()?;
-    file.metadata()
-        .is_ok_and(|m| m.is_file() && !m.is_symlink())
-        .then_some(file)
+fn archive(name: &str, active: &PlainDir, archived: &PlainDir, lock: &Lock) -> io::Result<()> {
+    active.move_to(name, archived, lock)
+}
+
+fn restore(name: &str, active: &PlainDir, archived: &PlainDir, lock: &Lock) -> io::Result<()> {
+    archived.move_to(name, active, lock)
+}
+
+fn delete(name: &str, _: &PlainDir, archived: &PlainDir, _: &Lock) -> io::Result<()> {
+    archived.delete(name)
+}
+
+impl GoalMemory {
+    /// Append while the loops folder is still the one the file was made in. Best effort: a failed write never stops
+    /// the loop.
+    fn append(&self, text: &str) {
+        let (Some(folder), Some(name)) = (
+            self.path.parent(),
+            self.path.file_name().and_then(|n| n.to_str()),
+        ) else {
+            return;
+        };
+        if let Ok(dir) = self.store.dir(Shelf::Active, Missing::Fail)
+            && dir.path() == folder
+        {
+            let _ = dir.append(name, text, Missing::Fail);
+        }
+    }
+}
+
+/// Append one iteration: the maker's summary (at most 1200 UTF-16 units) and the checker's verdict.
+/// Best effort; no memory is a no-op.
+pub fn append_goal_iteration(
+    memory: Option<&GoalMemory>,
+    n: u32,
+    summary: &str,
+    verdict: &GoalVerdict,
+) {
+    let Some(memory) = memory else {
+        return;
+    };
+    let summary = if summary.is_empty() {
+        "(no summary)"
+    } else {
+        summary
+    };
+    let body = format!(
+        "## Iteration {n}\n{}\n\n**checker:** {} · {}\n\n",
+        js::head(js::trim(summary), SUMMARY_UNITS),
+        if verdict.done {
+            "condition met"
+        } else {
+            "not yet"
+        },
+        verdict.reason
+    );
+    memory.append(&body);
+}
+
+/// Record the loop's final outcome. Best effort; no memory is a no-op.
+pub fn finish_goal_memory(memory: Option<&GoalMemory>, result: &str) {
+    if let Some(memory) = memory {
+        memory.append(&format!("## Result\n{result}\n"));
+    }
+}
+
+/// Whether a regex needs whitespace between a line's mark and its label.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    /// `\s*`.
+    Any,
+    /// `\s+`.
+    Required,
+}
+
+/// For each line matching `/^<mark>\s*<label>/m` (or `\s+`), the text after the label.
+fn after_label<'a>(
+    text: &'a str,
+    mark: char,
+    gap: Gap,
+    label: &'a str,
+) -> impl Iterator<Item = &'a str> {
+    js::line_starts(text).filter_map(move |start| {
+        let rest = text.get(start..)?.strip_prefix(mark)?;
+        let after = rest.trim_start_matches(js::is_ws);
+        if gap == Gap::Required && after.len() == rest.len() {
+            return None;
+        }
+        after.strip_prefix(label)
+    })
+}
+
+/// `\s*(.+)$` with the `m` flag, trimmed: the next non-blank line, or `""` for blanks only.
+fn line_capture(rest: &str) -> Option<&str> {
+    let after = rest.trim_start_matches(js::is_ws);
+    if !after.is_empty() {
+        return after.split(js::is_line_end).next().map(js::trim);
+    }
+    rest.chars().any(|c| !js::is_line_end(c)).then_some("")
+}
+
+fn title<'a>(text: &'a str, label: &'a str) -> Option<&'a str> {
+    after_label(text, '#', Gap::Required, label).find_map(line_capture)
+}
+
+/// The first `**<badge> ...**` of a report.
+fn outcome_badge(markdown: &str) -> Option<&str> {
+    markdown.char_indices().find_map(|(i, _)| {
+        let inner = markdown.get(i..)?.strip_prefix("**")?;
+        let body = ["✅", "⏹️", "🛑", "❗"]
+            .iter()
+            .find_map(|badge| inner.strip_prefix(badge))?;
+        let end = body.find('*').filter(|&end| end > 0)?;
+        body.get(end..)?.starts_with("**").then_some(())?;
+        inner.get(..inner.len() - body.len() + end).map(js::trim)
+    })
+}
+
+/// The goal title and outcome badge of a report.
+pub fn summarize_report(markdown: &str) -> ReportSummary {
+    ReportSummary {
+        goal: js::head(
+            title(markdown, "After-Action Report:").unwrap_or("loop"),
+            TITLE_UNITS,
+        )
+        .to_owned(),
+        outcome: outcome_badge(markdown).unwrap_or_default().to_owned(),
+    }
+}
+
+/// `/##\s+Result\s*\n([\s\S]*?)\s*$/`, trimmed.
+fn result_section(content: &str) -> Option<&str> {
+    content.char_indices().find_map(|(i, _)| {
+        let rest = content.get(i..)?.strip_prefix("##")?;
+        let after = rest.trim_start_matches(js::is_ws);
+        if after.len() == rest.len() {
+            return None;
+        }
+        let tail = after.strip_prefix("Result")?;
+        let body = tail.trim_start_matches(js::is_ws);
+        tail.get(..tail.len() - body.len())?
+            .contains('\n')
+            .then(|| js::trim(body))
+    })
+}
+
+/// `/\bgoal met\b/i` with ASCII word boundaries.
+fn says_goal_met(result: &str) -> bool {
+    let lower = result.to_ascii_lowercase();
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    lower.match_indices("goal met").any(|(i, found)| {
+        !word(lower.get(..i).and_then(|s| s.chars().next_back()))
+            && !word(lower.get(i + found.len()..).and_then(|s| s.chars().next()))
+    })
+}
+
+/// The parameters and progress of a memory file, or `None` when it is not one.
+pub fn parse_goal_memory(content: &str) -> Option<ParsedGoalMemory> {
+    let goal = title(content, "Goal loop:").filter(|g| !g.is_empty())?;
+    let condition = after_label(content, '-', Gap::Any, "condition:")
+        .find_map(line_capture)
+        .unwrap_or_default();
+    let command = after_label(content, '-', Gap::Any, "verify:").find_map(|rest| {
+        let quoted = rest.trim_start_matches(js::is_ws).strip_prefix('`')?;
+        let (command, _) = quoted.split_once('`').filter(|(c, _)| !c.is_empty())?;
+        Some(js::trim(command).to_owned())
+    });
+    let iterations = js::line_starts(content)
+        .filter(|&start| {
+            content
+                .get(start..)
+                .and_then(|line| line.strip_prefix("##"))
+                .and_then(|rest| {
+                    let word = rest.trim_start_matches(js::is_ws);
+                    let number = word.strip_prefix("Iteration")?;
+                    let digits = number.trim_start_matches(js::is_ws);
+                    let spaced = word.len() < rest.len() && digits.len() < number.len();
+                    (spaced && digits.starts_with(|c: char| c.is_ascii_digit())).then_some(())
+                })
+                .is_some()
+        })
+        .count();
+    let result = result_section(content);
+    Some(ParsedGoalMemory {
+        goal: goal.to_owned(),
+        condition: condition.to_owned(),
+        command,
+        iterations,
+        succeeded: result.is_some_and(says_goal_met),
+        result: result.map(str::to_owned),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{GoalStore, archive, delete, restore};
+    use crate::report_store::Shelf;
+    use std::fs;
+    use std::time::Duration;
 
     #[test]
-    fn a_rel_names_a_file_directly_on_a_shelf() {
-        assert_eq!(
-            parse_rel(".omp/loops/a.report.md"),
-            Some((Shelf::Active, "a.report.md"))
+    fn a_move_that_stopped_half_way_is_finished_by_the_next_change_of_the_report() {
+        let base = std::env::temp_dir().join(format!("lucid-stopped-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let loops = base.join(".omp").join("loops");
+        let (here, there) = (
+            loops.join("a-g.report.md"),
+            loops.join("archived/a-g.report.md"),
         );
-        assert_eq!(
-            parse_rel(".omp\\loops\\archived\\a.md"),
-            Some((Shelf::Archived, "a.md"))
+        fs::create_dir_all(loops.join("archived")).expect("shelves");
+        let store = GoalStore::new(&base);
+        let (active, archived) = (
+            ".omp/loops/a-g.report.md",
+            ".omp/loops/archived/a-g.report.md",
         );
-        assert_eq!(parse_rel(".omp//loops///a"), Some((Shelf::Active, "a")));
-        assert_eq!(
-            parse_rel(".omp/loops/archived"),
-            Some((Shelf::Active, "archived"))
-        );
-        assert_eq!(parse_rel(".omp/loops/x/a"), None);
-        assert_eq!(parse_rel(".omp/loops/.."), None);
-        assert_eq!(parse_rel(".omp/loops/"), None);
-        assert_eq!(parse_rel("/.omp/loops/a"), None);
-        assert_eq!(parse_rel(""), None);
-    }
+        let half = || {
+            let _ = fs::remove_file(&here);
+            let _ = fs::remove_file(&there);
+            fs::write(&here, "x").expect("report");
+            fs::hard_link(&here, &there).expect("second name");
+        };
+        let names = || (here.exists(), there.exists());
+        let now = Duration::ZERO;
 
-    #[cfg(windows)]
-    #[test]
-    fn a_name_with_a_drive_stays_in_the_loops_folder() {
-        let dir = std::env::temp_dir().join(format!("lucid-goal-drive-{}", std::process::id()));
-        let loops = dir.join(".omp").join("loops");
-        fs::create_dir_all(&loops).expect("folders");
-        let cwd = std::env::current_dir().expect("cwd");
-        fs::write(cwd.join("drive-probe.report.md"), "outside").expect("probe");
-        let read = read_goal_report(&dir, &dir, ".omp/loops/C:drive-probe.report.md");
-        let _ = fs::remove_file(cwd.join("drive-probe.report.md"));
-        let _ = fs::remove_dir_all(&dir);
-        assert_eq!(read, None);
-    }
+        half();
+        // A clock that ticks slowly may say the file is from the future.
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(active, Shelf::Active, now, archive)
+            .expect("archived");
+        assert_eq!(names(), (false, true));
+        half();
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(archived, Shelf::Archived, now, restore)
+            .expect("restored");
+        assert_eq!(names(), (true, false));
+        half();
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(archived, Shelf::Archived, now, delete)
+            .expect("deleted");
+        assert_eq!(names(), (false, false));
 
-    #[test]
-    fn the_loop_id_ends_at_the_first_dash() {
-        assert_eq!(loop_id("aaa-first.report.md"), "aaa");
-        assert_eq!(loop_id("q-r-s.report.md"), "q");
-        assert_eq!(loop_id("eee.report.md"), "eee.report.md");
-        assert_eq!(loop_id("a-b\nc-d"), "a-b\nc");
+        // Fresh: it may be the move of another process.
+        half();
+        assert!(store.archive_report(active).is_err());
+        assert!(store.restore_report(archived).is_err());
+        assert!(store.delete_report(archived).is_err());
+        assert_eq!(names(), (true, true));
+        let _ = fs::remove_dir_all(&base);
     }
 }

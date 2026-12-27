@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 
 use hyper::body::Bytes;
 use lucid_base::origin_guard::token_valid;
-use lucid_jobs::goal_memory::{list_goal_reports, read_goal_report};
-use lucid_jobs::js_text::{number, quote};
+use lucid_jobs::goal_memory::GoalStore;
 use lucid_jobs::report_store::{BriefStore, Shelf};
+use lucid_session::util::js_num as number;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
@@ -122,7 +122,7 @@ impl Reports {
     /// The group on the files that `config` names. Reads nothing yet.
     pub fn new(config: Config) -> Self {
         Self {
-            briefs: BriefStore::new(&config.home),
+            briefs: BriefStore::under_home(&config.home),
             config,
             settings: Mutex::default(),
         }
@@ -224,20 +224,21 @@ impl Reports {
 
     /// The answer to a read. Blocks.
     pub(crate) fn answer(&self, read: Read) -> Bytes {
-        let home = &self.config.home;
+        let loops = |workspace: &Path| GoalStore::new(workspace).with_home(&self.config.home);
         match read {
             Read::List { workspace, shelf } => {
-                let mut items: Vec<(f64, String)> = list_goal_reports(&workspace, home, 50, shelf)
+                let mut items: Vec<(f64, String)> = loops(&workspace)
+                    .list_reports(50, shelf)
                     .into_iter()
                     .map(|r| {
                         (
-                            r.updated_at,
+                            r.updated_at_ms,
                             format!(
                                 r#"{{"kind":"aar","id":{},"title":{},"outcome":{},"role":"","updatedAt":{},"rel":{}}}"#,
                                 quote(&r.id),
-                                r.goal.json(),
+                                quote(&r.goal),
                                 quote(&r.outcome),
-                                number(r.updated_at),
+                                number(r.updated_at_ms),
                                 quote(&r.rel)
                             ),
                         )
@@ -245,13 +246,13 @@ impl Reports {
                     .collect();
                 items.extend(self.briefs.list(50, shelf).into_iter().map(|b| {
                     (
-                        b.updated_at,
+                        b.updated_at_ms,
                         format!(
                             r#"{{"kind":"brief","id":{},"title":{},"outcome":"","role":{},"updatedAt":{},"rel":{}}}"#,
                             quote(&b.id),
-                            b.title.json(),
+                            quote(&b.title),
                             quote(&b.role),
-                            number(b.updated_at),
+                            number(b.updated_at_ms),
                             quote(&b.rel)
                         ),
                     )
@@ -268,9 +269,9 @@ impl Reports {
             } => {
                 let markdown = match &workspace {
                     None => self.briefs.read(&rel, shelf),
-                    Some(w) => read_goal_report(w, home, &rel),
+                    Some(w) => loops(w).read_report(&rel),
                 };
-                let Some(markdown) = markdown else {
+                let Ok(markdown) = markdown else {
                     return Bytes::from_static(br#"{"ok":false,"error":"report not found"}"#);
                 };
                 let kind = kind.as_deref().map_or_else(|| "null".to_owned(), quote);
@@ -296,18 +297,23 @@ impl Reports {
         let rel = b.get("rel").map_or_else(String::new, js_string);
         let answer = match change {
             Change::Archive => {
-                format!(r#"{{"ok":true,"data":{{"archived":{}}}}}"#, self.briefs.archive(&rel))
+                format!(r#"{{"ok":true,"data":{{"archived":{}}}}}"#, self.briefs.archive(&rel).is_ok())
             }
             Change::Restore => {
-                format!(r#"{{"ok":true,"data":{{"restored":{}}}}}"#, self.briefs.restore(&rel))
+                format!(r#"{{"ok":true,"data":{{"restored":{}}}}}"#, self.briefs.restore(&rel).is_ok())
             }
-            Change::Delete if self.briefs.delete(&rel) => {
+            Change::Delete if self.briefs.delete(&rel).is_ok() => {
                 r#"{"ok":true,"data":{"deleted":true}}"#.to_owned()
             }
             Change::Delete => r#"{"ok":false,"data":{"deleted":false},"error":"only archived reports can be permanently deleted"}"#.to_owned(),
         };
         Some(answer.into())
     }
+}
+
+/// `JSON.stringify` of a string.
+fn quote(s: &str) -> String {
+    Value::from(s).to_string()
 }
 
 /// `String(v ?? "")` for a parsed JSON value.

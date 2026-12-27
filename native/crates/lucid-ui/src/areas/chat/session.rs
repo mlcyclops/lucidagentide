@@ -97,6 +97,13 @@ impl ChatArea {
             }
             _ => return,
         }
+        // The prompts that came along from the old window were staged for the session opened on the
+        // way back, so they start by themselves when its turn ends.
+        let came = std::mem::take(&mut self.came_along);
+        if matches!(event, ShellEvent::SessionOpened { .. }) {
+            self.from_before
+                .retain(|b| !came.iter().any(|c| std::sync::Arc::ptr_eq(b, c)));
+        }
         // A prompt that waits for its skill or the saved commands was sent in the session before.
         let same = matches!(event, ShellEvent::SessionOpened { id } if before.as_ref() == Some(id));
         let moved = !matches!(
@@ -243,6 +250,27 @@ impl ChatArea {
             EngineCall::get("/api/chat/status"),
             Box::new(move |r| push(&inbox, seq, [Incoming::OpenStatus(ask, r.ok())])),
         );
+    }
+
+    /// The old window has closed. What ran there is in the session, and a turn it started may still
+    /// run: the session Main is on is asked for.
+    pub(super) fn on_return(&self, ctx: &AreaCtx<'_>) {
+        self.call(ctx, EngineCall::get("/api/session/busy"), |r| {
+            vec![Incoming::Back(r.ok())]
+        });
+    }
+
+    /// Opens Main's session again, as a press on it in the list does: its messages are read and
+    /// its running turn is adopted. A turn this window follows already stays as it is. The opening
+    /// is raised for every area, this one included, so the mode of the session is read again too.
+    pub(super) fn on_back(&mut self, body: Option<String>, ctx: &AreaCtx<'_>) {
+        let id = body
+            .and_then(|b| serde_json::from_str::<Json>(&b).ok())
+            .and_then(|v| v["data"]["sessionId"].as_str().map(str::to_owned));
+        match id {
+            Some(id) => ctx.raise(ShellEvent::SessionOpened { id }),
+            None => self.came_along.clear(),
+        }
     }
 
     /// `adoptMasterTurn`: attach to the turn Main runs on the opened session.

@@ -91,6 +91,8 @@ enum Incoming {
     Page(u64, Option<String>),
     /// `/api/chat/status` after that page.
     OpenStatus(u64, Option<String>),
+    /// `/api/session/busy` after the old window closed.
+    Back(Option<String>),
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
@@ -114,6 +116,7 @@ impl Incoming {
                 | Self::SteerRefused(..)
                 | Self::RecoveryChecked(_)
                 | Self::Page(..)
+                | Self::Back(_)
                 | Self::Asker(_)
         )
     }
@@ -220,6 +223,9 @@ pub struct ChatArea {
     stop_holds: bool,
     /// Prompts staged before the session changed: only Send now runs them.
     from_before: Vec<QueueEntry>,
+    /// Prompts the old window handed over: they were staged for the session Main is on, which this
+    /// window opens next.
+    came_along: Vec<QueueEntry>,
     /// How often the session on screen changed.
     moves: u64,
     /// A turn ran at the last composer draw.
@@ -289,6 +295,7 @@ impl Default for ChatArea {
             under_queue: 0.0,
             stop_holds: false,
             from_before: Vec::new(),
+            came_along: Vec::new(),
             moves: 0,
             was_running: false,
             under_dock: 120.0,
@@ -511,6 +518,7 @@ impl ChatArea {
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
                 Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
                 Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
+                Incoming::Back(body) => self.on_back(body, ctx),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Asker(name) => self.transcript.set_asker(&name),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
@@ -598,6 +606,23 @@ impl ChatArea {
         );
     }
 
+    /// The live turn asks: a card.
+    fn on_ask(&mut self, raw: &str, options: &[events::PermOption], live: Option<usize>) {
+        if let Some(i) = live {
+            self.approvals.add(raw, i, options.to_vec());
+        }
+    }
+
+    /// An ask was answered in another window that shows this turn: its card goes (app.ts
+    /// `permission-resolved`).
+    fn on_resolved(&mut self, id: &str, now: f64) {
+        if self.approvals.resolved(id)
+            && let Some(v) = self.live_view()
+        {
+            v.hud.set_phase("", now);
+        }
+    }
+
     fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let live = self.transcript.live_index();
         if let Some(id) = e.turn_id() {
@@ -629,11 +654,8 @@ impl ChatArea {
                     },
                 );
             }
-            ChatEvent::Permission { options, raw, .. } => {
-                if let Some(i) = live {
-                    self.approvals.add(raw, i, options.clone());
-                }
-            }
+            ChatEvent::Permission { options, raw, .. } => self.on_ask(raw, options, live),
+            ChatEvent::PermissionResolved { id } => self.on_resolved(id, now),
             ChatEvent::Health { .. } => {
                 if let Some(n) = turn_end::health_note(e) {
                     self.add_note(n);
@@ -970,6 +992,7 @@ impl ChatArea {
         }
     }
 
+    /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
         let wire = match self.composer.prepare(&text, ctx) {
@@ -984,16 +1007,31 @@ impl ChatArea {
                 return;
             }
         };
+        // The last turn's files, if it ended before its stream said so.
+        self.settle_files(false);
+        let out = self.composer.take_outgoing();
+        self.send_out(text, wire, out, None, ctx, now);
+    }
+
+    /// Shows `text` and sends `wire` with `out`; `from` is the guest who wrote it, if it was not
+    /// the user.
+    fn send_out(
+        &mut self,
+        text: String,
+        wire: String,
+        out: composer::Outgoing,
+        from: Option<String>,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
         }
         self.recovering = false;
-        // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
-        let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(wire)
+        let mut prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
                     .into_iter()
@@ -1001,6 +1039,7 @@ impl ChatArea {
                     .collect(),
             )
             .with_attachments(ids.clone());
+        prompt.from = from;
         self.seq += 1;
         self.turn_id = None;
         self.banner = None;
