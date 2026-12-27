@@ -3058,6 +3058,7 @@ dependencies = [
  "lucid-base",
  "lucid-features",
  "lucid-policy",
+ "lucid-models",
  "rustix 1.1.6",
  "serde_json",
  "tokio",

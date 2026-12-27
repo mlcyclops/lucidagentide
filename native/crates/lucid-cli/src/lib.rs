@@ -8,12 +8,16 @@
 //! Bun ([`delegate`]) with the same argv, environment, working folder and terminal.
 
 pub mod argv;
+pub mod attach;
 pub mod cli;
+pub mod data_root;
 pub mod delegate;
 #[cfg(unix)]
 pub mod egress;
 pub mod omp_launch;
 pub mod policy;
+pub mod job;
+mod loopback;
 pub mod preflight;
 pub mod refusal;
 pub mod repo;

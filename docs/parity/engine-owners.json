@@ -396,6 +396,7 @@
         "ANY /api/agent",
         "POST /api/agent-talk",
         "POST /api/agent/beat",
+        "ANY /api/cli/attach",
         "ANY /api/tui/attach",
         "POST /api/agent/web-read",
         "POST /api/agent/delete",

@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
 import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
-import { ownPidAlive, TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
+import { ownPidAlive, CliClients, cliAttachRequestOk } from "./cli_attach.ts"; // P-TUI.1: lucid in a terminal as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -2071,27 +2071,29 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
 });
-// P-TUI.1: an attached `lucid tui` is a channel client of fleet.channels (tui-<random>), alive while its pid is.
+// P-TUI.1: an attached lucid CLI is a channel client of fleet.channels (cli-<random>), alive while its pid is.
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
-// An engine `lucid tui` started for itself (LUCID_TUI_SPAWNED=1) lives while TUI clients do: it stops when the last
+// An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
 // one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
-// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running. An engine with a GUI
-// main ignores the variable: the window owns that engine. Once stopping, /api/tui/attach answers 503.
-const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1" && !HAS_MAIN;
+// stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, the attach route answers 503.
+// ADR-R012 point 10: LUCID_TUI_SPAWNED is the variable's earlier name, which the TypeScript launcher still sets.
+const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
+delete process.env.LUCID_CLI_SPAWNED;
 delete process.env.LUCID_TUI_SPAWNED;
-const TUI_FIRST_ATTACH_MS = 60_000;
-let tuiStopping = false;
-const stopTuiSpawned = (why: string): void => {
-  if (!TUI_SPAWNED || tuiStopping || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
-  tuiStopping = true;
-  console.log(`[tui] ${why}; stopping the engine lucid tui started`);
+const CLI_FIRST_ATTACH_MS = 60_000;
+let cliStopping = false;
+const stopCliSpawned = (why: string): void => {
+  if (!CLI_SPAWNED || cliStopping || cliClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  cliStopping = true;
+  console.log(`[cli] ${why}; stopping the engine the lucid CLI started`);
   setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
 };
-const tuiClients = new TuiClients({
+const cliClients = new CliClients({
   channels: fleet.channels,
   pidAlive: ownPidAlive,
   startId: processStartIdAsync,
-  onEmpty: () => stopTuiSpawned("the last lucid tui left"),
+  onEmpty: () => stopCliSpawned("the last lucid CLI left"),
   engineEnv: () => process.env,
   endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
   capabilities: () => ({ browser: HAS_MAIN, secretIntake: false, creator: BUILD.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent }),
@@ -2101,13 +2103,13 @@ const tuiClients = new TuiClients({
 });
 // Every 5 s: a gone pid, or a reused one (start time changed), ends its client. The start time is read here only, by an
 // awaited `ps` on macOS, never on a request. A sweep still running skips the next tick.
-let tuiSweeping = false;
+let cliSweeping = false;
 setInterval(() => {
-  if (tuiSweeping) return;
-  tuiSweeping = true;
-  void tuiClients.sweep().finally(() => { tuiSweeping = false; });
+  if (cliSweeping) return;
+  cliSweeping = true;
+  void cliClients.sweep().finally(() => { cliSweeping = false; });
 }, 5_000).unref();
-if (TUI_SPAWNED) setTimeout(() => stopTuiSpawned("no lucid tui attached"), TUI_FIRST_ATTACH_MS).unref();
+if (CLI_SPAWNED) setTimeout(() => stopCliSpawned("no lucid CLI attached"), CLI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
@@ -3269,7 +3271,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && tuiClients.isTui(channel.laneId) && !tuiClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
+  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3278,20 +3280,21 @@ return Bun.serve({
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
     // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
-    // P-TUI.1: /api/tui/attach takes the UI token in the x-lucid-token header ONLY (no ?t=, no agent token, no
+    // P-TUI.1: /api/cli/attach takes the UI token in the x-lucid-token header ONLY (no ?t=, no agent token, no
     // controller, no channel) and refuses anything a browser sent (Origin or Sec-Fetch-*), same-host included.
-    if (p === "/api/tui/attach") {
-      if (!tuiAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
+    // ADR-R012 point 10: /api/tui/attach is the route's earlier path, answered until the TypeScript launcher is gone.
+    if (p === "/api/cli/attach" || p === "/api/tui/attach") {
+      if (!cliAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
       const body = await req.json().catch(() => null) as { pid?: unknown; clientId?: unknown } | null;
       if (req.method === "POST") {
-        if (tuiStopping) return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 });
-        const r = await tuiClients.attach(body?.pid);
+        if (cliStopping) return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 });
+        const r = await cliClients.attach(body?.pid);
         if ("error" in r) return Response.json({ ok: false, error: r.error }, { status: r.status });
         // The stop was decided while the start time was read: hand nothing out.
-        if (tuiStopping) { tuiClients.detach(r.clientId); return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 }); }
+        if (cliStopping) { cliClients.detach(r.clientId); return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 }); }
         return Response.json(r);
       }
-      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: tuiClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
+      if (req.method === "DELETE") return cliClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: cliClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
       return new Response("method not allowed", { status: 405 });
     }
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
@@ -8943,9 +8946,9 @@ await recoverFolderChange(folderDeps)
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.
-// P-TUI.1: not in an engine `lucid tui` started for itself. It ends with the terminal, and a run with it, half done; a
+// P-TUI.1: not in an engine the lucid CLI started for itself. It ends with the terminal, and a run with it, half done; a
 // schedule is for the app, or for `lucid job wake`.
-if (!TUI_SPAWNED) backend.startAutomationScheduler();
+if (!CLI_SPAWNED) backend.startAutomationScheduler();
 // P-SCHED.1 (ADR-0443): the scheduled LANE jobs tick beside it, same envelope (only while the app runs).
 // P-WAKE.1 (ADR-0483): before the first tick, reconcile the store with the OS tasks (job_os_task.ts): an armed job with no
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
@@ -8968,7 +8971,7 @@ async function startJobs(): Promise<void> {
       }
     }
   }
-  if (!TUI_SPAWNED) jobScheduler.start();
+  if (!CLI_SPAWNED) jobScheduler.start();
 }
 void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
