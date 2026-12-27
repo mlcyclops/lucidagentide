@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lucid_cli::argv::{
-    SessionArgv, attended, build_rpc_args, build_session_args, engine_wanted,
+    NO_VALUE, SessionArgv, attended, build_rpc_args, build_session_args, engine_wanted,
     foreign_extension_flag, options_end,
 };
 use lucid_cli::policy::{APPENDED_POLICY, EngineKind, cli_master_session};
@@ -101,6 +101,11 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
     if refused.is_some() {
         return count.stricter(0);
     }
+    // What omp's own parser reads out of the arguments the TypeScript launcher hands it.
+    let omp = case["omp"].as_str().expect("omp's reading");
+    if omp == "foreign code" {
+        return count.looser(case, "Rust starts where omp loads code that is not LUCID's");
+    }
     let none = Env::new();
     let (_, rest) = attended(&none, &passthru);
     let (_, rest) = engine_wanted(&none, &rest);
@@ -119,6 +124,9 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
     let mut args = short(args);
     let want = [head, &list(&case["tail"])].concat();
     if args == want {
+        if omp == "user settings last" {
+            return count.looser(case, "omp reads the user's settings after LUCID's");
+        }
         count.same += 1;
         return;
     }
@@ -135,8 +143,12 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
 }
 
 fn rpc(case: &Value, count: &mut Count) {
+    let omp_reads_only_lucids = case["omp"].as_str() == Some("ok");
     match build_rpc_args(FIXED, &list(&case["passthru"]), &all).map(short) {
         Err(_) => count.stricter(2),
+        Ok(_) if !omp_reads_only_lucids => {
+            count.looser(case, "Rust starts where omp reads more than LUCID's parts");
+        }
         Ok(args) if args == list(&case["args"]) => count.same += 1,
         Ok(_) => count.looser(case, "Rust hands omp other arguments"),
     }
@@ -235,6 +247,11 @@ fn rust_lets_nothing_through_that_the_typescript_refuses() {
     let cases = |name: &str| golden[name].as_array().expect("cases").clone();
     let head = list(&golden["session_head"]);
     let mut count = Count::default();
+
+    // The options that end at a `--` are omp's own list, so a newer omp with another list fails here.
+    let omps: BTreeSet<String> = list(&golden["omp_no_value"]).into_iter().collect();
+    let ours: BTreeSet<String> = NO_VALUE.iter().map(|f| (*f).to_owned()).collect();
+    assert_eq!(ours, omps, "omp's options without a value changed");
 
     for case in cases("session_argv") {
         session_argv(&case, &head, &mut count);

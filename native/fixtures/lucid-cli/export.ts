@@ -97,6 +97,20 @@ try {
   const flags = ["-e", "--extension", "--hook", "--trusted-extension", "-e=/x.ts", "--extension=/x.ts", "--hook=", "--trusted-extension=/a=b.ts",
     "-E", "-ex", "e", "--e", "--extensions", "--hook-x", "--no-hook", "--hooks=1", "-extension", " --hook", "--hook ", "--trusted-extensions=/x.ts"];
   const settings = [["--config", "/mine.yml"], ["--config=/mine.yml"], ["--configure"], ["--attended", "--config", "/mine.yml"], ["--no-engine"]];
+  // omp's own option parser and tables, loaded after the launcher for the same reason: what omp does with the
+  // arguments the TypeScript launcher hands it, and which of its options never take the next argument.
+  const { parseArgs } = await import("@oh-my-pi/pi-coding-agent/cli/args");
+  const { BOOLEAN_FLAGS, OPTIONAL_FLAGS } = await import("@oh-my-pi/pi-coding-agent/cli/flag-tables");
+  const ownSettings = join(repo, "harness", "omp", "session_config.yml");
+  /** What omp reads out of a start's arguments: a refusal of its own, program code that is not LUCID's, or settings
+   *  of the user that come after LUCID's. */
+  const ompReads = (args: string[]): "refuses" | "foreign code" | "user settings last" | "ok" => {
+    let read: { extensions?: string[]; hooks?: string[]; trustedExtensions?: string[]; config?: string[] };
+    try { read = parseArgs(args); } catch { return "refuses"; }
+    const lucids = args.slice(0, args.indexOf("--append-system-prompt")).filter((a) => a === "--trusted-extension").length;
+    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "foreign code";
+    return read.config?.at(-1) === ownSettings ? "ok" : "user settings last";
+  };
   const sessionArgv = [];
   let head: string[] | undefined;
   for (const passthru of [[], ...flags.flatMap((f) => places([f])), ...flags.slice(0, 4).flatMap((f) => places([f, "/x.ts"])), ...settings.flatMap(places), ["-p", "x", "--", "-e", "/x.ts", "--hook"]]) {
@@ -111,15 +125,20 @@ try {
     // The arguments of a start, as runTui builds them: without lucid's own flags. The policy text is one word here.
     const rest = tuiEngineWanted({}, tuiAttended({}, passthru).passthru).passthru;
     // Every start has the same arguments up to the policy (`head`), so a case holds what follows them (`tail`).
-    const args = fixed(buildTuiArgs({ repo, welcome: true, passthru: rest })).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a));
+    const built: string[] = buildTuiArgs({ repo, welcome: true, passthru: rest });
+    const omp = ompReads(built);
+    const args = fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a));
     head ??= args;
     if (head.some((a, i) => a !== args[i])) throw new Error(`${JSON.stringify(passthru)}: other arguments before its own`);
-    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, tail: args.slice(head.length) });
+    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, omp, tail: args.slice(head.length) });
   }
   const rpc = [["--mode", "rpc"], ["--mode", "rpc", "--resume", "s1"], ["--mode", "rpc", "--config", "u.yml"], ["--mode", "rpc", "--resume", "s1", "--config", "u.yml"],
     ["--mode", "rpc", "--config=u.yml"], ["--mode", "rpc", "-e", "/x.ts"], ["--mode", "rpc", "--resume", "-e"], ["--mode", "rpc", "--resume"], ["--mode", "rpc", "--resume", ""],
     ["--mode", "rpc", "--no-ui"], ["--mode", "rpc", "--", "-e", "/x.ts"], ["--mode", "rpc", "--trusted-extension=/x.ts"], ["--mode", "rpc", "--resume", "s1", "--hook", "/x.ts"]]
-    .map((passthru) => ({ passthru, args: fixed(buildRpcArgs({ repo, passthru })).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) }));
+    .map((passthru) => {
+      const built: string[] = buildRpcArgs({ repo, passthru });
+      return { passthru, omp: ompReads(built), args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
+    });
   const words = ["", "1", "on", "true", "TRUE", "On", " 1 ", "\t true\n", "0", "off", "false", "OFF", "False", " 0 ", "yes", "no", "2", "11", "00", "1 1", "1\u0085", "\ufeff1", "\u00a00", "\u2028off", "o\u0131n", "\u212aon"];
   const own = (flag: string) => [[], [flag], ["-p", "hi"], ["-p", flag, "hi", flag], ["--", flag], [flag, "--", flag], [`${flag}=1`], [flag.toUpperCase()], [` ${flag}`]];
   const flagCases = (name: string, flag: string) => [undefined, ...words].flatMap((word) => own(flag).map((passthru) => ({ env: word === undefined ? {} : { [name]: word }, passthru })));
@@ -144,6 +163,7 @@ try {
     master.push({ hasMain, creator, codeGraph, protects: s.protects, convenience: s.convenience });
   }
   writeFileSync(join(here, "looser.json"), `${JSON.stringify({
+    omp_no_value: [...Object.keys(BOOLEAN_FLAGS), ...Object.keys(OPTIONAL_FLAGS)],
     session_head: head,
     session_argv: sessionArgv,
     rpc,
