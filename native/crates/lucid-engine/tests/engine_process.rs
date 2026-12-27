@@ -59,6 +59,7 @@ impl Program {
     }
 
     /// One the app starts, with `args` before the engine's folder.
+    #[cfg(unix)]
     fn start_told_with(data: &Path, line: &str, env: &[(&str, &str)], args: &[&str]) -> Self {
         let watch = repo().join("desktop");
         let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];

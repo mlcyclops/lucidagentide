@@ -635,7 +635,8 @@ mod junctions {
     fn junction(link: &Path, target: &Path) {
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .args([link, target])
+            // To `mklink` a slash begins a switch.
+            .args([link, target].map(|p| p.to_string_lossy().replace('/', "\\")))
             .output()
             .expect("cmd");
         assert!(made.status.success(), "{made:?}");

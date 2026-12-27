@@ -77,8 +77,9 @@ const AGE_ERROR_MS = process.platform === "darwin" ? 2_000 : 50;
 /** Ages instead of start times: no change of the clock or its zone moves them. */
 async function listRunning(): Promise<Running[]> {
   if (process.platform === "win32") {
+    const rows = await listProcesses(); // takes 300 ms and more: the clock is read after it, as for the prompt, or omp looks younger than that
     const now = Date.now();
-    return (await listProcesses()).map((r) => ({ pid: r.pid, ppid: r.ppid, ageMs: r.startedAt === null ? 0 : now - r.startedAt, command: r.command }));
+    return rows.map((r) => ({ pid: r.pid, ppid: r.ppid, ageMs: r.startedAt === null ? 0 : now - r.startedAt, command: r.command }));
   }
   if (process.platform === "linux") {
     const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);

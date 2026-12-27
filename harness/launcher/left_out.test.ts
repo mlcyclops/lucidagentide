@@ -37,7 +37,7 @@ test("without a folder given, the settings of the profile in use are read", asyn
     Object.assign(process.env, { HOME: join(root, "phome"), USERPROFILE: join(root, "phome"), OMP_PROFILE: "work" });
     put("phome/.omp/profiles/work/agent/config.yml", "extensions:\n  - ./profile.ts\n");
     put("pws/keep");
-    expect((await findLeftOut(join(root, "pws"))).map((x) => x.path.slice(root.length + 1))).toEqual(["pws/profile.ts"]);
+    expect((await findLeftOut(join(root, "pws"))).map((x) => x.path.slice(root.length + 1))).toEqual([join("pws", "profile.ts")]);
   } finally {
     names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
   }

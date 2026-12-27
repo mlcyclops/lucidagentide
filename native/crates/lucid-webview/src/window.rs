@@ -384,12 +384,21 @@ mod tests {
 
     #[test]
     fn a_download_is_the_windows_own_and_replaces_no_file() {
+        // On Windows a path without a drive is not absolute.
+        let rooted = |p: &str| {
+            let drive = if cfg!(windows) && p.starts_with('/') {
+                "C:"
+            } else {
+                ""
+            };
+            PathBuf::from(format!("{drive}{p}"))
+        };
         let to = |url: &str, wanted: &str| {
-            let there = |p: &Path| p == Path::new("/home/a/Downloads/x.webm");
-            download_to(ENGINE, url, Path::new(wanted), Some("/dl".into()), there)
+            let there = |p: &Path| p == rooted("/home/a/Downloads/x.webm");
+            download_to(ENGINE, url, &rooted(wanted), Some(rooted("/dl")), there)
         };
         let own = "blob:http://127.0.0.1:7811/1-2";
-        let at = |p: &str| Some(PathBuf::from(p));
+        let at = |p: &str| Some(rooted(p));
         assert_eq!(
             to(own, "/home/a/Downloads/a.md"),
             at("/home/a/Downloads/a.md")

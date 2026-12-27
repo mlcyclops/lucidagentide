@@ -688,8 +688,8 @@ mod os {
             true
         }
 
-        /// Removes `name` while it is the second name of a file `other` has too. The file is opened without sharing deletion, so
-        /// until it is closed no process can move or remove it under either name.
+        /// Removes `name` while it is the second name of a file `other` has too. The file is opened under both names without
+        /// sharing deletion, so until then no process can move or remove it under either: Windows looks at each name alone.
         pub(super) fn remove_second(
             &self,
             name: &str,
@@ -697,8 +697,9 @@ mod os {
             quiet: Duration,
         ) -> io::Result<()> {
             let file = self.entry(name, DELETE, HELD)?;
+            let kept = other.entry(name, FILE_GENERIC_READ, HELD)?;
             let here = info_of(&file)?;
-            if !here.half_moved(&other.info(name)?) || !here.quiet_for(quiet) {
+            if !here.half_moved(&info_of(&kept)?) || !here.quiet_for(quiet) {
                 return Err(moving());
             }
             dispose(&file)
@@ -1218,8 +1219,8 @@ mod tests {
         use std::path::Path;
         use std::ptr;
         use windows_sys::Win32::Storage::FileSystem::{
-            DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ, FILE_SHARE_WRITE,
+            DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
         };
         use windows_sys::Win32::System::IO::DeviceIoControl;
         use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
@@ -1295,19 +1296,26 @@ mod tests {
             }
         }
 
-        /// What a move relies on: a file held without sharing deletion keeps all its names.
+        /// What a move relies on: a file held without sharing deletion keeps the names it is held under.
         #[test]
-        fn a_held_file_cannot_be_moved_or_removed_under_any_name() {
+        fn a_file_held_under_both_names_cannot_be_moved_or_removed() {
             let s = Shelves::new("held");
             let (here, there) = (s.active.path().join(NAME), s.archived.path().join(NAME));
             let other = s.base.0.join("other");
             fs::write(&here, "report").expect("report");
             fs::hard_link(&here, &there).expect("second name");
-            let held = File::options()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(&here)
-                .expect("held");
+            let hold = |access, name: &Path| {
+                File::options()
+                    .access_mode(access)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .open(name)
+                    .expect("held")
+            };
+            // As `remove_second` holds them.
+            let both = [
+                hold(DELETE | FILE_READ_ATTRIBUTES, &here),
+                hold(FILE_GENERIC_READ, &there),
+            ];
             for name in [&here, &there] {
                 assert!(fs::remove_file(name).is_err());
                 assert!(fs::rename(name, &other).is_err());
@@ -1315,7 +1323,7 @@ mod tests {
             }
             assert!(fs::rename(&here, &there).is_err());
             assert!(fs::rename(&there, &here).is_err());
-            drop(held);
+            drop(both);
             assert!(here.exists() && there.exists());
         }
 

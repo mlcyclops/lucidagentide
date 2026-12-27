@@ -471,12 +471,15 @@ mod tests {
         usage.record(&report("0.9"), newer);
         usage.record(&report("0.1"), older);
         let shown = usage.meter.lock().expect("lock poisoned").shown();
-        assert!(shown.contains("90"), "{shown}");
-        assert!(!shown.contains("\"usedPercent\":10"), "{shown}");
+        assert!(shown.contains(r#""percent":90"#), "{shown}");
+        assert!(!shown.contains(r#""percent":10"#), "{shown}");
         let newest = usage.arrived();
         usage.record(&report("0.2"), newest);
         let shown = usage.meter.lock().expect("lock poisoned").shown();
-        assert!(!shown.contains("90"), "a later report replaces it: {shown}");
+        assert!(
+            shown.contains(r#""percent":20"#),
+            "a later report replaces it: {shown}"
+        );
     }
 
     #[tokio::test]
