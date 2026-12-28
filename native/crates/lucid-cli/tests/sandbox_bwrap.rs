@@ -41,7 +41,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
-        locate: &|bin| locate_program(bin, &path, "", "", "linux"),
+        locate: &|bin| locate_program(bin, &path, "/nonexistent", "/nonexistent", "linux"),
         probe: None,
         inner_program: None,
     });

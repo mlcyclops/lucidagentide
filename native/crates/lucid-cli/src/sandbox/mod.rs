@@ -22,7 +22,7 @@ pub mod seatbelt;
 
 use folders::{dirname, path_covered, real_or, unique};
 use lucid_base::exe_path::is_fully_qualified;
-use lucid_policy::managed_config::{managed_config, managed_require_isolation};
+use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
 pub use lookup::{Located, locate_program};
 
@@ -262,7 +262,7 @@ fn trusted(opts: &ResolveOpts<'_>, bin: &str) -> Result<Option<(String, Option<S
             let why = if bin == seatbelt::PROGRAM {
                 format!("only {} is started", seatbelt::SYSTEM_PATH)
             } else {
-                "it is in a relative folder of PATH or its name is not text, or the file or its folder can be written by you, a group or others; for root: root does not own them, or they lie in the home folder or the workspace".to_owned()
+                "it is in a relative folder of PATH or its name is not text, or the home folder or the workspace is not an absolute path, or the file or its folder can be written by you, a group or others; for root: root does not own them, or they lie in the home folder or the workspace".to_owned()
             };
             Err(format!(
                 "{bin} was found only at {path}, which is not trusted to be started ({why}) - {REFUSING}"
@@ -388,7 +388,7 @@ pub fn require_isolation() -> bool {
 pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
     let platform = host_platform();
     // Read here, as the system holds it: a PATH that is not text is still a PATH.
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = env_value("PATH").unwrap_or_default();
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation: require_isolation(),

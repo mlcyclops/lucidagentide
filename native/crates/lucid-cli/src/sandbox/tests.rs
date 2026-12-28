@@ -11,6 +11,9 @@ use serde_json::Value;
 use super::lookup::{Asker, out_of_reach, search, system_program};
 use super::*;
 
+/// An absolute path with nothing there, for a home folder or workspace that does not matter.
+const NOWHERE: &str = "/nonexistent";
+
 const CONTAINER_LOCAL: ProfileCaps = ProfileCaps {
     can_write: true,
     can_exec: true,
@@ -344,8 +347,9 @@ fn the_sandbox_program_is_taken_only_from_where_the_user_cannot_write_it() {
     symlink("/usr/bin/sh", format!("{shim}/sh")).expect("link");
     symlink("/usr/bin", root.path("system")).expect("link");
     let home = root.path("home");
-    let locate =
-        |bin: &str, path: &str| locate_program(bin, std::ffi::OsStr::new(path), &home, "", "linux");
+    let locate = |bin: &str, path: &str| {
+        locate_program(bin, std::ffi::OsStr::new(path), &home, NOWHERE, "linux")
+    };
     let system = format!("{}/sh", super::folders::real_or("/usr/bin"));
     // The user's own comes first on PATH: it is passed over, and said to be. A link to the system program is no
     // other program.
@@ -394,7 +398,8 @@ fn path_entries_are_read_as_the_system_reads_them() {
     std::fs::create_dir_all(root.path("x/sub")).expect("folder");
     std::fs::create_dir_all(root.path("y")).expect("folder");
     symlink(root.path("x/sub"), root.path("y/link")).expect("link");
-    let locate = |path: String| locate_program("sh", std::ffi::OsStr::new(&path), "", "", "linux");
+    let locate =
+        |path: String| locate_program("sh", std::ffi::OsStr::new(&path), NOWHERE, NOWHERE, "linux");
     let through = root.path("y/link/../bin");
     assert_eq!(
         locate(through.clone()),
@@ -475,6 +480,32 @@ fn for_root_a_program_in_the_home_folder_or_the_workspace_is_not_trusted() {
             locate(folder),
             Located::Untrusted(root.path(&format!("{folder}/bwrap")))
         );
+    }
+}
+
+// Without both folders it cannot be told what is left writable, so nothing is trusted.
+#[cfg(unix)]
+#[test]
+fn a_home_or_workspace_that_is_not_an_absolute_path_trusts_nothing() {
+    let root = Folder::new("unnamed");
+    root.program("home/bin/bwrap", 0o755);
+    let ws = root.path("ws");
+    let path = std::ffi::OsString::from(root.path("home/bin"));
+    for euid in [0, 1000] {
+        for other in ["", "relative"] {
+            for writable in [[other, ws.as_str()], [ws.as_str(), other]] {
+                let asker = Asker {
+                    euid,
+                    writable,
+                    owner_and_mode: &|_| Some((0, 0o755)),
+                };
+                assert_eq!(
+                    search("bwrap", &path, &asker),
+                    Located::Untrusted(root.path("home/bin/bwrap")),
+                    "{euid} {writable:?}"
+                );
+            }
+        }
     }
 }
 

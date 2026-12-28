@@ -666,6 +666,22 @@ import { parseEnv } from "node:util";
   writeFileSync(join(out, "sandbox.json"), await sandboxGolden());
 }
 
+// env_bytes.json: the text Bun shows for a variable that holds these bytes between `/x` and `/o`. A shell sets it,
+// because a spawn from here takes text only.
+{
+  const cases = [
+    "c080", "e282", "eda080", "f09f98", "f888808080", "ff", "80", "c3", "c378", "e08080", "f4908080", "edb080",
+    "eda0bdedb880", "f0808080", "c1bf", "e278", "f09f9878", "efbfbd", "f580", "feff", "e282e282ac",
+  ];
+  const rows = cases.map((bytes) => {
+    const set = `V=$'/x${bytes.replace(/../g, "\\x$&")}/o' exec "$0" -e 'process.stdout.write(process.env.V)'`;
+    const r = spawnSync("/bin/bash", ["-c", set, process.execPath]);
+    if (r.status !== 0) throw new Error(`env_bytes ${bytes}: exit ${r.status}\n${r.stderr}`);
+    return { bytes: `2f78${bytes}2f6f`, text: r.stdout.toString() };
+  });
+  writeFileSync(join(out, "env_bytes.json"), `${JSON.stringify(rows, null, 2)}\n`);
+}
+
 // engine.json: what the engine attach, `job wake` and the data root lookup of the TypeScript give for fixed inputs
 // (harness/launcher/tui_attach.ts, job_cli.ts, herd_cli.ts). No engine runs: `fetch` is a function here.
 {

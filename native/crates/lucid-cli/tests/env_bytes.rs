@@ -26,6 +26,27 @@ fn program(file: &Path) {
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).expect("mode");
 }
 
+/// The byte strings of `env_bytes.json` under the variable that carries each, with the text Bun shows for it.
+fn renderings() -> Vec<(String, Vec<u8>, String)> {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/lucid-cli/env_bytes.json"))
+            .expect("the table");
+    let rows = table.as_array().expect("a list");
+    assert!(!rows.is_empty(), "no rows");
+    let byte = |pair: &[u8]| {
+        u8::from_str_radix(std::str::from_utf8(pair).expect("ascii"), 16).expect("hex")
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(at, row)| {
+            let hex = row["bytes"].as_str().expect("bytes");
+            let bytes = hex.as_bytes().chunks(2).map(byte).collect();
+            let text = row["text"].as_str().expect("text").to_owned();
+            (format!("LUCID_ROW_{at}"), bytes, text)
+        })
+        .collect()
+}
+
 /// The second run: each of these would pass if the variable were left out.
 fn second_run(scratch: &str) {
     let env = process_env();
@@ -53,6 +74,10 @@ fn second_run(scratch: &str) {
 
     assert_eq!(env["PATH"], "/nope\u{FFFD}:/usr/bin", "PATH is kept");
     assert_eq!(env["LUCID_TWICE\u{FFFD}"], "exact", "the exactly named one");
+
+    for (name, _, text) in renderings() {
+        assert_eq!(env[&name], text, "{name} as Bun shows it");
+    }
 }
 
 #[test]
@@ -70,8 +95,10 @@ fn a_value_that_is_not_text_is_not_taken_for_unset() {
     program(&scratch.join("repo/scanner-sidecar/server.py"));
 
     let raw = OsStr::from_bytes;
+    let rows = renderings();
     let out = Command::new(std::env::current_exe().expect("this test"))
         .args(["--exact", NAME, "--nocapture"])
+        .envs(rows.iter().map(|(name, bytes, _)| (name, raw(bytes))))
         .env(SCRATCH, &scratch)
         .env("LUCID_OMP_ONLY", raw(b"/only\xff"))
         .env("XDG_CONFIG_HOME", raw(b"/cfg\xff"))

@@ -35,7 +35,10 @@ fn answer(script: &str, scratch: &Path) -> String {
 #[test]
 fn a_path_that_is_not_text_does_not_lose_bwrap() {
     if std::env::var_os(SECOND).is_some() {
-        println!("answered: {:?}", live_resolution("", ""));
+        println!(
+            "answered: {:?}",
+            live_resolution("/nonexistent", "/nonexistent")
+        );
         return;
     }
     let scratch =
