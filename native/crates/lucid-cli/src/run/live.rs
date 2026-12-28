@@ -9,7 +9,7 @@ use std::process::Command;
 
 use tokio::runtime::Runtime;
 
-use super::{Engine, Host, Launch, SESSION, run_argv};
+use super::{Attachment, Engine, Host, Launch, SESSION, run_argv};
 use crate::attach::{PREFIX, attach_here};
 use crate::egress::{self, AuditFile};
 use crate::policy::{EngineKind, cli_master_session};
@@ -68,10 +68,16 @@ fn own_prefix(line: &str) -> String {
 
 /// The engine attach of this machine: a running engine of any data folder, else a headless one started
 /// from `repo`. What the session loads follows from what the engine can do.
-fn attach<'a>(env: &Env, home: &str, repo: &str, err: &mut dyn Write) -> Option<Engine<'a>> {
-    let mut attached = attach_here(env, home, repo, &mut |line| {
+///
+/// # Errors
+/// As [`attach_here`], the line with the session's start.
+fn attach<'a>(env: &Env, home: &str, repo: &str, err: &mut dyn Write) -> Attachment<'a> {
+    let found = attach_here(env, home, repo, &mut |line| {
         let _ = err.write_all(own_prefix(line).as_bytes());
-    })?;
+    });
+    let Some(mut attached) = found.map_err(|why| own_prefix(&why))? else {
+        return Ok(None);
+    };
     let can = attached.capabilities;
     let kind = EngineKind {
         window: can.window,
@@ -79,12 +85,12 @@ fn attach<'a>(env: &Env, home: &str, repo: &str, err: &mut dyn Write) -> Option<
         code_graph: can.code_graph,
     };
     let notices = attached.notices.iter().chain(&attached.secret_notice);
-    Some(Engine {
+    Ok(Some(Engine {
         env: attached.env.clone(),
         session: cli_master_session(kind).session,
         notices: notices.map(|line| own_prefix(line)).collect(),
         detach: Box::new(move || attached.detach()),
-    })
+    }))
 }
 
 /// The session, `acp` or `--mode rpc` that `argv` asks for ([`run_argv`]), with the environment of this

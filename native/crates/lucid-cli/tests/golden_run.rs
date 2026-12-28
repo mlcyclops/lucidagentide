@@ -430,9 +430,9 @@ fn launch(case: &Case, world: &World) -> Observed {
             let Some(reply) = &stubs.engine else {
                 let line = "[lucid] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools\n";
                 err.write_all(line.as_bytes()).expect("stderr");
-                return None;
+                return Ok(None);
             };
-            Some(engine(reply, Box::new(|| call("detach"))))
+            Ok(Some(engine(reply, Box::new(|| call("detach")))))
         },
         watch: &|| {},
         sandbox: &|_| {

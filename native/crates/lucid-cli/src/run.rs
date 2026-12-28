@@ -83,6 +83,9 @@ pub struct Engine<'a> {
     pub detach: Box<dyn FnMut() + 'a>,
 }
 
+/// What an attach gives: the engine, none, or the line of a session that does not start.
+pub type Attachment<'a> = Result<Option<Engine<'a>>, String>;
+
 /// What a run asks of the machine. A test hands in its own.
 #[expect(
     missing_debug_implementations,
@@ -103,8 +106,9 @@ pub struct Host<'a> {
     pub data_root: Option<&'a str>,
     /// Asks the scanner once. It may name the scanner in the environment, which omp then gets.
     pub probe: &'a dyn Fn(&mut Env) -> Result<(), String>,
-    /// Attaches to an engine, after one line on stderr when it cannot.
-    pub attach: &'a dyn Fn(&Env, &mut dyn Write) -> Option<Engine<'a>>,
+    /// Attaches to an engine. `Ok(None)` after one line on stderr when it cannot; `Err` is the line of a session
+    /// that does not start.
+    pub attach: &'a dyn Fn(&Env, &mut dyn Write) -> Attachment<'a>,
     /// Starts watching the signals: called once the checks passed, before anything is started.
     pub watch: &'a dyn Fn(),
     /// The sandbox of this machine for a start in the workspace named, an absolute path.
@@ -374,10 +378,18 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
         return fail_closed(err, SESSION, &refusal);
     }
     // Only after the check before a start passed.
-    let mut engine = if wanted && !crate::attach::engine_off(&env) {
+    let attached = if wanted && !crate::attach::engine_off(&env) {
         (host.attach)(&env, err)
     } else {
-        None
+        Ok(None)
+    };
+    // Before anything of the start exists: nothing is left to take down.
+    let mut engine = match attached {
+        Ok(engine) => engine,
+        Err(why) => {
+            say(err, &format!("{why}\n"));
+            return 1;
+        }
     };
     for notice in engine.iter().flat_map(|e| &e.notices) {
         say(err, notice);

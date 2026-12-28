@@ -43,6 +43,8 @@ struct Rig {
     proxy: Option<SandboxProxy>,
     /// The engine a session finds: its variables and what it can do.
     engine: Option<(Env, EngineKind)>,
+    /// The line of an attach after which the session does not start.
+    refusal: Option<&'static str>,
     /// The discovery file the engine of the attach writes.
     published: Option<PathBuf>,
     ended: Result<Ended, &'static str>,
@@ -71,6 +73,7 @@ impl Rig {
             }),
             proxy: None,
             engine: None,
+            refusal: None,
             published: None,
             ended: Ok(Ended::Code(0)),
             calls: RefCell::new(Vec::new()),
@@ -107,7 +110,12 @@ impl Rig {
             },
             attach: &|_, _| {
                 note("attach");
-                let (env, kind) = self.engine.clone()?;
+                if let Some(why) = self.refusal {
+                    return Err(why.to_owned());
+                }
+                let Some((env, kind)) = self.engine.clone() else {
+                    return Ok(None);
+                };
                 if let Some(file) = &self.published {
                     std::fs::write(file, "{}").expect("discovery file");
                 }
@@ -119,12 +127,12 @@ impl Rig {
                             .to_owned(),
                     ]
                 };
-                Some(Engine {
+                Ok(Some(Engine {
                     env,
                     session: cli_master_session(kind).session,
                     notices,
                     detach: Box::new(|| *self.detached.borrow_mut() += 1),
-                })
+                }))
             },
             watch: &|| note("watch"),
             sandbox: &|_| {
@@ -1092,6 +1100,16 @@ fn an_attached_session_the_engine_gives_no_address_keeps_none_it_inherited() {
     for name in MASTER_ENGINE_ENV {
         assert!(!launch.env.contains_key(name), "{name} was inherited");
     }
+}
+
+#[test]
+fn an_attach_that_refuses_ends_the_session_before_anything_of_the_start() {
+    let mut rig = Rig::new("attach-refused");
+    let why = "[lucid] the session does not start: why, or start with --no-engine";
+    rig.refusal = Some(why);
+    let (code, err) = rig.session(&[], &["-p", "hi"]);
+    assert_eq!((code, err), (1, format!("{why}\n")));
+    assert_eq!(*rig.order.borrow(), ["probe", "attach"]);
 }
 
 #[test]

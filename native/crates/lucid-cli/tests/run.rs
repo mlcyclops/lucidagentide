@@ -7,11 +7,15 @@
 #![cfg(unix)]
 
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+use lucid_models::engine_discovery::{
+    EngineDiscovery, EngineNonceRecord, discovery_path, write_discovery,
+};
 use rustix::process::{Pid, Signal, kill_process};
 
 const FAKE_OMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_omp.sh");
@@ -661,4 +665,78 @@ fn a_path_and_a_model_list_that_are_not_text_reach_omp_as_bun_reads_them() {
         assert_eq!(seen.var("PATH"), Some("/nope\u{fffd}:/usr/bin:/bin"));
         assert_eq!(seen.var("LUCID_PERMITTED_MODELS"), Some("a/b\u{fffd}"));
     }
+}
+
+// ---- An engine that answers and that this program does not attach to. ----
+
+const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+/// An engine on a loopback port that answers every request with its nonce, until the test ends.
+fn engine_port() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let body = format!(r#"{{"ok":true,"nonce":"{NONCE}"}}"#);
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    port
+}
+
+#[test]
+fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engine_is_asked_for() {
+    let world = World::new("unseen-engine");
+    let port = engine_port();
+    // The process number of a program that has ended.
+    let mut gone = Command::new("true").spawn().expect("true");
+    let pid = gone.id();
+    gone.wait().expect("ended");
+    let found = EngineDiscovery {
+        record: EngineNonceRecord {
+            pid,
+            port,
+            nonce: NONCE.to_owned(),
+            version: "test".to_owned(),
+            flavor: "lucid".to_owned(),
+            started_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        },
+        token: "secret".to_owned(),
+    };
+    let data = world.root.join("data");
+    write_discovery(&discovery_path(&data, port), &found).expect("discovery file");
+    let run = |args: &[&str]| {
+        world
+            .lucid()
+            .args(args)
+            .env_remove("LUCID_TUI_ENGINE")
+            // Should the engine ever be taken for none, what would be started in its place ends at once.
+            .env("LUCID_BUN_BIN", "/bin/false")
+            .output()
+            .expect("run lucid")
+    };
+
+    let out = run(&["-p", "hi"]);
+    let lines = own_lines(&out);
+    assert_eq!(out.status.code(), Some(1), "{lines:?}");
+    assert_eq!(text(&out.stdout), "", "omp was not started");
+    let [line] = &lines[..] else {
+        panic!("one line: {lines:?}");
+    };
+    assert!(
+        line.starts_with("[lucid] the session does not start: "),
+        "{line}"
+    );
+    assert!(line.contains("not visible here"), "{line}");
+    assert!(line.ends_with("or start with --no-engine"), "{line}");
+
+    let out = run(&["--no-engine", "-p", "hi"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(Seen::of(&out).last(2), ["-p", "hi"]);
+    assert_eq!(own_lines(&out), Vec::<String>::new());
 }

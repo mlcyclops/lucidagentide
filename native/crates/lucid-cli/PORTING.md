@@ -524,7 +524,8 @@ launcher, and on Windows so are the three runs that start omp (ADR-R012 points 1
 the engine attach, the signals, the sandbox, the proxy and the start of the child. `run::start_here` hands in the
 real ones. The order is the TypeScript's: the check before a start, the omp to run, then for the session the
 refusal of an extension option, the two settings files, the welcome, attended, the engine; then omp's arguments,
-the proxy, the start folder, the launch, the sandbox's decision and the start.
+the proxy, the start folder, the launch, the sandbox's decision and the start. A session that does not start beside
+an engine (under The engine) ends at the engine's place with exit code 1, and nothing of the start exists yet.
 
 Deviations from the TypeScript:
 
