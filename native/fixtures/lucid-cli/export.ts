@@ -817,13 +817,14 @@ import { parseEnv } from "node:util";
   // the health check proves the engine, the attach is taken and the job counts as woken.
   const { verifyDiscovery } = await import("../../../desktop/engine_discovery.ts");
   const { createServer } = await import("node:net");
+  const { gzipSync } = await import("node:zlib");
   const body = JSON.stringify({ ok: true, nonce: disc.nonce, clientId: "cli-abc123", env: {}, capabilities: {} });
   const length = `Content-Length: ${body.length}\r\n`;
   const reply = (headers = length, status = "HTTP/1.1 200 OK", rest = body) => `${status}\r\n${headers}\r\n${rest}`;
-  const served = async <T>(bytes: string, ask: (port: number) => Promise<T>): Promise<T> => {
+  const served = async <T>(bytes: string, ask: (port: number) => Promise<T>, woke = bytes): Promise<T> => {
     const server = createServer((socket) => {
       socket.on("error", () => {});
-      socket.once("data", () => socket.end(Buffer.from(bytes, "latin1")));
+      socket.once("data", (asked) => socket.end(Buffer.from(asked.toString("latin1").startsWith("POST") ? woke : bytes, "latin1")));
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
@@ -833,6 +834,13 @@ import { parseEnv } from "node:util";
     }
   };
   const extra = (line: string) => reply(`${line}\r\n${length}`);
+  const padded = (value: string, of = body) => `${of.slice(0, -1)},"x":${value}}`;
+  // Stored, not compressed, and no system named: the same bytes from every zlib.
+  const gzipped = (text: string) => {
+    const bytes = gzipSync(text, { level: 0 });
+    bytes[9] = 0xff;
+    return `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${bytes.length}\r\n\r\n${bytes.toString("latin1")}`;
+  };
   const status = (line: string) => reply(length, line);
   const raw = [];
   for (const [name, bytes] of [
@@ -881,6 +889,13 @@ import { parseEnv } from "node:util";
     ["more than 100 headers", reply(`${"x: y\r\n".repeat(100)}${length}`)],
     ["a head over 16 KiB", extra(`x: ${"y".repeat(17000)}`)],
     ["a body that is not UTF-8", reply("", undefined, body.replace("{}", `{"LUCID_DEV_URL":"\xff"}`))],
+    ["a gzip reply", gzipped(body)],
+    ["an identity encoding given twice", extra("Content-Encoding: identity, identity")],
+    ["an empty content encoding", extra("Content-Encoding:")],
+    ["a lone surrogate escape", reply("", undefined, padded(`"\\ud800"`))],
+    ["a number past a double", reply("", undefined, padded("1e999"))],
+    ["nesting past 128", reply("", undefined, padded(`${"[".repeat(200)}${"]".repeat(200)}`))],
+    ["a reply over 64 KiB", reply("", undefined, padded(`"${"y".repeat(65536)}"`))],
   ] as const) {
     const health = await served(bytes, (port) => verifyDiscovery({ port, nonce: disc.nonce }));
     const attached = await served(bytes, async (port) =>
@@ -898,5 +913,77 @@ import { parseEnv } from "node:util";
     raw.push({ name, reply: bytes, health, attached, woken });
   }
 
-  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw }, null, 2)}\n`);
+  // The watch of a started engine: every look at the job list gets `reply`, byte for byte. `looks` is how many are
+  // taken before the command ends or, at 500, is still watching; `left` is an engine it does not stop.
+  const start = 1_800_000_000_000;
+  const listed = (data: unknown) => JSON.stringify({ ok: true, data });
+  const ui = listed({ uiAttached: true });
+  const busy = listed({ running: ["job_a"], jobs: [{ id: "job_a", maxMinutes: 30 }] });
+  const wrong = { running: 5 };
+  const answer = (text: string, line = "HTTP/1.1 200 OK", headers = "") => reply(`${headers}Content-Length: ${text.length}\r\n`, line, text);
+  const looked = (data: unknown) => answer(listed(data));
+  const watched: [string, string, unknown?][] = [];
+  for (const code of [301, 302, 303, 307, 308]) {
+    for (const [what, text] of [["a window", ui], ["a running job", busy]] as const) {
+      watched.push([`${code} to itself, ${what}`, answer(text, `HTTP/1.1 ${code} X`, "Location: /api/jobs\r\n")]);
+    }
+  }
+  watched.push(
+    ["301 without a Location, a window", answer(ui, "HTTP/1.1 301 X")],
+    ["302 without a Location, a running job", answer(busy, "HTTP/1.1 302 X")],
+    ["302 without a Location, running a number", answer(listed(wrong), "HTTP/1.1 302 X")],
+  );
+  for (const [name, data] of [
+    ["running a number", wrong], ["running zero", { running: 0 }], ["running an object", { running: {} }],
+    ["running true", { running: true }], ["running false", { running: false }], ["jobs a text", { jobs: "x" }],
+    ["jobs an empty text", { jobs: "" }], ["jobs an object", { jobs: {} }], ["jobs a number", { jobs: 7 }],
+    ["jobs false", { jobs: false }], ["jobs holding null", { jobs: [null] }],
+    ["jobs holding null beside a running job", { running: ["job_a"], jobs: [{ id: "job_a" }, null] }],
+    ["running a number and jobs a text", { running: 5, jobs: "x" }],
+    ["a window beside running a number", { uiAttached: true, running: 5 }],
+    ["both null", { running: null, jobs: null }], ["running an empty text", { running: "" }],
+    ["jobs holding no objects", { jobs: [5, "x", [], true] }], ["data a number", 5], ["data a text", "x"],
+    ["running a text", { running: "job_a" }], ["running holding a number", { running: [5] }],
+    ["running holding null", { running: [null] }],
+    ["a job id that is a number", { jobs: [{ id: 5, lastOutcome: "waiting" }] }],
+    ["a cap that is a text", { running: ["job_a"], jobs: [{ id: "job_a", maxMinutes: "30" }] }],
+  ] as const) watched.push([name, looked(data)]);
+  for (const [name, fireAt] of [["false", false], ["true", true], ["an empty text", ""], ["a text", "soon"], ["an object", {}], ["null", null]] as const) {
+    watched.push([`a fireAt that is ${name}`, answer(busy), fireAt]);
+  }
+  const broken = listed(wrong);
+  watched.push(
+    ["running a number beside a lone surrogate", answer(padded(`"\\ud800"`, broken))],
+    ["running a number beside a number past a double", answer(padded("1e999", broken))],
+    ["running a number beside nesting past 128", answer(padded(`${"[".repeat(200)}${"]".repeat(200)}`, broken))],
+    ["running a number beside a byte that is not UTF-8", answer(padded(`"\xff"`, broken))],
+    ["running a number in a chunked reply", reply("Transfer-Encoding: chunked\r\n", undefined, `${broken.length.toString(16)}\r\n${broken}\r\n0\r\n\r\n`)],
+    ["running a number in a gzip reply", gzipped(broken)],
+    ["a window in a gzip reply", gzipped(ui)],
+    ["a window beside a number past a double", answer(padded("1e999", ui))],
+    ["a window beside a lone surrogate", answer(padded(`"\\ud800"`, ui))],
+    ["not JSON", answer("{")],
+    ["no reply", ""],
+  );
+  const watch = [];
+  for (const [name, bytes, fireAt = start] of watched) {
+    const wake = { ok: true, data: { fireAt } };
+    let sleeps = 0, stopped = false, code = 0;
+    await served(bytes, async (port) => {
+      try {
+        code = await runJobCli(["wake", "job_a"], {}, {
+          attach: async () => ({ engine: { port, token: "t" }, stop: async () => { stopped = true; } }),
+          nonce: () => "N", out: () => {}, now: () => start + sleeps * 5000,
+          sleep: async () => { if (sleeps === 500) throw new Error("still watching"); sleeps++; },
+        });
+      } catch (e) {
+        // A command still watching has not ended; any other error leaves it, which is exit code 1.
+        if ((e as Error).message === "still watching") stopped = false;
+        else code = 1;
+      }
+    }, answer(JSON.stringify(wake)));
+    watch.push({ name, wake, reply: bytes, code, looks: sleeps, left: !stopped });
+  }
+
+  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch }, null, 2)}\n`);
 }

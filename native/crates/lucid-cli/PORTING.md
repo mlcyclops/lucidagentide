@@ -436,7 +436,15 @@ Deviations from the TypeScript:
   that end in CR LF, at most 100 headers in at most 16 KiB, no `Transfer-Encoding`, no `Content-Encoding` but
   `identity`, and `Content-Length` at most once. `fetch` also takes other 1.x versions, a 1xx before the reply, bare
   LF, chunked and longer heads.
-- A redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1).
+- A redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1), and a 3xx on a look at the job
+  list is no answer.
+- A gzip reply, a `Content-Encoding` that is empty or `identity` twice, are not read. In the attach and the wake
+  neither is JSON with a lone surrogate escape, a number past a double or nesting past 128; the health check takes
+  no reply over 64 KiB.
+- The watch of a started engine stops sooner than the TypeScript's: a `running` text, a `running` entry or job id
+  that is no text hold nothing, and a `maxMinutes` or `fireAt` that is no number adds no time. It ends with exit code
+  1 and the engine stopped when a look gets a reply this program cannot read, or JSON it cannot hold. As in the
+  TypeScript, a `running` or `jobs` of the wrong type, or a null in `jobs`, ends it that way.
 - `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
   folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
@@ -475,7 +483,7 @@ Tests:
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
 - `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 18 sets of data
-  folders, 11 wakes, 10 argument lists and 45 raw replies (byte for byte, recorded from `fetch` over a socket). Four tests put the same cases through this crate and count the cases in
+  folders, 11 wakes, 10 argument lists, 52 raw replies and 54 watches (byte for byte, recorded from `fetch` over a socket). Five tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
   named in the test: in the attach replies a variable the route does not send and capabilities that are a list, in
