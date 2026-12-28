@@ -327,6 +327,10 @@ demo-P-ABOUT.1: ## P-ABOUT.1 (ADR-0087): About panel — single-sourced app vers
 demo-P-EXEC.1: ## P-EXEC.1 (ADR-0066): per-action exec approval — classifier (safe/risky/catastrophic), prompt interactive + block unattended, standing allows, managed denylist
 	$(BUN) run desktop/scripts/demo_p_exec_1.ts
 
+.PHONY: demo-P-POLICY.2
+demo-P-POLICY.2: ## P-POLICY.2 (ADR-0841): commands are rated by the words a shell would pass; runs the shared case files, the ask handler against the fake agent, and the remote lanes' rules
+	$(BUN) test desktop/policy_cases.test.ts desktop/policy_cases_more.test.ts desktop/quoted_line_breaks.test.ts desktop/exec_policy.test.ts desktop/acp_backend_exec_ask.test.ts desktop/controller/remote_approval.test.ts
+
 .PHONY: demo-P-GOAL.13
 demo-P-GOAL.13: ## P-GOAL.13 (ADR-0067): unattended loop Speed↔Risk dial — graded tiers T0-T4, loopVerdict (T4 always blocks, unset=safest), managed ceiling, AAR Blocks section
 	$(BUN) run desktop/scripts/demo_p_goal_13.ts
@@ -556,6 +560,11 @@ demo-P-PERF.5: ## P-PERF.5 (ADR-0132): switch hygiene - optimistic model switch,
 .PHONY: demo-P-NETWL.5
 demo-P-NETWL.5: ## P-NETWL.5 (ADR-0108): egress posture — allow-all + web-search toggles; whitelist enforces only when allow-all is off; still prompts for public IPs / foreign TLDs; managed clamp
 	$(BUN) run desktop/scripts/demo_p_netwl_5.ts
+
+.PHONY: demo-P-POLICY.4
+demo-P-POLICY.4: ## P-POLICY.4 (ADR-0843): one reading of network targets, host lists and store files; the proxy forwards only what was decided. Real-UI proof of the unreadable-list line in Settings (boots its own QA engine and headless Chromium, build the renderer first): node desktop/scripts/demo_p_policy_4.mjs
+	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts harness/runs/egress_proxy_requests.test.ts
+	node --check desktop/scripts/demo_p_policy_4.mjs
 
 .PHONY: demo-P-AGENT.1
 demo-P-AGENT.1: ## P-AGENT.1 (ADR-0133): Agent Spec — a valid v1 DAG round-trips through DuckDB (migration 0010); a cyclic/invalid spec is refused fail-closed and never persisted
