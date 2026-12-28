@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use lucid_base::processes::pid_alive;
 
-use super::folders::{join, real_place, unique};
+use super::folders::{basename, join, real_place, unique};
 use crate::repo::Env;
 use crate::start_folder::{Vars, env_file, named, users_env_files};
 
@@ -44,13 +44,20 @@ fn profiles(root: &str) -> Vec<String> {
     names
 }
 
-/// The user's env files, then the two of each of his omp profiles (`ompValues`).
+/// The user's env files, then the two of each omp folder of his and of its profiles (`ompValues`).
 fn env_files(env: &Env, home: &str) -> Vec<Vars> {
     let mut files = users_env_files(env, home).to_vec();
-    let omp = join(&[home, ".omp"]);
-    for profile in profiles(&omp) {
-        for file in ["agent/.env", ".env"] {
-            files.push(env_file(&join(&[&omp, "profiles", &profile, file]), env));
+    let roots = values(env, &files, &["PI_CONFIG_DIR", "OMP_CONFIG_DIR"]);
+    let roots = roots.iter().map(|dir| join(&[home, dir]));
+    for root in unique([join(&[home, ".omp"])].into_iter().chain(roots)) {
+        let below = profiles(&root)
+            .into_iter()
+            .map(|p| join(&[&root, "profiles", &p]));
+        let dirs: Vec<String> = [root.clone()].into_iter().chain(below).collect();
+        for dir in dirs {
+            for file in ["agent/.env", ".env"] {
+                files.push(env_file(&join(&[&dir, file]), env));
+            }
         }
     }
     files
@@ -67,19 +74,12 @@ fn values(env: &Env, files: &[Vars], names: &[&str]) -> Vec<String> {
 }
 
 /// The folders omp finds a daemon through (`ompDaemonFolders`): the run folders of each of its folders in the
-/// home folder `home` and of its state folders, and those of their profiles. A variable, in `env` or in one of
-/// the user's env files, names a root in the home folder only below it: a folder is covered whole.
+/// home folder `home` and of its state folders, and those of their profiles. A variable in `env` or in one
+/// of the user's env files names a root too.
 pub fn folders(env: &Env, home: &str) -> Vec<String> {
     let files = env_files(env, home);
-    let real_home = real_place(home);
     let below_home = values(env, &files, &["PI_CONFIG_DIR", "OMP_CONFIG_DIR"]);
-    let below_home = below_home
-        .iter()
-        .map(|dir| join(&[home, dir]))
-        .filter(|dir| {
-            let real = real_place(dir);
-            real != real_home && Path::new(&real).starts_with(&real_home)
-        });
+    let below_home = below_home.iter().map(|dir| join(&[home, dir]));
     // omp takes a state folder once its `omp` folder is there.
     let state = values(env, &files, &["XDG_STATE_HOME"]);
     let state = state
@@ -104,6 +104,12 @@ pub fn folders(env: &Env, home: &str) -> Vec<String> {
         }
     }
     all
+}
+
+/// Whether the daemon folder `folder` ends in a folder of its own name, and not through a link on another one: a
+/// cover, and a folder made, would lie there.
+pub(super) fn in_its_place(folder: &str) -> bool {
+    Path::new(&real_place(folder)).ends_with(Path::new("run").join(basename(folder)))
 }
 
 /// The first folder `OMP_DAEMON_DIR` or `PI_DAEMON_DIR` names that the sandbox does not keep the session from
@@ -139,6 +145,9 @@ pub(super) fn denied(folders: &[String]) -> impl Iterator<Item = &String> {
 pub fn prepare(env: &Env, home: &str, platform: &str) -> Option<String> {
     // A folder that cannot be made fails a bubblewrap start at its mount.
     let make = |folder: &String| {
+        if !in_its_place(folder) {
+            return;
+        }
         let _ = private().recursive(true).create(folder);
     };
     match platform {

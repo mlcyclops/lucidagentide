@@ -538,11 +538,8 @@ pub fn wrap_for_profile(
             "OMP_DAEMON_DIR sets omp's daemon folder to {dir}, in the environment or in one of omp's env files. A contained session can be kept from that daemon only in its usual place: remove the setting to start - refusing to start"
         ));
     }
-    // A cover follows a link, so it must end in a folder of this name and not on another one.
-    let linked = ctx.daemon_folders.iter().find(|folder| {
-        let run = Path::new("run").join(folders::basename(folder));
-        !Path::new(&real_place(folder)).ends_with(run)
-    });
+    let mut daemons = ctx.daemon_folders.iter();
+    let linked = daemons.find(|folder| !daemon::in_its_place(folder));
     if let Some(folder) = linked.filter(|_| backend.isolates()) {
         let real = real_place(folder);
         return refuse(&format!(

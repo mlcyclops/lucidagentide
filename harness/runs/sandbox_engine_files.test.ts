@@ -209,9 +209,14 @@ echo end`;
 
   test("a workspace that is a link into the folder is refused", () => {
     const home = folder("into", "home"), workspace = join(root, "into", "ws");
-    symlinkSync(folder("into", "home", ".lucid-engine", KEY), workspace);
-    const d = contained({ home, workspace }, sandbox!);
-    expect(d.action === "refuse" && d.reason).toBe(`${workspace} lies in LUCID's engine folder (${join(home, ".lucid-engine")}), which the sandbox is never given; choose another folder`);
+    // Also while the key folder is not there yet.
+    folder("into", "home", ".lucid-engine");
+    symlinkSync(join(home, ".lucid-engine", KEY), workspace);
+    for (const there of [false, true]) {
+      if (there) folder("into", "home", ".lucid-engine", KEY);
+      const d = contained({ home, workspace }, sandbox!);
+      expect(d.action === "refuse" && d.reason).toBe(`${workspace} lies in LUCID's engine folder (${join(home, ".lucid-engine")}), which the sandbox is never given; choose another folder`);
+    }
   });
 
   // The whole launcher, in a process of its own with a home folder of its own, and a shell script as omp.

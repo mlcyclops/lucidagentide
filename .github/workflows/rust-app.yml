@@ -167,6 +167,8 @@ jobs:
         working-directory: .
         env:
           LUCID_BOTH_PROGRAMS: "1"
+          # The two Mac runners are one user, as with CARGO_HOME: each its own package cache.
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun test harness/runs/sandbox_omp_daemon.test.ts harness/runs/sandbox_engine_files.test.ts

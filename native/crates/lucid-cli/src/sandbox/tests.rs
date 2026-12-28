@@ -1152,11 +1152,15 @@ fn the_daemon_folders_are_those_below_omps_roots_and_their_profiles_whichever_so
         ]),
         want
     );
-    // Not below the home folder, or the home folder itself: no root.
-    assert_eq!(
-        of(&[("PI_CONFIG_DIR", "../x"), ("OMP_CONFIG_DIR", ".")]),
-        own
-    );
+    // A root outside the home folder, and the home folder itself.
+    let want = [
+        own.clone(),
+        run_folders(&root.path("x")),
+        run_folders(&home),
+    ]
+    .concat();
+    let odd = [("PI_CONFIG_DIR", "../x"), ("OMP_CONFIG_DIR", ".")];
+    assert_eq!(of(&odd), want);
     for folder in [
         "state/omp",
         "home/.omp/profiles/work/agent",
@@ -1219,11 +1223,29 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
         "omp's daemon folder {home}/.omp/profiles/x/run/daemons is a link to another folder ({}), which cannot be hidden in its place: remove the link to start - refusing to start",
         super::folders::real_place(&gate)
     );
+    // Nothing is made through it.
+    daemon::prepare(&Env::new(), &home, "linux");
+    assert_eq!(std::fs::read_dir(&gate).expect("folder").count(), 0);
     for backend in backends() {
         let refused = SandboxDecision::Refuse {
             reason: said.clone(),
         };
         assert_eq!(start(backend), refused);
+    }
+    // A link to nothing counts by the place it names, also through another one.
+    let link = format!("{other}/profiles/x/run/daemons");
+    let far = root.path("run/daemons");
+    std::fs::create_dir_all(root.path("run")).expect("folder");
+    symlink("/newroot/etc/x", &far).expect("link");
+    for to in ["/newroot/etc/x", "../../../gate/new", far.as_str()] {
+        std::fs::remove_file(&link).expect("remove");
+        symlink(to, &link).expect("link");
+        for backend in backends() {
+            assert!(
+                matches!(start(backend), SandboxDecision::Refuse { .. }),
+                "{to}"
+            );
+        }
     }
 }
 

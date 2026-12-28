@@ -102,19 +102,28 @@ pub(crate) fn real_or(p: &str) -> String {
 }
 
 /// Where `p` really is (`realPlace`): its real path, or, for what is not there, the real place of its folder
-/// joined with its name.
+/// joined with its name, and for a link to nothing the place it names.
 pub fn real_place(p: &str) -> String {
-    std::fs::canonicalize(p)
-        .ok()
-        .and_then(|r| r.into_os_string().into_string().ok())
-        .unwrap_or_else(|| {
-            let folder = dirname(p);
-            if folder == p {
-                p.to_owned()
-            } else {
-                join(&[&real_place(folder), basename(p)])
-            }
-        })
+    place(p, 40)
+}
+
+/// [`real_place`], through at most `links` links to nothing.
+fn place(p: &str, links: u8) -> String {
+    let text = |r: std::path::PathBuf| r.into_os_string().into_string().ok();
+    if let Some(real) = std::fs::canonicalize(p).ok().and_then(text) {
+        return real;
+    }
+    let folder = dirname(p);
+    if folder == p {
+        return p.to_owned();
+    }
+    let folder = place(folder, links);
+    let to = std::fs::read_link(p).ok().and_then(text);
+    match to.filter(|_| links > 0) {
+        Some(to) if to.starts_with('/') => place(&join(&[&to]), links - 1),
+        Some(to) => place(&join(&[&folder, &to]), links - 1),
+        None => join(&[&folder, basename(p)]),
+    }
 }
 
 /// The names the sandbox shows the folder or file `folder` under (`mountNames`): one for each mount of `args`
