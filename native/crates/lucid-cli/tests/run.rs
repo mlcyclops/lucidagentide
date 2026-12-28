@@ -6,9 +6,9 @@
 //! a working bubblewrap omp runs inside it, without one it runs as it is, and the cases hold either way.
 #![cfg(unix)]
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -583,5 +583,82 @@ fn sigterm_and_sighup_are_passed_on_to_omp() {
             code == Some(exit) || code == Some(ended),
             "{signal:?}: {code:?}"
         );
+    }
+}
+
+// ---- Variables that are not text. ----
+
+/// `text` followed by one byte that is no UTF-8.
+fn not_text(text: &str) -> OsString {
+    OsString::from_vec([text.as_bytes(), b"\xff"].concat())
+}
+
+/// A PATH with an entry that is not text before the system's folders.
+fn path_not_text() -> OsString {
+    OsString::from_vec(b"/nope\xff:/usr/bin:/bin".to_vec())
+}
+
+const RUN_WORDS: [&[&str]; 3] = [&["-p", "hi"], &["acp"], &["--mode", "rpc"]];
+
+#[test]
+fn an_omp_only_that_is_not_text_starts_no_other_omp() {
+    let world = World::new("raw-only");
+    for args in RUN_WORDS {
+        let out = world
+            .lucid()
+            .args(args)
+            .env("LUCID_OMP_ONLY", not_text(FAKE_OMP))
+            .env("LUCID_OMP_BIN", FAKE_OMP)
+            .output()
+            .expect("run lucid");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(text(&out.stdout), "", "omp was not started");
+        assert!(text(&out.stderr).contains("omp is not installed"));
+    }
+}
+
+#[test]
+fn a_workspace_that_is_not_text_is_not_swapped_for_the_folder_the_user_is_in() {
+    let world = World::new("raw-workspace");
+    // The folder with these bytes is there; the name as text is another.
+    let there = not_text(&world.dir("project"));
+    std::fs::create_dir(&there).expect("folder");
+    for args in &RUN_WORDS[..2] {
+        let out = world
+            .lucid()
+            .args(*args)
+            .env("LUCID_WORKSPACE", &there)
+            .output()
+            .expect("run lucid");
+        let stderr = text(&out.stderr);
+        if stderr.contains("exec is NOT runtime-isolated") {
+            let seen = Seen::of(&out);
+            let at = seen.args.iter().position(|a| a == "--cwd").expect("--cwd");
+            assert_eq!(
+                seen.args[at + 1],
+                format!("{}\u{fffd}", world.dir("project"))
+            );
+        } else {
+            assert_eq!(out.status.code(), Some(1), "{args:?} {stderr}");
+            assert_eq!(text(&out.stdout), "", "omp was not started");
+        }
+    }
+}
+
+#[test]
+fn a_path_and_a_model_list_that_are_not_text_reach_omp_as_bun_reads_them() {
+    let world = World::new("raw-path");
+    for args in RUN_WORDS {
+        let out = world
+            .lucid()
+            .args(args)
+            .env("PATH", path_not_text())
+            .env("LUCID_PERMITTED_MODELS", not_text("a/b"))
+            .output()
+            .expect("run lucid");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let seen = Seen::of(&out);
+        assert_eq!(seen.var("PATH"), Some("/nope\u{fffd}:/usr/bin:/bin"));
+        assert_eq!(seen.var("LUCID_PERMITTED_MODELS"), Some("a/b\u{fffd}"));
     }
 }

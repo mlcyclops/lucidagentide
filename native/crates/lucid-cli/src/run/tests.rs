@@ -200,6 +200,10 @@ const RUNS: [(&str, Run); 3] = [
     ("lucid", |rig| rig.session(&[], &[])),
 ];
 
+fn text_of(path: &std::path::Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
 }
@@ -616,6 +620,30 @@ fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too(
         assert!(masked(&running), "{label}: {:?}", launch.args);
         assert_eq!(masked(&started), label == "lucid", "{label}");
         assert!(!masked(&other), "{label}");
+    }
+}
+
+#[test]
+fn a_link_or_a_folder_named_like_a_token_file_neither_blocks_a_start_nor_hides_a_file_of_the_repo()
+{
+    for (label, run) in RUNS {
+        let mut rig = Rig::new("not-a-token-file");
+        rig.sandbox = Ok(bwrap());
+        let omp = PathBuf::from(&rig.home).join(".omp");
+        let folder = omp.join("engine-discovery-8.json");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let overlay = format!("{}/harness/omp/acp_config.yml", rig.repo);
+        let link = omp.join("engine-discovery-9.json");
+        std::os::unix::fs::symlink(&overlay, &link).expect("link");
+        let (code, err) = run(&rig);
+        assert_eq!(code, 0, "{label}: {err}");
+        let launch = rig.calls.borrow()[0].clone();
+        let covered = [overlay, text_of(&link), text_of(&folder)];
+        let masked = launch.args.windows(3).any(|w| {
+            (w[0] == "--ro-bind" && w[1] == "/dev/null" && covered.contains(&w[2]))
+                || (w[0] == "--tmpfs" && covered.contains(&w[1]))
+        });
+        assert!(!masked, "{label}: {:?}", launch.args);
     }
 }
 

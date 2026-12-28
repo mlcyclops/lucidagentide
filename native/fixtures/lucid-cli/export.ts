@@ -364,17 +364,6 @@ try {
     labels: labelNames.map((n) => [n, partLabel(n)]),
     refusals: cases.map(([parts, why]) => ({ parts, why, text: protectionRefusal(parts, why) })),
   }));
-  // Each line of REPLIES as the one thing a sidecar writes (the fake's mode `line`): passes when `lucid check` exits 0.
-  const verdict = (line: string) =>
-    new Promise<boolean>((resolve, reject) => {
-      const c = spawn(process.execPath, [launcher, "check"], { env: { ...env, SCANNER_PYTHON: fake, SCANNER_FAKE: "line", SCANNER_FAKE_LINE: line }, cwd: here, stdio: "ignore" });
-      c.on("error", reject);
-      c.on("exit", (code) => resolve(code === 0));
-    });
-  const names = Object.keys(REPLIES);
-  const passes = await Promise.all(names.map((n) => verdict(REPLIES[n]!)));
-  const replies = names.map((name, i) => ({ name, line: REPLIES[name], pass: passes[i] }));
-  writeFileSync(join(here, "preflight_cases.json"), `${JSON.stringify({ replies, ...rules }, null, 1)}\n`);
 
   // looser.json: what the TypeScript rules decide for many inputs. tests/looser.rs puts the same inputs through the Rust
   // rules and counts the cases where Rust lets through what the TypeScript refuses.
