@@ -40,7 +40,7 @@ fn second_run(scratch: &str) {
     assert_eq!(env["XDG_CONFIG_HOME"], "/cfg\u{FFFD}", "as Bun shows it");
     let mut scanner = env.clone();
     scanner.remove("SCANNER_PYTHON");
-    resolve_scanner_env(&mut scanner, &at("repo"), &at("home"));
+    resolve_scanner_env(&mut scanner, &at("repo"), &at("home")).expect("no Python is named");
     assert_eq!(
         scanner.get("SCANNER_PYTHON"),
         None,
