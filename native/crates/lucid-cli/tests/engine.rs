@@ -1284,18 +1284,29 @@ fn an_own_engine_that_exits_on_a_named_bun_or_one_from_path_ends_the_session() {
     }
 }
 
+// This test program does not lie in `<repo>/bin`, so it runs as a checkout, and there the TypeScript starts its
+// engine on the Bun it runs on itself.
 #[test]
-fn an_own_engine_that_exits_on_the_bundled_bun_leaves_the_session_without_one() {
+fn an_own_engine_that_exits_on_the_bun_beside_a_checkout_ends_the_session() {
     let root = Scratch::new();
     exiting_bun(&root, "install/runtimes");
     let env = env(&[("HOME", &root.path("home"))]);
-    let (attached, err) = session_beside_an_exiting_bun(&root, &env);
-    assert_eq!(attached, Ok(false));
-    assert!(err.contains("the headless engine exited (code 0)"), "{err}");
-    assert!(
-        err.contains("starting without engine-backed tools"),
-        "{err}"
-    );
+    let (attached, _) = session_beside_an_exiting_bun(&root, &env);
+    let why = attached.expect_err("the session does not start");
+    assert!(why.contains("the headless engine exited (code 0)"), "{why}");
+}
+
+#[test]
+fn a_discovery_file_too_long_to_look_through_stops_the_start() {
+    let web = Fake::fixed(404, &json!({}));
+    let dir = Scratch::new();
+    let path = discovery_path(&dir.0, web.port);
+    write_discovery(&path, &web.discovery(UI)).expect("write");
+    let mut text = std::fs::read(&path).expect("read");
+    text.resize(4 * 1024 * 1024 + 1, b' ');
+    std::fs::write(&path, text).expect("write");
+    let why = find_engine(&dir.dir()).expect_err("a sign of an engine");
+    assert!(why.contains(&path.display().to_string()), "{why}");
 }
 
 #[test]

@@ -334,17 +334,17 @@ Deviations from the TypeScript:
 - The bwrap probe runs an absolute `true` (found the same way, else `/usr/bin/true` or `/bin/true`); without one
   the answer is a refusal. Both probes run with `/` as working folder.
 - `SandboxCtx.hidden` names files the child is kept from reading and writing; the TypeScript has no such list.
-  bubblewrap puts `/dev/null` over each one that exists at the start, after every mount that could show it. It does
-  not cover a file that appears later, nor one put in a hidden file's place by a rename while the child runs.
+  bubblewrap puts `/dev/null` over each one that exists at the start, at every name a mount shows it under, after
+  every such mount. A file no mount shows gets no cover, which would show its name. It does not cover a file that appears later, nor one put in a hidden file's place by a rename while the child runs.
   Seatbelt denies `file-read*` and `file-write*` on each name after the allows, and the removal or renaming of the
   folders above it; a file that is not there at the start is covered under the name as given. A relative path, a
   path that ends in `/`, and anything that exists and is not a regular file are a refusal. The passthrough hides
   nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
-  that is the home folder or holds it is left out. Under `/tmp`, bubblewrap mounts such a folder only where the
-  TypeScript's plan already shows it, by its name and its real path; it mounts `/tmp/<name>` for LUCID's install
-  folders only.
+  that is the home folder or holds it is left out. Bubblewrap mounts such a folder only where the TypeScript's
+  plan already shows it, by its name and its real path, so it never shows more of the disk; it mounts `/tmp/<name>`
+  for LUCID's install folders only.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the
@@ -455,12 +455,12 @@ Deviations from the TypeScript:
     a `startedAt` that is no ISO time as the engine writes it (no order between such files is guessed), or a number
     past a double or nesting past 128 in a file that names a `port` and a `token`
     (`engine_discovery::unread_discoveries`). It counts only when what listens at the port it names answers a health
-    check with `HTTP/1.` within two seconds; otherwise, and when no port is found in it (a file over 4 MiB
-    included), the file is left alone.
+    check with `HTTP/1.` within two seconds; otherwise, and when no port is found in it, the file is left alone. A file
+    over 4 MiB is not looked through and always counts.
 - A headless engine for a session that exits or never answers ends the session when it was started on a Bun named by
   `LUCID_BUN_BIN` or found on PATH; the sentence names the reason, `LUCID_BUN_BIN` and `--no-engine`. The TypeScript
-  starts its engine on the Bun it runs on, and goes on without one only when that engine fails. On
-  `bin/lucid-engine` or the Bun beside the repo this program goes on the same way. `job wake` exits 1 in every case.
+  starts its engine on the Bun it runs on, and goes on without one only when that engine fails. In
+  an install, on `bin/lucid-engine` or the Bun beside the repo, this program goes on the same way. `job wake` exits 1 in every case.
 - Such a sign counts when it comes before the engine that would be joined, in an earlier folder or a newer file, or
   when there is none to join. A file that cannot be read has no date and counts as the newest of its folder.
 - A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. The

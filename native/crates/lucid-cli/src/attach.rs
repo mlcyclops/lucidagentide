@@ -130,11 +130,11 @@ fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
     };
     let dir = Path::new(dir);
     // A file that cannot be read has no date to order it by: it counts as the newest. It is a sign of an
-    // engine only while something at its port speaks HTTP.
+    // engine only while something at its port speaks HTTP, or when it is too long to look for the port.
     let unread = unread_discoveries(dir);
     let mut why = unread
         .iter()
-        .find(|(_, port)| answers_http(*port))
+        .find(|(_, port)| port.is_none_or(answers_http))
         .and_then(|(path, _)| cannot(path, "is in a file this program cannot read"));
     let mut found = None;
     for (path, discovery) in list_discoveries(dir) {

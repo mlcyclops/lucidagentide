@@ -123,7 +123,7 @@ pub fn engine_spawn(
 }
 
 /// [`engine_spawn`] on this machine. The program is installed when it lies in `<repo>/bin`; a build
-/// run from a checkout does not. Bun is the one `repo::launcher_bun` finds; the plan says whether the
+/// run from a checkout does not. Bun is the one `repo::launcher_bun` finds; the plan says whether an
 /// install brings it.
 pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
@@ -140,7 +140,8 @@ pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
     let bun = found.as_ref().map(|(bun, _)| bun.as_str());
     let exists = |p: &str| Path::new(p).exists();
     let mut plan = engine_spawn(repo, install, bun, &exists, host_platform())?;
-    plan.shipped |= found.is_some_and(|(_, bundled)| bundled);
+    // From a checkout the TypeScript never starts its engine on the runtime beside the repo.
+    plan.shipped |= install == Install::Packaged && found.is_some_and(|(_, bundled)| bundled);
     Some(plan)
 }
 

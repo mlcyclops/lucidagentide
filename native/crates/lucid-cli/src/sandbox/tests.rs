@@ -580,6 +580,7 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
         start_folder: Some("/work/start".to_owned()),
         proxy: Some(proxy(Some("/run/resolv.conf"))),
         install_roots: strings(&["/home/u/lucid"]),
+        home: root.to_str().expect("utf-8").to_owned(),
         ..ctx()
     };
     let hidden = SandboxCtx {
@@ -608,6 +609,15 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
         covers.iter().all(|c| c[2] != gone),
         "a file that is not there: {covers:?}"
     );
+
+    // A file the plan does not show: neither it nor its name is put there.
+    let elsewhere = SandboxCtx {
+        home: "/nonexistent/home".to_owned(),
+        workspace: "/nonexistent/ws".to_owned(),
+        ..hidden.clone()
+    };
+    let args = bwrap::wrap(BWRAP_BIN, &argv(), caps, &elsewhere).args;
+    assert!(!args.contains(&file), "{args:?}");
 
     let plain_profile = seatbelt::profile(&argv(), caps, &plain);
     let profile = seatbelt::profile(&argv(), caps, &hidden);
@@ -652,20 +662,21 @@ fn the_folder_of_a_program_inside_the_home_folder_and_the_callers_folders_are_re
         "{profile}"
     );
 
+    // Every folder of the caller is denied by a Seatbelt rule. In bubblewrap one the sandbox does not show stays
+    // away, and needs no mount.
+    let (inside, outside) = (
+        "/home/u/.local/share/lucid/runtimes/scanner-venv",
+        "/srv/sidecar",
+    );
     let more = SandboxCtx {
-        read_only: strings(&[
-            "/home/u/.local/share/lucid/runtimes/scanner-venv",
-            "/srv/sidecar",
-        ]),
+        read_only: strings(&[inside, outside]),
         ..ctx()
     };
     let args = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &more).args;
+    assert!(at(&args, &["--ro-bind", inside, inside]).is_some_and(|ro| ro > home));
+    assert!(!args.iter().any(|a| a == outside), "{args:?}");
     let profile = seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &more);
-    for folder in &more.read_only {
-        assert!(
-            at(&args, &["--ro-bind", folder, folder]).is_some_and(|ro| ro > home),
-            "{folder}"
-        );
+    for folder in [inside, outside] {
         assert!(
             profile.contains(&format!("(deny file-write* (subpath \"{folder}\"))")),
             "{folder}"

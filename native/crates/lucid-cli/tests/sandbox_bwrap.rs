@@ -15,9 +15,8 @@ use lucid_cli::sandbox::{
 };
 
 /// An empty folder that is not under `/tmp`, which the plan replaces with an empty one.
-fn scratch() -> PathBuf {
-    let dir =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sandbox-{}", std::process::id()));
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch folder");
     dir.canonicalize().expect("scratch folder")
@@ -105,10 +104,52 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// The folder of the program is a link out of the home folder, and the program there a link to a third folder: only
+// that third one is shown, as in the TypeScript, so the program is not found by its name.
+#[test]
+fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let Some(resolution) = bwrap() else { return };
+    let root = scratch("linked-out");
+    for dir in ["home", "disk/bin", "other", "ws"] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    std::fs::write(at("other/omp"), "#!/bin/sh\nexit 0\n").expect("write");
+    std::fs::set_permissions(at("other/omp"), std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+    symlink(at("other/omp"), at("disk/bin/omp")).expect("link");
+    symlink(at("disk/bin"), at("home/bin")).expect("link");
+    let ctx = SandboxCtx {
+        workspace: at("ws"),
+        start_folder: None,
+        home: at("home"),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: Vec::new(),
+    };
+    for (program, starts) in [("home/bin/omp", false), ("other/omp", true)] {
+        let argv = [at(program)];
+        match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution) {
+            SandboxDecision::Spawn {
+                plan,
+                isolated: true,
+                ..
+            } => {
+                assert!(!plan.args.contains(&at("disk/bin")), "{:?}", plan.args);
+                assert_eq!(run(&plan), starts, "{program}");
+            }
+            other => panic!("not an isolated start: {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
     let Some(resolution) = bwrap() else { return };
-    let root = scratch();
+    let root = scratch("sandbox");
     let path = |rel: &str| {
         let p = root.join(rel);
         std::fs::create_dir_all(&p).expect("folder");

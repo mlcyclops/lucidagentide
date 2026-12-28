@@ -46,15 +46,12 @@ fn own(o: &OwnFolders) -> impl Iterator<Item = String> {
         .chain(pairs("--ro-bind", &o.roots))
 }
 
-/// The mounts that put `/dev/null` over each file of `hidden` that exists: at its real path, at the path as
-/// written unless that is a link, and at every other name the `mounts` show it under.
+/// The mounts that put `/dev/null` over each file of `hidden` that exists, at every name the `mounts` show it
+/// under. A file they do not show gets none: bubblewrap would make its folders and its name in the sandbox.
 fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
     let mut at = Vec::new();
     for path in hidden.iter().filter(|p| Path::new(p).is_file()) {
         let real = real_or(path);
-        if !Path::new(path).is_symlink() {
-            at.push(path.clone());
-        }
         for mount in mounts.windows(3) {
             let [flag, from, to] = mount else { continue };
             if flag.contains("bind")
@@ -65,7 +62,6 @@ fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
                 at.push(join(&[to, below]));
             }
         }
-        at.push(real);
     }
     unique(at)
         .into_iter()
@@ -129,17 +125,17 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         put(&["--ro-bind-try", system, system]);
     }
     let host_binds = bwrap_host_binds(&host_paths, &mounted);
-    // A folder only this program adds never shows more of /tmp than the TypeScript's plan does.
+    // A folder only this program adds is there to be read-only, not to be shown: it gets a mount only where the
+    // TypeScript's plan shows it already.
     let shown: Vec<&str> = mounted
         .into_iter()
         .chain(tmp.iter().map(String::as_str))
         .chain(host_binds.iter().skip(1).step_by(3).map(String::as_str))
         .chain(ctx.start_folder.as_deref().filter(|s| !s.is_empty()))
         .collect();
-    let in_tmp = |p: &str| Path::new(p).starts_with("/tmp");
-    after_home.roots.retain(|p| {
-        ts_after_home.roots.contains(p) || !(in_tmp(p) || in_tmp(&real_or(p))) || visible(p, &shown)
-    });
+    after_home
+        .roots
+        .retain(|p| ts_after_home.roots.contains(p) || visible(p, &shown));
     // Before the writable mounts, so a workspace inside the install folder stays writable: the later mount wins.
     opts.extend(host_binds);
     opts.extend(["--bind-try", home, home].map(str::to_owned));
