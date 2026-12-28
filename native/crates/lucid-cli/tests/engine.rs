@@ -1659,17 +1659,23 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
     const START: f64 = 1_800_000_000_000.0;
     let golden = golden();
     let rows = list(&golden, "watch");
-    assert_eq!(rows.len(), 54, "the rows of the exporter");
+    assert_eq!(rows.len(), 60, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
-        let (woke, reply) = (row["wake"].to_string(), bytes(&row["reply"]));
+        let woke = row["wake"].to_string();
+        let replies: Vec<Vec<u8>> = match &row["replies"] {
+            Value::Array(list) => list.iter().map(bytes).collect(),
+            other => vec![bytes(other)],
+        };
+        let looks = std::sync::atomic::AtomicUsize::new(0);
         let engine = Fake::serve(move |seen| {
             if seen.path.ends_with("/wake") {
                 let length = woke.len();
                 format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{woke}").into_bytes()
             } else {
-                reply.clone()
+                let turn = looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                replies[turn % replies.len()].clone()
             }
         });
         let (stopped, sleeps) = (Cell::new(false), Cell::new(0_u32));
@@ -1707,8 +1713,10 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
         }
     }
     // Stricter: the engine is stopped sooner, or the command fails. A redirect's body is not read; a
-    // running entry or job id that is no text, and a running list that is a text, hold nothing; a cap
-    // or a fire time that is no number adds no time; a reply this program cannot read ends the watch.
+    // value of the wrong type anywhere the watch reads (a running list that is not a list of texts, a
+    // jobs list that is not a list of objects, an entry of either that is no text or no object) ends
+    // the watch as unreadable; a cap or a fire time that is no number adds no time; a reply this
+    // program cannot read ends the watch.
     judge(
         "the watch of a started engine",
         &looser,
@@ -1716,11 +1724,19 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
         &[
             "301 without a Location, a window",
             "302 without a Location, a running job",
+            "running an empty text",
+            "jobs holding no objects",
             "running a text",
             "running holding a number",
             "running holding null",
             "a job id that is a number",
             "a cap that is a text",
+            "a running entry that is null",
+            "a jobs entry that is a number",
+            "a jobs entry that is a text",
+            "a running entry that is null, then jobs a number",
+            "a jobs entry that is a number, then a window",
+            "a jobs entry that is a text, then busy",
             "a fireAt that is a text",
             "a fireAt that is an object",
             "a window in a gzip reply",
