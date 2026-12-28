@@ -1,27 +1,34 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The differential test of the sandbox: the same cases through the TypeScript (the `decisions` of
-//! `native/fixtures/lucid-cli/sandbox.json`, written by `export.ts`) and through the Rust.
+//! The differential test of the sandbox: the same cases through the TypeScript (the `decisions` and `linked` of
+//! `native/fixtures/lucid-cli/sandbox.json`, written by `sandbox_export.ts`) and through the Rust.
 //!
 //! A case is looser when the Rust lets through what the TypeScript does not: a start where the TypeScript
 //! refuses, a start that is not contained where the TypeScript contains it, or a plan with a network, a visible
-//! path, a writable path or a missing rule the TypeScript's plan does not have. There must be none. A case is
-//! stricter when the Rust lets less through, and its kind must be one of the listed ones.
+//! path, a writable path, a mount that may be skipped or a missing rule the TypeScript's plan does not have.
+//! There must be none. A case is stricter when the Rust lets less through. Its kind is read from what differs
+//! (the Rust's refusal sentence, or the paths that lost access), and must be one of the listed ones.
 
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::folders::path_covered;
-use super::tests::{golden, list, plan_of, resolve, text};
+use super::folders::{dirname, path_covered};
+use super::tests::{golden, list, plan_of, text};
 use super::{
-    ProfileCaps, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy, wrap_for_profile,
+    Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
+    resolve_backend, wrap_for_profile,
 };
 
-const EMPTY: &str = "an empty argument list is refused";
-const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
-const PROGRAM_FOLDER: &str = "the folder of a program inside the home folder is read-only";
+pub(super) const EMPTY: &str = "an empty argument list is refused";
+pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
+pub(super) const NO_INNER: &str =
+    "a bwrap that cannot be tried for want of a `true` program is refused";
+pub(super) const UNTRUSTED: &str =
+    "a sandbox program only in a relative folder of PATH or where the user can write it is refused";
+pub(super) const PROGRAM_FOLDER: &str =
+    "the folder of a program inside the home folder is read-only";
 
 /// What a contained program may do with a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,30 +100,38 @@ impl Bwrap {
     }
 }
 
+/// One file rule of a Seatbelt profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    DenyWrite,
+    AllowWrite,
+    /// The folder itself may not be removed or renamed.
+    DenyUnlink,
+}
+
 /// What a Seatbelt profile means for writing.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Seatbelt {
-    /// The write rules in order, `true` for allow: the later one wins, and without one writing is allowed.
-    write: Vec<(String, bool)>,
-    /// The folders that may not be removed or renamed.
-    kept: BTreeSet<String>,
+    /// The file rules in order: the later one wins, and without one everything is allowed.
+    rules: Vec<(Rule, String)>,
     /// Every other line, which must be the same on both sides: the network rules.
     rest: Vec<String>,
 }
 
 fn seatbelt_of(profile: &str) -> Seatbelt {
     let mut out = Seatbelt::default();
-    let path = |line: &str, head: &str| -> Option<String> {
-        let quoted = line.strip_prefix(head)?.strip_suffix("))")?;
-        Some(serde_json::from_str(quoted).expect("a quoted path"))
-    };
+    let heads = [
+        ("(deny file-write* (subpath ", Rule::DenyWrite),
+        ("(allow file-write* (subpath ", Rule::AllowWrite),
+        ("(deny file-write-unlink (literal ", Rule::DenyUnlink),
+    ];
     for line in profile.split('\n') {
-        if let Some(p) = path(line, "(deny file-write* (subpath ") {
-            out.write.push((p, false));
-        } else if let Some(p) = path(line, "(allow file-write* (subpath ") {
-            out.write.push((p, true));
-        } else if let Some(p) = path(line, "(deny file-write-unlink (literal ") {
-            out.kept.insert(p);
+        let rule = heads.iter().find_map(|(head, rule)| {
+            let quoted = line.strip_prefix(head)?.strip_suffix("))")?;
+            Some((*rule, serde_json::from_str(quoted).expect("a quoted path")))
+        });
+        if let Some(rule) = rule {
+            out.rules.push(rule);
         } else {
             assert!(
                 !line.contains("file-"),
@@ -129,17 +144,25 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
 }
 
 impl Seatbelt {
+    /// Whether files at `path` can be written.
     fn access(&self, path: &str) -> Access {
-        let rule = self
-            .write
-            .iter()
-            .rev()
-            .find(|(p, _)| path_covered(path, &[p]));
-        if rule.is_none_or(|(_, allow)| *allow) {
-            Access::Writable
-        } else {
-            Access::ReadOnly
-        }
+        let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
+            Rule::DenyWrite if path_covered(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite if path_covered(path, &[p]) => Some(Access::Writable),
+            _ => None,
+        });
+        rule.unwrap_or(Access::Writable)
+    }
+
+    /// Whether the folder `path` itself can be removed or renamed: the last rule that speaks of it decides.
+    fn removable(&self, path: &str) -> Access {
+        let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
+            Rule::DenyUnlink if p == path => Some(Access::ReadOnly),
+            Rule::DenyWrite if path_covered(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite if path_covered(path, &[p]) => Some(Access::Writable),
+            _ => None,
+        });
+        rule.unwrap_or(Access::Writable)
     }
 }
 
@@ -150,14 +173,15 @@ fn probes<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<String> {
         .collect()
 }
 
-/// How the Rust plan compares with the TypeScript's: `Err` with the reason when it is looser, else whether it is
-/// stricter.
-fn compare(ts: &SandboxPlan, rust: &SandboxPlan) -> Result<bool, String> {
+/// How the Rust plan compares with the TypeScript's: `Err` with the reason when it is looser, else what the Rust
+/// plan lets through less: the paths that lost access, `the network`, and `remove <folder>` for a folder that
+/// can no longer be removed.
+pub(super) fn compare(ts: &SandboxPlan, rust: &SandboxPlan) -> Result<Vec<String>, String> {
     let name = ts.cmd.as_str();
     if !matches!(name, "bwrap" | "sandbox-exec") {
         // Not contained: the same start, or it is looser.
         return if rust == ts {
-            Ok(false)
+            Ok(Vec::new())
         } else {
             Err(format!("the start is {rust:?}"))
         };
@@ -173,55 +197,55 @@ fn compare(ts: &SandboxPlan, rust: &SandboxPlan) -> Result<bool, String> {
     if rust.env != ts.env {
         return Err(format!("the variables are {:?} for {:?}", rust.env, ts.env));
     }
-    let stricter = std::cell::Cell::new(false);
+    let lost = std::cell::RefCell::new(Vec::new());
     let weigh = |what: &str, rust: Access, ts: Access| match rust.cmp(&ts) {
         std::cmp::Ordering::Greater => Err(format!("{what} is {rust:?} for {ts:?}")),
         std::cmp::Ordering::Less => {
-            stricter.set(true);
+            lost.borrow_mut().push(what.to_owned());
             Ok(())
         }
         std::cmp::Ordering::Equal => Ok(()),
     };
-    match name {
-        "bwrap" => {
-            let (t, r) = (bwrap_of(&ts.args), bwrap_of(&rust.args));
-            if r.rest != t.rest {
-                return Err(format!("the options are {:?} for {:?}", r.rest, t.rest));
-            }
-            let net = |off| {
-                if off {
-                    Access::Absent
-                } else {
-                    Access::Writable
-                }
-            };
-            weigh("the network", net(r.network_off), net(t.network_off))?;
-            if let Some((path, _)) = t.required.iter().find(|m| !r.required.contains(m)) {
-                return Err(format!("the mount of {path} may be skipped"));
-            }
-            for q in probes(t.mounts.iter().chain(&r.mounts).map(|(p, _)| p)) {
-                weigh(&q, r.access(&q), t.access(&q))?;
-            }
+    if name == "bwrap" {
+        let (t, r) = (bwrap_of(&ts.args), bwrap_of(&rust.args));
+        if r.rest != t.rest {
+            return Err(format!("the options are {:?} for {:?}", r.rest, t.rest));
         }
-        "sandbox-exec" => {
-            let (t, r) = (seatbelt_of(&ts.args[1]), seatbelt_of(&rust.args[1]));
-            if r.rest != t.rest || rust.args[0] != ts.args[0] || rust.args[2..] != ts.args[2..] {
-                return Err(format!(
-                    "the profile or the arguments differ: {:?} for {:?}",
-                    rust.args, ts.args
-                ));
+        let net = |off| {
+            if off {
+                Access::Absent
+            } else {
+                Access::Writable
             }
-            if let Some(gone) = t.kept.difference(&r.kept).next() {
-                return Err(format!("{gone} may be removed"));
-            }
-            stricter.set(r.kept.len() > t.kept.len());
-            for q in probes(t.write.iter().chain(&r.write).map(|(p, _)| p)) {
-                weigh(&q, r.access(&q), t.access(&q))?;
-            }
+        };
+        weigh("the network", net(r.network_off), net(t.network_off))?;
+        // A mount that must exist stays one, with no more access.
+        let kept = |(path, access): &(String, Access)| {
+            r.required.iter().any(|(p, a)| p == path && a <= access)
+        };
+        if let Some((path, _)) = t.required.iter().find(|m| !kept(m)) {
+            return Err(format!("the mount of {path} may be skipped"));
         }
-        _ => unreachable!("one of the two names"),
+        for q in probes(t.mounts.iter().chain(&r.mounts).map(|(p, _)| p)) {
+            weigh(&q, r.access(&q), t.access(&q))?;
+        }
+    } else {
+        let (t, r) = (seatbelt_of(&ts.args[1]), seatbelt_of(&rust.args[1]));
+        if r.rest != t.rest || rust.args[0] != ts.args[0] || rust.args[2..] != ts.args[2..] {
+            return Err(format!(
+                "the profile or the arguments differ: {:?} for {:?}",
+                rust.args, ts.args
+            ));
+        }
+        let named = || t.rules.iter().chain(&r.rules).map(|(_, p)| p);
+        for q in probes(named()) {
+            weigh(&q, r.access(&q), t.access(&q))?;
+        }
+        for q in named() {
+            weigh(&format!("remove {q}"), r.removable(q), t.removable(q))?;
+        }
     }
-    Ok(stricter.get())
+    Ok(lost.into_inner())
 }
 
 /// How much a decision lets through: a refusal least, a contained start more, a start that is not contained most.
@@ -230,6 +254,79 @@ fn rank(d: &SandboxDecision) -> u8 {
         SandboxDecision::Refuse { .. } => 0,
         SandboxDecision::Spawn { isolated: true, .. } => 1,
         SandboxDecision::Spawn { .. } => 2,
+    }
+}
+
+/// The kind of a refusal only the Rust has, read from its sentence.
+fn refusal_kind(reason: &str) -> String {
+    let kinds = [
+        ("there is no program to start", EMPTY),
+        ("the lucid-appcontainer helper is installed", HELPER),
+        ("no `true` program", NO_INNER),
+        ("was found only at", UNTRUSTED),
+    ];
+    let known = kinds.iter().find(|(part, _)| reason.contains(part));
+    known.map_or_else(
+        || format!("not listed: {reason}"),
+        |(_, kind)| (*kind).to_owned(),
+    )
+}
+
+/// The kind of a plan that lets less through, read from what it lost: everything lost must lie in one of the
+/// `program_folders`, or be the removal of a folder on the way to one.
+fn plan_kind(lost: &[String], program_folders: &[String]) -> String {
+    let listed = lost.iter().all(|what| match what.strip_prefix("remove ") {
+        Some(folder) => program_folders.iter().any(|p| path_covered(p, &[folder])),
+        None => path_covered(what, program_folders),
+    });
+    if listed && !program_folders.is_empty() {
+        PROGRAM_FOLDER.to_owned()
+    } else {
+        format!("not listed: {lost:?}")
+    }
+}
+
+/// How the Rust's decision compares with the TypeScript's: `Err` with the reason when it is looser, else the
+/// kind of what it lets through less, `None` when they let the same through.
+pub(super) fn judge(
+    ts: &SandboxDecision,
+    rust: &SandboxDecision,
+    program_folders: &[String],
+) -> Result<Option<String>, String> {
+    use SandboxDecision::{Refuse, Spawn};
+    match (ts, rust) {
+        _ if rank(rust) > rank(ts) => Err("it lets more through".to_owned()),
+        (Spawn { .. }, Refuse { reason }) => Ok(Some(refusal_kind(reason))),
+        (Refuse { reason: t }, Refuse { reason: r }) if t == r => Ok(None),
+        // Both refuse, the Rust with a sentence of its own: only for a refusal the TypeScript does not have.
+        (Refuse { .. }, Refuse { reason }) => match refusal_kind(reason) {
+            kind if kind.starts_with("not listed") => Err(format!("the refusal differs: {reason}")),
+            kind => Ok(Some(kind)),
+        },
+        (
+            Spawn {
+                plan: t,
+                disclosed: td,
+                ..
+            },
+            Spawn {
+                plan: r,
+                disclosed: rd,
+                ..
+            },
+        ) => {
+            if rank(rust) < rank(ts) {
+                return Ok(Some(
+                    "not listed: contained where the TypeScript is not".to_owned(),
+                ));
+            }
+            if td != rd {
+                return Err("the disclosure differs".to_owned());
+            }
+            let lost = compare(t, r)?;
+            Ok((!lost.is_empty()).then(|| plan_kind(&lost, program_folders)))
+        }
+        (Refuse { .. }, Spawn { .. }) => unreachable!("a start lets more through than a refusal"),
     }
 }
 
@@ -251,21 +348,8 @@ fn decision_of(v: &Value) -> SandboxDecision {
     }
 }
 
-/// The Rust's decision of one case.
-fn rust_decision(case: &Value) -> SandboxDecision {
-    let (on_path, works) = (case["onPath"] == true, case["works"] == true);
-    let resolution = resolve(
-        &text(&case["platform"]),
-        case["requireIsolation"] == true,
-        &|_| on_path,
-        &|_| works,
-    );
-    let caps = ProfileCaps {
-        can_write: case["caps"]["canWrite"] == true,
-        can_exec: case["caps"]["canExec"] == true,
-        can_network: case["caps"]["canNetwork"] == true,
-    };
-    let ctx = SandboxCtx {
+fn ctx_of(case: &Value) -> SandboxCtx {
+    SandboxCtx {
         workspace: text(&case["ctx"]["workspace"]),
         start_folder: Some(text(&case["ctx"]["startFolder"])),
         home: text(&case["ctx"]["home"]),
@@ -275,60 +359,73 @@ fn rust_decision(case: &Value) -> SandboxDecision {
         }),
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
+        hidden: Vec::new(),
+    }
+}
+
+fn caps_of(case: &Value) -> ProfileCaps {
+    ProfileCaps {
+        can_write: case["caps"]["canWrite"] == true,
+        can_exec: case["caps"]["canExec"] == true,
+        can_network: case["caps"]["canNetwork"] == true,
+    }
+}
+
+/// The Rust's decision of one case. The host state of the case says where the sandbox program is and whether it
+/// works; the TypeScript was told only that it is on PATH and whether it works.
+fn rust_decision(case: &Value) -> SandboxDecision {
+    let (on_path, works) = (case["onPath"] == true, case["works"] == true);
+    let host = text(&case["host"]);
+    let home = text(&case["ctx"]["home"]);
+    let locate = |bin: &str| match host.as_str() {
+        "missing" => Located::Missing,
+        "relative" => Located::Untrusted(format!("bin/{bin}")),
+        "in home" => Located::Untrusted(format!("{home}/.local/bin/{bin}")),
+        _ if case["platform"] == "win32" => Located::At(format!("C:\\tools\\{bin}.exe")),
+        "no true" if bin == "true" => Located::Missing,
+        _ => Located::At(format!("/usr/bin/{bin}")),
     };
-    wrap_for_profile(&list(&case["argv"]), caps, &ctx, &resolution)
+    assert_eq!(on_path, host != "missing", "{case}");
+    let no_inner = || None;
+    let resolution = resolve_backend(&ResolveOpts {
+        platform: &text(&case["platform"]),
+        require_isolation: case["requireIsolation"] == true,
+        locate: &locate,
+        probe: Some(&|_| works),
+        inner_program: (host == "no true").then_some(&no_inner),
+    });
+    wrap_for_profile(
+        &list(&case["argv"]),
+        caps_of(case),
+        &ctx_of(case),
+        &resolution,
+    )
 }
 
 #[test]
 fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let golden = golden();
     let cases = golden["decisions"].as_array().expect("decisions");
-    assert_eq!(cases.len(), 912);
+    assert_eq!(cases.len(), 1140);
     let mut looser = Vec::new();
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
     for case in cases {
         let (rust, ts) = (rust_decision(case), decision_of(&case["decision"]));
-        let argv = list(&case["argv"]);
-        // The kind a stricter answer of this case would be.
-        let kind = if case["platform"] == "win32" && case["onPath"] == true {
-            HELPER.to_owned()
-        } else if argv.is_empty() {
-            EMPTY.to_owned()
-        } else if path_covered(&argv[0], &[text(&case["ctx"]["home"])]) {
-            PROGRAM_FOLDER.to_owned()
-        } else {
-            format!("not listed: {case}")
-        };
-        let verdict = match (rank(&rust).cmp(&rank(&ts)), &rust, &ts) {
-            (std::cmp::Ordering::Greater, ..) => Err("it lets more through".to_owned()),
-            (std::cmp::Ordering::Less, ..) => Ok(true),
-            (
-                _,
-                SandboxDecision::Spawn {
-                    plan: r,
-                    disclosed: shown,
-                    ..
-                },
-                SandboxDecision::Spawn {
-                    plan: t, disclosed, ..
-                },
-            ) => {
-                plans += 1;
-                if shown == disclosed {
-                    compare(t, r)
-                } else {
-                    Err("the disclosure differs".to_owned())
-                }
-            }
-            // Both refuse. Today's sentence, except where the Rust refuses for a reason of its own.
-            _ if rust != ts && kind != HELPER => Err("the refusal differs".to_owned()),
-            _ => Ok(false),
-        };
-        match verdict {
+        if rank(&rust) > 0 && rank(&ts) > 0 {
+            plans += 1;
+        }
+        // The folder of the program, when it lies inside the home folder.
+        let home = text(&case["ctx"]["home"]);
+        let program = list(&case["argv"]).into_iter().next().unwrap_or_default();
+        let folders: Vec<String> = Some(dirname(&program).to_owned())
+            .filter(|folder| path_covered(folder, &[&home]))
+            .into_iter()
+            .collect();
+        match judge(&ts, &rust, &folders) {
             Err(why) => looser.push(format!("{why}: {case}\nRust: {rust:?}")),
-            Ok(true) => drop(stricter.insert(kind)),
-            Ok(false) => {}
+            Ok(Some(kind)) => drop(stricter.insert(kind)),
+            Ok(None) => {}
         }
     }
     let shown = looser
@@ -339,150 +436,107 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
     assert_eq!(plans, 192, "the cases where both sides start");
-    let kinds: Vec<String> = stricter.into_iter().collect();
-    assert_eq!(
-        kinds,
-        [HELPER, EMPTY, PROGRAM_FOLDER],
-        "stricter={}",
-        kinds.len()
-    );
+    let listed: BTreeSet<String> = [EMPTY, HELPER, NO_INNER, UNTRUSTED, PROGRAM_FOLDER]
+        .map(str::to_owned)
+        .into();
+    assert_eq!(stricter, listed, "stricter={}", stricter.len());
 }
 
-// The comparison itself must see a looser plan: each change below lets more through than the plan it is made
-// from.
-#[test]
-fn the_comparison_calls_a_plan_looser_for_each_way_it_can_be() {
-    let s = |items: &[&str]| items.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-    let plan = |cmd: &str, args: Vec<String>| SandboxPlan {
-        cmd: cmd.to_owned(),
-        args,
-        env: Vec::new(),
-    };
-    let words = "--tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
-    let ts: Vec<String> = words.split(' ').map(str::to_owned).collect();
-    let without = |drop: &[&str]| {
-        let at = ts
-            .windows(drop.len())
-            .position(|w| w.iter().map(String::as_str).eq(drop.iter().copied()));
-        let at = at.expect("the option");
-        [&ts[..at], &ts[at + drop.len()..]].concat()
-    };
-    let with = |add: &[&str]| [s(add), ts.clone()].concat();
-    let base = plan("bwrap", ts.clone());
-    assert_eq!(
-        compare(&base, &plan("/usr/bin/bwrap", ts.clone())),
-        Ok(false)
-    );
-    assert_eq!(
-        compare(
-            &base,
-            &plan(
-                "/usr/bin/bwrap",
-                with(&["--ro-bind", "/home/u/.bun", "/home/u/.bun"])
-            )
-        ),
-        Ok(false)
-    );
-    let after_home = [
-        without(&["--remount-ro", "/", "--", "/opt/omp"]),
-        s(&[
-            "--ro-bind",
-            "/home/u/.bun",
-            "/home/u/.bun",
-            "--remount-ro",
-            "/",
-            "--",
-            "/opt/omp",
-        ]),
-    ]
-    .concat();
-    assert_eq!(
-        compare(&base, &plan("/usr/bin/bwrap", after_home)),
-        Ok(true)
-    );
-    let skippable = words.replace("--ro-bind /home/u/lucid", "--ro-bind-try /home/u/lucid");
-    let skippable = skippable.split(' ').map(str::to_owned).collect();
-    let looser = [
-        plan("/usr/bin/bwrap", skippable),
-        plan("./bwrap", ts.clone()),
-        plan("/usr/bin/other", ts.clone()),
-        plan("/usr/bin/bwrap", without(&["--unshare-net"])),
-        plan(
-            "/usr/bin/bwrap",
-            without(&["--ro-bind", "/home/u/lucid", "/home/u/lucid"]),
-        ),
-        plan("/usr/bin/bwrap", without(&["--remount-ro", "/"])),
-        plan(
-            "/usr/bin/bwrap",
-            [
-                without(&["--", "/opt/omp"]),
-                s(&[
-                    "--bind",
-                    "/home/u/lucid/x",
-                    "/home/u/lucid/x",
-                    "--",
-                    "/opt/omp",
-                ]),
-            ]
-            .concat(),
-        ),
-        plan("/usr/bin/bwrap", with(&["--ro-bind", "/srv", "/srv"])),
-        plan(
-            "/usr/bin/bwrap",
-            with(&["--ro-bind", "/secret", "/etc/resolv.conf"]),
-        ),
-        plan(
-            "/usr/bin/bwrap",
-            [without(&["/opt/omp"]), s(&["/opt/other"])].concat(),
-        ),
-        SandboxPlan {
-            env: vec![("HTTP_PROXY".to_owned(), "x".to_owned())],
-            ..plan("/usr/bin/bwrap", ts.clone())
-        },
-    ];
-    for rust in &looser {
-        assert!(
-            compare(&base, rust).is_err(),
-            "not seen as looser: {rust:?}"
-        );
-    }
-}
-
-#[test]
-fn the_comparison_calls_a_seatbelt_profile_looser_for_each_way_it_can_be() {
-    let plan = |cmd: &str, args: Vec<String>| SandboxPlan {
-        cmd: cmd.to_owned(),
-        args,
-        env: Vec::new(),
-    };
-    let s = |items: &[&str]| items.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-    let profile = "(version 1)\n(allow default)\n(deny network*)\n(deny file-write-unlink (literal \"/home/u/src\"))\n(deny file-write* (subpath \"/home/u/src/lucid\"))\n(allow file-write* (subpath \"/ws\"))\n(deny file-write* (subpath \"/start\"))";
-    let sb = |profile: &str| plan("sandbox-exec", s(&["-p", profile, "/opt/omp"]));
-    let base = sb(profile);
-    let abs = |profile: &str| SandboxPlan {
-        cmd: "/usr/bin/sandbox-exec".to_owned(),
-        ..sb(profile)
-    };
-    assert_eq!(compare(&base, &abs(profile)), Ok(false));
-    assert_eq!(
-        compare(
-            &base,
-            &abs(&format!(
-                "{profile}\n(deny file-write* (subpath \"/home/u/.bun\"))"
-            ))
-        ),
-        Ok(true)
-    );
-    for change in [
-        profile.replace("(deny network*)", "(deny network-outbound)"),
-        profile.replace("\n(deny file-write* (subpath \"/start\"))", ""),
-        profile.replace("\n(deny file-write-unlink (literal \"/home/u/src\"))", ""),
-        profile.replace("/home/u/src/lucid", "/home/u/src/lucid/deeper"),
-        format!("{profile}\n(allow file-write* (subpath \"/home/u/src/lucid\"))"),
+/// The layout of `sandbox_export.ts` with links: the home folder is a link, the program is a link to a file
+/// elsewhere in the home folder, and LUCID's folder is named by a link too. Made again when it is gone, and left
+/// in place: another run of this test or of the exporter may be using it.
+#[cfg(target_os = "linux")]
+fn linked_layout() -> &'static str {
+    use std::os::unix::fs::symlink;
+    const ROOT: &str = "/tmp/lucid-cli-sandbox-links";
+    for dir in [
+        "disk/u/src/lucid",
+        "disk/u/tools",
+        "disk/u/proj",
+        "disk/u/.bun/bin",
+        "disk/u/start",
+        "ws",
     ] {
-        assert!(
-            compare(&base, &abs(&change)).is_err(),
-            "not seen as looser: {change}"
-        );
+        std::fs::create_dir_all(format!("{ROOT}/{dir}")).expect("folder");
     }
+    let file = format!("{ROOT}/disk/u/tools/omp");
+    if !std::path::Path::new(&file).exists() {
+        std::fs::write(&file, "").expect("file");
+    }
+    for (to, at) in [
+        ("disk/u", "home"),
+        ("disk/u/src/lucid", "lucid"),
+        ("../../tools/omp", "disk/u/.bun/bin/omp"),
+    ] {
+        match symlink(to, format!("{ROOT}/{at}")) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {at}: {e}"),
+            _ => {}
+        }
+    }
+    ROOT
+}
+
+// Real paths that differ from the names: the plans for a home folder that is a link, a program that is a link,
+// and LUCID's folder named through a link are compared with the TypeScript's for the same folders on disk.
+#[cfg(target_os = "linux")]
+#[test]
+fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
+    let root = linked_layout();
+    let golden = golden();
+    let cases = golden["linked"].as_array().expect("linked");
+    assert_eq!(cases.len(), 27);
+    // Where the program of the cases inside the home folder is, by every name it has.
+    let folders: Vec<String> = [
+        "home/.bun/bin",
+        "disk/u/.bun/bin",
+        "home/tools",
+        "disk/u/tools",
+    ]
+    .iter()
+    .map(|f| format!("{root}/{f}"))
+    .collect();
+    let (mut equal, mut stricter) = (0, 0);
+    for case in cases {
+        let (ctx, argv) = (ctx_of(case), list(&case["argv"]));
+        let in_home = argv[0].starts_with(root);
+        for (ts, rust) in [
+            (
+                plan_of(&case["bwrap"]),
+                super::bwrap::wrap("/usr/bin/bwrap", &argv, caps_of(case), &ctx),
+            ),
+            (
+                plan_of(&case["seatbelt"]),
+                super::seatbelt::wrap("/usr/bin/sandbox-exec", &argv, caps_of(case), &ctx),
+            ),
+        ] {
+            let lost = compare(&ts, &rust)
+                .unwrap_or_else(|why| panic!("looser, {why}: {case}\nRust: {rust:?}"));
+            if lost.is_empty() {
+                assert!(
+                    !in_home,
+                    "the program's folder is writable: {case}\nRust: {rust:?}"
+                );
+                assert_eq!(rust.args, ts.args, "{case}");
+                equal += 1;
+            } else {
+                assert_eq!(plan_kind(&lost, &folders), PROGRAM_FOLDER, "{case}");
+                // The program cannot be replaced: not its real folder (by the name under the home folder in the
+                // bwrap mounts, by the real one in a Seatbelt rule), nor the folder of a link to it.
+                let by = usize::from(ts.cmd == "sandbox-exec");
+                let mut protected = vec![&folders[2 + by]];
+                if argv[0].contains("/.bun/") {
+                    protected.push(&folders[by]);
+                }
+                for folder in protected {
+                    let folder = std::slice::from_ref(folder);
+                    assert!(
+                        lost.iter().any(|p| path_covered(p, folder)),
+                        "{folder:?}: {lost:?}"
+                    );
+                }
+                stricter += 1;
+            }
+        }
+    }
+    assert_eq!((equal, stricter), (18, 36));
 }

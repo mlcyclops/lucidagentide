@@ -6,39 +6,25 @@
 //! System folders read-only, a new `/proc`, `/dev` and `/tmp`, the home folder and the workspace writable,
 //! LUCID's own folders and the start folder read-only, and no network unless a proxy mediates it.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{OwnFolders, bwrap_host_binds, read_only_roots, unique};
+use super::folders::{OwnFolders, bwrap_host_binds, join, read_only_roots, real_or, unique};
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, kept_read_only, proxy_child_env};
 
 /// The name bubblewrap is looked for by. It is started by the absolute path the lookup gave.
 pub const PROGRAM: &str = "bwrap";
 
-/// The absolute path of a bubblewrap that can build a sandbox here, when there is one (`BwrapBackend.available`).
-/// A lookup answer that is not an absolute path counts as not found.
-pub fn available(
-    locate: &dyn Fn(&str) -> Option<String>,
-    probe: &dyn Fn(&str) -> bool,
-) -> Option<String> {
-    locate(PROGRAM).filter(|bin| bin.starts_with('/') && probe(bin))
-}
-
-/// Whether `bin` builds the smallest sandbox on this host, asked once per process (`defaultProbe`). A bwrap that
-/// is installed fails this where the host does not let a user make a user namespace. The program run inside
-/// is named by absolute path and the working folder is `/`, so nothing of the project is started.
-pub fn probe(bin: &str) -> bool {
+/// Whether the bubblewrap at `bin` builds the smallest sandbox on this host and runs `inner` in it, asked once
+/// per process (`defaultProbe`). A bwrap that is installed fails this where the host does not let a user make a
+/// user namespace. Both are absolute paths and the working folder is `/`, so nothing of the project is started.
+pub fn probe(bin: &str, inner: &str) -> bool {
     static WORKS: OnceLock<bool> = OnceLock::new();
     *WORKS.get_or_init(|| {
-        let Some(truth) = ["/usr/bin/true", "/bin/true"]
-            .into_iter()
-            .find(|p| std::path::Path::new(p).is_file())
-        else {
-            return false;
-        };
         Command::new(bin)
             .current_dir("/")
-            .args(["--ro-bind", "/", "/", truth])
+            .args(["--ro-bind", "/", "/", inner])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -58,6 +44,33 @@ fn own(o: &OwnFolders) -> impl Iterator<Item = String> {
     pairs("--bind", &o.above)
         .into_iter()
         .chain(pairs("--ro-bind", &o.roots))
+}
+
+/// The mounts that put `/dev/null` over each file of `hidden` that exists: at its real path, at the path as
+/// written unless that is a link, and at every other name the `mounts` show it under.
+fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
+    let mut at = Vec::new();
+    for path in hidden.iter().filter(|p| Path::new(p).is_file()) {
+        let real = real_or(path);
+        if !Path::new(path).is_symlink() {
+            at.push(path.clone());
+        }
+        for mount in mounts.windows(3) {
+            let [flag, from, to] = mount else { continue };
+            if flag.contains("bind")
+                && from == to
+                && let Ok(below) = Path::new(&real).strip_prefix(real_or(from))
+                && let Some(below) = below.to_str()
+            {
+                at.push(join(&[to, below]));
+            }
+        }
+        at.push(real);
+    }
+    unique(at)
+        .into_iter()
+        .flat_map(|p| ["--ro-bind".to_owned(), "/dev/null".to_owned(), p])
+        .collect()
 }
 
 /// `/tmp/<name>` when `p` is that folder or lies inside it.
@@ -125,6 +138,8 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         }
         None => opts.push("--unshare-net".to_owned()),
     }
+    // After every mount that could show them.
+    opts.extend(hide(&opts, &ctx.hidden));
     // The last mount option: the root holds the folders bwrap makes on the way to each mount.
     opts.extend(["--remount-ro", "/", "--"].map(str::to_owned));
     opts.extend(argv.iter().cloned());

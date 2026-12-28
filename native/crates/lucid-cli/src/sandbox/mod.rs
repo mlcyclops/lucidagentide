@@ -19,8 +19,8 @@ pub mod bwrap;
 pub mod folders;
 pub mod seatbelt;
 
-use folders::{dirname, path_covered, real_or, unique};
-use lucid_base::exe_path::{is_executable, program_path};
+use folders::{dirname, join, path_covered, real_or, unique};
+use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_policy::managed_config::{managed_config, managed_require_isolation};
 
 use crate::repo::Env;
@@ -84,6 +84,10 @@ pub struct SandboxCtx {
     /// More folders that are readable and not writable: those of the programs the next start trusts (omp, Bun,
     /// the scanner's Python and its folder).
     pub read_only: Vec<String>,
+    /// Absolute paths of files the child must not read or write, whatever folder holds them. A file that does
+    /// not exist at the start is not covered by bubblewrap. A relative path or a folder is a refusal. Only a
+    /// backend that contains the child can hide a file: the passthrough does not.
+    pub hidden: Vec<String>,
 }
 
 /// The folders a plan keeps read-only: LUCID's own, the caller's, and the folder of the program a start names
@@ -93,9 +97,11 @@ pub(crate) fn kept_read_only(argv: &[String], ctx: &SandboxCtx) -> Vec<String> {
     let mut roots = ctx.install_roots.clone();
     roots.extend(ctx.read_only.iter().cloned());
     if let Some(bin) = argv.first().filter(|bin| bin.starts_with('/')) {
+        // The home folder by both its names: a link to the program may lead back into it by the real one.
+        let homes = [ctx.home.clone(), real_or(&ctx.home)];
         for path in [bin.clone(), real_or(bin)] {
             let folder = dirname(&path);
-            if path_covered(folder, &[&ctx.home]) && !path_covered(&ctx.home, &[folder]) {
+            if path_covered(folder, &homes) && !homes.iter().any(|h| path_covered(h, &[folder])) {
                 roots.push(folder.to_owned());
             }
         }
@@ -192,11 +198,13 @@ pub struct ResolveOpts<'a> {
     pub platform: &'a str,
     /// The managed policy requires isolation: no backend is a refusal, never a passthrough.
     pub require_isolation: bool,
-    /// Where a program named by its bare name is, as an absolute path. The answer is the path that is probed and
-    /// started; one that is not absolute counts as not found.
-    pub locate: &'a dyn Fn(&str) -> Option<String>,
+    /// Where a program named by its bare name is.
+    pub locate: &'a dyn Fn(&str) -> Located,
     /// Whether the program can build a sandbox here. `None`: the platform's real probe run.
     pub probe: Option<&'a dyn Fn(&str) -> bool>,
+    /// The absolute path of the program the bwrap probe runs inside the sandbox. `None`: `true` as
+    /// [`ResolveOpts::locate`] finds it, else `/usr/bin/true` or `/bin/true`.
+    pub inner_program: Option<&'a dyn Fn() -> Option<String>>,
 }
 
 impl std::fmt::Debug for ResolveOpts<'_> {
@@ -208,16 +216,35 @@ impl std::fmt::Debug for ResolveOpts<'_> {
     }
 }
 
-const REQUIRED: &str = "managed policy requires runtime isolation, but";
+/// Where a lookup found a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Located {
+    /// At this absolute path, where the current user cannot change it.
+    At(String),
+    /// Only at this path, where a project or an agent can put a program: a relative folder of PATH, or a file or
+    /// folder the current user can write to.
+    Untrusted(String),
+    /// Nowhere.
+    Missing,
+}
 
-/// Why `platform` has no backend, for a policy that requires one.
-fn refusal(platform: &str, installed: &dyn Fn(&str) -> bool) -> String {
+const REQUIRED: &str = "managed policy requires runtime isolation, but";
+const REFUSING: &str = "refusing rather than starting without runtime isolation";
+
+/// Why `platform` has no backend, for a policy that requires one. `installed`: its sandbox program is there and
+/// cannot build a sandbox.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one yes or no of the host"
+)]
+fn refusal(platform: &str, installed: bool) -> String {
     let why = match platform {
-        "linux" if installed(bwrap::PROGRAM) => {
+        "linux" if installed => {
             "bwrap cannot create a user namespace on this host - Ubuntu/Debian 24.04+ block unprivileged user namespaces via AppArmor (allow with `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, or ship an AppArmor profile for bwrap)"
         }
         "linux" => "bwrap is not installed (install bubblewrap)",
-        "darwin" if installed(seatbelt::PROGRAM) => {
+        "darwin" if installed => {
             "sandbox-exec cannot apply a Seatbelt profile in this environment - this process is itself running under a sandbox (nested profiles are not permitted); launch LUCID from Finder or an unsandboxed shell"
         }
         "darwin" => "sandbox-exec is not available (macOS Seatbelt)",
@@ -232,11 +259,53 @@ fn refusal(platform: &str, installed: &dyn Fn(&str) -> bool) -> String {
 /// The helper that contains a child on Windows, which this program does not start.
 const WINDOWS_HELPER: &str = "lucid-appcontainer";
 
+/// The absolute path `bin` was found at, `None` when it is nowhere.
+///
+/// A program that is only where a project or an agent can put one is a refusal: it is not started, and a start
+/// without it would not be contained.
+fn trusted(opts: &ResolveOpts<'_>, bin: &str) -> Result<Option<String>, String> {
+    match (opts.locate)(bin) {
+        Located::At(path) if is_fully_qualified(&path, opts.platform) => Ok(Some(path)),
+        Located::At(path) | Located::Untrusted(path) => Err(format!(
+            "{bin} was found only at {path}, where a project or an agent can put a program (a relative folder of PATH, or a file or folder you can write to) - {REFUSING}"
+        )),
+        Located::Missing => Ok(None),
+    }
+}
+
+/// Whether the bubblewrap at `bin` builds a sandbox here.
+fn bwrap_works(opts: &ResolveOpts<'_>, bin: &str) -> Result<bool, String> {
+    let inner = opts.inner_program.map_or_else(
+        || {
+            let found = match (opts.locate)("true") {
+                Located::At(path) if path.starts_with('/') => Some(path),
+                _ => None,
+            };
+            let fixed = || {
+                ["/usr/bin/true", "/bin/true"]
+                    .into_iter()
+                    .find(|p| std::path::Path::new(p).is_file())
+            };
+            found.or_else(|| fixed().map(str::to_owned))
+        },
+        |find| find(),
+    );
+    let Some(inner) = inner.filter(|p| p.starts_with('/')) else {
+        return Err(format!(
+            "bwrap is installed ({bin}) and there is no `true` program to try it with (looked in the absolute folders of PATH, /usr/bin and /bin) - {REFUSING}"
+        ));
+    };
+    Ok(opts
+        .probe
+        .map_or_else(|| bwrap::probe(bin, &inner), |probe| probe(bin)))
+}
+
 /// The backend for this platform (`resolveBackend`).
 ///
 /// # Errors
-/// The reason, when the policy requires isolation and no backend works here; and on Windows when the
-/// `lucid-appcontainer` helper is installed, with or without such a policy.
+/// The reason, when the policy requires isolation and no backend works here. With or without such a policy:
+/// when the sandbox program is only where a project or an agent can put one, when bubblewrap is there and
+/// cannot be tried, and on Windows when the `lucid-appcontainer` helper is installed.
 pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
     let isolating = |backend| {
         Ok(Resolved {
@@ -244,26 +313,32 @@ pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
             disclosed: false,
         })
     };
-    let installed = |bin: &str| (opts.locate)(bin).is_some_and(|p| p.starts_with('/'));
+    let mut installed = false;
     if opts.platform == "linux"
-        && let Some(bin) = bwrap::available(opts.locate, opts.probe.unwrap_or(&bwrap::probe))
+        && let Some(bin) = trusted(opts, bwrap::PROGRAM)?
     {
-        return isolating(Backend::Bwrap(bin));
+        if bwrap_works(opts, &bin)? {
+            return isolating(Backend::Bwrap(bin));
+        }
+        installed = true;
     }
     if opts.platform == "darwin"
-        && let Some(bin) = seatbelt::available(opts.locate, opts.probe.unwrap_or(&seatbelt::probe))
+        && let Some(bin) = trusted(opts, seatbelt::PROGRAM)?
     {
-        return isolating(Backend::Seatbelt(bin));
+        if opts.probe.unwrap_or(&seatbelt::probe)(&bin) {
+            return isolating(Backend::Seatbelt(bin));
+        }
+        installed = true;
     }
     if opts.platform == "win32"
-        && let Some(helper) = (opts.locate)(WINDOWS_HELPER)
+        && let Located::At(helper) | Located::Untrusted(helper) = (opts.locate)(WINDOWS_HELPER)
     {
         return Err(format!(
-            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it - refusing rather than starting without runtime isolation"
+            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it - {REFUSING}"
         ));
     }
     if opts.require_isolation {
-        return Err(refusal(opts.platform, &installed));
+        return Err(refusal(opts.platform, installed));
     }
     Ok(Resolved {
         backend: Backend::Noop,
@@ -290,25 +365,92 @@ pub fn require_isolation() -> bool {
     managed_require_isolation(managed_config().policy.config())
 }
 
+/// Where the program `bin` of a sandbox is on this machine.
+///
+/// `sandbox-exec` counts only where macOS has it. Any other program is looked for in the folders of `env`'s
+/// PATH, and the first one that can be trusted is the answer: it is in an absolute folder, and neither that
+/// folder, the file nor the file's folder (real paths) can be written by the current user, a group or others.
+/// For root they must belong to root, be closed to group and others, and lie outside the home folder `home`,
+/// which is writable inside the sandbox. A program that is only somewhere else is [`Located::Untrusted`].
+/// The answer names the folder by its real path, so no link on the way to it can be pointed elsewhere.
+pub fn locate_program(bin: &str, env: &Env, home: &str, platform: &str) -> Located {
+    if bin == seatbelt::PROGRAM {
+        let there = is_executable(seatbelt::SYSTEM_PATH, platform);
+        return if there {
+            Located::At(seatbelt::SYSTEM_PATH.to_owned())
+        } else {
+            Located::Missing
+        };
+    }
+    if platform == "win32" {
+        return program_path(bin, env, platform, is_executable)
+            .map_or(Located::Missing, Located::At);
+    }
+    let mut untrusted = None;
+    for dir in env.get("PATH").map_or("", String::as_str).split(':') {
+        // An empty entry is the working folder.
+        let candidate = join(&[if dir.is_empty() { "." } else { dir }, bin]);
+        if !is_executable(&candidate, platform) {
+            continue;
+        }
+        if dir.starts_with('/')
+            && let Some(trusted) = trusted_at(dir, bin, home)
+        {
+            return Located::At(trusted);
+        }
+        untrusted.get_or_insert(candidate);
+    }
+    untrusted.map_or(Located::Missing, Located::Untrusted)
+}
+
+/// The path to start `bin` of the folder `dir` by, when the current user can change neither it nor what it
+/// leads to.
+#[cfg(unix)]
+fn trusted_at(dir: &str, bin: &str, home: &str) -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let euid = rustix::process::geteuid().as_raw();
+    let folder = std::fs::canonicalize(dir).ok()?;
+    let file = std::fs::canonicalize(folder.join(bin)).ok()?;
+    let home = real_or(home);
+    let safe = [folder.as_path(), file.as_path(), file.parent()?]
+        .into_iter()
+        .all(|path| {
+            let in_home = euid == 0 && home.len() > 1 && path.starts_with(&home);
+            !in_home && std::fs::metadata(path).is_ok_and(|m| out_of_reach(m.uid(), m.mode(), euid))
+        });
+    if !safe {
+        return None;
+    }
+    Some(join(&[folder.to_str()?, bin]))
+}
+
+/// No owner can be asked here, so nothing is trusted.
+#[cfg(not(unix))]
+fn trusted_at(_: &str, _: &str, _: &str) -> Option<String> {
+    None
+}
+
+/// Whether the user `euid` cannot write a file or folder of this owner and mode: it is closed to group and
+/// others, and it belongs to somebody else. Root can write anything, so for root it must be root's own.
+#[cfg(unix)]
+fn out_of_reach(owner: u32, mode: u32, euid: u32) -> bool {
+    mode & 0o022 == 0 && if euid == 0 { owner == 0 } else { owner != euid }
+}
+
 /// The backend of this machine (`liveSandboxResolution` of `harness/launcher/lucid_acp.ts`): this platform, the
-/// real probe run and the managed policy. bubblewrap is taken from the absolute folders of `env`'s PATH, and
-/// `sandbox-exec` only from where macOS has it.
+/// sandbox program as [`locate_program`] finds it for `env` and the home folder `home`, the real probe run and
+/// the managed policy.
 ///
 /// # Errors
 /// As [`resolve_backend`].
-pub fn live_resolution(env: &Env) -> BackendResolution {
+pub fn live_resolution(env: &Env, home: &str) -> BackendResolution {
     let platform = host_platform();
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation: require_isolation(),
-        locate: &|bin| {
-            if bin == seatbelt::PROGRAM {
-                return is_executable(seatbelt::SYSTEM_PATH, platform)
-                    .then(|| seatbelt::SYSTEM_PATH.to_owned());
-            }
-            program_path(bin, env, platform, is_executable)
-        },
+        locate: &|bin| locate_program(bin, env, home, platform),
         probe: None,
+        inner_program: None,
     })
 }
 
@@ -369,6 +511,12 @@ pub fn wrap_for_profile(
     let Some((cmd, rest)) = argv.split_first() else {
         return refuse("there is no program to start");
     };
+    let unhideable = |p: &&String| !p.starts_with('/') || std::path::Path::new(p).is_dir();
+    if let Some(path) = ctx.hidden.iter().find(unhideable) {
+        return refuse(&format!(
+            "{path} cannot be hidden: only a file named by an absolute path can - refusing to start"
+        ));
+    }
     let plan = match backend {
         Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, ctx),
         Backend::Seatbelt(bin) => seatbelt::wrap(bin, argv, caps, ctx),
@@ -390,3 +538,6 @@ mod tests;
 
 #[cfg(test)]
 mod differential;
+
+#[cfg(test)]
+mod differential_selftest;

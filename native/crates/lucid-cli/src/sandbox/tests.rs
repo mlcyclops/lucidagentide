@@ -45,6 +45,7 @@ fn ctx() -> SandboxCtx {
         proxy: None,
         install_roots: Vec::new(),
         read_only: Vec::new(),
+        hidden: Vec::new(),
     }
 }
 
@@ -71,9 +72,23 @@ pub(super) fn resolve(
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation,
-        locate: &|bin| which(bin).then(|| format!("/usr/bin/{bin}")),
+        locate: &|bin| found(which(bin), bin),
         probe: Some(probe),
+        inner_program: None,
     })
+}
+
+/// A program in `/usr/bin`, or nowhere.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether the lookup finds it"
+)]
+fn found(there: bool, bin: &str) -> Located {
+    if there {
+        Located::At(format!("/usr/bin/{bin}"))
+    } else {
+        Located::Missing
+    }
 }
 
 const BWRAP_BIN: &str = "/usr/bin/bwrap";
@@ -135,19 +150,38 @@ fn linux_without_bwrap_or_with_one_that_cannot_run_discloses_the_passthrough() {
     }
 }
 
+// The probe needs a program to run inside the sandbox. Without one bubblewrap cannot be tried: that is a refusal,
+// not a start without it.
 #[test]
-fn available_requires_presence_and_capability() {
-    let found = |bin: &str| Some(format!("/usr/bin/{bin}"));
-    let nowhere = |_: &str| None;
-    assert_eq!(bwrap::available(&found, &yes).as_deref(), Some(BWRAP_BIN));
-    assert_eq!(bwrap::available(&found, &no), None);
-    assert_eq!(bwrap::available(&nowhere, &yes), None);
-    assert_eq!(
-        seatbelt::available(&found, &yes).as_deref(),
-        Some(SEATBELT_BIN)
-    );
-    assert_eq!(seatbelt::available(&found, &no), None);
-    assert_eq!(seatbelt::available(&nowhere, &yes), None);
+fn a_bwrap_that_cannot_be_tried_for_want_of_a_program_to_run_in_it_is_a_refusal() {
+    for require_isolation in [false, true] {
+        let opts = ResolveOpts {
+            platform: "linux",
+            require_isolation,
+            locate: &|bin| found(bin == "bwrap", bin),
+            probe: Some(&yes),
+            inner_program: Some(&|| None),
+        };
+        let reason = resolve_backend(&opts).expect_err("not the passthrough");
+        assert!(reason.contains("no `true` program"), "{reason}");
+        assert!(reason.contains(BWRAP_BIN), "{reason}");
+        assert!(!reason.contains("user namespace"), "{reason}");
+        // A relative answer is no program either.
+        let relative = ResolveOpts {
+            inner_program: Some(&|| Some("true".to_owned())),
+            ..opts
+        };
+        assert!(resolve_backend(&relative).is_err());
+        // With one, the probe decides.
+        let with = ResolveOpts {
+            inner_program: Some(&|| Some("/nix/store/x/bin/true".to_owned())),
+            ..opts
+        };
+        assert_eq!(
+            resolve_backend(&with).expect("a backend").backend,
+            Backend::Bwrap(BWRAP_BIN.to_owned())
+        );
+    }
 }
 
 // The program that contains the child is the one that was looked up and probed, by its absolute path: a name the
@@ -169,30 +203,168 @@ fn the_sandbox_program_is_probed_and_started_by_the_absolute_path_the_lookup_gav
         assert_eq!(plan.cmd, bin);
     }
     assert_eq!(*probed.borrow(), [BWRAP_BIN, SEATBELT_BIN]);
-    // A lookup that answers with a bare or relative name is no lookup.
-    for answer in ["bwrap", "./bwrap", "bin/bwrap", "sandbox-exec"] {
+    // A program that is only where a project or an agent can put one is never probed or started, and the start
+    // is refused: a start without it would not be contained.
+    let answers = [
+        Located::At("bwrap".to_owned()),
+        Located::At("./bwrap".to_owned()),
+        Located::Untrusted("bin/bwrap".to_owned()),
+        Located::Untrusted("/home/u/.local/bin/bwrap".to_owned()),
+    ];
+    for answer in answers {
         probed.borrow_mut().clear();
-        for platform in ["linux", "darwin"] {
-            let relative = ResolveOpts {
+        for (platform, require_isolation) in [
+            ("linux", false),
+            ("linux", true),
+            ("darwin", false),
+            ("win32", false),
+        ] {
+            let opts = ResolveOpts {
                 platform,
-                require_isolation: false,
-                locate: &|_| Some(answer.to_owned()),
+                require_isolation,
+                locate: &|_| answer.clone(),
                 probe: Some(&probe),
+                inner_program: None,
             };
-            let r = resolve_backend(&relative).expect("a backend");
-            assert_eq!((r.backend, r.disclosed), (Backend::Noop, true), "{answer}");
-            let required = ResolveOpts {
-                require_isolation: true,
-                ..relative
-            };
-            let reason = resolve_backend(&required).expect_err("a refusal");
+            let reason = resolve_backend(&opts).expect_err("a refusal");
             assert!(
-                reason.contains("not installed") || reason.contains("not available"),
+                reason.contains("refusing rather than starting without"),
                 "{reason}"
             );
         }
         assert!(probed.borrow().is_empty(), "probed {:?}", probed.borrow());
     }
+}
+
+// `sh` of /usr/bin stands for a system program: nobody but root can write it.
+#[cfg(unix)]
+#[test]
+fn the_sandbox_program_is_taken_only_from_where_the_user_cannot_write_it() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = std::env::temp_dir().join(format!("lucid-cli-locate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).expect("folder");
+    let planted = bin.join("sh");
+    std::fs::write(&planted, "#!/bin/sh\n").expect("write");
+    std::fs::set_permissions(&planted, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    // A folder of the user's with a link to the system program, and a link to the system folder.
+    let shim = root.join("shim");
+    std::fs::create_dir_all(&shim).expect("folder");
+    symlink("/usr/bin/sh", shim.join("sh")).expect("link");
+    symlink("/usr/bin", root.join("system")).expect("link");
+    let text = |p: &std::path::Path| p.to_str().expect("utf-8").to_owned();
+    let (home, bin, shim) = (text(&home), text(&bin), text(&shim));
+    let locate = |path: &str| {
+        let env = Env::from([("PATH".to_owned(), path.to_owned())]);
+        locate_program("sh", &env, &home, "linux")
+    };
+    let system = Located::At(format!("{}/sh", super::folders::real_or("/usr/bin")));
+    // The user's ones come first on PATH and are passed over.
+    assert_eq!(locate(&format!("{bin}:{shim}:/usr/bin")), system);
+    // A link to the system folder is answered with the folder it leads to, not with the link.
+    assert_eq!(locate(&text(&root.join("system"))), system);
+    // Only where the user can write, or only in a relative folder: found, and not to be used.
+    for only in [&bin, &shim] {
+        assert_eq!(locate(only), Located::Untrusted(format!("{only}/sh")));
+    }
+    assert!(matches!(
+        locate(&format!("relative/none:{bin}")),
+        Located::Untrusted(_)
+    ));
+    assert_eq!(locate(&format!("{home}/nowhere")), Located::Missing);
+    assert_eq!(locate(""), Located::Missing);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_is_out_of_reach_only_when_it_is_closed_and_not_the_users() {
+    use super::out_of_reach;
+    // A user: somebody else's, closed to group and others.
+    assert!(out_of_reach(0, 0o755, 1000));
+    assert!(out_of_reach(65534, 0o755, 1000));
+    assert!(
+        !out_of_reach(1000, 0o555, 1000),
+        "the owner can change the mode"
+    );
+    assert!(!out_of_reach(0, 0o775, 1000));
+    assert!(!out_of_reach(0, 0o757, 1000));
+    // Root: its own, closed to group and others.
+    assert!(out_of_reach(0, 0o755, 0));
+    assert!(!out_of_reach(1000, 0o755, 0));
+    assert!(!out_of_reach(0, 0o775, 0));
+}
+
+#[test]
+fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
+    let root = std::env::temp_dir().join(format!("lucid-cli-hidden-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("folder");
+    let file = root.join("key");
+    std::fs::write(&file, "x").expect("write");
+    let file = file.to_str().expect("utf-8").to_owned();
+    let gone = format!("{file}-gone");
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    let plain = SandboxCtx {
+        start_folder: Some("/work/start".to_owned()),
+        proxy: Some(proxy(Some("/run/resolv.conf"))),
+        install_roots: strings(&["/home/u/lucid"]),
+        ..ctx()
+    };
+    let hidden = SandboxCtx {
+        hidden: vec![file.clone(), gone.clone()],
+        ..plain.clone()
+    };
+    let before = bwrap::wrap(BWRAP_BIN, &argv(), caps, &plain).args;
+    let after = bwrap::wrap(BWRAP_BIN, &argv(), caps, &hidden).args;
+    let end = before
+        .iter()
+        .position(|a| a == "--remount-ro")
+        .expect("remount");
+    // What is added stands right before the last mount option, and nothing else changes.
+    let added = after.len() - before.len();
+    assert_eq!(after[..end], before[..end]);
+    assert_eq!(after[end + added..], before[end..]);
+    let covers: Vec<&[String]> = after[end..end + added].chunks(3).collect();
+    assert!(
+        covers
+            .iter()
+            .all(|c| c[0] == "--ro-bind" && c[1] == "/dev/null"),
+        "{covers:?}"
+    );
+    assert!(covers.iter().any(|c| c[2] == file), "{covers:?}");
+    assert!(
+        covers.iter().all(|c| c[2] != gone),
+        "a file that is not there: {covers:?}"
+    );
+
+    let plain_profile = seatbelt::profile(&argv(), caps, &plain);
+    let profile = seatbelt::profile(&argv(), caps, &hidden);
+    let rest = profile
+        .strip_prefix(&plain_profile)
+        .expect("only added at the end");
+    for path in [&file, &gone] {
+        let rule = format!("(deny file-read* file-write* (literal \"{path}\"))");
+        assert!(rest.contains(&rule), "{rest}");
+    }
+    let parent = format!("(deny file-write-unlink (literal \"{}\"))", root.display());
+    assert!(rest.contains(&parent), "{rest}");
+
+    // What cannot be hidden is a refusal.
+    for bad in ["key".to_owned(), root.to_str().expect("utf-8").to_owned()] {
+        let ctx = SandboxCtx {
+            hidden: vec![bad.clone()],
+            ..plain.clone()
+        };
+        let resolution = resolve("linux", false, &|_| true, &yes);
+        let decision = wrap_for_profile(&argv(), caps, &ctx, &resolution);
+        assert!(
+            matches!(decision, SandboxDecision::Refuse { .. }),
+            "{bad}: {decision:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // The folders of the programs the next start trusts stay read-only, though the home folder is writable.
@@ -624,6 +796,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
             }),
             install_roots: c.get("installRoots").map(list).unwrap_or_default(),
             read_only: Vec::new(),
+            hidden: Vec::new(),
         };
         let caps = ProfileCaps {
             can_write: case["caps"]["canWrite"] == true,
