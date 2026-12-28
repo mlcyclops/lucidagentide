@@ -363,18 +363,18 @@ fn the_users_daemon_folders_are_hidden_and_their_parents_keep_their_place() {
     let Some(resolution) = bwrap() else { return };
     let root = scratch("daemons");
     let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
-    for dir in ["disk/u", "ws", "told/d"] {
+    for dir in ["disk/u", "ws"] {
         std::fs::create_dir_all(root.join(dir)).expect("folder");
     }
     symlink(at("disk/u"), at("link")).expect("link");
     // The home folder by its real name and through a link, each with a workspace beside it and as the workspace.
     for home in [at("disk/u"), at("link")] {
         for workspace in [at("ws"), home.clone()] {
-            let env = Env::from([("OMP_DAEMON_DIR".to_owned(), at("told/d"))]);
+            let env = Env::from([("OMP_DAEMON_DIR".to_owned(), format!("{home}/told/d"))]);
             // As the launcher does before a start.
             assert_eq!(daemon::prepare(&env, &home, "linux"), None);
             let token = format!("{home}/.omp/run/daemon/token");
-            let told = at("told/d/token");
+            let told = format!("{home}/told/d/token");
             std::fs::write(&token, "host").expect("token");
             std::fs::write(&told, "host").expect("token");
             let ctx = SandboxCtx {
@@ -409,12 +409,99 @@ fn the_users_daemon_folders_are_hidden_and_their_parents_keep_their_place() {
                 let now = std::fs::read_to_string(file).expect("token");
                 assert_eq!(now, "host", "{case}");
             }
-            for folder in [".omp/run/daemon", ".omp/run/daemons", ".omp/run", ".omp"] {
+            for folder in [
+                ".omp/run/daemon",
+                ".omp/run/daemons",
+                ".omp/run/collab-hosts",
+                ".omp/run",
+                ".omp",
+            ] {
                 let moved = sh(&format!("mv '{home}/{folder}' '{home}/moved'"));
                 assert!(!moved, "{folder} is renamed: {case}");
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Whether the shell line `script` succeeds in the sandbox of a start with `ctx`. `more`: arguments of the
+/// start after the script, whose paths the plan mounts.
+fn shell(
+    resolution: &lucid_cli::sandbox::BackendResolution,
+    ctx: &SandboxCtx,
+    script: &str,
+    more: &[&str],
+) -> bool {
+    let argv: Vec<String> = ["/bin/sh", "-c", script, "sh"]
+        .iter()
+        .chain(more)
+        .map(|s| (*s).to_owned())
+        .collect();
+    match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, ctx, resolution) {
+        SandboxDecision::Spawn {
+            plan,
+            isolated: true,
+            ..
+        } => run(&plan),
+        other => panic!("not an isolated start: {other:?}"),
+    }
+}
+
+/// The context of a start with the home folder `home` and the variables `env`, after the launcher's own step.
+fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
+    assert_eq!(daemon::prepare(env, home, "linux"), None, "Linux: none");
+    SandboxCtx {
+        workspace: workspace.to_owned(),
+        start_folder: None,
+        home: home.to_owned(),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: Vec::new(),
+        engine_files: None,
+        daemon_folders: daemon::folders(env, home),
+        daemon_dir: None,
+    }
+}
+
+// Also a folder only the user's env file names and a second name of the home folder that a path of the start
+// brings in show nothing of the user's daemon, and a workspace that is a link to a daemon folder starts nothing.
+#[test]
+fn the_users_daemon_is_not_seen_by_way_of_an_env_file_a_second_name_or_a_linked_workspace() {
+    use std::os::unix::fs::symlink;
+    let Some(resolution) = bwrap() else { return };
+    let root = scratch("daemon-ways");
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    for dir in ["disk/u/mine/d", "disk/u/.omp/run/daemon", "ws"] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    let home = at("disk/u");
+    let named = at("disk/u/mine/d/token");
+    let token = at("disk/u/.omp/run/daemon/token");
+    for file in [&named, &token] {
+        std::fs::write(file, "host").expect("token");
+    }
+    std::fs::write(at("disk/u/.env"), format!("OMP_DAEMON_DIR={home}/mine/d\n")).expect("env file");
+    symlink(at("disk"), at("second")).expect("link");
+    symlink(at("disk/u/.omp/run/daemon"), at("to-daemon")).expect("link");
+
+    let ctx = daemons_of(&home, &at("ws"), &Env::new());
+    let cat = |file: &str, more: &[&str]| shell(&resolution, &ctx, &format!("cat '{file}'"), more);
+    assert!(!cat(&named, &[]), "the folder the env file names");
+    // The path among the arguments mounts the folder above the home folder under its second name.
+    let notes = at("second/notes.md");
+    let second = at("second/u/.omp/run/daemon/token");
+    let there = format!("test -d '{}'", at("second/u/.omp"));
+    assert!(shell(&resolution, &ctx, &there, &[&notes]), "shown");
+    assert!(!cat(&second, &[&notes]), "under the second name");
+
+    let linked = daemons_of(&home, &at("to-daemon"), &Env::new());
+    let argv = ["/bin/true".to_owned()];
+    let decision = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &linked, &resolution);
+    assert!(
+        matches!(decision, SandboxDecision::Refuse { .. }),
+        "the linked workspace: {decision:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

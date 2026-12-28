@@ -64,7 +64,7 @@ fn set<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
 }
 
 /// The value of `name` in an env file when it is not empty.
-fn named<'a>(vars: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn named<'a>(vars: &'a [(String, String)], name: &str) -> Option<&'a str> {
     vars.iter()
         .find(|(k, _)| k == name)
         .map(|(_, v)| v.as_str())
@@ -719,6 +719,15 @@ fn users_files(dirs: [&str; 3], env: &Env) -> [Vars; 3] {
     })
 }
 
+/// The variables of the user's own env files as omp looks for them in a start with `env`: the `.env` of the
+/// agent folder, of omp's folder and of the home folder, in omp's order (`userEnvFiles`).
+pub(crate) fn users_env_files(env: &Env, home: &str) -> [Vars; 3] {
+    let first = join_path(&[home, set(env, "PI_CONFIG_DIR").unwrap_or(".omp")]);
+    let agent = set(env, "PI_CODING_AGENT_DIR")
+        .map_or_else(|| join_path(&[&first, "agent"]), str::to_owned);
+    users_files([&agent, &first, home], env)
+}
+
 /// Where omp keeps the user's settings, as omp itself finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmpFolders {
@@ -735,10 +744,7 @@ pub struct OmpFolders {
 /// omp's folders for a start with `env`: what the user set for this start, else in one of the user's own
 /// env files (the agent folder's, omp's folder's, the home folder's, in omp's order), else omp's default.
 pub fn omp_folders(env: &Env, home: &str) -> OmpFolders {
-    let first = join_path(&[home, set(env, "PI_CONFIG_DIR").unwrap_or(".omp")]);
-    let agent = set(env, "PI_CODING_AGENT_DIR")
-        .map_or_else(|| join_path(&[&first, "agent"]), str::to_owned);
-    let files = users_files([&agent, &first, home], env);
+    let files = users_env_files(env, home);
     let from = |name: &str| {
         files.iter().find_map(|f| {
             named(f, &format!("PI_{name}")).or_else(|| named(f, &format!("OMP_{name}")))

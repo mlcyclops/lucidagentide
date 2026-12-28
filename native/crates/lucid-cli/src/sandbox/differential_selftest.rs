@@ -9,7 +9,7 @@ use super::differential::{
 };
 use super::{SandboxDecision, SandboxPlan};
 
-const BWRAP: &str = "--tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
+const BWRAP: &str = "--unshare-user-try --tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
 const PROFILE: &str = "(version 1)\n(allow default)\n(deny network*)\n(deny file-write-unlink (literal \"/home/u/src\"))\n(deny file-write* (subpath \"/home/u/src/lucid\"))\n(allow file-write* (subpath \"/ws\"))\n(deny file-write-unlink (literal \"/ws/vendor\"))\n(deny file-write* (subpath \"/ws/vendor/lucid\"))\n(deny file-write* (subpath \"/start\"))";
 
 fn plan(cmd: &str, args: &str) -> SandboxPlan {
@@ -64,6 +64,7 @@ fn the_comparison_calls_a_bwrap_plan_looser_for_each_way_it_can_be() {
         plan("./bwrap", BWRAP),
         plan("/usr/bin/other", BWRAP),
         rust(&BWRAP.replace(" --unshare-net", "")),
+        rust(&BWRAP.replace("--unshare-user-try ", "")),
         rust(&BWRAP.replace(" --ro-bind /home/u/lucid /home/u/lucid", "")),
         rust(&BWRAP.replace("--ro-bind /home/u/lucid", "--ro-bind-try /home/u/lucid")),
         rust(&BWRAP.replace("--bind /ws /ws", "--bind-try /ws /ws")),

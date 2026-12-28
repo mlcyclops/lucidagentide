@@ -342,8 +342,8 @@ Deviations from the TypeScript:
   in it later, as in the TypeScript, byte for byte (ADR-R014). For a contained start `wrap_for_profile` makes it
   and names it in `SandboxCtx.engine_files`. It refuses when the folder cannot be made, when a file or a link has
   its name, and when the workspace or the start folder is or lies in it. bubblewrap puts an empty read-only folder over it at
-  every name a mount shows it under and every name the home folder and the workspace reach it by; the folders on
-  the way to it keep their place and name. Seatbelt denies every file operation on it. Without a home folder there
+  every name a mount shows it under; the folders on the way to it keep their place and name. Seatbelt denies every
+  file operation on it. Without a home folder there
   is nothing to cover. The passthrough covers nothing.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
@@ -364,7 +364,7 @@ Tests: the resolve, bwrap, Seatbelt, folders and wrap cases of `harness/runs/san
 Seatbelt cases of `harness/runs/sandbox_start_folder.test.ts` (`src/sandbox/tests.rs`, `src/sandbox/folders.rs`); the
 two launcher cases of `lucid_acp.test.ts` (a refusal under required isolation, the disclosed passthrough with the
 same arguments) are held here at `wrap_for_profile` and whole in `src/run/tests.rs`.
-`native/fixtures/lucid-cli/sandbox.json` holds what the TypeScript builds for ten fixed starts (bwrap arguments,
+`native/fixtures/lucid-cli/sandbox.json` holds what the TypeScript builds for eleven fixed starts (bwrap arguments,
 Seatbelt profile, variables: with and without a proxy, with DNS on port 53, a packaged install, an AppImage, names
 that need escaping), every `resolveBackend` answer per platform, the disclosure lines and the refusals; the Rust must
 equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the

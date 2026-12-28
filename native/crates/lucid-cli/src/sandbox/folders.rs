@@ -62,7 +62,7 @@ pub(crate) fn dirname(path: &str) -> &str {
 }
 
 /// Node's `posix.basename`.
-pub(crate) fn basename(path: &str) -> &str {
+fn basename(path: &str) -> &str {
     let name = path.trim_end_matches('/');
     name.rfind('/')
         .and_then(|i| name.get(i + 1..))
@@ -117,12 +117,24 @@ pub fn real_place(p: &str) -> String {
         })
 }
 
-/// The names the sandbox has the folder `p` under (`folderNames`): its real place, and the paths that reach it
-/// through the home folder and through the workspace.
-pub fn folder_names(p: &str, home: &str, workspace: &str) -> Vec<String> {
-    let real = real_place(p);
-    let through = [home, workspace].map(|folder| path_through(folder, &real));
-    unique(std::iter::once(real).chain(through.into_iter().flatten()))
+/// The names the sandbox shows the folder or file `folder` under (`mountNames`): one for each mount of `args`
+/// that puts a path onto itself and holds it, and the mount itself when it lies inside the folder. Paths are
+/// compared by their real places and by their parts. Nothing that no mount shows has a name.
+pub fn mount_names(args: &[String], folder: &str) -> Vec<String> {
+    let real = real_place(folder);
+    let names = args.windows(3).filter_map(|mount| {
+        let [flag, from, to] = mount else { return None };
+        let binds = ["--bind", "--bind-try", "--ro-bind", "--ro-bind-try"];
+        if from != to || !binds.contains(&flag.as_str()) {
+            return None;
+        }
+        let shown = real_or(to);
+        match Path::new(&real).strip_prefix(&shown) {
+            Ok(rest) => Some(join(&[to, rest.to_str()?])),
+            Err(_) => Path::new(&shown).starts_with(&real).then(|| to.clone()),
+        }
+    });
+    unique(names)
 }
 
 /// `p` without the slashes at its end and with `/` for every `\`; `/` for what is left empty.
