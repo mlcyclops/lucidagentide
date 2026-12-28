@@ -123,7 +123,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   a home folder that is not absolute).
 - Newly refused, where the TypeScript starts: more than one `--cwd` among omp's arguments.
 - Newly refused, where the TypeScript starts: a data root worked out from the environment that leads into `~/.omp`
-  through a link (`lucid_start` without a root). The TypeScript compares the names only.
+  through a link, or by a name there that begins `..\` (`lucid_start` without a root). The TypeScript compares the
+  names only, and takes such a name as outside `~/.omp`.
 - Newly refused, where the TypeScript starts: a `HOME` that is not an absolute path, or an omp agent folder
   (`PI_CODING_AGENT_DIR`, from the environment or the user's env files) that is not (`lucid_start`,
   `assert_no_project_values`). The message names the variable. The TypeScript reads such a folder from the working
