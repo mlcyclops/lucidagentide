@@ -6,11 +6,18 @@
 //! folder and PATH.
 #![cfg(target_os = "linux")]
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use lucid_cli::repo::process_env;
 use lucid_cli::sandbox::{Backend, live_resolution};
+
+/// Sets PATH of this process, byte for byte.
+fn set_path(path: &OsStr) {
+    // SAFETY: this file has one test, alone in its process, and nothing else reads or writes the environment
+    // while it runs.
+    unsafe { std::env::set_var("PATH", path) };
+}
 
 #[test]
 fn a_bwrap_or_a_true_in_the_working_folder_is_never_started() {
@@ -26,14 +33,11 @@ fn a_bwrap_or_a_true_in_the_working_folder_is_never_started() {
     }
     let path = format!(".:{}", std::env::var("PATH").unwrap_or_default());
     std::env::set_current_dir(&dir).expect("working folder");
-    // SAFETY: this test is the only one in its process, and nothing else reads or writes the environment while
-    // it runs.
-    unsafe { std::env::set_var("PATH", &path) };
+    set_path(OsStr::new(&path));
 
-    let mut env = process_env();
-    env.insert("PATH".to_owned(), path);
-    let home = env.get("HOME").cloned().unwrap_or_default();
-    let resolution = live_resolution(&env, &home);
+    let home = std::env::var("HOME").unwrap_or_default();
+    let workspace = dir.to_str().expect("utf-8");
+    let resolution = live_resolution(&home, workspace);
 
     let started = std::fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(started, "", "a program of the working folder was started");
@@ -41,12 +45,13 @@ fn a_bwrap_or_a_true_in_the_working_folder_is_never_started() {
     // bwrap only in a relative folder of PATH: not started, and no start without it either.
     std::fs::create_dir_all(dir.join("bin")).expect("folder");
     std::fs::copy(dir.join("bwrap"), dir.join("bin/bwrap")).expect("copy");
-    env.insert("PATH".to_owned(), "bin".to_owned());
-    let relative = live_resolution(&env, &home);
+    set_path(OsStr::new("bin"));
+    let relative = live_resolution(&home, workspace);
     let reason = relative.expect_err("a bwrap that is only in a relative folder is a refusal");
     assert!(reason.contains("bin/bwrap"), "{reason}");
     let started = std::fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(started, "", "a program of the working folder was started");
+
     match resolution {
         Ok(r) => match r.backend {
             Backend::Bwrap(bin) => {

@@ -276,6 +276,7 @@ const all = {
   absolute: LINES.map((line) => ({ line, host: hostFromAbsoluteUri(line) })),
   audit: EVENTS.map((event) => ({ event, audit: egressBlockAudit(event) })),
 };
-const out = join(here, "..", "tests", "fixtures", "egress_branch.json");
+// The file named as the first argument, or the checked-in one.
+const out = process.argv[2] ?? join(here, "..", "tests", "fixtures", "egress_branch.json");
 writeFileSync(out, JSON.stringify(all) + "\n");
 console.log(`${out}: ${decisions.length} file pairs x ${MANAGED.length} policies x ${TARGETS.length} targets, and ${policyFiles.length} policy file cases`);

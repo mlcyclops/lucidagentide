@@ -41,8 +41,9 @@ pub const HELP: &str = concat!(
 /// The header that keeps these calls from counting as a desktop window, and its value.
 const CLIENT: (&str, &str) = ("x-lucid-client", "job-wake");
 
-/// The longest cap of a job, in minutes, that keeps a started engine up.
-const MAX_CAP_MINUTES: f64 = 24.0 * 60.0;
+/// The most a started engine is kept up, counted from when this command starts to watch it: the caps
+/// and the ids of the jobs are the engine's word.
+const KEEP_UP_CEILING_MS: f64 = (24.0 * 60.0 + 5.0) * 60_000.0;
 
 /// How long an engine has to exit after it was asked to.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -227,7 +228,8 @@ pub struct WakeEngine<'a> {
 
 /// A verified engine in any discovery folder, else a headless one started from `repo` in the desktop
 /// app's data root. `None` when none answers and none can be started: without a desktop app's data
-/// folder no engine is started, since it would publish its token in `<home>/.omp`.
+/// folder no engine is started, since it would publish its token in `<home>/.omp`, and none is while a
+/// value that names a data folder has no full path ([`crate::data_root::relative_value`]).
 pub fn attach_here(env: &Env, home: &str, repo: &str) -> Option<WakeEngine<'static>> {
     let found = |d: EngineDiscovery| Engine {
         port: d.record.port,
@@ -397,6 +399,12 @@ fn wake(
             timeout: Duration::from_secs(300),
         },
     );
+    // A redirect is not followed, and its body is no answer of the job's.
+    let reply = match reply {
+        Ok(reply) if !(300..400).contains(&reply.status) => Ok(reply),
+        Ok(reply) => Err(format!("HTTP {}", reply.status)),
+        Err(e) => Err(e.to_string()),
+    };
     let reply = match reply {
         Ok(reply) => reply.json().unwrap_or_else(|| json!({})),
         Err(e) => {
@@ -417,7 +425,9 @@ fn wake(
 /// it was first seen (the woken job: from `fired`, when the engine fired it). Returns whether a desktop
 /// window attached meanwhile, which owns the engine from then on.
 fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -> bool {
-    let mut deadline = (deps.now)() + 15.0 * 60_000.0;
+    let start = (deps.now)();
+    let ceiling = start + KEEP_UP_CEILING_MS;
+    let mut deadline = start + 15.0 * 60_000.0;
     let fired = fired.unwrap_or_else(|| (deps.now)());
     let mut first_seen = HashMap::from([(id.to_owned(), fired)]);
     loop {
@@ -468,12 +478,10 @@ fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -
                 .entry((*id).to_owned())
                 .or_insert_with(|| (deps.now)());
             if let Some(minutes) = cap {
-                // The engine names the cap. A day is the most this command waits on its word.
-                let minutes = minutes.min(MAX_CAP_MINUTES);
                 deadline = deadline.max(seen + (minutes + 5.0) * 60_000.0);
             }
         }
-        if owed.is_empty() || (deps.now)() > deadline {
+        if owed.is_empty() || (deps.now)() > deadline.min(ceiling) {
             return false;
         }
     }

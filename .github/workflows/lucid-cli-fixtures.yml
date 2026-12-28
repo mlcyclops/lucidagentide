@@ -1,6 +1,7 @@
-# The Rust tests of the lucid CLI compare with files that native/fixtures/lucid-cli/export.ts writes from the TypeScript.
-# This job writes them again and fails when they differ from what is checked in, so a change of the TypeScript's
-# decision reaches the Rust tests. It needs no secret and no model.
+# The Rust tests of the lucid CLI compare with files that native/fixtures/lucid-cli/export.ts writes from the TypeScript,
+# those of the egress proxy with one that native/crates/lucid-policy/diff/gen_egress_branch.ts writes. This job writes
+# them again and fails when they differ from what is checked in, so a change of the TypeScript's decision reaches the
+# Rust tests. It needs no secret and no model.
 
 name: lucid CLI fixtures
 
@@ -13,6 +14,8 @@ on:
       - "desktop/*.ts"
       - "native/fixtures/lucid-cli/**"
       - "native/crates/lucid-cli/**"
+      - "native/crates/lucid-policy/diff/**"
+      - "native/crates/lucid-policy/tests/fixtures/egress_branch.json"
       - ".github/workflows/lucid-cli-fixtures.yml"
   push:
     branches: [staging/rust-integration]
@@ -36,4 +39,4 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
       - run: bun install --frozen-lockfile
-      - run: bun test ./native/fixtures/lucid-cli
+      - run: bun test ./native/fixtures/lucid-cli ./native/crates/lucid-policy/diff

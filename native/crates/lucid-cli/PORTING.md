@@ -124,10 +124,16 @@ The help text, and what `stats` prints for one session, are compared with files 
 - Newly refused, where the TypeScript starts: a data root that is not an absolute path (a start root worked out from
   a home folder that is not absolute).
 - Newly refused, where the TypeScript starts: more than one `--cwd` among omp's arguments.
-- A `LUCID_DATA_ROOT` that leads into `~/.omp` through a link is not used, like one named there; the TypeScript
-  compares the names only.
-- A folder of the user's own that is not an absolute path, as under a `HOME` that is not, has no `.env` that counts:
-  the TypeScript reads it from the working folder.
+- Newly refused, where the TypeScript starts: a data root worked out from the environment that leads into `~/.omp`
+  through a link (`lucid_start` without a root). The TypeScript compares the names only.
+- Newly refused, where the TypeScript starts: a `HOME` that is not an absolute path, or an omp agent folder
+  (`PI_CODING_AGENT_DIR`, from the environment or the user's env files) that is not (`lucid_start`,
+  `assert_no_project_values`). The message names the variable. The TypeScript reads such a folder from the working
+  folder (`relative_folders` in `start.json`). `start_env` alone reads no `.env` from such a folder.
+- Newly refused, where the TypeScript starts: an omp that is a Bun script when there is no Bun (`omp_session_launch`
+  with `None`). The TypeScript starts it on the Bun it runs on. On Windows, where the shim is not read, any omp with
+  an `omp.bunx` beside it is refused.
+- Whether `omp_bun` can be run is the system's answer (`access`), as in the TypeScript: a `noexec` mount refuses.
 - The start folder is kept only when reading it lists exactly `bunfig.toml` and `tsconfig.json`, also on a disk that
   does not tell upper from lower case.
 - Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
@@ -136,8 +142,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   and every folder a `--cwd` names are read (`work_folders`).
 - The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
   folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
-  The repo and Bun are arguments too; no Bun (`None`, or a name that is not an absolute path of a file that is there)
-  starts omp as `[omp]`.
+  The repo and Bun are arguments too. `omp_launch` starts omp as `[omp]` for no Bun (`None`, or a name that is not an
+  absolute path of a file that is there); `omp_session_launch` does so only for a name, as said above for `None`.
 - `in_workspace` takes the folder the user is in as an argument, where the TypeScript reads the process's working
   folder.
 - `lucid_start` without a data root takes the start root from the environment it is given (`LUCID_DATA_ROOT`,
@@ -198,11 +204,11 @@ TypeScript gives for a made-up install: the launch argv with a Bun, without one,
 script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
 
 Two tests hold the Rust rules against the TypeScript's, case by case, and fail when Rust lets through what the
-TypeScript does not. `project_values` in `start.json` is 582 project folders with the user's environment and
+TypeScript does not. `project_values` in `start.json` is 690 project folders with the user's environment and
 the TypeScript's verdict; Rust must refuse each one the TypeScript refuses, with the same text, and refuses no other.
-`start_folders` is 73 data roots with something where the start folder goes, and whether the TypeScript keeps it,
-puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 21 cases where it does
-are the data roots that someone else may write to.
+`start_folders` is 91 data roots with something where the start folder goes, and whether the TypeScript keeps it,
+puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 30 cases where it does
+are the data roots, or folders above them, that someone else may write to.
 
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
@@ -269,6 +275,13 @@ Tests:
   with a lone surrogate escape, with nesting over 128, or with a number beyond a double or over 1 MiB, a `SCANNER_PYTHON` that
   is not an absolute path, and a relative `LUCID_OMP_BIN` or `LUCID_OMP_ONLY`.
 
+## Environment (`src/repo.rs`)
+
+`process_env` keeps every variable: what is not Unicode in a name or a value shows as U+FFFD, as Bun shows it to the
+TypeScript. A value that then names nothing is refused by what reads it, where leaving the variable out would take
+the default. A name that had to be changed never replaces a variable that has it exactly. The sandbox reads PATH
+itself, byte for byte. `tests/env_bytes.rs` starts a child with such values.
+
 ## Sandbox (`src/sandbox/`)
 
 `resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run
@@ -287,17 +300,28 @@ Deviations from the TypeScript:
   where it is not given.
 - The sandbox program is looked up once, and the absolute path of that lookup is what the probe runs and what the
   plan starts (`Backend::Bwrap(path)`, `Backend::Seatbelt(path)`); the TypeScript asks `Bun.which` and starts the
-  bare name. `locate_program` takes `bwrap` from the first absolute folder of PATH where the current user can
-  change neither the folder, the file nor the file's folder (real paths: not the owner, no write for group or
-  others; for root: owned by root, no write for group or others, outside the home folder), and names that folder
-  by its real path. `sandbox-exec` counts only at `/usr/bin/sandbox-exec`. A `bwrap` that is only in other places
-  is never started and the answer is a refusal that names it, not the passthrough. The bwrap probe runs an
-  absolute `true` (found the same way, else `/usr/bin/true` or `/bin/true`); without one the answer is a refusal.
-  Both probes run with `/` as working folder.
-- `SandboxCtx.hidden` names files the child must not read or write; the TypeScript has no such list. bubblewrap
-  puts `/dev/null` over each one that exists, after every mount that could show it; Seatbelt denies `file-read*`
-  and `file-write*` on each after the allows, and the removal or renaming of the folders above it. A relative path
-  or a folder in the list is a refusal. The passthrough hides nothing. With an empty list the plan is unchanged.
+  bare name. `locate_program` (`src/sandbox/lookup.rs`) reads PATH as the system holds it, text or not, and counts
+  an entry when the current user can start the program there, with nothing normalised. It takes `bwrap` from the
+  first absolute folder where the current user can change neither the folder, the file nor the file's folder (real
+  paths: not the owner, no write for group or others), and names that folder by its real path. For root they must
+  belong to root, be closed to group and others, and lie outside the home folder and the workspace.
+- A program that is only in other places is never started, and the answer is a refusal that names it, not the
+  passthrough. That includes root in a user namespace where the system folders have an owner the namespace does not
+  map: root does not own them there, so `/usr/bin/bwrap` is refused.
+- When the sandbox does not start and PATH has another program that was passed over (an earlier `bwrap` or
+  `sandbox-exec`, any other `true`), the answer is a refusal, not the passthrough: the TypeScript may start a
+  sandbox with that one.
+- `sandbox-exec` is started only at `/usr/bin/sandbox-exec`, also where PATH does not hold that folder. One that is
+  only elsewhere is a refusal.
+- The bwrap probe runs an absolute `true` (found the same way, else `/usr/bin/true` or `/bin/true`); without one
+  the answer is a refusal. Both probes run with `/` as working folder.
+- `SandboxCtx.hidden` names files the child is kept from reading and writing; the TypeScript has no such list.
+  bubblewrap puts `/dev/null` over each one that exists at the start, after every mount that could show it. It does
+  not cover a file that appears later, nor one put in a hidden file's place by a rename while the child runs.
+  Seatbelt denies `file-read*` and `file-write*` on each name after the allows, and the removal or renaming of the
+  folders above it; a file that is not there at the start is covered under the name as given. A relative path, a
+  path that ends in `/`, and anything that exists and is not a regular file are a refusal. The passthrough hides
+  nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
   that is the home folder or holds it is left out.
@@ -320,26 +344,32 @@ workspace lands, a write to LUCID's own folder, to the start folder and to a fol
 network interface but loopback is there, and a hidden file under home cannot be read. It prints why and passes on a
 host where bwrap is missing or cannot build a sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the
 working folder with `.` first on PATH: neither is started, and a `bwrap` that only a relative folder provides is a
-refusal.
+refusal. `tests/sandbox_bytes.rs` has `/bin/bash` set a PATH with an entry that is not text: the system's `bwrap`
+is found behind it, and one inside it is a refusal.
 
-The differential test (`src/sandbox/differential.rs`) runs the 1140 `decisions` of `sandbox.json` (four
-platforms, with and without the policy, the sandbox program missing, not working and working, on Linux also no
-`true` program and a `bwrap` only in a relative folder or in the home folder, three profiles, no proxy, a proxy
-and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace outside and
-inside the home folder) through the Rust and compares each answer with the TypeScript's, and the 27 `linked`
-starts of a folder layout with links made on disk. It fails on any case where the Rust lets more through: a start
-where the TypeScript refuses, a start that is not contained where the TypeScript's is, a plan with a network, a
-visible path, a writable path, a mount that may be skipped or a missing rule that the TypeScript's plan does not
-have, or another refusal sentence. `src/sandbox/differential_selftest.rs` checks that the comparison says so for
-each of these. It also fails when the Rust is stricter in a way that is not one of the five listed kinds, read
+The differential test (`src/sandbox/differential.rs`) runs the 1520 `decisions` of `sandbox.json` (four
+platforms, with and without the policy, the sandbox program missing, not working and working; on Linux and macOS
+also the program only in a relative folder or only in the home folder, and one of the user's own ahead of a system
+one that does not work; on Linux also no `true` program, and a `true` of the user's own ahead of the system's;
+three profiles, no proxy, a proxy and a proxy with DNS on port 53, a program outside and inside the home folder and
+none, the workspace outside and inside the home folder) through the Rust and compares each answer with the
+TypeScript's, and the 27 `linked` starts of a folder layout with links made on disk. It fails on any case where the
+Rust lets more through: a start where the TypeScript refuses, a start that is not contained where the TypeScript's
+is, a plan with a network, a visible path, a writable path, a mount that may be skipped or a missing rule that the
+TypeScript's plan does not have, or another refusal sentence. `src/sandbox/differential_selftest.rs` checks that
+the comparison says so for each of these. It also fails when the Rust is stricter in a way that is not one of the
+six listed kinds, read
 from what differs:
 
 1. an empty argument list is refused;
 2. Windows with a `lucid-appcontainer` helper installed is refused;
 3. a `bwrap` that cannot be tried for want of a `true` program is refused;
-4. a sandbox program only in a relative folder of PATH or where the user can write it is refused (this includes a
-   lookup answer that is not absolute);
-5. the folder of a program inside the home folder is read-only.
+4. a sandbox program only where it is not trusted to be started is refused: in a relative folder of PATH, in a
+   folder whose name is not text, where the current user, a group or others can write it (for root: not root's
+   own, or in the home folder or the workspace), for `sandbox-exec` anywhere but `/usr/bin`, or a lookup answer
+   that is not absolute;
+5. a sandbox that does not start while PATH has another program that is not run is refused;
+6. the folder of a program inside the home folder is read-only.
 
 A managed policy that is present and cannot be used requires isolation on both sides. `SandboxCtx.hidden` is not
 in the grid, because the TypeScript has no counterpart. `native/fixtures/lucid-cli/sandbox_export.test.ts`
@@ -352,7 +382,8 @@ caller in `src/cli.rs` yet: the session and `job` still run the TypeScript launc
 check and the engine's command line are `lucid_models::engine_discovery` and `lucid_models::engine_launch`.
 
 HTTP is `src/loopback.rs`: one HTTP/1.0 request to `127.0.0.1` over `std::net`, with one deadline for the whole
-exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. No dependency was added for it.
+exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. Both read the reply with
+`engine_discovery::parse_http_reply`, a narrower reader than Bun's `fetch`. No dependency was added for it.
 
 Names (ADR-R012 point 10), both ends in the same change:
 
@@ -379,16 +410,26 @@ Deviations from the TypeScript:
   `LUCID_BUN_BIN`.
 - Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
   program is installed when it lies in `<repo>/bin`, links resolved.
-- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`); any other name makes
-  the reply malformed. The TypeScript takes every `LUCID_*` name. `tests/engine.rs` reads `desktop/cli_attach.ts`,
-  `desktop/master_extensions.ts` and the two channel constants and fails when the list differs from what they send.
-- A discovery file whose process is gone is removed without asking its port.
-- Only folders with a full path are searched or used as a data root. A relative `LUCID_DATA_ROOT`, `XDG_CONFIG_HOME`
-  or `APPDATA` counts as not set, a relative `LUCID_DATA_ROOT` is not handed to a started engine, and with no home
-  folder no engine is started for a session.
+- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`). Another `LUCID_*`
+  name is left out and the rest of the reply is used; the TypeScript takes every `LUCID_*` name. `tests/engine.rs`
+  reads `desktop/cli_attach.ts`, `desktop/master_extensions.ts` and the two channel constants and fails when the list
+  differs from what they send.
+- A discovery file whose process number is dead is never trusted on the health answer. The file is removed only when
+  the answer is wrong too.
+- A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
+  full path (`data_root::relative_value`): no folder stands in for the one it names, `job wake` starts no engine, and a
+  session that finds no running engine in the folders with a full path starts none and says so in one line. The
+  TypeScript reads the relative path from the working folder.
 - A headless engine for a session is started without `BUN_OPTIONS`.
-- `job wake` keeps a started engine up for at most 24 hours (and the five minutes of grace) on a job's cap.
-- `data_root::discovery_files` lists every `engine-discovery-*.json` of the searched folders, for a sandbox to hide.
+- `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
+  whatever caps and job ids the engine names.
+- A reply of the engine is read only when it is HTTP/1.0 or 1.1 with a status from 200, one space before it, lines
+  that end in CR LF, at most 100 headers in at most 16 KiB, no `Transfer-Encoding`, no `Content-Encoding` but
+  `identity`, and `Content-Length` at most once. `fetch` also takes other 1.x versions, a 1xx before the reply, bare
+  LF, chunked and longer heads.
+- A redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1).
+- `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
+  folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
   is on".
 - A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
@@ -424,12 +465,13 @@ Tests:
   header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
-- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 13 sets of data
-  folders, 11 wakes and 10 argument lists. Three tests put the same cases through this crate and count the cases in
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 18 sets of data
+  folders, 11 wakes, 10 argument lists and 45 raw replies (byte for byte, recorded from `fetch` over a socket). Four tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
-  named in the test; there are two kinds in the attach replies, a variable the route does not send and the
-  capabilities that are a list.
+  named in the test: in the attach replies a variable the route does not send and capabilities that are a list, in
+  the data folders a value without a full path, and in the raw replies the narrower reader and the redirect that is
+  not followed.
 
 ## The runs that start omp (`src/run.rs`, `src/egress.rs`, `src/signals.rs`)
 
@@ -453,16 +495,18 @@ Deviations from the TypeScript:
 
 - The session's lines on stderr start with `[lucid]` (ADR-R012 point 10). The attach writes its lines with the
   TypeScript's prefix and `run::live` puts the session's in its place.
-- The child's environment is the map this program read and changed, set on a cleared environment. A variable
-  whose name or value is not Unicode is not in the map and does not reach omp.
+- The child's environment is the map this program read and changed, set on a cleared environment
+  (`process_env`, under Environment above).
 - The home folder has to be an absolute path: a run that starts omp refuses with
   `FAIL-CLOSED: the home folder (..) must be an absolute path` before the scanner, omp or an engine is looked
   for, `check` answers the same, and `job` prints it after `lucid:`; exit code 1.
-- Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) omp starts by its own launcher,
-  after the check of the env files of the folders it works in, as the compiled TypeScript launcher does.
-- A contained start hides every `engine-discovery-*.json` of the folders an engine is looked for in
-  (`data_root::discovery_files`), which may hold an engine's token. The list is made when the sandbox plan is, after
-  the attach, so it holds the file of an engine this start has just started. The TypeScript hides none.
+- Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) an omp that is a Bun script is not
+  started. Any other omp starts by its own launcher, after the check of the env files of the folders it works in,
+  as the compiled TypeScript launcher does.
+- A contained start hides the `engine-discovery-*.json` files that are there when omp starts, in the folders an
+  engine is looked for in (`data_root::discovery_files`), which may hold an engine's token. The list is made when
+  the sandbox plan is, after the attach, so it holds the file of an engine this start has just started. A file
+  written or replaced after that is not hidden. The TypeScript hides none.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
   runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
   One that is the home folder or holds it stays as it is.

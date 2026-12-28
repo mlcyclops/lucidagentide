@@ -161,9 +161,8 @@ fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_
         );
         assert_eq!(seen.var("SCANNER_PYTHON"), Some(FAKE_SIDECAR));
         assert_eq!(seen.var("BUN_OPTIONS"), None, "not passed on to omp");
-        // omp gets the variables this program read, and no other: one that is not text was not read.
-        assert_eq!(seen.var("LUCID_CLI_RAW"), None);
-        assert!(!text(&out.stdout).contains("LUCID_CLI_RAW"));
+        // One that is not text is kept, with U+FFFD for the bad byte, as Bun reads it.
+        assert_eq!(seen.var("LUCID_CLI_RAW"), Some("not \u{fffd} text"));
     }
 }
 

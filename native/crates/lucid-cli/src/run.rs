@@ -107,8 +107,8 @@ pub struct Host<'a> {
     pub attach: &'a dyn Fn(&Env, &mut dyn Write) -> Option<Engine<'a>>,
     /// Starts watching the signals: called once the checks passed, before anything is started.
     pub watch: &'a dyn Fn(),
-    /// The sandbox of this machine.
-    pub sandbox: &'a dyn Fn(&Env) -> BackendResolution,
+    /// The sandbox of this machine for a start in the workspace named, an absolute path.
+    pub sandbox: &'a dyn Fn(&str) -> BackendResolution,
     /// Starts the egress proxy. `None`: it cannot be started.
     pub proxy: &'a dyn Fn() -> Option<SandboxProxy>,
     /// Starts the program with this program's terminal and waits for its end.
@@ -233,7 +233,8 @@ fn trusted(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>, entry: Option<&str
 fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Launch, String> {
     let label = g.label;
     let caps = ProfileCaps::TRUSTED_LOCAL;
-    let resolution = (host.sandbox)(g.env);
+    let workspace = resolve(host.cwd, &[g.cwd]);
+    let resolution = (host.sandbox)(&workspace);
     let contained = resolution.as_ref().is_ok_and(|r| r.backend.isolates());
     let mut proxy = None;
     if contained && caps.can_network {
@@ -265,7 +266,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
     let ctx = SandboxCtx {
-        workspace: resolve(host.cwd, &[g.cwd]),
+        workspace,
         start_folder: Some(start.cwd.clone()),
         home: home.to_owned(),
         proxy,

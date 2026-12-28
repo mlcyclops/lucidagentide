@@ -3,15 +3,15 @@
 
 //! One HTTP request to an engine on `127.0.0.1`, with one deadline and a size cap.
 //!
-//! The request is HTTP/1.0, as the health check of `lucid_models::engine_discovery` sends it: the reply
-//! ends at its `Content-Length` or when the engine closes, and a chunked reply is refused. Redirects are
-//! not followed.
+//! The request is HTTP/1.0, as the health check of `lucid_models::engine_discovery` sends it, and the
+//! reply is read by the same reader (`parse_http_reply`). Redirects are not followed.
 
 use std::fmt::Write as _;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use lucid_models::engine_discovery::{HttpReply, Peer, parse_http_reply};
 use serde_json::Value;
 
 /// The most bytes of a reply that are read. The job list with its run history is the largest reply.
@@ -44,6 +44,15 @@ impl Reply {
     pub(crate) fn json(&self) -> Option<Value> {
         let text = std::str::from_utf8(&self.body).ok()?;
         serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()
+    }
+}
+
+impl From<HttpReply> for Reply {
+    fn from(reply: HttpReply) -> Self {
+        Self {
+            status: reply.status,
+            body: reply.body,
+        }
     }
 }
 
@@ -93,8 +102,8 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
-        if let Some(done) = parse(&raw, Peer::Sending)? {
-            return Ok(done);
+        if let Some(done) = parse_http_reply(&raw, Peer::Sending)? {
+            return Ok(done.into());
         }
         stream.set_read_timeout(Some(left()?))?;
         match stream.read(&mut chunk) {
@@ -114,55 +123,9 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
             Err(e) => return Err(e),
         }
     }
-    parse(&raw, Peer::Closed)?.ok_or_else(|| invalid("the engine's reply was cut off"))
-}
-
-/// Whether more bytes can still arrive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Peer {
-    Sending,
-    Closed,
-}
-
-/// `None` while more bytes are needed.
-fn parse(raw: &[u8], peer: Peer) -> io::Result<Option<Reply>> {
-    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Ok(None);
-    };
-    let head = String::from_utf8_lossy(&raw[..end]);
-    let mut lines = head.split("\r\n");
-    let status: u16 = lines
-        .next()
-        .and_then(|l| l.strip_prefix("HTTP/1."))
-        .and_then(|l| l.split(' ').nth(1))
-        .and_then(|c| c.parse().ok())
-        .ok_or_else(|| invalid("the engine's reply has no status line"))?;
-    let mut length = None;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("transfer-encoding") {
-            return Err(invalid("a chunked reply to an HTTP/1.0 request"));
-        }
-        if name.eq_ignore_ascii_case("content-length") {
-            length = Some(
-                value
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| invalid("the engine's reply has a bad length"))?,
-            );
-        }
-    }
-    let body = &raw[end + 4..];
-    let body = match length {
-        Some(n) => body.get(..n),
-        None => (peer == Peer::Closed).then_some(body),
-    };
-    Ok(body.map(|b| Reply {
-        status,
-        body: b.to_vec(),
-    }))
+    parse_http_reply(&raw, Peer::Closed)?
+        .map(Reply::from)
+        .ok_or_else(|| invalid("the engine's reply was cut off"))
 }
 
 /// `encodeURIComponent`.
@@ -181,30 +144,6 @@ pub(crate) fn encode_component(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_reply_ends_at_its_length_or_when_the_engine_closes() {
-        let whole = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
-        let got = parse(whole, Peer::Sending).expect("parses").expect("whole");
-        assert_eq!((got.status, got.body.as_slice()), (200, &b"{}"[..]));
-        assert!(got.ok());
-        // Without a length the body ends at close.
-        let open = b"HTTP/1.1 404 Not Found\r\n\r\nno";
-        assert!(parse(open, Peer::Sending).expect("parses").is_none());
-        let got = parse(open, Peer::Closed).expect("parses").expect("closed");
-        assert_eq!((got.status, got.ok()), (404, false));
-        // A body shorter than its length is not a reply.
-        let short = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}";
-        assert!(parse(short, Peer::Closed).expect("parses").is_none());
-        assert!(
-            parse(
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
-                Peer::Closed
-            )
-            .is_err()
-        );
-        assert!(parse(b"nonsense\r\n\r\n", Peer::Closed).is_err());
-    }
 
     #[test]
     fn a_header_with_a_line_break_is_not_sent() {

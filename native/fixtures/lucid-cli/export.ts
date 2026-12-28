@@ -579,6 +579,23 @@ import { parseEnv } from "node:util";
       const verdict = said(() => assertNoProjectValues(dir, { ...p.env, HOME: nobody }, p.platform));
       return { ...p, refused: typeof verdict === "string" ? verdict.replace(`${dir}/`, "<P>/") : null };
     });
+    // A `HOME` or an omp agent folder that is not absolute: the TypeScript reads it from the working folder, here
+    // `<T>/relative/<n>/here`. `files` are under `<T>/relative/<n>`, the user's home is `home` there, and the project's
+    // env file sets the name. `name`: the variable the Rust refusal names.
+    const relative_folders = ([
+      { name: "PI_CODING_AGENT_DIR", env: { PI_CODING_AGENT_DIR: "agentdir" }, files: { "here/agentdir/.env": "PI_CONFIG_DIR=xx\n", "home/.omp/.env": "PI_SHELL_PREFIX=mine\n" } },
+      { name: "HOME", env: { HOME: "." }, files: {} },
+      { name: "PI_CODING_AGENT_DIR", env: {}, files: { "home/.omp/.env": "PI_CODING_AGENT_DIR=agentdir\n" } },
+    ] as { name: string; env: Record<string, string>; files: Record<string, string> }[]).map((c, n) => {
+      const base = at("relative", String(n)), project = join(base, "project");
+      for (const [file, text] of Object.entries(c.files)) put(join(base, file), text);
+      put(join(project, ".env"), "PI_SHELL_PREFIX=theirs\n");
+      fs.mkdirSync(join(base, "here"), { recursive: true });
+      process.chdir(join(base, "here"));
+      const verdict = said(() => assertNoProjectValues(project, { HOME: join(base, "home"), ...c.env }, "linux"));
+      process.chdir(T);
+      return { ...c, refused: typeof verdict === "string" ? verdict.replace(`${project}/`, "<P>/") : null };
+    });
     // What may stand where the start folder goes: each case is a data root with something at `omp-start`, and whether
     // startFolder keeps it ("kept"), puts a new one there ("made") or starts nothing ("refused"). Modes are decimal.
     type Entry = { name: string; kind: "file" | "link" | "dir" | "second_name"; text?: string; mode?: number };
@@ -644,6 +661,7 @@ import { parseEnv } from "node:util";
       project_values,
       start_folders,
       filled_names,
+      relative_folders,
     }, null, 1);
     writeFileSync(join(out, "start.json"), `${shown.replaceAll(T, "<T>")}\n`);
   } finally {
@@ -687,6 +705,11 @@ import { parseEnv } from "node:util";
     { env: { LUCID_DATA_ROOT: "/home/u/.omp/sub" }, platform: "linux", home: "/home/u", present: [], names: [] },
     { env: { APPDATA: "C:/Users/u/AppData/Roaming", LUCID_DATA_ROOT: "c:/users/u/.omp" }, platform: "win32", home: "C:/Users/u", present: [`C:/Users/u/AppData/Roaming/${ide}`], names: [ide] },
     { env: { XDG_CONFIG_HOME: "/home/u" }, platform: "linux", home: "/home/u", present: [], names: [".omp"] },
+    { env: { XDG_CONFIG_HOME: "cfg" }, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
+    { env: { XDG_CONFIG_HOME: "cfg" }, platform: "linux", home: "/home/u", present: [`cfg/${ide}`], names: [ide] },
+    { env: { LUCID_DATA_ROOT: "data" }, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
+    { env: { APPDATA: "roaming" }, platform: "win32", home: "C:/Users/u", present: [`C:/Users/u/AppData/Roaming/${ide}`], names: [ide] },
+    { env: {}, platform: "linux", home: "home/u", present: [`home/u/.config/${ide}`], names: [ide] },
   ].map((c) => {
     const exists = (p: string) => (c.present as string[]).includes(p);
     return {
@@ -783,5 +806,90 @@ import { parseEnv } from "node:util";
     });
     job.push({ ...c, code, out, calls, stopped });
   }
-  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job }, null, 2)}\n`);
+  // Replies byte for byte (each character one byte) from a socket on 127.0.0.1, read by the `fetch` of this Bun: whether
+  // the health check proves the engine, the attach is taken and the job counts as woken.
+  const { verifyDiscovery } = await import("../../../desktop/engine_discovery.ts");
+  const { createServer } = await import("node:net");
+  const body = JSON.stringify({ ok: true, nonce: disc.nonce, clientId: "cli-abc123", env: {}, capabilities: {} });
+  const length = `Content-Length: ${body.length}\r\n`;
+  const reply = (headers = length, status = "HTTP/1.1 200 OK", rest = body) => `${status}\r\n${headers}\r\n${rest}`;
+  const served = async <T>(bytes: string, ask: (port: number) => Promise<T>): Promise<T> => {
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.end(Buffer.from(bytes, "latin1")));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      return await ask((server.address() as { port: number }).port);
+    } finally {
+      server.close();
+    }
+  };
+  const extra = (line: string) => reply(`${line}\r\n${length}`);
+  const status = (line: string) => reply(length, line);
+  const raw = [];
+  for (const [name, bytes] of [
+    ["a plain reply", reply()],
+    ["no length", reply("")],
+    ["HTTP/1.0", status("HTTP/1.0 200 OK")],
+    ["no reason", status("HTTP/1.1 200")],
+    ["an identity encoding", extra("Content-Encoding: identity")],
+    ["bytes after the length", `${reply()}junk`],
+    ["status HTTP/1.x", status("HTTP/1.x 200 OK")],
+    ["status 0200", status("HTTP/1.1 0200 OK")],
+    ["status +200", status("HTTP/1.1 +200 OK")],
+    ["status 2000", status("HTTP/1.1 2000 OK")],
+    ["status 101", status("HTTP/1.1 101 Switching Protocols")],
+    ["status 199", status("HTTP/1.1 199 X")],
+    ["a control byte in the reason", status("HTTP/1.1 200 O\x01K")],
+    ["status 204", status("HTTP/1.1 204 No Content")],
+    ["status 204 without a length", reply("", "HTTP/1.1 204 No Content")],
+    ["status 205", status("HTTP/1.1 205 Reset Content")],
+    ["status 304", status("HTTP/1.1 304 Not Modified")],
+    ["a redirect to itself", reply(`Location: /\r\n${length}`, "HTTP/1.1 302 Found")],
+    ["a gzip encoding over a plain body", extra("Content-Encoding: gzip")],
+    ["a br encoding over a plain body", extra("Content-Encoding: br")],
+    ["a deflate encoding over a plain body", extra("Content-Encoding: deflate")],
+    ["a zstd encoding over a plain body", extra("Content-Encoding: zstd")],
+    ["a header without a colon", extra("nocolon")],
+    ["a space in a header name", extra("a b: c")],
+    ["an empty header name", extra(": c")],
+    ["a NUL in a header name", extra("a\0: c")],
+    ["a NUL in a header value", extra("a: c\0d")],
+    ["a folded header", extra("a: b\r\n c")],
+    ["a lone CR in a header", extra("a: b\rc")],
+    ["two lengths that differ", extra("Content-Length: 1")],
+    ["a length with a plus", reply(`Content-Length: +${body.length}\r\n`)],
+    ["a body cut short", reply(`Content-Length: ${body.length + 1}\r\n`)],
+    ["a length given twice", extra(length.trimEnd())],
+    ["a redirect without a Location", status("HTTP/1.1 302 Found")],
+    ["status 300", status("HTTP/1.1 300 Multiple Choices")],
+    ["status HTTP/1.2", status("HTTP/1.2 200 OK")],
+    ["two spaces before the status", status("HTTP/1.1  200 OK")],
+    ["lines that end in LF alone", reply().replace(/\r\n/g, "\n").replace("\n\n", "\r\n\r\n")],
+    ["a 100 before the reply", `HTTP/1.1 100 Continue\r\n\r\n${reply()}`],
+    ["a chunked reply", reply("Transfer-Encoding: chunked\r\n", undefined, `${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`)],
+    ["a transfer encoding that is identity", extra("Transfer-Encoding: identity")],
+    ["an unknown content encoding", extra("Content-Encoding: compress")],
+    ["more than 100 headers", reply(`${"x: y\r\n".repeat(100)}${length}`)],
+    ["a head over 16 KiB", extra(`x: ${"y".repeat(17000)}`)],
+    ["a body that is not UTF-8", reply("", undefined, body.replace("{}", `{"LUCID_DEV_URL":"\xff"}`))],
+  ] as const) {
+    const health = await served(bytes, (port) => verifyDiscovery({ port, nonce: disc.nonce }));
+    const attached = await served(bytes, async (port) =>
+      null !== await attachEngine({ env: { HOME: scratch }, pid: 4242, stderr: () => {}, find: async () => ({ ...disc, port }) as never, spawnEngine: async () => null }));
+    const woken = await served(bytes, async (port) => {
+      try {
+        return 0 === await runJobCli(["wake", "job_a"], {}, {
+          attach: async () => ({ engine: { port, token: "t" }, stop: null }),
+          nonce: () => "N", sleep: async () => {}, now: () => 0, out: () => {},
+        });
+      } catch {
+        return false; // the error leaves the command
+      }
+    });
+    raw.push({ name, reply: bytes, health, attached, woken });
+  }
+
+  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw }, null, 2)}\n`);
 }

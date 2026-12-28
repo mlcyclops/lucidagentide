@@ -520,9 +520,13 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
     stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 4096];
+    let health = |reply: HttpReply| HealthResponse {
+        ok: (200..300).contains(&reply.status),
+        body: reply.body,
+    };
     loop {
-        if let Some(done) = parse_response(&raw, Peer::Sending)? {
-            return Ok(done);
+        if let Some(done) = parse_http_reply(&raw, Peer::Sending)? {
+            return Ok(health(done));
         }
         stream.set_read_timeout(Some(left()?))?;
         match stream.read(&mut chunk) {
@@ -533,55 +537,150 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
             Err(e) => return Err(e),
         }
     }
-    parse_response(&raw, Peer::Closed)?.ok_or_else(|| invalid("truncated health reply"))
+    parse_http_reply(&raw, Peer::Closed)?
+        .map(health)
+        .ok_or_else(|| invalid("truncated health reply"))
 }
 
-/// Whether more bytes can still arrive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Peer {
+/// The most bytes of the status line and headers of a reply, and the most header lines. An engine sends
+/// a handful of short ones; Bun refuses more than 255.
+const HEAD_CAP: usize = 16 * 1024;
+const HEADER_LINES: usize = 100;
+
+/// One HTTP reply of an engine on loopback.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HttpReply {
+    /// The status, 200 to 999.
+    pub status: u16,
+    /// The body, which may hold a key or a nonce.
+    pub body: Vec<u8>,
+}
+
+impl fmt::Debug for HttpReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpReply")
+            .field("status", &self.status)
+            .field("body", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Whether more bytes of a reply can still arrive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a peer is still sending or has closed"
+)]
+pub enum Peer {
+    /// The connection is open.
     Sending,
+    /// The engine has closed it.
     Closed,
 }
 
-/// None while more bytes are needed.
-fn parse_response(raw: &[u8], peer: Peer) -> io::Result<Option<HealthResponse>> {
+/// Read the reply to an HTTP/1.0 request from the bytes `raw` so far. `None` while more are needed. The one reader of both engine clients, and a narrow one: it takes
+/// nothing that Bun's `fetch`, which the TypeScript asks with, refuses.
+///
+/// - The status line is `HTTP/1.0` or `HTTP/1.1`, one space and three digits from 200, then the end of
+///   the line or a space and a reason.
+/// - Each line ends in CR LF. A header is a token, a colon and a value; neither the value nor the reason
+///   holds a control byte other than a tab.
+/// - `Content-Length` comes at most once and holds digits only. Without it the body ends at close.
+/// - `Transfer-Encoding`, and a `Content-Encoding` other than `identity`, are refused.
+/// - 204, 205 and 304 have no body.
+///
+/// # Errors
+/// What is wrong with the reply.
+pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>> {
     let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Ok(None);
+        return if raw.len() > HEAD_CAP {
+            Err(invalid("the reply's head is too large"))
+        } else {
+            Ok(None)
+        };
     };
-    let head = String::from_utf8_lossy(&raw[..end]);
-    let mut lines = head.split("\r\n");
-    let code: u16 = lines
+    if end > HEAD_CAP {
+        return Err(invalid("the reply's head is too large"));
+    }
+    // Every line of the head, without its CR LF.
+    let mut lines = raw[..end + 2]
+        .split_inclusive(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r\n"));
+    let status = lines
         .next()
-        .and_then(|l| l.strip_prefix("HTTP/1."))
-        .and_then(|l| l.split(' ').nth(1))
-        .and_then(|c| c.parse().ok())
+        .flatten()
+        .and_then(status_of)
         .ok_or_else(|| invalid("bad status line"))?;
     let mut length = None;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("transfer-encoding") {
+    for (at, line) in lines.enumerate() {
+        let (name, value) = line
+            .and_then(header_of)
+            .filter(|_| at < HEADER_LINES)
+            .ok_or_else(|| invalid("bad header"))?;
+        if name.eq_ignore_ascii_case(b"transfer-encoding") {
             return Err(invalid("chunked reply to an HTTP/1.0 request"));
         }
-        if name.eq_ignore_ascii_case("content-length") {
-            length = Some(
-                value
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| invalid("bad content length"))?,
-            );
+        if name.eq_ignore_ascii_case(b"content-encoding")
+            && !value.eq_ignore_ascii_case(b"identity")
+        {
+            return Err(invalid("an encoded reply"));
+        }
+        if name.eq_ignore_ascii_case(b"content-length") {
+            let n = std::str::from_utf8(value)
+                .ok()
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|_| length.is_none())
+                .ok_or_else(|| invalid("bad content length"))?;
+            length = Some(n);
         }
     }
     let body = &raw[end + 4..];
-    let body = match length {
-        Some(n) => body.get(..n),
-        None => (peer == Peer::Closed).then_some(body),
+    let body = if matches!(status, 204 | 205 | 304) {
+        Some(&body[..0])
+    } else {
+        match length {
+            Some(n) => body.get(..n),
+            None => (peer == Peer::Closed).then_some(body),
+        }
     };
-    Ok(body.map(|b| HealthResponse {
-        ok: (200..300).contains(&code),
+    Ok(body.map(|b| HttpReply {
+        status,
         body: b.to_vec(),
     }))
+}
+
+/// No control byte other than a tab.
+fn is_text(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&b| b == b'\t' || (b >= b' ' && b != 0x7f))
+}
+
+fn status_of(line: &[u8]) -> Option<u16> {
+    let rest = line
+        .strip_prefix(b"HTTP/1.1 ")
+        .or_else(|| line.strip_prefix(b"HTTP/1.0 "))?;
+    let (code, reason) = rest.split_at_checked(3)?;
+    let digits = code.iter().all(u8::is_ascii_digit);
+    let spaced = reason.first().is_none_or(|&b| b == b' ');
+    let status = std::str::from_utf8(code).ok()?.parse().ok()?;
+    (digits && spaced && is_text(reason) && status >= 200).then_some(status)
+}
+
+/// The name of a header line and its value without the spaces and tabs around it.
+fn header_of(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let colon = line.iter().position(|&b| b == b':')?;
+    let (name, value) = (&line[..colon], &line[colon + 1..]);
+    let token = |b: &u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b);
+    let blank = |b: &u8| matches!(b, b' ' | b'\t');
+    let from = value.iter().position(|b| !blank(b)).unwrap_or(value.len());
+    let to = value
+        .iter()
+        .rposition(|b| !blank(b))
+        .map_or(from, |i| i + 1);
+    (!name.is_empty() && name.iter().all(token) && is_text(value)).then(|| (name, &value[from..to]))
 }
 
 /// Remove the engine's own file on exit. Best-effort: a leftover fails verification anyway.

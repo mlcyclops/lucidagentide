@@ -446,7 +446,10 @@ fn launch(case: &Case, world: &World) -> Observed {
                     if matches!(stubs.sandbox, Sandbox::None | Sandbox::Required) {
                         Located::Missing
                     } else {
-                        Located::At(format!("{PROGRAMS}/{name}"))
+                        Located::At {
+                            path: format!("{PROGRAMS}/{name}"),
+                            passed_over: None,
+                        }
                     }
                 },
                 probe: Some(&|_| stubs.sandbox == Sandbox::Bwrap),
