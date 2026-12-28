@@ -16,6 +16,7 @@
 //! does not join and cannot rule out that the TypeScript would, the session does not start: the
 //! engine's tools and gates would be missing from it.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -311,10 +312,12 @@ pub(crate) enum NotUp {
     /// The process ended, with this exit code unless a signal ended it.
     Exited(Option<i32>),
     TimedOut,
+    /// An engine answers that may not be joined: the sentence of [`find_engine`].
+    Refused(String),
 }
 
 /// Wait until the engine `child` has published a discovery file in `dir`. There is no event to wait for:
-/// the folder is read every quarter of a second.
+/// the folder is read every quarter of a second. The wait ends at once when [`find_engine`] refuses.
 pub(crate) fn await_engine(
     child: &mut Child,
     dir: &str,
@@ -323,10 +326,12 @@ pub(crate) fn await_engine(
 ) -> Result<EngineDiscovery, NotUp> {
     let deadline = Instant::now() + within;
     while Instant::now() < deadline {
-        if let Ok(Some(engine)) = find_engine(dir)
-            && (whose == Whose::Any || engine.record.pid == child.id())
-        {
-            return Ok(engine);
+        match find_engine(dir) {
+            Err(why) => return Err(NotUp::Refused(why)),
+            Ok(Some(engine)) if whose == Whose::Any || engine.record.pid == child.id() => {
+                return Ok(engine);
+            }
+            Ok(_) => {}
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Err(NotUp::Exited(status.code()));
@@ -399,13 +404,26 @@ pub fn headless_env(env: &Env, root: Option<&str>) -> Env {
 ///
 /// # Errors
 /// One sentence when the engine cannot be started, ends early or does not come up in time, with the
-/// last line it wrote to stderr.
+/// last line it wrote to stderr; or the sentence of [`find_engine`] when it refuses, with the started
+/// engine ended.
 pub fn start_headless(
     plan: &SpawnPlan,
     env: &Env,
     dir: &str,
     within: Duration,
 ) -> Result<Attached, String> {
+    start_engine(plan, env, dir, within).map_err(|stop| match stop {
+        Stop::Without(why) | Stop::Refuse(why) => why,
+    })
+}
+
+/// [`start_headless`], telling a refused engine from one that did not come up.
+fn start_engine(
+    plan: &SpawnPlan,
+    env: &Env,
+    dir: &str,
+    within: Duration,
+) -> Result<Attached, Stop> {
     let mut child = Command::new(&plan.spawn.cmd)
         .args(&plan.spawn.args)
         .current_dir(&plan.cwd)
@@ -416,7 +434,7 @@ pub fn start_headless(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("the headless engine did not start: {e}"))?;
+        .map_err(|e| Stop::Without(format!("the headless engine did not start: {e}")))?;
     let (tail, reader) = child.stderr.take().map(keep_tail).unwrap_or_default();
     let said = || {
         let line = last_line(&tail);
@@ -431,15 +449,22 @@ pub fn start_headless(
         Err(NotUp::Exited(code)) => {
             settle(reader.as_ref());
             let how = code.map_or_else(|| "by a signal".to_owned(), |c| format!("code {c}"));
-            Err(format!("the headless engine exited ({how}){}", said()))
+            Err(Stop::Without(format!(
+                "the headless engine exited ({how}){}",
+                said()
+            )))
         }
         Err(NotUp::TimedOut) => {
             end_child(&mut child);
-            Err(format!(
+            Err(Stop::Without(format!(
                 "the headless engine did not come up within {} s{}",
                 within.as_secs(),
                 said()
-            ))
+            )))
+        }
+        Err(NotUp::Refused(why)) => {
+            end_child(&mut child);
+            Err(Stop::Refuse(why))
         }
     }
 }
@@ -637,7 +662,15 @@ pub fn attach_engine(
     o: &Attach<'_>,
     stderr: &mut dyn FnMut(&str),
 ) -> Result<Option<EngineAttach>, String> {
-    match attach(o) {
+    report(attach(o), stderr)
+}
+
+/// What [`attach_engine`] makes of `attached`.
+fn report(
+    attached: Result<EngineAttach, Stop>,
+    stderr: &mut dyn FnMut(&str),
+) -> Result<Option<EngineAttach>, String> {
+    match attached {
         Ok(attached) => Ok(Some(attached)),
         Err(Stop::Without(reason)) => {
             stderr(&format!(
@@ -854,6 +887,8 @@ pub fn attach_here(
         )));
     }
     let roots = dirs_on_disk(env, home);
+    // Why the started engine may not be joined. No session starts then, whatever the attach says.
+    let refused = RefCell::new(None);
     let start = || {
         let plan = engine_spawn_here(env, repo).ok_or(NOTHING_TO_START)?;
         let root = engine_root_on_disk(env, home);
@@ -861,17 +896,25 @@ pub fn attach_here(
         let dir = root.clone().or_else(|| root_on_disk(env, home));
         let dir = dir.ok_or("no engine is started: the data folder has no full path")?;
         let env = headless_env(env, root.as_deref());
-        start_headless(&plan, &env, &dir, START_WAIT).map(Some)
+        match start_engine(&plan, &env, &dir, START_WAIT) {
+            Ok(at) => Ok(Some(at)),
+            Err(Stop::Without(why)) => Err(why),
+            Err(Stop::Refuse(why)) => {
+                refused.replace(Some(why.clone()));
+                Err(why)
+            }
+        }
     };
-    attach_engine(
-        &Attach {
-            pid: std::process::id(),
-            roots: &roots,
-            find: &find_engine,
-            start: &start,
-        },
-        stderr,
-    )
+    let attached = attach(&Attach {
+        pid: std::process::id(),
+        roots: &roots,
+        find: &find_engine,
+        start: &start,
+    });
+    if let Some(why) = refused.take() {
+        return Err(refusal(&why));
+    }
+    report(attached, stderr)
 }
 
 #[cfg(test)]
