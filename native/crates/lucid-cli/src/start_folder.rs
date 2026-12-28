@@ -15,6 +15,8 @@
 //!
 //! Paths are text, as in [`crate::repo`]. The path rules are those of Linux and macOS.
 
+use std::borrow::Cow;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -110,19 +112,38 @@ pub fn resolve(cwd: &str, parts: &[&str]) -> String {
     format!("/{}", kept.join("/"))
 }
 
+/// The absolute `path` with its links followed, as far as it is there; the rest stays as named.
+fn real_path(path: &str) -> String {
+    for there in Path::new(path).ancestors() {
+        if let Ok(real) = fs::canonicalize(there) {
+            let rest = path[there.as_os_str().len()..].trim_start_matches('/');
+            let real = real.to_string_lossy().into_owned();
+            return if rest.is_empty() {
+                real
+            } else {
+                join_path(&[&real, rest])
+            };
+        }
+    }
+    path.to_owned()
+}
+
+/// Is the absolute `path` the folder `dir` or in it?
+fn lies_in(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Where the start folder lives: the app's data root (`LUCID_DATA_ROOT`), else LUCID's folder in the
 /// user's configuration folder. A data root that is not absolute, or that lies in `~/.omp` (which a
-/// contained agent may write), is not used.
+/// contained agent may write), by its name or through a link, is not used.
 pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
     let absolute = |name: &str| env.get(name).filter(|d| Path::new(d).is_absolute());
     if let Some(given) = absolute("LUCID_DATA_ROOT") {
         let cwd = cwd();
         let given = resolve(&cwd, &[given]);
         let omp = resolve(&cwd, &[home, ".omp"]);
-        let in_omp = given
-            .strip_prefix(&omp)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-        if !in_omp {
+        if !lies_in(&given, &omp) && !lies_in(&real_path(&given), &real_path(&omp)) {
             return given;
         }
     }
@@ -188,18 +209,43 @@ fn owners_only_name(_file: &fs::Metadata, _dir: &fs::Metadata) -> bool {
     true
 }
 
-/// Is the folder `root`, which holds the start folder, the user's own, with no one else allowed to
-/// write to it? Someone who can could put another start folder there between the check and the start.
+/// Is the folder `root` (a real path), which holds the start folder, the user's own, with no one else
+/// allowed to write to it, and is each folder above it safe too: the user's or the system's, and closed
+/// to others or sticky? Someone who can write to one of them could put another start folder there
+/// between the check and the start.
 #[cfg(unix)]
 fn users_alone(root: &str) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
-    let meta = fs::metadata(root)?;
-    if meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o022 == 0 {
-        return Ok(());
+    let me = rustix::process::getuid().as_raw();
+    for (up, folder) in Path::new(root).ancestors().enumerate() {
+        let meta = fs::metadata(folder)?;
+        let (own, open) = (meta.uid() == me, meta.mode() & 0o022);
+        let safe = if up == 0 {
+            own && open == 0
+        } else {
+            (own || meta.uid() == 0) && (open == 0 || meta.mode() & 0o1000 != 0)
+        };
+        if safe {
+            continue;
+        }
+        let folder = folder.display();
+        let fix = match open {
+            _ if !own => String::new(),
+            0o020 => format!("; to fix it, run: chmod g-w '{folder}'"),
+            0o002 => format!("; to fix it, run: chmod o-w '{folder}'"),
+            _ => format!("; to fix it, run: chmod go-w '{folder}'"),
+        };
+        return Err(io::Error::other(if up == 0 {
+            format!(
+                "the folder {folder} is not yours alone: it must be your own, and no one else may write to it{fix}"
+            )
+        } else {
+            format!(
+                "the folder {folder}, which holds it, is not safe from others: it must be yours or the system's, and no one else may write to it{fix}"
+            )
+        }));
     }
-    Err(io::Error::other(format!(
-        "the folder {root} is not yours alone: it must be your own, and no one else may write to it"
-    )))
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -207,12 +253,27 @@ fn users_alone(_root: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Are `names`, as reading a folder lists them, exactly those of [`FILES`]? A disk that does not tell
+/// upper from lower case also answers to a name it does not list.
+fn are_the_files(names: &[OsString]) -> bool {
+    names.len() == FILES.len()
+        && FILES
+            .iter()
+            .all(|(file, _)| names.iter().any(|n| n == file))
+}
+
 /// Is `dir` the start folder as LUCID makes it: a real folder, the user's own and closed to others, with
 /// its files only? Anything that cannot be read is a no.
 fn intact(dir: &str) -> bool {
     let check = || -> io::Result<bool> {
         let d = fs::symlink_metadata(dir)?;
-        if !d.is_dir() || !own_and_closed(&d) || fs::read_dir(dir)?.count() != FILES.len() {
+        if !d.is_dir() || !own_and_closed(&d) {
+            return Ok(false);
+        }
+        let names = fs::read_dir(dir)?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        if !are_the_files(&names) {
             return Ok(false);
         }
         for (name, text) in FILES {
@@ -304,9 +365,15 @@ fn remake(dir: &str) -> io::Result<()> {
 /// The start folder `<root>/omp-start`, checked now and made again when it is not intact.
 ///
 /// # Errors
-/// [`StartFolderError`] when the folder cannot be made: the caller starts nothing.
+/// [`StartFolderError`] when `root` is not absolute, when it or a folder above it is not safe from
+/// others, or when the folder cannot be made: the caller starts nothing.
 pub fn start_folder(root: &str) -> Result<String, StartFolderError> {
     let named = join_path(&[root, "omp-start"]);
+    // A relative root would be taken from the working folder, which is the project's.
+    if !Path::new(root).is_absolute() {
+        let cause = io::Error::other("its path is not absolute");
+        return Err(no_folder(&named, Some(&cause)));
+    }
     let real = dir_builder()
         .recursive(true)
         .create(root)
@@ -533,8 +600,29 @@ fn parse_env(text: &str) -> Vars {
     vars
 }
 
-/// `value` with each `$NAME` and `${NAME}` filled in: from the file's own variables, else from `env`,
-/// else with nothing.
+/// What the TypeScript fills in for a name that every JavaScript object answers to and the file does not
+/// set: the text of what its object of the file's variables inherits.
+fn inherited(name: &str) -> Option<String> {
+    let function = match name {
+        "constructor" => "Object",
+        "__proto__" => return Some("[object Object]".to_owned()),
+        "__defineGetter__"
+        | "__defineSetter__"
+        | "__lookupGetter__"
+        | "__lookupSetter__"
+        | "hasOwnProperty"
+        | "isPrototypeOf"
+        | "propertyIsEnumerable"
+        | "toLocaleString"
+        | "toString"
+        | "valueOf" => name,
+        _ => return None,
+    };
+    Some(format!("function {function}() {{ [native code] }}"))
+}
+
+/// `value` with each `$NAME` and `${NAME}` filled in: from the file's own variables, else what every
+/// JavaScript object answers to that name ([`inherited`]), else from `env`, else with nothing.
 fn filled(value: &str, own: &[(String, String)], env: &Env) -> String {
     let bytes = value.as_bytes();
     let mut out = String::with_capacity(value.len());
@@ -560,10 +648,11 @@ fn filled(value: &str, own: &[(String, String)], env: &Env) -> String {
         let found = own
             .iter()
             .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-            .or_else(|| env.get(name).map(String::as_str));
+            .map(|(_, v)| Cow::Borrowed(v.as_str()))
+            .or_else(|| inherited(name).map(Cow::Owned))
+            .or_else(|| env.get(name).map(|v| Cow::Borrowed(v.as_str())));
         out.push_str(&value[copied..at]);
-        out.push_str(found.unwrap_or_default());
+        out.push_str(found.as_deref().unwrap_or_default());
         (copied, from) = (end, end);
     }
     out.push_str(&value[copied..]);
@@ -585,6 +674,18 @@ fn env_file(file: &str, env: &Env) -> Vars {
         .collect()
 }
 
+/// The `.env` of each of the user's own folders `dirs`. A folder that is not absolute, as under a home
+/// folder that is not, would be read from the working folder, which is the project's: it sets nothing.
+fn users_files(dirs: [&str; 3], env: &Env) -> [Vars; 3] {
+    dirs.map(|dir| {
+        if Path::new(dir).is_absolute() {
+            env_file(&join_path(&[dir, ".env"]), env)
+        } else {
+            Vars::new()
+        }
+    })
+}
+
 /// Where omp keeps the user's settings, as omp itself finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmpFolders {
@@ -604,7 +705,7 @@ pub fn omp_folders(env: &Env, home: &str) -> OmpFolders {
     let first = join_path(&[home, set(env, "PI_CONFIG_DIR").unwrap_or(".omp")]);
     let agent = set(env, "PI_CODING_AGENT_DIR")
         .map_or_else(|| join_path(&[&first, "agent"]), str::to_owned);
-    let files = [agent.as_str(), &first, home].map(|dir| env_file(&join_path(&[dir, ".env"]), env));
+    let files = users_files([&agent, &first, home], env);
     let from = |name: &str| {
         files.iter().find_map(|f| {
             named(f, &format!("PI_{name}")).or_else(|| named(f, &format!("OMP_{name}")))
@@ -650,8 +751,7 @@ fn users_own(env: &Env) -> Vec<(&'static str, String)> {
     let home = user_home(env);
     let folders = omp_folders(env, &home);
     let omp = join_path(&[&home, &folders.config_dir]);
-    let files = [folders.agent_dir.as_str(), &omp, &home]
-        .map(|dir| env_file(&join_path(&[dir, ".env"]), env));
+    let files = users_files([&folders.agent_dir, &omp, &home], env);
     USERS_OWN
         .into_iter()
         .filter_map(|name| {
@@ -1053,6 +1153,25 @@ mod tests {
     }
 
     // desktop/start_folder.test.ts: "a start folder holding anything else is replaced before the next start".
+    // A disk that does not tell upper from lower case answers to `tsconfig.json` for `tsconfig.JSON`, so the
+    // names the folder lists are what counts.
+    #[test]
+    fn the_names_a_start_folder_lists_are_exactly_those_of_its_two_files() {
+        let listed =
+            |names: &[&str]| are_the_files(&names.iter().map(OsString::from).collect::<Vec<_>>());
+        assert!(listed(&["bunfig.toml", "tsconfig.json"]));
+        assert!(listed(&["tsconfig.json", "bunfig.toml"]));
+        for other in [
+            &["bunfig.toml", "tsconfig.JSON"][..],
+            &["Bunfig.toml", "tsconfig.json"],
+            &["bunfig.toml", "bunfig.toml"],
+            &["bunfig.toml"],
+            &["bunfig.toml", "tsconfig.json", ".env"],
+        ] {
+            assert!(!listed(other), "{other:?}");
+        }
+    }
+
     #[test]
     fn a_start_folder_holding_anything_else_is_replaced_before_the_next_start() {
         let dir = Scratch::new();
@@ -1142,7 +1261,7 @@ mod tests {
         let dir = Scratch::new();
         let golden = golden(&dir.root());
         let cases = golden["start_folders"].as_array().expect("cases");
-        assert!(cases.len() >= 73, "the golden file holds the cases");
+        assert!(cases.len() >= 91, "the golden file holds the cases");
         let good = &cases[3]["found"]["entries"];
         let root_user = rustix::process::getuid().is_root();
         let (mut looser, mut stricter, mut seen) = (Vec::new(), Vec::new(), [0; 3]);
@@ -1187,6 +1306,9 @@ mod tests {
             if case["root"] == "dir" {
                 chmod(&root, mode(&case["root_mode"]).unwrap_or(0o755));
             }
+            if let Some(parent_mode) = mode(&case["parent_mode"]) {
+                chmod(&base, parent_mode);
+            }
             let before = inode(&found);
             let ours = match start_folder(&root) {
                 Err(_) => "refused",
@@ -1197,7 +1319,7 @@ mod tests {
                 }
             };
             // So that the scratch folder can be removed.
-            for path in [&root, &found] {
+            for path in [&base, &root, &found] {
                 if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
                     chmod(path, 0o700);
                 }
@@ -1210,7 +1332,10 @@ mod tests {
             if ours > theirs {
                 stricter.push(n);
                 // The one kind that is newly refused: a data root that someone else may write to.
-                let open = mode(&case["root_mode"]).is_some_and(|m| m & 0o022 != 0);
+                // Above the data root a folder that keeps each user's entries apart (sticky) is closed enough.
+                let open = mode(&case["root_mode"]).is_some_and(|m| m & 0o022 != 0)
+                    || mode(&case["parent_mode"])
+                        .is_some_and(|m| m & 0o1022 != 0 && m & 0o1000 == 0);
                 assert!(
                     open && ours == 2,
                     "case {n} is stricter in another way: {case}"
@@ -1219,19 +1344,57 @@ mod tests {
         }
         assert!(seen.iter().all(|n| *n > 1), "each answer occurs: {seen:?}");
         assert!(looser.is_empty(), "looser than the TypeScript: {looser:?}");
-        assert_eq!(stricter.len(), 21, "newly refused: {stricter:?}");
+        assert_eq!(stricter.len(), 30, "newly refused: {stricter:?}");
+    }
+
+    // A folder above the data root that someone else may write to lets them put another data root there.
+    #[test]
+    fn a_data_root_below_a_folder_that_others_may_write_to_is_refused() {
+        let dir = Scratch::new();
+        for open in [0o777, 0o775, 0o757] {
+            let above = dir.dir(&format!("above-{open:o}"));
+            let root = format!("{above}/deeper/root");
+            chmod(&above, open);
+            let said = start_folder(&root).expect_err("refused").to_string();
+            chmod(&above, 0o755);
+            let fix = match open {
+                0o775 => "g-w",
+                0o757 => "o-w",
+                _ => "go-w",
+            };
+            let reason = format!(
+                "LUCID could not make its start folder {root}/omp-start, so nothing was started (the folder {above}, which holds it, is not safe from others: it must be yours or the system's, and no one else may write to it; to fix it, run: chmod {fix} '{above}')"
+            );
+            assert_eq!(said, reason);
+            assert!(
+                !Path::new(&root).join("omp-start").exists(),
+                "made in {root}"
+            );
+        }
+        // A folder that keeps each user's entries apart, as the temp folder does, is closed enough.
+        for closed in [0o1777, 0o755, 0o700] {
+            let above = dir.dir(&format!("above-{closed:o}"));
+            chmod(&above, closed);
+            let root = format!("{above}/root");
+            assert_eq!(start_folder(&root), Ok(format!("{root}/omp-start")));
+        }
     }
 
     // The folder that holds the start folder is the user's alone, or nothing is started.
     #[test]
     fn a_root_that_others_may_write_to_is_refused() {
         let dir = Scratch::new();
-        for open in [0o777, 0o775, 0o757, 0o1777] {
+        for (open, fix) in [
+            (0o777, "go-w"),
+            (0o775, "g-w"),
+            (0o757, "o-w"),
+            (0o1777, "go-w"),
+        ] {
             let root = dir.dir(&format!("root-{open:o}"));
             chmod(&root, open);
             let said = start_folder(&root).expect_err("refused").to_string();
             let reason = format!(
-                "LUCID could not make its start folder {root}/omp-start, so nothing was started (the folder {root} is not yours alone: it must be your own, and no one else may write to it)"
+                "LUCID could not make its start folder {root}/omp-start, so nothing was started (the folder {root} is not yours alone: it must be your own, and no one else may write to it; to fix it, run: chmod {fix} '{root}')"
             );
             assert_eq!(said, reason);
             assert_eq!(names(&root), [""; 0], "nothing is made in {root}");
@@ -1347,7 +1510,7 @@ mod tests {
         let dir = Scratch::new();
         let golden = golden(&dir.root());
         let cases = golden["project_values"].as_array().expect("cases");
-        assert!(cases.len() >= 582, "the golden file holds the cases");
+        assert!(cases.len() >= 690, "the golden file holds the cases");
         let nobody = dir.dir("nobody");
         let (mut looser, mut stricter, mut reworded) = (Vec::new(), Vec::new(), Vec::new());
         let mut refused = 0;
@@ -1415,6 +1578,69 @@ mod tests {
             "mine"
         );
         assert!(!with(&[("BUN_OPTIONS", "--x")]).contains_key("BUN_OPTIONS"));
+    }
+
+    // A name that every JavaScript object answers to is filled with what the TypeScript fills it with, so a
+    // project value made of such a name alone is not empty.
+    #[test]
+    fn a_name_every_javascript_object_answers_to_is_filled_as_the_typescript_fills_it() {
+        let dir = Scratch::new();
+        let project = dir.dir("project");
+        let nobody = env(&[("HOME", &dir.dir("nobody"))]);
+        for name in ["constructor", "toString", "__proto__", "hasOwnProperty"] {
+            dir.file("project/.env", &format!("PI_SHELL_PREFIX=${name}\n"), 0o644);
+            let refused = assert_no_project_values(&project, &nobody, "linux");
+            assert!(refused.is_err(), "${name} counts as empty");
+        }
+        let golden = golden(&dir.root());
+        let cases = golden["filled_names"].as_array().expect("cases");
+        assert!(cases.len() >= 16, "the golden file holds the cases");
+        let home = dir.dir("names");
+        let given = env(&[
+            ("HOME", &home),
+            ("toString", "env"),
+            ("UNSET_ELSEWHERE", "1"),
+        ]);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let text = format!("PI_SHELL_PREFIX=<${name}>\nPI_CONFIG_FILES=${{{name}}}\n");
+            dir.file("names/.env", &text, 0o644);
+            let out = start_env(&given);
+            let got = |key: &str| out.get(key).map(String::as_str);
+            assert_eq!(got("PI_SHELL_PREFIX"), case["prefix"].as_str(), "{name}");
+            assert_eq!(got("PI_CONFIG_FILES"), case["files"].as_str(), "{name}");
+        }
+    }
+
+    // A home folder that is not an absolute path names no folder of the user: read from the working folder
+    // it would be the project's.
+    #[test]
+    fn a_home_folder_that_is_not_absolute_gives_no_env_files_of_the_user() {
+        let dir = Scratch::new();
+        dir.file("home/.env", "PI_SHELL_PREFIX=theirs\n", 0o644);
+        let project = dir.dir("project");
+        dir.file("project/.env", "PI_SHELL_PREFIX=theirs\n", 0o644);
+        // The scratch home, named from the working folder of the tests.
+        let here = std::env::current_dir().expect("working folder");
+        let up = "../".repeat(here.components().count());
+        let relative = format!("{up}{}", dir.path("home").trim_start_matches('/'));
+        assert!(
+            Path::new(&relative).join(".env").exists(),
+            "{relative} names the home"
+        );
+        for home in [relative.as_str(), "."] {
+            let given = env(&[("HOME", home)]);
+            assert_eq!(start_env(&given), given, "HOME={home}");
+            let refused = assert_no_project_values(&project, &given, "linux");
+            assert!(refused.is_err(), "HOME={home}");
+        }
+        // The same file under its absolute name is the user's own.
+        let absolute = env(&[("HOME", &dir.path("home"))]);
+        assert_eq!(start_env(&absolute)["PI_SHELL_PREFIX"], "theirs");
+        assert_eq!(
+            assert_no_project_values(&project, &absolute, "linux"),
+            Ok(())
+        );
     }
 
     #[test]
@@ -1497,6 +1723,49 @@ mod tests {
         let mut want = given;
         want.insert("PI_SHELL_PREFIX".to_owned(), "home".to_owned());
         assert_eq!(start.env, want);
+    }
+
+    // A link that leads into omp's folder puts the data root there whatever its name is.
+    #[test]
+    fn a_data_root_that_a_link_puts_in_the_omp_folder_is_not_used() {
+        let dir = Scratch::new();
+        let home = dir.dir("home");
+        dir.dir("home/.omp/kept");
+        let link = |to: &str, at: &str| {
+            std::os::unix::fs::symlink(dir.path(to), dir.path(at)).expect("link");
+            dir.path(at)
+        };
+        let into = link("home/.omp", "into");
+        let under = format!("{into}/not-there/yet");
+        let fallback = join_path(&[&home, ".config", "LucidAgentIDE"]);
+        for given in [into.as_str(), &under, &format!("{into}/kept")] {
+            let got = start_root(&env(&[("LUCID_DATA_ROOT", given)]), &home, "linux");
+            assert_eq!(got, fallback, "{given}");
+        }
+        // `~/.omp` itself may be a link: what it leads to is omp's folder too.
+        let other = dir.dir("other-home");
+        dir.dir("elsewhere");
+        link("elsewhere", "other-home/.omp");
+        let given = env(&[("LUCID_DATA_ROOT", &dir.path("elsewhere/data"))]);
+        let fallback = join_path(&[&other, ".config", "LucidAgentIDE"]);
+        assert_eq!(start_root(&given, &other, "linux"), fallback);
+        // A link that leads elsewhere is used as it is named.
+        let data = dir.dir("data");
+        let fine = link("data", "data-link");
+        assert!(Path::new(&data).is_dir());
+        let given = env(&[("LUCID_DATA_ROOT", &fine)]);
+        assert_eq!(start_root(&given, &home, "linux"), fine);
+    }
+
+    #[test]
+    fn a_data_root_that_is_not_absolute_starts_nothing() {
+        let said = start_folder("relative/root")
+            .expect_err("refused")
+            .to_string();
+        assert_eq!(
+            said,
+            "LUCID could not make its start folder relative/root/omp-start, so nothing was started (its path is not absolute)"
+        );
     }
 
     #[test]

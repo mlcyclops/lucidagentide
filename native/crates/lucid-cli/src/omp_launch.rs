@@ -180,13 +180,20 @@ pub struct Session<'a> {
 /// ([`work_folders`]).
 ///
 /// # Errors
-/// [`StartFolderError`] as [`omp_launch`] gives it, or when omp starts as `[bin]` and an env file of one
-/// of those folders sets a name that only the user may set ([`assert_no_project_values`]).
+/// [`StartFolderError`] as [`omp_launch`] gives it, when `args` hold more than one `--cwd`, or when omp
+/// starts as `[bin]` and an env file of one of those folders sets a name that only the user may set
+/// ([`assert_no_project_values`]).
 pub fn omp_session_launch<S: AsRef<str>>(
     session: &Session<'_>,
     args: &[S],
 ) -> Result<Vec<String>, StartFolderError> {
     let Session { workspace, cwd, .. } = *session;
+    let is_cwd = |a: &&str| *a == "--cwd" || a.starts_with("--cwd=");
+    if args.iter().map(AsRef::as_ref).filter(is_cwd).count() > 1 {
+        return Err(StartFolderError::new(
+            "LUCID did not start the agent: --cwd is given more than once, so the folder the agent works in is not certain. Give it once.".to_owned(),
+        ));
+    }
     let mut whole = omp_launch(session.bin, session.bun, session.repo, session.start)?;
     if whole.len() == 1 {
         for folder in work_folders(args, workspace, cwd) {
@@ -463,13 +470,11 @@ mod tests {
         let refusal = format!(
             "LUCID did not start the agent: the project's file {file} sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
         );
-        let named: [&[&str]; 5] = [
+        let named: [&[&str]; 4] = [
             &["--cwd", &other],
             &[&format!("--cwd={other}")],
             &["--cwd", "../other-project", "hi"],
             &["--cwd=../other-project"],
-            // Whichever of two omp takes, both are read.
-            &["--cwd", ".", "--cwd", &other],
         ];
         for args in named {
             assert_eq!(start(None, args), Err(refusal.clone()), "{args:?}");
@@ -485,6 +490,32 @@ mod tests {
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
         let users = omp_session_launch(&i.start(&i.shim, &mine, None), &["--cwd", &other]);
         assert_eq!(users.expect("launch")[0], i.shim);
+    }
+
+    // omp takes the last `--cwd`, and only the first is made absolute: with more than one, the folder that is
+    // checked and named could differ from the one omp works in.
+    #[test]
+    fn more_than_one_cwd_is_refused() {
+        let i = Install::new();
+        let refusal = "LUCID did not start the agent: --cwd is given more than once, so the folder the agent works in is not certain. Give it once.";
+        let twice: [&[&str]; 4] = [
+            &["--cwd", "a", "--cwd", "../x"],
+            &["--cwd=a", "--cwd", "b"],
+            &["--cwd", "a", "hi", "--cwd=a"],
+            &["acp", "--cwd=a", "--cwd=a"],
+        ];
+        for args in twice {
+            for bun in [None, Some(i.bun.as_str())] {
+                let said = omp_session_launch(&i.start(&i.shim, &i.env, bun), args)
+                    .expect_err("refused")
+                    .to_string();
+                assert_eq!(said, refusal, "{args:?}");
+            }
+        }
+        // One is taken, and what omp gets holds no relative folder.
+        let once = omp_session_launch(&i.start(&i.shim, &i.env, None), &["--cwd", "../x", "hi"]);
+        let x = format!("{}/x", i.dir.root());
+        assert_eq!(once.expect("launch"), [i.shim.as_str(), "--cwd", &x, "hi"]);
     }
 
     // desktop/start_folder.test.ts: "a missing or unusable file of LUCID's own refuses the start the same way".
