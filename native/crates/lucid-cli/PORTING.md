@@ -331,7 +331,9 @@ Deviations from the TypeScript:
   nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
-  that is the home folder or holds it is left out.
+  that is the home folder or holds it is left out. Under `/tmp`, bubblewrap mounts such a folder only where the
+  TypeScript's plan already shows it, by its name and its real path; it mounts `/tmp/<name>` for LUCID's install
+  folders only.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the
@@ -354,16 +356,18 @@ working folder with `.` first on PATH: neither is started, and a `bwrap` that on
 refusal. `tests/sandbox_bytes.rs` has `/bin/bash` set a PATH with an entry that is not text: the system's `bwrap`
 is found behind it, and one inside it is a refusal.
 
-The differential test (`src/sandbox/differential.rs`) runs the 1520 `decisions` of `sandbox.json` (four
+The differential test (`src/sandbox/differential.rs`) runs the 1524 `decisions` of `sandbox.json` (four
 platforms, with and without the policy, the sandbox program missing, not working and working; on Linux and macOS
 also the program only in a relative folder or only in the home folder, and one of the user's own ahead of a system
 one that does not work; on Linux also no `true` program, and a `true` of the user's own ahead of the system's;
 three profiles, no proxy, a proxy and a proxy with DNS on port 53, a program outside and inside the home folder and
-none, the workspace outside and inside the home folder) through the Rust and compares each answer with the
-TypeScript's, and the 27 `linked` starts of a folder layout with links made on disk. It fails on any case where the
+none, the workspace outside and inside the home folder; and on Linux and macOS a home folder under `/tmp` with the
+program inside it and in a folder beside it whose name goes on with a backslash) through the Rust and compares each
+answer with the TypeScript's, and the 27 `linked` starts of a folder layout with links made on disk. It fails on any case where the
 Rust lets more through: a start where the TypeScript refuses, a start that is not contained where the TypeScript's
 is, a plan with a network, a visible path, a writable path, a mount that may be skipped or a missing rule that the
-TypeScript's plan does not have, or another refusal sentence. `src/sandbox/differential_selftest.rs` checks that
+TypeScript's plan does not have, or another refusal sentence. A mount covers a path by path parts, and a new empty
+`/tmp` shows nothing of the host. `src/sandbox/differential_selftest.rs` checks that
 the comparison says so for each of these. It also fails when the Rust is stricter in a way that is not one of the
 six listed kinds, read
 from what differs:

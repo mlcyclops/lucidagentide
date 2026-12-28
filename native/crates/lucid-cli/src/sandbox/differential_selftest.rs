@@ -126,6 +126,17 @@ fn the_comparison_calls_a_seatbelt_profile_looser_for_each_way_it_can_be() {
 }
 
 #[test]
+fn a_mount_covers_by_path_parts_and_a_tmpfs_shows_nothing_of_the_host() {
+    let rust = |args: &str| plan("/usr/bin/bwrap", args);
+    // A folder beside the home folder whose name goes on with a backslash is not inside it.
+    let beside = format!("--ro-bind /home/u\\x /home/u\\x {BWRAP}");
+    assert!(compare(&plan("bwrap", BWRAP), &rust(&beside)).is_err());
+    // The TypeScript's new /tmp has none of the host's folders, so showing one there is looser.
+    let shown = BWRAP.replace("--tmpfs /tmp", "--tmpfs /tmp --ro-bind /tmp/a /tmp/a");
+    assert!(compare(&plan("bwrap", BWRAP), &rust(&shown)).is_err());
+}
+
+#[test]
 fn a_decision_that_lets_more_through_or_refuses_in_other_words_is_looser() {
     let contained = || start(plan("/usr/bin/bwrap", BWRAP), true);
     let ts_contained = || start(plan("bwrap", BWRAP), true);

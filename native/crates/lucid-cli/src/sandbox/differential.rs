@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::folders::{dirname, path_covered};
+use super::folders::dirname;
 use super::tests::{golden, list, plan_of, text};
 use super::{
     Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
@@ -31,6 +31,13 @@ pub(super) const PASSED_OVER: &str =
     "a sandbox that does not start while PATH has another program that is not run is refused";
 pub(super) const PROGRAM_FOLDER: &str =
     "the folder of a program inside the home folder is read-only";
+
+/// Whether one of `folders` holds `path`, by path parts: a backslash is part of a name, not a separator.
+fn held<S: AsRef<str>>(path: &str, folders: &[S]) -> bool {
+    folders
+        .iter()
+        .any(|f| std::path::Path::new(path).starts_with(f.as_ref()))
+}
 
 /// What a contained program may do with a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,7 +68,8 @@ fn bwrap_of(args: &[String]) -> Bwrap {
         let mut value = || it.next().expect("an option value").clone();
         match flag.as_str() {
             "--unshare-net" => out.network_off = true,
-            "--tmpfs" => out.mounts.push((value(), Access::Writable)),
+            // A new empty folder: none of the host's content is there.
+            "--tmpfs" => out.mounts.push((value(), Access::Absent)),
             "--bind" | "--bind-try" | "--ro-bind" | "--ro-bind-try" => {
                 let (from, to) = (value(), value());
                 let access = if flag.starts_with("--ro") {
@@ -93,11 +101,7 @@ fn bwrap_of(args: &[String]) -> Bwrap {
 
 impl Bwrap {
     fn access(&self, path: &str) -> Access {
-        let covering = self
-            .mounts
-            .iter()
-            .rev()
-            .find(|(m, _)| path_covered(path, &[m]));
+        let covering = self.mounts.iter().rev().find(|(m, _)| held(path, &[m]));
         covering.map_or(Access::Absent, |(_, access)| *access)
     }
 }
@@ -149,8 +153,8 @@ impl Seatbelt {
     /// Whether files at `path` can be written.
     fn access(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
-            Rule::DenyWrite if path_covered(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if path_covered(path, &[p]) => Some(Access::Writable),
+            Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -160,8 +164,8 @@ impl Seatbelt {
     fn removable(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
             Rule::DenyUnlink if p == path => Some(Access::ReadOnly),
-            Rule::DenyWrite if path_covered(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if path_covered(path, &[p]) => Some(Access::Writable),
+            Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -279,8 +283,8 @@ fn refusal_kind(reason: &str) -> String {
 /// `program_folders`, or be the removal of a folder on the way to one.
 fn plan_kind(lost: &[String], program_folders: &[String]) -> String {
     let listed = lost.iter().all(|what| match what.strip_prefix("remove ") {
-        Some(folder) => program_folders.iter().any(|p| path_covered(p, &[folder])),
-        None => path_covered(what, program_folders),
+        Some(folder) => program_folders.iter().any(|p| held(p, &[folder])),
+        None => held(what, program_folders),
     });
     if listed && !program_folders.is_empty() {
         PROGRAM_FOLDER.to_owned()
@@ -427,7 +431,7 @@ fn rust_decision(case: &Value) -> SandboxDecision {
 fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let golden = golden();
     let cases = golden["decisions"].as_array().expect("decisions");
-    assert_eq!(cases.len(), 1520);
+    assert_eq!(cases.len(), 1524);
     let mut looser = Vec::new();
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
@@ -440,7 +444,7 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         let home = text(&case["ctx"]["home"]);
         let program = list(&case["argv"]).into_iter().next().unwrap_or_default();
         let folders: Vec<String> = Some(dirname(&program).to_owned())
-            .filter(|folder| path_covered(folder, &[&home]))
+            .filter(|folder| held(folder, &[&home]))
             .into_iter()
             .collect();
         match judge(&ts, &rust, &folders) {
@@ -456,7 +460,7 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
-    assert_eq!(plans, 192, "the cases where both sides start");
+    assert_eq!(plans, 196, "the cases where both sides start");
     let listed: BTreeSet<String> = [
         EMPTY,
         HELPER,
@@ -557,10 +561,7 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
                 }
                 for folder in protected {
                     let folder = std::slice::from_ref(folder);
-                    assert!(
-                        lost.iter().any(|p| path_covered(p, folder)),
-                        "{folder:?}: {lost:?}"
-                    );
+                    assert!(lost.iter().any(|p| held(p, folder)), "{folder:?}: {lost:?}");
                 }
                 stricter += 1;
             }
