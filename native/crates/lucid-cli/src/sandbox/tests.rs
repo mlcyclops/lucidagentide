@@ -52,6 +52,7 @@ fn ctx() -> SandboxCtx {
         install_roots: Vec::new(),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        engine_files: None,
         daemon_folders: Vec::new(),
         daemon_dir: None,
     }
@@ -635,6 +636,181 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
     assert!(rest.contains(&parent), "{rest}");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// The plans cover the folder that is set, whether or not it is on the disk when they are made.
+#[test]
+fn a_set_engine_folder_is_covered_without_a_look_at_the_disk() {
+    let folder = "/nonexistent/home/.lucid-engine";
+    let ctx = SandboxCtx {
+        home: "/nonexistent/home".to_owned(),
+        engine_files: Some(folder.to_owned()),
+        ..ctx()
+    };
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    let args = bwrap::wrap(BWRAP_BIN, &argv(), caps, &ctx).args;
+    assert!(
+        at(&args, &["--tmpfs", folder, "--remount-ro", folder]).is_some(),
+        "{args:?}"
+    );
+    let profile = seatbelt::profile(&argv(), caps, &ctx);
+    let rule = format!("(deny file* (subpath \"{folder}\"))");
+    assert!(profile.contains(&rule), "{profile}");
+}
+
+/// The plan of a contained start with `ctx`, or why there is none.
+#[cfg(unix)]
+fn contained(backend: Backend, ctx: &SandboxCtx) -> Result<SandboxPlan, String> {
+    let resolution = Ok(Resolved {
+        backend,
+        disclosed: false,
+    });
+    match wrap_for_profile(&argv(), ProfileCaps::TRUSTED_LOCAL, ctx, &resolution) {
+        SandboxDecision::Spawn { plan, .. } => Ok(plan),
+        SandboxDecision::Refuse { reason } => Err(reason),
+    }
+}
+
+// The folder of the engines' token files is made for a contained start and covered by it, also where the home
+// folder is a link and the workspace holds what it leads to. A start that is not contained makes nothing.
+#[cfg(unix)]
+#[test]
+fn a_contained_start_makes_and_covers_the_engine_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Folder::new("engine-cover");
+    std::fs::create_dir_all(root.path("disk/u")).expect("folder");
+    std::os::unix::fs::symlink(root.path("disk/u"), root.path("home")).expect("link");
+    let (folder, real) = (
+        root.path("home/.lucid-engine"),
+        root.path("disk/u/.lucid-engine"),
+    );
+    let ctx = SandboxCtx {
+        home: root.path("home"),
+        workspace: root.path("disk"),
+        ..ctx()
+    };
+
+    wrap_for_profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &ctx, &noop());
+    assert!(!std::path::Path::new(&folder).exists(), "made uncontained");
+
+    let args = contained(Backend::Bwrap(BWRAP_BIN.to_owned()), &ctx)
+        .expect("starts")
+        .args;
+    let made = std::fs::metadata(&real).expect("made");
+    assert_eq!(made.permissions().mode() & 0o777, 0o700);
+    let network = at(&args, &["--unshare-net"]).expect("no network");
+    for name in [&real, &folder] {
+        let cover = at(&args, &["--tmpfs", name, "--remount-ro", name]).expect("covered");
+        assert!(cover > network, "after every mount: {args:?}");
+    }
+    // The folder on the way to it in the workspace keeps its name.
+    let between = root.path("disk/u");
+    assert!(
+        at(&args, &["--bind", &between, &between]).is_some(),
+        "{args:?}"
+    );
+    // A path among the arguments mounts its folder, here a link to what holds the home folder.
+    std::os::unix::fs::symlink(root.path("disk"), root.path("alias")).expect("link");
+    let through = [argv()[0].clone(), root.path("alias/note")];
+    let covered = SandboxCtx {
+        engine_files: Some(folder.clone()),
+        ..ctx.clone()
+    };
+    let args = bwrap::wrap(BWRAP_BIN, &through, ProfileCaps::TRUSTED_LOCAL, &covered).args;
+    let shown = root.path("alias/u/.lucid-engine");
+    assert!(
+        at(&args, &["--tmpfs", &shown, "--remount-ro", &shown]).is_some(),
+        "{args:?}"
+    );
+
+    let profile = contained(Backend::Seatbelt(SEATBELT_BIN.to_owned()), &ctx)
+        .expect("starts")
+        .args
+        .swap_remove(1);
+    let mut rules = vec![
+        format!("(deny file* (subpath \"{folder}\"))"),
+        format!("(deny file* (subpath \"{real}\"))"),
+    ];
+    let mut above = Vec::new();
+    for path in [&folder, &real] {
+        for up in std::path::Path::new(path).ancestors().skip(1) {
+            if up.parent().is_some() && !above.contains(&up) {
+                above.push(up);
+                rules.push(format!(
+                    "(deny file-write-unlink (literal \"{}\"))",
+                    up.display()
+                ));
+            }
+        }
+    }
+    let rules = format!("\n{}", rules.join("\n"));
+    assert!(profile.ends_with(&rules), "{profile}");
+
+    // No home folder: nothing to cover, and the start goes on.
+    let homeless = SandboxCtx {
+        home: root.path("nobody"),
+        ..ctx
+    };
+    let args = contained(Backend::Bwrap(BWRAP_BIN.to_owned()), &homeless)
+        .expect("starts")
+        .args;
+    assert!(
+        !args.iter().any(|a| a.contains(".lucid-engine")),
+        "{args:?}"
+    );
+}
+
+// A contained start is refused where the folder cannot be covered: a file or a link has its name, or the
+// workspace or the start folder is or lies in it, also through a link.
+#[cfg(unix)]
+#[test]
+fn a_start_whose_engine_folder_cannot_be_covered_is_refused() {
+    use std::os::unix::fs::symlink;
+    let root = Folder::new("engine-refused");
+    for dir in ["file", "link", "u/.lucid-engine/key", "elsewhere", "ws"] {
+        std::fs::create_dir_all(root.path(dir)).expect("folder");
+    }
+    std::fs::write(root.path("file/.lucid-engine"), "").expect("file");
+    symlink(root.path("elsewhere"), root.path("link/.lucid-engine")).expect("link");
+    symlink(root.path("u/.lucid-engine/key"), root.path("ws/key")).expect("link");
+    let folder = root.path("u/.lucid-engine");
+    let held = |path: &str| {
+        format!(
+            "{path} holds or lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
+        )
+    };
+    let at_home = |home: &str, workspace: String, start: Option<String>| SandboxCtx {
+        home: root.path(home),
+        workspace,
+        start_folder: start,
+        ..ctx()
+    };
+    let cases = ["file", "link"]
+        .map(|home| {
+            let name = root.path(&format!("{home}/.lucid-engine"));
+            let why = format!(
+                "{name} is not a folder; remove it; without that folder LUCID's engine files cannot be kept out of the sandbox"
+            );
+            (at_home(home, root.path("ws"), None), why)
+        })
+        .into_iter()
+        .chain(
+            [&folder, &root.path("ws/key"), &root.path("u/.lucid-engine/new")].map(|workspace| {
+                (at_home("u", workspace.clone(), None), held(workspace))
+            }),
+        )
+        .chain([(
+            at_home("u", root.path("ws"), Some(root.path("ws/key"))),
+            held(&root.path("ws/key")),
+        )]);
+    for (ctx, why) in cases {
+        for backend in [
+            Backend::Bwrap(BWRAP_BIN.to_owned()),
+            Backend::Seatbelt(SEATBELT_BIN.to_owned()),
+        ] {
+            assert_eq!(contained(backend, &ctx), Err(why.clone()));
+        }
+    }
 }
 
 // A mount for a program's folder shows that folder: only one inside the home folder is added.
@@ -1247,6 +1423,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
             install_roots: c.get("installRoots").map(list).unwrap_or_default(),
             read_only: Vec::new(),
             hidden: Vec::new(),
+            engine_files: None,
             daemon_folders: daemon::folders(&Env::new(), &text(&c["home"])),
             daemon_dir: c.get("daemonDir").map(text),
         };

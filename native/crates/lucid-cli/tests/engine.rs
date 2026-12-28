@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,7 +26,8 @@ use lucid_cli::job::{
 };
 use lucid_cli::repo::Env;
 use lucid_models::engine_discovery::{
-    EngineDiscovery, EngineNonceRecord, discovery_path, verify_discovery, write_discovery,
+    EngineDiscovery, EngineNonceRecord, discovery_path, prepare_discovery_dir, verify_discovery,
+    write_discovery,
 };
 use lucid_models::engine_launch::EngineSpawn;
 use serde_json::{Value, json};
@@ -1584,18 +1585,18 @@ fn app_folder(root: &Scratch) -> PathBuf {
     root.0.join(base).join(lucid_cli::data_root::IDE_USER_DATA)
 }
 
-/// An app data folder whose discovery file names a dead process number while its engine still answers,
-/// and a made-up checkout in which starting an engine leaves the file `repo/started`.
-fn unseen_engine() -> (Scratch, Fake, Env, String) {
+/// The token folder of the data folder `data` under `home`, made as an engine makes it.
+fn token_folder(data: &Path, home: &str) -> PathBuf {
+    let data = data.to_string_lossy();
+    prepare_discovery_dir(Some(&data), Path::new(home)).expect("token folder")
+}
+
+/// A scratch folder with the desktop app's data folder and the home folder `home`, and a made-up checkout
+/// `repo` in which starting an engine leaves the file `repo/started`.
+fn startable() -> (Scratch, Env, String) {
     let root = Scratch::new();
-    let other = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
-    let mut gone = Command::new("true").spawn().expect("true");
-    let mut unseen = other.discovery(UI);
-    unseen.record.pid = gone.id();
-    gone.wait().expect("ended");
-    let app = app_folder(&root);
-    std::fs::create_dir_all(&app).expect("app data");
-    write_discovery(&discovery_path(&app, unseen.record.port), &unseen).expect("write");
+    std::fs::create_dir_all(app_folder(&root)).expect("app data");
+    std::fs::create_dir_all(root.0.join("home")).expect("home");
     // As Bun, `/bin/sh` runs the file `run` of the repo.
     std::fs::create_dir_all(root.0.join("repo")).expect("repo");
     std::fs::write(root.0.join("repo/run"), "echo x > started\n").expect("run");
@@ -1604,7 +1605,142 @@ fn unseen_engine() -> (Scratch, Fake, Env, String) {
         ("LUCID_BUN_BIN", "/bin/sh"),
     ]);
     let repo = root.path("repo");
+    (root, env, repo)
+}
+
+/// A token file of the app's engine that names a dead process number while the engine still answers, and
+/// the checkout of [`startable`].
+fn unseen_engine() -> (Scratch, Fake, Env, String) {
+    let (root, env, repo) = startable();
+    let other = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
+    let mut gone = Command::new("true").spawn().expect("true");
+    let mut unseen = other.discovery(UI);
+    unseen.record.pid = gone.id();
+    gone.wait().expect("ended");
+    let folder = token_folder(&app_folder(&root), &root.path("home"));
+    write_discovery(&discovery_path(&folder, unseen.record.port), &unseen).expect("write");
     (root, other, env, repo)
+}
+
+/// A running engine that answers the health check, the attach and a wake.
+fn running_engine() -> Fake {
+    Fake::new(|seen| match seen.path.as_str() {
+        "/api/health" => (200, json!({ "ok": true, "nonce": NONCE }).to_string()),
+        "/api/cli/attach" => (200, attach_reply(Kind::Headless).to_string()),
+        _ => (200, json!({ "ok": true }).to_string()),
+    })
+}
+
+/// Publish `engine` in the folder `dir`.
+fn publish(dir: &Path, engine: &Fake) {
+    write_discovery(&discovery_path(dir, engine.port), &engine.discovery(UI)).expect("write");
+}
+
+#[test]
+fn a_token_file_in_a_data_folder_is_neither_joined_nor_asked_and_one_in_its_token_folder_is() {
+    let (root, env, repo) = startable();
+    let home = root.path("home");
+    let omp = root.0.join("home/.omp");
+    std::fs::create_dir_all(&omp).expect("folder");
+    let (in_app, in_omp) = (running_engine(), running_engine());
+    publish(&app_folder(&root), &in_app);
+    publish(&omp, &in_omp);
+    let started = root.0.join("repo/started");
+
+    let attached = attach_here(&env, &home, &repo, &mut |_| {});
+    let why = attached.expect_err("an own engine that ends at once");
+    assert!(why.contains("the headless engine exited (code 0)"), "{why}");
+    assert!(started.exists(), "no own engine was started");
+    std::fs::remove_file(&started).expect("removed");
+
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
+    assert_eq!(code, 1, "{}", String::from_utf8_lossy(&out));
+    assert!(started.exists(), "no own engine was started");
+    std::fs::remove_file(&started).expect("removed");
+    for engine in [&in_app, &in_omp] {
+        assert_eq!(engine.seen().len(), 0, "{:?}", engine.seen());
+    }
+
+    publish(&token_folder(&app_folder(&root), &home), &in_app);
+    let attached = attach_here(&env, &home, &repo, &mut |_| {});
+    assert!(attached.expect("the session may start").is_some());
+    let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let posts: Vec<String> = in_app.calls("POST").into_iter().map(|s| s.path).collect();
+    assert_eq!(posts, ["/api/cli/attach", "/api/jobs/j1/wake"]);
+    assert!(!started.exists(), "an engine was started");
+}
+
+#[test]
+fn the_data_folders_are_searched_in_their_order_each_in_its_token_folder() {
+    let (root, env, repo) = startable();
+    let home = root.path("home");
+    let app = app_folder(&root);
+    let instance = app.with_file_name(format!("{}-5400", lucid_cli::data_root::IDE_USER_DATA));
+    let omp = root.0.join("home/.omp");
+    let (of_app, of_instance, of_omp) = (running_engine(), running_engine(), running_engine());
+    let joined = || {
+        let attached = attach_here(&env, &home, &repo, &mut |_| {});
+        assert!(attached.expect("the session may start").is_some());
+    };
+
+    publish(&token_folder(&omp, &home), &of_omp);
+    publish(&token_folder(&instance, &home), &of_instance);
+    joined();
+    assert_eq!(of_instance.calls("POST").len(), 1);
+    assert_eq!(of_omp.seen().len(), 0, "{:?}", of_omp.seen());
+
+    publish(&token_folder(&app, &home), &of_app);
+    joined();
+    assert_eq!(of_app.calls("POST").len(), 1);
+    assert_eq!(of_instance.calls("POST").len(), 1);
+    assert!(
+        !root.0.join("repo/started").exists(),
+        "an engine was started"
+    );
+}
+
+#[test]
+fn where_no_engine_could_publish_its_file_none_is_started_and_one_line_names_the_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for blocked in ["a file", "read-only"] {
+        let (root, env, repo) = startable();
+        let home = root.path("home");
+        let folder = root.0.join("home/.lucid-engine");
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        if blocked == "a file" {
+            std::fs::write(&folder, "").expect("file");
+        } else {
+            std::fs::create_dir(&folder).expect("folder");
+            std::fs::set_permissions(&folder, mode(0o500)).expect("mode");
+        }
+        let began = Instant::now();
+
+        let mut err = String::new();
+        let attached = attach_here(&env, &home, &repo, &mut |s| err.push_str(s));
+        let attached = attached.expect("the session may start");
+        assert!(attached.is_none(), "{blocked}: {attached:?}");
+        assert_eq!(err.lines().count(), 1, "{blocked}: {err}");
+        assert!(err.starts_with(UNAVAILABLE), "{blocked}: {err}");
+        assert!(err.ends_with(WITHOUT), "{blocked}: {err}");
+        assert!(
+            err.contains(&folder.display().to_string()),
+            "{blocked}: {err}"
+        );
+
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
+        let out = String::from_utf8_lossy(&out);
+        assert_eq!(code, 1, "{blocked}: {out}");
+        assert!(out.contains("no engine"), "{blocked}: {out}");
+
+        assert!(began.elapsed() < Duration::from_secs(1), "{blocked}");
+        assert!(!root.0.join("repo/started").exists(), "{blocked}: started");
+        if blocked == "read-only" {
+            std::fs::set_permissions(&folder, mode(0o700)).expect("mode");
+        }
+    }
 }
 
 #[test]
@@ -1653,10 +1789,10 @@ fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_wake()
 #[test]
 fn no_own_engine_is_started_beside_an_unseen_one_when_the_found_one_has_no_route() {
     let (root, _other, _, _) = unseen_engine();
-    let app = app_folder(&root);
+    let folder = token_folder(&app_folder(&root), &root.path("home"));
     let foreign = Fake::new(|_| (404, "not found".to_owned()));
     let start = || panic!("an engine was started");
-    let roots = [app.to_string_lossy().into_owned()];
+    let roots = [folder.to_string_lossy().into_owned()];
     let (attached, _) = try_attach(&roots, Some(&foreign.discovery(UI)), &start);
     let why = attached.expect_err("the session does not start");
     assert!(why.contains("not visible here"), "{why}");
@@ -1688,12 +1824,14 @@ fn a_started_engine_whose_health_reply_is_refused_is_ended_and_nothing_starts() 
     let app = app_folder(&root);
     std::fs::create_dir_all(&app).expect("app data");
     std::fs::create_dir_all(root.0.join("repo")).expect("repo");
+    std::fs::create_dir_all(root.0.join("home")).expect("home");
+    let folder = token_folder(&app, &root.path("home"));
     let mut record = engine.discovery(UI);
     record.record.pid = 4_000_000_000;
     write_discovery(&root.0.join("repo/template"), &record).expect("write");
     // As Bun, `/bin/sh` runs the file `run` of the repo: an engine that publishes under its own number,
     // removes its file when asked to end, and ends by itself after ten seconds.
-    let file = discovery_path(&app, engine.port);
+    let file = discovery_path(&folder, engine.port);
     let script = format!(
         "umask 077; f='{}'; trap 'rm \"$f\"; exit 0' TERM; sed \"s/4000000000/$$/\" template > t; mv t \"$f\"; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done\n",
         file.display()

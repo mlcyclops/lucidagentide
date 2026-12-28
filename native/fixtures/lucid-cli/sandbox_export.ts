@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // What sandbox.json holds, built from the TypeScript sandbox (harness/runs/sandbox_exec.ts): the bwrap and Seatbelt
-// plans for fixed inputs, the cases of the differential test, the plans for a folder layout with links, the
-// disclosure lines, the refusals and the proxy variables. export.ts writes it; sandbox_export.test.ts checks that
+// plans for fixed inputs, the cases of the differential test, the plans for a folder layout with links, the starts
+// over home folders that are on disk (the engine folder, ADR-R014), the disclosure lines, the refusals and the proxy
+// variables. export.ts writes it; sandbox_export.test.ts checks that
 // the file is what this builds today.
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -115,9 +116,11 @@ async function build(): Promise<string> {
   // one; it holds only empty folders, links and one empty file, and is left in place. Linux only: elsewhere /tmp
   // has another real path.
   const L = "/tmp/lucid-cli-sandbox-links";
-  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "ws"]) mkdirSync(join(L, dir), { recursive: true });
-  if (!existsSync(join(L, "disk/u/tools/omp"))) writeFileSync(join(L, "disk/u/tools/omp"), "");
-  for (const [to, at] of [["disk/u", "home"], ["disk/u/src/lucid", "lucid"], ["../../tools/omp", "disk/u/.bun/bin/omp"]]) {
+  // For `covered` below: a key folder in the engine folder with a link to it, a home with a file where the engine
+  // folder goes, and one with a link there.
+  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "ws", "disk/u/.lucid-engine/0123456789abcdef", "file-home", "link-home"]) mkdirSync(join(L, dir), { recursive: true });
+  for (const file of ["disk/u/tools/omp", "file-home/.lucid-engine"]) if (!existsSync(join(L, file))) writeFileSync(join(L, file), "");
+  for (const [to, at] of [["disk/u", "home"], ["disk/u/src/lucid", "lucid"], ["../../tools/omp", "disk/u/.bun/bin/omp"], ["disk/u/.lucid-engine/0123456789abcdef", "inside"], ["../disk/u/tools", "link-home/.lucid-engine"]]) {
     try { symlinkSync(to, join(L, at)); } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
   }
   const linkedHome = `${L}/home`;
@@ -131,8 +134,36 @@ async function build(): Promise<string> {
       }
     }
   }
-  // One case of `decisions` and of `linked` per line.
+  // Starts over a home folder that is on disk, which holds the folder of the engines' token files (ADR-R014): what
+  // wrapForProfile decides for bwrap, Seatbelt and AppContainer, in the same layout. The home folder is named through
+  // its link and by its real path; one home has a file where the engine folder goes, one a link, one is not there.
+  const backends = [["linux", "bwrap"], ["darwin", "seatbelt"], ["win32", "appcontainer"]] as const;
+  const covered: unknown[] = [];
+  const cover = (workspace: string, on: string, startFolder = `${on}/start`, only: readonly string[] = ["bwrap", "seatbelt", "appcontainer"], argv = ["/opt/omp", "acp"]) => {
+    for (const [platform, backend] of backends.filter(([, b]) => only.includes(b))) {
+      const resolution = sb.resolveBackend({ platform, requireIsolation: false, which, probe: which, locate: () => helper });
+      const ctx = { workspace, home: on, startFolder, installRoots: [`${L}/lucid`] };
+      const caps = PROFILE_CAPS["trusted-local"];
+      covered.push({ backend, ctx, argv, caps, proxy: dns, decision: sb.wrapForProfile({ argv, caps, ctx: { ...ctx, proxy: dns }, resolution }) });
+    }
+  };
+  // The workspace beside the home folder, in it, the home folder itself, and above it.
+  for (const on of [linkedHome, `${L}/disk/u`]) {
+    for (const workspace of [`${L}/ws`, `${L}/disk/u/proj`, on, `${L}/disk`, L]) cover(workspace, on, undefined, ["bwrap", "seatbelt"]);
+    cover(`${L}/ws`, on, undefined, ["appcontainer"]);
+  }
+  // A workspace or start folder that is or lies in the engine folder.
+  cover(`${L}/inside`, linkedHome);
+  cover(`${L}/disk/u/.lucid-engine`, linkedHome);
+  cover(`${L}/ws`, linkedHome, `${L}/inside`);
+  // A program path through a link: the plan mounts it at that name, and the engine folder is covered there too.
+  cover(`${L}/ws`, `${L}/disk/u`, undefined, ["bwrap"], [`${L}/home/note`, "acp"]);
+  // What only a Windows container refuses: a folder that holds it, by its real path and in another spelling.
+  cover(`${L}/disk/u`, linkedHome, undefined, ["appcontainer"]);
+  cover(`${L}/HOME/`, linkedHome, undefined, ["appcontainer"]);
+  for (const on of [`${L}/file-home`, `${L}/link-home`, `${L}/no-home`]) cover(`${L}/ws`, on);
+  // One case of `decisions`, of `linked` and of `covered` per line.
   const lines = (name: string, items: unknown[]) => ` "${name}": [\n${items.map((d) => JSON.stringify(d)).join(",\n")}\n ]`;
   const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
-  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)}\n}\n`;
+  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)},\n${lines("covered", covered)}\n}\n`;
 }

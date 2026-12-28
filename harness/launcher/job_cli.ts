@@ -15,8 +15,8 @@
 // to it; an OS task runs with no such variable), every other instance's (`<name>-<port>`, the Creator flavor's) and
 // ~/.omp. What it starts when none answers: bin/lucid-engine in a packaged install (resolveEngineSpawn, as the
 // desktop app does), `bun desktop/dev.ts` only in a source checkout, always with the app's data root as its
-// LUCID_DATA_ROOT, so its UI token is published only where the app's own engine publishes it, never in ~/.omp
-// (wakeDataRoot). No app data root on the machine: no engine is started.
+// LUCID_DATA_ROOT, so it is the app's engine to every client and reads the app's settings (wakeDataRoot). No app
+// data root on the machine: no engine is started. The token files themselves lie in ~/.lucid-engine (ADR-R014).
 //
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
@@ -103,7 +103,7 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
 /** The Creator flavor's userData folder name (app.setName(productName), build_flavor.ts CREATOR_FLAVOR). */
 const CREATOR_USER_DATA = "LucidCreator";
 
-/** Every discovery dir a wake searches: LUCID_DATA_ROOT when set, else the app's userData (herdDataRoot's rule);
+/** The data folder of every engine a wake looks for: LUCID_DATA_ROOT when set, else the app's userData (herdDataRoot's rule);
  *  then every other LUCID desktop instance's userData: a non-default LUCID_PORT instance publishes in
  *  `<name>-<port>` (main.ts), the Creator flavor in its own product folder and its `-<port>` siblings; then ~/.omp,
  *  where a standalone dev engine publishes. `list` reads the app-data base dir (names only). */
@@ -128,10 +128,9 @@ const sameDir = (a: string, b: string, platform: string) => {
 };
 
 /** P-WAKE.1 (ADR-0483): the data root of an engine a wake starts: the desktop app's (LUCID_DATA_ROOT, else its
- *  userData), so it publishes its token-bearing discovery file where the app's own engine does, 0600, and reads
- *  the app's settings. NEVER ~/.omp: a contained lane has read-write on all of it (Windows AppContainer grants it),
- *  so a token published there would let a prompt-injected job lane call the UI-only job routes. Null when the only
- *  root is ~/.omp (no desktop app data on this machine): the wake then starts no engine. */
+ *  userData), so clients find it as the app's engine and it reads the app's settings; only as the desktop app's
+ *  engine, never as one on ~/.omp. Null when the only root is ~/.omp (no desktop app data on this machine): the wake
+ *  then starts no engine. */
 export function wakeDataRoot(env: Env, platform: string = process.platform, home: string = homedir(), exists: (p: string) => boolean = existsSync): string | null {
   const root = herdDataRoot(env, platform, home, exists);
   return sameDir(root, join(home, ".omp"), platform) ? null : root;
@@ -154,7 +153,7 @@ export function wakeEngineSpawn(o: { execPath: string; importMetaDir: string; ex
 
 /** The env of an engine a wake spawns: marked, so its /api/engine/shutdown accepts the wake (and no other engine's
  *  does) and it never serves its token in a page; and rooted at the desktop app's data root (wakeDataRoot), so its
- *  token-bearing discovery file, its settings and its lane holders are the app's, never ~/.omp. */
+ *  discovery folder, its settings and its lane holders are the app's, never those of ~/.omp. */
 export function wakeSpawnEnv(env: Env, dataRoot: string): Env {
   return { ...env, LUCID_DATA_ROOT: dataRoot, LUCID_ENGINE_WAKE_SPAWNED: "1" };
 }
@@ -186,7 +185,7 @@ export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; st
     if (engine) return { engine, stop: null };
   }
   const root = wakeDataRoot(env);
-  if (!root) return null; // no desktop app data: never start an engine that would publish its token in ~/.omp
+  if (!root) return null; // no desktop app data: never start an unattended engine on ~/.omp
   const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
   const a = await attachOrSpawnEngine(wakeSpawnEnv(env, root), spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
   if (!a) return null;

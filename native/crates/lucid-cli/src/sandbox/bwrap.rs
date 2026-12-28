@@ -4,8 +4,8 @@
 //! The Linux backend (`BwrapBackend` of `harness/runs/sandbox_exec.ts`): the start wrapped in bubblewrap.
 //!
 //! System folders read-only, a new `/proc`, `/dev` and `/tmp`, the home folder and the workspace writable,
-//! LUCID's own folders and the start folder read-only, empty folders over omp's daemon folders, and no network
-//! unless a proxy mediates it.
+//! LUCID's own folders and the start folder read-only, the hidden files and the engine folder covered,
+//! empty folders over omp's daemon folders, and no network unless a proxy mediates it.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -49,26 +49,51 @@ fn own(o: &OwnFolders) -> impl Iterator<Item = String> {
         .chain(pairs("--ro-bind", &o.roots))
 }
 
-/// The mounts that put `/dev/null` over each file of `hidden` that exists, at every name the `mounts` show it
-/// under. A file they do not show gets none: bubblewrap would make its folders and its name in the sandbox.
-fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
-    let mut at = Vec::new();
-    for path in hidden.iter().filter(|p| Path::new(p).is_file()) {
-        let real = real_or(path);
-        for mount in mounts.windows(3) {
-            let [flag, from, to] = mount else { continue };
-            if flag.contains("bind")
-                && from == to
-                && let Ok(below) = Path::new(&real).strip_prefix(real_or(from))
-                && let Some(below) = below.to_str()
-            {
-                at.push(join(&[to, below]));
-            }
+/// The names the `mounts` show `path` under.
+fn shown_at(mounts: &[String], path: &str) -> impl Iterator<Item = String> {
+    let real = real_or(path);
+    mounts.windows(3).filter_map(move |mount| {
+        let [flag, from, to] = mount else { return None };
+        if !flag.contains("bind") || from != to {
+            return None;
         }
-    }
-    unique(at)
+        let below = Path::new(&real).strip_prefix(real_or(from)).ok()?;
+        Some(join(&[to, below.to_str()?]))
+    })
+}
+
+/// The mounts that keep each of `hidden` that is a file, and the folder `engine_files`, from the child. Over a
+/// file `/dev/null`, at every name the `mounts` show it under: a file they do not show gets none, as bubblewrap
+/// would make its folders and its name in the sandbox. Over the folder an empty read-only one, at every name the
+/// sandbox has it under.
+fn hide(
+    mounts: &[String],
+    hidden: &[String],
+    engine_files: Option<&str>,
+    home: &str,
+    workspace: &str,
+) -> Vec<String> {
+    let files = hidden
+        .iter()
+        .filter(|p| Path::new(p).is_file())
+        .flat_map(|p| shown_at(mounts, p));
+    let folders = engine_files.into_iter().flat_map(|p| {
+        folder_names(p, home, workspace)
+            .into_iter()
+            .chain(shown_at(mounts, p))
+    });
+    // The files first: bubblewrap cannot make the name of one inside a folder that is read-only by then.
+    unique(files)
         .into_iter()
-        .flat_map(|p| ["--ro-bind".to_owned(), "/dev/null".to_owned(), p])
+        .flat_map(|name| ["--ro-bind".to_owned(), "/dev/null".to_owned(), name])
+        .chain(unique(folders).into_iter().flat_map(|name| {
+            [
+                "--tmpfs".to_owned(),
+                name.clone(),
+                "--remount-ro".to_owned(),
+                name,
+            ]
+        }))
         .collect()
 }
 
@@ -95,12 +120,15 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     ];
     // LUCID's folders as the TypeScript has them, and with the folders only this program adds.
     let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace, &[]);
-    let (mut after_home, after_workspace) = read_only_roots(
-        &kept_read_only(argv, ctx),
-        home,
-        workspace,
-        &ctx.daemon_folders,
-    );
+    // The folders on the way to a covered folder keep their place and name.
+    let covered: Vec<String> = ctx
+        .daemon_folders
+        .iter()
+        .chain(&ctx.engine_files)
+        .cloned()
+        .collect();
+    let (mut after_home, after_workspace) =
+        read_only_roots(&kept_read_only(argv, ctx), home, workspace, &covered);
     // The arguments as written plus the real path of the program, so a link that leads outside the mounts is
     // still visible. A path that is not on this host is not an error.
     let mut host_paths = argv.to_vec();
@@ -166,7 +194,13 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         None => opts.push("--unshare-net".to_owned()),
     }
     // After every mount that could show them.
-    opts.extend(hide(&opts, &ctx.hidden));
+    opts.extend(hide(
+        &opts,
+        &ctx.hidden,
+        ctx.engine_files.as_deref(),
+        home,
+        workspace,
+    ));
     // An empty folder over each of omp's daemon folders, after every mount that could show one.
     let daemons = ctx
         .daemon_folders

@@ -21,13 +21,13 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::repo_root::join_path;
-use lucid_models::engine_discovery::EngineDiscovery;
+use lucid_models::engine_discovery::{EngineDiscovery, discovery_dir, prepare_discovery_dir};
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::attach::{NotUp, Whose, await_engine, end_child, find_engine, first_engine};
-use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform};
+use crate::data_root::{engine_root_on_disk, host_platform, token_dirs};
 use crate::loopback::{Request, encode_component, send};
 use crate::repo::{Env, bun_and_origin};
 
@@ -147,8 +147,8 @@ pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
 }
 
 /// The environment of an engine a wake starts: marked, so its shutdown route accepts the wake, and
-/// rooted at the desktop app's data root, so its discovery file with the token is the app's and never
-/// in `<home>/.omp`.
+/// rooted at the desktop app's data root, so clients find it as the app's engine and it reads the app's
+/// settings.
 pub fn spawn_env(env: &Env, data_root: &str) -> Env {
     let mut env = env.clone();
     env.insert("LUCID_DATA_ROOT".to_owned(), data_root.to_owned());
@@ -235,10 +235,10 @@ pub struct WakeEngine<'a> {
     pub stop: Option<Box<dyn FnOnce() + 'a>>,
 }
 
-/// A verified engine in any discovery folder, else a headless one started from `repo` in the desktop
-/// app's data root. `Ok(None)` when none answers and none can be started: without a desktop app's data
-/// folder no engine is started, since it would publish its token in `<home>/.omp`, and none is while a
-/// value that names a data folder has no full path ([`crate::data_root::relative_value`]).
+/// A verified engine of any data folder ([`token_dirs`]), else a headless one started from `repo` in the
+/// desktop app's data root. `Ok(None)` when none answers and none can be started: none is started without
+/// a desktop app's data folder, while a value that names a data folder has no full path
+/// ([`crate::data_root::relative_value`]), or where it could not publish its file.
 ///
 /// # Errors
 /// Why no engine may be started, as [`find_engine`] says it.
@@ -251,7 +251,7 @@ pub fn attach_here(
         port: d.record.port,
         token: d.token,
     };
-    if let Some(engine) = first_engine(&dirs_on_disk(env, home), &find_engine)? {
+    if let Some(engine) = first_engine(&token_dirs(env, home), &find_engine)? {
         return Ok(Some(WakeEngine {
             engine: found(engine),
             stop: None,
@@ -269,14 +269,20 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
     let Some(root) = engine_root_on_disk(env, home) else {
         return Ok(None);
     };
+    let home = Path::new(home);
     // One more look, as `attachOrSpawnEngine` takes: another wake may have started an engine meanwhile.
-    if let Some(engine) = find_engine(&root)? {
+    let look = discovery_dir(Some(&root), home);
+    if let Some(engine) = find_engine(&look.to_string_lossy())? {
         return Ok(Some(WakeEngine {
             engine: found(engine),
             stop: None,
         }));
     }
     let Some(plan) = engine_spawn_here(env, repo) else {
+        return Ok(None);
+    };
+    // The engine ends when it cannot publish its file, so none is started where it could not.
+    let Ok(dir) = prepare_discovery_dir(Some(&root), home) else {
         return Ok(None);
     };
     let Ok(mut child) = Command::new(&plan.spawn.cmd)
@@ -293,7 +299,8 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
     else {
         return Ok(None);
     };
-    let engine = match await_engine(&mut child, &root, Whose::Any, crate::attach::START_WAIT) {
+    let dir = dir.to_string_lossy();
+    let engine = match await_engine(&mut child, &dir, Whose::Any, crate::attach::START_WAIT) {
         Ok(engine) => found(engine),
         Err(not_up) => {
             end_child(&mut child);
@@ -626,8 +633,8 @@ fn keep_up(
     }
 }
 
-/// [`run`] on this machine: the engines of every data folder, a headless engine started from `repo`
-/// when none answers, and the job store under `home`. Lines go to `out`.
+/// [`run`] on this machine: the engines of every data folder ([`token_dirs`]), a headless engine
+/// started from `repo` when none answers, and the job store under `home`. Lines go to `out`.
 pub fn run_here<S: AsRef<str>>(
     argv: &[S],
     env: &Env,
@@ -877,8 +884,9 @@ mod tests {
             record,
             token: "TOK".to_owned(),
         };
+        let folder = prepare_discovery_dir(Some(&root), &home).expect("token folder");
         lucid_models::engine_discovery::write_discovery(
-            &lucid_models::engine_discovery::discovery_path(Path::new(&root), port),
+            &lucid_models::engine_discovery::discovery_path(&folder, port),
             &published,
         )
         .expect("published");

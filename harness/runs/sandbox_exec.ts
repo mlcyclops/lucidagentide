@@ -40,6 +40,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { engineFilesDir, makeEngineFilesDir } from "../../desktop/engine_discovery.ts"; // ADR-R014
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
 // from here, so this value import is the single direction the cycle runs at module init.
 import { MxcBackend, type MxcHost } from "./sandbox_mxc.ts";
@@ -197,6 +198,9 @@ export interface SandboxCtx {
   /** The folder of this session's own omp daemon (`prepareOmpDaemon`). Seatbelt only: bwrap gives every session an
    *  empty one. Absent on macOS: the contained omp has no daemon. */
   daemonDir?: string;
+  /** ADR-R014: the folder of the engines' token files, which no contained session reaches. Set by wrapForProfile,
+   *  which makes it first; bwrap and Seatbelt cover it. */
+  engineFiles?: string;
   /** P-SANDBOX.9 (ADR-0386): extra dirs the contained child must READ+EXECUTE (the app's own repo tree,
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
    *  AppContainer can read NOTHING its SID was not granted, unlike bwrap/Seatbelt's read-only host view. */
@@ -599,12 +603,18 @@ function between(folder: string, path: string): string[] {
   return parts.map((_, i) => join(folder, ...parts.slice(0, i + 1)));
 }
 
+/** The real path of `p` as `resolve` tells it; for one that does not exist, the real place of its parent joined with
+ *  its name. */
+function placeBy(resolve: (p: string) => string, p: string): string {
+  try { return resolve(p); } catch {
+    const up = dirname(p);
+    return up === p ? p : join(placeBy(resolve, up), basename(p));
+  }
+}
+
 /** The real path of `p`; for one that does not exist, the real place of its parent joined with its name. */
 export function realPlace(p: string): string {
-  try { return realpathSync(p); } catch {
-    const up = dirname(p);
-    return up === p ? p : join(realPlace(up), basename(p));
-  }
+  return placeBy(realpathSync, p);
 }
 
 /** Every name the folder `p` has in a contained session: its real place, and the ways to it through a linked home
@@ -716,7 +726,8 @@ export class BwrapBackend implements SandboxBackend {
     const home = ctx.home ?? homedir();
     const mounted = ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, ctx.workspace];
     const daemons = ompDaemonFolders(home);
-    const own = readOnlyRoots(ctx, home, daemons);
+    const engine = ctx.engineFiles;
+    const own = readOnlyRoots(ctx, home, engine ? [...daemons, engine] : daemons);
     // The literal argv plus argv[0]'s real path, so a symlink whose target sits outside the install
     // root is still mounted. A missing host path is not an error: the literal bind still applies.
     const hostPaths = [...argv];
@@ -768,7 +779,19 @@ export class BwrapBackend implements SandboxBackend {
     } else {
       args.push("--unshare-net");
     }
-    // After every other mount, so none uncovers them.
+    // After every other mount, so none uncovers them. The engines' token files: an empty folder nothing is made in, at
+    // every name it has, the ways to it through each mounted path included (one through a link to a folder above home).
+    if (engine) {
+      const real = realPlace(engine);
+      const names = new Set(folderNames(engine, home, ctx.workspace));
+      args.forEach((option, i) => {
+        const from = args[i + 1], to = args[i + 2];
+        if (!/^--(ro-)?bind(-try)?$/.test(option) || !from || from !== to) return;
+        const rest = relative(realOr(from), real);
+        if (rest.split(/[\\/]/)[0] !== ".." && !isAbsolute(rest)) names.add(join(to, rest));
+      });
+      for (const n of names) args.push("--tmpfs", n, "--remount-ro", n);
+    }
     for (const n of new Set(daemons.flatMap((d) => folderNames(d, home, ctx.workspace)))) args.push("--tmpfs", n);
     // The last mount option: the root holds the folders bwrap makes on the way to each mount, and they keep their names.
     args.push("--remount-ro", "/", "--", ...argv);
@@ -818,9 +841,18 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     if (mediated) lines.push(`(allow network-outbound (subpath ${JSON.stringify(mine)}))`);
   }
   // No folder on the way to a denied one can be renamed, which would give it a name no rule has.
-  const ancestors = new Set<string>();
-  for (const n of denied) for (let up = dirname(n); up !== dirname(up); up = dirname(up)) ancestors.add(up);
-  for (const up of ancestors) lines.push(keep(up));
+  const keepWayTo = (paths: readonly string[]): void => {
+    const ancestors = new Set<string>();
+    for (const n of paths) for (let up = dirname(n); up !== dirname(up); up = dirname(up)) ancestors.add(up);
+    for (const up of ancestors) lines.push(keep(up));
+  };
+  keepWayTo(denied);
+  // The engines' token files (ADR-R014), after every other rule.
+  if (ctx.engineFiles) {
+    const engine = [...new Set([ctx.engineFiles, realPlace(ctx.engineFiles)])];
+    for (const n of engine) lines.push(`(deny file* (subpath ${JSON.stringify(n)}))`);
+    keepWayTo(engine);
+  }
   return lines.join("\n");
 }
 
@@ -1096,6 +1128,38 @@ export type SandboxDecision =
   | { action: "spawn"; plan: SandboxPlan; isolated: boolean; disclosed: boolean }
   | { action: "refuse"; reason: string };
 
+/** Whether one of the two paths is, holds or lies in the other, as Windows compares them: one separator, no case, no
+ *  trailing separator. */
+function windowsOverlap(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((p) => win32Path.normalize(p).replace(/\\+$/, "").toLowerCase()) as [string, string];
+  return x === y || x.startsWith(`${y}\\`) || y.startsWith(`${x}\\`);
+}
+
+/** The engine folder part of wrapForProfile (ADR-R014), for an isolating backend: the context to wrap with, or why the
+ *  start is refused. A Windows container is given folders one by one, the folder of `program` among them, so none it
+ *  is given may be, hold or lie in the folder; the native real path tells a short 8.3 name or a substituted drive as
+ *  the folder it is. bwrap and Seatbelt lay a cover over it, which a workspace or start folder inside it would not
+ *  have. */
+function coverEngineFiles(backend: SandboxBackend["name"], ctx: SandboxCtx, program: string | undefined): { ctx: SandboxCtx } | { reason: string } {
+  const home = ctx.home ?? homedir();
+  const folder = engineFilesDir(home);
+  const windows = backend === "appcontainer" || backend === "mxc";
+  const place = windows ? (p: string) => placeBy(realpathSync.native, p) : realPlace;
+  const real = place(folder);
+  const refused = windows
+    ? [ctx.workspace, ...(ctx.grantRw ?? []), ...(ctx.grantRx ?? []), ctx.tmpDir, ctx.startFolder, program && dirname(program)]
+        .find((p) => p && (windowsOverlap(p, folder) || windowsOverlap(place(p), real)))
+    : [ctx.workspace, ctx.startFolder].find((p) => p && pathCovered(place(p), [real]));
+  if (refused !== undefined) return { reason: `${refused} holds or lies in LUCID's engine folder (${folder}), which the sandbox is never given; choose another folder` };
+  if (windows) return { ctx };
+  try {
+    const engineFiles = makeEngineFilesDir(home);
+    return { ctx: engineFiles === null ? ctx : { ...ctx, engineFiles } };
+  } catch (e) {
+    return { reason: `${e instanceof Error ? e.message : String(e)}; without that folder LUCID's engine files cannot be kept out of the sandbox` };
+  }
+}
+
 /**
  * The single decision point callers use at a spawn site. Owns every fail-closed rule so no caller
  * can accidentally treat "cannot isolate" as "run anyway" (invariant #3).
@@ -1119,5 +1183,7 @@ export function wrapForProfile(o: {
         "refusing rather than running networked (fail-closed)",
     };
   }
-  return { action: "spawn", plan: backend.wrap(o.argv, o.caps, o.ctx), isolated: backend.isolates, disclosed };
+  const covered = backend.isolates ? coverEngineFiles(backend.name, o.ctx, o.argv[0]) : { ctx: o.ctx };
+  if ("reason" in covered) return { action: "refuse", reason: covered.reason };
+  return { action: "spawn", plan: backend.wrap(o.argv, o.caps, covered.ctx), isolated: backend.isolates, disclosed };
 }

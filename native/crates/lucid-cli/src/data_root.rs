@@ -3,6 +3,8 @@
 
 //! Where the desktop app keeps its data and where a running engine is looked for (`herdDataRoot` of
 //! `harness/launcher/herd_cli.ts`; `wakeDiscoveryDirs` and `wakeDataRoot` of `harness/launcher/job_cli.ts`).
+//! An engine publishes its discovery file in the folder of its data folder in `<home>/.lucid-engine`
+//! (ADR-R014, [`token_dirs`]).
 //!
 //! Paths are text joined as Node's `path.join` joins them. The platform, the home folder and the two
 //! folder probes are arguments; [`dirs_on_disk`] and [`engine_root_on_disk`] ask this machine.
@@ -11,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use lucid_base::exe_path::is_fully_qualified;
 use lucid_base::repo_root::join_path;
+use lucid_models::engine_discovery::discovery_dir;
 
 use crate::repo::Env;
 
@@ -98,7 +101,7 @@ fn instance_of(candidate: &str, name: &str) -> bool {
         .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Every folder a running engine is looked for in, in order and each once: [`data_root`], then the data
+/// Every data folder whose engines are looked for, in order and each once: [`data_root`], then the data
 /// folder of every desktop app instance that exists (the app, its `-<port>` instances, the Creator build
 /// and its instances), then `<home>/.omp`. `list` gives the names in the per-user folder. A folder
 /// without a full path is left out, and no other folder takes its place.
@@ -152,10 +155,10 @@ fn same_dir(a: &str, b: &str, platform: &str) -> bool {
     normal(a) == normal(b)
 }
 
-/// The data root of an engine this program starts: the desktop app's ([`data_root`]), so the engine
-/// publishes its discovery file where the app's own engine does. `None` when that is `<home>/.omp`:
-/// an agent in a sandbox may write there, so no token file is published there. `None` too when any of
-/// the values has no full path ([`relative_value`]).
+/// The data root an engine this program starts is given: the desktop app's ([`data_root`]), so it is the
+/// app's engine to every client. `None` when that is `<home>/.omp`: a wake then starts no engine, and a
+/// session's engine keeps its own default. `None` too when any of the values has no full path
+/// ([`relative_value`]).
 pub fn engine_data_root(
     env: &Env,
     platform: &str,
@@ -197,13 +200,28 @@ fn holds_token(name: &str) -> bool {
         .is_some_and(|(_, after)| after.is_empty() || after.starts_with(".tmp-"))
 }
 
-/// The absolute path of every `engine-discovery-*.json` in every folder of [`dirs_on_disk`], and of the
-/// temporary copies beside them. Each may hold an engine's token, so a sandbox hides those listed from its
-/// child. Only regular files are listed: an engine renames its file into place and never makes a link, so
-/// a link or a folder under such a name is not followed or covered. Owner, mode and text do not count.
-/// The folders of an empty environment are listed too, where an app that was started without these
-/// variables keeps its files. A folder that cannot be read adds none, and a file written or replaced
-/// after the call is not covered by it.
+/// The token folder of each folder of [`dirs_on_disk`], where its engines publish their discovery files
+/// (ADR-R014): in the same order, each once. None when the home folder has no full path.
+pub fn token_dirs(env: &Env, home: &str) -> Vec<String> {
+    if !is_fully_qualified(home, host_platform()) {
+        return Vec::new();
+    }
+    let mut once = Vec::new();
+    for data in dirs_on_disk(env, home) {
+        let dir = discovery_dir(Some(&data), Path::new(home))
+            .to_string_lossy()
+            .into_owned();
+        if !once.contains(&dir) {
+            once.push(dir);
+        }
+    }
+    once
+}
+
+/// The files of engines from before ADR-R014, which published in the data folders: the absolute path of
+/// every regular file `engine-discovery-*.json` in every folder of [`dirs_on_disk`], and of the temporary
+/// copies beside them. A sandbox hides them from its child. The folders of an empty environment are listed
+/// too, where an app that was started without these variables keeps its files.
 pub fn discovery_files(env: &Env, home: &str) -> Vec<PathBuf> {
     let mut dirs = dirs_on_disk(env, home);
     for dir in dirs_on_disk(&Env::new(), home) {

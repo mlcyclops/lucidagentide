@@ -45,7 +45,7 @@ struct Rig {
     engine: Option<(Env, EngineKind)>,
     /// The line of an attach after which the session does not start.
     refusal: Option<&'static str>,
-    /// The discovery file the engine of the attach writes.
+    /// A token file that appears while the session attaches.
     published: Option<PathBuf>,
     ended: Result<Ended, &'static str>,
     calls: RefCell<Vec<Launch>>,
@@ -632,7 +632,7 @@ fn without_a_bun_omp_starts_as_it_is_and_a_projects_env_file_cannot_set_what_onl
 }
 
 #[test]
-fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too() {
+fn the_sandbox_hides_the_token_files_of_the_data_folders_one_written_during_the_attach_too() {
     for (label, run) in RUNS {
         let mut rig = Rig::new("hidden");
         rig.sandbox = Ok(bwrap());
@@ -643,7 +643,7 @@ fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too(
         for file in [&running, &other] {
             std::fs::write(file, "{}").expect("file");
         }
-        // A headless engine publishes its file while the session attaches.
+        // An engine from before ADR-R014 publishes its file while the session attaches.
         let started = omp.join("engine-discovery-4318.json");
         rig.engine = Some((Env::new(), HEADLESS));
         rig.published = Some(started.clone());

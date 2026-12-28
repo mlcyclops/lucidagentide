@@ -15,7 +15,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/build_flavor.ts` | `71b2a0bf5cdeb7f4732bf048a7588cacd9ee0e40` | `8f8d3229f6` |
 | `desktop/crash_dumps.ts` | `463852c8d9b5daff00e2b5e68701fecef5789fce` | `8f8d3229f6` |
 | `desktop/dev.ts` | not ported: named for who writes the discovery files | |
-| `desktop/engine_discovery.ts` | `d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220` | `8f8d3229f6` |
+| `desktop/engine_discovery.ts` | `69915073a5b231b42215ab16113f62d31e55d12a` | `8f8d3229f6` |
 | `desktop/engine_launch.ts` | `3a1b80b4a90c66b7b2c8ed0ccf782ab7fd2a56b5` | `8f8d3229f6` |
 | `desktop/gpu_watchdog.ts` | `817885bb9a120c852c436fabc8b994b9c1380343` | `8f8d3229f6` |
 | `desktop/leftover_reaper.ts` | `ce1d0702b22473b7d1f4c5e6f0a2e900526e7b4f` | `8f8d3229f6` |
@@ -121,7 +121,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `leftover_reaper.ts` | whole file | `lucid_base::leftover_reaper` |
 | `system32Exe`, `powershellExe` | `exe_path.ts:87`, `:93` | `engine::system32_exe`, `powershell_exe` |
 | Parent watchdog config and liveness rule (engine side) | `parent_watch.ts:42`, `:63` | `parent_watch::parent_watch_config`, `parent_alive` |
-| Discovery dirs, paths, parse, group, list, verify, prune | `engine_discovery.ts:59-240` | `discovery::*` |
+| Discovery paths, parse, group, list, verify, prune | `engine_discovery.ts` | `discovery::*` |
+| Discovery folders in `~/.lucid-engine` (ADR-R014) | `engine_discovery.ts` | not in this unit: `lucid_models::engine_discovery` |
 | Discovery and nonce record writes (engine side) | `engine_discovery.ts:115`, `:128` | not in this unit: engine (dev.ts) |
 | Run ledger parse, write, clean marking | `run_ledger.ts` | not in this unit: `os` (uses `lucid_base::run_ledger::EngineRecord`) |
 | Last-session file, recovery body validation, incident view | `engine_recovery.ts` | not in this unit: engine (dev.ts routes) |

@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ChannelProofError, engineFetch } from "../../harness/omp/engine_channel.ts";
-import { listDiscoveries } from "../engine_discovery.ts";
+import { discoveryDir, listDiscoveries } from "../engine_discovery.ts";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) { console.error("  \u2717 " + msg); throw new Error(msg); }
@@ -70,11 +70,12 @@ const baseEnv: Record<string, string | undefined> = { ...process.env, LUCID_DATA
 delete baseEnv.LUCID_MAIN_TOKEN; // headless: no Electron main
 const engine = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...baseEnv, PORT: String(enginePort) }, stdout: "ignore", stderr: "ignore" });
 
+const published = discoveryDir({ LUCID_DATA_ROOT: dataRoot }, home);
 let code = 1;
 try {
   const deadline = Date.now() + 45_000;
-  while (listDiscoveries(dataRoot).length === 0 && Date.now() < deadline) await Bun.sleep(200);
-  const disc = listDiscoveries(dataRoot)[0]?.discovery;
+  while (listDiscoveries(published).length === 0 && Date.now() < deadline) await Bun.sleep(200);
+  const disc = listDiscoveries(published)[0]?.discovery;
   assert(disc && disc.pid === engine.pid, `the headless engine is up on ${enginePort} and published its discovery file`);
 
   console.log("\n[1] the real launcher attaches");
@@ -117,8 +118,8 @@ try {
   engine.kill("SIGTERM");
   const stopped = await Promise.race([engine.exited.then(() => true), Bun.sleep(15_000).then(() => false)]);
   if (!stopped) engine.kill("SIGKILL");
-  if (code === 0) assert(stopped && listDiscoveries(dataRoot).length === 0, "engine exited and removed its discovery file");
-  for (const d of [dataRoot, home, workspace]) rmSync(d, { recursive: true, force: true });
+  if (code === 0) assert(stopped && listDiscoveries(published).length === 0, "engine exited and removed its discovery file");
+  for (const d of [dataRoot, workspace]) rmSync(d, { recursive: true, force: true });
 }
 if (code === 0) {
   console.log("\n[6] an engine lucid started stops itself once its last client is gone (a killed launcher too)");
@@ -126,10 +127,11 @@ if (code === 0) {
   const own = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...baseEnv, LUCID_DATA_ROOT: root, PORT: String(enginePort), LUCID_TUI_SPAWNED: "1" }, stdout: "ignore", stderr: "ignore" });
   const clientA = Bun.spawn(["sleep", "300"]);
   const clientB = Bun.spawn(["sleep", "300"]);
+  const ownFiles = discoveryDir({ LUCID_DATA_ROOT: root }, home);
   try {
     const deadline = Date.now() + 45_000;
-    while (listDiscoveries(root).length === 0 && Date.now() < deadline) await Bun.sleep(200);
-    const d = listDiscoveries(root)[0]!.discovery;
+    while (listDiscoveries(ownFiles).length === 0 && Date.now() < deadline) await Bun.sleep(200);
+    const d = listDiscoveries(ownFiles)[0]!.discovery;
     const at = (pid: number) => fetch(`http://127.0.0.1:${d.port}/api/tui/attach`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": d.token }, body: JSON.stringify({ pid }) }).then((r) => r.json() as Promise<{ clientId: string }>);
     const a = await at(clientA.pid);
     await at(clientB.pid);
@@ -146,4 +148,5 @@ if (code === 0) {
   }
   console.log("\nP-CLI.1 demo passed.");
 }
+rmSync(home, { recursive: true, force: true });
 process.exit(code);

@@ -333,13 +333,18 @@ Deviations from the TypeScript:
   only elsewhere is a refusal.
 - The bwrap probe runs an absolute `true` (found the same way, else `/usr/bin/true` or `/bin/true`); without one
   the answer is a refusal. Both probes run with `/` as working folder.
-- `SandboxCtx.hidden` names files the child is kept from reading and writing; the TypeScript has no such list.
-  bubblewrap puts `/dev/null` over each one that exists at the start, at every name a mount shows it under, after
-  every such mount. A file no mount shows gets no cover, which would show its name. It does not cover a file that appears later, nor one put in a hidden file's place by a rename while the child runs.
-  Seatbelt denies `file-read*` and `file-write*` on each name after the allows, and the removal or renaming of the
-  folders above it; a file that is not there at the start is covered under the name as given. A relative path, a
-  path that ends in `/`, and anything that exists and is not a regular file are a refusal. The passthrough hides
-  nothing. With an empty list the plan is unchanged.
+- `SandboxCtx.hidden` names files the child is kept from reading and writing. A run that starts omp puts the token
+  files of engines from before ADR-R014 there. bubblewrap puts `/dev/null` over each one, at every name a mount
+  shows it under, after every such mount. Seatbelt denies `file-read*` and `file-write*` on each name after the
+  allows, and the removal or renaming of the folders above it. A relative path, a path that ends in `/`, and
+  anything that exists and is not a regular file are a refusal.
+- The folder of the engines' token files, `<home>/.lucid-engine`, is covered for the whole run, whatever is written
+  in it later, as in the TypeScript, byte for byte (ADR-R014). For a contained start `wrap_for_profile` makes it
+  and names it in `SandboxCtx.engine_files`. It refuses when the folder cannot be made, when a file or a link has
+  its name, and when the workspace or the start folder is or lies in it. bubblewrap puts an empty read-only folder over it at
+  every name a mount shows it under and every name the home folder and the workspace reach it by; the folders on
+  the way to it keep their place and name. Seatbelt denies every file operation on it. Without a home folder there
+  is nothing to cover. The passthrough covers nothing.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
   that is the home folder or holds it is left out. Bubblewrap mounts such a folder only where the TypeScript's
@@ -397,9 +402,18 @@ from what differs:
 5. a sandbox that does not start while PATH has another program that is not run is refused;
 6. the folder of a program inside the home folder is read-only.
 
-A managed policy that is present and cannot be used requires isolation on both sides. `SandboxCtx.hidden` is not
-in the grid, because the TypeScript has no counterpart. `native/fixtures/lucid-cli/sandbox_export.test.ts`
-(`bun test`) fails when `sandbox.json` is not what the TypeScript builds today.
+A managed policy that is present and cannot be used requires isolation on both sides. The files of
+`SandboxCtx.hidden` are not in the grid.
+`native/fixtures/lucid-cli/sandbox_export.test.ts` (`bun test`) fails when `sandbox.json` is not what the TypeScript
+builds today.
+
+The folder of the engines' token files: the bwrap and Seatbelt rows of `covered` in `sandbox.json` (starts over
+home folders that are on disk, with what `wrapForProfile` decides for them) have to equal what `wrap_for_profile`
+decides, byte for byte; the AppContainer rows have no counterpart. `src/sandbox/tests.rs` holds the cover and the
+refusals on every Unix. `tests/sandbox_bwrap.rs` runs a program while token files are written, new and over old
+ones: it reads none, changes nothing in the folder and renames neither it nor a folder on the way, for a home folder
+that is plain, a link, the workspace, below the workspace, or without the folder before the start. `tests/run.rs`
+does the same with the built program, and a second session finds nothing the first one wrote.
 
 ## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
 
@@ -410,6 +424,18 @@ check and the engine's command line are `lucid_models::engine_discovery` and `lu
 HTTP is `src/loopback.rs`: one HTTP/1.0 request to `127.0.0.1` over `std::net`, with one deadline for the whole
 exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. Both read the reply with
 `engine_discovery::parse_http_reply`, a narrower reader than Bun's `fetch`. No dependency was added for it.
+
+Where an engine is looked for (ADR-R014): an engine publishes `engine-discovery-<port>.json` in
+`<home>/.lucid-engine/<key>/`, the key made of the real path of its data folder. A session and `job wake` search the
+data folders in the order of `data_root::dirs_on_disk`, each through its key (`data_root::token_dirs`). A token file
+in a data folder or in `~/.omp` is not read: its engine is neither asked nor joined. Those old places have one use
+left: `data_root::discovery_files` lists their regular files `engine-discovery-*.json`, of the searched and the
+default data folders, and the `.json.tmp-*` copies a cut-off write leaves, for a contained start to hide.
+
+An engine that a lucid command started ends when it cannot publish its file. So before it starts one, and only then,
+the program makes the data folder and the key folder and a file in it (`engine_discovery::prepare_discovery_dir`),
+where the TypeScript starts its engine and sees it end. Where that fails nothing is started: a session starts without
+the engine's tools after one line that names the folder, and `job wake` exits 1.
 
 Names (ADR-R012 point 10), both ends in the same change:
 
@@ -497,8 +523,6 @@ Deviations from the TypeScript:
   `jobs` of the wrong type ends it that way, and so does a `running` entry or job entry of the wrong type (a number,
   a text, a list, a boolean or null where the watch reads a text or an object), a job without an `id` that is a text or whose
   truthy `maxMinutes` is no number, and a wake reply's `fireAt` that is no number. A missing value stays as it is.
-- `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
-  folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object stop the session's start. The TypeScript takes a list as "nothing
   is on".
 - A reply that is not JSON and does not start as an object: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
@@ -583,10 +607,9 @@ Deviations from the TypeScript:
 - Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) an omp that is a Bun script is not
   started. Any other omp starts by its own launcher, after the check of the env files of the folders it works in,
   as the compiled TypeScript launcher does.
-- A contained start hides the `engine-discovery-*.json` files that are there when omp starts, in the folders an
-  engine is looked for in (`data_root::discovery_files`), which may hold an engine's token. The list is made when
-  the sandbox plan is, after the attach, so it holds the file of an engine this start has just started. A file
-  written or replaced after that is not hidden. The TypeScript hides none.
+- A contained start covers `<home>/.lucid-engine` for the whole run (under Sandbox). It also hides the
+  `engine-discovery-*.json` files of engines from before ADR-R014 in the folders an engine is looked for in
+  (`data_root::discovery_files`).
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
   runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
   Only those inside the home folder or the workspace are, by name and by real path: the sandbox shows them already.

@@ -1338,11 +1338,11 @@ class Backend {
       throw new Error(`The agent was not started: ${this.sandboxExecBlock}`);
     }
     const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
-    if (d.action === "refuse") { // unreachable for trusted-local caps, but never assume: fail closed
+    if (d.action === "refuse") {
       this.sandboxExecBlock = d.reason;
-      setSandboxState({ backend: res.backend.name, isolated: res.backend.isolates, disclosed: res.disclosed, platform: process.platform, execBlocked: d.reason, proxied: false, at });
+      setSandboxState({ backend: null, isolated: false, disclosed: false, platform: process.platform, execBlocked: d.reason, proxied: false, at });
       console.error(`[sandbox] FAIL-CLOSED: ${d.reason} - exec is BLOCKED for this session (ADR-0157).`);
-      return { cmd: argv[0]!, args: argv.slice(1), env: {}, contained: false };
+      throw new Error(`The agent was not started: ${d.reason}`);
     }
     // P-SANDBOX.10 (ADR-0387): presence and a stdio round trip are not "chat works". Before committing
     // to the AppContainer, prove the REAL runtime boots through the SAME wrap. A failure keeps chat up on

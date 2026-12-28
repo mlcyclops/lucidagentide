@@ -18,8 +18,8 @@ use super::daemon;
 use super::folders::dirname;
 use super::tests::{golden, list, plan_of, text};
 use super::{
-    Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
-    resolve_backend, wrap_for_profile,
+    Backend, Located, ProfileCaps, ResolveOpts, Resolved, SandboxCtx, SandboxDecision, SandboxPlan,
+    SandboxProxy, resolve_backend, wrap_for_profile,
 };
 use crate::repo::Env;
 
@@ -377,6 +377,7 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        engine_files: None,
         daemon_folders: daemon::folders(&Env::new(), &text(&case["ctx"]["home"])),
         daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
@@ -487,8 +488,10 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
 }
 
 /// The layout of `sandbox_export.ts` with links: the home folder is a link, the program is a link to a file
-/// elsewhere in the home folder, and LUCID's folder is named by a link too. Made again when it is gone, and left
-/// in place: another run of this test or of the exporter may be using it.
+/// elsewhere in the home folder, and LUCID's folder is named by a link too. Beside it what `covered` needs: a key
+/// folder in the engine folder with a link to it, a home with a file where the engine folder goes and one with a
+/// link there. Made again when it is gone, and left in place: another run of this test or of the exporter may be
+/// using it.
 #[cfg(target_os = "linux")]
 fn linked_layout() -> &'static str {
     use std::os::unix::fs::symlink;
@@ -500,17 +503,24 @@ fn linked_layout() -> &'static str {
         "disk/u/.bun/bin",
         "disk/u/start",
         "ws",
+        "disk/u/.lucid-engine/0123456789abcdef",
+        "file-home",
+        "link-home",
     ] {
         std::fs::create_dir_all(format!("{ROOT}/{dir}")).expect("folder");
     }
-    let file = format!("{ROOT}/disk/u/tools/omp");
-    if !std::path::Path::new(&file).exists() {
-        std::fs::write(&file, "").expect("file");
+    for file in ["disk/u/tools/omp", "file-home/.lucid-engine"] {
+        let file = format!("{ROOT}/{file}");
+        if !std::path::Path::new(&file).exists() {
+            std::fs::write(&file, "").expect("file");
+        }
     }
     for (to, at) in [
         ("disk/u", "home"),
         ("disk/u/src/lucid", "lucid"),
         ("../../tools/omp", "disk/u/.bun/bin/omp"),
+        ("disk/u/.lucid-engine/0123456789abcdef", "inside"),
+        ("../disk/u/tools", "link-home/.lucid-engine"),
     ] {
         match symlink(to, format!("{ROOT}/{at}")) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {at}: {e}"),
@@ -518,6 +528,36 @@ fn linked_layout() -> &'static str {
         }
     }
     ROOT
+}
+
+// Starts over home folders that are on disk, which hold the folder of the engines' token files: what
+// wrap_for_profile decides is what the TypeScript decides, byte for byte. The AppContainer rows have no
+// counterpart here.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
+    linked_layout();
+    let golden = golden();
+    let cases = golden["covered"].as_array().expect("covered");
+    assert_eq!(cases.len(), 43);
+    let mut compared = 0;
+    for case in cases {
+        let backend = match case["backend"].as_str() {
+            Some("bwrap") => Backend::Bwrap(super::bwrap::PROGRAM.to_owned()),
+            Some("seatbelt") => Backend::Seatbelt(super::seatbelt::PROGRAM.to_owned()),
+            Some("appcontainer") => continue,
+            other => panic!("backend {other:?}"),
+        };
+        let resolution = Ok(Resolved {
+            backend,
+            disclosed: false,
+        });
+        let argv = list(&case["argv"]);
+        let rust = wrap_for_profile(&argv, caps_of(case), &ctx_of(case), &resolution);
+        assert_eq!(rust, decision_of(&case["decision"]), "{case}");
+        compared += 1;
+    }
+    assert_eq!(compared, 33);
 }
 
 // Real paths that differ from the names: the plans for a home folder that is a link, a program that is a link,

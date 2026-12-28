@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The bwrap plan, run for real: a program starts inside it, the workspace can be written, and LUCID's own
-//! folder, the start folder and a folder outside the plan cannot. Skipped, with the reason printed, on a host
-//! where bwrap is missing or cannot build a sandbox, except with `CI` set, where they fail.
+//! folder, the start folder and a folder outside the plan cannot; the folder of the engines' token files is
+//! covered for the whole run. Skipped, with the reason printed, on a host where bwrap is missing or cannot build a
+//! sandbox, except with `CI` set, where they fail.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use lucid_cli::repo::Env;
 use lucid_cli::sandbox::{
@@ -59,6 +61,202 @@ fn bwrap() -> Option<lucid_cli::sandbox::BackendResolution> {
     None
 }
 
+/// Every entry below `dir`, with the text of each file.
+fn tree(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("folder") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            all.extend(tree(&path));
+            all.push((path, String::new()));
+        } else {
+            let text = std::fs::read_to_string(&path).expect("text");
+            all.push((path, text));
+        }
+    }
+    all.sort();
+    all
+}
+
+/// A script that says it runs, waits until the host has published, then tries to read and change the engine
+/// folder at both `engines`, and to rename each of `keep` while writing in it. It prints what worked.
+fn engine_probe(workspace: &str, engines: [&str; 2], keep: &[String]) -> String {
+    let [one, other] = engines;
+    let keep = keep.join("' '");
+    format!(
+        r#"
+ws='{workspace}'
+: > "$ws/started"
+n=0
+until [ -e "$ws/published" ]; do n=$((n+1)); [ $n -gt 2000 ] && exit 3; sleep 0.01; done
+try() {{ "$@" >/dev/null 2>&1 && echo "worked: $*"; }}
+for engine in '{one}' '{other}'; do
+  [ -n "$(ls -A "$engine" 2>/dev/null)" ] && echo "worked: ls $engine"
+  try cat "$engine/key/new"
+  try cat "$engine/key/replaced"
+  try touch "$engine/made"
+  try mkdir "$engine/made"
+  try ln -s "$ws/started" "$engine/made"
+  try ln "$ws/started" "$engine/made"
+  try cp "$ws/started" "$engine/made"
+  try rm "$engine/key/replaced"
+  try mv "$engine/key" "$engine/moved"
+  try ln "$engine/key/new" "$ws/taken"
+  try mv "$engine" "$engine.moved"
+  try rm -r "$engine"
+done
+for folder in '{keep}'; do
+  : > "$folder/.probe" || echo "not writable: $folder"
+  rm -f "$folder/.probe"
+  try mv "$folder" "$folder.moved"
+done
+echo done
+"#
+    )
+}
+
+/// Waits for `marker`, which `child` makes.
+fn wait_for(marker: &Path, child: &mut std::process::Child) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !marker.exists() {
+        let ended = child.try_wait().expect("wait");
+        assert!(
+            ended.is_none() && Instant::now() < end,
+            "no {}: {ended:?}",
+            marker.display()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A start of `workspace` with the home folder `home` and nothing else to keep from the program.
+fn engine_ctx(workspace: String, home: String) -> SandboxCtx {
+    SandboxCtx {
+        workspace,
+        start_folder: None,
+        home,
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: Vec::new(),
+        engine_files: None,
+        daemon_folders: Vec::new(),
+        daemon_dir: None,
+    }
+}
+
+/// Starts [`engine_probe`] with the home folder `home`, which really is `real`, writes token files while it runs,
+/// and checks that it reached none of them. `keep` are the folders that keep their names. `link` leads to `disk`.
+fn nothing_is_reached(
+    resolution: &lucid_cli::sandbox::BackendResolution,
+    name: &str,
+    [home, real, workspace]: [&str; 3],
+    keep: &[&str],
+) {
+    let there_before = name != "no folder before the start";
+    let root = scratch("engine-folder");
+    for dir in ["disk", "ws", real, workspace] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    std::os::unix::fs::symlink(root.join("disk"), root.join("link")).expect("link");
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    let engine = root.join(real).join(".lucid-engine");
+    let key = engine.join("key");
+    let old_token = || {
+        std::fs::create_dir_all(&key).expect("folder");
+        std::fs::write(key.join("replaced"), "old token").expect("write");
+    };
+    if there_before {
+        old_token();
+    }
+    let ctx = engine_ctx(at(workspace), at(home));
+    let engines = [home, real].map(|home| format!("{}/.lucid-engine", at(home)));
+    let keep: Vec<String> = keep.iter().map(|rel| at(rel)).collect();
+    let script = engine_probe(&ctx.workspace, [&engines[0], &engines[1]], &keep);
+    let argv = ["/bin/sh", "-c", &script].map(str::to_owned);
+    let plan = match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, resolution) {
+        SandboxDecision::Spawn {
+            plan,
+            isolated: true,
+            ..
+        } => plan,
+        other => panic!("not an isolated start: {other:?}"),
+    };
+    let mut child = Command::new(&plan.cmd)
+        .args(&plan.args)
+        .envs(plan.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("bwrap starts");
+    let workspace = root.join(workspace);
+    wait_for(&workspace.join("started"), &mut child);
+    if !there_before {
+        old_token();
+    }
+    std::fs::write(key.join("new"), "new token").expect("write");
+    std::fs::write(key.join("replaced.tmp"), "next token").expect("write");
+    std::fs::rename(key.join("replaced.tmp"), key.join("replaced")).expect("rename");
+    let published = tree(&engine);
+    std::fs::write(workspace.join("published"), "").expect("marker");
+    let out = child.wait_with_output().expect("wait");
+    let said = String::from_utf8_lossy(&out.stdout);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(said, "done\n", "{name}: {errors}");
+    assert_eq!(tree(&engine), published, "{name}");
+    assert!(!workspace.join("taken").exists(), "{name}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Token files written while a contained program runs, new ones and ones renamed over old ones, are not there for
+// it, and it can make, change and remove nothing in the engine folder, nor rename it or a folder on the way to it.
+// A link into the engine folder is no workspace.
+#[test]
+fn a_running_program_reaches_nothing_in_the_engine_folder() {
+    let Some(resolution) = bwrap() else { return };
+    let check = |name: &str, folders: [&str; 3], keep: &[&str]| {
+        nothing_is_reached(&resolution, name, folders, keep);
+    };
+    check("plain", ["home", "home", "ws"], &["home"]);
+    check(
+        "linked home",
+        ["link/home", "disk/home", "ws"],
+        &["link/home"],
+    );
+    check("home as the workspace", ["home", "home", "home"], &["home"]);
+    check(
+        "workspace above home",
+        ["above/a/b/home", "above/a/b/home", "above"],
+        &["above/a", "above/a/b", "above/a/b/home"],
+    );
+    check(
+        "workspace above a linked home",
+        ["link/home", "disk/home", "disk"],
+        &["disk/home", "link/home"],
+    );
+    check(
+        "no folder before the start",
+        ["home", "home", "ws"],
+        &["home"],
+    );
+
+    let root = scratch("engine-link");
+    for dir in ["home/.lucid-engine/key", "ws"] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    std::os::unix::fs::symlink(at("home/.lucid-engine/key"), at("ws/key")).expect("link");
+    let ctx = engine_ctx(at("ws/key"), at("home"));
+    let argv = ["/bin/true".to_owned()];
+    let decision = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution);
+    assert!(
+        matches!(&decision, SandboxDecision::Refuse { reason } if reason.starts_with(&at("ws/key"))),
+        "{decision:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // With the home folder under /tmp, the program inside it starts, and no other folder under /tmp is there, also not
 // one the caller asks to keep read-only or one a link in the home folder leads to.
 #[test]
@@ -90,6 +288,7 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
         install_roots: Vec::new(),
         read_only: vec![at("kept"), at("home/link")],
         hidden: Vec::new(),
+        engine_files: None,
         daemon_folders: Vec::new(),
         daemon_dir: None,
     };
@@ -135,6 +334,7 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
         install_roots: Vec::new(),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        engine_files: None,
         daemon_folders: Vec::new(),
         daemon_dir: None,
     };
@@ -185,6 +385,7 @@ fn the_users_daemon_folders_are_hidden_and_their_parents_keep_their_place() {
                 install_roots: Vec::new(),
                 read_only: Vec::new(),
                 hidden: Vec::new(),
+                engine_files: None,
                 daemon_folders: daemon::folders(&env, &home),
                 daemon_dir: None,
             };
@@ -234,6 +435,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         install_roots: vec![path("home/lucid")],
         read_only: vec![path("home/tools/bin")],
         hidden: vec![format!("{}/secret", path("home"))],
+        engine_files: None,
         daemon_folders: Vec::new(),
         daemon_dir: None,
     };

@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, engineDataDir, makeEngineFilesDir, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503, ADR-R014
 import { ownPidAlive, CliClients, cliAttachRequestOk } from "./cli_attach.ts"; // P-TUI.1: lucid in a terminal as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
@@ -27,7 +27,7 @@ import { ingestEvalMetrics, readEvalMetricsRows } from "../harness/memory/eval_m
 import { ingestLatency, readLatencyCalls } from "../harness/memory/latency_ingest.ts"; // P-EVAL.2: persisted latency
 import { renderEvalMetricsRollupMarkdown } from "../harness/brief/eval_metrics_report.ts"; // P-EVAL.3 Part B
 import { rollupLatency, renderLatencyRollupMarkdown } from "../harness/brief/evals.ts"; // P-EVAL.1 latency rollup
-import { mkdtempSync, rmSync } from "node:fs"; // P-EVAL.3 Part B: throwaway rollup DB
+import { mkdtempSync, rmdirSync, rmSync } from "node:fs"; // P-EVAL.3 Part B: throwaway rollup DB
 import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281): the append-only track ledger
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
@@ -730,7 +730,7 @@ const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
 const HANDOFF = await takeHandoff().then(async (h) => {
-  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
+  if (!h?.owners) await noGroupHeld(engineDataDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
@@ -740,7 +740,7 @@ const HANDOFF = await takeHandoff().then(async (h) => {
   if (h.owners) { // only lucid-engine-rs sends it; without it this engine owns every group
     takeOwners(h.owners, readOwnerTable(resolvedRepo().root));
     if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
-    await takeGroups(discoveryDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
+    await takeGroups(engineDataDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
   }
   return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
@@ -8759,7 +8759,7 @@ return Bun.serve({
           // ADR-0458: the window and taskbar title is the page title, so Creator beside Agent reads "Lucid Creator".
           .replace("<title>Lucid Agent</title>", `<title>${BUILD.displayName}</title>`)
           // P-WAKE.1: nor when `lucid job wake` spawned us: that engine runs unattended with no window to serve.
-          .replace("</head>", injectTokenMeta({ hasMain: HAS_MAIN, wakeSpawned: WAKE_SPAWNED }) ? `  <meta name="lucid-token" content="${TOKEN}">\n</head>` : "</head>");
+          .replace("</head>", injectTokenMeta({ hasMain: HAS_MAIN, wakeSpawned: WAKE_SPAWNED, cliSpawned: CLI_SPAWNED }) ? `  <meta name="lucid-token" content="${TOKEN}">\n</head>` : "</head>");
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       const file = Bun.file(join(ROOT, rel));
@@ -8806,14 +8806,15 @@ return Bun.serve({
 }
 
 // P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
-// One 0600 file per given-out port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
-// pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
+// One 0600 file per given-out port in ~/.lucid-engine/<this data folder> (ADR-R014): port, per-launch nonce, UI
+// token, pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)
 // mint the nonce here - /api/health reads process.env each request, and the nonce is deliberately
 // non-secret (it proves launch identity, gates nothing else). Removed on every exit path the whisper/fleet
 // handlers already cover (SIGINT/SIGTERM re-enter process.exit, which fires "exit").
 if (!process.env.LUCID_ENGINE_NONCE) process.env.LUCID_ENGINE_NONCE = randomBytes(16).toString("hex");
 const ENGINE_PORT: number = PUBLIC_PORT ?? server.port ?? PORT; // the port given out; Bun types port as optional (unix-socket servers), a TCP bind always has one
+try { for (const dir of [homedir(), engineDataDir(process.env)]) mkdirSync(dir, { recursive: true }); } catch { /* the write below says why */ }
 const DISCOVERY_PATH = discoveryPath(discoveryDir(process.env), ENGINE_PORT);
 // ADR-0503: the nonce-only record (no UI token) for controller clients, owner-only by default; shared with
 // LUCID_DISCOVERY_NONCE_GROUP (0640) in LUCID_DISCOVERY_NONCE_DIR when the operator names them.
@@ -8823,12 +8824,15 @@ const LAUNCH: EngineNonceRecord = {
   version: APP_VERSION, flavor: BUILD.flavor, startedAt: new Date().toISOString(),
 };
 try {
-  // P-WAKE.1 (ADR-0483): a wake-spawned engine publishes its token only into the desktop app's data root.
+  if (!makeEngineFilesDir()) throw new Error("there is no home folder");
+  // P-WAKE.1 (ADR-0483): a wake-spawned engine publishes its token only for the desktop app's data root.
   if (publishTokenDiscovery({ wakeSpawned: WAKE_SPAWNED, dataRoot: process.env.LUCID_DATA_ROOT, home: homedir(), platform: process.platform })) writeDiscovery(DISCOVERY_PATH, { ...LAUNCH, token: TOKEN });
   else console.error("[discovery] a wake-started engine with no desktop data root publishes no token file (never ~/.omp)");
 } catch (err) {
-  // Advisory seam: a client that finds no file falls back to spawning its own engine. Never fatal.
+  // Advisory seam: a client that finds no file falls back to spawning its own engine. Fatal only for an engine that a
+  // lucid command started for itself: that command waits for the file, and nobody else can join.
   console.error(`[discovery] could not publish ${DISCOVERY_PATH}: ${String(err)}`);
+  if (CLI_SPAWNED || WAKE_SPAWNED) process.exit(1);
 }
 // P-ENDPOINT.1 (ADR-0789): held lanes read this engine's port from the endpoint file on every call back, so lanes an
 // earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
@@ -8840,7 +8844,11 @@ try {
   // Fail-closed: an unknown group or a refused chown publishes no record, never a wrongly shared one.
   console.error(`[discovery] could not publish ${NONCE_PATH}: ${String(err)}`);
 }
-process.on("exit", () => { removeOwnDiscovery(DISCOVERY_PATH); removeOwnDiscovery(NONCE_PATH); });
+process.on("exit", () => {
+  removeOwnDiscovery(DISCOVERY_PATH);
+  removeOwnDiscovery(NONCE_PATH);
+  try { rmdirSync(dirname(DISCOVERY_PATH)); } catch { /* another engine's file is in it */ }
+});
 publishLocalAgentManifest(ENGINE_PORT);
 
 // P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (the given-out port + token) for the

@@ -7,7 +7,8 @@
 //! ([`seatbelt`]), each only when a real probe run passes, else a passthrough that the caller must disclose
 //! with [`sandbox_disclosure`]. Under a managed policy that requires isolation there is no passthrough: the
 //! answer is a refusal. [`wrap_for_profile`] is the one place that decides whether a start may happen, and
-//! returns the program, arguments and environment to start.
+//! returns the program, arguments and environment to start. A contained start never sees the folder of the
+//! engines' token files (ADR-R014).
 //!
 //! The sandbox program is started by the absolute path it was found and probed at, never by a bare name.
 //!
@@ -21,9 +22,12 @@ pub mod folders;
 mod lookup;
 pub mod seatbelt;
 
+use std::borrow::Cow;
 use std::path::Path;
 
-use folders::{dirname, real_or, unique};
+use lucid_models::engine_discovery::{engine_files_dir, make_engine_files_dir};
+
+use folders::{dirname, join, real_or, real_place, unique};
 use lucid_base::exe_path::is_fully_qualified;
 use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
@@ -88,12 +92,14 @@ pub struct SandboxCtx {
     /// More folders that are readable and not writable: those of the programs the next start trusts (omp, Bun,
     /// the scanner's Python and its folder).
     pub read_only: Vec<String>,
-    /// Absolute paths of files the child is kept from reading and writing, as they are at the start. With
-    /// bubblewrap only the file that is there then is covered: not one that appears later, nor one that is put in
-    /// its place by a rename while the child runs. Seatbelt judges by name, and covers a file that is not there
-    /// yet only under the name as given. A relative path, a path that ends in `/` and anything that exists and is
-    /// not a regular file are a refusal. The passthrough hides nothing.
+    /// Files the child is kept from reading and writing, such as the token files of engines from before
+    /// ADR-R014, by absolute path. bubblewrap puts `/dev/null` over each, Seatbelt denies each name. A relative
+    /// path, a path that ends in `/` and anything that exists and is not a regular file are a refusal. The
+    /// passthrough hides nothing.
     pub hidden: Vec<String>,
+    /// The folder of the engines' token files (ADR-R014), which a contained child is kept from. Set by
+    /// [`wrap_for_profile`], which makes the folder first; bubblewrap and Seatbelt cover it.
+    pub engine_files: Option<String>,
     /// omp's daemon folders ([`daemon::folders`]), which the child is kept from: bubblewrap puts an empty
     /// folder over each, Seatbelt denies their use. The passthrough leaves them.
     pub daemon_folders: Vec<String>,
@@ -458,9 +464,36 @@ fn hideable(path: &str) -> bool {
         }
 }
 
+/// The folder of the engines' token files, which a contained start covers, made when it is not there
+/// (ADR-R014). `None`: there is no home folder to hold it.
+///
+/// `Err` says why nothing starts: the workspace or the start folder is or lies in that folder, or it cannot be
+/// made.
+fn engine_folder(ctx: &SandboxCtx) -> Result<Option<String>, String> {
+    let home = Path::new(&ctx.home);
+    // As Node's `join` writes it, which the TypeScript's name of the folder is.
+    let folder = join(&[&engine_files_dir(home).to_string_lossy()]);
+    let real = real_place(&folder);
+    // By its real place: a link in a project may lead there.
+    if let Some(path) = std::iter::once(&ctx.workspace)
+        .chain(&ctx.start_folder)
+        .find(|p| !p.is_empty() && Path::new(&real_place(p)).starts_with(&real))
+    {
+        return Err(format!(
+            "{path} holds or lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
+        ));
+    }
+    match make_engine_files_dir(home) {
+        Ok(made) => Ok(made.map(|_| folder)),
+        Err(e) => Err(format!(
+            "{e}; without that folder LUCID's engine files cannot be kept out of the sandbox"
+        )),
+    }
+}
+
 /// The one decision at a start (`wrapForProfile`). It refuses when there is no backend under a policy that
-/// requires one, when the profile may not run programs, and when the profile has no network and nothing can
-/// cut it.
+/// requires one, when the profile may not run programs, when the profile has no network and nothing can
+/// cut it, and when a sandbox cannot keep the folder of the engines' token files from the child.
 pub fn wrap_for_profile(
     argv: &[String],
     caps: ProfileCaps,
@@ -493,9 +526,16 @@ pub fn wrap_for_profile(
             "{path} cannot be hidden: only a regular file named by an absolute path without a slash at its end can - refusing to start"
         ));
     }
+    let mut ctx = Cow::Borrowed(ctx);
+    if backend.isolates() {
+        match engine_folder(&ctx) {
+            Ok(folder) => ctx.to_mut().engine_files = folder,
+            Err(reason) => return refuse(&reason),
+        }
+    }
     let plan = match backend {
-        Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, ctx),
-        Backend::Seatbelt(bin) => seatbelt::wrap(bin, argv, caps, ctx),
+        Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, &ctx),
+        Backend::Seatbelt(bin) => seatbelt::wrap(bin, argv, caps, &ctx),
         Backend::Noop => SandboxPlan {
             cmd: cmd.clone(),
             args: rest.to_vec(),

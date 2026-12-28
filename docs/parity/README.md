@@ -141,7 +141,7 @@ A request belongs to one entry: of the entries for its method or `ANY` whose pat
 pattern, then the pattern with more text before its first `*`, then the method over `ANY`.
 
 File roots: `data` is `LUCID_DATA_ROOT`, `settings` the folder of `LUCID_GUI_SETTINGS_FILE` and `personal`
-`LUCID_PERSONAL_DIR` (each `~/.omp` when unset); `omp` is `~/.omp` and `agent` is `~/.omp/agent`; `workspace` is
+`LUCID_PERSONAL_DIR` (each `~/.omp` when unset); `omp` is `~/.omp` and `agent` is `~/.omp/agent`; `home` is the home folder; `workspace` is
 the folder a session or agent works in; `temp` the system temp folder; `os` a place the operating system reads,
 such as scheduled tasks; `user` a folder the user picks.
 

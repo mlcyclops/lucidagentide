@@ -333,6 +333,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
         read_only,
         hidden,
+        engine_files: None,
         daemon_folders: daemon::folders(g.env, home),
         daemon_dir,
     };
