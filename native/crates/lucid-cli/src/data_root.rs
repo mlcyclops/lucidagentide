@@ -31,38 +31,62 @@ pub(crate) fn host_platform() -> &'static str {
     }
 }
 
-/// A variable that holds a folder with a full path. One that is empty or relative counts as not set: a
-/// relative folder would be looked for in the working folder, which is usually the project.
-fn set<'a>(env: &'a Env, name: &str, platform: &str) -> Option<&'a str> {
-    env.get(name)
-        .map(String::as_str)
-        .filter(|v| is_fully_qualified(v, platform))
+/// A variable that is set and not empty.
+fn set<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
+    env.get(name).map(String::as_str).filter(|v| !v.is_empty())
 }
 
-/// The per-user folder the desktop app's data folder lies in.
-fn app_data_base(env: &Env, platform: &str, home: &str) -> String {
-    let or = |name: &str, rest: &[&str]| {
-        set(env, name, platform)
-            .map_or_else(|| join_path(&[&[home], rest].concat()), ToOwned::to_owned)
+/// The first of the values a data folder is made of that is set and has no full path: `LUCID_DATA_ROOT`,
+/// the platform's app data variable, the home folder. Such a value would be read from the working folder,
+/// which is usually the project. Nothing stands in for it: the folder it names is not searched, and no
+/// engine is started.
+pub fn relative_value(env: &Env, platform: &str, home: &str) -> Option<&'static str> {
+    let app_data = match platform {
+        "win32" => Some("APPDATA"),
+        "darwin" => None,
+        _ => Some("XDG_CONFIG_HOME"),
+    };
+    std::iter::once("LUCID_DATA_ROOT")
+        .chain(app_data)
+        .find(|name| set(env, name).is_some_and(|v| !is_fully_qualified(v, platform)))
+        .or_else(|| (!is_fully_qualified(home, platform)).then_some("the home folder"))
+}
+
+/// `rest` under the home folder, when that has a full path.
+fn under_home(platform: &str, home: &str, rest: &[&str]) -> Option<String> {
+    is_fully_qualified(home, platform).then(|| join_path(&[&[home], rest].concat()))
+}
+
+/// The per-user folder the desktop app's data folder lies in. `None` when it has no full path.
+fn app_data_base(env: &Env, platform: &str, home: &str) -> Option<String> {
+    let or = |name: &str, rest: &[&str]| match set(env, name) {
+        Some(given) => is_fully_qualified(given, platform).then(|| given.to_owned()),
+        None => under_home(platform, home, rest),
     };
     match platform {
         "win32" => or("APPDATA", &["AppData", "Roaming"]),
-        "darwin" => join_path(&[home, "Library", "Application Support"]),
+        "darwin" => under_home(platform, home, &["Library", "Application Support"]),
         _ => or("XDG_CONFIG_HOME", &[".config"]),
     }
 }
 
 /// The data root: `LUCID_DATA_ROOT` when the desktop app started this process, else the installed app's
 /// data folder when it exists, else `<home>/.omp`, where an engine run from a checkout keeps its files.
-pub fn data_root(env: &Env, platform: &str, home: &str, exists: &dyn Fn(&str) -> bool) -> String {
-    if let Some(given) = set(env, "LUCID_DATA_ROOT", platform) {
-        return given.to_owned();
+/// `None` when the value that decides it has no full path.
+pub fn data_root(
+    env: &Env,
+    platform: &str,
+    home: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    if let Some(given) = set(env, "LUCID_DATA_ROOT") {
+        return is_fully_qualified(given, platform).then(|| given.to_owned());
     }
-    let ide = join_path(&[&app_data_base(env, platform, home), IDE_USER_DATA]);
+    let ide = join_path(&[&app_data_base(env, platform, home)?, IDE_USER_DATA]);
     if exists(&ide) {
-        ide
+        Some(ide)
     } else {
-        join_path(&[home, ".omp"])
+        under_home(platform, home, &[".omp"])
     }
 }
 
@@ -77,7 +101,7 @@ fn instance_of(candidate: &str, name: &str) -> bool {
 /// Every folder a running engine is looked for in, in order and each once: [`data_root`], then the data
 /// folder of every desktop app instance that exists (the app, its `-<port>` instances, the Creator build
 /// and its instances), then `<home>/.omp`. `list` gives the names in the per-user folder. A folder
-/// without a full path (the home folder is not known, or is relative) is left out.
+/// without a full path is left out, and no other folder takes its place.
 pub fn discovery_dirs(
     env: &Env,
     platform: &str,
@@ -85,27 +109,28 @@ pub fn discovery_dirs(
     exists: &dyn Fn(&str) -> bool,
     list: &dyn Fn(&str) -> Vec<String>,
 ) -> Vec<String> {
-    let base = app_data_base(env, platform, home);
-    let names = list(&base);
-    let mut dirs = vec![data_root(env, platform, home, exists)];
-    for name in [IDE_USER_DATA, CREATOR_USER_DATA] {
-        let mut ports: Vec<&str> = names
-            .iter()
-            .map(String::as_str)
-            .filter(|n| instance_of(n, name))
-            .collect();
-        ports.sort_unstable();
-        dirs.extend(
-            std::iter::once(name)
-                .chain(ports)
-                .map(|n| join_path(&[&base, n]))
-                .filter(|d| exists(d)),
-        );
+    let mut dirs: Vec<String> = data_root(env, platform, home, exists).into_iter().collect();
+    if let Some(base) = app_data_base(env, platform, home) {
+        let names = list(&base);
+        for name in [IDE_USER_DATA, CREATOR_USER_DATA] {
+            let mut ports: Vec<&str> = names
+                .iter()
+                .map(String::as_str)
+                .filter(|n| instance_of(n, name))
+                .collect();
+            ports.sort_unstable();
+            dirs.extend(
+                std::iter::once(name)
+                    .chain(ports)
+                    .map(|n| join_path(&[&base, n]))
+                    .filter(|d| exists(d)),
+            );
+        }
     }
-    dirs.push(join_path(&[home, ".omp"]));
+    dirs.extend(under_home(platform, home, &[".omp"]));
     let mut once = Vec::with_capacity(dirs.len());
     for dir in dirs {
-        if is_fully_qualified(&dir, platform) && !once.contains(&dir) {
+        if !once.contains(&dir) {
             once.push(dir);
         }
     }
@@ -129,18 +154,19 @@ fn same_dir(a: &str, b: &str, platform: &str) -> bool {
 
 /// The data root of an engine this program starts: the desktop app's ([`data_root`]), so the engine
 /// publishes its discovery file where the app's own engine does. `None` when that is `<home>/.omp`:
-/// an agent in a sandbox may write there, so no token file is published there. `None` too when the
-/// folder has no full path.
+/// an agent in a sandbox may write there, so no token file is published there. `None` too when any of
+/// the values has no full path ([`relative_value`]).
 pub fn engine_data_root(
     env: &Env,
     platform: &str,
     home: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    let root = data_root(env, platform, home, exists);
-    let own = is_fully_qualified(&root, platform)
-        && !same_dir(&root, &join_path(&[home, ".omp"]), platform);
-    own.then_some(root)
+    if relative_value(env, platform, home).is_some() {
+        return None;
+    }
+    let root = data_root(env, platform, home, exists)?;
+    (!same_dir(&root, &join_path(&[home, ".omp"]), platform)).then_some(root)
 }
 
 fn on_disk(path: &str) -> bool {
@@ -163,29 +189,49 @@ pub fn dirs_on_disk(env: &Env, home: &str) -> Vec<String> {
     discovery_dirs(env, host_platform(), home, &on_disk, &names_in)
 }
 
-/// The absolute path of every `engine-discovery-*.json` in every folder of [`dirs_on_disk`]. Each may
-/// hold an engine's token, so a sandbox hides them all from its child. Nothing about a file is judged:
-/// its owner, its mode and its text do not count. A folder that cannot be read adds none, and a file
-/// that appears later is not in the list.
+/// Whether a file of this name may hold an engine's token: `engine-discovery-<port>.json`, or the
+/// `.json.tmp-<pid>` copy a write that was cut off leaves.
+fn holds_token(name: &str) -> bool {
+    name.strip_prefix("engine-discovery-")
+        .and_then(|rest| rest.rsplit_once(".json"))
+        .is_some_and(|(_, after)| after.is_empty() || after.starts_with(".tmp-"))
+}
+
+/// The absolute path of every `engine-discovery-*.json` in every folder of [`dirs_on_disk`], and of the
+/// temporary copies beside them. Each may hold an engine's token, so a sandbox hides them all from its
+/// child. Only regular files are listed: an engine renames its file into place and never makes a link, so
+/// a link or a folder under such a name is not followed or covered. Owner, mode and text do not count.
+/// The folders of an empty environment are listed too, where an app that was started without these
+/// variables keeps its files. A folder that cannot be read adds none, and a file that appears later is
+/// not in the list.
 pub fn discovery_files(env: &Env, home: &str) -> Vec<PathBuf> {
+    let mut dirs = dirs_on_disk(env, home);
+    for dir in dirs_on_disk(&Env::new(), home) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
     let mut files = Vec::new();
-    for dir in dirs_on_disk(env, home) {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let first = files.len();
         files.extend(
-            names_in(&dir)
-                .into_iter()
-                .filter(|n| {
-                    let json = Path::new(n).extension();
-                    n.starts_with("engine-discovery-")
-                        && json.is_some_and(|e| e.eq_ignore_ascii_case("json"))
-                })
-                .map(|n| Path::new(&dir).join(n)),
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_str().is_some_and(holds_token))
+                // The type of the entry itself: a link is not followed.
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .map(|e| e.path()),
         );
+        files[first..].sort_unstable();
     }
     files
 }
 
 /// [`data_root`] on this machine.
-pub fn root_on_disk(env: &Env, home: &str) -> String {
+pub fn root_on_disk(env: &Env, home: &str) -> Option<String> {
     data_root(env, host_platform(), home, &on_disk)
 }
 
@@ -216,29 +262,36 @@ mod tests {
     #[test]
     fn the_given_data_root_wins() {
         let given = env(&[("LUCID_DATA_ROOT", "/given")]);
-        assert_eq!(data_root(&given, "darwin", HOME, &|_| true), "/given");
+        assert_eq!(
+            data_root(&given, "darwin", HOME, &|_| true).as_deref(),
+            Some("/given")
+        );
     }
 
     #[test]
     fn else_the_installed_apps_data_folder_on_each_system_when_it_exists() {
         let mac = "/home/u/Library/Application Support/lucidagentide-desktop";
-        assert_eq!(data_root(&env(&[]), "darwin", HOME, &|p| p == mac), mac);
+        let root = |e: &Env, platform: &str, want: &str| {
+            let got = data_root(e, platform, HOME, &|p| p == want);
+            assert_eq!(got.as_deref(), Some(want), "{platform}");
+        };
+        root(&env(&[]), "darwin", mac);
         let win = "C:/Users/u/AppData/Roaming/lucidagentide-desktop";
         let appdata = env(&[("APPDATA", "C:/Users/u/AppData/Roaming")]);
-        assert_eq!(data_root(&appdata, "win32", HOME, &|p| p == win), win);
-        let linux = "/home/u/.config/lucidagentide-desktop";
-        assert_eq!(data_root(&env(&[]), "linux", HOME, &|p| p == linux), linux);
+        root(&appdata, "win32", win);
+        root(&env(&[]), "linux", "/home/u/.config/lucidagentide-desktop");
     }
 
     #[test]
     fn else_the_omp_folder_where_an_engine_from_a_checkout_keeps_its_files() {
+        let omp = Some("/home/u/.omp");
         assert_eq!(
-            data_root(&env(&[]), "darwin", HOME, &|_| false),
-            "/home/u/.omp"
+            data_root(&env(&[]), "darwin", HOME, &|_| false).as_deref(),
+            omp
         );
         // An empty value is no value.
         let empty = env(&[("LUCID_DATA_ROOT", ""), ("XDG_CONFIG_HOME", "")]);
-        assert_eq!(data_root(&empty, "linux", HOME, &|_| false), "/home/u/.omp");
+        assert_eq!(data_root(&empty, "linux", HOME, &|_| false).as_deref(), omp);
     }
 
     // harness/launcher/job_cli.test.ts: "discovery roots".
@@ -329,34 +382,45 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_without_a_full_path_is_never_searched_or_rooted() {
+    fn a_value_without_a_full_path_roots_no_engine_and_nothing_stands_in_for_its_folder() {
+        let app = "/home/u/.config/lucidagentide-desktop";
+        let all = |_: &str| true;
         // Without a home folder `.omp` would be the project's own folder.
         for home in ["", ".", "home/u"] {
-            let dirs = discovery_dirs(&env(&[]), "linux", home, &|_| true, &none);
+            let dirs = discovery_dirs(&env(&[]), "linux", home, &all, &none);
             assert!(dirs.is_empty(), "{home:?}: {dirs:?}");
-            assert_eq!(
-                engine_data_root(&env(&[]), "linux", home, &|_| true),
-                None,
-                "{home:?}"
-            );
+            assert_eq!(engine_data_root(&env(&[]), "linux", home, &all), None);
         }
-        // A relative data root counts as not set.
-        let relative = env(&[("LUCID_DATA_ROOT", "data"), ("XDG_CONFIG_HOME", "config")]);
+        let config = env(&[("XDG_CONFIG_HOME", "config")]);
+        assert_eq!(data_root(&config, "linux", HOME, &all), None);
         assert_eq!(
-            data_root(&relative, "linux", HOME, &|_| false),
-            "/home/u/.omp"
-        );
-        assert_eq!(
-            discovery_dirs(&relative, "linux", HOME, &|_| false, &none),
+            discovery_dirs(&config, "linux", HOME, &all, &none),
             ["/home/u/.omp"]
         );
-        assert_eq!(engine_data_root(&relative, "linux", HOME, &|_| false), None);
-        // On Windows a path without a drive is not a full one.
-        let drive = env(&[("LUCID_DATA_ROOT", "\\data"), ("APPDATA", "C:tools")]);
+        let data = env(&[("LUCID_DATA_ROOT", "data")]);
+        assert_eq!(data_root(&data, "linux", HOME, &all), None);
+        // The app's folders are searched for themselves, not in the given root's place.
         assert_eq!(
-            discovery_dirs(&drive, "win32", "C:/Users/u", &|_| false, &none),
+            discovery_dirs(&data, "linux", HOME, &|p| p == app, &none),
+            [app, "/home/u/.omp"]
+        );
+        for (vars, name) in [(&config, "XDG_CONFIG_HOME"), (&data, "LUCID_DATA_ROOT")] {
+            assert_eq!(relative_value(vars, "linux", HOME), Some(name));
+            assert_eq!(engine_data_root(vars, "linux", HOME, &all), None);
+        }
+        // On Windows a path without a drive is not a full one.
+        let drive = env(&[("APPDATA", "C:tools")]);
+        assert_eq!(
+            relative_value(&drive, "win32", "C:/Users/u"),
+            Some("APPDATA")
+        );
+        assert_eq!(
+            discovery_dirs(&drive, "win32", "C:/Users/u", &all, &none),
             ["C:/Users/u/.omp"]
         );
+        // A variable the platform does not read does not count.
+        assert_eq!(relative_value(&drive, "linux", HOME), None);
+        assert_eq!(relative_value(&config, "darwin", HOME), None);
     }
 
     #[test]
@@ -383,17 +447,39 @@ mod tests {
             );
         }
         let given = env(&[("LUCID_DATA_ROOT", "/d")]);
-        assert_eq!(root_on_disk(&given, &home), "/d");
+        assert_eq!(root_on_disk(&given, &home).as_deref(), Some("/d"));
         let app = config
             .join(IDE_USER_DATA)
             .join("engine-discovery-5319.json");
         let omp = dir.join(".omp/engine-discovery-1.json");
         std::fs::create_dir_all(dir.join(".omp")).expect("folder");
-        for file in [&app, &omp, &dir.join(".omp/engine-nonce-1.json")] {
+        // What a cut-off write of the TypeScript and of this program leaves.
+        let cut = dir.join(".omp/engine-discovery-1.json.tmp-42");
+        let cut_too = dir.join(".omp/engine-discovery-2.json.tmp-42-0");
+        let others = [
+            "engine-nonce-1.json",
+            "engine-discovery-1.json.bak",
+            "other.json",
+        ];
+        for file in [&app, &omp, &cut, &cut_too] {
             std::fs::write(file, "not judged").expect("file");
         }
+        for name in others {
+            std::fs::write(dir.join(".omp").join(name), "not a token file").expect("file");
+        }
+        // Names of token files that are no files: a link to one, a link to another file, a folder.
+        std::os::unix::fs::symlink(&omp, dir.join(".omp/engine-discovery-3.json")).expect("link");
+        std::os::unix::fs::symlink("/etc/hosts", dir.join(".omp/engine-discovery-4.json"))
+            .expect("link");
+        std::fs::create_dir(dir.join(".omp/engine-discovery-5.json")).expect("folder");
         if host_platform() == "linux" {
-            assert_eq!(discovery_files(&env(&[]), &home), [app, omp]);
+            assert_eq!(
+                discovery_files(&env(&[]), &home),
+                [app.clone(), omp.clone(), cut.clone(), cut_too.clone()]
+            );
+            // A value without a full path does not take the default folders out of the list.
+            let relative = env(&[("XDG_CONFIG_HOME", "cfg"), ("LUCID_DATA_ROOT", "data")]);
+            assert_eq!(discovery_files(&relative, &home), [omp, cut, cut_too, app]);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

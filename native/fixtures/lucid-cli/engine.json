@@ -313,6 +313,98 @@
         "/home/u/.omp"
       ],
       "engineRoot": null
+    },
+    {
+      "env": {
+        "XDG_CONFIG_HOME": "cfg"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "/home/u/.omp",
+      "dirs": [
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "XDG_CONFIG_HOME": "cfg"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "cfg/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "cfg/lucidagentide-desktop",
+      "dirs": [
+        "cfg/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "cfg/lucidagentide-desktop"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "data"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "data",
+      "dirs": [
+        "data",
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "data"
+    },
+    {
+      "env": {
+        "APPDATA": "roaming"
+      },
+      "platform": "win32",
+      "home": "C:/Users/u",
+      "present": [
+        "C:/Users/u/AppData/Roaming/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "C:/Users/u/.omp",
+      "dirs": [
+        "C:/Users/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {},
+      "platform": "linux",
+      "home": "home/u",
+      "present": [
+        "home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "home/u/.config/lucidagentide-desktop",
+      "dirs": [
+        "home/u/.config/lucidagentide-desktop",
+        "home/u/.omp"
+      ],
+      "engineRoot": "home/u/.config/lucidagentide-desktop"
     }
   ],
   "attach": [
@@ -1414,6 +1506,323 @@
         }
       ],
       "stopped": true
+    }
+  ],
+  "raw": [
+    {
+      "name": "a plain reply",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "no length",
+      "reply": "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "HTTP/1.0",
+      "reply": "HTTP/1.0 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "no reason",
+      "reply": "HTTP/1.1 200\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "an identity encoding",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "bytes after the length",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}junk",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "status HTTP/1.x",
+      "reply": "HTTP/1.x 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 0200",
+      "reply": "HTTP/1.1 0200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status +200",
+      "reply": "HTTP/1.1 +200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 2000",
+      "reply": "HTTP/1.1 2000 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 101",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 199",
+      "reply": "HTTP/1.1 199 X\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a control byte in the reason",
+      "reply": "HTTP/1.1 200 O\u0001K\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 204",
+      "reply": "HTTP/1.1 204 No Content\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 204 without a length",
+      "reply": "HTTP/1.1 204 No Content\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 205",
+      "reply": "HTTP/1.1 205 Reset Content\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "status 304",
+      "reply": "HTTP/1.1 304 Not Modified\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a redirect to itself",
+      "reply": "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a gzip encoding over a plain body",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a br encoding over a plain body",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a deflate encoding over a plain body",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a zstd encoding over a plain body",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a header without a colon",
+      "reply": "HTTP/1.1 200 OK\r\nnocolon\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a space in a header name",
+      "reply": "HTTP/1.1 200 OK\r\na b: c\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "an empty header name",
+      "reply": "HTTP/1.1 200 OK\r\n: c\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a NUL in a header name",
+      "reply": "HTTP/1.1 200 OK\r\na\u0000: c\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a NUL in a header value",
+      "reply": "HTTP/1.1 200 OK\r\na: c\u0000d\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a folded header",
+      "reply": "HTTP/1.1 200 OK\r\na: b\r\n c\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a lone CR in a header",
+      "reply": "HTTP/1.1 200 OK\r\na: b\rc\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "two lengths that differ",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a length with a plus",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: +105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a body cut short",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 106\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": false
+    },
+    {
+      "name": "a length given twice",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 105\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a redirect without a Location",
+      "reply": "HTTP/1.1 302 Found\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": true
+    },
+    {
+      "name": "status 300",
+      "reply": "HTTP/1.1 300 Multiple Choices\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": false,
+      "attached": false,
+      "woken": true
+    },
+    {
+      "name": "status HTTP/1.2",
+      "reply": "HTTP/1.2 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "two spaces before the status",
+      "reply": "HTTP/1.1  200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "lines that end in LF alone",
+      "reply": "HTTP/1.1 200 OK\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a 100 before the reply",
+      "reply": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a chunked reply",
+      "reply": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n69\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}\r\n0\r\n\r\n",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a transfer encoding that is identity",
+      "reply": "HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "an unknown content encoding",
+      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: compress\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "more than 100 headers",
+      "reply": "HTTP/1.1 200 OK\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nx: y\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a head over 16 KiB",
+      "reply": "HTTP/1.1 200 OK\r\nx: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\nContent-Length: 105\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
+    },
+    {
+      "name": "a body that is not UTF-8",
+      "reply": "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"nonce\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"clientId\":\"cli-abc123\",\"env\":{\"LUCID_DEV_URL\":\"ÿ\"},\"capabilities\":{}}",
+      "health": true,
+      "attached": true,
+      "woken": true
     }
   ]
 }

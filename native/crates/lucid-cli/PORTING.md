@@ -123,7 +123,8 @@ caller in `src/cli.rs` yet: the session and `job` still run the TypeScript launc
 check and the engine's command line are `lucid_models::engine_discovery` and `lucid_models::engine_launch`.
 
 HTTP is `src/loopback.rs`: one HTTP/1.0 request to `127.0.0.1` over `std::net`, with one deadline for the whole
-exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. No dependency was added for it.
+exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. Both read the reply with
+`engine_discovery::parse_http_reply`, a narrower reader than Bun's `fetch`. No dependency was added for it.
 
 Names (ADR-R012 point 10), both ends in the same change:
 
@@ -150,16 +151,26 @@ Deviations from the TypeScript:
   `LUCID_BUN_BIN`.
 - Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
   program is installed when it lies in `<repo>/bin`, links resolved.
-- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`); any other name makes
-  the reply malformed. The TypeScript takes every `LUCID_*` name. `tests/engine.rs` reads `desktop/cli_attach.ts`,
-  `desktop/master_extensions.ts` and the two channel constants and fails when the list differs from what they send.
-- A discovery file whose process is gone is removed without asking its port.
-- Only folders with a full path are searched or used as a data root. A relative `LUCID_DATA_ROOT`, `XDG_CONFIG_HOME`
-  or `APPDATA` counts as not set, a relative `LUCID_DATA_ROOT` is not handed to a started engine, and with no home
-  folder no engine is started for a session.
+- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`). Another `LUCID_*`
+  name is left out and the rest of the reply is used; the TypeScript takes every `LUCID_*` name. `tests/engine.rs`
+  reads `desktop/cli_attach.ts`, `desktop/master_extensions.ts` and the two channel constants and fails when the list
+  differs from what they send.
+- A discovery file whose process number is dead is never trusted on the health answer. The file is removed only when
+  the answer is wrong too.
+- A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
+  full path (`data_root::relative_value`): no folder stands in for the one it names, `job wake` starts no engine, and a
+  session that finds no running engine in the folders with a full path starts none and says so in one line. The
+  TypeScript reads the relative path from the working folder.
 - A headless engine for a session is started without `BUN_OPTIONS`.
-- `job wake` keeps a started engine up for at most 24 hours (and the five minutes of grace) on a job's cap.
-- `data_root::discovery_files` lists every `engine-discovery-*.json` of the searched folders, for a sandbox to hide.
+- `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
+  whatever caps and job ids the engine names.
+- A reply of the engine is read only when it is HTTP/1.0 or 1.1 with a status from 200, one space before it, lines
+  that end in CR LF, at most 100 headers in at most 16 KiB, no `Transfer-Encoding`, no `Content-Encoding` but
+  `identity`, and `Content-Length` at most once. `fetch` also takes other 1.x versions, a 1xx before the reply, bare
+  LF, chunked and longer heads.
+- A redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1).
+- `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
+  folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
   is on".
 - A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
@@ -195,9 +206,10 @@ Tests:
   header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
-- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 13 sets of data
-  folders, 11 wakes and 10 argument lists. Three tests put the same cases through this crate and count the cases in
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 18 sets of data
+  folders, 11 wakes, 10 argument lists and 45 raw replies (byte for byte, recorded from `fetch` over a socket). Four tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
-  named in the test; there are two kinds in the attach replies, a variable the route does not send and the
-  capabilities that are a list.
+  named in the test: in the attach replies a variable the route does not send and capabilities that are a list, in
+  the data folders a value without a full path, and in the raw replies the narrower reader and the redirect that is
+  not followed.
