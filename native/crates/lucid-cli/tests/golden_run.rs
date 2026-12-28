@@ -34,6 +34,8 @@ use serde_json::{Map, Value, json};
 const RUN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/lucid-cli/run");
 /// `harness/omp` of this checkout: the files the fixture repo holds.
 const OMP_FILES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../harness/omp");
+/// The checkout.
+const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 /// The name Node has for this platform, which the TypeScript prints in one line.
 const PLATFORM: &str = if cfg!(target_os = "macos") {
     "darwin"
@@ -56,8 +58,8 @@ struct World {
 }
 
 impl World {
-    /// A fresh world for `name`, without the files of the fixture repo that `absent` lists.
-    fn new(name: &str, absent: &[String]) -> Self {
+    /// A fresh world for `name`, with the repo and the workspace as the stubs of its case lay them out.
+    fn new(name: &str, stubs: &Stubs) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("golden-run-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("world folder");
@@ -77,12 +79,12 @@ impl World {
             home,
             root,
         };
-        world.build(absent);
+        world.build(stubs);
         world
     }
 
     /// The folders and files, as `export_run.ts` makes them. The start folder is the launcher's to make.
-    fn build(&self, absent: &[String]) {
+    fn build(&self, stubs: &Stubs) {
         let (repo, home) = (&self.repo, &self.home);
         let omp = format!("{repo}/harness/omp");
         let dist = format!("{repo}/node_modules/@oh-my-pi/pi-coding-agent/dist");
@@ -103,7 +105,12 @@ impl World {
         }
         // omp as the package manager installs it: a script that names Bun, and a link to it.
         let cli = format!("{dist}/cli.js");
-        for (file, text) in [(&cli, "#!/usr/bin/env bun\n"), (&self.bun, "")] {
+        let shell = if stubs.plain_omp {
+            "#!/bin/sh\n"
+        } else {
+            "#!/usr/bin/env bun\n"
+        };
+        for (file, text) in [(&cli, shell), (&self.bun, "")] {
             std::fs::write(file, text).expect("fixture file");
             std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
                 .expect("executable");
@@ -113,8 +120,11 @@ impl World {
             format!("{bins}/omp"),
         )
         .expect("omp link");
-        for file in absent {
+        for file in &stubs.absent {
             std::fs::remove_file(format!("{repo}/{file}")).expect("absent file");
+        }
+        for (file, text) in &stubs.files {
+            std::fs::write(format!("{}/{file}", self.ws), text).expect("workspace file");
         }
     }
 
@@ -178,6 +188,10 @@ enum Sandbox {
     Bwrap,
     /// No bwrap, and the managed policy requires isolation.
     Required,
+    /// A bwrap that fails its probe.
+    Broken,
+    /// A bwrap that fails its probe, and the managed policy requires isolation.
+    BrokenRequired,
 }
 
 /// What stands in for the things a run would start, ask or reach.
@@ -193,6 +207,12 @@ struct Stubs {
     /// The engine's answer to the attach (`clientId`, `env`, `capabilities`); `None` when no engine is found and
     /// none starts.
     engine: Option<Value>,
+    /// omp's script names a shell instead of Bun.
+    plain_omp: bool,
+    /// Files of the workspace: path to text.
+    files: Env,
+    /// The child's exit code; `None` when it does not start.
+    child: Option<i32>,
 }
 
 /// One mode as `lucid` is started in it, with this world's paths.
@@ -238,6 +258,8 @@ fn stubs(file: &Value) -> Stubs {
         Some("none") => Sandbox::None,
         Some("bwrap") => Sandbox::Bwrap,
         Some("required") => Sandbox::Required,
+        Some("broken") => Sandbox::Broken,
+        Some("broken_required") => Sandbox::BrokenRequired,
         other => panic!("sandbox {other:?}"),
     };
     let port = stubs["proxy"].as_u64();
@@ -249,12 +271,18 @@ fn stubs(file: &Value) -> Stubs {
         sandbox,
         proxy: port.map(|p| u16::try_from(p).expect("a port")),
         engine: Some(stubs["engine"].clone()).filter(|reply| !reply.is_null()),
+        plain_omp: stubs["plainOmp"].as_bool().expect("plainOmp"),
+        files: string_map(&stubs["files"]),
+        child: match &stubs["child"] {
+            Value::String(end) if end == "error" => None,
+            code => Some(i32::try_from(code.as_i64().expect("child")).expect("an exit code")),
+        },
     }
 }
 
 /// The world of the golden file `file` under the name `name`, and its case with the world's paths filled in.
 fn case_in_world(name: &str, file: &Value) -> (World, Case) {
-    let world = World::new(name, &stubs(file).absent);
+    let world = World::new(name, &stubs(file));
     let filled = with_strings(file, &|text| world.expand(text));
     let case = Case {
         mode: filled["mode"].as_str().expect("mode").to_owned(),
@@ -332,12 +360,14 @@ fn normalised(seen: &Observed, case: &Case, world: &World) -> Value {
     with_strings(&all, &|text| world.placeholders(text))
 }
 
-/// A line of the TypeScript's stderr as this program writes it.
+/// A line of the TypeScript's stderr as this program writes it. The TypeScript prints a start that fails with
+/// JavaScript's `Error: ` before the system's words.
 fn own_prefix(line: &str) -> String {
     let (theirs, own) = SESSION_PREFIX;
+    let line = line.replace("failed to launch omp: Error: ", "failed to launch omp: ");
     match line.strip_prefix(theirs) {
         Some(rest) => format!("{own}{rest}"),
-        None => line.to_owned(),
+        None => line,
     }
 }
 
@@ -408,11 +438,15 @@ fn launch(case: &Case, world: &World) -> Observed {
         sandbox: &|_| {
             resolve_backend(&ResolveOpts {
                 platform: "linux",
-                require_isolation: stubs.sandbox == Sandbox::Required,
+                require_isolation: matches!(
+                    stubs.sandbox,
+                    Sandbox::Required | Sandbox::BrokenRequired
+                ),
                 locate: &|name| {
-                    (stubs.sandbox == Sandbox::Bwrap).then(|| format!("{PROGRAMS}/{name}"))
+                    (!matches!(stubs.sandbox, Sandbox::None | Sandbox::Required))
+                        .then(|| format!("{PROGRAMS}/{name}"))
                 },
-                probe: Some(&|_| true),
+                probe: Some(&|_| stubs.sandbox == Sandbox::Bwrap),
             })
         },
         proxy: &|| {
@@ -430,7 +464,10 @@ fn launch(case: &Case, world: &World) -> Observed {
                 cwd: launch.cwd.clone(),
                 env: launch.env.clone(),
             });
-            Ok(Ended::Code(0))
+            stubs
+                .child
+                .map(Ended::Code)
+                .ok_or_else(|| std::io::Error::other("fixture spawn error"))
         },
     };
     let mut stderr = Vec::new();
@@ -729,6 +766,22 @@ modes!(
     acp,
     acp_isolate,
     rpc,
+    sandbox_bwrap_broken,
+    refused_sandbox_broken,
+    refused_sandbox_required_acp,
+    refused_no_gate,
+    refused_missing_part,
+    refused_missing_part_acp,
+    refused_missing_part_rpc,
+    refused_missing_part_attached,
+    refused_isolate_no_overlay,
+    refused_missing_browser_approval,
+    refused_missing_start_preload,
+    refused_preflight_acp,
+    refused_preflight_rpc,
+    refused_project_env,
+    child_exit_3,
+    spawn_error,
     refused_foreign_extension,
     refused_missing_overlay,
     refused_preflight,
@@ -738,8 +791,23 @@ modes!(
     sandbox_bwrap_network_off,
 );
 
+/// The git blob id of a file of this checkout.
+fn blob_id(file: &str) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-C", CHECKOUT, "hash-object", file])
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git hash-object {file}");
+    String::from_utf8(out.stdout)
+        .expect("an id")
+        .trim()
+        .to_owned()
+}
+
+/// Every file was written by one run of the exporter, from the launcher as this checkout holds it, and the
+/// files of `harness/omp` it names are there.
 #[test]
-fn every_mode_has_a_file_and_all_are_from_one_commit() {
+fn every_mode_has_a_file_written_from_the_launcher_of_this_checkout() {
     let mut files: Vec<String> = std::fs::read_dir(RUN)
         .expect("run folder")
         .map(|f| f.expect("entry").file_name().into_string().expect("name"))
@@ -748,16 +816,29 @@ fn every_mode_has_a_file_and_all_are_from_one_commit() {
     let mut modes: Vec<String> = MODES.iter().map(|m| format!("{m}.json")).collect();
     modes.sort();
     assert_eq!(files, modes, "the files of run/ and the modes tested here");
-    let sha = golden(MODES[0])["source"]["sha"].clone();
-    let hex = sha.as_str().expect("sha");
-    assert!(
-        hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
-        "a commit: {hex}"
-    );
+    let blobs = golden(MODES[0])["source"]["blobs"].clone();
+    let recorded = string_map(&blobs);
+    assert!(recorded.contains_key("harness/launcher/lucid_acp.ts"));
+    for (file, id) in &recorded {
+        assert_eq!(
+            &blob_id(file),
+            id,
+            "{file} changed: run native/fixtures/lucid-cli/export_run.ts again"
+        );
+    }
     for mode in MODES {
         let file = golden(mode);
-        assert_eq!(file["source"]["sha"], sha, "{mode}: the commit");
+        assert_eq!(
+            file["source"]["blobs"], blobs,
+            "{mode}: the launcher's files"
+        );
         assert_eq!(file["mode"], json!(mode), "{mode}: the mode in the file");
+        let args = file["spawn"]["args"].as_array();
+        for arg in args.into_iter().flatten().filter_map(Value::as_str) {
+            if let Some(name) = arg.strip_prefix("<repo>/harness/omp/") {
+                assert!(Path::new(OMP_FILES).join(name).exists(), "{mode}: {name}");
+            }
+        }
     }
 }
 
@@ -794,7 +875,8 @@ fn check_stubs(case: &Case, world: &World, seen: &Observed) {
     assert_eq!(case.cwd, world.ws, "{mode}: started in the workspace");
     if let Some(s) = spawn {
         assert_eq!(s.cwd, world.start, "{mode}: omp starts in the start folder");
-        assert_eq!(seen.exit, 0, "{mode}: the child's exit code");
+        let code = case.stubs.child.unwrap_or(127);
+        assert_eq!(seen.exit, code, "{mode}: the child's exit code");
     }
     if let Err(why) = &case.stubs.preflight {
         assert!(
@@ -812,8 +894,12 @@ fn check_stubs(case: &Case, world: &World, seen: &Observed) {
             cmd.is_some_and(|c| c == "bwrap" || c.ends_with("/bwrap")),
             "{mode}: wrapped"
         ),
-        Sandbox::Required => assert_eq!((cmd, seen.exit), (None, 1), "{mode}: refused"),
-        Sandbox::None => assert!(cmd.is_none_or(|c| c == world.bun), "{mode}: not wrapped"),
+        Sandbox::Required | Sandbox::BrokenRequired => {
+            assert_eq!((cmd, seen.exit), (None, 1), "{mode}: refused");
+        }
+        Sandbox::None | Sandbox::Broken => {
+            assert!(cmd.is_none_or(|c| c == world.bun), "{mode}: not wrapped");
+        }
     }
     let proxy = spawn.and_then(|s| s.env.get("HTTP_PROXY").cloned());
     let url = case
@@ -829,11 +915,10 @@ fn check_stubs(case: &Case, world: &World, seen: &Observed) {
     );
     let attached = seen.calls.iter().any(|c| c == "detach");
     assert_eq!(attached, case.stubs.engine.is_some(), "{mode}: attached");
-    if let Some(reply) = &case.stubs.engine {
-        let env = &spawn.expect("an attached session starts omp").env;
+    if let (Some(reply), Some(spawn)) = (&case.stubs.engine, spawn) {
         for (name, value) in string_map(&reply["env"]) {
             assert_eq!(
-                env.get(&name),
+                spawn.env.get(&name),
                 Some(&value),
                 "{mode}: {name} from the engine"
             );
@@ -850,8 +935,13 @@ fn golden_files_go_through_the_helpers_unchanged() {
         let back = with_strings(&filled, &|text| world.placeholders(text));
         assert_eq!(back, file, "{name}: paths filled in and taken out again");
         let kind = match *name {
-            "acp" | "acp_isolate" => Mode::Acp,
-            "rpc" => Mode::Rpc,
+            "acp"
+            | "acp_isolate"
+            | "refused_isolate_no_overlay"
+            | "refused_missing_part_acp"
+            | "refused_preflight_acp"
+            | "refused_sandbox_required_acp" => Mode::Acp,
+            "rpc" | "refused_missing_part_rpc" | "refused_preflight_rpc" => Mode::Rpc,
             _ => Mode::Session,
         };
         assert_eq!(mode(&case.argv), kind, "{name}: the mode of its argv");
