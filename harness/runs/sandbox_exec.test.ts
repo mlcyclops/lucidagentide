@@ -562,28 +562,6 @@ test("seatbelt denies writing LUCID's folders, and a workspace inside one stays 
   expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toMatch(/\((allow|deny) file-write\* /);
 });
 
-test("a start whose daemon folder cannot be hidden is refused by both backends that hide them", () => {
-  const ctx = { ...CTX, startFolder: "/srv/start", installRoots: ["/srv/lucid"] };
-  const hiding: BackendResolution[] = [bwrapRes, { ok: true, backend: new SeatbeltBackend(has("sandbox-exec")), disclosed: false }];
-  const start = (resolution: BackendResolution) => wrapForProfile({ argv: ARGV, caps: caps("trusted-local"), ctx, resolution });
-  const saved = process.env.OMP_DAEMON_DIR;
-  try {
-    // The home folder, the workspace, a folder above it, LUCID's folder, one inside it, the start folder.
-    for (const dir of [CTX.home, CTX.workspace, "/work", "/srv/lucid", "/srv/lucid/run", "/srv/start"]) {
-      process.env.OMP_DAEMON_DIR = dir;
-      for (const r of hiding) expect(start(r), dir).toEqual({ action: "refuse", reason: expect.stringContaining(`omp's daemon folder ${dir} cannot be hidden`) });
-      expect(start(noopRes).action, dir).toBe("spawn"); // the passthrough hides nothing
-    }
-    // Inside the workspace or the home folder, or apart from all of them: hidden there.
-    for (const dir of [`${CTX.workspace}/d`, `${CTX.home}/d`, "/srv/daemon"]) {
-      process.env.OMP_DAEMON_DIR = dir;
-      for (const r of hiding) expect(start(r).action, dir).toBe("spawn");
-    }
-  } finally {
-    if (saved === undefined) delete process.env.OMP_DAEMON_DIR; else process.env.OMP_DAEMON_DIR = saved;
-  }
-});
-
 // ── wrapForProfile: the fail-closed decision point ────────────────────────────
 
 const bwrapRes: BackendResolution = { ok: true, backend: new BwrapBackend(hasBwrap), disclosed: false };

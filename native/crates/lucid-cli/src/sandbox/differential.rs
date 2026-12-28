@@ -73,7 +73,10 @@ fn bwrap_of(args: &[String]) -> Bwrap {
             "--tmpfs" => out.mounts.push((value(), Access::Absent)),
             "--bind" | "--bind-try" | "--ro-bind" | "--ro-bind-try" => {
                 let (from, to) = (value(), value());
-                let access = if flag.starts_with("--ro") {
+                // Nothing of what was there is read through `/dev/null`.
+                let access = if from == "/dev/null" {
+                    Access::Absent
+                } else if flag.starts_with("--ro") {
                     Access::ReadOnly
                 } else {
                     Access::Writable
@@ -117,6 +120,8 @@ enum Rule {
     /// Neither read nor write.
     DenyAll,
     AllowAll,
+    /// Neither read nor write, of this one file.
+    DenyFile,
 }
 
 /// What a Seatbelt profile means for reading and writing.
@@ -137,6 +142,7 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
         ("(deny file-write-unlink (literal ", Rule::DenyUnlink),
         ("(deny file* (subpath ", Rule::DenyAll),
         ("(allow file* (subpath ", Rule::AllowAll),
+        ("(deny file* (literal ", Rule::DenyFile),
     ];
     for line in profile.split('\n') {
         let rule = heads.iter().find_map(|(head, rule)| {
@@ -161,6 +167,7 @@ impl Seatbelt {
     /// Whether files at `path` can be read, and written.
     fn access(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
+            Rule::DenyFile if p == path => Some(Access::Absent),
             Rule::DenyAll if held(path, &[p]) => Some(Access::Absent),
             Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
             Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
@@ -172,7 +179,7 @@ impl Seatbelt {
     /// Whether the folder `path` itself can be removed or renamed: the last rule that speaks of it decides.
     fn removable(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
-            Rule::DenyUnlink if p == path => Some(Access::ReadOnly),
+            Rule::DenyUnlink | Rule::DenyFile if p == path => Some(Access::ReadOnly),
             Rule::DenyWrite | Rule::DenyAll if held(path, &[p]) => Some(Access::ReadOnly),
             Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
             _ => None,
@@ -376,7 +383,8 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
         hidden: Vec::new(),
-        daemon_folders: daemon::folders(&env_of(case), &text(&case["ctx"]["home"])),
+        daemon_folders: daemon::folders(&text(&case["ctx"]["home"])),
+        daemon_tokens: daemon::tokens(&env_of(case), &text(&case["ctx"]["home"])),
         daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
 }
@@ -498,18 +506,22 @@ fn linked_layout() -> &'static str {
         "disk/u/proj",
         "disk/u/.bun/bin",
         "disk/u/start",
+        "disk/u/custom",
         "ws",
     ] {
         std::fs::create_dir_all(format!("{ROOT}/{dir}")).expect("folder");
     }
-    let file = format!("{ROOT}/disk/u/tools/omp");
-    if !std::path::Path::new(&file).exists() {
-        std::fs::write(&file, "").expect("file");
+    for file in ["disk/u/tools/omp", "disk/u/custom/token"] {
+        let file = format!("{ROOT}/{file}");
+        if !std::path::Path::new(&file).exists() {
+            std::fs::write(&file, "").expect("file");
+        }
     }
     for (to, at) in [
         ("disk/u", "home"),
         ("disk/u/src/lucid", "lucid"),
         ("../../tools/omp", "disk/u/.bun/bin/omp"),
+        ("disk", "disk-link"),
     ] {
         match symlink(to, format!("{ROOT}/{at}")) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {at}: {e}"),
@@ -527,7 +539,7 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
     let root = linked_layout();
     let golden = golden();
     let cases = golden["linked"].as_array().expect("linked");
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 29);
     // Where the program of the cases inside the home folder is, by every name it has.
     let folders: Vec<String> = [
         "home/.bun/bin",
@@ -578,5 +590,5 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
             }
         }
     }
-    assert_eq!((equal, stricter), (20, 36));
+    assert_eq!((equal, stricter), (22, 36));
 }

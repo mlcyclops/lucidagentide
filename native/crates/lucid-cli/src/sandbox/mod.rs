@@ -23,7 +23,7 @@ pub mod seatbelt;
 
 use std::path::Path;
 
-use folders::{dirname, real_or, real_place, unique};
+use folders::{dirname, real_or, unique};
 use lucid_base::exe_path::is_fully_qualified;
 use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
@@ -97,6 +97,9 @@ pub struct SandboxCtx {
     /// omp's daemon folders ([`daemon::folders`]), which the child is kept from: bubblewrap puts an empty
     /// folder over each, Seatbelt denies their use. The passthrough leaves them.
     pub daemon_folders: Vec<String>,
+    /// The token files of the daemons a variable names ([`daemon::tokens`]), which the child is kept from:
+    /// bubblewrap puts `/dev/null` over each that is a file at the start, Seatbelt denies their use by name.
+    pub daemon_tokens: Vec<String>,
     /// The folder of the session's own daemon ([`daemon::prepare`], macOS), which the child may use. `None`:
     /// under Seatbelt omp has no daemon and refuses services. Bubblewrap does not read it.
     pub daemon_dir: Option<String>,
@@ -460,34 +463,9 @@ fn hideable(path: &str) -> bool {
         }
 }
 
-/// The first of omp's daemon folders that cannot be hidden, with the folder it cannot be hidden for: one the
-/// session needs that is the daemon folder or lies in it, or that is kept read-only and holds it. Folders are
-/// compared by their real places and by their parts.
-fn unhideable_daemon(ctx: &SandboxCtx) -> Option<(&str, &str)> {
-    let writable = [&ctx.home, &ctx.workspace].map(|p| (p.as_str(), false));
-    let start = ctx.start_folder.as_deref().filter(|s| !s.is_empty());
-    let others = ctx.install_roots.iter().chain(&ctx.read_only);
-    let read_only = start
-        .into_iter()
-        .chain(others.map(String::as_str))
-        .map(|p| (p, true));
-    let needed: Vec<(&str, String, bool)> = writable
-        .into_iter()
-        .chain(read_only)
-        .map(|(p, kept)| (p, real_place(p), kept))
-        .collect();
-    ctx.daemon_folders.iter().find_map(|folder| {
-        let real = real_place(folder);
-        let (p, ..) = needed.iter().find(|(_, p, kept)| {
-            Path::new(p).starts_with(&real) || *kept && Path::new(&real).starts_with(p)
-        })?;
-        Some((folder.as_str(), *p))
-    })
-}
-
 /// The one decision at a start (`wrapForProfile`). It refuses when there is no backend under a policy that
-/// requires one, when the profile may not run programs, when the profile has no network and nothing can cut
-/// it, and when a sandbox cannot hide a file or a daemon folder without taking what the session needs.
+/// requires one, when the profile may not run programs, and when the profile has no network and nothing can
+/// cut it.
 pub fn wrap_for_profile(
     argv: &[String],
     caps: ProfileCaps,
@@ -518,13 +496,6 @@ pub fn wrap_for_profile(
     if let Some(path) = ctx.hidden.iter().find(|p| !hideable(p)) {
         return refuse(&format!(
             "{path} cannot be hidden: only a regular file named by an absolute path without a slash at its end can - refusing to start"
-        ));
-    }
-    if backend.isolates()
-        && let Some((folder, needed)) = unhideable_daemon(ctx)
-    {
-        return refuse(&format!(
-            "omp's daemon folder {folder} cannot be hidden: it is, holds or lies in {needed}, which the session needs - refusing to start"
         ));
     }
     let plan = match backend {
