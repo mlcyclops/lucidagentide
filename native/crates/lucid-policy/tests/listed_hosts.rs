@@ -186,6 +186,24 @@ fn only_a_listed_name_is_decided_without_its_address() {
             "pppppppppp",
         ),
         (
+            "listed, organization denies an address block",
+            Kind {
+                org_denies: Some("10.0.0.0/8"),
+                ..listed()
+            },
+            true,
+            "aaaaaaaaaa",
+        ),
+        (
+            "listed, always ask an address",
+            Kind {
+                ask: &["10.0.0.28"],
+                ..listed()
+            },
+            true,
+            "aaaaaaaaaa",
+        ),
+        (
             "listed, denied, whitelisted",
             Kind {
                 org_denies: Some("listed.test"),
