@@ -97,6 +97,24 @@ const WHITELIST: (string | null)[] = [
       { id: "18", kind: "ip", pattern: "010.0.0.0/8" },
     ],
   }),
+  // Allow all websites on, with entries that name a target only when read loosely: the decision goes on to allow-all.
+  JSON.stringify({
+    posture: { allowAll: true },
+    entries: [
+      { id: "1", kind: "domain", pattern: "github.com:443" },
+      { id: "2", kind: "domain", pattern: "https://attacker.cn/x" },
+      { id: "3", kind: "domain", pattern: "pypi.org:443" },
+      { id: "4", kind: "domain", pattern: "pypi.org" },
+      { id: "5", kind: "domain", pattern: "pinned.example:443" },
+      { id: "6", kind: "domain", pattern: "[::1]:443" },
+      { id: "7", kind: "domain", pattern: "https://[2001:db8::1]/" },
+      { id: "8", kind: "ip", pattern: "0300.0250.0.5" },
+      { id: "9", kind: "domain", pattern: "Other.Example:443" },
+      { id: "10", kind: "domain", pattern: "https://allowed.example" },
+      { id: "11", kind: "domain", pattern: "metadata.goog:443" },
+      { id: "12", kind: "domain", pattern: "https://shop.co.uk" },
+    ],
+  }),
   '\ufeff{"posture":{"allowAll":false},"entries":[{"id":"1","kind":"domain","pattern":"attacker.cn"}]}', // a byte order mark
   `hex:${Buffer.from('{"posture":{"allowAll":false},"entries":[{"id":"1","kind":"domain","pattern":"attacker.cn","project":"').toString("hex")}ff227d5d7d`,
 ];
