@@ -75,10 +75,16 @@ The help text, and what `stats` prints for one session, are compared with files 
 - Newly refused, where the TypeScript starts: a data root that is not an absolute path (a start root worked out from
   a home folder that is not absolute).
 - Newly refused, where the TypeScript starts: more than one `--cwd` among omp's arguments.
-- A `LUCID_DATA_ROOT` that leads into `~/.omp` through a link is not used, like one named there; the TypeScript
-  compares the names only.
-- A folder of the user's own that is not an absolute path, as under a `HOME` that is not, has no `.env` that counts:
-  the TypeScript reads it from the working folder.
+- Newly refused, where the TypeScript starts: a data root worked out from the environment that leads into `~/.omp`
+  through a link (`lucid_start` without a root). The TypeScript compares the names only.
+- Newly refused, where the TypeScript starts: a `HOME` that is not an absolute path, or an omp agent folder
+  (`PI_CODING_AGENT_DIR`, from the environment or the user's env files) that is not (`lucid_start`,
+  `assert_no_project_values`). The message names the variable. The TypeScript reads such a folder from the working
+  folder (`relative_folders` in `start.json`). `start_env` alone reads no `.env` from such a folder.
+- Newly refused, where the TypeScript starts: an omp that is a Bun script when there is no Bun (`omp_session_launch`
+  with `None`). The TypeScript starts it on the Bun it runs on. On Windows, where the shim is not read, any omp with
+  an `omp.bunx` beside it is refused.
+- Whether `omp_bun` can be run is the system's answer (`access`), as in the TypeScript: a `noexec` mount refuses.
 - The start folder is kept only when reading it lists exactly `bunfig.toml` and `tsconfig.json`, also on a disk that
   does not tell upper from lower case.
 - Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
@@ -87,8 +93,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   and every folder a `--cwd` names are read (`work_folders`).
 - The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
   folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
-  The repo and Bun are arguments too; no Bun (`None`, or a name that is not an absolute path of a file that is there)
-  starts omp as `[omp]`.
+  The repo and Bun are arguments too. `omp_launch` starts omp as `[omp]` for no Bun (`None`, or a name that is not an
+  absolute path of a file that is there); `omp_session_launch` does so only for a name, as said above for `None`.
 - `in_workspace` takes the folder the user is in as an argument, where the TypeScript reads the process's working
   folder.
 - `lucid_start` without a data root takes the start root from the environment it is given (`LUCID_DATA_ROOT`,
@@ -127,11 +133,11 @@ TypeScript gives for a made-up install: the launch argv with a Bun, without one,
 script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
 
 Two tests hold the Rust rules against the TypeScript's, case by case, and fail when Rust lets through what the
-TypeScript does not. `project_values` in `start.json` is 582 project folders with the user's environment and
+TypeScript does not. `project_values` in `start.json` is 690 project folders with the user's environment and
 the TypeScript's verdict; Rust must refuse each one the TypeScript refuses, with the same text, and refuses no other.
-`start_folders` is 73 data roots with something where the start folder goes, and whether the TypeScript keeps it,
-puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 21 cases where it does
-are the data roots that someone else may write to.
+`start_folders` is 91 data roots with something where the start folder goes, and whether the TypeScript keeps it,
+puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 30 cases where it does
+are the data roots, or folders above them, that someone else may write to.
 
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 

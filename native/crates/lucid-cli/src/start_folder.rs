@@ -136,14 +136,14 @@ fn lies_in(path: &str, dir: &str) -> bool {
 
 /// Where the start folder lives: the app's data root (`LUCID_DATA_ROOT`), else LUCID's folder in the
 /// user's configuration folder. A data root that is not absolute, or that lies in `~/.omp` (which a
-/// contained agent may write), by its name or through a link, is not used.
+/// contained agent may write), is not used.
 pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
     let absolute = |name: &str| env.get(name).filter(|d| Path::new(d).is_absolute());
     if let Some(given) = absolute("LUCID_DATA_ROOT") {
         let cwd = cwd();
         let given = resolve(&cwd, &[given]);
         let omp = resolve(&cwd, &[home, ".omp"]);
-        if !lies_in(&given, &omp) && !lies_in(&real_path(&given), &real_path(&omp)) {
+        if !lies_in(&given, &omp) {
             return given;
         }
     }
@@ -156,6 +156,19 @@ pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
         _ => or("XDG_CONFIG_HOME", &[home, ".config"]),
     };
     join_path(&[&base, "LucidAgentIDE"])
+}
+
+/// [`start_root`], refused when a link leads it into `~/.omp`. Another folder is not taken in its place:
+/// the TypeScript starts in the one named, and refuses when that one cannot be used.
+fn data_root(env: &Env, home: &str, platform: &str) -> Result<String, StartFolderError> {
+    let root = start_root(env, home, platform);
+    let omp = join_path(&[home, ".omp"]);
+    if lies_in(&real_path(&root), &real_path(&omp)) {
+        return Err(StartFolderError(format!(
+            "LUCID did not start the agent: its data folder {root} leads into {omp}, which the agent may write. Set LUCID_DATA_ROOT to a folder outside it."
+        )));
+    }
+    Ok(root)
 }
 
 /// Why nothing was started: the start folder, a file of LUCID's own that a start needs
@@ -418,10 +431,29 @@ fn system_home() -> String {
         .unwrap_or_default()
 }
 
+/// The name of the variable that holds the home folder.
+const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 /// The home folder of a program started with `env`: `HOME`, else the one the system names.
 pub fn user_home(env: &Env) -> String {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    set(env, name).map_or_else(system_home, str::to_owned)
+    set(env, HOME).map_or_else(system_home, str::to_owned)
+}
+
+/// Refuses a home folder or an omp agent folder (`PI_CODING_AGENT_DIR`, from `env` or from the user's env
+/// files) that is not absolute: the user's own settings would be looked for from the working folder,
+/// which is the project's.
+fn assert_own_folders(env: &Env) -> Result<(), StartFolderError> {
+    let home = user_home(env);
+    let name = if !Path::new(&home).is_absolute() {
+        HOME
+    } else if !Path::new(&omp_folders(env, &home).coding_agent_dir).is_absolute() {
+        "PI_CODING_AGENT_DIR"
+    } else {
+        return Ok(());
+    };
+    Err(StartFolderError(format!(
+        "LUCID did not start the agent: {name} is not an absolute path, so which settings are yours is not certain. Set it to an absolute path, or take it out."
+    )))
 }
 
 /// Bun's reader of env files (`util.parseEnv`, Bun 1.4.4 and 1.5.0 `src/dotenv/env_loader.rs`), without
@@ -775,12 +807,14 @@ fn users_own(env: &Env) -> Vec<(&'static str, String)> {
 /// ([`crate::omp_launch::omp_session_launch`]).
 ///
 /// # Errors
-/// [`StartFolderError`] that names the file and the line's name.
+/// [`StartFolderError`] that names the file and the line's name, or the variable when the home folder or
+/// omp's agent folder is not absolute.
 pub fn assert_no_project_values(
     dir: &str,
     env: &Env,
     platform: &str,
 ) -> Result<(), StartFolderError> {
+    assert_own_folders(env)?;
     let own = users_own(env);
     let mode = format!(".env.{}", set(env, "NODE_ENV").unwrap_or("development"));
     let mode_local = format!("{mode}.local");
@@ -829,11 +863,13 @@ pub struct Start {
 /// is not told it by its environment; else [`start_root`] of `env` and the user's home folder.
 ///
 /// # Errors
-/// [`StartFolderError`] when the start folder cannot be made.
+/// [`StartFolderError`] when the start folder cannot be made, when the home folder or omp's agent folder
+/// is not absolute, or when the data root leads into `~/.omp`.
 pub fn lucid_start(env: &Env, root: Option<&str>) -> Result<Start, StartFolderError> {
+    assert_own_folders(env)?;
     let cwd = match root {
         Some(root) => start_folder(root)?,
-        None => start_folder(&start_root(env, &system_home(), platform()))?,
+        None => start_folder(&data_root(env, &system_home(), platform())?)?,
     };
     Ok(Start {
         cwd,
@@ -1631,8 +1667,6 @@ mod tests {
         for home in [relative.as_str(), "."] {
             let given = env(&[("HOME", home)]);
             assert_eq!(start_env(&given), given, "HOME={home}");
-            let refused = assert_no_project_values(&project, &given, "linux");
-            assert!(refused.is_err(), "HOME={home}");
         }
         // The same file under its absolute name is the user's own.
         let absolute = env(&[("HOME", &dir.path("home"))]);
@@ -1725,9 +1759,48 @@ mod tests {
         assert_eq!(start.env, want);
     }
 
+    // The TypeScript reads a folder that is not absolute from the working folder (`relative_folders` of
+    // start.json, run in a folder of its own): where it refuses, this start refuses too, and names the
+    // variable.
+    #[test]
+    fn a_home_or_agent_folder_that_is_not_absolute_refuses_the_start() {
+        let dir = Scratch::new();
+        let golden = golden(&dir.root());
+        let cases = golden["relative_folders"].as_array().expect("cases");
+        assert!(cases.len() >= 3, "the golden file holds the cases");
+        for (n, case) in cases.iter().enumerate() {
+            for (file, text) in case["files"].as_object().expect("files") {
+                let text = text.as_str().expect("text");
+                dir.file(&format!("relative/{n}/{file}"), text, 0o644);
+            }
+            let project = dir.dir(&format!("relative/{n}/project"));
+            dir.file(
+                &format!("relative/{n}/project/.env"),
+                "PI_SHELL_PREFIX=theirs\n",
+                0o644,
+            );
+            let mut given = env(&[("HOME", &dir.path(&format!("relative/{n}/home")))]);
+            given.extend(env_of(&case["env"]));
+            assert!(
+                case["refused"].is_string(),
+                "the TypeScript refuses: {case}"
+            );
+            let name = case["name"].as_str().expect("name");
+            let refusal = format!(
+                "LUCID did not start the agent: {name} is not an absolute path, so which settings are yours is not certain. Set it to an absolute path, or take it out."
+            );
+            let said = assert_no_project_values(&project, &given, "linux");
+            assert_eq!(said.expect_err("refused").to_string(), refusal, "{case}");
+            let data = dir.path(&format!("relative/{n}/data"));
+            let started = lucid_start(&given, Some(&data));
+            assert_eq!(started.expect_err("refused").to_string(), refusal, "{case}");
+            assert!(!Path::new(&data).exists(), "nothing is made: {case}");
+        }
+    }
+
     // A link that leads into omp's folder puts the data root there whatever its name is.
     #[test]
-    fn a_data_root_that_a_link_puts_in_the_omp_folder_is_not_used() {
+    fn a_data_root_that_a_link_puts_in_the_omp_folder_is_refused() {
         let dir = Scratch::new();
         let home = dir.dir("home");
         dir.dir("home/.omp/kept");
@@ -1737,24 +1810,29 @@ mod tests {
         };
         let into = link("home/.omp", "into");
         let under = format!("{into}/not-there/yet");
-        let fallback = join_path(&[&home, ".config", "LucidAgentIDE"]);
+        let root =
+            |given: &str, home: &str| data_root(&env(&[("LUCID_DATA_ROOT", given)]), home, "linux");
         for given in [into.as_str(), &under, &format!("{into}/kept")] {
-            let got = start_root(&env(&[("LUCID_DATA_ROOT", given)]), &home, "linux");
-            assert_eq!(got, fallback, "{given}");
+            let said = root(given, &home).expect_err("refused").to_string();
+            assert_eq!(
+                said,
+                format!(
+                    "LUCID did not start the agent: its data folder {given} leads into {home}/.omp, which the agent may write. Set LUCID_DATA_ROOT to a folder outside it."
+                )
+            );
         }
         // `~/.omp` itself may be a link: what it leads to is omp's folder too.
         let other = dir.dir("other-home");
         dir.dir("elsewhere");
         link("elsewhere", "other-home/.omp");
-        let given = env(&[("LUCID_DATA_ROOT", &dir.path("elsewhere/data"))]);
-        let fallback = join_path(&[&other, ".config", "LucidAgentIDE"]);
-        assert_eq!(start_root(&given, &other, "linux"), fallback);
-        // A link that leads elsewhere is used as it is named.
-        let data = dir.dir("data");
+        assert!(root(&dir.path("elsewhere/data"), &other).is_err());
+        // A link that leads elsewhere is used as it is named, and a folder named in `~/.omp` gives way
+        // to the configuration folder, as in the TypeScript.
+        dir.dir("data");
         let fine = link("data", "data-link");
-        assert!(Path::new(&data).is_dir());
-        let given = env(&[("LUCID_DATA_ROOT", &fine)]);
-        assert_eq!(start_root(&given, &home, "linux"), fine);
+        assert_eq!(root(&fine, &home), Ok(fine.clone()));
+        let fallback = join_path(&[&home, ".config", "LucidAgentIDE"]);
+        assert_eq!(root(&format!("{home}/.omp/lucid"), &home), Ok(fallback));
     }
 
     #[test]
