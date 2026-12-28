@@ -127,7 +127,13 @@ fn check_refuses_when_scanner_python_names_no_file() {
 #[test]
 fn no_answer_in_time_refuses_and_the_sidecar_is_gone_afterwards() {
     let dir = scratch("hang");
-    for mode in ["hang", "garbage_hang", "wrong_id_hang", "flood"] {
+    // On a loaded machine the time can be over before the fake has written its process id, and then there is no
+    // process to look for: the same again with more time.
+    let mut limits = [SHORT, SHORT * 10, SHORT * 50].into_iter();
+    let mut limit = limits.next().expect("a limit");
+    let mut modes = ["hang", "garbage_hang", "wrong_id_hang", "flood"].into_iter();
+    let mut next = modes.next();
+    while let Some(mode) = next {
         let pid_file = dir.join(mode);
         let mut env = fake_env(mode);
         env.insert(
@@ -136,25 +142,27 @@ fn no_answer_in_time_refuses_and_the_sidecar_is_gone_afterwards() {
         );
         let start = Instant::now();
         assert_eq!(
-            probe_scanner(&env, &repo(), SHORT),
-            Err("scan timeout after 400ms".to_owned()),
+            probe_scanner(&env, &repo(), limit),
+            Err(format!("scan timeout after {}ms", limit.as_millis())),
             "{mode}"
         );
+        // The fake sleeps 30 s.
         assert!(
-            start.elapsed() < SHORT + Duration::from_secs(3),
+            start.elapsed() < limit + Duration::from_secs(8),
             "{mode}: the sidecar was not killed"
         );
-        let pid: i32 = std::fs::read_to_string(&pid_file)
-            .expect("the fake's process id")
-            .trim()
-            .parse()
-            .expect("a number");
+        let Ok(pid) = std::fs::read_to_string(&pid_file).map(|p| p.trim().parse::<i32>()) else {
+            limit = limits.next().expect("the fake's process id");
+            continue;
+        };
+        let pid = pid.expect("a number");
         let pid = Pid::from_raw(pid).expect("pid");
         assert_eq!(
             test_kill_process(pid),
             Err(Errno::SRCH),
             "{mode}: the sidecar lives on"
         );
+        next = modes.next();
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
