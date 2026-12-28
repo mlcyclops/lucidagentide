@@ -1659,7 +1659,7 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
     const START: f64 = 1_800_000_000_000.0;
     let golden = golden();
     let rows = list(&golden, "watch");
-    assert_eq!(rows.len(), 60, "the rows of the exporter");
+    assert_eq!(rows.len(), 62, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
@@ -1737,6 +1737,10 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
             "a running entry that is null, then jobs a number",
             "a jobs entry that is a number, then a window",
             "a jobs entry that is a text, then busy",
+            "a job id that is a number, then jobs false",
+            "a fireAt that is false",
+            "a fireAt that is true",
+            "a fireAt that is an empty text",
             "a fireAt that is a text",
             "a fireAt that is an object",
             "a window in a gzip reply",
