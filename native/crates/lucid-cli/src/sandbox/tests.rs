@@ -624,6 +624,16 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// A mount for a program's folder shows that folder: only one inside the home folder is added.
+#[test]
+fn a_folder_beside_the_home_folder_whose_name_goes_on_with_a_backslash_gets_no_mount() {
+    let omp = strings(&["/home/u\\x/bin/omp", "acp"]);
+    assert_eq!(kept_read_only(&omp, &ctx()), Vec::<String>::new());
+    let args = bwrap::wrap(BWRAP_BIN, &omp, ProfileCaps::TRUSTED_LOCAL, &ctx()).args;
+    let shown = "/home/u\\x/bin";
+    assert_eq!(at(&args, &["--ro-bind", shown, shown]), None, "{args:?}");
+}
+
 // The folders of the programs the next start trusts stay read-only, though the home folder is writable.
 #[test]
 fn the_folder_of_a_program_inside_the_home_folder_and_the_callers_folders_are_read_only() {
