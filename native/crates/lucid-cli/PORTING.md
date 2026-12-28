@@ -452,10 +452,11 @@ Deviations from the TypeScript:
 - A gzip reply, a `Content-Encoding` that is empty or `identity` twice, are not read. In the attach and the wake
   neither is JSON with a lone surrogate escape, a number past a double or nesting past 128; the health check takes
   no reply over 64 KiB.
-- The watch of a started engine stops sooner than the TypeScript's: a `running` text, a `running` entry or job id
-  that is no text hold nothing, and a `maxMinutes` or `fireAt` that is no number adds no time. It ends with exit code
-  1 and the engine stopped when a look gets a reply this program cannot read, or JSON it cannot hold. As in the
-  TypeScript, a `running` or `jobs` of the wrong type, or a null in `jobs`, ends it that way.
+- The watch of a started engine stops sooner than the TypeScript's: a `maxMinutes` or `fireAt` that is no number
+  adds no time. It ends with exit code 1 and the engine stopped when a look gets a reply this program cannot read,
+  or JSON it cannot hold. As in the TypeScript, a `running` or `jobs` of the wrong type ends it that way, and so does
+  a `running` entry or job entry of the wrong type (a number, a text, a list, a boolean or null where the watch reads
+  a text or an object). A missing value stays as it is.
 - `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
   folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object stop the session's start. The TypeScript takes a list as "nothing

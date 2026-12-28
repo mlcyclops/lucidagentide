@@ -480,14 +480,17 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
     if !redirect && truthy(data.get("uiAttached")) {
         return Ok(data);
     }
-    // `new Set(running ?? [])` takes a text too; `(jobs ?? []).filter((j) => j.id ...)` does not.
-    let running = matches!(
-        data.get("running"),
-        None | Some(Value::Null | Value::String(_) | Value::Array(_))
-    );
+    // The watch reads `running` as a list of texts and `jobs` as a list of objects. A value of the
+    // wrong type there holds nothing here and keeps the TypeScript watching, so it ends the watch.
+    // Only a missing value (or a null) stays as it is.
+    let running = match data.get("running") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(list)) => list.iter().all(Value::is_string),
+        Some(_) => false,
+    };
     let jobs = match data.get("jobs") {
         None | Some(Value::Null) => true,
-        Some(Value::Array(list)) => !list.iter().any(Value::is_null),
+        Some(Value::Array(list)) => list.iter().all(Value::is_object),
         Some(_) => false,
     };
     if !(running && jobs) {

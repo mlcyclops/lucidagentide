@@ -822,10 +822,14 @@ import { parseEnv } from "node:util";
   const body = JSON.stringify({ ok: true, nonce: disc.nonce, clientId: "cli-abc123", env: {}, capabilities: {} });
   const length = `Content-Length: ${body.length}\r\n`;
   const reply = (headers = length, status = "HTTP/1.1 200 OK", rest = body) => `${status}\r\n${headers}\r\n${rest}`;
-  const served = async <T>(bytes: string, ask: (port: number) => Promise<T>, woke = bytes): Promise<T> => {
+  const served = async <T>(bytes: string, ask: (port: number) => Promise<T>, woke = bytes, turns: readonly string[] = [bytes]): Promise<T> => {
+    let looks = 0;
     const server = createServer((socket) => {
       socket.on("error", () => {});
-      socket.once("data", (asked) => socket.end(Buffer.from(asked.toString("latin1").startsWith("POST") ? woke : bytes, "latin1")));
+      socket.once("data", (asked) => {
+        const text = asked.toString("latin1").startsWith("POST") ? woke : turns[looks++ % turns.length];
+        socket.end(Buffer.from(text, "latin1"));
+      });
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     try {
@@ -919,8 +923,9 @@ import { parseEnv } from "node:util";
     raw.push({ name, reply: bytes, health, attached, woken });
   }
 
-  // The watch of a started engine: every look at the job list gets `reply`, byte for byte. `looks` is how many are
-  // taken before the command ends or, at 500, is still watching; `left` is an engine it does not stop.
+  // The watch of a started engine: every look at the job list gets `replies` in turn (one reply repeated when
+  // `replies` holds one). `looks` is how many are taken before the command ends or, at 500, is still watching;
+  // `left` is an engine it does not stop.
   const start = 1_800_000_000_000;
   const listed = (data: unknown) => JSON.stringify({ ok: true, data });
   const ui = listed({ uiAttached: true });
@@ -928,7 +933,7 @@ import { parseEnv } from "node:util";
   const wrong = { running: 5 };
   const answer = (text: string, line = "HTTP/1.1 200 OK", headers = "") => reply(`${headers}Content-Length: ${text.length}\r\n`, line, text);
   const looked = (data: unknown) => answer(listed(data));
-  const watched: [string, string, unknown?][] = [];
+  const watched: [string, string | [string, string], unknown?][] = [];
   for (const code of [301, 302, 303, 307, 308]) {
     for (const [what, text] of [["a window", ui], ["a running job", busy]] as const) {
       watched.push([`${code} to itself, ${what}`, answer(text, `HTTP/1.1 ${code} X`, "Location: /api/jobs\r\n")]);
@@ -953,7 +958,18 @@ import { parseEnv } from "node:util";
     ["running holding null", { running: [null] }],
     ["a job id that is a number", { jobs: [{ id: 5, lastOutcome: "waiting" }] }],
     ["a cap that is a text", { running: ["job_a"], jobs: [{ id: "job_a", maxMinutes: "30" }] }],
+    // A value of the wrong type anywhere the watch reads: this program takes it as unreadable at once, the
+    // TypeScript at the look on which it throws.
+    ["a running entry that is null", { running: [null], jobs: [] }],
+    ["a jobs entry that is a number", { jobs: [5] }],
+    ["a jobs entry that is a text", { jobs: ["x"] }],
   ] as const) watched.push([name, looked(data)]);
+  // Rows whose looks give more than one reply in turn.
+  for (const [name, turns] of [
+    ["a running entry that is null, then jobs a number", [looked({ running: [null], jobs: [] }), looked({ jobs: 5 })]],
+    ["a jobs entry that is a number, then a window", [looked({ jobs: [5] }), looked({ uiAttached: true })]],
+    ["a jobs entry that is a text, then busy", [looked({ jobs: ["x"] }), looked({ running: ["job_a"], jobs: [{ id: "job_a" }] })]],
+  ] as const) watched.push([name, turns]);
   for (const [name, fireAt] of [["false", false], ["true", true], ["an empty text", ""], ["a text", "soon"], ["an object", {}], ["null", null]] as const) {
     watched.push([`a fireAt that is ${name}`, answer(busy), fireAt]);
   }
@@ -972,10 +988,11 @@ import { parseEnv } from "node:util";
     ["no reply", ""],
   );
   const watch = [];
-  for (const [name, bytes, fireAt = start] of watched) {
+  for (const [name, replies, fireAt = start] of watched) {
     const wake = { ok: true, data: { fireAt } };
     let sleeps = 0, stopped = false, code = 0;
-    await served(bytes, async (port) => {
+    const turns = Array.isArray(replies) ? replies : [replies];
+    await served(turns[0], async (port) => {
       try {
         code = await runJobCli(["wake", "job_a"], {}, {
           attach: async () => ({ engine: { port, token: "t" }, stop: async () => { stopped = true; } }),
@@ -987,8 +1004,8 @@ import { parseEnv } from "node:util";
         if ((e as Error).message === "still watching") stopped = false;
         else code = 1;
       }
-    }, answer(JSON.stringify(wake)));
-    watch.push({ name, wake, reply: bytes, code, looks: sleeps, left: !stopped });
+    }, answer(JSON.stringify(wake)), turns);
+    watch.push({ name, wake, replies: turns, code, looks: sleeps, left: !stopped });
   }
 
   writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch }, null, 2)}\n`);

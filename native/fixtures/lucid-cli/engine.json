@@ -1952,7 +1952,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 301 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 301 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -1965,7 +1967,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 301 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 301 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -1978,7 +1982,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 302 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 302 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -1991,7 +1997,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 302 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 302 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2004,7 +2012,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 303 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 303 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2017,7 +2027,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 303 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 303 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2030,7 +2042,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 307 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 307 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2043,7 +2057,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 307 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 307 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2056,7 +2072,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 308 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 308 X\r\nLocation: /api/jobs\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2069,7 +2087,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 308 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 308 X\r\nLocation: /api/jobs\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2082,7 +2102,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 301 X\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}",
+      "replies": [
+        "HTTP/1.1 301 X\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": true
@@ -2095,7 +2117,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 302 X\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 302 X\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 421,
       "left": false
@@ -2108,7 +2132,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 302 X\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":5}}",
+      "replies": [
+        "HTTP/1.1 302 X\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":5}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2121,7 +2147,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":5}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":5}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2134,7 +2162,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":0}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"running\":0}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2147,7 +2177,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"running\":{}}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"running\":{}}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2160,7 +2192,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 35\r\n\r\n{\"ok\":true,\"data\":{\"running\":true}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 35\r\n\r\n{\"ok\":true,\"data\":{\"running\":true}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2173,7 +2207,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 36\r\n\r\n{\"ok\":true,\"data\":{\"running\":false}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 36\r\n\r\n{\"ok\":true,\"data\":{\"running\":false}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2186,7 +2222,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 31\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":\"x\"}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 31\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":\"x\"}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2199,7 +2237,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":\"\"}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":\"\"}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2212,7 +2252,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":{}}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":{}}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2225,7 +2267,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":7}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":7}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2238,7 +2282,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":false}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":false}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2251,7 +2297,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 34\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[null]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 34\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[null]}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2264,7 +2312,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 69\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\"},null]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 69\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\"},null]}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2277,7 +2327,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 43\r\n\r\n{\"ok\":true,\"data\":{\"running\":5,\"jobs\":\"x\"}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 43\r\n\r\n{\"ok\":true,\"data\":{\"running\":5,\"jobs\":\"x\"}}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2290,7 +2342,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true,\"running\":5}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true,\"running\":5}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": true
@@ -2303,7 +2357,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 47\r\n\r\n{\"ok\":true,\"data\":{\"running\":null,\"jobs\":null}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 47\r\n\r\n{\"ok\":true,\"data\":{\"running\":null,\"jobs\":null}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2316,7 +2372,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"running\":\"\"}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"running\":\"\"}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2329,7 +2387,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 43\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[5,\"x\",[],true]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 43\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[5,\"x\",[],true]}}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2342,7 +2402,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"ok\":true,\"data\":5}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"ok\":true,\"data\":5}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2355,7 +2417,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 22\r\n\r\n{\"ok\":true,\"data\":\"x\"}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 22\r\n\r\n{\"ok\":true,\"data\":\"x\"}"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2368,7 +2432,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"running\":\"job_a\"}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"running\":\"job_a\"}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2381,7 +2447,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 34\r\n\r\n{\"ok\":true,\"data\":{\"running\":[5]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 34\r\n\r\n{\"ok\":true,\"data\":{\"running\":[5]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2394,7 +2462,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 37\r\n\r\n{\"ok\":true,\"data\":{\"running\":[null]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 37\r\n\r\n{\"ok\":true,\"data\":{\"running\":[null]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2407,7 +2477,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 62\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{\"id\":5,\"lastOutcome\":\"waiting\"}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 62\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{\"id\":5,\"lastOutcome\":\"waiting\"}]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2420,10 +2492,105 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 82\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":\"30\"}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 82\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":\"30\"}]}}"
+      ],
       "code": 0,
       "looks": 500,
       "left": true
+    },
+    {
+      "name": "a running entry that is null",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 47\r\n\r\n{\"ok\":true,\"data\":{\"running\":[null],\"jobs\":[]}}"
+      ],
+      "code": 0,
+      "looks": 181,
+      "left": false
+    },
+    {
+      "name": "a jobs entry that is a number",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 31\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[5]}}"
+      ],
+      "code": 0,
+      "looks": 1,
+      "left": false
+    },
+    {
+      "name": "a jobs entry that is a text",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[\"x\"]}}"
+      ],
+      "code": 0,
+      "looks": 1,
+      "left": false
+    },
+    {
+      "name": "a running entry that is null, then jobs a number",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 47\r\n\r\n{\"ok\":true,\"data\":{\"running\":[null],\"jobs\":[]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":5}}"
+      ],
+      "code": 1,
+      "looks": 2,
+      "left": false
+    },
+    {
+      "name": "a jobs entry that is a number, then a window",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 31\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[5]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true}}"
+      ],
+      "code": 0,
+      "looks": 1,
+      "left": false
+    },
+    {
+      "name": "a jobs entry that is a text, then busy",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[\"x\"]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\"}]}}"
+      ],
+      "code": 0,
+      "looks": 1,
+      "left": false
     },
     {
       "name": "a fireAt that is false",
@@ -2433,7 +2600,9 @@
           "fireAt": false
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2446,7 +2615,9 @@
           "fireAt": true
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2459,7 +2630,9 @@
           "fireAt": ""
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 181,
       "left": false
@@ -2472,7 +2645,9 @@
           "fireAt": "soon"
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 500,
       "left": true
@@ -2485,7 +2660,9 @@
           "fireAt": {}
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 500,
       "left": true
@@ -2498,7 +2675,9 @@
           "fireAt": null
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{\"ok\":true,\"data\":{\"running\":[\"job_a\"],\"jobs\":[{\"id\":\"job_a\",\"maxMinutes\":30}]}}"
+      ],
       "code": 0,
       "looks": 421,
       "left": false
@@ -2511,7 +2690,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 45\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":\"\\ud800\"}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 45\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":\"\\ud800\"}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2524,7 +2705,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":1e999}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":1e999}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2537,7 +2720,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 437\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 437\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2550,7 +2735,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":\"ÿ\"}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{\"ok\":true,\"data\":{\"running\":5},\"x\":\"ÿ\"}"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2563,7 +2750,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n{\"ok\":true,\"data\":{\"running\":5}}\r\n0\r\n\r\n",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n{\"ok\":true,\"data\":{\"running\":5}}\r\n0\r\n\r\n"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2576,7 +2765,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 55\r\n\r\n\u001f\b\u0000\u0000\u0000\u0000\u0000\u0004ÿ\u0001 \u0000ßÿ{\"ok\":true,\"data\":{\"running\":5}}\u0011\\  \u0000\u0000\u0000",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 55\r\n\r\n\u001f\b\u0000\u0000\u0000\u0000\u0000\u0004ÿ\u0001 \u0000ßÿ{\"ok\":true,\"data\":{\"running\":5}}\u0011\\  \u0000\u0000\u0000"
+      ],
       "code": 1,
       "looks": 1,
       "left": false
@@ -2589,7 +2780,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 61\r\n\r\n\u001f\b\u0000\u0000\u0000\u0000\u0000\u0004ÿ\u0001&\u0000Ùÿ{\"ok\":true,\"data\":{\"uiAttached\":true}}jÞk\u0003&\u0000\u0000\u0000",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 61\r\n\r\n\u001f\b\u0000\u0000\u0000\u0000\u0000\u0004ÿ\u0001&\u0000Ùÿ{\"ok\":true,\"data\":{\"uiAttached\":true}}jÞk\u0003&\u0000\u0000\u0000"
+      ],
       "code": 0,
       "looks": 1,
       "left": true
@@ -2602,7 +2795,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 48\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true},\"x\":1e999}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 48\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true},\"x\":1e999}"
+      ],
       "code": 0,
       "looks": 1,
       "left": true
@@ -2615,7 +2810,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 51\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true},\"x\":\"\\ud800\"}",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 51\r\n\r\n{\"ok\":true,\"data\":{\"uiAttached\":true},\"x\":\"\\ud800\"}"
+      ],
       "code": 0,
       "looks": 1,
       "left": true
@@ -2628,7 +2825,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{",
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{"
+      ],
       "code": 0,
       "looks": 1,
       "left": false
@@ -2641,7 +2840,9 @@
           "fireAt": 1800000000000
         }
       },
-      "reply": "",
+      "replies": [
+        ""
+      ],
       "code": 0,
       "looks": 1,
       "left": false
