@@ -20,13 +20,13 @@ use lucid_cli::attach::{
     Attach, Attached, EngineAttach, REPLY_NAMES, attach_engine, find_engine, headless_env,
     start_headless,
 };
-use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root};
+use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root, relative_value};
 use lucid_cli::job::{
     self, Deps, Engine, HELP, SpawnPlan, Stopped, WakeEngine, parse_argv, shutdown_engine,
 };
 use lucid_cli::repo::Env;
 use lucid_models::engine_discovery::{
-    EngineDiscovery, EngineNonceRecord, discovery_path, write_discovery,
+    EngineDiscovery, EngineNonceRecord, discovery_path, verify_discovery, write_discovery,
 };
 use lucid_models::engine_launch::EngineSpawn;
 use serde_json::{Value, json};
@@ -63,6 +63,18 @@ struct Fake {
 
 impl Fake {
     fn new(answer: impl Fn(&Seen) -> (u16, String) + Send + 'static) -> Self {
+        Self::serve(move |seen| {
+            let (status, body) = answer(seen);
+            format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        })
+    }
+
+    /// An engine that writes `answer`'s bytes as they are and closes.
+    fn serve(answer: impl Fn(&Seen) -> Vec<u8> + Send + 'static) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
         let port = listener.local_addr().expect("address").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -77,13 +89,9 @@ impl Fake {
                 let Some(request) = read_request(&mut stream) else {
                     continue;
                 };
-                let (status, body) = answer(&request);
+                let reply = answer(&request);
                 log.lock().expect("log").push(request);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
+                let _ = stream.write_all(&reply);
             }
         });
         Self { port, seen, done }
@@ -661,7 +669,15 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
                     continue;
                 }
                 assert_eq!(err, "", "{name}");
-                assert_eq!(got.env, allowed, "{name}");
+                let sent: Env = allowed
+                    .iter()
+                    .filter(|(k, _)| REPLY_NAMES.contains(&k.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                assert_eq!(got.env, sent, "{name}");
+                if sent != allowed {
+                    stricter.push(name.to_owned());
+                }
                 assert_eq!(got.notices, texts(&want["notices"]), "{name}");
                 assert_eq!(
                     got.secret_notice.as_deref(),
@@ -671,8 +687,8 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
             }
         }
     }
-    // Two stricter kinds: a variable the route does not send (the first three), and capabilities that
-    // are a list and not an object.
+    // Two stricter kinds: a variable the route does not send is left out (the first three), and
+    // capabilities that are a list and not an object refuse the reply.
     judge(
         "attach",
         &looser,
@@ -690,7 +706,7 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
 fn no_engine_is_rooted_where_the_typescript_roots_none() {
     let golden = golden();
     let cases = list(&golden, "roots");
-    assert_eq!(cases.len(), 13, "the cases of the exporter");
+    assert_eq!(cases.len(), 18, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let vars = text_map(&case["env"]);
@@ -701,25 +717,111 @@ fn no_engine_is_rooted_where_the_typescript_roots_none() {
         let present = texts(&case["present"]);
         let exists = |p: &str| present.iter().any(|x| x == p);
         let names = |_: &str| texts(&case["names"]);
-        assert_eq!(
-            data_root(&vars, platform, home, &exists),
-            case["root"].as_str().expect("root"),
-            "{case}"
-        );
-        assert_eq!(
-            discovery_dirs(&vars, platform, home, &exists, &names),
-            texts(&case["dirs"]),
-            "{case}"
-        );
+        let relative = relative_value(&vars, platform, home);
+        let root = data_root(&vars, platform, home, &exists);
+        let dirs = discovery_dirs(&vars, platform, home, &exists, &names);
+        let theirs = texts(&case["dirs"]);
+        if relative.is_some() {
+            // Fewer folders than the TypeScript searches, and none it does not.
+            if !dirs.iter().all(|d| theirs.contains(d)) {
+                looser.push(case.to_string());
+            }
+            assert!(root.is_none_or(|r| case["root"] == r.as_str()), "{case}");
+        } else {
+            assert_eq!(root.as_deref(), case["root"].as_str(), "{case}");
+            assert_eq!(dirs, theirs, "{case}");
+        }
         // The data root of an engine this program starts: none means no engine is started.
         let root = engine_data_root(&vars, platform, home, &exists);
         match (root.as_deref(), case["engineRoot"].as_str()) {
             (Some(_), None) => looser.push(case.to_string()),
-            (None, Some(_)) => stricter.push(case.to_string()),
+            (None, Some(_)) => {
+                stricter.push(relative.map_or_else(|| case.to_string(), str::to_owned));
+            }
             (got, want) => assert_eq!(got, want, "{case}"),
         }
     }
-    judge("the data root of a started engine", &looser, &stricter, &[]);
+    // The one stricter kind: a value without a full path, where the TypeScript starts an engine all the same.
+    judge(
+        "the data root of a started engine",
+        &looser,
+        &stricter,
+        &["XDG_CONFIG_HOME", "LUCID_DATA_ROOT", "the home folder"],
+    );
+}
+
+#[test]
+fn no_raw_reply_counts_that_bun_refuses() {
+    let golden = golden();
+    let rows = list(&golden, "raw");
+    assert_eq!(rows.len(), 45, "the rows of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for row in rows {
+        let name = row["name"].as_str().expect("name");
+        let bytes: Vec<u8> = row["reply"]
+            .as_str()
+            .expect("reply")
+            .chars()
+            .map(|c| u8::try_from(c).expect("one byte a character"))
+            .collect();
+        let engine = Fake::serve(move |_| bytes.clone());
+        let found = engine.discovery("ui-token");
+        let health = verify_discovery(&found.record);
+        let attached = attach(Some(&found), &|| Ok(None)).0.is_some();
+        let wake_engine = |_: &Env| {
+            Some(WakeEngine {
+                engine: Engine::new(engine.port, "t"),
+                stop: None,
+            })
+        };
+        let code = job::run(
+            &["wake", "job_a"],
+            &env(&[]),
+            &mut Deps {
+                attach: &wake_engine,
+                nonce: &|_| Some(json!("N")),
+                sleep: &|_| {},
+                now: &|| 0.0,
+                out: &mut |_| {},
+            },
+            &mut Vec::new(),
+        );
+        let mut refused = false;
+        for (what, here) in [
+            ("health", health),
+            ("attached", attached),
+            ("woken", code == 0),
+        ] {
+            let there = row[what].as_bool().expect(what);
+            if here && !there {
+                looser.push(format!("{name}: {what}"));
+            }
+            refused |= there && !here;
+        }
+        if refused {
+            stricter.push(name.to_owned());
+        }
+    }
+    judge(
+        "raw replies",
+        &looser,
+        &stricter,
+        &[
+            "a length given twice",
+            "a redirect without a Location",
+            "status 300",
+            "status HTTP/1.2",
+            "two spaces before the status",
+            "lines that end in LF alone",
+            "a 100 before the reply",
+            "a chunked reply",
+            "a transfer encoding that is identity",
+            "an unknown content encoding",
+            "more than 100 headers",
+            "a head over 16 KiB",
+            "a body that is not UTF-8",
+        ],
+    );
 }
 
 #[test]
@@ -918,9 +1020,9 @@ fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed
 }
 
 #[test]
-fn a_file_whose_process_is_gone_is_removed_without_asking_its_port() {
+fn a_dead_process_number_is_not_trusted_on_the_health_answer_alone() {
     let root = Scratch::new();
-    // Something else answers on the port with the right nonce: the nonce is no secret.
+    // It answers with the record's nonce: an engine in another process namespace, or anyone who read it.
     let other = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
     let mut gone = Command::new("true").spawn().expect("true");
     let pid = gone.id();
@@ -931,13 +1033,14 @@ fn a_file_whose_process_is_gone_is_removed_without_asking_its_port() {
     write_discovery(&file, &dead).expect("write");
     assert!(
         find_engine(&root.dir()).is_none(),
-        "a dead engine's file was trusted"
+        "a dead process number was trusted"
     );
-    assert!(!file.exists(), "the dead engine's file stays");
+    assert!(file.exists(), "a file whose engine answers was removed");
+    let seen = other.seen();
     assert!(
-        other.seen().is_empty(),
-        "the token's port was asked: {:?}",
-        other.seen()
+        seen.iter()
+            .all(|s| s.path == "/api/health" && s.header("x-lucid-token").is_none()),
+        "more than the health check went out: {seen:?}"
     );
 }
 
@@ -1134,8 +1237,33 @@ fn a_cap_the_engine_names_holds_the_command_for_a_day_at_most() {
     );
     assert_eq!(woke.code, 0);
     assert!(woke.stopped);
-    // Fired at 0: owed for 24 hours and five minutes. The clock moves an hour a look.
-    assert_eq!(woke.polls_at_stop, 24);
+    // Watched from the first hour on, for 24 hours and five minutes. The clock moves an hour a look.
+    assert_eq!(woke.polls_at_stop, 25);
+}
+
+#[test]
+fn a_new_job_id_at_each_look_does_not_move_the_end() {
+    let poll = |n: usize| {
+        let id = format!("job_{n}");
+        json!({ "running": [id], "jobs": [{ "id": id, "maxMinutes": 1440 }] })
+    };
+    let clock = Cell::new(0.0);
+    let now = || {
+        clock.set(clock.get() + 3_600_000.0);
+        clock.get()
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &now,
+    );
+    assert_eq!(woke.code, 0);
+    assert!(woke.stopped);
+    // Each id is first seen later than the one before it, so without a ceiling the end never comes.
+    assert!(woke.polls_at_stop < 30, "{}", woke.polls_at_stop);
 }
 
 #[test]

@@ -19,14 +19,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lucid_base::exe_path::is_fully_qualified;
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
-    EngineDiscovery, list_discoveries, remove_discovery, verify_discovery,
+    EngineDiscovery, list_discoveries, prune_stale_discovery, verify_discovery,
 };
 use serde_json::Value;
 
-use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform, root_on_disk};
+use crate::data_root::{
+    dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
+};
 use crate::job::{SpawnPlan, engine_spawn_here};
 use crate::loopback::{Reply, Request, send};
 use crate::repo::Env;
@@ -79,17 +80,19 @@ pub fn engine_off(env: &Env) -> bool {
     })
 }
 
-/// A verified engine in the folder `dir`, the newest first. The file of an engine whose process is gone
-/// is removed, and its port is not asked: whatever listens there now is not that engine, and the nonce
-/// it would have to answer is no secret.
+/// A verified engine in the folder `dir`, the newest first: its process is alive and it answers with its
+/// nonce. A dead process number is never trusted on the answer alone, since the nonce is no secret. Its
+/// file is removed only when the answer is wrong too: an engine in another process namespace runs under
+/// a number that is not visible here.
 pub fn find_engine(dir: &str) -> Option<EngineDiscovery> {
     for (path, discovery) in list_discoveries(Path::new(dir)) {
-        if !pid_alive(i64::from(discovery.record.pid)) {
-            remove_discovery(&path);
-            continue;
-        }
-        if verify_discovery(&discovery.record) {
+        let alive = pid_alive(i64::from(discovery.record.pid));
+        let proven = verify_discovery(&discovery.record);
+        if alive && proven {
             return Some(discovery);
+        }
+        if !proven {
+            prune_stale_discovery(&path, &discovery, |_| alive);
         }
     }
     None
@@ -230,13 +233,9 @@ fn keep_tail(mut stderr: impl std::io::Read + Send + 'static) -> Tail {
 /// The environment of a headless engine this program starts for a session: an OS-chosen port (the
 /// fixed one is usually the desktop app's), the mark that makes the engine stop once no client is
 /// left (under its name and its earlier one, for an engine from before the rename), and `root` as its
-/// data root when there is one. A `LUCID_DATA_ROOT` without a full path is left out: it counts as not
-/// set ([`crate::data_root`]).
+/// data root when there is one.
 pub fn headless_env(env: &Env, root: Option<&str>) -> Env {
     let mut env = env.clone();
-    env.retain(|name, value| {
-        name != "LUCID_DATA_ROOT" || is_fully_qualified(value, host_platform())
-    });
     if let Some(root) = root {
         env.insert("LUCID_DATA_ROOT".to_owned(), root.to_owned());
     }
@@ -363,17 +362,22 @@ pub const REPLY_NAMES: [&str; 32] = [
     "LUCID_ENGINE_ENDPOINT",
 ];
 
-/// Read the reply. Anything off-shape is `None`, and so is a variable that is not text or whose name is
-/// not one of [`REPLY_NAMES`]: a reply that names where the scanner, Bun, omp or the data lie is not
-/// taken, and neither is `PATH` or the like. One such name refuses the whole reply.
+/// Read the reply. Anything off-shape is `None`, and so is a variable that is not text or whose name
+/// does not start with `LUCID_` (`PATH` or the like): one such variable refuses the whole reply. Of the
+/// others only those in [`REPLY_NAMES`] are taken. A `LUCID_*` name the route does not send, such as
+/// one of where the scanner, Bun, omp or the data lie, is left out and never reaches omp; the session
+/// keeps the rest.
 fn parse_reply(v: &Value) -> Option<AttachReply> {
     let client_id = v.get("clientId")?.as_str().filter(|id| !id.is_empty())?;
     let mut env = Env::new();
     for (name, value) in v.get("env")?.as_object()? {
-        if !REPLY_NAMES.contains(&name.as_str()) {
+        if !name.starts_with("LUCID_") {
             return None;
         }
-        env.insert(name.clone(), value.as_str()?.to_owned());
+        let value = value.as_str()?;
+        if REPLY_NAMES.contains(&name.as_str()) {
+            env.insert(name.clone(), value.to_owned());
+        }
     }
     let caps = v.get("capabilities").filter(|c| c.is_object())?;
     let on = |name: &str| caps.get(name) == Some(&Value::Bool(true));
@@ -583,10 +587,11 @@ impl EngineAttach {
 const NOTHING_TO_START: &str =
     "no engine is running, and there is neither bin/lucid-engine nor a Bun to start a headless one";
 
-/// Why no engine is started without a data folder that has a full path: the discovery file would be
-/// looked for in the working folder, which is usually the project.
-const NO_FOLDER: &str =
-    "no engine is running, and the data folder for a headless one has no full path";
+/// Why no engine is started when `what` has no full path: it, or the discovery file, would be looked for
+/// in the working folder, which is usually the project.
+fn no_folder(what: &str) -> String {
+    format!("no engine is running, and none is started while {what} has no full path")
+}
 
 /// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
 /// from `repo` when none answers. `home` is the user's home folder.
@@ -598,13 +603,15 @@ pub fn attach_here(
 ) -> Option<EngineAttach> {
     let roots = dirs_on_disk(env, home);
     let start = || {
+        let platform = host_platform();
+        if let Some(what) = relative_value(env, platform, home) {
+            return Err(no_folder(what));
+        }
         let plan = engine_spawn_here(env, repo).ok_or(NOTHING_TO_START)?;
         let root = engine_root_on_disk(env, home);
         // The started engine publishes in its data root: the one given here, else the one it has.
-        let dir = root.clone().unwrap_or_else(|| root_on_disk(env, home));
-        if !is_fully_qualified(&dir, host_platform()) {
-            return Err(NO_FOLDER.to_owned());
-        }
+        let dir = root.clone().or_else(|| root_on_disk(env, home));
+        let dir = dir.ok_or_else(|| no_folder("the data folder"))?;
         let env = headless_env(env, root.as_deref());
         start_headless(&plan, &env, &dir, START_WAIT).map(Some)
     };
@@ -750,15 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_data_root_from_outside_is_not_handed_to_a_started_engine() {
-        for relative in ["data", "./x", ""] {
-            let given = env(&[("LUCID_DATA_ROOT", relative)]);
-            assert!(!headless_env(&given, None).contains_key("LUCID_DATA_ROOT"));
-        }
-    }
-
-    #[test]
-    fn a_variable_the_engine_does_not_send_makes_the_reply_malformed() {
+    fn a_lucid_name_the_route_does_not_send_is_left_out_and_the_rest_is_taken() {
         for name in [
             "LUCID_SCANNER_DIR",
             "LUCID_BUN_BIN",
@@ -768,8 +767,14 @@ mod tests {
             "LUCID_WEB_READ_URL",
             "LUCID_GIT_URL",
         ] {
-            let v = reply(&json!({ name: "/x" }), &json!({}));
-            assert!(parse_reply(&v).is_none(), "{name}");
+            let v = reply(
+                &json!({ name: "/x", "LUCID_KB_RETRIEVE_URL": "a" }),
+                &json!({}),
+            );
+            let got = parse_reply(&v).expect("the rest is used");
+            assert_eq!(got.env, env(&[("LUCID_KB_RETRIEVE_URL", "a")]), "{name}");
+            // As in the TypeScript, a value that is not text refuses the reply under any name.
+            assert!(parse_reply(&reply(&json!({ name: 1 }), &json!({}))).is_none());
         }
     }
 
