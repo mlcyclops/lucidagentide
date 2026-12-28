@@ -7278,3 +7278,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-28):** signed Windows builds also sign every `.dll`, `.node` and `.pyd` that came unsigned (Smart App Control blocked the unsigned `pi_natives.win32-x64.node`, so the agent could not start), keep Microsoft's and other vendors' signatures as shipped, and never touch MXC (#735); CI's verify step checks all of them and requires Microsoft's signature on MXC; `make demo-P-RELEASE.10`.
 - **stubbed:** nothing.
 - **next:** confirm on the next release's Windows run that the verify step lists the deep images as signed.
+
+## Release cut: v2.8.2-beta.6 (prerelease): Claude 5.6, signed native add-ons for Smart App Control, full auto, policy fixes
+- **shipped (2026-12-28):** v2.8.2-beta.6 = 2.8.2-beta.5 plus #912 (ADR-0867), #1345 and #1346 (ADR-0870), #1294 (ADR-0865), #1295 (ADR-0866), #1290 and #1291 (ADR-0863), #1292 (ADR-0864), #1271 (#1142 ADR-0843, #1167 ADR-0841), #905 and #1299 (ADR-0837), #1311 (ADR-0869), #1313, #1283, #903 (ADR-0483) and #1337; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** the Smart App Control proof is an install on a PC with it on (Jules or Ken).
+- **next:** that install, then the stable cut with the sites, the Tahiti repin and the Intune package.
