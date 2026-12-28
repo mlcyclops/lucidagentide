@@ -35,8 +35,9 @@ fn run(plan: &SandboxPlan) -> bool {
         .success()
 }
 
-#[test]
-fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
+/// The host's bubblewrap, or `None`, with the reason printed, where there is none that works.
+#[expect(clippy::print_stderr, reason = "a skipped test says why")]
+fn bwrap() -> Option<lucid_cli::sandbox::BackendResolution> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
@@ -45,12 +46,68 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         probe: None,
         inner_program: None,
     });
-    if !matches!(&resolution, Ok(r) if matches!(r.backend, Backend::Bwrap(_))) {
-        eprintln!(
-            "skipped: bwrap is not on PATH or cannot build a sandbox on this host ({resolution:?})"
-        );
-        return;
+    if matches!(&resolution, Ok(r) if matches!(r.backend, Backend::Bwrap(_))) {
+        return Some(resolution);
     }
+    eprintln!(
+        "skipped: bwrap is not on PATH or cannot build a sandbox on this host ({resolution:?})"
+    );
+    None
+}
+
+// With the home folder under /tmp, the program inside it starts, and no other folder under /tmp is there, also not
+// one the caller asks to keep read-only or one a link in the home folder leads to.
+#[test]
+fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(resolution) = bwrap() else { return };
+    let root = PathBuf::from(format!("/tmp/lucid-cli-bwrap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["home/bin", "sibling", "kept", "ws"] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    // The program builds the path itself: a path among the arguments is mounted, on both sides.
+    std::fs::write(
+        at("home/bin/omp"),
+        "#!/bin/sh\nexec cat \"${0%/home/bin/omp}/$1\"\n",
+    )
+    .expect("write");
+    std::fs::set_permissions(at("home/bin/omp"), std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+    std::fs::write(at("sibling/secret"), "secret").expect("write");
+    std::fs::write(at("kept/secret"), "secret").expect("write");
+    std::os::unix::fs::symlink(at("sibling"), at("home/link")).expect("link");
+    let ctx = SandboxCtx {
+        workspace: at("ws"),
+        start_folder: None,
+        home: at("home"),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: vec![at("kept"), at("home/link")],
+        hidden: Vec::new(),
+    };
+    let omp = |file: &str| {
+        let argv = [at("home/bin/omp"), file.to_owned()];
+        match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution) {
+            SandboxDecision::Spawn {
+                plan,
+                isolated: true,
+                ..
+            } => run(&plan),
+            other => panic!("not an isolated start: {other:?}"),
+        }
+    };
+    assert!(omp("home/bin/omp"), "the program starts and reads a file");
+    for file in ["sibling/secret", "kept/secret"] {
+        assert!(!omp(file), "{file} is there");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
+    let Some(resolution) = bwrap() else { return };
     let root = scratch();
     let path = |rel: &str| {
         let p = root.join(rel);

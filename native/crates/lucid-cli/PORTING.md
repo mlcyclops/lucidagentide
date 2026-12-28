@@ -342,7 +342,9 @@ Deviations from the TypeScript:
   nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
-  that is the home folder or holds it is left out.
+  that is the home folder or holds it is left out. Under `/tmp`, bubblewrap mounts such a folder only where the
+  TypeScript's plan already shows it, by its name and its real path; it mounts `/tmp/<name>` for LUCID's install
+  folders only.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the
@@ -365,16 +367,18 @@ working folder with `.` first on PATH: neither is started, and a `bwrap` that on
 refusal. `tests/sandbox_bytes.rs` has `/bin/bash` set a PATH with an entry that is not text: the system's `bwrap`
 is found behind it, and one inside it is a refusal.
 
-The differential test (`src/sandbox/differential.rs`) runs the 1520 `decisions` of `sandbox.json` (four
+The differential test (`src/sandbox/differential.rs`) runs the 1524 `decisions` of `sandbox.json` (four
 platforms, with and without the policy, the sandbox program missing, not working and working; on Linux and macOS
 also the program only in a relative folder or only in the home folder, and one of the user's own ahead of a system
 one that does not work; on Linux also no `true` program, and a `true` of the user's own ahead of the system's;
 three profiles, no proxy, a proxy and a proxy with DNS on port 53, a program outside and inside the home folder and
-none, the workspace outside and inside the home folder) through the Rust and compares each answer with the
-TypeScript's, and the 27 `linked` starts of a folder layout with links made on disk. It fails on any case where the
+none, the workspace outside and inside the home folder; and on Linux and macOS a home folder under `/tmp` with the
+program inside it and in a folder beside it whose name goes on with a backslash) through the Rust and compares each
+answer with the TypeScript's, and the 27 `linked` starts of a folder layout with links made on disk. It fails on any case where the
 Rust lets more through: a start where the TypeScript refuses, a start that is not contained where the TypeScript's
 is, a plan with a network, a visible path, a writable path, a mount that may be skipped or a missing rule that the
-TypeScript's plan does not have, or another refusal sentence. `src/sandbox/differential_selftest.rs` checks that
+TypeScript's plan does not have, or another refusal sentence. A mount covers a path by path parts, and a new empty
+`/tmp` shows nothing of the host. `src/sandbox/differential_selftest.rs` checks that
 the comparison says so for each of these. It also fails when the Rust is stricter in a way that is not one of the
 six listed kinds, read
 from what differs:
@@ -450,7 +454,13 @@ Deviations from the TypeScript:
   - A discovery file this program does not judge and the TypeScript may: over 64 KiB, a process number past 32 bits,
     a `startedAt` that is no ISO time as the engine writes it (no order between such files is guessed), or a number
     past a double or nesting past 128 in a file that names a `port` and a `token`
-    (`engine_discovery::unread_discoveries`).
+    (`engine_discovery::unread_discoveries`). It counts only when what listens at the port it names answers a health
+    check with `HTTP/1.` within two seconds; otherwise, and when no port is found in it (a file over 4 MiB
+    included), the file is left alone.
+- A headless engine for a session that exits or never answers ends the session when it was started on a Bun named by
+  `LUCID_BUN_BIN` or found on PATH; the sentence names the reason, `LUCID_BUN_BIN` and `--no-engine`. The TypeScript
+  starts its engine on the Bun it runs on, and goes on without one only when that engine fails. On
+  `bin/lucid-engine` or the Bun beside the repo this program goes on the same way. `job wake` exits 1 in every case.
 - Such a sign counts when it comes before the engine that would be joined, in an earlier folder or a newer file, or
   when there is none to join. A file that cannot be read has no date and counts as the newest of its folder.
 - A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. The
@@ -466,7 +476,7 @@ Deviations from the TypeScript:
   full path (`data_root::relative_value`): a session that wants the engine does not start, and `job wake` starts no
   engine. No folder stands in for the one it names. The TypeScript reads the relative path from the working folder.
 - A headless engine the program started whose health reply it does not accept is ended at once: the session does not
-  start, and `job wake` exits 1. An engine that never answers is waited for as in the TypeScript.
+  start, and `job wake` exits 1. An engine that never answers is waited for as long as in the TypeScript.
 - A headless engine for a session is started without `BUN_OPTIONS`.
 - `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
   whatever caps and job ids the engine names.

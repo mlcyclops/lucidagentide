@@ -220,18 +220,25 @@ impl std::error::Error for NoBun {}
 /// [`NoBun`] when `LUCID_BUN_BIN` is not an absolute path, or when none of the three is there. A path
 /// `LUCID_BUN_BIN` names is returned unchecked: the start says so when nothing is there.
 pub fn launcher_bun(env: &Env, repo: &str) -> Result<String, NoBun> {
+    bun_and_origin(env, repo).map(|(bun, _)| bun)
+}
+
+/// [`launcher_bun`], and whether it is the copy the install brings.
+pub(crate) fn bun_and_origin(env: &Env, repo: &str) -> Result<(String, bool), NoBun> {
     if let Some(given) = env.get("LUCID_BUN_BIN").filter(|s| !s.is_empty()) {
         return if Path::new(given).is_absolute() {
-            Ok(given.clone())
+            Ok((given.clone(), false))
         } else {
             Err(NoBun::NotAbsolute(given.clone()))
         };
     }
     let bundled = join_path(&[repo, "..", "runtimes", &exe("bun")]);
     if Path::new(&bundled).is_file() {
-        return Ok(bundled);
+        return Ok((bundled, true));
     }
-    program_path("bun", env, platform(), is_executable).ok_or(NoBun::NotFound)
+    program_path("bun", env, platform(), is_executable)
+        .map(|bun| (bun, false))
+        .ok_or(NoBun::NotFound)
 }
 
 // The paths and the PATH separator of these tests are those of Linux and macOS.

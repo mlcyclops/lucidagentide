@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 use crate::attach::{NotUp, Whose, await_engine, end_child, find_engine, first_engine};
 use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform};
 use crate::loopback::{Request, encode_component, send};
-use crate::repo::{Env, launcher_bun};
+use crate::repo::{Env, bun_and_origin};
 
 /// The usage, written to stderr with exit code 2.
 pub const HELP: &str = concat!(
@@ -84,6 +84,8 @@ pub struct SpawnPlan {
     pub spawn: EngineSpawn,
     /// The repo root.
     pub cwd: String,
+    /// The program is one the install brings: `bin/lucid-engine`, or the Bun beside the repo.
+    pub shipped: bool,
 }
 
 /// Where this program runs from.
@@ -114,13 +116,15 @@ pub fn engine_spawn(
         platform,
     });
     (spawn.compiled || bun.is_some()).then(|| SpawnPlan {
+        shipped: spawn.compiled,
         spawn,
         cwd: repo.to_owned(),
     })
 }
 
 /// [`engine_spawn`] on this machine. The program is installed when it lies in `<repo>/bin`; a build
-/// run from a checkout does not. Bun is the one `repo::launcher_bun` finds.
+/// run from a checkout does not. Bun is the one `repo::launcher_bun` finds; the plan says whether the
+/// install brings it.
 pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
     let bin = real(Path::new(&join_path(&[repo, "bin"])));
@@ -132,9 +136,12 @@ pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
     } else {
         Install::Checkout
     };
-    let bun = launcher_bun(env, repo).ok();
+    let found = bun_and_origin(env, repo).ok();
+    let bun = found.as_ref().map(|(bun, _)| bun.as_str());
     let exists = |p: &str| Path::new(p).exists();
-    engine_spawn(repo, install, bun.as_deref(), &exists, host_platform())
+    let mut plan = engine_spawn(repo, install, bun, &exists, host_platform())?;
+    plan.shipped |= found.is_some_and(|(_, bundled)| bundled);
+    Some(plan)
 }
 
 /// The environment of an engine a wake starts: marked, so its shutdown route accepts the wake, and
