@@ -570,10 +570,10 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tokio::test]
 async fn the_shared_singleton_starts_once_and_exposes_a_loopback_endpoint_stop_clears_it() {
     let _one = ONE.lock().await;
-    let ep1 = ensure_egress_proxy(options(allow_only(&[])), Bind::default())
+    let ep1 = ensure_egress_proxy(None, Bind::default())
         .await
         .expect("started");
-    let ep2 = ensure_egress_proxy(options(allow_only(&[])), Bind::default()).await;
+    let ep2 = ensure_egress_proxy(None, Bind::default()).await;
     assert_eq!(ep2.as_ref(), Some(&ep1));
     assert_eq!(ep1.host, LOCAL);
     assert_eq!(
@@ -586,7 +586,7 @@ async fn the_shared_singleton_starts_once_and_exposes_a_loopback_endpoint_stop_c
     );
     stop_egress_proxy().await;
     assert_eq!(running_egress_proxy_url().await, None);
-    let ep3 = ensure_egress_proxy(options(allow_only(&[])), Bind::default()).await;
+    let ep3 = ensure_egress_proxy(None, Bind::default()).await;
     assert!(ep3.is_some(), "it comes back up");
     stop_egress_proxy().await;
 }
@@ -594,7 +594,7 @@ async fn the_shared_singleton_starts_once_and_exposes_a_loopback_endpoint_stop_c
 #[tokio::test]
 async fn lanes_starting_together_share_one_proxy_and_a_failed_start_releases_what_it_bound() {
     let _one = ONE.lock().await;
-    let lane = || ensure_egress_proxy(options(allow_only(&[])), Bind::default());
+    let lane = || ensure_egress_proxy(None, Bind::default());
     let (a, b, c) = tokio::join!(lane(), lane(), lane());
     assert!(a.is_some());
     assert_eq!((&b, &c), (&a, &a));
@@ -610,10 +610,7 @@ async fn lanes_starting_together_share_one_proxy_and_a_failed_start_releases_wha
         http_port: holder.local_addr().expect("address").port(),
         ..Bind::default()
     };
-    assert_eq!(
-        ensure_egress_proxy(options(allow_only(&[])), bind).await,
-        None
-    );
+    assert_eq!(ensure_egress_proxy(None, bind).await, None);
     // The DNS listener the failed start bound is closed: its port can be bound again.
     UdpSocket::bind((LOCAL, dns_port)).await.expect("released");
     // And the next start is not held up by the failed one.
@@ -631,7 +628,7 @@ fn a_proxy_whose_runtime_ended_is_replaced() {
             .expect("a runtime")
     };
     let _one = ONE.blocking_lock();
-    let start = || ensure_egress_proxy(options(allow_only(&[])), Bind::default());
+    let start = || ensure_egress_proxy(None, Bind::default());
     let first = runtime().block_on(start()).expect("started");
     let second = runtime();
     second.block_on(async {
@@ -642,7 +639,7 @@ fn a_proxy_whose_runtime_ended_is_replaced() {
         );
         let reply = exchange(
             endpoint.http_port,
-            b"CONNECT evil.cn:443 HTTP/1.1\r\n\r\n",
+            b"CONNECT 0x7f.1:443 HTTP/1.1\r\n\r\n",
             |_| {},
         )
         .await;
