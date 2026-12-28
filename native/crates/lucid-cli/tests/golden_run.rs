@@ -26,7 +26,7 @@ use lucid_cli::policy::{EngineKind, cli_master_session};
 use lucid_cli::preflight::resolve_scanner_env;
 use lucid_cli::repo::Env;
 use lucid_cli::run::{Engine, Host, run_argv};
-use lucid_cli::sandbox::{ResolveOpts, SandboxProxy, resolve_backend};
+use lucid_cli::sandbox::{Located, ResolveOpts, SandboxProxy, resolve_backend};
 use lucid_cli::signals::Ended;
 use serde_json::{Map, Value, json};
 
@@ -443,10 +443,14 @@ fn launch(case: &Case, world: &World) -> Observed {
                     Sandbox::Required | Sandbox::BrokenRequired
                 ),
                 locate: &|name| {
-                    (!matches!(stubs.sandbox, Sandbox::None | Sandbox::Required))
-                        .then(|| format!("{PROGRAMS}/{name}"))
+                    if matches!(stubs.sandbox, Sandbox::None | Sandbox::Required) {
+                        Located::Missing
+                    } else {
+                        Located::At(format!("{PROGRAMS}/{name}"))
+                    }
                 },
                 probe: Some(&|_| stubs.sandbox == Sandbox::Bwrap),
+                inner_program: None,
             })
         },
         proxy: &|| {

@@ -118,7 +118,7 @@ pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
         attach: &|env, err| attach(env, &machine.home, repo, err),
         // Signals that cannot be watched keep what the system does with them.
         watch: &|| *machine.watch.borrow_mut() = Watch::new(&machine.runtime).ok(),
-        sandbox: &live_resolution,
+        sandbox: &|env| live_resolution(env, &machine.home),
         proxy: &|| {
             let file = machine.audit.borrow_mut().take()?;
             egress::start(&machine.runtime, file)

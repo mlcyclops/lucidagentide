@@ -460,6 +460,9 @@ Deviations from the TypeScript:
   for, `check` answers the same, and `job` prints it after `lucid:`; exit code 1.
 - Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) omp starts by its own launcher,
   after the check of the env files of the folders it works in, as the compiled TypeScript launcher does.
+- A contained start hides every `engine-discovery-*.json` of the folders an engine is looked for in
+  (`data_root::discovery_files`), which may hold an engine's token. The list is made when the sandbox plan is, after
+  the attach, so it holds the file of an engine this start has just started. The TypeScript hides none.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
   runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
   One that is the home folder or holds it stays as it is.
@@ -489,7 +492,8 @@ Tests:
   line in full, and the order in which the machine is asked.
 - `tests/run.rs`: the built program with `tests/fake_omp.sh` as omp and `tests/fake_sidecar.sh` as the scanner's
   Python: arguments, working folder and environment of omp for the three runs, the refusals with exit codes 1, 2
-  and 127, `check`, the signals. And `harness/launcher/tui_unattended.test.ts`: the web gate of
+  and 127, `check`, `job` and the runs with a relative home folder, the signals, and that the proxy is stopped
+  before the program exits (skipped without a working `/usr/bin/bwrap`). And `harness/launcher/tui_unattended.test.ts`: the web gate of
   `harness/omp/web_read_gate.ts` is run on Bun with the `LUCID_*` variables this program handed omp. These two
   tests print why they are skipped when there is no Bun on PATH or no `node_modules`.
 - `tests/golden_run.rs`: every mode of `native/fixtures/lucid-cli/run/` through `run::run_argv`. A difference to

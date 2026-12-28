@@ -21,6 +21,7 @@ use crate::argv::{
     settings_end_uncertain,
 };
 use crate::cli::home_refusal;
+use crate::data_root::discovery_files;
 use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
@@ -257,6 +258,12 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
     let argv = omp_session_launch(&session, g.args).map_err(|e| format!("[{label}] {e}\n"))?;
     let read_only = trusted(g, host, bun, omp_entry_of(&argv));
     let lucid_bun = g.env.get("LUCID_BUN_BIN").map(String::as_str);
+    // The files that hold an engine's token. Listed here, after the attach, so the file of an engine that
+    // was just started is among them.
+    let hidden = discovery_files(g.env, home)
+        .into_iter()
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
     let ctx = SandboxCtx {
         workspace: resolve(host.cwd, &[g.cwd]),
         start_folder: Some(start.cwd.clone()),
@@ -264,6 +271,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         proxy,
         install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
         read_only,
+        hidden,
     };
     let not_contained = |reason: &str| {
         format!(

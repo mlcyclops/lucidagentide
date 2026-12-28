@@ -43,6 +43,8 @@ struct Rig {
     proxy: Option<SandboxProxy>,
     /// The engine a session finds: its variables and what it can do.
     engine: Option<(Env, EngineKind)>,
+    /// The discovery file the engine of the attach writes.
+    published: Option<PathBuf>,
     ended: Result<Ended, &'static str>,
     calls: RefCell<Vec<Launch>>,
     /// What was asked of the machine, in order.
@@ -69,6 +71,7 @@ impl Rig {
             }),
             proxy: None,
             engine: None,
+            published: None,
             ended: Ok(Ended::Code(0)),
             calls: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
@@ -105,6 +108,9 @@ impl Rig {
             attach: &|_, _| {
                 note("attach");
                 let (env, kind) = self.engine.clone()?;
+                if let Some(file) = &self.published {
+                    std::fs::write(file, "{}").expect("discovery file");
+                }
                 let notices = if kind.window {
                     Vec::new()
                 } else {
@@ -576,6 +582,37 @@ fn without_a_bun_omp_starts_as_it_is_and_a_projects_env_file_cannot_set_what_onl
     let (code, err) = rig.run(|host, err| run_acp(Isolate::No, env.clone(), host, err));
     assert_eq!((code, rig.started()), (1, 1), "{err}");
     assert!(err.contains("PI_SHELL_PREFIX"), "{err}");
+}
+
+#[test]
+fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too() {
+    for (label, run) in RUNS {
+        let mut rig = Rig::new("hidden");
+        rig.sandbox = Ok(bwrap());
+        let omp = PathBuf::from(&rig.home).join(".omp");
+        std::fs::create_dir_all(&omp).expect("data folder");
+        let running = omp.join("engine-discovery-4317.json");
+        let other = omp.join("lucid-egress.json");
+        for file in [&running, &other] {
+            std::fs::write(file, "{}").expect("file");
+        }
+        // A headless engine publishes its file while the session attaches.
+        let started = omp.join("engine-discovery-4318.json");
+        rig.engine = Some((Env::new(), HEADLESS));
+        rig.published = Some(started.clone());
+        assert_eq!(run(&rig).0, 0, "{label}");
+        let launch = rig.calls.borrow()[0].clone();
+        let masked = |file: &PathBuf| {
+            let file = file.to_string_lossy();
+            launch
+                .args
+                .windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && w[2] == file)
+        };
+        assert!(masked(&running), "{label}: {:?}", launch.args);
+        assert_eq!(masked(&started), label == "lucid", "{label}");
+        assert!(!masked(&other), "{label}");
+    }
 }
 
 #[test]
