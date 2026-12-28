@@ -41,7 +41,8 @@ console.log(`  launcher: ${launcher.join(" ")}\n`);
 const dataRoot = mkdtempSync(join(tmpdir(), "lucid-tui1-"));
 const home = mkdtempSync(join(tmpdir(), "lucid-tui1-home-"));
 const workspace = mkdtempSync(join(tmpdir(), "lucid-tui1-ws-"));
-const out = join(dataRoot, "agent-report.json");
+// In the workspace: under bwrap /tmp is the sandbox's own, so a report written beside the data root would not reach this script.
+const out = join(workspace, "agent-report.json");
 
 // The scripted omp: load every extension the session names (omp_start.ts sessionArgs: --trusted-extension paths, then --lucid-extensions names), run one turn that calls fleet_status.
 const ompBin = join(dataRoot, "bin", "omp");
