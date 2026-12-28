@@ -1008,5 +1008,104 @@ import { parseEnv } from "node:util";
     watch.push({ name, wake, replies: turns, code, looks: sleeps, left: !stopped });
   }
 
-  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch }, null, 2)}\n`);
+  // One engine that answers each path of the attach route in its own way. The TypeScript asks the earlier one only.
+  const taken = { status: 200, reply: { clientId: "cli-abc123", env: { ...vars, LUCID_WEB_READ_URL: "http://127.0.0.1:1/x" }, capabilities: caps(false) } };
+  const no = (status: number, text = "no") => ({ status, reply: text });
+  const paths = [];
+  for (const [name, current, earlier] of [
+    ["403, then an attach", no(403), taken],
+    ["400, then an attach", no(400), taken],
+    ["500, then an attach", no(500), taken],
+    ["204, then an attach", no(204, ""), taken],
+    ["a redirect, then an attach", no(302), taken],
+    ["a page, then an attach", no(200, "<html></html>"), taken],
+    ["an empty object, then an attach", no(200, "{}"), taken],
+    ["no reply, then an attach", null, taken],
+    ["404, then an attach", no(404), taken],
+    ["403 on both", no(403), no(403)],
+    ["403, then 404", no(403), no(404)],
+    ["an empty object, then 403", no(200, "{}"), no(403)],
+  ] as const) {
+    const r = await attachEngine({
+      env: { HOME: scratch }, pid: 4242, stderr: () => {}, find: async () => disc as never, spawnEngine: async () => null,
+      fetchFn: (async () => new Response(typeof earlier.reply === "string" ? earlier.reply || null : JSON.stringify(earlier.reply), { status: earlier.status })) as unknown as typeof fetch,
+    });
+    paths.push({ name, current, earlier, attached: r ? r.env : null });
+  }
+
+  // Engines in data folders, the newer file of a folder first: which one the TypeScript's search and attach end at.
+  // Each engine names its folder in the session's variables.
+  const { findEngine } = await import("../../../harness/launcher/hub_tui.ts");
+  const ended = Bun.spawn(["true"]);
+  await ended.exited;
+  const folders = [];
+  for (const [n, [name, row]] of ([
+    ["an unseen engine before a visible one", [["unseen"], ["live"]]],
+    ["a visible engine before an unseen one", [["live"], ["unseen"]]],
+    ["an unseen engine newer than a visible one", [["unseen", "live"]]],
+    ["a visible engine newer than an unseen one", [["live", "unseen"]]],
+    ["no engine, then a visible one", [[], ["live"]]],
+    ["a visible engine that refuses, before another", [["refusing"], ["live"]]],
+    ["a process number past 32 bits", [["wide pid"], ["live"]]],
+    ["a process number past 32 bits after the engine", [["live"], ["wide pid"]]],
+    ["a number past a double in the file", [["big number", "live"]]],
+    ["nesting past 128 in the file", [["deep", "live"]]],
+    ["a file over 64 KiB", [["long", "live"]]],
+    ["a file of another version", [["another version"], ["live"]]],
+    ["a gone process whose port redirects", [["redirects"], ["live"]]],
+    ["a gone process whose redirect leads to the nonce", [["redirects to the nonce"], ["live"]]],
+    ["a gone process whose reply ends in a reset", [["reset"], ["live"]]],
+  ] as const).entries()) {
+    const servers: { close: () => void }[] = [];
+    const dirs = [];
+    for (const [folder, files] of row.entries()) {
+      const dir = join(scratch, `folders-${n}`, String(folder));
+      mkdirSync(dir, { recursive: true });
+      dirs.push(dir);
+      for (const [at, kind] of files.entries()) {
+        const health = JSON.stringify({ ok: true, nonce: disc.nonce });
+        const server = createServer((socket) => {
+          socket.on("error", () => {});
+          socket.once("data", (asked) => {
+            const [method, path] = asked.toString("latin1").split(" ");
+            const send = (status: string, text: string, headers = "") => socket.end(`HTTP/1.1 ${status}\r\n${headers}Connection: close\r\nContent-Length: ${text.length}\r\n\r\n${text}`);
+            if (method === "POST") {
+              if (kind === "refusing") return send("403 X", "no");
+              return send("200 OK", JSON.stringify({ clientId: "cli-abc123", env: { LUCID_WEB_READ_URL: `folder ${folder}` }, capabilities: {} }));
+            }
+            if (kind === "redirects") return path === "/login" ? send("200 OK", "<html></html>") : send("302 Found", "", "Location: /login\r\n");
+            if (kind === "redirects to the nonce" && path !== "/at") return send("302 Found", "", "Location: /at\r\n");
+            if (kind === "reset") {
+              socket.write(`HTTP/1.1 200 OK\r\n\r\n${health}`);
+              return void setTimeout(() => socket.resetAndDestroy(), 100);
+            }
+            return send("200 OK", health);
+          });
+        });
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        servers.push(server);
+        const port = (server.address() as { port: number }).port;
+        const gone = ["unseen", "redirects", "redirects to the nonce", "reset"].includes(kind);
+        const file = JSON.stringify({ ...disc, port, pid: gone ? ended.pid : process.pid, startedAt: `2026-01-0${9 - at}T00:00:00.000Z` });
+        const more: Record<string, string> = { "big number": "1e999", deep: `${"[".repeat(200)}${"]".repeat(200)}`, long: `"${"y".repeat(65536)}"` };
+        const extra = more[kind];
+        writeFileSync(join(dir, `engine-discovery-${port}.json`),
+          extra ? `${file.slice(0, -1)},"x":${extra}}`
+            : kind === "wide pid" ? file.replace(`"pid":${process.pid}`, `"pid":4294967297`)
+            : kind === "another version" ? file.replace(`"v":1`, `"v":2`) : file, { mode: 0o600 });
+      }
+    }
+    // The wake folders of this environment are the data root, then the app's: the search gets this row's in turn.
+    const app = join(scratch, "folders-config");
+    mkdirSync(join(app, ide), { recursive: true });
+    let looked = 0;
+    const r = await attachEngine({
+      env: { HOME: scratch, LUCID_DATA_ROOT: scratch, XDG_CONFIG_HOME: app }, pid: 4242, stderr: () => {}, spawnEngine: async () => null,
+      find: async () => (looked < dirs.length ? findEngine({ LUCID_DATA_ROOT: dirs[looked++] }) : null),
+    });
+    for (const server of servers) server.close();
+    folders.push({ name, folders: row, attached: r ? r.env : null });
+  }
+
+  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch, paths, folders }, null, 2)}\n`);
 }

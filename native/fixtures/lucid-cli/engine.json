@@ -2847,5 +2847,499 @@
       "looks": 1,
       "left": false
     }
+  ],
+  "paths": [
+    {
+      "name": "403, then an attach",
+      "current": {
+        "status": 403,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "400, then an attach",
+      "current": {
+        "status": 400,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "500, then an attach",
+      "current": {
+        "status": 500,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "204, then an attach",
+      "current": {
+        "status": 204,
+        "reply": ""
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "a redirect, then an attach",
+      "current": {
+        "status": 302,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "a page, then an attach",
+      "current": {
+        "status": 200,
+        "reply": "<html></html>"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "an empty object, then an attach",
+      "current": {
+        "status": 200,
+        "reply": "{}"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "no reply, then an attach",
+      "current": null,
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "404, then an attach",
+      "current": {
+        "status": 404,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 200,
+        "reply": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123",
+            "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "attached": {
+        "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+        "LUCID_INTERJECT_TARGET": "cli-abc123",
+        "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+      }
+    },
+    {
+      "name": "403 on both",
+      "current": {
+        "status": 403,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 403,
+        "reply": "no"
+      },
+      "attached": null
+    },
+    {
+      "name": "403, then 404",
+      "current": {
+        "status": 403,
+        "reply": "no"
+      },
+      "earlier": {
+        "status": 404,
+        "reply": "no"
+      },
+      "attached": null
+    },
+    {
+      "name": "an empty object, then 403",
+      "current": {
+        "status": 200,
+        "reply": "{}"
+      },
+      "earlier": {
+        "status": 403,
+        "reply": "no"
+      },
+      "attached": null
+    }
+  ],
+  "folders": [
+    {
+      "name": "an unseen engine before a visible one",
+      "folders": [
+        [
+          "unseen"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a visible engine before an unseen one",
+      "folders": [
+        [
+          "live"
+        ],
+        [
+          "unseen"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "an unseen engine newer than a visible one",
+      "folders": [
+        [
+          "unseen",
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a visible engine newer than an unseen one",
+      "folders": [
+        [
+          "live",
+          "unseen"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "no engine, then a visible one",
+      "folders": [
+        [],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a visible engine that refuses, before another",
+      "folders": [
+        [
+          "refusing"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": null
+    },
+    {
+      "name": "a process number past 32 bits",
+      "folders": [
+        [
+          "wide pid"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a process number past 32 bits after the engine",
+      "folders": [
+        [
+          "live"
+        ],
+        [
+          "wide pid"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a number past a double in the file",
+      "folders": [
+        [
+          "big number",
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "nesting past 128 in the file",
+      "folders": [
+        [
+          "deep",
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a file over 64 KiB",
+      "folders": [
+        [
+          "long",
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a file of another version",
+      "folders": [
+        [
+          "another version"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a gone process whose port redirects",
+      "folders": [
+        [
+          "redirects"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a gone process whose redirect leads to the nonce",
+      "folders": [
+        [
+          "redirects to the nonce"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a gone process whose reply ends in a reset",
+      "folders": [
+        [
+          "reset"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    }
   ]
 }

@@ -395,8 +395,9 @@ exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`.
 
 Names (ADR-R012 point 10), both ends in the same change:
 
-- The route is `/api/cli/attach`. The program posts there first and asks `/api/tui/attach` when an engine answers 404;
-  the detach goes to the path that answered. `desktop/dev.ts` answers both paths with the same checks.
+- The route is `/api/cli/attach`. The program posts there first and asks `/api/tui/attach` after every answer that is
+  no attach; that second answer decides, as it is the only path the TypeScript asks. The detach goes to the path that
+  attached. `desktop/dev.ts` answers both paths with the same checks.
 - `LUCID_CLI_ENGINE` turns the attach off; `LUCID_TUI_ENGINE` is read too (`attach::engine_off`).
 - A headless engine the program starts gets `LUCID_CLI_SPAWNED=1` and `LUCID_TUI_SPAWNED=1`; `desktop/dev.ts` reads
   either.
@@ -423,23 +424,31 @@ Deviations from the TypeScript:
   `LUCID_WEB_READ_URL` is taken too (`attach::OLDER_REPLY_NAMES`). `tests/engine.rs`
   reads `desktop/cli_attach.ts`, `desktop/master_extensions.ts` and the two channel constants and fails when the list
   differs from what they send.
-- A discovery file whose process number is dead is never trusted on the health answer. The file is removed only when
-  the answer is wrong too. When it answers and no other engine is found, the session does not start and `job
-  wake` exits 1, both saying why, and no engine is started. The TypeScript attaches to it. The same holds for an
-  engine whose health reply only this program refuses.
-- The session does not start where an engine answered that the TypeScript might attach to and this program does not:
-  its process is not visible, or its reply is one this program cannot read (an HTTP reply its reader refuses, a
-  redirect, a body that starts as a JSON object and is not taken as JSON, capabilities as a list). `attach_here` and
-  `attach_engine` return the sentence as `Err`; the caller prints it and exits 1. It names the reason, the discovery
-  file and `--no-engine`. A reply the reader refuses stops the start also when Bun would refuse it too, since the two
-  cannot be told apart. No engine, a 404 on both paths, a refusing status and a reply that is off-shape for both
-  leave the session unattached or give it an own engine, as before.
+- A session starts without an engine only when there is none the TypeScript would have joined. Where this program sees
+  a sign of an engine it does not join and cannot rule out that the TypeScript would, the session does not start.
+  `attach_here` and `attach_engine` return the sentence as `Err`; the caller prints it and exits 1. It names the
+  reason, the file and the ways out. The signs:
+  - An engine that answers the health check for a process number that is not visible here. The number is never
+    trusted on the answer alone. The TypeScript attaches to it.
+  - A reply this program cannot read: an HTTP reply its reader refuses, one that ends in a reset, a redirect (health
+    check of a live process, or attach), a body that starts as a JSON object and is not taken as JSON, capabilities as
+    a list. A reply the reader refuses stops the start also when Bun would refuse it too, since the two cannot be told
+    apart.
+  - A discovery file this program cannot read and the TypeScript may: over 64 KiB, a process number past 32 bits, a
+    number past a double, nesting past 128 (`engine_discovery::unread_discoveries`).
+- Such a sign counts when it comes before the engine that would be joined, in an earlier folder or a newer file, or
+  when there is none to join. A file that cannot be read has no date and counts as the newest of its folder.
+- A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. For a
+  process that is gone the port is often another program's: a redirect is followed on `127.0.0.1` and `localhost`
+  only, and only the nonce at its end makes it an engine. A redirect that leads anywhere else leaves the file stale.
+- An engine that did not prove itself at the first health check (it timed out, say) is judged by a second one.
+- No engine, a 404 on both paths, a refusing status and a reply that is off-shape for both leave the session
+  unattached or give it an own engine, as before.
 - Before an own engine replaces one that answered 404, the discovery folders are walked again, past the verified
   engine: beside one that cannot be used no engine is started, and the session does not start.
 - A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
-  full path (`data_root::relative_value`): no folder stands in for the one it names, `job wake` starts no engine, and a
-  session that finds no running engine in the folders with a full path starts none and says so in one line. The
-  TypeScript reads the relative path from the working folder.
+  full path (`data_root::relative_value`): a session that wants the engine does not start, and `job wake` starts no
+  engine. No folder stands in for the one it names. The TypeScript reads the relative path from the working folder.
 - A headless engine for a session is started without `BUN_OPTIONS`.
 - `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
   whatever caps and job ids the engine names.
@@ -495,7 +504,8 @@ Tests:
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
 - `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 18 sets of data
-  folders, 11 wakes, 10 argument lists, 52 raw replies and 54 watches (byte for byte, recorded from `fetch` over a socket). Five tests put the same cases through this crate and count the cases in
+  folders, 11 wakes, 10 argument lists, 52 raw replies and 54 watches (byte for byte, recorded from `fetch` over a socket), 12 engines whose two paths differ and 15 layouts of
+  engines over data folders and files. Seven tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
   named in the test: in the attach replies a variable the route does not send and capabilities that are a list, in

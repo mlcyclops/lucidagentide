@@ -28,6 +28,8 @@ use crate::{fsio, js};
 
 /// A discovery file is under 1 KiB.
 const FILE_CAP: u64 = 64 * 1024;
+/// The most of a longer file that is looked through for [`unread_discoveries`].
+const LOOSE_CAP: u64 = 4 * 1024 * 1024;
 const GROUP_FILE_CAP: u64 = 4 * 1024 * 1024;
 /// The largest `/api/health` response read.
 const HEALTH_CAP: usize = 64 * 1024;
@@ -392,14 +394,8 @@ enum Trust {
     Any,
 }
 
-/// The entries of `dir` named `<prefix><digits>.json` that `parse` accepts, newest launch first.
-fn list_newest_first<T>(
-    dir: &Path,
-    prefix: &str,
-    trust: Trust,
-    parse: impl Fn(&str) -> Option<T>,
-    started_at: impl Fn(&T) -> &str,
-) -> Vec<(PathBuf, T)> {
+/// The entries of `dir` named `<prefix><digits>.json` that `trust` accepts, by name, each open.
+fn open_named(dir: &Path, prefix: &str, trust: Trust) -> Vec<(PathBuf, fs::File)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -416,7 +412,7 @@ fn list_newest_first<T>(
         })
         .collect();
     names.sort_unstable();
-    let mut out: Vec<(PathBuf, T)> = names
+    names
         .iter()
         .filter_map(|name| {
             let path = dir.join(name);
@@ -425,12 +421,66 @@ fn list_newest_first<T>(
             if trust == Trust::OwnerOnly && !trusted(&meta, 0o022) {
                 return None;
             }
+            Some((path, file))
+        })
+        .collect()
+}
+
+/// The entries of `dir` named `<prefix><digits>.json` that `parse` accepts, newest launch first.
+fn list_newest_first<T>(
+    dir: &Path,
+    prefix: &str,
+    trust: Trust,
+    parse: impl Fn(&str) -> Option<T>,
+    started_at: impl Fn(&T) -> &str,
+) -> Vec<(PathBuf, T)> {
+    let mut out: Vec<(PathBuf, T)> = open_named(dir, prefix, trust)
+        .into_iter()
+        .filter_map(|(path, file)| {
             let record = parse(&fsio::read_capped(file, FILE_CAP).ok()?)?;
             Some((path, record))
         })
         .collect();
     out.sort_by(|a, b| started_at(&b.1).cmp(started_at(&a.1)));
     out
+}
+
+/// The token files of `dir` that [`list_discoveries`] leaves out and the TypeScript may read: longer
+/// than 64 KiB, a process number past 32 bits, or JSON this reader cannot hold.
+pub fn unread_discoveries(dir: &Path) -> Vec<PathBuf> {
+    open_named(dir, "engine-discovery-", Trust::OwnerOnly)
+        .into_iter()
+        .filter_map(|(path, file)| {
+            // One too long to look through counts.
+            let unread = fsio::read_capped(file, LOOSE_CAP).map_or(true, |t| only_refused_here(&t));
+            unread.then_some(path)
+        })
+        .collect()
+}
+
+/// Whether `raw`, which is a whole file, is refused here and may be a token file to the TypeScript.
+fn only_refused_here(raw: &str) -> bool {
+    if parse_discovery(raw).is_some() {
+        return u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
+    }
+    match json::parse(raw) {
+        Ok(Value::Object(mut d)) => {
+            let wide = d
+                .get("pid")
+                .and_then(Value::as_f64)
+                .is_some_and(|p| p > f64::from(u32::MAX) && p.fract() == 0.0);
+            wide && {
+                d.insert("pid".to_owned(), Value::from(1));
+                parse_discovery(&Value::Object(d).to_string()).is_some()
+            }
+        }
+        Ok(_) => false,
+        // A number past a double, or nesting past 128: whole objects to `JSON.parse`.
+        Err(_) => {
+            let text = raw.trim();
+            text.starts_with('{') && text.ends_with('}')
+        }
+    }
 }
 
 /// Every parseable token file in `dir`, newest launch first. Only files this user holds count, since
@@ -555,6 +605,8 @@ pub struct HttpReply {
     pub status: u16,
     /// The body, which may hold a key or a nonce.
     pub body: Vec<u8>,
+    /// The `Location` header, for a redirect.
+    pub location: Option<String>,
 }
 
 impl fmt::Debug for HttpReply {
@@ -562,6 +614,7 @@ impl fmt::Debug for HttpReply {
         f.debug_struct("HttpReply")
             .field("status", &self.status)
             .field("body", &"<redacted>")
+            .field("location", &self.location.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -613,11 +666,15 @@ pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>>
         .and_then(status_of)
         .ok_or_else(|| invalid("bad status line"))?;
     let mut length = None;
+    let mut location = None;
     for (at, line) in lines.enumerate() {
         let (name, value) = line
             .and_then(header_of)
             .filter(|_| at < HEADER_LINES)
             .ok_or_else(|| invalid("bad header"))?;
+        if name.eq_ignore_ascii_case(b"location") {
+            location = Some(String::from_utf8_lossy(value).into_owned());
+        }
         if name.eq_ignore_ascii_case(b"transfer-encoding") {
             return Err(invalid("chunked reply to an HTTP/1.0 request"));
         }
@@ -648,6 +705,7 @@ pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>>
     Ok(body.map(|b| HttpReply {
         status,
         body: b.to_vec(),
+        location,
     }))
 }
 

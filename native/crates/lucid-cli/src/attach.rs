@@ -11,10 +11,10 @@
 //! that runs does not know the route, the program starts a headless engine of its own.
 //!
 //! A failure gives one line and no attach: the session then starts without engine-backed tools. The
-//! gate and the scanner were checked before, so the session is gated either way. Where an engine
-//! answered and the TypeScript might have attached to it but this program does not (its process is not
-//! visible, or its reply is one only this program refuses), the session does not start: the engine's
-//! tools and gates would be missing from it.
+//! gate and the scanner were checked before, so the session is gated either way. That holds only where
+//! there is no engine the TypeScript would have joined. Where this program sees a sign of an engine it
+//! does not join and cannot rule out that the TypeScript would, the session does not start: the
+//! engine's tools and gates would be missing from it.
 
 use std::fmt;
 use std::path::Path;
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
     EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prune_stale_discovery,
-    verify_discovery,
+    unread_discoveries, verify_discovery,
 };
 use serde_json::Value;
 
@@ -33,7 +33,7 @@ use crate::data_root::{
     dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
 };
 use crate::job::{SpawnPlan, engine_spawn_here};
-use crate::loopback::{Reply, Request, send};
+use crate::loopback::{Reply, Request, redirect_target, send};
 use crate::repo::Env;
 
 /// The route. An engine from before the rename knows only [`OLD_ROUTE`].
@@ -93,13 +93,13 @@ pub type Found = Result<Option<EngineDiscovery>, String>;
 /// a number that is not visible here.
 ///
 /// # Errors
-/// One sentence when there is no verified engine, but one answers for a process number that is not
-/// visible, or with a reply only this program refuses: nothing more is sent to it, and no second engine
-/// may be started beside it.
+/// One sentence when, before the verified engine or without one, there is a file only this program
+/// cannot read, or an engine that answers for a process number that is not visible or with a reply only
+/// this program refuses: nothing more is sent to it, and no engine is joined or started in its place.
 pub fn find_engine(dir: &str) -> Found {
     match search(dir, Walk::ToVerified) {
-        (None, Some(why)) => Err(why),
-        (found, _) => Ok(found),
+        (_, Some(why)) => Err(why),
+        (found, None) => Ok(found),
     }
 }
 
@@ -115,50 +115,109 @@ enum Walk {
 /// Walk the discovery files of `dir` as [`find_engine`] does: the verified engine, and why one that
 /// answers cannot be used.
 fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
-    let (mut found, mut why) = (None, None);
-    for (path, discovery) in list_discoveries(Path::new(dir)) {
-        let alive = pid_alive(i64::from(discovery.record.pid));
-        let proven = verify_discovery(&discovery.record);
-        if alive && proven {
-            found = found.or(Some(discovery));
-            if walk == Walk::ToVerified {
-                break;
-            }
-            continue;
-        }
-        let what = if proven {
-            "answers, but its process is not visible here"
-        } else if health_unread(&discovery.record) {
-            "sends a reply this program cannot read"
-        } else {
-            prune_stale_discovery(&path, &discovery, |_| alive);
-            continue;
-        };
+    let cannot = |path: &Path, what: &str| {
         let path = path.display();
-        why = Some(format!(
+        Some(format!(
             "the engine named in {path} {what}, so no engine is started; stop that engine or remove {path}"
-        ));
+        ))
+    };
+    let dir = Path::new(dir);
+    // A file that cannot be read has no date to order it by: it counts as the newest.
+    let unread = unread_discoveries(dir);
+    let mut why = unread
+        .first()
+        .and_then(|path| cannot(path, "is in a file this program cannot read"));
+    let mut found = None;
+    for (path, discovery) in list_discoveries(dir) {
+        let alive = pid_alive(i64::from(discovery.record.pid));
+        let health = if verify_discovery(&discovery.record) {
+            Health::Ours
+        } else {
+            ask_again(&discovery.record)
+        };
+        let what = match health {
+            Health::Ours if alive => {
+                found = found.or(Some(discovery));
+                if walk == Walk::ToVerified {
+                    break;
+                }
+                continue;
+            }
+            Health::Ours => "answers, but its process is not visible here",
+            Health::Unread => "sends a reply this program cannot read",
+            Health::Other => {
+                prune_stale_discovery(&path, &discovery, |_| alive);
+                continue;
+            }
+        };
+        why = cannot(&path, what);
     }
     (found, why)
 }
 
-/// Whether the health reply that did not prove the engine of `record` is one the TypeScript might take.
-fn health_unread(record: &EngineNonceRecord) -> bool {
-    let request = Request {
-        method: "GET",
-        path: "/api/health",
-        headers: &[],
-        body: None,
-        timeout: Duration::from_secs(2),
-    };
-    match send(record.port, &request) {
-        Err(e) => e.kind() == std::io::ErrorKind::InvalidData,
-        Ok(reply) if reply.ok() => match reply.json() {
-            Some(v) => v.get("nonce").and_then(Value::as_str) == Some(record.nonce.as_str()),
-            None => may_be_an_object(&reply.body),
-        },
-        Ok(reply) => redirects(reply.status),
+/// What the health check says of the engine a file names.
+enum Health {
+    /// It answers with its nonce.
+    Ours,
+    /// Its reply is one the TypeScript might take and this program does not.
+    Unread,
+    /// Not the engine of the file.
+    Other,
+}
+
+/// Ask an engine that did not prove itself once more, and judge it by this answer. A redirect of a
+/// live process counts as unread. For a process that is gone, the port is often another program's by
+/// now: the redirect is followed on loopback, as `fetch` does, and only the nonce at its end counts.
+fn ask_again(record: &EngineNonceRecord) -> Health {
+    let gone = !pid_alive(i64::from(record.pid));
+    let (mut port, mut path) = (record.port, "/api/health".to_owned());
+    // As many redirects as `fetch` follows.
+    for _ in 0..=20 {
+        let request = Request {
+            method: "GET",
+            path: &path,
+            headers: &[],
+            body: None,
+            timeout: Duration::from_secs(2),
+        };
+        let reply = match send(port, &request) {
+            Ok(reply) => reply,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Health::Unread,
+            Err(_) => return Health::Other,
+        };
+        if reply.ok() {
+            let Some(body) = reply.json() else {
+                return if may_be_an_object(&reply.body) {
+                    Health::Unread
+                } else {
+                    Health::Other
+                };
+            };
+            let ours = body.get("nonce").and_then(Value::as_str) == Some(record.nonce.as_str());
+            return match ours {
+                true if body.get("ok") == Some(&Value::Bool(true)) => Health::Ours,
+                true => Health::Unread,
+                false => Health::Other,
+            };
+        }
+        if !gone {
+            return if redirects(reply.status) {
+                Health::Unread
+            } else {
+                Health::Other
+            };
+        }
+        let followed = matches!(reply.status, 301 | 302 | 303 | 307 | 308);
+        let next = reply
+            .location
+            .filter(|_| followed)
+            .and_then(|to| redirect_target(port, &path, &to));
+        let Some(next) = next else {
+            return Health::Other;
+        };
+        (port, path) = next;
     }
+    Health::Other
 }
 
 /// A redirect, which `fetch` follows and this program does not.
@@ -173,17 +232,15 @@ fn may_be_an_object(body: &[u8]) -> bool {
         .starts_with('{')
 }
 
-/// The first verified engine that `find` gives for one of `dirs`, else why none may be started.
+/// What the first of `dirs` that has something says: an engine, or why none may be joined or started.
 pub(crate) fn first_engine(dirs: &[String], find: &dyn Fn(&str) -> Found) -> Found {
-    let mut none = Ok(None);
     for dir in dirs {
-        match find(dir) {
-            Ok(None) => {}
-            Err(why) => none = Err(why),
-            found => return found,
+        let found = find(dir);
+        if !matches!(found, Ok(None)) {
+            return found;
         }
     }
-    none
+    Ok(None)
 }
 
 /// An engine to attach to.
@@ -538,27 +595,19 @@ fn headers(engine: &EngineDiscovery) -> [(&str, &str); 2] {
     ]
 }
 
-/// Register at the engine. A 404 to the route is asked again on the route's earlier path; the path that
-/// answered comes back with the reply.
-fn post(engine: &EngineDiscovery, pid: u32) -> std::io::Result<(Reply, &'static str)> {
+/// Ask the engine to register the client `pid` on one path of the route.
+fn post(engine: &EngineDiscovery, pid: u32, path: &str) -> std::io::Result<Reply> {
     let body = format!("{{\"pid\":{pid}}}");
-    let ask = |path| {
-        send(
-            engine.record.port,
-            &Request {
-                method: "POST",
-                path,
-                headers: &headers(engine),
-                body: Some(&body),
-                timeout: Duration::from_secs(5),
-            },
-        )
-    };
-    let reply = ask(ROUTE)?;
-    if reply.status == 404 {
-        return Ok((ask(OLD_ROUTE)?, OLD_ROUTE));
-    }
-    Ok((reply, ROUTE))
+    send(
+        engine.record.port,
+        &Request {
+            method: "POST",
+            path,
+            headers: &headers(engine),
+            body: Some(&body),
+            timeout: Duration::from_secs(5),
+        },
+    )
 }
 
 fn end_spawned(at: &mut Attached) {
@@ -596,10 +645,13 @@ pub fn attach_engine(
             ));
             Ok(None)
         }
-        Err(Stop::Refuse(why)) => Err(format!(
-            "{PREFIX} the session does not start: {why}, or start with --no-engine"
-        )),
+        Err(Stop::Refuse(why)) => Err(refusal(&why)),
     }
+}
+
+/// The sentence of a session that does not start.
+fn refusal(why: &str) -> String {
+    format!("{PREFIX} the session does not start: {why}, or start with --no-engine")
 }
 
 fn attach(o: &Attach<'_>) -> Result<EngineAttach, Stop> {
@@ -640,12 +692,28 @@ fn attach(o: &Attach<'_>) -> Result<EngineAttach, Stop> {
     })
 }
 
+/// Why one path of the route gave no attach.
+enum NoAttach {
+    /// The engine does not know the path.
+    NoRoute,
+    Stop(Stop),
+}
+
+/// Post the attach to `at`. Every answer of [`ROUTE`] that is no attach is followed by [`OLD_ROUTE`],
+/// the one path the TypeScript asks, and that answer decides. The path of the attach comes back with it.
+fn ask_paths(o: &Attach<'_>, at: &Attached) -> Result<(AttachReply, &'static str), NoAttach> {
+    if let Ok(reply) = ask(o, at, ROUTE) {
+        return Ok((reply, ROUTE));
+    }
+    Ok((ask(o, at, OLD_ROUTE)?, OLD_ROUTE))
+}
+
 /// Post the attach to `at`. A running engine that knows neither path of the route (an older install)
 /// answers 404: `at` then becomes a headless engine of this program's own, and the attach is posted
 /// there, unless an engine that cannot be used answers too. Any other refusal stands.
 fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static str), Stop> {
-    let (mut reply, mut route) = post(&at.engine, o.pid).map_err(|e| failed(o, at, &e))?;
-    if reply.status == 404 && !at.spawned {
+    let mut asked = ask_paths(o, at);
+    if matches!(asked, Err(NoAttach::NoRoute)) && !at.spawned {
         if let Some(why) = o.roots.iter().find_map(|dir| search(dir, Walk::All).1) {
             return Err(Stop::Refuse(why));
         }
@@ -657,8 +725,25 @@ fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static 
                         .to_owned(),
                 )
             })?;
-        (reply, route) = post(&at.engine, o.pid).map_err(|e| failed(o, at, &e))?;
+        asked = ask_paths(o, at);
     }
+    asked.map_err(|no| match no {
+        NoAttach::NoRoute => Stop::Without("attach refused: HTTP 404".to_owned()),
+        NoAttach::Stop(stop) => stop,
+    })
+}
+
+/// One path's answer to the attach.
+fn ask(o: &Attach<'_>, at: &Attached, path: &str) -> Result<AttachReply, NoAttach> {
+    let reply = post(&at.engine, o.pid, path).map_err(|e| NoAttach::Stop(failed(o, at, &e)))?;
+    if reply.status == 404 {
+        return Err(NoAttach::NoRoute);
+    }
+    read_answer(o, at, &reply).map_err(NoAttach::Stop)
+}
+
+/// The attach in `reply`, or why it holds none.
+fn read_answer(o: &Attach<'_>, at: &Attached, reply: &Reply) -> Result<AttachReply, Stop> {
     if redirects(reply.status) {
         return Err(unread(o, at, "a redirect"));
     }
@@ -674,7 +759,7 @@ fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static 
         });
     };
     if let Some(reply) = parse_reply(&body) {
-        return Ok((reply, route));
+        return Ok(reply);
     }
     // The TypeScript takes capabilities that are a list as "nothing is on".
     if let Some(list) = body.get_mut("capabilities").filter(|c| c.is_array()) {
@@ -749,34 +834,32 @@ impl EngineAttach {
 const NOTHING_TO_START: &str =
     "no engine is running, and there is neither bin/lucid-engine nor a Bun to start a headless one";
 
-/// Why no engine is started when `what` has no full path: it, or the discovery file, would be looked for
-/// in the working folder, which is usually the project.
-fn no_folder(what: &str) -> String {
-    format!("no engine is running, and none is started while {what} has no full path")
-}
-
 /// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
-/// from `repo` when none answers. `home` is the user's home folder.
+/// from `repo` when none answers. `home` is the user's home folder. For a session that wants the engine
+/// only ([`engine_off`]).
 ///
 /// # Errors
-/// As [`attach_engine`]: the session must not start.
+/// As [`attach_engine`], and when a data folder is named without a full path
+/// ([`relative_value`]): the TypeScript looks there and this program does not. The session must not
+/// start.
 pub fn attach_here(
     env: &Env,
     home: &str,
     repo: &str,
     stderr: &mut dyn FnMut(&str),
 ) -> Result<Option<EngineAttach>, String> {
+    if let Some(what) = relative_value(env, host_platform(), home) {
+        return Err(refusal(&format!(
+            "{what} has no full path, so a running engine cannot be looked for; give it a full path"
+        )));
+    }
     let roots = dirs_on_disk(env, home);
     let start = || {
-        let platform = host_platform();
-        if let Some(what) = relative_value(env, platform, home) {
-            return Err(no_folder(what));
-        }
         let plan = engine_spawn_here(env, repo).ok_or(NOTHING_TO_START)?;
         let root = engine_root_on_disk(env, home);
         // The started engine publishes in its data root: the one given here, else the one it has.
         let dir = root.clone().or_else(|| root_on_disk(env, home));
-        let dir = dir.ok_or_else(|| no_folder("the data folder"))?;
+        let dir = dir.ok_or("no engine is started: the data folder has no full path")?;
         let env = headless_env(env, root.as_deref());
         start_headless(&plan, &env, &dir, START_WAIT).map(Some)
     };

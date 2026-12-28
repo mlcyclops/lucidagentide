@@ -32,6 +32,7 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) body: Vec<u8>,
+    pub(crate) location: Option<String>,
 }
 
 impl Reply {
@@ -52,6 +53,7 @@ impl From<HttpReply> for Reply {
         Self {
             status: reply.status,
             body: reply.body,
+            location: reply.location,
         }
     }
 }
@@ -120,6 +122,10 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
             {
                 left()?;
             }
+            // Bun takes a reply that ends this way; this reader cannot tell that it is whole.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset && !raw.is_empty() => {
+                return Err(invalid("the engine's reply ended in a reset"));
+            }
             Err(e) => return Err(e),
         }
     }
@@ -133,6 +139,48 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
     parse_http_reply(&raw, Peer::Closed)?
         .map(Reply::from)
         .ok_or_else(|| invalid("the engine's reply was cut off"))
+}
+
+/// Where a `Location` met at `path` on `port` leads, when that is HTTP on `127.0.0.1` or `localhost`.
+/// `None` for every other place: this client asks no other.
+pub(crate) fn redirect_target(port: u16, path: &str, location: &str) -> Option<(u16, String)> {
+    let location = location.split('#').next().unwrap_or_default();
+    let absolute = location
+        .get(..5)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("http:"))
+        .map(|_| &location[5..])
+        .or_else(|| location.starts_with("//").then_some(location));
+    if let Some(rest) = absolute {
+        let rest = rest.strip_prefix("//")?;
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(end);
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) => (host, port.parse().ok()?),
+            None => (authority, 80),
+        };
+        let local = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
+        let slash = if tail.starts_with('/') { "" } else { "/" };
+        return local.then(|| (port, format!("{slash}{tail}")));
+    }
+    // Another scheme.
+    if location
+        .split(['/', '?'])
+        .next()
+        .is_some_and(|first| first.contains(':'))
+    {
+        return None;
+    }
+    let base = path.split('?').next().unwrap_or_default();
+    let next = if location.starts_with('/') {
+        location.to_owned()
+    } else if location.starts_with('?') {
+        format!("{base}{location}")
+    } else {
+        let folder = &base[..=base.rfind('/')?];
+        format!("{folder}{location}")
+    };
+    // A space or a control byte would end the request line.
+    next.bytes().all(|b| b > b' ').then_some((port, next))
 }
 
 /// `encodeURIComponent`.
@@ -151,6 +199,30 @@ pub(crate) fn encode_component(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_redirect_is_followed_on_this_machine_only() {
+        let to = |location| redirect_target(80, "/api/health", location);
+        let on = |port, path: &str| Some((port, path.to_owned()));
+        assert_eq!(to("/login"), on(80, "/login"));
+        assert_eq!(to("login#top"), on(80, "/api/login"));
+        assert_eq!(to("?a=1"), on(80, "/api/health?a=1"));
+        assert_eq!(to("http://127.0.0.1:5/x"), on(5, "/x"));
+        assert_eq!(to("HTTP://LocalHost:5"), on(5, "/"));
+        assert_eq!(to("//localhost:5?q"), on(5, "/?q"));
+        for elsewhere in [
+            "http://192.0.2.1/x",
+            "//example.com/x",
+            "http://127.0.0.1.example.com/x",
+            "http://user@127.0.0.1:5/x",
+            "http://example.com:80@127.0.0.1.test/",
+            "https://127.0.0.1:5/x",
+            "file:///etc/passwd",
+            "/a b",
+        ] {
+            assert_eq!(to(elsewhere), None, "{elsewhere}");
+        }
+    }
 
     #[test]
     fn a_header_with_a_line_break_is_not_sent() {
