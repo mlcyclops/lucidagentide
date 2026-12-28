@@ -270,7 +270,7 @@ fn daemon_dir(
         Ok(Backend::Seatbelt(_)) => "darwin",
         Ok(Backend::Noop) | Err(_) => return None,
     };
-    let dir = daemon::prepare(home, platform);
+    let dir = daemon::prepare(g.env, home, platform);
     if dir.is_none() && platform == "darwin" {
         let label = g.label;
         say(
@@ -333,8 +333,8 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
         read_only,
         hidden,
-        daemon_folders: daemon::folders(home),
-        daemon_tokens: daemon::tokens(g.env, home),
+        daemon_folders: daemon::folders(g.env, home),
+        daemon_elsewhere: daemon::elsewhere(g.env, home),
         daemon_dir,
     };
     let not_contained = |reason: &str| {

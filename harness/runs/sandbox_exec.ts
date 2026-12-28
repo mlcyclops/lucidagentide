@@ -40,7 +40,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { userEnvFiles } from "../../desktop/start_folder.ts";
+import { envFile, userEnvFiles } from "../../desktop/start_folder.ts";
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
 // from here, so this value import is the single direction the cycle runs at module init.
 import { MxcBackend, type MxcHost } from "./sandbox_mxc.ts";
@@ -627,39 +627,45 @@ export function mountNames(args: readonly string[], folder: string): string[] {
   return [...names];
 }
 
-/** The folders omp finds its daemons through (named services, language servers, tool servers, browser, shared
- *  sessions): under its folder in the home folder and its state folder there, with those of each profile. A contained
- *  session sees none of the user's. No variable adds one: a folder is made or covered whole only here. */
-export function ompDaemonFolders(home: string): string[] {
-  // omp takes the state folder once it exists; a mount on a folder below it would make it.
-  const state = join(home, ".local", "state", "omp");
-  const folders: string[] = [];
-  for (const root of [join(home, ".omp"), ...(existsSync(state) ? [state] : [])]) {
-    folders.push(join(root, "run", "daemon"), join(root, "run", "daemons"), join(root, "run", "collab-hosts"));
-    const profiles = join(root, "profiles");
-    let names: string[] = [];
-    try { names = readdirSync(profiles); } catch { /* no profiles */ }
-    for (const name of names.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))) {
-      try { if (statSync(join(profiles, name)).isDirectory()) folders.push(join(profiles, name, "run", "daemons")); } catch { /* a link to nothing */ }
-    }
-  }
-  return folders;
+/** The folders of omp's profiles below its folder `root`, by name. */
+function ompProfiles(root: string): string[] {
+  let names: string[] = [];
+  try { names = readdirSync(join(root, "profiles")); } catch { /* no profiles */ }
+  return names.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((n) => join(root, "profiles", n)).filter((p) => {
+    try { return statSync(p).isDirectory(); } catch { return false; } // a link to nothing
+  });
 }
 
-/** The token files of the daemons a variable places elsewhere, set in `env` or in one of the user's env files: the
- *  sandbox covers the file and leaves its folder as it is. One inside a daemon folder is covered with that folder, and
- *  a link to a file of another name is no token: the cover would lie on that file. */
-export function ompDaemonTokens(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
-  const sources = [env, ...userEnvFiles(env, home)];
-  // Every value any source has, not the first one: each omp of the user's may have another.
-  const values = (...names: string[]): string[] => sources.flatMap((s) => names.flatMap((n) => s[n] || []));
-  const tokens = [
-    ...values("PI_CONFIG_DIR", "OMP_CONFIG_DIR").map((v) => join(home, v, "run", "daemon", "token")),
-    ...values("XDG_STATE_HOME").filter((v) => isAbsolute(v)).map((v) => join(v, "omp", "run", "daemon", "token")),
-    ...values("OMP_DAEMON_DIR", "PI_DAEMON_DIR").filter((v) => isAbsolute(v)).map((v) => join(v, "token")),
-  ];
-  const covered = ompDaemonFolders(home).map(realPlace);
-  return [...new Set(tokens)].filter((t) => { const real = realPlace(t); return basename(real) === "token" && !covered.some((f) => inside(real, f)); });
+/** Every value `env`, the user's env files and those of his omp profiles give the variables `names`: all of them
+ *  count, not the first one, since each omp of the user's may have another. In one source the names are in order. */
+function ompValues(home: string, env: Readonly<Record<string, string | undefined>>): (...names: string[]) => string[] {
+  const profiles = ompProfiles(join(home, ".omp")).flatMap((p) => [join(p, "agent"), p]);
+  const sources = [env, ...userEnvFiles(env, home), ...profiles.map((p) => envFile(join(p, ".env"), env))];
+  return (...names) => sources.flatMap((s) => names.flatMap((n) => s[n] || []));
+}
+
+/** The folders omp finds its daemons through (named services, language servers, tool servers, browser, shared
+ *  sessions): under each of its folders in the home folder and its state folders, with those of each profile. A
+ *  contained session sees none of the user's. */
+export function ompDaemonFolders(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const values = ompValues(home, env), realHome = realPlace(home);
+  // A folder is covered whole, so a variable names a root in the home folder only below it, never the home folder
+  // itself. A state folder is one omp takes once it exists; a mount on a folder below it would make it.
+  const roots = new Set([
+    join(home, ".omp"),
+    ...values("PI_CONFIG_DIR", "OMP_CONFIG_DIR").map((v) => join(home, v)).filter((d) => { const real = realPlace(d); return real !== realHome && inside(real, realHome); }),
+    ...[...values("XDG_STATE_HOME").filter((v) => isAbsolute(v)).map((v) => join(v, "omp")), join(home, ".local", "state", "omp")].filter((d) => existsSync(d)),
+  ]);
+  return [...roots].flatMap((root) => [join(root, "run", "daemon"), join(root, "run", "daemons"), join(root, "run", "collab-hosts"), ...ompProfiles(root).map((p) => join(p, "run", "daemons"))]);
+}
+
+/** The first folder OMP_DAEMON_DIR or PI_DAEMON_DIR names that the sandbox does not keep the session from: one that
+ *  is relative, or lies in none of the daemon folders and not in the folder of the sessions' own. Null: none. */
+export function ompDaemonElsewhere(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const told = ompValues(home, env)("OMP_DAEMON_DIR", "PI_DAEMON_DIR");
+  if (told.length === 0) return null;
+  const kept = [...ompDaemonFolders(home, env), join(home, ".omp", "run", "contained")].map(realPlace);
+  return told.find((v) => !isAbsolute(v) || !kept.some((f) => inside(realPlace(v), f))) ?? null;
 }
 
 const STALE_DAEMON_FOLDER_MS = 7 * 86_400_000;
@@ -673,9 +679,9 @@ function processEnded(pid: number): boolean {
  *  that each is there to mount over or to deny (on Linux the plan also binds the folders above them, and a bind needs
  *  its source). Linux returns undefined. macOS makes and returns a folder for this session's own daemon, and removes
  *  those of starts that ended over a week ago; undefined when it cannot. */
-export function prepareOmpDaemon(home: string, platform: string = process.platform): string | undefined {
+export function prepareOmpDaemon(home: string, platform: string = process.platform, env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
   if (platform !== "linux" && platform !== "darwin") return undefined;
-  for (const d of ompDaemonFolders(home)) {
+  for (const d of ompDaemonFolders(home, env)) {
     if (platform === "darwin" && d.endsWith("/run/daemons")) continue;
     try { mkdirSync(d, { recursive: true, mode: 0o700 }); } catch { /* a folder the plan needs and lacks stops the start */ }
   }
@@ -735,8 +741,7 @@ export function bwrapHostBinds(paths: readonly string[], mounted: readonly strin
 /** Linux bubblewrap backend. Mount plan per ADR-0157: workspace rw, system paths ro(-try so a
  *  missing path never aborts), fresh proc/dev/tmp, die-with-parent, and the enforcement bit
  *  `--unshare-net` when the profile denies network (total deny; DNS included), and an empty folder over each of omp's
- *  daemon folders, so the contained omp runs a daemon of its own inside the sandbox; a daemon placed elsewhere keeps
- *  its folder and loses its token to `/dev/null`.
+ *  daemon folders, so the contained omp runs a daemon of its own inside the sandbox.
  *  The packaged install root is bound too: `/opt` is not one of the stock mounts, and that is why a
  *  Mint deb died at `bwrap: execvp /opt/LucidAgentIDE/.../omp: No such file or directory`. */
 export class BwrapBackend implements SandboxBackend {
@@ -807,9 +812,6 @@ export class BwrapBackend implements SandboxBackend {
     }
     // After every other mount, so none uncovers them.
     for (const n of new Set(daemons.flatMap((d) => mountNames(args, d)))) args.push("--tmpfs", n);
-    // Only a token that is there: a mount would make a missing one.
-    const tokens = ompDaemonTokens(home).filter((t) => { try { return statSync(t).isFile(); } catch { return false; } });
-    for (const n of new Set(tokens.flatMap((t) => mountNames(args, t)))) args.push("--ro-bind", "/dev/null", n);
     // The last mount option: the root holds the folders bwrap makes on the way to each mount, and they keep their names.
     args.push("--remount-ro", "/", "--", ...argv);
     return { cmd: "bwrap", args, env };
@@ -821,7 +823,7 @@ export class BwrapBackend implements SandboxBackend {
  *  ONLY, so a raw-IP socket that ignores HTTP_PROXY is DENIED by the kernel (bwrap merely drops it via
  *  --unshare-net; the slirp funnel is still Linux follow-up work). FS stays permissive — filesystem
  *  containment remains omp `--isolate`'s job (ADR-0028), exactly as the bwrap plan binds $HOME rw. omp's daemon
- *  folders are denied, except the session's own (`ctx.daemonDir`), and so is the token of a daemon placed elsewhere.
+ *  folders are denied, except the session's own (`ctx.daemonDir`).
  *
  *  Three network states, matching BwrapBackend:
  *   (a) canNetwork:false          → deny ALL network + deny mDNSResponder mach-lookup (DNS truly cut).
@@ -857,12 +859,9 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     lines.push(`(allow file-read* (literal ${JSON.stringify(dirname(mine))}))`, `(allow file* (subpath ${JSON.stringify(mine)}))`);
     if (mediated) lines.push(`(allow network-outbound (subpath ${JSON.stringify(mine)}))`);
   }
-  // A token that is not there yet is denied too.
-  const tokens = [...new Set(ompDaemonTokens(home).flatMap((t) => [t, realPlace(t)]))];
-  for (const n of tokens) lines.push(`(deny file* (literal ${JSON.stringify(n)}))`);
   // No folder on the way to a denied one can be renamed, which would give it a name no rule has.
   const ancestors = new Set<string>();
-  for (const n of [...denied, ...tokens]) for (let up = dirname(n); up !== dirname(up); up = dirname(up)) ancestors.add(up);
+  for (const n of denied) for (let up = dirname(n); up !== dirname(up); up = dirname(up)) ancestors.add(up);
   for (const up of ancestors) lines.push(keep(up));
   return lines.join("\n");
 }
@@ -1162,6 +1161,15 @@ export function wrapForProfile(o: {
         "profile requires network isolation (canNetwork=false) but no isolating backend is available - " +
         "refusing rather than running networked (fail-closed)",
     };
+  }
+  if (backend.name === "bwrap" || backend.name === "seatbelt") {
+    const elsewhere = ompDaemonElsewhere(o.ctx.home ?? homedir());
+    if (elsewhere !== null) {
+      return { action: "refuse", reason: `OMP_DAEMON_DIR sets omp's daemon folder to ${elsewhere}, in the environment or in one of omp's env files. A contained session can be kept from that daemon only in its usual place: remove the setting to start - refusing to start` };
+    }
+    // A cover follows a link, so it must end in a folder of this name and not on another one.
+    const linked = ompDaemonFolders(o.ctx.home ?? homedir()).find((d) => !realPlace(d).endsWith(join(sep, "run", basename(d))));
+    if (linked) return { action: "refuse", reason: `omp's daemon folder ${linked} is a link to another folder (${realPlace(linked)}), which cannot be hidden in its place: remove the link to start - refusing to start` };
   }
   return { action: "spawn", plan: backend.wrap(o.argv, o.caps, o.ctx), isolated: backend.isolates, disclosed };
 }

@@ -345,9 +345,10 @@ Deviations from the TypeScript:
   that is the home folder or holds it is left out. Bubblewrap mounts such a folder only where the TypeScript's
   plan already shows it, by its name and its real path, so it never shows more of the disk; it mounts `/tmp/<name>`
   for LUCID's install folders only.
-- omp's daemon folders are covered as in the TypeScript, byte for byte (ADR-R013): `src/sandbox/daemon.rs` names them and
-  makes the session's own folder on macOS. `SandboxCtx.daemon_folders` and `daemon_dir` carry them, because this
-  crate hands the environment in where the TypeScript reads it in the wrap.
+- omp's daemon folders are covered as in the TypeScript, byte for byte (ADR-R013): `src/sandbox/daemon.rs` names them
+  (`folders`), finds a daemon a variable puts elsewhere (`elsewhere`) and makes the session's own folder on macOS
+  (`prepare`). `SandboxCtx.daemon_folders`, `daemon_elsewhere` and `daemon_dir` carry them, because this crate hands
+  the environment in where the TypeScript reads it in the wrap.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the

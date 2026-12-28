@@ -165,6 +165,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
+const { resolveBackend } = await import("../harness/runs/sandbox_exec.ts");
 const { flushPendingSettings, lastModel, setChosenModel } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
@@ -585,6 +586,28 @@ describe("usage limit flag (P-ACCT.2)", () => {
     expect(events.some((e) => e.usageLimit)).toBe(false);
     expect(events.find((e) => e.type === "done")).toBeDefined();
   }, 30_000);
+});
+
+// A refused sandbox plan starts no agent. A process of its own: the home folder is read from the HOME a process
+// started with. Only bubblewrap and Seatbelt refuse for omp's daemon folder.
+const found = resolveBackend();
+describe.skipIf(!(found.ok && (found.backend.name === "bwrap" || found.backend.name === "seatbelt")))("a refused sandbox plan", () => {
+  test("a daemon placed elsewhere: no agent process is spawned and the error names it", async () => {
+    const home = join(ROOT, "refused-home"), pids = join(ROOT, "refused-pids.log");
+    mkdirSync(join(home, ".omp"), { recursive: true });
+    const settings = join(home, ".omp", "lucid-gui.json");
+    writeFileSync(settings, JSON.stringify({ workspace: WS }));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
+    const code = `const { backend } = await import(${JSON.stringify(join(import.meta.dir, "acp_backend.ts"))});
+console.log(await backend.newSession().then(() => "started", (e) => e.message));
+process.exit(0);`;
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: WS, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 40_000, killSignal: "SIGKILL",
+      env: { ...env, HOME: home, OMP_DAEMON_DIR: join(home, "elsewhere"), LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: OMP, FAKE_PID_FILE: pids } });
+    const said = (await new Response(child.stdout).text()).trim();
+    await child.exited;
+    expect(said).toStartWith(`The agent was not started: OMP_DAEMON_DIR sets omp's daemon folder to ${join(home, "elsewhere")}`);
+    expect(existsSync(pids)).toBe(false);
+  }, 60_000);
 });
 
 describe("ACPClient.stop() ends the whole child tree", () => {
