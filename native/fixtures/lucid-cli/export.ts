@@ -5,6 +5,7 @@
 // text, what `lucid stats` prints for session.jsonl, what `lucid check` prints (check.json), and what the TypeScript
 // rules of the check before a start decide for a list of cases (preflight_cases.json). native/crates/lucid-cli
 // compares its own output and its own decisions with them.
+// Also the omp arguments of each mode, the appended policy texts and the refusal words, from the launcher's builders.
 // Run: ~/.bun/bin/bun native/fixtures/lucid-cli/export.ts
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -207,6 +208,19 @@ try {
   const { no_python_file, ...rules } = JSON.parse(child.stdout.toString());
   check.no_python_file = no_python_file;
   writeFileSync(join(here, "check.json"), `${JSON.stringify(check, null, 2)}\n`);
+  {
+    // Each line of REPLIES as the one thing a sidecar writes (the fake's mode `line`): passes when `lucid check` exits 0.
+    const verdict = (line: string) =>
+      new Promise<boolean>((resolve, reject) => {
+        const c = spawn(process.execPath, [launcher, "check"], { env: { ...env, SCANNER_PYTHON: fake, SCANNER_FAKE: "line", SCANNER_FAKE_LINE: line }, cwd: here, stdio: "ignore" });
+        c.on("error", reject);
+        c.on("exit", (code) => resolve(code === 0));
+      });
+    const names = Object.keys(REPLIES);
+    const passes = await Promise.all(names.map((n) => verdict(REPLIES[n]!)));
+    const replies = names.map((name, i) => ({ name, line: REPLIES[name], pass: passes[i] }));
+    writeFileSync(join(here, "preflight_cases.json"), `${JSON.stringify({ replies, ...rules }, null, 1)}\n`);
+  }
 
   // The omp arguments of each mode (argv.json), the policy texts (native/crates/lucid-cli/policy/) and the refusal
   // words (refusal.json), from the launcher's own builders. The launcher is loaded here and not at the top: loading it
@@ -271,20 +285,21 @@ try {
   const flags = ["-e", "--extension", "--hook", "--trusted-extension", "-e=/x.ts", "--extension=/x.ts", "--hook=", "--trusted-extension=/a=b.ts",
     "-E", "-ex", "e", "--e", "--extensions", "--hook-x", "--no-hook", "--hooks=1", "-extension", " --hook", "--hook ", "--trusted-extensions=/x.ts"];
   const settings = [["--config", "/mine.yml"], ["--config=/mine.yml"], ["--configure"], ["--attended", "--config", "/mine.yml"], ["--no-engine"]];
-  // omp's own option parser and tables, loaded after the launcher for the same reason: what omp does with the
-  // arguments the TypeScript launcher hands it, and which of its options never take the next argument.
+  // omp's own option parser and tables, loaded after the launcher for the same reason: where omp ends the options
+  // of a start, and which of its options never take the next argument.
   const { parseArgs } = await import("@oh-my-pi/pi-coding-agent/cli/args");
   const { BOOLEAN_FLAGS, OPTIONAL_FLAGS } = await import("@oh-my-pi/pi-coding-agent/cli/flag-tables");
   const ownSettings = join(repo, "harness", "omp", "session_config.yml");
-  /** What omp reads out of a start's arguments: a refusal of its own, program code that is not LUCID's, or settings
-   *  of the user that come after LUCID's. */
-  const ompReads = (args: string[]): "refuses" | "foreign code" | "user settings last" | "ok" => {
+  /** What the Rust rule has to do with a start's arguments, by omp's reading of the options in them: refuse them, end
+   *  them with LUCID's settings, or either. */
+  const rustMust = (args: string[]): "refuse" | "end with own settings" | "any" => {
     let read: { extensions?: string[]; hooks?: string[]; trustedExtensions?: string[]; config?: string[] };
-    try { read = parseArgs(args); } catch { return "refuses"; }
+    try { read = parseArgs(args); } catch { return "any"; }
     const lucids = args.slice(0, args.indexOf("--append-system-prompt")).filter((a) => a === "--trusted-extension").length;
-    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "foreign code";
-    return read.config?.at(-1) === ownSettings ? "ok" : "user settings last";
+    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "refuse";
+    return read.config?.at(-1) === ownSettings ? "any" : "end with own settings";
   };
+  const parses = (args: string[]): boolean => { try { parseArgs(args); return true; } catch { return false; } };
   const sessionArgv = [];
   let head: string[] | undefined;
   for (const passthru of [[], ...flags.flatMap((f) => places([f])), ...flags.slice(0, 4).flatMap((f) => places([f, "/x.ts"])), ...settings.flatMap(places), ["-p", "x", "--", "-e", "/x.ts", "--hook"]]) {
@@ -300,18 +315,19 @@ try {
     const rest = tuiEngineWanted({}, tuiAttended({}, passthru).passthru).passthru;
     // Every start has the same arguments up to the policy (`head`), so a case holds what follows them (`tail`).
     const built: string[] = buildTuiArgs({ repo, welcome: true, passthru: rest });
-    const omp = ompReads(built);
+    const rust_must = rustMust(built);
     const args = fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a));
     head ??= args;
     if (head.some((a, i) => a !== args[i])) throw new Error(`${JSON.stringify(passthru)}: other arguments before its own`);
-    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, omp, tail: args.slice(head.length) });
+    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, rust_must, tail: args.slice(head.length) });
   }
   const rpc = [["--mode", "rpc"], ["--mode", "rpc", "--resume", "s1"], ["--mode", "rpc", "--config", "u.yml"], ["--mode", "rpc", "--resume", "s1", "--config", "u.yml"],
     ["--mode", "rpc", "--config=u.yml"], ["--mode", "rpc", "-e", "/x.ts"], ["--mode", "rpc", "--resume", "-e"], ["--mode", "rpc", "--resume"], ["--mode", "rpc", "--resume", ""],
     ["--mode", "rpc", "--no-ui"], ["--mode", "rpc", "--", "-e", "/x.ts"], ["--mode", "rpc", "--trusted-extension=/x.ts"], ["--mode", "rpc", "--resume", "s1", "--hook", "/x.ts"]]
     .map((passthru) => {
       const built: string[] = buildRpcArgs({ repo, passthru });
-      return { passthru, omp: ompReads(built), args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
+      // The panel's session takes no option of the caller, so here anything but "any" is a refusal.
+      return { passthru, rust_must: rustMust(built) === "any" && parses(built) ? "any" : "refuse", args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
     });
   const words = ["", "1", "on", "true", "TRUE", "On", " 1 ", "\t true\n", "0", "off", "false", "OFF", "False", " 0 ", "yes", "no", "2", "11", "00", "1 1", "1\u0085", "\ufeff1", "\u00a00", "\u2028off", "o\u0131n", "\u212aon"];
   const own = (flag: string) => [[], [flag], ["-p", "hi"], ["-p", flag, "hi", flag], ["--", flag], [flag, "--", flag], [`${flag}=1`], [flag.toUpperCase()], [` ${flag}`]];

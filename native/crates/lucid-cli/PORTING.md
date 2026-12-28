@@ -10,9 +10,6 @@ on.
 |---|---|---|
 | `harness/launcher/lucid_acp.ts` (`main`: which mode an argv is, the help text, `hub`, the usage line of `agent-firewall`, the `stats` branch; `assets`, `resolveOmp`, `launcherBun`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `2aa3af25`, then the two renames of the arguments slice |
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
-| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
-| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
-| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 | `harness/launcher/lucid_acp.ts` (`APPENDED_POLICY`, `buildAcpArgs`, `buildRpcArgs`, `buildTuiArgs`, the refusal of an extension option, `tuiAttended`: `src/argv.rs`, `src/policy.rs`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `fd19459c`, with the two renames |
 | `harness/launcher/omp_start.ts` (`sessionArgs` and the five session kinds: `src/session_args.rs`) | `626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0` | `fd19459c` |
 | `harness/launcher/tui_attach.ts` (`takeLauncherFlag`, `tuiEngineWanted`: `src/argv.rs`; the rest comes with the engine slice) | `11545444f613ba426b95ceb2f922b7d1e8b9265b` | `fd19459c`, with the rename |
@@ -21,6 +18,9 @@ on.
 | `harness/prompt/assembler.ts` (the eight policy texts, copied to `policy/appended.txt` and `policy/master.txt`) | `4c416b7022e6913ff53d6f336dde1c3b9b6d4140` | `fd19459c` |
 | `desktop/start_folder.ts` (`src/start_folder.rs`: `startRoot`, `startFolder` and its check, `startBunfig`, `startTsconfig`, `userHome`, the env file reader, `ompFolders`, the user's own names, `assertNoProjectValues`, `startEnv`, `lucidStart`, `headLength`, `inWorkspace`) | `2a78495f8eb7a7bf669db4cba658eb6fb75e308e` | `fd19459c` |
 | `desktop/omp_bin.ts` (`src/omp_launch.rs`: `bunIsolation`, `bunFlags` with the start folder's files, the POSIX half of the shim reader, `ompLaunchArgv`, `ompLaunch`, `ompSessionLaunch`, `ompEntryOf`, `ompHeadLength`) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `fd19459c` |
+| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
+| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
+| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 | `harness/runs/sandbox_exec.ts` (`resolveBackend`, `wrapForProfile`, `sandboxDisclosure`, `proxyChildEnv`, `BwrapBackend`, `seatbeltProfile`, `SeatbeltBackend`, `NoopBackend`, `installFolders`, `readOnlyRoots`, `pathCovered`, `bwrapExecRoot`, `bwrapHostBinds`, the two probes) | `d4298c19af63182777ebae21cd1a302675e526a3` | `fd19459c` |
 | `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
 | `harness/launcher/tui_attach.ts` (`parseReply`, `spawnHeadless`, `attachEngine` with its detach; of `tuiEngineWanted` the variable) | `cd3026564d4c2f6c7610ae15eb9c92f748181ab6` | `fd19459c` |
@@ -28,16 +28,6 @@ on.
 | `harness/launcher/herd_cli.ts` (`herdDataRoot`, `IDE_USER_DATA`) | `0d7443bbc56775efaa600cbdbc19261575af4e1d` | `fd19459c` |
 | `harness/launcher/hub_tui.ts` (`findEngine`, and of `attachOrSpawnEngine` the start and the wait) | `860afb82cc4ab5e88ae545d5361faa84012d551b` | `fd19459c` |
 | `desktop/scheduled_jobs.ts` (`storeFile`, and of `loadJobs` what finds one job's `wakeNonce`) | `70ce22e6fce5cb1e2e85f9024d400ced06878cec` | `fd19459c` |
-| `harness/runs/sandbox_exec.ts` (`resolveBackend`, `wrapForProfile`, `sandboxDisclosure`, `proxyChildEnv`, `BwrapBackend`, `seatbeltProfile`, `SeatbeltBackend`, `NoopBackend`, `installFolders`, `readOnlyRoots`, `pathCovered`, `bwrapExecRoot`, `bwrapHostBinds`, the two probes) | `d4298c19af63182777ebae21cd1a302675e526a3` | `fd19459c` |
-| `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
-| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
-| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
-| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
-| `desktop/start_folder.ts` (`src/start_folder.rs`: `startRoot`, `startFolder` and its check, `startBunfig`, `startTsconfig`, `userHome`, the env file reader, `ompFolders`, the user's own names, `assertNoProjectValues`, `startEnv`, `lucidStart`, `headLength`, `inWorkspace`) | `2a78495f8eb7a7bf669db4cba658eb6fb75e308e` | `fd19459c` |
-| `desktop/omp_bin.ts` (`src/omp_launch.rs`: `bunIsolation`, `bunFlags` with the start folder's files, the POSIX half of the shim reader, `ompLaunchArgv`, `ompLaunch`, `ompSessionLaunch`, `ompEntryOf`, `ompHeadLength`) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `fd19459c` |
-| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
-| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
-| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -91,7 +81,7 @@ The help text, and what `stats` prints for one session, are compared with files 
   crate's `PORTING.md`.
 - `assets` and `resolve_omp` take the repo and the home folder as arguments. `resolve_omp` has no caller yet: the
   slices that start omp call it.
-- Not ported in this slice: `userDataDir` (the scanner's Python lookup needs it, with the preflight).
+- `userDataDir` is in `src/preflight.rs`, with the scanner's Python lookup.
 - Arguments (`src/argv.rs`, `src/session_args.rs`): the builders take the check that a file is on disk as an
   argument, where the TypeScript's `buildAcpArgs` and `buildTuiArgs` always ask the disk. A refusal is a
   `SessionRefusal` value where the TypeScript throws. The refusal of an extension option is two functions: the flag
@@ -143,7 +133,6 @@ The help text, and what `stats` prints for one session, are compared with files 
 - The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
   read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
   `assert_no_project_values` keep their platform argument.
-- `userDataDir` is in `src/preflight.rs`, with the scanner's Python lookup.
 
 ## Tests
 
@@ -167,10 +156,11 @@ options in every spelling and place, `--config`, `--`, the panel's arguments, `l
 variables, every kind of session with files missing, every kind of engine) through the Rust rules and compares with
 what the TypeScript decided for them. A case where Rust starts what the TypeScript refuses, or hands omp other
 arguments, is counted as looser and fails the test. The kinds where Rust is stricter are a list in the test, and a
-kind that is not in it fails the test as well. `looser.json` also holds what omp's own option parser reads out of
-the arguments the TypeScript launcher builds for each case, and omp's list of options without a value: where omp
-would load code that is not LUCID's, or read the user's settings after LUCID's, Rust has to refuse or to differ, and
-`NO_VALUE` has to be omp's list, so a newer omp with other options fails the test once `export.ts` has run.
+kind that is not in it fails the test as well. `looser.json` also says, for each of the user's
+argument lists, what the Rust rule has to do by omp's own reading of the options (refuse, or end with LUCID's
+settings), and holds omp's list of options without a value: `NO_VALUE` has to be that list, so a newer omp with
+other options fails the test once `export.ts` has run.
+
 The start of omp, in `src/start_folder.rs` and `src/omp_launch.rs`. From `desktop/start_folder.test.ts`: the project's
 env file that names a shell prefix, the user's own values, the launch on LUCID's Bun and by omp's own launcher, the
 relative workspace, the start folder that cannot be made (both ways), LUCID's own file that is missing or not
@@ -243,28 +233,15 @@ Tests:
   garbage, an answer for another id. `native/fixtures/lucid-cli/check.json` holds what the TypeScript launcher's
   `lucid check` prints and returns for the same fake, and `check` is compared with it, the 4000 ms refusal included.
   One test runs `scanner-sidecar/server.py` on the checkout's Python, or `python3` of PATH, and prints why it is
-  skipped when there is none.
-The arguments slice (`src/argv.rs`, `src/session_args.rs`, `src/policy.rs`, `src/refusal.rs`): the cases of
-`harness/launcher/lucid_acp.test.ts` for `buildAcpArgs`, `--isolate`, `APPENDED_POLICY`, `buildRpcArgs`,
-`buildTuiArgs` (theme, welcome, the user's own `--config`, the browser approval), the attended flag and the flags
-after `--`; `harness/launcher/omp_start.test.ts` (`sessionArgs`); `desktop/master_extensions.test.ts` and
-`desktop/master_extensions_parity.test.ts`; `harness/launcher/tui_cache_bytes.test.ts`, where the settings files are
-read by their keys and not merged. `tests/args.rs` compares, for the session without an engine, attached to an engine
-without a window and with one, with the user's own `--config`, `acp`, `acp --isolate` and `--mode rpc`, the whole
-argument list with `native/fixtures/lucid-cli/argv.json`, the refusal words with `refusal.json`, and the policy texts
-and the lists of `desktop/master_extensions.ts` with the TypeScript sources of the checkout.
-The start of omp, in `src/start_folder.rs` and `src/omp_launch.rs`. From `desktop/start_folder.test.ts`: the project's
-env file that names a shell prefix, the user's own values, the launch on LUCID's Bun and by omp's own launcher, the
-relative workspace, the start folder that cannot be made (both ways), LUCID's own file that is missing or not
-executable, and the start folder that holds anything else. Its tests of the engine's ACP client and of jobs are not
-this program's. From `desktop/omp_bin.test.ts`: the POSIX cases of `ompLaunchArgv`, with real files where the
-TypeScript passes readers in, and the entry and head of an argv; the Windows cases are not ported. From
-`harness/launcher/lucid_acp.test.ts`: the first nine entries of a Bun shim's launch, a relative workspace, a `--cwd`
-the user passes, and the run of a real Bun (the `bun` on PATH) with the flags in a project that plants a preload, env
-files and `tsconfig.json` paths. From `harness/launcher/launch_env.test.ts`: a start takes nothing from the project's
-`.env`; the part about omp's packages loading in the launcher has no counterpart. `start.json` holds what the
-TypeScript gives for a made-up install: the launch argv with a Bun, without one, with a launcher that is no Bun
-script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
+  skipped when there is none; with `CI` set a missing Python fails it.
+- `native/fixtures/lucid-cli/preflight_cases.json` holds what the TypeScript decides for a list of cases: lines a
+  sidecar writes (through `lucid check`), variable names (`scannerSpawnSpec`), sidecar folders (`chooseSidecarDir`)
+  gate file with probe (`preflight`), and probes in environments that differ in `SCANNER_PYTHON`, PATH and
+  `LUCID_SCANNER_DIR` (`probeScanner`). One test decides each case again here and fails when this program lets
+  through a case the TypeScript refuses. The cases where it is the stricter one are a fixed list in the test: a reply
+  with a lone surrogate escape, with nesting over 128, or with a number beyond a double, and a `SCANNER_PYTHON` that
+  is a bare name PATH holds.
+
 ## Sandbox (`src/sandbox/`)
 
 `resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run
@@ -275,14 +252,6 @@ variables to start, or the refusal. No mode calls it yet: the slice that starts 
 Deviations from the TypeScript:
 
 - Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
-  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. The
-  AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane rules, the list of
-  reasons a Windows runtime was passed over) is not ported.
-- The home folder is a field of `SandboxCtx` and an argument of `install_folders`; the TypeScript asks the system
-  where it is not given.
-- `live_resolution` looks for `bwrap` and `sandbox-exec` in the absolute folders of PATH
-  (`lucid_base::exe_path::program_path`); the TypeScript asks `Bun.which`. The plan names the program by its bare
-  name, as the TypeScript's does.
   helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. When a
   `lucid-appcontainer` helper is found it refuses, with or without a policy, because this program cannot start
   the helper. The AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane
@@ -315,7 +284,18 @@ that need escaping), every `resolveBackend` answer per platform, the disclosure 
 equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the
 workspace lands, a write to LUCID's own folder, to the start folder and to a folder outside the plan fails, and no
 network interface but loopback is there. It prints why and passes on a host where bwrap is missing or cannot build a
-sandbox.
+sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the working folder with `.` first on PATH: neither
+is started.
+
+The differential test (`src/sandbox/differential.rs`) runs the 912 `decisions` of `sandbox.json` (four platforms,
+with and without the policy, the sandbox program missing, not working and working, three profiles, no proxy, a
+proxy and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace
+outside and inside the home folder) through the Rust and compares each answer with the TypeScript's. It fails on
+any case where the Rust lets more through: a start where the TypeScript refuses, a start that is not contained
+where the TypeScript's is, a plan with a network, a visible path, a writable path or a missing rule that the
+TypeScript's plan does not have, or another refusal sentence. It also fails when the Rust is stricter in a way
+that is not one of the three listed kinds: an empty argument list is refused, Windows with a `lucid-appcontainer`
+helper installed is refused, the folder of a program inside the home folder is read-only.
 
 ## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
 
@@ -391,26 +371,6 @@ Tests:
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
   named in the test; there is one kind, the capabilities that are a list.
-sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the working folder with `.` first on PATH: neither
-is started.
-
-The differential test (`src/sandbox/differential.rs`) runs the 912 `decisions` of `sandbox.json` (four platforms,
-with and without the policy, the sandbox program missing, not working and working, three profiles, no proxy, a
-proxy and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace
-outside and inside the home folder) through the Rust and compares each answer with the TypeScript's. It fails on
-any case where the Rust lets more through: a start where the TypeScript refuses, a start that is not contained
-where the TypeScript's is, a plan with a network, a visible path, a writable path or a missing rule that the
-TypeScript's plan does not have, or another refusal sentence. It also fails when the Rust is stricter in a way
-that is not one of the three listed kinds: an empty argument list is refused, Windows with a `lucid-appcontainer`
-helper installed is refused, the folder of a program inside the home folder is read-only.
-  skipped when there is none; with `CI` set a missing Python fails it.
-- `native/fixtures/lucid-cli/preflight_cases.json` holds what the TypeScript decides for a list of cases: lines a
-  sidecar writes (through `lucid check`), variable names (`scannerSpawnSpec`), sidecar folders (`chooseSidecarDir`)
-  gate file with probe (`preflight`), and probes in environments that differ in `SCANNER_PYTHON`, PATH and
-  `LUCID_SCANNER_DIR` (`probeScanner`). One test decides each case again here and fails when this program lets
-  through a case the TypeScript refuses. The cases where it is the stricter one are a fixed list in the test: a reply
-  with a lone surrogate escape, with nesting over 128, or with a number beyond a double, and a `SCANNER_PYTHON` that
-  is a bare name PATH holds.
 
 ## The runs that start omp (`src/run.rs`, `src/egress.rs`, `src/signals.rs`)
 
