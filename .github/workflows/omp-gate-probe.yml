@@ -9,21 +9,6 @@ on:
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    paths:
-      - "package.json"
-      - "bun.lock"
-      - "harness/omp/gate_probe/**"
-      - "harness/omp/*"
-      - "harness/security/**"
-      - "native/Cargo.lock"
-      # lucid-models and the crates it is built from.
-      - "native/crates/lucid-attach/**"
-      - "native/crates/lucid-base/**"
-      - "native/crates/lucid-models/**"
-      - "native/crates/lucid-policy/**"
-      - "native/crates/lucid-vault/**"
-      - "tools/omp_pin*.ts"
-      - ".github/workflows/omp-gate-probe.yml"
   workflow_dispatch:
 
 permissions:

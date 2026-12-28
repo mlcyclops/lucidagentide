@@ -16,14 +16,6 @@ on:
   pull_request:
     types: [labeled]
     branches: [master]
-    paths:
-      - "desktop/engine_vault.ts"
-      - "desktop/settings_store.ts"
-      - "desktop/vault_*.ts"
-      - "desktop/cred_*.ts"
-      - "harness/crypto/**"
-      - "desktop/scripts/demo_p_vault_*.ts"
-      - ".github/workflows/vault-backends.yml"
   workflow_dispatch:
 
 permissions:

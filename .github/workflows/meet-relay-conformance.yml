@@ -7,7 +7,6 @@ on:
   pull_request:
     types: [labeled]
     branches: [master, staging/rust-integration]
-    paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
   workflow_dispatch:
 
 permissions:

@@ -20,12 +20,6 @@ on:
   pull_request:
     types: [labeled]
     branches: [staging/rust-integration, "port/**", "fix/**"]
-    paths:
-      - "**"
-      - "!native/**"
-      - "native/lucid-holder/**"
-      - "native/lucid-scanner/**"
-      - "!docs/parity/**"
   workflow_dispatch:
 
 permissions:

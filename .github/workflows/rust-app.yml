@@ -15,14 +15,17 @@ name: Rust app
 #
 # Nothing runs on a pull request until it carries the label ci-batch. Then it runs the tests of the crates it
 # changes and of their dependents (`cargo xtask affected`, rules in native/xtask/src/affected.rs), and nothing in
-# the Rust rows when it changes documents only. A run by hand (workflow_dispatch) tests everything.
+# the Rust rows when it changes documents only. A run by hand (workflow_dispatch) tests everything, and so does a
+# stacked pull request: its HEAD^1 is the layer below, so a comparison would miss what the lower layers change.
 
 on:
   # Any base branch: port pull requests are stacked on each other, and a stacked one must be checked too.
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    paths: &rust-paths
+  push:
+    branches: ["windows/**"]
+    paths:
       - "native/**"
       - "docs/parity/**"
       - "tools/parity_inventory_check*.ts"
@@ -35,9 +38,6 @@ on:
       - "desktop/internal_routes.ts"
       - "tools/port_drift*.ts"
       - ".github/workflows/rust-app.yml"
-  push:
-    branches: ["windows/**"]
-    paths: *rust-paths
   workflow_dispatch:
 
 permissions:
@@ -96,7 +96,7 @@ jobs:
       - name: choose the tests
         id: tests
         shell: bash
-        run: cargo xtask affected ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
       # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
       # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
       # Not on the Mac: its registry stays on disk, and the cache saved it half a minute of compiling

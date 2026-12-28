@@ -12,21 +12,6 @@ on:
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    paths:
-      - "native/**"
-      - "!native/lucid-relay/**"
-      - "!native/**/*.md"
-      # The engine's start, and what it starts.
-      - "desktop/dev.ts"
-      - "desktop/acp_backend.ts"
-      - "desktop/engine_*.ts"
-      - "desktop/lane_runtime.ts"
-      - "desktop/omp_bin.ts"
-      - "harness/omp/**"
-      - "scanner-sidecar/**"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/core-smoke.yml"
   workflow_dispatch:
 
 permissions:

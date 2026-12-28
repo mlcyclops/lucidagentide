@@ -10,11 +10,6 @@ on:
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    paths:
-      - "desktop/**"
-      - "native/fixtures/lucid-ui/**"
-      - "native/crates/lucid-ui/**"
-      - ".github/workflows/lucid-ui-fixtures.yml"
   workflow_dispatch:
 
 permissions:
