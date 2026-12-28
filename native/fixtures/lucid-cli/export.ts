@@ -969,6 +969,8 @@ import { parseEnv } from "node:util";
     ["a running entry that is null, then jobs a number", [looked({ running: [null], jobs: [] }), looked({ jobs: 5 })]],
     ["a jobs entry that is a number, then a window", [looked({ jobs: [5] }), looked({ uiAttached: true })]],
     ["a jobs entry that is a text, then busy", [looked({ jobs: ["x"] }), looked({ running: ["job_a"], jobs: [{ id: "job_a" }] })]],
+    ["a job id that is a number, then jobs false", [looked({ jobs: [{ id: 5, lastOutcome: "waiting" }] }), looked({ jobs: false })]],
+    ["a job without an id, then one without", [looked({ jobs: [{}] }), looked({ jobs: [{}] })]],
   ] as const) watched.push([name, turns]);
   for (const [name, fireAt] of [["false", false], ["true", true], ["an empty text", ""], ["a text", "soon"], ["an object", {}], ["null", null]] as const) {
     watched.push([`a fireAt that is ${name}`, answer(busy), fireAt]);

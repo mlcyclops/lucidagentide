@@ -461,11 +461,11 @@ Deviations from the TypeScript:
 - A gzip reply, a `Content-Encoding` that is empty or `identity` twice, are not read. In the attach and the wake
   neither is JSON with a lone surrogate escape, a number past a double or nesting past 128; the health check takes
   no reply over 64 KiB.
-- The watch of a started engine stops sooner than the TypeScript's: a `maxMinutes` or `fireAt` that is no number
-  adds no time. It ends with exit code 1 and the engine stopped when a look gets a reply this program cannot read,
-  or JSON it cannot hold. As in the TypeScript, a `running` or `jobs` of the wrong type ends it that way, and so does
-  a `running` entry or job entry of the wrong type (a number, a text, a list, a boolean or null where the watch reads
-  a text or an object). A missing value stays as it is.
+- The watch of a started engine stops sooner than the TypeScript's: it ends with exit code 1 and the engine stopped
+  when a look gets a reply this program cannot read, or JSON it cannot hold. As in the TypeScript, a `running` or
+  `jobs` of the wrong type ends it that way, and so does a `running` entry or job entry of the wrong type (a number,
+  a text, a list, a boolean or null where the watch reads a text or an object), a job whose `id` is no text or whose
+  truthy `maxMinutes` is no number, and a wake reply's `fireAt` that is no number. A missing value stays as it is.
 - `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
   folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
 - Capabilities that are a list and not an object stop the session's start. The TypeScript takes a list as "nothing
@@ -503,10 +503,11 @@ Tests:
   header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
-- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 18 sets of data
-  folders, 11 wakes, 10 argument lists, 52 raw replies and 54 watches (byte for byte, recorded from `fetch` over a socket), 12 engines whose two paths differ and 15 layouts of
-  engines over data folders and files. Seven tests put the same cases through this crate and count the cases in
-  which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 40 attach replies, 18 sets of data
+  folders, 11 wakes, 10 argument lists, 54 raw replies and 62 watches (byte for byte, recorded from `fetch` over a
+  socket), 12 engines whose two paths differ and 15 layouts of engines over data folders and files. Seven tests put
+  the same cases through this crate and count the cases in which it allows what the TypeScript refuses (a reply
+  taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
   named in the test: in the attach replies a variable the route does not send and capabilities that are a list, in
   the data folders a value without a full path, and in the raw replies the narrower reader and the redirect that is

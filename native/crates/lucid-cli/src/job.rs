@@ -442,18 +442,26 @@ fn wake(
     if !truthy(reply.get("ok")) {
         return Err(3);
     }
-    // `fireAt ?? now()`: one that is no number adds no time to the watch.
-    Ok(reply
-        .pointer("/data/fireAt")
-        .filter(|at| !at.is_null())
-        .map(|at| at.as_f64().unwrap_or(0.0)))
+    // `fireAt ?? now()`, and a `fireAt` of the wrong type ends the watch: the TypeScript adds it to
+    // `now()` as a number at the first look (`now() + (fireAt + 5) * 60_000`) and ends on the result.
+    // Only a missing value (or a null) stays as it is.
+    match reply.pointer("/data/fireAt") {
+        None | Some(Value::Null) => Ok(None),
+        Some(at) => at.as_f64().map(Some).ok_or_else(|| {
+            (deps.out)(
+                &json!({ "ok": false, "error": "the engine's wake reply could not be read" })
+                    .to_string(),
+            );
+            1
+        }),
+    }
 }
 
 /// One look at the job list: `data` of the reply, null when there is no answer. A redirect is none.
 ///
 /// # Errors
-/// Why the watch ends in failure: a reply that came and cannot be read here, or a list of the wrong
-/// type, on which the TypeScript ends with a `TypeError`.
+/// Why the watch ends in failure: a reply that came and cannot be read here, or a job list on which
+/// the TypeScript ends with a `TypeError`.
 fn look(engine: &Engine) -> Result<Value, &'static str> {
     const UNREADABLE: &str = "the engine's job list could not be read";
     let request = Request {
@@ -480,9 +488,10 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
     if !redirect && truthy(data.get("uiAttached")) {
         return Ok(data);
     }
-    // The watch reads `running` as a list of texts and `jobs` as a list of objects. A value of the
-    // wrong type there holds nothing here and keeps the TypeScript watching, so it ends the watch.
-    // Only a missing value (or a null) stays as it is.
+    // The watch reads `running` as a list of texts, `jobs` as a list of objects, each job's `id` as a
+    // text and a truthy `maxMinutes` as a number. A value of the wrong type there throws on the
+    // TypeScript's `running.has(j.id)` or its arithmetic on a text cap. Only a missing value (or a
+    // null) stays as it is.
     let running = match data.get("running") {
         None | Some(Value::Null) => true,
         Some(Value::Array(list)) => list.iter().all(Value::is_string),
@@ -490,7 +499,17 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
     };
     let jobs = match data.get("jobs") {
         None | Some(Value::Null) => true,
-        Some(Value::Array(list)) => list.iter().all(Value::is_object),
+        Some(Value::Array(list)) => list.iter().all(|j| {
+            j.is_object()
+                && match j.get("id") {
+                    None | Some(Value::Null) => true,
+                    Some(v) => v.is_string(),
+                }
+                && match j.get("maxMinutes") {
+                    None | Some(Value::Null) => true,
+                    Some(v) => !truthy(Some(v)) || v.as_f64().is_some(),
+                }
+        }),
         Some(_) => false,
     };
     if !(running && jobs) {
@@ -505,17 +524,17 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
 /// window attached meanwhile, which owns the engine from then on.
 ///
 /// # Errors
-/// As [`look`].
+/// As [`look`], and when the wake's `fireAt` is a value this watch cannot add to a time.
 fn keep_up(
     engine: &Engine,
     id: &str,
-    fired: Option<f64>,
+    fire: Option<f64>,
     deps: &mut Deps<'_>,
 ) -> Result<bool, &'static str> {
     let start = (deps.now)();
     let ceiling = start + KEEP_UP_CEILING_MS;
     let mut deadline = start + 15.0 * 60_000.0;
-    let fired = fired.unwrap_or_else(|| (deps.now)());
+    let fired = fire.unwrap_or_else(|| (deps.now)());
     let mut first_seen = HashMap::from([(id.to_owned(), fired)]);
     loop {
         (deps.sleep)(Duration::from_secs(5));
