@@ -38,7 +38,7 @@ use serde_json::Value;
 use crate::data_root::{
     dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
 };
-use crate::job::{SpawnPlan, engine_spawn_here};
+use crate::job::{CLIENT, SpawnPlan, engine_spawn_here};
 use crate::loopback::{Reply, Request, exchange, redirect_target, send};
 use crate::repo::Env;
 
@@ -351,8 +351,12 @@ impl Attached {
     }
 }
 
-/// Ask a process this program started to end. One that has ended is left alone: its number may be
-/// another process's by now.
+/// How long [`end_child`] waits for the process it asked to end.
+const END_WAIT: Duration = Duration::from_secs(2);
+
+/// Ask a process this program started to end, and wait up to [`END_WAIT`] for it, so that it does not
+/// stay in the process list. One that has ended is left alone: its number may be another process's by
+/// now.
 pub(crate) fn end_child(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(None)) {
         return;
@@ -370,6 +374,10 @@ pub(crate) fn end_child(child: &mut Child) {
     #[cfg(not(unix))]
     {
         let _ = child.kill();
+    }
+    let deadline = Instant::now() + END_WAIT;
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -702,10 +710,15 @@ impl fmt::Debug for EngineAttach {
 }
 
 /// The headers of every attach request. The token goes in a header, never in the address.
-fn headers(engine: &EngineDiscovery) -> [(&str, &str); 2] {
+///
+/// The client header is the wake's: it is the one value an engine does not count as a sign of its
+/// window. Without it a request to an engine started for a terminal, even one answered 404, holds
+/// that engine up for two more minutes.
+fn headers(engine: &EngineDiscovery) -> [(&str, &str); 3] {
     [
         ("content-type", "application/json"),
         ("x-lucid-token", &engine.token),
+        CLIENT,
     ]
 }
 
@@ -1029,6 +1042,44 @@ mod tests {
     }
 
     // harness/launcher/tui_attach.test.ts A5: the variable turns the attach off. The flag is argv's.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_process_is_waited_for_and_one_that_ignores_the_signal_does_not_hang() {
+        let mut child = Command::new("sleep").arg("10").spawn().expect("sleep");
+        let pid = i32::try_from(child.id())
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .expect("a pid");
+        end_child(&mut child);
+        // A process not waited for still takes the null signal.
+        assert!(
+            rustix::process::test_kill_process(pid).is_err(),
+            "still in the process list"
+        );
+
+        let script = "trap '' TERM; echo ready; exec sleep 10";
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a shell");
+        let mut ready = [0_u8; 6];
+        child
+            .stdout
+            .take()
+            .expect("piped")
+            .read_exact(&mut ready)
+            .expect("ready");
+        let started = Instant::now();
+        end_child(&mut child);
+        assert!(
+            started.elapsed() < END_WAIT + Duration::from_secs(2),
+            "hung"
+        );
+        child.kill().expect("kill");
+        child.wait().expect("ended");
+    }
+
     #[test]
     fn the_engine_is_wanted_unless_the_variable_says_otherwise() {
         assert!(!engine_off(&env(&[])));

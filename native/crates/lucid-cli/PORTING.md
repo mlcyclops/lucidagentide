@@ -505,7 +505,12 @@ Deviations from the TypeScript:
   until the 45 seconds are over, since it sees no exit code.
 - A header value with a line break is not sent (`loopback::send`).
 - Ending a started engine is SIGTERM on Linux and macOS, as Bun's `kill()`. A process that has already ended is not
-  signalled.
+  signalled. This program then waits up to two seconds for it, so it does not stay in the process list.
+- Every attach request carries `x-lucid-client: job-wake`, which the TypeScript sends only from `job wake`. An engine
+  does not count such a request as a sign of its window (`isUiHeartbeat`), so an engine started for a terminal,
+  an older one without `/api/cli/attach` too, stops when its last client leaves.
+- `job wake`: the shutdown request carries `content-type: application/json`, which the engine's front gate asks of a
+  POST. The TypeScript of this branch lacks the header (fixed on `master` by #1337).
 - `job wake`: an engine that does not answer the wake gives one JSON line (`{"ok":false,"error":"the engine did not
   answer: ..."}`) and exit code 1, and a started engine is stopped. In the TypeScript the error leaves `main`.
 - `job wake`: each request has a deadline of five minutes (Bun's own for `fetch`), the shutdown one of ten seconds.
@@ -515,7 +520,8 @@ Deviations from the TypeScript:
   names the user's own `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` and `PI_CONFIG_FILES` from his env files; that
   lookup lies with the start folder, and the engine does it itself when it starts omp.
 - `wake_nonce` reads the one job's nonce and does not build the job list. A job the engine would not take (no
-  `name`, `prompt`, `cron` or `target.cwd`) has no nonce here either.
+  `name`, `prompt`, `cron` or `target.cwd`) has no nonce here either. The store is read as `JSON.parse` reads it
+  (`lucid_base::json`); a number that cannot be held does not spoil the other jobs.
 - The clock and the sleep of `job::run` are arguments, as in the TypeScript; the time is a number of milliseconds.
 
 Tests:
