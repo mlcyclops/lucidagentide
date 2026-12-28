@@ -45,7 +45,8 @@ pub(super) const INNER: &str = "true";
 /// working folder, and nothing is normalised. The first one that can be trusted is the answer: it is in an
 /// absolute folder, and neither that folder, the file nor the file's folder (real paths) can be written by the
 /// current user, a group or others. For root they must belong to root, be closed to group and others, and lie
-/// outside the home folder `home` and the workspace `workspace`, which are writable inside the sandbox. The
+/// outside the home folder `home` and the workspace `workspace`, which are writable inside the sandbox. When one
+/// of the two is not an absolute path, nothing is trusted. The
 /// answer names the folder by its real path, so no link on the way to it can be pointed elsewhere.
 ///
 /// `sandbox-exec` is started only where macOS has it.
@@ -169,14 +170,13 @@ fn startable(file: &Path) -> bool {
 
 /// The path to start `bin` of the folder `folder` by, when the asker can change neither it nor what it leads to.
 fn trusted_at(folder: &Path, bin: &str, asker: &Asker<'_>) -> Option<String> {
+    // Without both folders it cannot be told what the sandbox leaves writable.
+    if !asker.writable.iter().all(|w| Path::new(w).is_absolute()) {
+        return None;
+    }
     let folder = std::fs::canonicalize(folder).ok()?;
     let file = std::fs::canonicalize(folder.join(bin)).ok()?;
-    let writable = asker
-        .writable
-        .iter()
-        .filter(|w| !w.is_empty())
-        .map(|w| real_or(w))
-        .collect::<Vec<_>>();
+    let writable = asker.writable.map(real_or);
     let safe = [folder.as_path(), file.as_path(), file.parent()?]
         .into_iter()
         .all(|path| {

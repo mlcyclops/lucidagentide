@@ -262,7 +262,7 @@ fn trusted(opts: &ResolveOpts<'_>, bin: &str) -> Result<Option<(String, Option<S
             let why = if bin == seatbelt::PROGRAM {
                 format!("only {} is started", seatbelt::SYSTEM_PATH)
             } else {
-                "it is in a relative folder of PATH or its name is not text, or the file or its folder can be written by you, a group or others; for root: root does not own them, or they lie in the home folder or the workspace".to_owned()
+                "it is in a relative folder of PATH or its name is not text, or the home folder or the workspace is not an absolute path, or the file or its folder can be written by you, a group or others; for root: root does not own them, or they lie in the home folder or the workspace".to_owned()
             };
             Err(format!(
                 "{bin} was found only at {path}, which is not trusted to be started ({why}) - {REFUSING}"

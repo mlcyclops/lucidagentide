@@ -371,7 +371,8 @@ from what differs:
 3. a `bwrap` that cannot be tried for want of a `true` program is refused;
 4. a sandbox program only where it is not trusted to be started is refused: in a relative folder of PATH, in a
    folder whose name is not text, where the current user, a group or others can write it (for root: not root's
-   own, or in the home folder or the workspace), for `sandbox-exec` anywhere but `/usr/bin`, or a lookup answer
+   own, or in the home folder or the workspace), where the home folder or the workspace is not an absolute path,
+   for `sandbox-exec` anywhere but `/usr/bin`, or a lookup answer
    that is not absolute;
 5. a sandbox that does not start while PATH has another program that is not run is refused;
 6. the folder of a program inside the home folder is read-only.

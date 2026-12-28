@@ -76,7 +76,7 @@ fn variables_of_the_sandbox_are_read_as_bun_reads_them() {
             start_with(&std::fs::read(file).expect("the block"));
         }
         Ok(_) => {
-            let backend = live_resolution("", "").map(|r| r.backend.name());
+            let backend = live_resolution("/nonexistent", "/nonexistent").map(|r| r.backend.name());
             println!("answered: {} {backend:?}", require_isolation());
             return;
         }
