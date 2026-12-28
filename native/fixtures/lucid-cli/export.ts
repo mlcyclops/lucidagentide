@@ -764,6 +764,7 @@ import { parseEnv } from "node:util";
     ["capabilities null", 200, { clientId: "cli-abc123", env: vars, capabilities: null }],
     ["capabilities as text", 200, { clientId: "cli-abc123", env: vars, capabilities: "browser" }],
     ["capabilities as a list", 200, { clientId: "cli-abc123", env: vars, capabilities: [] }],
+    ["the web read address beside capabilities as a list", 200, { clientId: "cli-abc123", env: { ...vars, LUCID_WEB_READ_URL: "http://127.0.0.1:1/x" }, capabilities: [] }],
     ["a window that is not true", 200, { clientId: "cli-abc123", env: vars, capabilities: { browser: "true", secretIntake: 1 } }],
     ["no capability named", 200, { clientId: "cli-abc123", env: vars, capabilities: {} }],
     ["created", 201, { clientId: "cli-abc123", env: vars, capabilities: caps(true) }],
@@ -842,6 +843,9 @@ import { parseEnv } from "node:util";
     return `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${bytes.length}\r\n\r\n${bytes.toString("latin1")}`;
   };
   const status = (line: string) => reply(length, line);
+  const chunked = (text: string) => reply("Transfer-Encoding: chunked\r\n", undefined, `${text.length.toString(16)}\r\n${text}\r\n0\r\n\r\n`);
+  const bareLf = (bytes: string) => bytes.replace(/\r\n/g, "\n").replace("\n\n", "\r\n\r\n");
+  const addressed = body.replace(`"env":{}`, `"env":{"LUCID_WEB_READ_URL":"http://127.0.0.1:1/x"}`);
   const raw = [];
   for (const [name, bytes] of [
     ["a plain reply", reply()],
@@ -881,9 +885,9 @@ import { parseEnv } from "node:util";
     ["status 300", status("HTTP/1.1 300 Multiple Choices")],
     ["status HTTP/1.2", status("HTTP/1.2 200 OK")],
     ["two spaces before the status", status("HTTP/1.1  200 OK")],
-    ["lines that end in LF alone", reply().replace(/\r\n/g, "\n").replace("\n\n", "\r\n\r\n")],
+    ["lines that end in LF alone", bareLf(reply())],
     ["a 100 before the reply", `HTTP/1.1 100 Continue\r\n\r\n${reply()}`],
-    ["a chunked reply", reply("Transfer-Encoding: chunked\r\n", undefined, `${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`)],
+    ["a chunked reply", chunked(body)],
     ["a transfer encoding that is identity", extra("Transfer-Encoding: identity")],
     ["an unknown content encoding", extra("Content-Encoding: compress")],
     ["more than 100 headers", reply(`${"x: y\r\n".repeat(100)}${length}`)],
@@ -896,6 +900,8 @@ import { parseEnv } from "node:util";
     ["a number past a double", reply("", undefined, padded("1e999"))],
     ["nesting past 128", reply("", undefined, padded(`${"[".repeat(200)}${"]".repeat(200)}`))],
     ["a reply over 64 KiB", reply("", undefined, padded(`"${"y".repeat(65536)}"`))],
+    ["the web read address in a chunked reply", chunked(addressed)],
+    ["the web read address in a reply with lines that end in LF alone", bareLf(reply(`Content-Length: ${addressed.length}\r\n`, undefined, addressed))],
   ] as const) {
     const health = await served(bytes, (port) => verifyDiscovery({ port, nonce: disc.nonce }));
     const attached = await served(bytes, async (port) =>

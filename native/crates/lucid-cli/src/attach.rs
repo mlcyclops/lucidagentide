@@ -10,8 +10,11 @@
 //! what it can do; the caller picks the session's extensions from that. When no engine runs, or the one
 //! that runs does not know the route, the program starts a headless engine of its own.
 //!
-//! Every failure gives one line and `None`: the session then starts without engine-backed tools. The
-//! gate and the scanner were checked before, so the session is gated either way.
+//! A failure gives one line and no attach: the session then starts without engine-backed tools. The
+//! gate and the scanner were checked before, so the session is gated either way. Where an engine
+//! answered and the TypeScript might have attached to it but this program does not (its process is not
+//! visible, or its reply is one only this program refuses), the session does not start: the engine's
+//! tools and gates would be missing from it.
 
 use std::fmt;
 use std::path::Path;
@@ -21,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
-    EngineDiscovery, list_discoveries, prune_stale_discovery, verify_discovery,
+    EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prune_stale_discovery,
+    verify_discovery,
 };
 use serde_json::Value;
 
@@ -90,25 +94,83 @@ pub type Found = Result<Option<EngineDiscovery>, String>;
 ///
 /// # Errors
 /// One sentence when there is no verified engine, but one answers for a process number that is not
-/// visible: nothing is sent to it, and no second engine may be started beside it.
+/// visible, or with a reply only this program refuses: nothing more is sent to it, and no second engine
+/// may be started beside it.
 pub fn find_engine(dir: &str) -> Found {
-    let mut unseen = Ok(None);
+    match search(dir, Walk::ToVerified) {
+        (None, Some(why)) => Err(why),
+        (found, _) => Ok(found),
+    }
+}
+
+/// How far [`search`] walks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// To the newest verified engine.
+    ToVerified,
+    /// Past it, over every file.
+    All,
+}
+
+/// Walk the discovery files of `dir` as [`find_engine`] does: the verified engine, and why one that
+/// answers cannot be used.
+fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
+    let (mut found, mut why) = (None, None);
     for (path, discovery) in list_discoveries(Path::new(dir)) {
         let alive = pid_alive(i64::from(discovery.record.pid));
         let proven = verify_discovery(&discovery.record);
         if alive && proven {
-            return Ok(Some(discovery));
+            found = found.or(Some(discovery));
+            if walk == Walk::ToVerified {
+                break;
+            }
+            continue;
         }
-        if proven {
-            unseen = Err(format!(
-                "the engine named in {} answers, but its process is not visible here, so no engine is started",
-                path.display()
-            ));
+        let what = if proven {
+            "answers, but its process is not visible here"
+        } else if health_unread(&discovery.record) {
+            "sends a reply this program cannot read"
         } else {
             prune_stale_discovery(&path, &discovery, |_| alive);
-        }
+            continue;
+        };
+        let path = path.display();
+        why = Some(format!(
+            "the engine named in {path} {what}, so no engine is started; stop that engine or remove {path}"
+        ));
     }
-    unseen
+    (found, why)
+}
+
+/// Whether the health reply that did not prove the engine of `record` is one the TypeScript might take.
+fn health_unread(record: &EngineNonceRecord) -> bool {
+    let request = Request {
+        method: "GET",
+        path: "/api/health",
+        headers: &[],
+        body: None,
+        timeout: Duration::from_secs(2),
+    };
+    match send(record.port, &request) {
+        Err(e) => e.kind() == std::io::ErrorKind::InvalidData,
+        Ok(reply) if reply.ok() => match reply.json() {
+            Some(v) => v.get("nonce").and_then(Value::as_str) == Some(record.nonce.as_str()),
+            None => may_be_an_object(&reply.body),
+        },
+        Ok(reply) => redirects(reply.status),
+    }
+}
+
+/// A redirect, which `fetch` follows and this program does not.
+fn redirects(status: u16) -> bool {
+    (300..400).contains(&status) && status != 304
+}
+
+/// Whether a body this program cannot take as JSON could still be a JSON object to Bun.
+fn may_be_an_object(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    text.trim_start_matches(|c: char| c == '\u{feff}' || c.is_ascii_whitespace())
+        .starts_with('{')
 }
 
 /// The first verified engine that `find` gives for one of `dirs`, else why none may be started.
@@ -507,32 +569,52 @@ fn end_spawned(at: &mut Attached) {
     }
 }
 
+/// Why there is no attach.
+enum Stop {
+    /// The session starts without engine-backed tools.
+    Without(String),
+    /// The session does not start.
+    Refuse(String),
+}
+
 /// Find a verified engine or start a headless one, register this process as its client, and return the
-/// session's variables and what the engine can do. `None` on any failure, after one line on `stderr`.
-/// A started engine is ended again when the attach fails.
-pub fn attach_engine(o: &Attach<'_>, stderr: &mut dyn FnMut(&str)) -> Option<EngineAttach> {
+/// session's variables and what the engine can do. `Ok(None)` on a failure after which the session may
+/// start, after one line on `stderr`. A started engine is ended again when the attach fails.
+///
+/// # Errors
+/// One sentence, for the caller to print before it exits with code 1: an engine answered that the
+/// TypeScript might attach to and this program does not.
+pub fn attach_engine(
+    o: &Attach<'_>,
+    stderr: &mut dyn FnMut(&str),
+) -> Result<Option<EngineAttach>, String> {
     match attach(o) {
-        Ok(attached) => Some(attached),
-        Err(reason) => {
+        Ok(attached) => Ok(Some(attached)),
+        Err(Stop::Without(reason)) => {
             stderr(&format!(
                 "{PREFIX} engine unavailable ({reason}); starting without engine-backed tools\n"
             ));
-            None
+            Ok(None)
         }
+        Err(Stop::Refuse(why)) => Err(format!(
+            "{PREFIX} the session does not start: {why}, or start with --no-engine"
+        )),
     }
 }
 
-fn attach(o: &Attach<'_>) -> Result<EngineAttach, String> {
-    let mut at = match first_engine(o.roots, o.find)? {
+fn attach(o: &Attach<'_>) -> Result<EngineAttach, Stop> {
+    let mut at = match first_engine(o.roots, o.find).map_err(Stop::Refuse)? {
         Some(engine) => Attached::running(engine),
-        None => (o.start)()?.ok_or("no engine running and a headless one did not start")?,
+        None => (o.start)().map_err(Stop::Without)?.ok_or_else(|| {
+            Stop::Without("no engine running and a headless one did not start".to_owned())
+        })?,
     };
     let registered = register(o, &mut at);
     let (reply, route) = match registered {
         Ok(done) => done,
-        Err(reason) => {
+        Err(stop) => {
             end_spawned(&mut at);
-            return Err(reason);
+            return Err(stop);
         }
     };
     let caps = reply.capabilities;
@@ -560,24 +642,74 @@ fn attach(o: &Attach<'_>) -> Result<EngineAttach, String> {
 
 /// Post the attach to `at`. A running engine that knows neither path of the route (an older install)
 /// answers 404: `at` then becomes a headless engine of this program's own, and the attach is posted
-/// there. Any other refusal stands.
-fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static str), String> {
-    let failed = |e: std::io::Error| format!("attach failed: {e}");
-    let (mut reply, mut route) = post(&at.engine, o.pid).map_err(failed)?;
+/// there, unless an engine that cannot be used answers too. Any other refusal stands.
+fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static str), Stop> {
+    let (mut reply, mut route) = post(&at.engine, o.pid).map_err(|e| failed(o, at, &e))?;
     if reply.status == 404 && !at.spawned {
+        if let Some(why) = o.roots.iter().find_map(|dir| search(dir, Walk::All).1) {
+            return Err(Stop::Refuse(why));
+        }
         *at = (o.start)()
-            .map_err(|e| format!("attach failed: {e}"))?
-            .ok_or("the running engine has no attach route and a headless one did not start")?;
-        (reply, route) = post(&at.engine, o.pid).map_err(failed)?;
+            .map_err(|e| Stop::Without(format!("attach failed: {e}")))?
+            .ok_or_else(|| {
+                Stop::Without(
+                    "the running engine has no attach route and a headless one did not start"
+                        .to_owned(),
+                )
+            })?;
+        (reply, route) = post(&at.engine, o.pid).map_err(|e| failed(o, at, &e))?;
+    }
+    if redirects(reply.status) {
+        return Err(unread(o, at, "a redirect"));
     }
     if !reply.ok() {
-        return Err(format!("attach refused: HTTP {}", reply.status));
+        let status = reply.status;
+        return Err(Stop::Without(format!("attach refused: HTTP {status}")));
     }
-    let body = reply
-        .json()
-        .ok_or("attach failed: the engine's reply is not JSON")?;
-    let reply = parse_reply(&body).ok_or("malformed attach reply")?;
-    Ok((reply, route))
+    let Some(mut body) = reply.json() else {
+        return Err(if may_be_an_object(&reply.body) {
+            unread(o, at, "JSON this program does not take")
+        } else {
+            Stop::Without("attach failed: the engine's reply is not JSON".to_owned())
+        });
+    };
+    if let Some(reply) = parse_reply(&body) {
+        return Ok((reply, route));
+    }
+    // The TypeScript takes capabilities that are a list as "nothing is on".
+    if let Some(list) = body.get_mut("capabilities").filter(|c| c.is_array()) {
+        *list = Value::Object(serde_json::Map::new());
+        if parse_reply(&body).is_some() {
+            return Err(unread(o, at, "its capabilities as a list"));
+        }
+    }
+    Err(Stop::Without("malformed attach reply".to_owned()))
+}
+
+/// A request that got no reply. One this program cannot read may be one the TypeScript reads.
+fn failed(o: &Attach<'_>, at: &Attached, e: &std::io::Error) -> Stop {
+    if e.kind() == std::io::ErrorKind::InvalidData {
+        unread(o, at, &e.to_string())
+    } else {
+        Stop::Without(format!("attach failed: {e}"))
+    }
+}
+
+/// The refusal for a reply of `at` that only this program refuses, with the engine's discovery file.
+fn unread(o: &Attach<'_>, at: &Attached, what: &str) -> Stop {
+    let port = at.engine.record.port;
+    let file = o
+        .roots
+        .iter()
+        .map(|dir| discovery_path(Path::new(dir), port))
+        .find(|file| file.exists())
+        .map_or_else(
+            || format!("engine-discovery-{port}.json"),
+            |file| file.display().to_string(),
+        );
+    Stop::Refuse(format!(
+        "the engine on port {port} sends a reply this program does not accept ({what}); stop that engine or remove {file}"
+    ))
 }
 
 impl EngineAttach {
@@ -625,12 +757,15 @@ fn no_folder(what: &str) -> String {
 
 /// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
 /// from `repo` when none answers. `home` is the user's home folder.
+///
+/// # Errors
+/// As [`attach_engine`]: the session must not start.
 pub fn attach_here(
     env: &Env,
     home: &str,
     repo: &str,
     stderr: &mut dyn FnMut(&str),
-) -> Option<EngineAttach> {
+) -> Result<Option<EngineAttach>, String> {
     let roots = dirs_on_disk(env, home);
     let start = || {
         let platform = host_platform();
