@@ -46,6 +46,8 @@ case "$SCANNER_FAKE" in
   hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; exec sleep 30 ;;
   garbage_hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; printf 'not json\n'; exec sleep 30 ;;
   wrong_id_hang) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; printf '%s\n' "$other"; exec sleep 30 ;;
+  # Lines that are not answers, without an end in the time a probe has.
+  flood) [ -n "$SCANNER_FAKE_OUT" ] && echo $$ > "$SCANNER_FAKE_OUT"; yes 'not json' | head -c 100000000 ;;
   *) exit 64 ;;
 esac
 # Like the real one, it stays until its input ends.

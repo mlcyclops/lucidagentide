@@ -35,12 +35,12 @@ fn exists(p: &str) -> bool {
 /// when the variable that names its parent holds a path that is not absolute: the folder it means lies
 /// in the working folder, which is not looked at, and no other folder stands in for it.
 fn user_data_dir(env: &Env, home: &str, platform: &str) -> Option<String> {
-    let or = |name: &str, rest: &[&str]| match env.get(name).filter(|v| !v.is_empty()) {
-        Some(named) => is_fully_qualified(named, platform).then(|| named.clone()),
-        None => {
-            let parts: Vec<&str> = std::iter::once(home).chain(rest.iter().copied()).collect();
-            Some(join_path(&parts))
+    let or = |name: &str, rest: &[&str]| {
+        if let Some(named) = env.get(name).filter(|v| !v.is_empty()) {
+            return is_fully_qualified(named, platform).then(|| named.clone());
         }
+        let parts: Vec<&str> = std::iter::once(home).chain(rest.iter().copied()).collect();
+        Some(join_path(&parts))
     };
     let parent = match platform {
         "win32" => or("APPDATA", &["AppData", "Roaming"])?,

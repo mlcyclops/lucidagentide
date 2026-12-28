@@ -127,17 +127,22 @@ fn check_refuses_when_scanner_python_names_no_file() {
 #[test]
 fn no_answer_in_time_refuses_and_the_sidecar_is_gone_afterwards() {
     let dir = scratch("hang");
-    for mode in ["hang", "garbage_hang", "wrong_id_hang"] {
+    for mode in ["hang", "garbage_hang", "wrong_id_hang", "flood"] {
         let pid_file = dir.join(mode);
         let mut env = fake_env(mode);
         env.insert(
             "SCANNER_FAKE_OUT".to_owned(),
             pid_file.to_string_lossy().into_owned(),
         );
+        let start = Instant::now();
         assert_eq!(
             probe_scanner(&env, &repo(), SHORT),
             Err("scan timeout after 400ms".to_owned()),
             "{mode}"
+        );
+        assert!(
+            start.elapsed() < SHORT + Duration::from_secs(3),
+            "{mode}: the sidecar was not killed"
         );
         let pid: i32 = std::fs::read_to_string(&pid_file)
             .expect("the fake's process id")
@@ -517,19 +522,19 @@ impl Install {
         }
         self.at("repo")
     }
+}
 
-    /// Runs `run` with a link to the fake at each of `paths`.
-    fn with<T>(&self, paths: &[String], run: impl FnOnce() -> T) -> T {
-        for path in paths {
-            std::fs::create_dir_all(Path::new(path).parent().expect("parent")).expect("folders");
-            std::os::unix::fs::symlink(FAKE, path).expect("link");
-        }
-        let out = run();
-        for path in paths {
-            std::fs::remove_file(path).expect("unlink");
-        }
-        out
+/// Runs `run` with a link to the fake at each of `paths`.
+fn with_links<T>(paths: &[String], run: impl FnOnce() -> T) -> T {
+    for path in paths {
+        std::fs::create_dir_all(Path::new(path).parent().expect("parent")).expect("folders");
+        std::os::unix::fs::symlink(FAKE, path).expect("link");
     }
+    let out = run();
+    for path in paths {
+        std::fs::remove_file(path).expect("unlink");
+    }
+    out
 }
 
 impl Drop for Install {
@@ -592,7 +597,7 @@ fn sort_checks(all: &Value, found: &mut Differences) {
         }
         let mut programs = files;
         programs.push(install.at("pybin/python3"));
-        let code = install.with(&programs, || check(&mut env, &repo, &home, &mut Vec::new()));
+        let code = with_links(&programs, || check(&mut env, &repo, &home, &mut Vec::new()));
         let name = format!("check: {}", case["name"].as_str().expect("name"));
         found.sort(name, (flag(case, "pass"), code == 0));
     }
@@ -624,7 +629,7 @@ fn sort_omps(all: &Value, found: &mut Differences) {
                 env.insert(variable.to_owned(), value);
             }
         }
-        let ours = install.with(&programs, || resolve_omp(&env, &repo, &home).is_some());
+        let ours = with_links(&programs, || resolve_omp(&env, &repo, &home).is_some());
         let name = format!("omp: {}", case["name"].as_str().expect("name"));
         found.sort(name, (flag(case, "found"), ours));
     }

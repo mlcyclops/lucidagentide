@@ -43,7 +43,9 @@ The help text, and what `stats` prints for one session, are compared with files 
   is still accepted and is what the launcher is handed, but the help text does not show it: four lines of the help
   (the usage line, `(default)`, `session`, `Fail-closed`) differ from the TypeScript's, and a test holds the rest
   equal.
-- Bun: `LUCID_BUN_BIN`, else `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
+- An install is expected to be a whole checkout or package in a folder of its own, outside the folders that sessions
+  work in.
+- Bun: `LUCID_BUN_BIN`, else the file `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
   last choice is the Bun it runs on, which this program does not have. Without a Bun a mode that is not ported
   refuses with one line and exit 1. A `LUCID_BUN_BIN` that is not an absolute path refuses too.
 - The Bun flags of the TypeScript launcher's start name `harness/omp/empty_bunfig.toml` and

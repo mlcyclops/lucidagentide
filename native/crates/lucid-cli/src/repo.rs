@@ -223,7 +223,7 @@ pub fn launcher_bun(env: &Env, repo: &str) -> Result<String, NoBun> {
         };
     }
     let bundled = join_path(&[repo, "..", "runtimes", &exe("bun")]);
-    if exists(&bundled) {
+    if Path::new(&bundled).is_file() {
         return Ok(bundled);
     }
     program_path("bun", env, platform(), is_executable).ok_or(NoBun::NotFound)
@@ -447,6 +447,16 @@ mod tests {
         // An empty value is no value.
         let empty = env(&[("PATH", &path), ("LUCID_BUN_BIN", "")]);
         assert_eq!(launcher_bun(&empty, &repo), Ok(bundled));
+    }
+
+    #[test]
+    fn a_folder_where_the_bundled_bun_would_be_is_not_taken() {
+        let dir = Scratch::new();
+        let repo = dir.path("install/repo");
+        let on_path = dir.program("bin/bun");
+        dir.program("install/runtimes/bun/inside");
+        let e = env(&[("PATH", &dir.path("bin"))]);
+        assert_eq!(launcher_bun(&e, &repo), Ok(on_path));
     }
 
     #[test]
