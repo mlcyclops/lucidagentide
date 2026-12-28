@@ -123,6 +123,13 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
             Err(e) => return Err(e),
         }
     }
+    // Nothing at all is no reply, not one this reader refuses.
+    if raw.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the engine closed without a reply",
+        ));
+    }
     parse_http_reply(&raw, Peer::Closed)?
         .map(Reply::from)
         .ok_or_else(|| invalid("the engine's reply was cut off"))

@@ -757,7 +757,7 @@ fn no_engine_is_rooted_where_the_typescript_roots_none() {
 fn no_raw_reply_counts_that_bun_refuses() {
     let golden = golden();
     let rows = list(&golden, "raw");
-    assert_eq!(rows.len(), 45, "the rows of the exporter");
+    assert_eq!(rows.len(), 52, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
@@ -823,6 +823,13 @@ fn no_raw_reply_counts_that_bun_refuses() {
             "more than 100 headers",
             "a head over 16 KiB",
             "a body that is not UTF-8",
+            "a gzip reply",
+            "an identity encoding given twice",
+            "an empty content encoding",
+            "a lone surrogate escape",
+            "a number past a double",
+            "nesting past 128",
+            "a reply over 64 KiB",
         ],
     );
 }
@@ -1533,6 +1540,91 @@ fn no_wake_counts_as_woken_that_the_typescript_counts_as_refused() {
         assert_eq!(json!(calls), case["calls"], "{name}");
     }
     judge("job wake", &looser, &stricter, &[]);
+}
+
+/// The bytes of a recorded reply: one byte a character.
+fn bytes(reply: &Value) -> Vec<u8> {
+    reply
+        .as_str()
+        .expect("reply")
+        .chars()
+        .map(|c| u8::try_from(c).expect("one byte a character"))
+        .collect()
+}
+
+#[test]
+fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
+    const START: f64 = 1_800_000_000_000.0;
+    let golden = golden();
+    let rows = list(&golden, "watch");
+    assert_eq!(rows.len(), 54, "the rows of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for row in rows {
+        let name = row["name"].as_str().expect("name");
+        let (woke, reply) = (row["wake"].to_string(), bytes(&row["reply"]));
+        let engine = Fake::serve(move |seen| {
+            if seen.path.ends_with("/wake") {
+                let length = woke.len();
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{woke}").into_bytes()
+            } else {
+                reply.clone()
+            }
+        });
+        let (stopped, sleeps) = (Cell::new(false), Cell::new(0_u32));
+        let code = job::run(
+            &["wake", "job_a"],
+            &Env::new(),
+            &mut Deps {
+                attach: &|_| {
+                    Ok(Some(WakeEngine {
+                        engine: Engine::new(engine.port, "t"),
+                        stop: Some(Box::new(|| stopped.set(true))),
+                    }))
+                },
+                nonce: &|_| Some(json!("N")),
+                sleep: &|_| {
+                    sleeps.set(sleeps.get() + 1);
+                    assert!(
+                        sleeps.get() < 5000,
+                        "{name}: job wake does not stop waiting"
+                    );
+                },
+                now: &|| START + f64::from(sleeps.get()) * 5000.0,
+                out: &mut |_| {},
+            },
+            &mut Vec::new(),
+        );
+        let theirs_code = row["code"].as_i64().expect("code");
+        let theirs_looks = row["looks"].as_u64().expect("looks");
+        let theirs_left = row["left"].as_bool().expect("left");
+        let (looks, left) = (u64::from(sleeps.get()), !stopped.get());
+        if (code == 0 && theirs_code != 0) || (left && !theirs_left) || looks > theirs_looks {
+            looser.push(format!("{name}: code {code}, looks {looks}, left {left}"));
+        } else if (i64::from(code), looks, left) != (theirs_code, theirs_looks, theirs_left) {
+            stricter.push(name.to_owned());
+        }
+    }
+    // Stricter: the engine is stopped sooner, or the command fails. A redirect's body is not read; a
+    // running entry or job id that is no text, and a running list that is a text, hold nothing; a cap
+    // or a fire time that is no number adds no time; a reply this program cannot read ends the watch.
+    judge(
+        "the watch of a started engine",
+        &looser,
+        &stricter,
+        &[
+            "301 without a Location, a window",
+            "302 without a Location, a running job",
+            "running a text",
+            "running holding a number",
+            "running holding null",
+            "a job id that is a number",
+            "a cap that is a text",
+            "a fireAt that is a text",
+            "a fireAt that is an object",
+            "a window in a gzip reply",
+            "a window beside a number past a double",
+        ],
+    );
 }
 
 // ---- stopping a started engine: harness/launcher/job_cli.test.ts ----
