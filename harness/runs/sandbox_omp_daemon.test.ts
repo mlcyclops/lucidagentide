@@ -14,7 +14,7 @@ import { getDaemonDir, getDaemonRuntimeDir } from "@oh-my-pi/pi-utils";
 import { ompLaunch } from "../../desktop/omp_bin.ts";
 import { inWorkspace, lucidStart } from "../../desktop/start_folder.ts";
 import type { ProfileCaps } from "./profiles.ts";
-import { BwrapBackend, NoopBackend, ompDaemonFolders, prepareOmpDaemon, resolveBackend, SeatbeltBackend, seatbeltProfile, wrapForProfile, type SandboxBackend, type SandboxCtx } from "./sandbox_exec.ts";
+import { BwrapBackend, NoopBackend, ompDaemonElsewhere, ompDaemonFolders, prepareOmpDaemon, resolveBackend, SeatbeltBackend, seatbeltProfile, wrapForProfile, type SandboxBackend, type SandboxCtx } from "./sandbox_exec.ts";
 
 setDefaultTimeout(120_000);
 const CAPS: ProfileCaps = { canWrite: true, canExec: true, canNetwork: true, isolation: "none" };
@@ -46,7 +46,7 @@ test("they lie below each root omp can have in the home folder or by XDG_STATE_H
   const of = (env: Record<string, string> = {}) => ompDaemonFolders(home, { HOME: home, ...env });
   expect(of()).toEqual(own);
   expect(of({ PI_CONFIG_DIR: ".pi", XDG_STATE_HOME: state, OMP_DAEMON_DIR: "/srv/d" })).toEqual([...own, ...under(join(home, ".pi"))]);
-  expect(of({ PI_CONFIG_DIR: "../x" })).toEqual(own); // not in the home folder
+  for (const v of ["../x", "."]) expect(of({ PI_CONFIG_DIR: v })).toEqual([...own, ...under(join(home, v))]); // outside the home folder, and that folder
   mkdirSync(join(state, "omp")); // omp takes the state folder once this is there: a mount must not make it
   mkdirSync(join(home, ".local/state/omp"), { recursive: true });
   for (const p of ["work/agent", "a"]) mkdirSync(join(home, ".omp/profiles", p), { recursive: true });
@@ -55,6 +55,10 @@ test("they lie below each root omp can have in the home folder or by XDG_STATE_H
   writeFileSync(join(home, ".omp/profiles/work/agent/.env"), "OMP_CONFIG_DIR=.other\n");
   writeFileSync(join(home, ".env"), `XDG_STATE_HOME=${state}\n`);
   expect(of()).toEqual([...own, ...profiles, ...under(join(home, ".other")), ...under(join(state, "omp")), ...usual]);
+  // The env files of another root's profiles count as well.
+  mkdirSync(join(home, ".other/profiles/p/agent"), { recursive: true });
+  writeFileSync(join(home, ".other/profiles/p/agent/.env"), "OMP_DAEMON_DIR=/srv/p\n");
+  expect(ompDaemonElsewhere(home, { HOME: home, PI_CONFIG_DIR: ".other" })).toBe("/srv/p");
 });
 
 test("a daemon folder that OMP_DAEMON_DIR puts elsewhere cannot be hidden: the contained start is refused, whichever source sets it", () => {
@@ -88,7 +92,17 @@ test("a daemon folder that is a link to another folder refuses the start; a link
     mkdirSync(dirname(join(other, at)), { recursive: true });
     symlinkSync(folder("links/gate"), join(other, at));
     expect(start(), link).toEqual({ action: "refuse", reason: expect.stringContaining(`omp's daemon folder ${join(home, ".omp/profiles/x/run/daemons")} is a link to another folder`) });
+    prepareOmpDaemon(home, "linux"); // nothing is made through it
+    expect(readdirSync(join(root, "links/gate"))).toEqual([]);
     rmSync(join(other, at));
+  }
+  // A link to nothing counts by the place it names, also through another one.
+  mkdirSync(join(other, "profiles/x/run"), { recursive: true });
+  symlinkSync("/newroot/etc/x", join(folder("links/run"), "daemons"));
+  for (const to of ["/newroot/etc/x", "../../../../gate/new", join(root, "links/run/daemons")]) {
+    rmSync(join(other, "profiles/x/run/daemons"), { recursive: true, force: true });
+    symlinkSync(to, join(other, "profiles/x/run/daemons"));
+    expect(start().action, to).toBe("refuse");
   }
 });
 

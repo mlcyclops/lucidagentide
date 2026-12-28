@@ -35,9 +35,9 @@
 // `lucid-appcontainer` helper land here; the native helper itself + Linux slirp raw-socket forwarding are
 // follow-ups. Pure + hermetic: `which` is injectable and `ctx.proxy` is a plain path/URL record.
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep, win32 as win32Path } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { envFile, userEnvFiles } from "../../desktop/start_folder.ts";
@@ -600,11 +600,16 @@ function between(folder: string, path: string): string[] {
   return parts.map((_, i) => join(folder, ...parts.slice(0, i + 1)));
 }
 
-/** The real path of `p`; for one that does not exist, the real place of its parent joined with its name. */
-export function realPlace(p: string): string {
+/** The real path of `p`; for one that does not exist, the real place of its parent joined with its name, and for a link
+ *  to nothing the place it names. */
+export function realPlace(p: string, links = 40): string {
   try { return realpathSync(p); } catch {
     const up = dirname(p);
-    return up === p ? p : join(realPlace(up), basename(p));
+    if (up === p) return p;
+    const parent = realPlace(up, links);
+    let to: string | undefined;
+    try { to = readlinkSync(p); } catch { /* no link */ }
+    return to !== undefined && links > 0 ? realPlace(resolve(parent, to), links - 1) : join(parent, basename(p));
   }
 }
 
@@ -636,27 +641,33 @@ function ompProfiles(root: string): string[] {
   });
 }
 
-/** Every value `env`, the user's env files and those of his omp profiles give the variables `names`: all of them
+/** Every value `env`, the user's env files and those of each omp folder of his and its profiles give the variables `names`: all of them
  *  count, not the first one, since each omp of the user's may have another. In one source the names are in order. */
 function ompValues(home: string, env: Readonly<Record<string, string | undefined>>): (...names: string[]) => string[] {
-  const profiles = ompProfiles(join(home, ".omp")).flatMap((p) => [join(p, "agent"), p]);
-  const sources = [env, ...userEnvFiles(env, home), ...profiles.map((p) => envFile(join(p, ".env"), env))];
-  return (...names) => sources.flatMap((s) => names.flatMap((n) => s[n] || []));
+  const first = [env, ...userEnvFiles(env, home)];
+  const roots = new Set([join(home, ".omp"), ...first.flatMap((s) => [s.PI_CONFIG_DIR, s.OMP_CONFIG_DIR].flatMap((v) => (v ? join(home, v) : [])))]);
+  const files = [...roots].flatMap((r) => [r, ...ompProfiles(r)]).flatMap((d) => [join(d, "agent"), d]).map((d) => envFile(join(d, ".env"), env));
+  return (...names) => [...first, ...files].flatMap((s) => names.flatMap((n) => s[n] || []));
 }
 
 /** The folders omp finds its daemons through (named services, language servers, tool servers, browser, shared
  *  sessions): under each of its folders in the home folder and its state folders, with those of each profile. A
  *  contained session sees none of the user's. */
 export function ompDaemonFolders(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
-  const values = ompValues(home, env), realHome = realPlace(home);
-  // A folder is covered whole, so a variable names a root in the home folder only below it, never the home folder
-  // itself. A state folder is one omp takes once it exists; a mount on a folder below it would make it.
+  const values = ompValues(home, env);
+  // A state folder is one omp takes once it exists; a mount on a folder below it would make it.
   const roots = new Set([
     join(home, ".omp"),
-    ...values("PI_CONFIG_DIR", "OMP_CONFIG_DIR").map((v) => join(home, v)).filter((d) => { const real = realPlace(d); return real !== realHome && inside(real, realHome); }),
+    ...values("PI_CONFIG_DIR", "OMP_CONFIG_DIR").map((v) => join(home, v)),
     ...[...values("XDG_STATE_HOME").filter((v) => isAbsolute(v)).map((v) => join(v, "omp")), join(home, ".local", "state", "omp")].filter((d) => existsSync(d)),
   ]);
   return [...roots].flatMap((root) => [join(root, "run", "daemon"), join(root, "run", "daemons"), join(root, "run", "collab-hosts"), ...ompProfiles(root).map((p) => join(p, "run", "daemons"))]);
+}
+
+/** Whether the daemon folder `d` ends in a folder of its own name, and not through a link on another one: a cover, and
+ *  a folder made, would lie there. */
+function inItsPlace(d: string): boolean {
+  return realPlace(d).endsWith(join(sep, "run", basename(d)));
 }
 
 /** The first folder OMP_DAEMON_DIR or PI_DAEMON_DIR names that the sandbox does not keep the session from: one that
@@ -682,7 +693,7 @@ function processEnded(pid: number): boolean {
 export function prepareOmpDaemon(home: string, platform: string = process.platform, env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
   if (platform !== "linux" && platform !== "darwin") return undefined;
   for (const d of ompDaemonFolders(home, env)) {
-    if (platform === "darwin" && d.endsWith("/run/daemons")) continue;
+    if (platform === "darwin" && d.endsWith("/run/daemons") || !inItsPlace(d)) continue;
     try { mkdirSync(d, { recursive: true, mode: 0o700 }); } catch { /* a folder the plan needs and lacks stops the start */ }
   }
   if (platform === "linux") return undefined;
@@ -1167,8 +1178,7 @@ export function wrapForProfile(o: {
     if (elsewhere !== null) {
       return { action: "refuse", reason: `OMP_DAEMON_DIR sets omp's daemon folder to ${elsewhere}, in the environment or in one of omp's env files. A contained session can be kept from that daemon only in its usual place: remove the setting to start - refusing to start` };
     }
-    // A cover follows a link, so it must end in a folder of this name and not on another one.
-    const linked = ompDaemonFolders(o.ctx.home ?? homedir()).find((d) => !realPlace(d).endsWith(join(sep, "run", basename(d))));
+    const linked = ompDaemonFolders(o.ctx.home ?? homedir()).find((d) => !inItsPlace(d));
     if (linked) return { action: "refuse", reason: `omp's daemon folder ${linked} is a link to another folder (${realPlace(linked)}), which cannot be hidden in its place: remove the link to start - refusing to start` };
   }
   return { action: "spawn", plan: backend.wrap(o.argv, o.caps, o.ctx), isolated: backend.isolates, disclosed };
