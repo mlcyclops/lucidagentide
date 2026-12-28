@@ -66,29 +66,11 @@ fn shim_script(bin: &str) -> Option<String> {
         .then_some(target)
 }
 
-/// May this user run `path`? The answer of `access(X_OK)`, from the file's owner, group and mode.
+/// May this user run `path`? The system's own answer (`access(X_OK)`): a `noexec` mount and an access
+/// list change it, and the file's mode does not show them.
 #[cfg(unix)]
 fn may_run(path: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    use rustix::process::{getgid, getgroups, getuid};
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    let in_group = |gid: u32| {
-        getgid().as_raw() == gid
-            || getgroups().is_ok_and(|all| all.iter().any(|g| g.as_raw() == gid))
-    };
-    let bits = if getuid().is_root() {
-        0o111
-    } else if meta.uid() == getuid().as_raw() {
-        0o100
-    } else if in_group(meta.gid()) {
-        0o010
-    } else {
-        0o001
-    };
-    meta.mode() & bits != 0
+    rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 #[cfg(not(unix))]
@@ -174,15 +156,26 @@ pub struct Session<'a> {
     pub env: &'a Env,
 }
 
+/// Would omp start without LUCID's flags where the TypeScript puts them on? `bin` is a Bun script and
+/// there is no Bun: the TypeScript then starts it on the Bun it runs on itself. On Windows its shim is
+/// not read here at all.
+fn flags_lost(bin: &str, bun: Option<&str>) -> bool {
+    if cfg!(windows) {
+        Path::new(bin).with_extension("bunx").exists()
+    } else {
+        bun.is_none() && shim_script(bin).is_some()
+    }
+}
+
 /// The whole argv of a session: [`omp_launch`], then omp's own `args` with the folder it works in
 /// ([`in_workspace`]). A launcher that does not start on LUCID's Bun reads the env files of the folder
 /// it works in, so such a start first checks the workspace and every folder a `--cwd` of `args` names
 /// ([`work_folders`]).
 ///
 /// # Errors
-/// [`StartFolderError`] as [`omp_launch`] gives it, when `args` hold more than one `--cwd`, or when omp
-/// starts as `[bin]` and an env file of one of those folders sets a name that only the user may set
-/// ([`assert_no_project_values`]).
+/// [`StartFolderError`] as [`omp_launch`] gives it, when `args` hold more than one `--cwd`, when `bin` is
+/// a Bun script and there is no Bun to start it on, or when omp starts as `[bin]` and
+/// [`assert_no_project_values`] refuses one of those folders.
 pub fn omp_session_launch<S: AsRef<str>>(
     session: &Session<'_>,
     args: &[S],
@@ -192,6 +185,11 @@ pub fn omp_session_launch<S: AsRef<str>>(
     if args.iter().map(AsRef::as_ref).filter(is_cwd).count() > 1 {
         return Err(StartFolderError::new(
             "LUCID did not start the agent: --cwd is given more than once, so the folder the agent works in is not certain. Give it once.".to_owned(),
+        ));
+    }
+    if flags_lost(session.bin, session.bun) {
+        return Err(StartFolderError::new(
+            "LUCID did not start the agent: omp is a Bun script, and there is no Bun to start it on with LUCID's flags. Set LUCID_BUN_BIN to Bun's absolute path.".to_owned(),
         ));
     }
     let mut whole = omp_launch(session.bin, session.bun, session.repo, session.start)?;
@@ -219,6 +217,7 @@ pub fn omp_entry_of<S: AsRef<str>>(argv: &[S]) -> Option<&str> {
 // The paths and modes of these tests are those of Linux and macOS.
 #[cfg(all(test, unix))]
 mod tests {
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
@@ -312,7 +311,6 @@ mod tests {
         let acp = ["acp", "-e", "x"];
         assert_eq!(i.whole(bun, &acp), want["with_bun"]);
         assert_eq!(i.whole(bun, &["--model", "m"]), want["session_with_bun"]);
-        assert_eq!(i.whole(None, &acp), want["without_bun"]);
         // The TypeScript's "no Bun" is an empty name.
         assert_eq!(i.whole(Some(""), &acp), want["without_bun"]);
         let none = i.dir.path("runtimes/none");
@@ -328,13 +326,13 @@ mod tests {
 
         i.dir.file("ws/.env", "OMP_SHELL_PREFIX=theirs\n", 0o644);
         assert_eq!(
-            i.session(&i.shim, &i.env, None),
+            i.session(&i.shim, &i.env, Some("")),
             want["project_names_the_shell"]
         );
         assert_eq!(i.session(&i.shim, &i.env, bun), want["project_with_bun"]);
         let mut mine = i.env.clone();
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
-        assert_eq!(i.session(&i.shim, &mine, None), want["user_named_it"]);
+        assert_eq!(i.session(&i.shim, &mine, Some("")), want["user_named_it"]);
 
         let program = join_path(&[&i.repo, "harness", "omp", "omp_bun"]);
         chmod(&program, 0o644);
@@ -476,19 +474,21 @@ mod tests {
             &["--cwd", "../other-project", "hi"],
             &["--cwd=../other-project"],
         ];
+        // No Bun that can be used: omp starts as it is.
+        let no_bun = Some("");
         for args in named {
-            assert_eq!(start(None, args), Err(refusal.clone()), "{args:?}");
+            assert_eq!(start(no_bun, args), Err(refusal.clone()), "{args:?}");
             // On LUCID's Bun omp reads no env file by itself, so any folder is taken.
             let on_bun = start(Some(&i.bun), args).expect("launch");
             assert_eq!(on_bun[0], i.bun, "{args:?}");
         }
         // A folder that is not named is not read.
-        let clean = start(None, &["--cwd", "sub", "hi"]).expect("launch");
+        let clean = start(no_bun, &["--cwd", "sub", "hi"]).expect("launch");
         let sub = format!("{}/sub", i.ws);
         assert_eq!(clean, [i.shim.as_str(), "--cwd", &sub, "hi"]);
         let mut mine = i.env.clone();
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
-        let users = omp_session_launch(&i.start(&i.shim, &mine, None), &["--cwd", &other]);
+        let users = omp_session_launch(&i.start(&i.shim, &mine, no_bun), &["--cwd", &other]);
         assert_eq!(users.expect("launch")[0], i.shim);
     }
 
@@ -513,9 +513,79 @@ mod tests {
             }
         }
         // One is taken, and what omp gets holds no relative folder.
-        let once = omp_session_launch(&i.start(&i.shim, &i.env, None), &["--cwd", "../x", "hi"]);
+        let once = omp_session_launch(
+            &i.start(&i.shim, &i.env, Some("")),
+            &["--cwd", "../x", "hi"],
+        );
         let x = format!("{}/x", i.dir.root());
         assert_eq!(once.expect("launch"), [i.shim.as_str(), "--cwd", &x, "hi"]);
+    }
+
+    // The TypeScript has a Bun of its own to fall back on, so it starts a Bun-script omp with the flags.
+    #[test]
+    fn a_bun_script_omp_without_a_bun_is_not_started() {
+        let i = Install::new();
+        let session = |bin: &str| {
+            omp_session_launch::<&str>(&i.start(bin, &i.env, None), &[]).map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            session(&i.shim),
+            Err("LUCID did not start the agent: omp is a Bun script, and there is no Bun to start it on with LUCID's flags. Set LUCID_BUN_BIN to Bun's absolute path.".to_owned())
+        );
+        // A launcher that is no Bun script needs none.
+        assert_eq!(session(&i.plain).expect("launch")[0], i.plain);
+    }
+
+    // The mode of a file and the answer of the system, on any host.
+    #[test]
+    fn may_run_is_the_answer_of_the_system() {
+        let dir = Scratch::new();
+        assert!(may_run(&dir.file("runs", "", 0o700)));
+        assert!(!may_run(&dir.file("does-not", "", 0o600)));
+        assert!(!may_run(&dir.path("missing")));
+    }
+
+    // A mount with `noexec` runs nothing, whatever the mode says. The test makes one in a namespace of its
+    // own and runs itself again there.
+    #[test]
+    fn a_file_on_a_noexec_mount_is_not_one_this_user_may_run() {
+        const AT: &str = "LUCID_TEST_NOEXEC_AT";
+        if let Ok(at) = std::env::var(AT) {
+            let file = join_path(&[&at, "omp_bun"]);
+            std::fs::write(&file, "#!/bin/sh\n").expect("write");
+            chmod(&file, 0o755);
+            assert!(!may_run(&file), "{file}");
+            return;
+        }
+        let dir = Scratch::new();
+        let at = dir.dir("noexec");
+        let inside = |then: &str| {
+            let script = format!("mount -t tmpfs -o noexec none \"$1\" && {then}");
+            Command::new("unshare")
+                .args(["-rm", "sh", "-c", &script, "sh", &at])
+                .arg(std::env::current_exe().expect("this test program"))
+                .env(AT, &at)
+                .output()
+        };
+        let mounted = inside("true");
+        if !mounted.as_ref().is_ok_and(|out| out.status.success()) {
+            // Written past the test runner's capture, so that a skip is seen.
+            let why = mounted.map_or_else(
+                |e| e.to_string(),
+                |out| String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            );
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipped: this host makes no noexec mount without root ({why})"
+            );
+            return;
+        }
+        let out = inside(
+            "exec \"$2\" --exact omp_launch::tests::a_file_on_a_noexec_mount_is_not_one_this_user_may_run",
+        )
+        .expect("unshare");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
     }
 
     // desktop/start_folder.test.ts: "a missing or unusable file of LUCID's own refuses the start the same way".

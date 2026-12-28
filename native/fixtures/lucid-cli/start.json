@@ -8871,5 +8871,34 @@
    "prefix": "<>",
    "files": null
   }
+ ],
+ "relative_folders": [
+  {
+   "name": "PI_CODING_AGENT_DIR",
+   "env": {
+    "PI_CODING_AGENT_DIR": "agentdir"
+   },
+   "files": {
+    "here/agentdir/.env": "PI_CONFIG_DIR=xx\n",
+    "home/.omp/.env": "PI_SHELL_PREFIX=mine\n"
+   },
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "name": "HOME",
+   "env": {
+    "HOME": "."
+   },
+   "files": {},
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "name": "PI_CODING_AGENT_DIR",
+   "env": {},
+   "files": {
+    "home/.omp/.env": "PI_CODING_AGENT_DIR=agentdir\n"
+   },
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  }
  ]
 }

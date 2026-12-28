@@ -568,6 +568,23 @@ import { parseEnv } from "node:util";
       const verdict = said(() => assertNoProjectValues(dir, { ...p.env, HOME: nobody }, p.platform));
       return { ...p, refused: typeof verdict === "string" ? verdict.replace(`${dir}/`, "<P>/") : null };
     });
+    // A `HOME` or an omp agent folder that is not absolute: the TypeScript reads it from the working folder, here
+    // `<T>/relative/<n>/here`. `files` are under `<T>/relative/<n>`, the user's home is `home` there, and the project's
+    // env file sets the name. `name`: the variable the Rust refusal names.
+    const relative_folders = ([
+      { name: "PI_CODING_AGENT_DIR", env: { PI_CODING_AGENT_DIR: "agentdir" }, files: { "here/agentdir/.env": "PI_CONFIG_DIR=xx\n", "home/.omp/.env": "PI_SHELL_PREFIX=mine\n" } },
+      { name: "HOME", env: { HOME: "." }, files: {} },
+      { name: "PI_CODING_AGENT_DIR", env: {}, files: { "home/.omp/.env": "PI_CODING_AGENT_DIR=agentdir\n" } },
+    ] as { name: string; env: Record<string, string>; files: Record<string, string> }[]).map((c, n) => {
+      const base = at("relative", String(n)), project = join(base, "project");
+      for (const [file, text] of Object.entries(c.files)) put(join(base, file), text);
+      put(join(project, ".env"), "PI_SHELL_PREFIX=theirs\n");
+      fs.mkdirSync(join(base, "here"), { recursive: true });
+      process.chdir(join(base, "here"));
+      const verdict = said(() => assertNoProjectValues(project, { HOME: join(base, "home"), ...c.env }, "linux"));
+      process.chdir(T);
+      return { ...c, refused: typeof verdict === "string" ? verdict.replace(`${project}/`, "<P>/") : null };
+    });
     // What may stand where the start folder goes: each case is a data root with something at `omp-start`, and whether
     // startFolder keeps it ("kept"), puts a new one there ("made") or starts nothing ("refused"). Modes are decimal.
     type Entry = { name: string; kind: "file" | "link" | "dir" | "second_name"; text?: string; mode?: number };
@@ -633,6 +650,7 @@ import { parseEnv } from "node:util";
       project_values,
       start_folders,
       filled_names,
+      relative_folders,
     }, null, 1);
     writeFileSync(join(out, "start.json"), `${shown.replaceAll(T, "<T>")}\n`);
   } finally {
