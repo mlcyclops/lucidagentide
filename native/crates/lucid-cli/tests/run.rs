@@ -12,7 +12,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -330,6 +329,10 @@ fn the_egress_proxy_is_stopped_before_lucid_exits_after_omp_ends_and_after_a_ref
         .args(["--ro-bind", "/", "/", "/usr/bin/true"])
         .status();
     if !bwrap.is_ok_and(|s| s.success()) {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no working /usr/bin/bwrap on a CI machine"
+        );
         eprintln!("skipped: no working /usr/bin/bwrap");
         return;
     }
@@ -634,9 +637,13 @@ fn an_omp_only_that_is_not_text_starts_no_other_omp() {
 #[test]
 fn a_workspace_that_is_not_text_is_not_swapped_for_the_folder_the_user_is_in() {
     let world = World::new("raw-workspace");
-    // The folder with these bytes is there; the name as text is another.
+    // The folder with these bytes is there; the name as text is another. APFS takes no name that is not
+    // text, so on macOS the workspace names no folder, and its sandbox starts omp all the same.
     let there = not_text(&world.dir("project"));
-    std::fs::create_dir(&there).expect("folder");
+    let mac = cfg!(target_os = "macos");
+    if !mac {
+        std::fs::create_dir(&there).expect("folder");
+    }
     for args in &RUN_WORDS[..2] {
         let out = world
             .lucid()
@@ -645,7 +652,7 @@ fn a_workspace_that_is_not_text_is_not_swapped_for_the_folder_the_user_is_in() {
             .output()
             .expect("run lucid");
         let stderr = text(&out.stderr);
-        if stderr.contains("exec is NOT runtime-isolated") {
+        if stderr.contains("exec is NOT runtime-isolated") || (mac && out.status.success()) {
             let seen = Seen::of(&out);
             let at = seen.args.iter().position(|a| a == "--cwd").expect("--cwd");
             assert_eq!(
@@ -757,6 +764,7 @@ fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engin
 #[cfg(target_os = "linux")]
 #[test]
 fn the_folder_of_a_program_outside_the_home_folder_and_the_workspace_is_not_shown_to_omp() {
+    use std::os::unix::fs::PermissionsExt;
     let world = World::new("beside");
     // Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
     let elsewhere = PathBuf::from(format!("/tmp/lucid-run-beside-{}", std::process::id()));

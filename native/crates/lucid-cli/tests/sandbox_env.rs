@@ -100,6 +100,10 @@ fn variables_of_the_sandbox_are_read_as_bun_reads_them() {
     let with_system = answer(&scratch, &[system]);
     let with_nowhere = answer(&scratch, &[nowhere]);
     if with_system == with_nowhere {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no bwrap in /usr/bin that can build a sandbox on this CI machine"
+        );
         println!("skipped, the PATH half: no bwrap in /usr/bin that can build a sandbox here");
     }
     assert_eq!(answer(&scratch, &[nowhere, system]), with_system);

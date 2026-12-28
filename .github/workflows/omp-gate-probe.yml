@@ -14,7 +14,12 @@ on:
       - "harness/omp/*"
       - "harness/security/**"
       - "native/Cargo.lock"
+      # lucid-models and the crates it is built from.
+      - "native/crates/lucid-attach/**"
+      - "native/crates/lucid-base/**"
       - "native/crates/lucid-models/**"
+      - "native/crates/lucid-policy/**"
+      - "native/crates/lucid-vault/**"
       - "tools/omp_pin*.ts"
       - ".github/workflows/omp-gate-probe.yml"
   push:
