@@ -4,7 +4,9 @@
 //! The differential test's own comparison is tested here: each change below lets more through than what it is
 //! made from, and the comparison must say so. And what it files as a listed stricter kind must be that kind.
 
-use super::differential::{EMPTY, HELPER, NO_INNER, PROGRAM_FOLDER, UNTRUSTED, compare, judge};
+use super::differential::{
+    EMPTY, HELPER, NO_INNER, PASSED_OVER, PROGRAM_FOLDER, UNTRUSTED, compare, judge,
+};
 use super::{SandboxDecision, SandboxPlan};
 
 const BWRAP: &str = "--tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
@@ -204,6 +206,10 @@ fn a_stricter_kind_is_read_from_what_differs_and_not_from_the_shape_of_the_case(
         (
             "bwrap was found only at bin/bwrap, where a project or an agent can put a program",
             UNTRUSTED,
+        ),
+        (
+            "the sandbox of /usr/bin/bwrap does not start here, and PATH also has /x, which this program does not run",
+            PASSED_OVER,
         ),
     ];
     for (sentence, want) in sentences {

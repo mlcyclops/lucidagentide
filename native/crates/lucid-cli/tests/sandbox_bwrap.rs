@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use lucid_cli::repo::process_env;
 use lucid_cli::sandbox::{
     Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, locate_program,
     resolve_backend, wrap_for_profile,
@@ -38,11 +37,11 @@ fn run(plan: &SandboxPlan) -> bool {
 
 #[test]
 fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
-    let env = process_env();
+    let path = std::env::var_os("PATH").unwrap_or_default();
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
-        locate: &|bin| locate_program(bin, &env, "", "linux"),
+        locate: &|bin| locate_program(bin, &path, "", "", "linux"),
         probe: None,
         inner_program: None,
     });

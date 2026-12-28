@@ -48,14 +48,18 @@ export async function sandboxGolden(): Promise<string> {
     { workspace: `${home}/proj`, home, startFolder: start, installRoots: [`${G}/opt/lucid`] },
   ];
   const inHome = [`${home}/.bun/bin/omp`, "acp", "--cwd", ws];
-  // Host states: the sandbox program missing, there and not working, there and working. On Linux three more, each a
-  // bwrap that the TypeScript finds and that works: none of the usual `true` programs is there, bwrap is only in a
-  // relative folder of PATH, bwrap is only in a folder of PATH inside the home folder.
+  // Host states: the sandbox program missing, there and not working, there and working. The others are states in
+  // which the TypeScript finds the program and it works, and only the Rust sees more: on Linux and macOS a program
+  // that is only in a relative folder of PATH or only in the home folder, and one of the user's own ahead of a
+  // system one that does not work; on Linux also no `true` program, and a `true` of the user's own ahead of the
+  // system's. `works` is what the first program on PATH does.
+  const own = ["relative", "in home", "own first, trusted broken"];
+  const more: Record<string, string[]> = { linux: ["no true", ...own, "own true first"], darwin: own };
   const hosts = (platform: string): [string, boolean, boolean][] => [
     ["missing", false, false],
     ["broken", true, false],
     ["working", true, true],
-    ...(platform === "linux" ? ([["no true", true, true], ["relative", true, true], ["in home", true, true]] as [string, boolean, boolean][]) : []),
+    ...(more[platform] ?? []).map((host): [string, boolean, boolean] => [host, true, true]),
   ];
   const decisions = [];
   for (const platform of ["linux", "darwin", "win32", "freebsd"]) {

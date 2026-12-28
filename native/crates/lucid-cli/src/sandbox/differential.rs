@@ -26,7 +26,9 @@ pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper instal
 pub(super) const NO_INNER: &str =
     "a bwrap that cannot be tried for want of a `true` program is refused";
 pub(super) const UNTRUSTED: &str =
-    "a sandbox program only in a relative folder of PATH or where the user can write it is refused";
+    "a sandbox program only where it is not trusted to be started is refused";
+pub(super) const PASSED_OVER: &str =
+    "a sandbox that does not start while PATH has another program that is not run is refused";
 pub(super) const PROGRAM_FOLDER: &str =
     "the folder of a program inside the home folder is read-only";
 
@@ -264,6 +266,7 @@ fn refusal_kind(reason: &str) -> String {
         ("the lucid-appcontainer helper is installed", HELPER),
         ("no `true` program", NO_INNER),
         ("was found only at", UNTRUSTED),
+        ("which this program does not run", PASSED_OVER),
     ];
     let known = kinds.iter().find(|(part, _)| reason.contains(part));
     known.map_or_else(
@@ -371,27 +374,45 @@ fn caps_of(case: &Value) -> ProfileCaps {
     }
 }
 
-/// The Rust's decision of one case. The host state of the case says where the sandbox program is and whether it
-/// works; the TypeScript was told only that it is on PATH and whether it works.
+/// The Rust's decision of one case. The host state of the case says where the sandbox program and `true` are and
+/// which of them work; the TypeScript was told only that the program is on PATH and whether the first one there
+/// works.
 fn rust_decision(case: &Value) -> SandboxDecision {
     let (on_path, works) = (case["onPath"] == true, case["works"] == true);
     let host = text(&case["host"]);
     let home = text(&case["ctx"]["home"]);
+    let own = |bin: &str| format!("{home}/.local/bin/{bin}");
+    let trusted = |bin: &str, passed_over: Option<String>| Located::At {
+        path: format!("/usr/bin/{bin}"),
+        passed_over,
+    };
     let locate = |bin: &str| match host.as_str() {
         "missing" => Located::Missing,
         "relative" => Located::Untrusted(format!("bin/{bin}")),
-        "in home" => Located::Untrusted(format!("{home}/.local/bin/{bin}")),
-        _ if case["platform"] == "win32" => Located::At(format!("C:\\tools\\{bin}.exe")),
+        "in home" => Located::Untrusted(own(bin)),
+        _ if case["platform"] == "win32" => Located::At {
+            path: format!("C:\\tools\\{bin}.exe"),
+            passed_over: None,
+        },
         "no true" if bin == "true" => Located::Missing,
-        _ => Located::At(format!("/usr/bin/{bin}")),
+        "own first, trusted broken" if bin != "true" => trusted(bin, Some(own(bin))),
+        "own true first" if bin == "true" => trusted(bin, Some(own(bin))),
+        _ => trusted(bin, None),
     };
     assert_eq!(on_path, host != "missing", "{case}");
     let no_inner = || None;
+    // Whether the sandbox starts, for the program it is started with: the Rust's is the trusted one, which in
+    // these two states is not the one that works.
+    let probe = |program: &str| match host.as_str() {
+        "own first, trusted broken" => !program.starts_with("/usr/bin/"),
+        "own true first" => false,
+        _ => works,
+    };
     let resolution = resolve_backend(&ResolveOpts {
         platform: &text(&case["platform"]),
         require_isolation: case["requireIsolation"] == true,
         locate: &locate,
-        probe: Some(&|_| works),
+        probe: Some(&probe),
         inner_program: (host == "no true").then_some(&no_inner),
     });
     wrap_for_profile(
@@ -406,7 +427,7 @@ fn rust_decision(case: &Value) -> SandboxDecision {
 fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let golden = golden();
     let cases = golden["decisions"].as_array().expect("decisions");
-    assert_eq!(cases.len(), 1140);
+    assert_eq!(cases.len(), 1520);
     let mut looser = Vec::new();
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
@@ -436,9 +457,16 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
     assert_eq!(plans, 192, "the cases where both sides start");
-    let listed: BTreeSet<String> = [EMPTY, HELPER, NO_INNER, UNTRUSTED, PROGRAM_FOLDER]
-        .map(str::to_owned)
-        .into();
+    let listed: BTreeSet<String> = [
+        EMPTY,
+        HELPER,
+        NO_INNER,
+        UNTRUSTED,
+        PASSED_OVER,
+        PROGRAM_FOLDER,
+    ]
+    .map(str::to_owned)
+    .into();
     assert_eq!(stricter, listed, "stricter={}", stricter.len());
 }
 
