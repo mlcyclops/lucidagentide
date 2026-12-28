@@ -15,7 +15,8 @@ lucid-base.workspace = true
 lucid-policy.workspace = true
 lucid-vault.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 url = "2"
 regex = "1"
 tokio = { workspace = true, features = ["rt"] }

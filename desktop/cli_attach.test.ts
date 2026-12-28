@@ -1,19 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-TUI.1: TuiClients binds a client to its pid and that process's start time, knows its clients by registration,
+// P-TUI.1: CliClients binds a client to its pid and that process's start time, knows its clients by registration,
 // hands out no beat, grant, web-read or git URL, and reports when the last client left.
 
 import { expect, test } from "bun:test";
 import { processStartIdAsync } from "./lane_holder.ts";
-import { ownPidAlive, TuiClients, type TuiAttachDeps } from "./tui_attach.ts";
+import { ownPidAlive, CliClients, type CliAttachDeps } from "./cli_attach.ts";
 
-function setup(over: Partial<TuiAttachDeps> = {}) {
+function setup(over: Partial<CliAttachDeps> = {}) {
   const registered = new Map<string, unknown>();
   const procs = new Map<number, string>([[4242, "start-a"]]);
   let empty = 0;
   let startReads = 0;
-  const deps: TuiAttachDeps = {
+  const deps: CliAttachDeps = {
     channels: { register: (id, k) => registered.set(id, k), forget: (id) => registered.delete(id) },
     pidAlive: (pid) => procs.has(pid),
     startId: async (pid) => { startReads++; return procs.get(pid) ?? null; },
@@ -31,10 +31,10 @@ function setup(over: Partial<TuiAttachDeps> = {}) {
     onEmpty: () => { empty++; },
     ...over,
   };
-  return { tc: new TuiClients(deps), registered, procs, empty: () => empty, startReads: () => startReads };
+  return { tc: new CliClients(deps), registered, procs, empty: () => empty, startReads: () => startReads };
 }
 
-async function attached(tc: TuiClients, pid: number): Promise<string> {
+async function attached(tc: CliClients, pid: number): Promise<string> {
   const r = await tc.attach(pid);
   if ("error" in r) throw new Error(r.error);
   return r.clientId;
@@ -59,7 +59,7 @@ test("the request path never reads the start time; the sweep catches a reused pi
   await tc.sweep();
   expect(tc.alive(id)).toBe(false);
   expect(registered.has(id)).toBe(false);
-  expect(tc.isTui(id)).toBe(false);
+  expect(tc.isCli(id)).toBe(false);
 });
 
 test("the sweep fails closed when the start time cannot be read", async () => {
@@ -84,9 +84,9 @@ test("unreadable start time at attach is refused", async () => {
   expect(await tc.attach(4242)).toMatchObject({ status: 409 });
 });
 
-test("isTui is by registration, not by the tui- prefix", () => {
+test("isCli is by registration, not by the cli- prefix", () => {
   const { tc } = setup();
-  expect(tc.isTui("tui-0123456789abcdef")).toBe(false);
+  expect(tc.isCli("cli-0123456789abcdef")).toBe(false);
 });
 
 test("onEmpty fires when the last client leaves, not before", async () => {

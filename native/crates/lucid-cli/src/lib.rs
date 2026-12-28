@@ -7,9 +7,20 @@
 //! the TypeScript launcher on Bun ([`delegate`]) with the same argv, environment, working folder and terminal,
 //! so the program is whole while its modes are ported one by one.
 
+pub mod argv;
+pub mod attach;
 pub mod cli;
+pub mod data_root;
 pub mod delegate;
+pub mod job;
+mod loopback;
+pub mod omp_launch;
+pub mod policy;
 pub mod preflight;
+pub mod refusal;
 pub mod repo;
+pub mod sandbox;
 pub mod scanner_probe;
+pub mod session_args;
+pub mod start_folder;
 pub mod stats;

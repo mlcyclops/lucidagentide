@@ -46,7 +46,7 @@ function readSince(path: string): string | null {
 
 try {
   console.log("[1] the launcher's overlays, as omp resolves them");
-  const argv = buildTuiArgs({ gate: a.gate, cacheConfig: a.cacheConfig, quietConfig: a.lucidTuiConfig });
+  const argv = buildTuiArgs({ gate: a.gate, cacheConfig: a.cacheConfig, quietConfig: a.lucidCliConfig });
   const configs = argv.flatMap((x, i) => (x === "--config" ? ["--config", argv[i + 1]!] : []));
   const get = (key: string, with_: string[] = configs) => Bun.spawnSync([omp!, "config", "get", key, ...with_], { cwd: ws }).stdout.toString().trim();
   assert(get("providers.anthropic.cacheKeepalive") === "false", "providers.anthropic.cacheKeepalive: false");
