@@ -33,6 +33,8 @@ pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) body: Vec<u8>,
     pub(crate) location: Option<String>,
+    /// The `Content-Encoding` of a body that is still encoded. Only [`exchange`] gives one.
+    pub(crate) encoding: Option<String>,
 }
 
 impl Reply {
@@ -54,6 +56,7 @@ impl From<HttpReply> for Reply {
             status: reply.status,
             body: reply.body,
             location: reply.location,
+            encoding: reply.encoding,
         }
     }
 }
@@ -62,8 +65,25 @@ fn invalid(what: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
 }
 
-/// Send `request` to the engine on `port` and read its answer.
+/// What a reply that Bun's `fetch` takes begins with.
+const HTTP: &[u8] = b"HTTP/1.";
+
+/// The error of a peer that does not speak HTTP. Not `InvalidData`: the TypeScript cannot read it either.
+fn not_http() -> io::Error {
+    io::Error::other("the reply is not HTTP")
+}
+
+/// Send `request` to the engine on `port` and read its answer. An encoded reply is refused.
 pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
+    let reply = exchange(port, request)?;
+    if reply.encoding.is_some() {
+        return Err(invalid("an encoded reply"));
+    }
+    Ok(reply)
+}
+
+/// [`send`], handing on an encoded reply with its body as sent.
+pub(crate) fn exchange(port: u16, request: &Request<'_>) -> io::Result<Reply> {
     let mut head = format!(
         "{} {} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nConnection: close\r\n",
         request.method, request.path
@@ -111,7 +131,13 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) if raw.len() + n > CAP => return Err(invalid("the engine's reply is too large")),
-            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Ok(n) => {
+                raw.extend_from_slice(&chunk[..n]);
+                let start = raw.len().min(HTTP.len());
+                if raw[..start] != HTTP[..start] {
+                    return Err(not_http());
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             // What a read deadline gives on unix and on Windows.
             Err(e)
@@ -123,7 +149,7 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
                 left()?;
             }
             // Bun takes a reply that ends this way; this reader cannot tell that it is whole.
-            Err(e) if e.kind() == io::ErrorKind::ConnectionReset && !raw.is_empty() => {
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset && raw.starts_with(HTTP) => {
                 return Err(invalid("the engine's reply ended in a reset"));
             }
             Err(e) => return Err(e),
@@ -135,6 +161,9 @@ pub(crate) fn send(port: u16, request: &Request<'_>) -> io::Result<Reply> {
             io::ErrorKind::UnexpectedEof,
             "the engine closed without a reply",
         ));
+    }
+    if !raw.starts_with(HTTP) {
+        return Err(not_http());
     }
     parse_http_reply(&raw, Peer::Closed)?
         .map(Reply::from)

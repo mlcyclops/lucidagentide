@@ -500,7 +500,7 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
     // The watch reads `running` as a list of texts, `jobs` as a list of objects, each job's `id` as a
     // text and a truthy `maxMinutes` as a number. A value of the wrong type there throws on the
     // TypeScript's `running.has(j.id)` or its arithmetic on a text cap. Only a missing value (or a
-    // null) stays as it is.
+    // null) stays as it is; a job's `id` has to be there, or the job would hold nothing.
     let running = match data.get("running") {
         None | Some(Value::Null) => true,
         Some(Value::Array(list)) => list.iter().all(Value::is_string),
@@ -510,10 +510,7 @@ fn look(engine: &Engine) -> Result<Value, &'static str> {
         None | Some(Value::Null) => true,
         Some(Value::Array(list)) => list.iter().all(|j| {
             j.is_object()
-                && match j.get("id") {
-                    None | Some(Value::Null) => true,
-                    Some(v) => v.is_string(),
-                }
+                && j.get("id").is_some_and(Value::is_string)
                 && match j.get("maxMinutes") {
                     None | Some(Value::Null) => true,
                     Some(v) => !truthy(Some(v)) || v.as_f64().is_some(),

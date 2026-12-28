@@ -9,6 +9,7 @@
 //!
 //! `lucid-shell/src/engine/discovery.rs` holds an earlier port of the reading half.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 #[cfg(unix)]
@@ -445,8 +447,9 @@ fn list_newest_first<T>(
     out
 }
 
-/// The token files of `dir` that [`list_discoveries`] leaves out and the TypeScript may read: longer
-/// than 64 KiB, a process number past 32 bits, or JSON this reader cannot hold.
+/// The token files of `dir` this reader does not judge and the TypeScript may read: longer than 64 KiB,
+/// a process number past 32 bits, a `startedAt` that is no ISO time (so it has no place in the order),
+/// or JSON this reader cannot hold that names a `port` and a `token`.
 pub fn unread_discoveries(dir: &Path) -> Vec<PathBuf> {
     open_named(dir, "engine-discovery-", Trust::OwnerOnly)
         .into_iter()
@@ -460,8 +463,9 @@ pub fn unread_discoveries(dir: &Path) -> Vec<PathBuf> {
 
 /// Whether `raw`, which is a whole file, is refused here and may be a token file to the TypeScript.
 fn only_refused_here(raw: &str) -> bool {
-    if parse_discovery(raw).is_some() {
-        return u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
+    if let Some(d) = parse_discovery(raw) {
+        return !is_iso_time(&d.record.started_at)
+            || u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
     }
     match json::parse(raw) {
         Ok(Value::Object(mut d)) => {
@@ -474,13 +478,25 @@ fn only_refused_here(raw: &str) -> bool {
                 parse_discovery(&Value::Object(d).to_string()).is_some()
             }
         }
-        Ok(_) => false,
         // A number past a double, or nesting past 128: whole objects to `JSON.parse`.
-        Err(_) => {
-            let text = raw.trim();
-            text.starts_with('{') && text.ends_with('}')
+        Err(json::Error::Unheld(_)) => {
+            json::from_slice::<BTreeMap<String, Option<IgnoredAny>>>(raw.as_bytes())
+                .is_ok_and(|d| d.contains_key("port") && d.contains_key("token"))
         }
+        // Not an object, or `JSON.parse` throws too.
+        Ok(_) | Err(_) => false,
     }
+}
+
+/// Whether `text` has the shape of `Date.toISOString()`, as the engine writes `startedAt`. Only between
+/// two of these is the order by bytes the TypeScript's order.
+fn is_iso_time(text: &str) -> bool {
+    let shape = b"0000-00-00T00:00:00.000Z";
+    text.len() == shape.len()
+        && text.bytes().zip(shape).all(|(b, &s)| match s {
+            b'0' => b.is_ascii_digit(),
+            _ => b == s,
+        })
 }
 
 /// Every parseable token file in `dir`, newest launch first. Only files this user holds count, since
@@ -570,13 +586,16 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
     stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 4096];
-    let health = |reply: HttpReply| HealthResponse {
-        ok: (200..300).contains(&reply.status),
-        body: reply.body,
+    let health = |reply: HttpReply| match reply.encoding {
+        Some(_) => Err(invalid("an encoded reply")),
+        None => Ok(HealthResponse {
+            ok: (200..300).contains(&reply.status),
+            body: reply.body,
+        }),
     };
     loop {
         if let Some(done) = parse_http_reply(&raw, Peer::Sending)? {
-            return Ok(health(done));
+            return health(done);
         }
         stream.set_read_timeout(Some(left()?))?;
         match stream.read(&mut chunk) {
@@ -588,8 +607,8 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
         }
     }
     parse_http_reply(&raw, Peer::Closed)?
-        .map(health)
         .ok_or_else(|| invalid("truncated health reply"))
+        .and_then(health)
 }
 
 /// The most bytes of the status line and headers of a reply, and the most header lines. An engine sends
@@ -607,6 +626,8 @@ pub struct HttpReply {
     pub body: Vec<u8>,
     /// The `Location` header, for a redirect.
     pub location: Option<String>,
+    /// The `Content-Encoding` headers other than `identity`, joined; `body` is then as sent.
+    pub encoding: Option<String>,
 }
 
 impl fmt::Debug for HttpReply {
@@ -615,6 +636,7 @@ impl fmt::Debug for HttpReply {
             .field("status", &self.status)
             .field("body", &"<redacted>")
             .field("location", &self.location.as_ref().map(|_| "<redacted>"))
+            .field("encoding", &self.encoding)
             .finish()
     }
 }
@@ -640,7 +662,8 @@ pub enum Peer {
 /// - Each line ends in CR LF. A header is a token, a colon and a value; neither the value nor the reason
 ///   holds a control byte other than a tab.
 /// - `Content-Length` comes at most once and holds digits only. Without it the body ends at close.
-/// - `Transfer-Encoding`, and a `Content-Encoding` other than `identity`, are refused.
+/// - `Transfer-Encoding` is refused. A `Content-Encoding` other than `identity` is named in
+///   [`HttpReply::encoding`], for the caller to refuse or decode.
 /// - 204, 205 and 304 have no body.
 ///
 /// # Errors
@@ -667,6 +690,7 @@ pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>>
         .ok_or_else(|| invalid("bad status line"))?;
     let mut length = None;
     let mut location = None;
+    let mut encoding: Option<String> = None;
     for (at, line) in lines.enumerate() {
         let (name, value) = line
             .and_then(header_of)
@@ -681,7 +705,8 @@ pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>>
         if name.eq_ignore_ascii_case(b"content-encoding")
             && !value.eq_ignore_ascii_case(b"identity")
         {
-            return Err(invalid("an encoded reply"));
+            let value = String::from_utf8_lossy(value).to_ascii_lowercase();
+            encoding = Some(encoding.map_or(value.clone(), |was| format!("{was}, {value}")));
         }
         if name.eq_ignore_ascii_case(b"content-length") {
             let n = std::str::from_utf8(value)
@@ -706,6 +731,7 @@ pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>>
         status,
         body: b.to_vec(),
         location,
+        encoding,
     }))
 }
 

@@ -2625,6 +2625,38 @@
       "left": false
     },
     {
+      "name": "a waiting job without an id, then jobs a number",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 55\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{\"lastOutcome\":\"waiting\"}]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":5}}"
+      ],
+      "code": 1,
+      "looks": 2,
+      "left": false
+    },
+    {
+      "name": "a waiting job whose id is null, then jobs a number",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 65\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{\"id\":null,\"lastOutcome\":\"waiting\"}]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":5}}"
+      ],
+      "code": 1,
+      "looks": 2,
+      "left": false
+    },
+    {
       "name": "a fireAt that is false",
       "wake": {
         "ok": true,
@@ -3366,6 +3398,130 @@
           "reset"
         ],
         [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a gone process whose port greets as ssh",
+      "folders": [
+        [
+          "banner"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a reused process number whose port greets as ssh",
+      "folders": [
+        [
+          "reused banner"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a gone process whose port sends a page in gzip",
+      "folders": [
+        [
+          "gzip page"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a gone process whose port sends braces that are no JSON",
+      "folders": [
+        [
+          "braces reply"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a reused process number whose port redirects",
+      "folders": [
+        [
+          "reused redirects"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a reused process number whose redirect leads to the nonce",
+      "folders": [
+        [
+          "reused redirect to nonce"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 0"
+      }
+    },
+    {
+      "name": "a gone process whose port redirects to itself slowly",
+      "folders": [
+        [
+          "slow redirects"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "braces in the file",
+      "folders": [
+        [
+          "braces file"
+        ],
+        [
+          "live"
+        ]
+      ],
+      "attached": {
+        "LUCID_WEB_READ_URL": "folder 1"
+      }
+    },
+    {
+      "name": "a start time that is no ISO time",
+      "folders": [
+        [
+          "undated",
           "live"
         ]
       ],

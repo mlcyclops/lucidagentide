@@ -971,6 +971,8 @@ import { parseEnv } from "node:util";
     ["a jobs entry that is a text, then busy", [looked({ jobs: ["x"] }), looked({ running: ["job_a"], jobs: [{ id: "job_a" }] })]],
     ["a job id that is a number, then jobs false", [looked({ jobs: [{ id: 5, lastOutcome: "waiting" }] }), looked({ jobs: false })]],
     ["a job without an id, then one without", [looked({ jobs: [{}] }), looked({ jobs: [{}] })]],
+    ["a waiting job without an id, then jobs a number", [looked({ jobs: [{ lastOutcome: "waiting" }] }), looked({ jobs: 5 })]],
+    ["a waiting job whose id is null, then jobs a number", [looked({ jobs: [{ id: null, lastOutcome: "waiting" }] }), looked({ jobs: 5 })]],
   ] as const) watched.push([name, turns]);
   for (const [name, fireAt] of [["false", false], ["true", true], ["an empty text", ""], ["a text", "soon"], ["an object", {}], ["null", null]] as const) {
     watched.push([`a fireAt that is ${name}`, answer(busy), fireAt]);
@@ -1057,6 +1059,15 @@ import { parseEnv } from "node:util";
     ["a gone process whose port redirects", [["redirects"], ["live"]]],
     ["a gone process whose redirect leads to the nonce", [["redirects to the nonce"], ["live"]]],
     ["a gone process whose reply ends in a reset", [["reset"], ["live"]]],
+    ["a gone process whose port greets as ssh", [["banner"], ["live"]]],
+    ["a reused process number whose port greets as ssh", [["reused banner"], ["live"]]],
+    ["a gone process whose port sends a page in gzip", [["gzip page"], ["live"]]],
+    ["a gone process whose port sends braces that are no JSON", [["braces reply"], ["live"]]],
+    ["a reused process number whose port redirects", [["reused redirects"], ["live"]]],
+    ["a reused process number whose redirect leads to the nonce", [["reused redirect to nonce"], ["live"]]],
+    ["a gone process whose port redirects to itself slowly", [["slow redirects"], ["live"]]],
+    ["braces in the file", [["braces file"], ["live"]]],
+    ["a start time that is no ISO time", [["undated", "live"]]],
   ] as const).entries()) {
     const servers: { close: () => void }[] = [];
     const dirs = [];
@@ -1073,8 +1084,18 @@ import { parseEnv } from "node:util";
             const send = (status: string, text: string, headers = "") => socket.end(`HTTP/1.1 ${status}\r\n${headers}Connection: close\r\nContent-Length: ${text.length}\r\n\r\n${text}`);
             if (method === "POST") {
               if (kind === "refusing") return send("403 X", "no");
-              return send("200 OK", JSON.stringify({ clientId: "cli-abc123", env: { LUCID_WEB_READ_URL: `folder ${folder}` }, capabilities: {} }));
+              const from = kind === "undated" ? `folder ${folder}, undated` : `folder ${folder}`;
+              return send("200 OK", JSON.stringify({ clientId: "cli-abc123", env: { LUCID_WEB_READ_URL: from }, capabilities: {} }));
             }
+            if (kind.endsWith("banner")) return void socket.end("SSH-2.0-OpenSSH_9.9\r\n");
+            if (kind === "gzip page") {
+              const page = gzipSync("<html></html>");
+              return void socket.end(Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${page.length}\r\n\r\n`), page]));
+            }
+            if (kind === "braces reply") return send("200 OK", "{x}");
+            if (kind === "slow redirects") return void setTimeout(() => send("302 Found", "", "Location: /api/health\r\n"), 1500);
+            if (kind === "reused redirects") return path === "/login" ? send("200 OK", "<html></html>") : send("302 Found", "", "Location: /login\r\n");
+            if (kind === "reused redirect to nonce" && path !== "/at") return send("302 Found", "", "Location: /at\r\n");
             if (kind === "redirects") return path === "/login" ? send("200 OK", "<html></html>") : send("302 Found", "", "Location: /login\r\n");
             if (kind === "redirects to the nonce" && path !== "/at") return send("302 Found", "", "Location: /at\r\n");
             if (kind === "reset") {
@@ -1087,12 +1108,13 @@ import { parseEnv } from "node:util";
         await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
         servers.push(server);
         const port = (server.address() as { port: number }).port;
-        const gone = ["unseen", "redirects", "redirects to the nonce", "reset"].includes(kind);
-        const file = JSON.stringify({ ...disc, port, pid: gone ? ended.pid : process.pid, startedAt: `2026-01-0${9 - at}T00:00:00.000Z` });
+        const gone = ["unseen", "redirects", "redirects to the nonce", "reset", "banner", "gzip page", "braces reply", "slow redirects"].includes(kind);
+        const file = JSON.stringify({ ...disc, port, pid: gone ? ended.pid : process.pid, startedAt: kind === "undated" ? "~" : `2026-01-0${9 - at}T00:00:00.000Z` });
         const more: Record<string, string> = { "big number": "1e999", deep: `${"[".repeat(200)}${"]".repeat(200)}`, long: `"${"y".repeat(65536)}"` };
         const extra = more[kind];
         writeFileSync(join(dir, `engine-discovery-${port}.json`),
-          extra ? `${file.slice(0, -1)},"x":${extra}}`
+          kind === "braces file" ? "{x}"
+            : extra ? `${file.slice(0, -1)},"x":${extra}}`
             : kind === "wide pid" ? file.replace(`"pid":${process.pid}`, `"pid":4294967297`)
             : kind === "another version" ? file.replace(`"v":1`, `"v":2`) : file, { mode: 0o600 });
       }
