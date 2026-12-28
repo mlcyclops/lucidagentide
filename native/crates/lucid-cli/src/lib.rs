@@ -3,9 +3,10 @@
 
 //! The terminal program `lucid` (port of `harness/launcher/lucid_acp.ts`, ADR-R012).
 //!
-//! [`cli`] decides which mode an argv is. `--help`, `hub`, `stats` and `check` are answered here, and the
-//! session, `acp` and `--mode rpc` start omp from here ([`run`]). The other modes run the TypeScript launcher on
-//! Bun ([`delegate`]) with the same argv, environment, working folder and terminal.
+//! [`cli`] decides which mode an argv is. `--help`, `hub`, `stats`, `check` and `job` are answered here, and
+//! on Linux and macOS the session, `acp` and `--mode rpc` start omp from here (`run`). The other modes, and
+//! those three on Windows, run the TypeScript launcher on Bun ([`delegate`]) with the same argv, environment,
+//! working folder and terminal.
 
 pub mod argv;
 pub mod attach;

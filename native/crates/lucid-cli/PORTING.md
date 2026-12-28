@@ -1,8 +1,7 @@
 # lucid-cli
 
-The terminal program `lucid` (ADR-R012): a port of `harness/launcher/lucid_acp.ts`, one slice at a time. What is not
-ported yet runs the TypeScript launcher on Bun (`src/delegate.rs`), so the program has every mode from the first slice
-on.
+The terminal program `lucid` (ADR-R012): a port of `harness/launcher/lucid_acp.ts`, one slice at a time. A mode that
+is not ported runs the TypeScript launcher on Bun (`src/delegate.rs`), so the program has every mode.
 
 ## Sources
 
@@ -12,7 +11,7 @@ on.
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
 | `harness/launcher/lucid_acp.ts` (`APPENDED_POLICY`, `buildAcpArgs`, `buildRpcArgs`, `buildTuiArgs`, the refusal of an extension option, `tuiAttended`: `src/argv.rs`, `src/policy.rs`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `fd19459c`, with the two renames |
 | `harness/launcher/omp_start.ts` (`sessionArgs` and the five session kinds: `src/session_args.rs`) | `626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0` | `fd19459c` |
-| `harness/launcher/tui_attach.ts` (`takeLauncherFlag`, `tuiEngineWanted`: `src/argv.rs`; the rest comes with the engine slice) | `11545444f613ba426b95ceb2f922b7d1e8b9265b` | `fd19459c`, with the rename |
+| `harness/launcher/tui_attach.ts` (`takeLauncherFlag`, `tuiEngineWanted`: `src/argv.rs`) | `11545444f613ba426b95ceb2f922b7d1e8b9265b` | `fd19459c`, with the rename |
 | `desktop/master_extensions.ts` (`MASTER_APPENDED_POLICY`, `MASTER_ENGINE_ENV`, `cliMasterSession` and its three lists: `src/policy.rs`) | `6e3c06b7271f80f7fdbda157e75a14c815d28a87` | `fd19459c`, with the rename |
 | `harness/omp/protection_refusal.ts` (`REPAIR`, the labels, `partLabel`, `protectionRefusal`: `src/refusal.rs`) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 | `harness/prompt/assembler.ts` (the eight policy texts, copied to `policy/appended.txt` and `policy/master.txt`) | `4c416b7022e6913ff53d6f336dde1c3b9b6d4140` | `fd19459c` |
@@ -67,7 +66,7 @@ The help text, and what `stats` prints for one session, are compared with files 
   refuses with one line and exit 1. A `LUCID_BUN_BIN` that is not an absolute path refuses too.
 - The Bun flags of the TypeScript launcher's start name `harness/omp/empty_bunfig.toml` and
   `harness/omp/empty_tsconfig.json`, the files `harness/omp/omp_bun` names, where `bunFlags` names the two files of
-  LUCID's start folder. The start folder (`desktop/start_folder.ts`) comes with the slice that ports the start of omp.
+  LUCID's start folder (`desktop/start_folder.ts`), which `src/start_folder.rs` makes for the runs that start omp here.
 - The TypeScript launcher is started without `BUN_OPTIONS`, as `startEnv` of `desktop/start_folder.ts` starts every
   program of LUCID's.
 - While the child runs, SIGTERM and SIGHUP are passed on to it. SIGINT is passed on when stdin is not a terminal (a
@@ -83,13 +82,12 @@ The help text, and what `stats` prints for one session, are compared with files 
 - `stats`: the numbers print as `JSON.stringify` prints them (`121984`, not `121984.0`). The home folder and the
   working folder are arguments of `stats::render`. What `lucid_features::session_metrics` does differently is in that
   crate's `PORTING.md`.
-- `assets` and `resolve_omp` take the repo and the home folder as arguments. `resolve_omp` has no caller yet: the
-  slices that start omp call it.
+- `assets` and `resolve_omp` take the repo and the home folder as arguments.
 - `userDataDir` is in `src/preflight.rs`, with the scanner's Python lookup.
 - Arguments (`src/argv.rs`, `src/session_args.rs`): the builders take the check that a file is on disk as an
   argument, where the TypeScript's `buildAcpArgs` and `buildTuiArgs` always ask the disk. A refusal is a
   `SessionRefusal` value where the TypeScript throws. The refusal of an extension option is two functions: the flag
-  that is named, and the sentence without the program's prefix, which the slice that runs the session prints.
+  that is named, and the sentence without the program's prefix, which `src/run.rs` prints.
 - Stricter than the TypeScript, in three kinds of case (`tests/looser.rs` counts them):
   - Where the options end (`options_end`): a `--` does not end them when the argument before it is an option that
     may take it as its value (`--model -- -e x`). An option counts as one that may unless it holds its value
@@ -103,15 +101,16 @@ The help text, and what `stats` prints for one session, are compared with files 
     refuses every other argument list.
   `lucid`'s own flags (`--attended`, `--no-engine`) are still taken only before the first `--`, as in the TypeScript.
 - `attended` and `engine_wanted` read their variable with JavaScript's `trim`. The off switch of the attach is read
-  under the name the TypeScript launcher reads; its new name (ADR-R012 point 10) comes with the engine slice.
+  in `src/argv.rs` under the name the TypeScript launcher reads; the attach (`src/attach.rs`) reads that one and its
+  new name, `LUCID_CLI_ENGINE` (ADR-R012 point 10).
 - `cli_master_session` gives the reason an extension is left out as a value (`Omitted`), not as a sentence: nothing
   prints it. The list `NEVER_IN_A_TERMINAL` is the keys of the TypeScript's table of exclusions.
 - `refusal.rs` has no `refusalIn`, `leftOutLine` and `extensionLeftOut`: they read what omp reports while it runs,
   which the engine does and this program does not.
 - The policy texts are files (`policy/appended.txt`, `policy/master.txt`) that `export.ts` writes from the TypeScript
   constants. A test reads the template literals out of `harness/prompt/assembler.ts` and fails when a file differs.
-- The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) has no caller yet: the session modes still run the
-  TypeScript launcher. The slice that starts omp calls `lucid_start` and `omp_session_launch`.
+- The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) is called by `src/run.rs`: `lucid_start`, then
+  `omp_session_launch`.
 - `omp_session_launch` gives the whole argv: what starts omp, then omp's own arguments as `in_workspace` gives them.
   The TypeScript launcher joins the two itself.
 - Newly refused, where the TypeScript starts: a data root (the folder that holds `omp-start`) that is not the user's
@@ -213,7 +212,7 @@ are the data roots, or folders above them, that someone else may write to.
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
 `preflight::check` is `lucid check`, and `preflight::preflight` is what `session`, `acp` and `--mode rpc` ask before
-they start omp. Neither has a caller in `src/cli.rs` yet: those modes still run the TypeScript launcher.
+they start omp: `src/cli.rs` calls the first, `src/run.rs` the second.
 
 The probe starts the Python sidecar (`scanner-sidecar/server.py`), the one the gate inside omp asks, and not
 `native/lucid-scanner` (ADR-R012 point 6).
@@ -287,7 +286,7 @@ itself, byte for byte. `tests/env_bytes.rs` starts a child with such values.
 `resolve_backend` picks bubblewrap on Linux and Seatbelt on macOS, each only when it is on PATH and a real probe run
 passes; else the passthrough, which the caller discloses with `sandbox_disclosure`, or a refusal when the managed
 policy requires isolation (`lucid_policy::managed_config`). `wrap_for_profile` returns the program, arguments and
-variables to start, or the refusal. No mode calls it yet: the slice that starts omp does.
+variables to start, or the refusal. `src/run.rs` calls it for the session, `acp` and `--mode rpc`.
 
 Deviations from the TypeScript:
 
@@ -335,7 +334,7 @@ Deviations from the TypeScript:
 Tests: the resolve, bwrap, Seatbelt, folders and wrap cases of `harness/runs/sandbox_exec.test.ts` and the bwrap and
 Seatbelt cases of `harness/runs/sandbox_start_folder.test.ts` (`src/sandbox/tests.rs`, `src/sandbox/folders.rs`); the
 two launcher cases of `lucid_acp.test.ts` (a refusal under required isolation, the disclosed passthrough with the
-same arguments) are held here at `wrap_for_profile` and come whole with the slice that starts omp.
+same arguments) are held here at `wrap_for_profile` and whole in `src/run/tests.rs`.
 `native/fixtures/lucid-cli/sandbox.json` holds what the TypeScript builds for ten fixed starts (bwrap arguments,
 Seatbelt profile, variables: with and without a proxy, with DNS on port 53, a packaged install, an AppImage, names
 that need escaping), every `resolveBackend` answer per platform, the disclosure lines and the refusals; the Rust must
@@ -377,8 +376,8 @@ in the grid, because the TypeScript has no counterpart. `native/fixtures/lucid-c
 
 ## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
 
-`attach::attach_here` is what a session calls after its preflight, and `job::run_here` is `lucid job`. Neither has a
-caller in `src/cli.rs` yet: the session and `job` still run the TypeScript launcher. The discovery file, its health
+`attach::attach_here` is what a session calls after its preflight (`src/run/live.rs`), and `job::run_here` is
+`lucid job` (`src/cli.rs`). The discovery file, its health
 check and the engine's command line are `lucid_models::engine_discovery` and `lucid_models::engine_launch`.
 
 HTTP is `src/loopback.rs`: one HTTP/1.0 request to `127.0.0.1` over `std::net`, with one deadline for the whole
