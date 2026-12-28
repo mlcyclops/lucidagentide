@@ -71,11 +71,12 @@ fn not_text(text: impl AsRef<OsStr>) -> OsString {
 }
 
 /// A home folder, a data folder, a project, a PATH without bubblewrap, the omp of the test's own, one that is
-/// a Bun script, and a folder with a `bun` of the test's own.
+/// a Bun script, one that looks for a file, and a folder outside them with a `bun` of the test's own, a second
+/// home folder and, beside that, a folder whose name goes on with a backslash.
 struct World {
     root: PathBuf,
     /// Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
-    bun_folder: PathBuf,
+    outside: PathBuf,
 }
 
 impl World {
@@ -88,11 +89,11 @@ impl World {
         for dir in ["home", "data", "project", "bare"] {
             std::fs::create_dir_all(root.join(dir)).expect("scratch folder");
         }
-        let bun_folder = PathBuf::from(format!("/tmp/lucid-both-bun-{}", std::process::id()));
-        std::fs::create_dir_all(&bun_folder).expect("folder");
+        let outside = PathBuf::from(format!("/tmp/lucid-both-bun-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).expect("folder");
         let world = Self {
             root: root.canonicalize().expect("scratch folder"),
-            bun_folder,
+            outside,
         };
         // Written before anything is started, so no start finds it open for writing.
         let omp = world.path("omp");
@@ -104,13 +105,27 @@ impl World {
         // The `bun` says that omp ran, as the other stand-in does.
         let bun_omp = world.path("bun-omp");
         std::fs::write(&bun_omp, "#!/usr/bin/env bun\n").expect("omp");
-        let bun = world.bun_folder.join("bun");
+        let bun = world.outside.join("bun");
         std::fs::write(
             &bun,
             "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nexit 7\n",
         )
         .expect("bun");
-        for file in [Path::new(&bun_omp), &bun] {
+        // The scanner's Python in the folder beside the second home folder, a file next to it, and an omp that
+        // says whether it can read that file.
+        let (home, beside) = (world.outside.join("h"), world.outside.join("h\\x"));
+        for dir in [&home, &beside] {
+            std::fs::create_dir_all(dir).expect("folder");
+        }
+        let python = beside.join("python");
+        std::fs::copy(FAKE_SIDECAR, &python).expect("scanner");
+        std::fs::write(beside.join("file"), "not for omp").expect("file");
+        let looking = world.path("looking-omp");
+        let script = format!(
+            "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nif [ -r \"$BESIDE\" ]; then echo beside=read; else echo beside=absent; fi\nexec '{FAKE_OMP}' \"$@\"\n"
+        );
+        std::fs::write(&looking, script).expect("omp");
+        for file in [Path::new(&bun_omp), &bun, &python, Path::new(&looking)] {
             let mode = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(file, mode).expect("executable");
         }
@@ -130,7 +145,7 @@ impl World {
 
     /// A PATH with the folder of the test's `bun` before the system's.
     fn bun_path(&self) -> OsString {
-        let mut path = self.bun_folder.clone().into_os_string();
+        let mut path = self.outside.clone().into_os_string();
         path.push(":");
         path.push(SYSTEM_PATH);
         path
@@ -167,7 +182,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
-        let _ = std::fs::remove_dir_all(&self.bun_folder);
+        let _ = std::fs::remove_dir_all(&self.outside);
     }
 }
 
@@ -320,13 +335,20 @@ fn rows(world: &World) -> Vec<Row> {
             neither: None,
             theirs_alone: None,
         },
+        // A folder beside the home folder whose name goes on with a backslash is not inside it.
+        row([
+            set("HOME", world.outside.join("h")),
+            set("SCANNER_PYTHON", world.outside.join("h\\x/python")),
+            set("BESIDE", world.outside.join("h\\x/file")),
+            set("LUCID_OMP_ONLY", world.path("looking-omp")),
+        ]),
         Row {
             // omp is a Bun script and LUCID_BUN_BIN names no file, in a folder that has a `bun`. This
             // program says so; the TypeScript finds no `bun` inside its sandbox.
             neither: Some((1, 127)),
             ..row([
                 set("LUCID_OMP_ONLY", world.path("bun-omp")),
-                set("LUCID_BUN_BIN", world.bun_folder.join("nope")),
+                set("LUCID_BUN_BIN", world.outside.join("nope")),
                 set("PATH", world.bun_path()),
             ])
         },

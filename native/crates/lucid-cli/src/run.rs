@@ -26,7 +26,7 @@ use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
-use crate::sandbox::folders::{install_folders, path_covered, real_or};
+use crate::sandbox::folders::{install_folders, real_or};
 use crate::sandbox::{
     BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
     sandbox_disclosure, wrap_for_profile,
@@ -184,6 +184,8 @@ pub enum Isolate {
 /// program in their place. Taken are only those inside the home folder or the workspace, by name and by
 /// real path, which the session may write and sees already: naming any other folder would show it to the
 /// session. One that is not absolute, that is not there, or that is the home folder or holds it, is left out.
+/// "Inside" and "holds" are by the system's own path parts, not `path_covered`, which takes `\` for `/`: a
+/// mount added here shows a folder, and on Linux and macOS `/home/u\x` is a neighbour of `/home/u`.
 fn trusted_folders(
     programs: &[&str],
     sidecar: Option<&str>,
@@ -203,15 +205,23 @@ fn trusted_folders(
     }
     let named = [home, workspace];
     let resolved = named.map(real_or);
+    let inside = |path: &str| {
+        let path = Path::new(path);
+        named.iter().any(|root| path.starts_with(root))
+            || resolved.iter().any(|root| path.starts_with(root))
+    };
     let shown = |folder: &str| {
-        let name = resolve("/", &[folder]);
-        (path_covered(&name, &named) || path_covered(&name, &resolved))
-            && path_covered(&real_or(folder), &resolved)
+        let real = real_or(folder);
+        inside(&resolve("/", &[folder]))
+            && resolved
+                .iter()
+                .any(|root| Path::new(&real).starts_with(root))
     };
     let mut out: Vec<String> = Vec::new();
     for folder in folders {
         let text = folder.to_string_lossy().into_owned();
-        let usable = folder.is_absolute() && folder.is_dir() && !path_covered(home, &[&text]);
+        let usable =
+            folder.is_absolute() && folder.is_dir() && !Path::new(home).starts_with(&folder);
         if usable && shown(&text) && !out.contains(&text) {
             out.push(text);
         }
