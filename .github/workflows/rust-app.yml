@@ -156,6 +156,17 @@ jobs:
         run: |
           (cd .. && bun install --frozen-lockfile --ignore-scripts)
           cargo test --workspace --all-features --locked --test both_programs --test run
+      # A real omp in the sandbox both launchers start it in: bubblewrap here, Seatbelt on the Mac. The homes it works in
+      # are temporary folders. Nothing missing may skip, as above.
+      - name: omp inside the sandbox (Linux, macOS)
+        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
+        shell: bash
+        working-directory: .
+        env:
+          LUCID_BOTH_PROGRAMS: "1"
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun test harness/runs/sandbox_omp_daemon.test.ts harness/runs/sandbox_engine_files.test.ts
       # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
       # do the vault's tests of the lock, which holds the start of its owner.
       # Everything is built by then: this only starts the test programs again.

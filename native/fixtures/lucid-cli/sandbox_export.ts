@@ -49,15 +49,16 @@ async function build(): Promise<string> {
     { name: "daemon folders by variables", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo], proxy: http }, env: { PI_CONFIG_DIR: ".pi", OMP_DAEMON_DIR: `${G}/srv/d`, XDG_STATE_HOME: `${G}/state` } },
   ];
   const which = () => true;
-  const plans = inputs.map((i) => {
-    const caps = PROFILE_CAPS[i.profile];
+  // `i` with the plans of both backends, built while its `env` is set.
+  const planned = <T extends { argv: string[]; ctx: object; env?: Record<string, string> }>(i: T, caps: unknown) => {
     Object.assign(process.env, i.env);
     try {
       return { ...i, caps, bwrap: new sb.BwrapBackend(which, which).wrap(i.argv, caps, i.ctx), seatbelt: new sb.SeatbeltBackend(which, which).wrap(i.argv, caps, i.ctx) };
     } finally {
       for (const n of Object.keys(i.env ?? {})) delete process.env[n];
     }
-  });
+  };
+  const plans = inputs.map((i) => planned(i, PROFILE_CAPS[i.profile]));
   // What the TypeScript decides for every platform, policy, host state, profile and proxy state: the backend, then
   // the start or the refusal. The Rust decides the same cases, and none of its answers may be looser. On Windows
   // `onPath` is a lucid-appcontainer helper in an absolute folder of PATH.
@@ -117,25 +118,16 @@ async function build(): Promise<string> {
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["container-local"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
   ].map((d) => d.reason);
-  // A refusal that comes from omp's daemon folders, with the variables set while it was decided.
-  const unhidden = { ctx: { workspace: ws, home }, env: { OMP_DAEMON_DIR: ws } };
-  Object.assign(process.env, unhidden.env);
-  try {
-    const d = sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["trusted-local"], ctx: unhidden.ctx, resolution: { ok: true, backend: new sb.BwrapBackend(which, which), disclosed: false } });
-    refusals.push({ ...unhidden, reason: d.reason });
-  } finally {
-    delete process.env.OMP_DAEMON_DIR;
-  }
   // A layout with links, which is made on disk so the real paths differ from the names: the home folder is a link,
   // the program is a link to a file elsewhere in the home folder, LUCID's folder is named by a link too, and one
   // workspace lies inside the home folder by its real path. The folder is fixed, so the Rust test makes the same
-  // one; it holds only empty folders, links and one empty file, and is left in place. Linux only: elsewhere /tmp
+  // one; it holds only empty folders, links and two empty files, and is left in place. Linux only: elsewhere /tmp
   // has another real path.
   const L = "/tmp/lucid-cli-sandbox-links";
   // For `covered` below: a key folder in the engine folder with a link to it, a home with a file where the engine
   // folder goes, and one with a link there.
-  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "ws", "disk/u/.lucid-engine/0123456789abcdef", "file-home", "link-home"]) mkdirSync(join(L, dir), { recursive: true });
-  for (const file of ["disk/u/tools/omp", "file-home/.lucid-engine"]) if (!existsSync(join(L, file))) writeFileSync(join(L, file), "");
+  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "disk/u/custom", "ws", "disk/u/.lucid-engine/0123456789abcdef", "file-home", "link-home"]) mkdirSync(join(L, dir), { recursive: true });
+  for (const file of ["disk/u/tools/omp", "file-home/.lucid-engine", "disk/u/custom/token"]) if (!existsSync(join(L, file))) writeFileSync(join(L, file), "");
   for (const [to, at] of [["disk/u", "home"], ["disk/u/src/lucid", "lucid"], ["../../tools/omp", "disk/u/.bun/bin/omp"], ["disk/u/.lucid-engine/0123456789abcdef", "inside"], ["../disk/u/tools", "link-home/.lucid-engine"], ["disk", "disk-link"]]) {
     try { symlinkSync(to, join(L, at)); } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
   }
@@ -145,20 +137,16 @@ async function build(): Promise<string> {
     for (const installRoots of [[`${L}/lucid`], [`${linkedHome}/src/lucid`], [`${L}/disk/u/src/lucid`]]) {
       for (const argv of [[`${linkedHome}/.bun/bin/omp`, "acp"], [`${L}/disk/u/tools/omp`, "acp"], ["/opt/omp", "acp"]]) {
         const ctx = { workspace, home: linkedHome, startFolder: `${linkedHome}/start`, installRoots };
-        const caps = PROFILE_CAPS["trusted-local"];
-        linked.push({ ctx, argv, caps, bwrap: new sb.BwrapBackend(which, which).wrap(argv, caps, ctx), seatbelt: new sb.SeatbeltBackend(which, which).wrap(argv, caps, ctx) });
+        linked.push(planned({ ctx, argv }, PROFILE_CAPS["trusted-local"]));
       }
     }
   }
-  {
-    // The home folder by its real path, and a path of the start through a link to the folder above it, which the plan
-    // then mounts: the home folder is seen there too.
-    const home = `${L}/disk/u`;
-    const ctx = { workspace: `${L}/ws`, home, startFolder: `${home}/start`, installRoots: [`${home}/src/lucid`] };
-    const argv = ["/opt/omp", `${L}/disk-link/notes.md`];
-    const caps = PROFILE_CAPS["trusted-local"];
-    linked.push({ name: "a path through a second name", ctx, argv, caps, bwrap: new sb.BwrapBackend(which, which).wrap(argv, caps, ctx), seatbelt: new sb.SeatbeltBackend(which, which).wrap(argv, caps, ctx) });
-  }
+  // The home folder by its real path, and a path of the start through a link to the folder above it, which the plan
+  // then mounts: the home folder is seen there too.
+  const second = `${L}/disk/u`;
+  linked.push(planned({ name: "a path through a second name", ctx: { workspace: `${L}/ws`, home: second, startFolder: `${second}/start`, installRoots: [`${second}/src/lucid`] }, argv: ["/opt/omp", `${L}/disk-link/notes.md`] }, PROFILE_CAPS["trusted-local"]));
+  // A variable places a daemon in a folder of its own: its token is covered at each of its names.
+  linked.push(planned({ name: "a token elsewhere", ctx: { workspace: `${L}/disk/u/proj`, home: linkedHome, startFolder: `${linkedHome}/start`, installRoots: [`${L}/disk/u/src/lucid`] }, argv: ["/opt/omp", "acp"], env: { OMP_DAEMON_DIR: `${L}/home/custom` } }, PROFILE_CAPS["trusted-local"]));
   // Starts over a home folder that is on disk, which holds the folder of the engines' token files (ADR-R014): what
   // wrapForProfile decides for bwrap, Seatbelt and AppContainer, in the same layout. The home folder is named through
   // its link and by its real path; one home has a file where the engine folder goes, one a link, one is not there.

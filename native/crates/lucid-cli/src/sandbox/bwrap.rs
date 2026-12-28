@@ -5,7 +5,8 @@
 //!
 //! System folders read-only, a new `/proc`, `/dev` and `/tmp`, the home folder and the workspace writable,
 //! LUCID's own folders and the start folder read-only, the hidden files and the engine folder covered,
-//! empty folders over omp's daemon folders, and no network unless a proxy mediates it.
+//! empty folders over omp's daemon folders, `/dev/null` over the tokens of other daemons, and no network
+//! unless a proxy mediates it.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -186,6 +187,8 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
             .into_iter()
             .flat_map(|name| ["--tmpfs".to_owned(), name]),
     );
+    // The token of a daemon that a variable names.
+    opts.extend(hide(&opts, &ctx.daemon_tokens, None));
     // The last mount option: the root holds the folders bwrap makes on the way to each mount.
     opts.extend(["--remount-ro", "/", "--"].map(str::to_owned));
     opts.extend(argv.iter().cloned());

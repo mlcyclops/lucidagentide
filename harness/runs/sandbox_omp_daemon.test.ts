@@ -14,7 +14,7 @@ import { getDaemonDir, getDaemonRuntimeDir } from "@oh-my-pi/pi-utils";
 import { ompLaunch } from "../../desktop/omp_bin.ts";
 import { inWorkspace, lucidStart } from "../../desktop/start_folder.ts";
 import type { ProfileCaps } from "./profiles.ts";
-import { BwrapBackend, ompDaemonFolders, prepareOmpDaemon, resolveBackend, SeatbeltBackend, seatbeltProfile, type SandboxCtx } from "./sandbox_exec.ts";
+import { BwrapBackend, ompDaemonFolders, ompDaemonTokens, prepareOmpDaemon, resolveBackend, SeatbeltBackend, seatbeltProfile, type SandboxCtx } from "./sandbox_exec.ts";
 
 setDefaultTimeout(120_000);
 const CAPS: ProfileCaps = { canWrite: true, canExec: true, canNetwork: true, isolation: "none" };
@@ -36,33 +36,32 @@ const plan = (ctx: SandboxCtx) => new BwrapBackend(() => true, () => true).wrap(
 
 test("the daemon folders are where omp itself puts them", () => {
   // omp's own functions answer for this process's home folder and environment.
-  const mine = ompDaemonFolders(process.env.HOME ?? "/", {});
+  const mine = ompDaemonFolders(process.env.HOME ?? "/");
   expect(mine).toContain(getDaemonDir());
   expect(mine).toContain(dirname(getDaemonRuntimeDir("/x")));
 });
 
-test("other places omp can be told to use are covered too, and XDG_STATE_HOME only when omp uses it", () => {
-  const state = folder("state"), home = folder("env-home");
-  const of = (env: Record<string, string>) => ompDaemonFolders(home, env);
-  const own = under(join(home, ".omp"));
-  expect(of({})).toEqual(own);
-  expect(of({ OMP_DAEMON_DIR: "/srv/d", PI_CONFIG_DIR: ".pi" })).toEqual([...own, ...under(join(home, ".pi")), "/srv/d"]);
-  expect(of({ XDG_STATE_HOME: state })).toEqual(own); // omp takes it once <state>/omp is there: a mount must not make it
-  mkdirSync(join(state, "omp"));
-  expect(of({ XDG_STATE_HOME: state })).toEqual([...own, ...under(join(state, "omp"))]);
-  mkdirSync(join(home, ".local/state/omp"), { recursive: true }); // another omp of the user's may have the variable
+test("they are omp's folder, with its profiles, and its state folder once that is there: no variable adds one", () => {
+  const home = folder("env-home"), own = under(join(home, ".omp"));
+  expect(ompDaemonFolders(home)).toEqual(own);
+  mkdirSync(join(home, ".local/state/omp"), { recursive: true });
   for (const p of ["work", "a"]) mkdirSync(join(home, ".omp/profiles", p), { recursive: true });
-  expect(of({})).toEqual([...own, ...["a", "work"].map((p) => join(home, ".omp/profiles", p, "run/daemons")), ...under(join(home, ".local/state/omp"))]);
+  expect(ompDaemonFolders(home)).toEqual([...own, ...["a", "work"].map((p) => join(home, ".omp/profiles", p, "run/daemons")), ...under(join(home, ".local/state/omp"))]);
 });
 
-test("so is every place the user's own env files name, whatever the environment says", () => {
-  const home = folder("files-home"), state = folder("files-state");
-  mkdirSync(join(home, ".omp/agent"), { recursive: true }); mkdirSync(join(state, "omp"));
-  writeFileSync(join(home, ".env"), `OMP_DAEMON_DIR=/srv/home\nXDG_STATE_HOME=${state}\n`);
-  writeFileSync(join(home, ".omp/.env"), "OMP_CONFIG_DIR=.other\nOMP_DAEMON_DIR=/srv/omp\n");
+test("of any other place a variable names, in the environment or in the user's env files, the token is covered", () => {
+  const home = folder("files-home");
+  mkdirSync(join(home, ".omp/agent"), { recursive: true });
+  writeFileSync(join(home, ".env"), `OMP_DAEMON_DIR=/srv/home\nXDG_STATE_HOME=/srv/state\n`);
+  writeFileSync(join(home, ".omp/.env"), `OMP_CONFIG_DIR=.other\nOMP_DAEMON_DIR=${home}/.omp/run/daemon\n`); // covered whole already
   writeFileSync(join(home, ".omp/agent/.env"), "OMP_DAEMON_DIR=$HOME/d\n");
-  expect(ompDaemonFolders(home, { HOME: home, OMP_DAEMON_DIR: "/srv/env" })).toEqual([
-    ...under(join(home, ".omp")), ...under(join(home, ".other")), ...under(join(state, "omp")), "/srv/env", join(home, "d"), "/srv/omp", "/srv/home"]);
+  expect(ompDaemonTokens(home, { HOME: home, OMP_DAEMON_DIR: "/srv/env", XDG_STATE_HOME: "relative" })).toEqual([
+    join(home, ".other/run/daemon/token"), "/srv/state/omp/run/daemon/token", "/srv/env/token", join(home, "d/token"), "/srv/home/token"]);
+  // A link to a file of another name is no token: the cover would lie on that file.
+  mkdirSync(join(home, "d"));
+  writeFileSync(join(home, "gate.ts"), "");
+  symlinkSync(join(home, "gate.ts"), join(home, "d/token"));
+  expect(ompDaemonTokens(home, { HOME: home })).not.toContain(join(home, "d/token"));
 });
 
 describe.skipIf(process.platform === "win32")("the bwrap plan", () => {
@@ -89,6 +88,18 @@ describe.skipIf(process.platform === "win32")("the bwrap plan", () => {
     symlinkSync(folder("disk2/u/.omp/run/daemon"), link);
     expect(mounts(plan({ home, workspace: link }).args).at(-1)![0]).toBe("--tmpfs");
     expect(mounts(plan({ home, workspace: link }).args)).toContainEqual(["--tmpfs", link]);
+  });
+
+  test("a token elsewhere is covered at each of its names; without one nothing is laid there", () => {
+    const home = folder("tok/home"), workspace = folder("tok/home/ws"), own = folder("tok/home/ws/d");
+    process.env.OMP_DAEMON_DIR = own;
+    try {
+      expect(plan({ home, workspace }).args.join(" ")).not.toContain(own);
+      writeFileSync(join(own, "token"), "host");
+      const { args } = plan({ home, workspace });
+      expect(args.join(" ")).toContain(`--ro-bind /dev/null ${join(own, "token")} --remount-ro /`);
+      expect(seatbeltProfile(CAPS, { home, workspace })).toContain(`(deny file* (literal ${JSON.stringify(join(own, "token"))}))`);
+    } finally { delete process.env.OMP_DAEMON_DIR; }
   });
 
   test("the variables name the covered folder and no address, so omp takes neither from an env file", () => {
@@ -141,7 +152,9 @@ describe.skipIf(process.platform === "win32")("the macOS profile", () => {
 const MAC = process.platform === "darwin";
 const res = process.platform === "linux" || MAC ? resolveBackend() : undefined;
 const box = res?.ok && res.backend.isolates ? res.backend : undefined; // none inside another sandbox on macOS
-if (process.platform === "linux" && process.env.CI && !box) throw new Error("no sandbox can be built on this CI machine");
+// The CI step that has a sandbox sets LUCID_BOTH_PROGRAMS: nothing missing may skip there.
+if (!box && process.env.LUCID_BOTH_PROGRAMS) throw new Error("no sandbox can be built on this machine");
+if (!box && process.platform !== "win32") console.error("skipped: the rows with a real omp need a working sandbox (bubblewrap, or macOS outside another sandbox)");
 
 describe.skipIf(!box)("a real omp", () => {
   type Call = [string, object];
@@ -215,7 +228,7 @@ describe.skipIf(!box)("a real omp", () => {
     writeFileSync(join(ws, ".env"), `OMP_DAEMON_DIR=${home}/decoy\n`);
     mkdirSync(own);
     writeFileSync(join(own, "token"), "host");
-    await session(home, ws, true, [shell(ws, "shell"), service(ws, "inside", 1), ["bash", { command: `cat ${own}/token || echo not-there`, i: "Looking" }]].map((c) => c as Call)).then((said) => expect(said[2]).toContain("not-there"));
+    await session(home, ws, true, [shell(ws, "shell"), service(ws, "inside", 1), ["bash", { command: `grep host ${own}/token || echo not-there`, i: "Looking" }]].map((c) => c as Call)).then((said) => expect(said[2]).toContain("not-there"));
     expect(seen(ws, "inside").ns).toBe(seen(ws, "shell").ns!);
     expect(readdirSync(own)).toEqual(["token"]);
   });
