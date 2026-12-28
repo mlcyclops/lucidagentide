@@ -8,8 +8,9 @@
 //! scanner's Python is `tests/fake_sidecar.sh`.
 //!
 //! This program may refuse or protect more than the TypeScript, only in the kinds of [`Stricter`].
-//! Needs a Bun on PATH, the repo's `node_modules` and a bubblewrap that works; without them it says why and
-//! passes, except with `CI` set, where it fails.
+//! Needs a Bun on PATH, a bubblewrap that works and the repo's `node_modules`. Without Bun or bubblewrap it
+//! says why and passes, except with `CI` or `LUCID_BOTH_PROGRAMS` set, where it fails. Without the packages it
+//! says so and passes, except with `LUCID_BOTH_PROGRAMS` set, as the step of CI that installs them does.
 #![cfg(target_os = "linux")]
 
 use std::ffi::{OsStr, OsString};
@@ -376,6 +377,9 @@ fn rows(world: &World) -> Vec<Row> {
     rows
 }
 
+/// Set where the two programs have to be compared: nothing missing is then a reason to pass.
+const REQUIRED: &str = "LUCID_BOTH_PROGRAMS";
+
 /// The Bun of PATH, or why this machine cannot compare the two.
 fn bun_here() -> Result<PathBuf, String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -383,9 +387,6 @@ fn bun_here() -> Result<PathBuf, String> {
         .map(|dir| dir.join("bun"))
         .find(|bun| bun.is_absolute() && bun.exists())
         .ok_or("no Bun on PATH")?;
-    if !Path::new(CHECKOUT).join("node_modules").is_dir() {
-        return Err(format!("no {CHECKOUT}/node_modules"));
-    }
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
@@ -404,17 +405,26 @@ fn bun_here() -> Result<PathBuf, String> {
 
 #[test]
 fn lucid_starts_omp_as_the_typescript_launcher_does() {
+    let required = std::env::var_os(REQUIRED).is_some();
     let bun = match bun_here() {
         Ok(bun) => bun,
         Err(why) => {
             assert!(
-                std::env::var_os("CI").is_none(),
+                !required && std::env::var_os("CI").is_none(),
                 "the two programs were not compared on a CI machine: {why}"
             );
             println!("skipped: {why}");
             return;
         }
     };
+    if !Path::new(CHECKOUT).join("node_modules").is_dir() {
+        assert!(
+            !required,
+            "the two programs were not compared: no {CHECKOUT}/node_modules"
+        );
+        println!("skipped: no {CHECKOUT}/node_modules");
+        return;
+    }
     let world = World::new();
     let rows = rows(&world);
     let entry = format!("{CHECKOUT}/harness/launcher/lucid_acp.ts");

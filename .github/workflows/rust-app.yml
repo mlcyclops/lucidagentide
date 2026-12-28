@@ -139,6 +139,18 @@ jobs:
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
           cargo xtask test-queue "$QUEUE" 4
           exit "$built"
+      # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
+      # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run
+      # too, and omp's sub-agents do not come up beside three other test programs on 4 CPUs. Everything is
+      # built by now. No dependency's install script is needed. LUCID_BOTH_PROGRAMS: nothing missing may skip.
+      - name: lucid CLI beside the TypeScript launcher (Linux)
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        shell: bash
+        env:
+          LUCID_BOTH_PROGRAMS: "1"
+        run: |
+          (cd .. && bun install --frozen-lockfile --ignore-scripts)
+          cargo test --workspace --all-features --locked --test both_programs --test run
       # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
       # do the vault's tests of the lock, which holds the start of its owner.
       # Everything is built by then: this only starts the test programs again.

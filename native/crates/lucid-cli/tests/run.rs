@@ -4,6 +4,8 @@
 //! The built `lucid` starting omp, run as a user runs it. omp is `tests/fake_omp.sh`, which prints what it
 //! was started with, and the scanner's Python is `tests/fake_sidecar.sh`. The sandbox is the machine's: with
 //! a working bubblewrap omp runs inside it, without one it runs as it is, and the cases hold either way.
+//! The two cases that run the web gate on Bun need a Bun and the repo's `node_modules`; without them they say
+//! why and pass, except with `LUCID_BOTH_PROGRAMS` set, where they fail.
 #![cfg(unix)]
 
 use std::ffi::{OsStr, OsString};
@@ -412,6 +414,11 @@ impl GateRun {
     }
 }
 
+/// Fails where the web gate has to run and cannot, for the reason `why`.
+fn may_not_skip(why: &str) {
+    assert!(std::env::var_os("LUCID_BOTH_PROGRAMS").is_none(), "{why}");
+}
+
 /// A home folder with the user's lists, the gate runner, and the Bun that runs it.
 struct Gate {
     world: World,
@@ -428,7 +435,9 @@ impl Gate {
             .find(|bun| bun.starts_with('/') && std::path::Path::new(bun).exists());
         let packages = format!("{}/node_modules", repo());
         let Some(bun) = bun.filter(|_| std::path::Path::new(&packages).exists()) else {
-            return Err(format!("the web gate needs a Bun on PATH and {packages}"));
+            let why = format!("the web gate needs a Bun on PATH and {packages}");
+            may_not_skip(&why);
+            return Err(why);
         };
         let world = World::new(name);
         let omp = world.root.join("home").join(".omp");

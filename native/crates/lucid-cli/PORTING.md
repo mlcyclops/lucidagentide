@@ -610,7 +610,15 @@ Tests:
   and 127, `check`, `job` and the runs with a relative home folder, the signals, and that the proxy is stopped
   before the program exits (skipped without a working `/usr/bin/bwrap`). And `harness/launcher/tui_unattended.test.ts`: the web gate of
   `harness/omp/web_read_gate.ts` is run on Bun with the `LUCID_*` variables this program handed omp. These two
-  tests print why they are skipped when there is no Bun on PATH or no `node_modules`.
+  tests print why they are skipped when there is no Bun on PATH or no `node_modules`, and fail then with
+  `LUCID_BOTH_PROGRAMS` set.
+- `tests/both_programs.rs`: the built program and `bun harness/launcher/lucid_acp.ts` started with the same
+  variables, byte for byte, contained and not: exit code, omp's arguments, folder and environment. It needs Bun,
+  a bubblewrap that works and `node_modules`. Without Bun or bubblewrap it fails with `CI` or
+  `LUCID_BOTH_PROGRAMS` set; without the packages it fails with `LUCID_BOTH_PROGRAMS` set only; else it prints
+  why and passes. CI installs the packages after the workspace's tests and runs both files again with
+  `LUCID_BOTH_PROGRAMS=1`: with the packages there during the whole run, the tests of lucid-models that start a
+  real omp run too, which the runner's 4 CPUs do not carry beside the others.
 - `tests/golden_run.rs`: every mode of `native/fixtures/lucid-cli/run/` through `run::run_argv`. A difference to
   the TypeScript launcher is one of two kinds in which this program protects more (the sandbox program by its
   absolute path, folders the TypeScript's sandbox already shows made read-only), or it counts as looser, and the
