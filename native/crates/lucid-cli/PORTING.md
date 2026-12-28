@@ -278,7 +278,14 @@ Tests:
 `process_env` keeps every variable: what is not Unicode in a name or a value shows as U+FFFD, as Bun shows it to the
 TypeScript. A value that then names nothing is refused by what reads it, where leaving the variable out would take
 the default. A name that had to be changed never replaces a variable that has it exactly. The sandbox reads PATH
-itself, byte for byte. `tests/env_bytes.rs` starts a child with such values.
+itself, byte for byte. Of a variable that is there twice the last one counts, as in Bun (`env_value` of
+`lucid-policy`, which also reads `LUCID_MANAGED_CONFIG`). `tests/env_bytes.rs` starts a child with values that are
+not text and compares them with `env_bytes.json`, the text Bun shows; `tests/sandbox_env.rs` starts one with a
+variable there twice.
+
+A `LUCID_MANAGED_CONFIG` that is not text is a policy that cannot be used: the strictest policy applies. This is
+stricter than the TypeScript, which opens the file named by the text reading and finds no policy when there is
+none.
 
 ## Sandbox (`src/sandbox/`)
 
@@ -364,7 +371,8 @@ from what differs:
 3. a `bwrap` that cannot be tried for want of a `true` program is refused;
 4. a sandbox program only where it is not trusted to be started is refused: in a relative folder of PATH, in a
    folder whose name is not text, where the current user, a group or others can write it (for root: not root's
-   own, or in the home folder or the workspace), for `sandbox-exec` anywhere but `/usr/bin`, or a lookup answer
+   own, or in the home folder or the workspace), where the home folder or the workspace is not an absolute path,
+   for `sandbox-exec` anywhere but `/usr/bin`, or a lookup answer
    that is not absolute;
 5. a sandbox that does not start while PATH has another program that is not run is refused;
 6. the folder of a program inside the home folder is read-only.
