@@ -274,24 +274,31 @@ try {
   const flags = ["-e", "--extension", "--hook", "--trusted-extension", "-e=/x.ts", "--extension=/x.ts", "--hook=", "--trusted-extension=/a=b.ts",
     "-E", "-ex", "e", "--e", "--extensions", "--hook-x", "--no-hook", "--hooks=1", "-extension", " --hook", "--hook ", "--trusted-extensions=/x.ts"];
   const settings = [["--config", "/mine.yml"], ["--config=/mine.yml"], ["--configure"], ["--attended", "--config", "/mine.yml"], ["--no-engine"]];
+  // Tokens omp treats in its own ways around a `--`, each before and after the settings and some extension options.
+  const odd = [["--plan"], ["-"], ["--nope"], ["--model"], ["--lucid-extensions"], ["--lucid-agent-tools"], ["--="], ["--=x"], ["--profile"], ["--profile", "p"]];
+  const around = [...settings, ["-e", "/x.ts"], ["--hook=/x.ts"], ["--trusted-extension=/a=b.ts"]]
+    .flatMap((x) => odd.flatMap((t) => [[...t, "--", ...x], [...x, ...t], [...x, ...t, "--", "-p"]]));
+  // Handed on as typed by both launchers.
+  const handedOn = [["--append-system-prompt", "x"], ["--system-prompt", "x"], ["--plugin-dir", "/p"], ["--skill", "/s"], ["--approval-mode", "yolo"], ["--yolo"], ["--auto-approve"]]
+    .flatMap((x) => [x, ["-p", "hi", ...x], ["--config", "/mine.yml", ...x]]);
   // omp's own option parser and tables, loaded after the launcher for the same reason: where omp ends the options
   // of a start, and which of its options never take the next argument.
   const { parseArgs } = await import("@oh-my-pi/pi-coding-agent/cli/args");
+  const { extractProfileFlags } = await import("@oh-my-pi/pi-coding-agent/cli/profile-bootstrap");
   const { BOOLEAN_FLAGS, OPTIONAL_FLAGS } = await import("@oh-my-pi/pi-coding-agent/cli/flag-tables");
   const ownSettings = join(repo, "harness", "omp", "session_config.yml");
-  /** What the Rust rule has to do with a start's arguments, by omp's reading of the options in them: refuse them, end
-   *  them with LUCID's settings, or either. */
-  const rustMust = (args: string[]): "refuse" | "end with own settings" | "any" => {
+  /** omp's reading of a start's arguments, its profile step first as in omp: "u", omp ends with a usage error; "f",
+   *  it loads code LUCID did not name; "s", the last settings file is not LUCID's; "g", none of these. */
+  const reading = (args: string[]): "u" | "f" | "s" | "g" => {
     let read: { extensions?: string[]; hooks?: string[]; trustedExtensions?: string[]; config?: string[] };
-    try { read = parseArgs(args); } catch { return "any"; }
+    try { read = parseArgs(extractProfileFlags(args).argv); } catch { return "u"; }
     const lucids = args.slice(0, args.indexOf("--append-system-prompt")).filter((a) => a === "--trusted-extension").length;
-    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "refuse";
-    return read.config?.at(-1) === ownSettings ? "any" : "end with own settings";
+    if ((read.extensions?.length ?? 0) + (read.hooks?.length ?? 0) > 0 || (read.trustedExtensions?.length ?? 0) !== lucids) return "f";
+    return read.config?.at(-1) === ownSettings ? "g" : "s";
   };
-  const parses = (args: string[]): boolean => { try { parseArgs(args); return true; } catch { return false; } };
   const sessionArgv = [];
   let head: string[] | undefined;
-  for (const passthru of [[], ...flags.flatMap((f) => places([f])), ...flags.slice(0, 4).flatMap((f) => places([f, "/x.ts"])), ...settings.flatMap(places), ["-p", "x", "--", "-e", "/x.ts", "--hook"]]) {
+  for (const passthru of [[], ...flags.flatMap((f) => places([f])), ...flags.slice(0, 4).flatMap((f) => places([f, "/x.ts"])), ...settings.flatMap(places), ["-p", "x", "--", "-e", "/x.ts", "--hook"], ...around, ...handedOn]) {
     let spawned = 0;
     let said = "";
     const code = await runTui({
@@ -304,11 +311,17 @@ try {
     const rest = tuiEngineWanted({}, tuiAttended({}, passthru).passthru).passthru;
     // Every start has the same arguments up to the policy (`head`), so a case holds what follows them (`tail`).
     const built: string[] = buildTuiArgs({ repo, welcome: true, passthru: rest });
-    const rust_must = rustMust(built);
+    // What omp reads out of each argument list the Rust rule may build: the user's arguments as they are, and with
+    // LUCID's settings once more before each of them or at the end.
+    const top = built.slice(0, built.indexOf("--append-system-prompt") + 2);
+    const omp = {
+      plain: reading([...top, ...rest]),
+      own_at: Array.from({ length: rest.length + 1 }, (_, i) => reading([...top, ...rest.slice(0, i), "--config", ownSettings, ...rest.slice(i)])).join(""),
+    };
     const args = fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a));
     head ??= args;
     if (head.some((a, i) => a !== args[i])) throw new Error(`${JSON.stringify(passthru)}: other arguments before its own`);
-    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, rust_must, tail: args.slice(head.length) });
+    sessionArgv.push(code === 2 ? { passthru, refused: /does not take (.*)\. In omp itself/.exec(said)![1]!, tail: null } : { passthru, refused: null, omp, tail: args.slice(head.length) });
   }
   const rpc = [["--mode", "rpc"], ["--mode", "rpc", "--resume", "s1"], ["--mode", "rpc", "--config", "u.yml"], ["--mode", "rpc", "--resume", "s1", "--config", "u.yml"],
     ["--mode", "rpc", "--config=u.yml"], ["--mode", "rpc", "-e", "/x.ts"], ["--mode", "rpc", "--resume", "-e"], ["--mode", "rpc", "--resume"], ["--mode", "rpc", "--resume", ""],
@@ -316,7 +329,7 @@ try {
     .map((passthru) => {
       const built: string[] = buildRpcArgs({ repo, passthru });
       // The panel's session takes no option of the caller, so here anything but "any" is a refusal.
-      return { passthru, rust_must: rustMust(built) === "any" && parses(built) ? "any" : "refuse", args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
+      return { passthru, rust_must: reading(built) === "g" ? "any" : "refuse", args: fixed(built).map((a) => (a === APPENDED_POLICY ? "<appended policy>" : a)) };
     });
   const words = ["", "1", "on", "true", "TRUE", "On", " 1 ", "\t true\n", "0", "off", "false", "OFF", "False", " 0 ", "yes", "no", "2", "11", "00", "1 1", "1\u0085", "\ufeff1", "\u00a00", "\u2028off", "o\u0131n", "\u212aon"];
   const own = (flag: string) => [[], [flag], ["-p", "hi"], ["-p", flag, "hi", flag], ["--", flag], [flag, "--", flag], [`${flag}=1`], [flag.toUpperCase()], [` ${flag}`]];

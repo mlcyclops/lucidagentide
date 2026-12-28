@@ -91,7 +91,10 @@ The help text, and what `stats` prints for one session, are compared with files 
     may take it as its value (`--model -- -e x`). An option counts as one that may unless it holds its value
     (`--model=x`) or is one of omp's options without a value (the list `NO_VALUE`, from the option tables of omp
     19.6.0, `src/cli/flag-tables.ts`). An extension option before that end is refused.
-  - A `--config` of the user before that end is followed by LUCID's session settings, placed at that end.
+  - A `--config` of the user where the end of the options is not certain (`settings_end_uncertain`: a `--` follows
+    an option that may take it, the last argument is such an option, or an argument starts with `--=`) starts no
+    session, exit code 2 (`SessionRefusal::exit_code`, which the slice that runs the session has to use). Otherwise
+    LUCID's session settings follow the user's options once more, as in the TypeScript.
   - `build_rpc_args` takes `--mode rpc` and `--mode rpc --resume <id>`, which is what omp's panel host passes, and
     refuses every other argument list.
   `lucid`'s own flags (`--attended`, `--no-engine`) are still taken only before the first `--`, as in the TypeScript.
@@ -162,17 +165,19 @@ after `--`; `harness/launcher/omp_start.test.ts` (`sessionArgs`); `desktop/maste
 `desktop/master_extensions_parity.test.ts`; `harness/launcher/tui_cache_bytes.test.ts`, where the settings files are
 read by their keys and not merged. `tests/args.rs` compares, for the session without an engine, attached to an engine
 without a window and with one, with the user's own `--config`, `acp`, `acp --isolate` and `--mode rpc`, the whole
-argument list with `native/fixtures/lucid-cli/argv.json`, the refusal words with `refusal.json`, and the policy texts
-and the lists of `desktop/master_extensions.ts` with the TypeScript sources of the checkout.
+argument list with `native/fixtures/lucid-cli/argv.json`, the refusal words with `refusal.json`, the policy texts,
+the lists of `desktop/master_extensions.ts` and the session kinds, lists and file order of
+`harness/launcher/omp_start.ts` with the TypeScript sources of the checkout.
 
 `tests/looser.rs` puts the inputs of `native/fixtures/lucid-cli/looser.json` (the user's arguments with extension
 options in every spelling and place, `--config`, `--`, the panel's arguments, `lucid`'s own flags with their
 variables, every kind of session with files missing, every kind of engine) through the Rust rules and compares with
 what the TypeScript decided for them. A case where Rust starts what the TypeScript refuses, or hands omp other
 arguments, is counted as looser and fails the test. The kinds where Rust is stricter are a list in the test, and a
-kind that is not in it fails the test as well. `looser.json` also says, for each of the user's
-argument lists, what the Rust rule has to do by omp's own reading of the options (refuse, or end with LUCID's
-settings), and holds omp's list of options without a value: `NO_VALUE` has to be that list, so a newer omp with
+kind that is not in it fails the test as well. `looser.json` also holds, for each of the user's
+argument lists, what omp's own profile step and option parser read out of every argument list the Rust rule may
+build from it (the user's arguments as they are, or with LUCID's settings once more before one of them): the test
+judges the arguments Rust did build by that reading. The file also holds omp's list of options without a value: `NO_VALUE` has to be that list, so a newer omp with
 other options fails the test once `export.ts` has run.
 
 The start of omp, in `src/start_folder.rs` and `src/omp_launch.rs`. From `desktop/start_folder.test.ts`: the project's

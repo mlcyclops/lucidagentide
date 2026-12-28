@@ -81,17 +81,33 @@ pub struct SessionStart<'a> {
 
 /// Why a session is not started, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRefusal(String);
+pub struct SessionRefusal {
+    text: String,
+    exit_code: u8,
+}
 
 impl SessionRefusal {
     pub(crate) fn new(text: String) -> Self {
-        Self(text)
+        Self { text, exit_code: 1 }
+    }
+
+    /// A refusal of the arguments the user typed.
+    pub(crate) fn usage(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            exit_code: 2,
+        }
+    }
+
+    /// The exit code of `lucid`: 2 for arguments it does not take, 1 for a session that cannot start.
+    pub const fn exit_code(&self) -> u8 {
+        self.exit_code
     }
 }
 
 impl fmt::Display for SessionRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -129,13 +145,16 @@ pub fn session_args(
         .map(String::as_str)
         .collect();
     if !absent.is_empty() {
-        return Err(SessionRefusal(protection_refusal(&absent, Why::Absent)));
+        return Err(SessionRefusal::new(protection_refusal(
+            &absent,
+            Why::Absent,
+        )));
     }
 
     let tools = if has(Protecting::AgentTools) {
         match s.agent_tools {
             Some(t) if t.iter().all(|n| !n.is_empty() && !n.contains(',')) => Some(t),
-            _ => return Err(SessionRefusal(
+            _ => return Err(SessionRefusal::new(
                 "LUCID did not start this agent: its tool list is missing or has a name omp cannot have. Open the agent in the Agent Builder and save it again.".to_owned(),
             )),
         }
