@@ -9,11 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use lucid_base::exe_path::{is_executable, program_path};
 use lucid_cli::repo::process_env;
 use lucid_cli::sandbox::{
-    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, resolve_backend,
-    wrap_for_profile,
+    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, locate_program,
+    resolve_backend, wrap_for_profile,
 };
 
 /// An empty folder that is not under `/tmp`, which the plan replaces with an empty one.
@@ -43,8 +42,9 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
-        locate: &|bin| program_path(bin, &env, "linux", is_executable),
+        locate: &|bin| locate_program(bin, &env, "", "linux"),
         probe: None,
+        inner_program: None,
     });
     if !matches!(&resolution, Ok(r) if matches!(r.backend, Backend::Bwrap(_))) {
         eprintln!(
@@ -65,7 +65,10 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         proxy: None,
         install_roots: vec![path("home/lucid")],
         read_only: vec![path("home/tools/bin")],
+        hidden: vec![format!("{}/secret", path("home"))],
     };
+    std::fs::write(&ctx.hidden[0], "secret").expect("write");
+    std::fs::write(format!("{}/open", ctx.home), "open").expect("write");
     let outside = path("outside");
     let plan = |argv: &[&str]| {
         let argv: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
@@ -83,12 +86,17 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         let ok = run(&plan(&["/bin/sh", "-c", "echo x > \"$1\"", "sh", &file]));
         (ok, Path::new(&file).exists())
     };
-
     assert!(
         plan(&["/bin/true"]).cmd.starts_with('/'),
         "bwrap by absolute path"
     );
     assert!(run(&plan(&["/bin/true"])), "/bin/true inside the plan");
+    let read = |file: &str, text: &str| run(&plan(&["/bin/grep", "-q", text, file]));
+    assert!(
+        read(&format!("{}/open", ctx.home), "open"),
+        "a file under home"
+    );
+    assert!(!read(&ctx.hidden[0], "secret"), "a hidden file under home");
     assert_eq!(
         write(&ctx.read_only[0]),
         (false, false),
@@ -99,10 +107,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         (true, true),
         "the folder above it"
     );
-    assert!(
-        !run(&plan(&["/bin/false"])),
-        "the exit code is the program's"
-    );
+    assert!(!run(&plan(&["/bin/false"])), "the program's exit code");
     assert_eq!(write(&ctx.workspace), (true, true), "the workspace");
     assert_eq!(write(&ctx.home), (true, true), "the home folder");
     assert_eq!(write(&outside), (false, false), "a folder outside the plan");

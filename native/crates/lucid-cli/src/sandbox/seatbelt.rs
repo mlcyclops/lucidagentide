@@ -5,8 +5,9 @@
 //! wrapped in `sandbox-exec -p <profile>`.
 //!
 //! The profile allows everything, then takes away the network (all of it, or all but loopback when a proxy
-//! mediates it) and writing to LUCID's own folders and the start folder.
+//! mediates it), writing to LUCID's own folders and the start folder, and all use of the hidden files.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -18,15 +19,6 @@ pub const PROGRAM: &str = "sandbox-exec";
 
 /// Where macOS has `sandbox-exec`.
 pub const SYSTEM_PATH: &str = "/usr/bin/sandbox-exec";
-
-/// The absolute path of a `sandbox-exec` that can apply a profile here, when there is one
-/// (`SeatbeltBackend.available`). A lookup answer that is not an absolute path counts as not found.
-pub fn available(
-    locate: &dyn Fn(&str) -> Option<String>,
-    probe: &dyn Fn(&str) -> bool,
-) -> Option<String> {
-    locate(PROGRAM).filter(|bin| bin.starts_with('/') && probe(bin))
-}
 
 /// Whether `bin` applies the smallest profile on this host, asked once per process (`seatbeltDefaultProbe`). A
 /// process that is itself sandboxed fails this.
@@ -98,6 +90,22 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
     if let Some(start) = ctx.start_folder.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("(deny file-write* (subpath {}))", quoted(start)));
     }
+    // After every allow. A folder above a hidden file may not be renamed, which would give the file a path the
+    // rule does not name.
+    let hidden = unique(ctx.hidden.iter().flat_map(|p| [p.clone(), real_or(p)]));
+    lines.extend(
+        hidden
+            .iter()
+            .map(|p| format!("(deny file-read* file-write* (literal {}))", quoted(p))),
+    );
+    lines.extend(unique(
+        hidden
+            .iter()
+            .flat_map(|p| Path::new(p).ancestors().skip(1))
+            .filter_map(Path::to_str)
+            .filter(|folder| *folder != "/")
+            .map(|folder| format!("(deny file-write-unlink (literal {}))", quoted(folder))),
+    ));
     lines.join("\n")
 }
 
