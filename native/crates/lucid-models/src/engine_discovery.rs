@@ -450,13 +450,16 @@ fn list_newest_first<T>(
 /// The token files of `dir` this reader does not judge and the TypeScript may read, each with the port
 /// it names: longer than 64 KiB, a process number past 32 bits, a `startedAt` that is no ISO time (so it
 /// has no place in the order), or JSON this reader cannot hold that names a `port` and a `token`. A file
-/// with no port to be found, one over 4 MiB included, is not among them.
-pub fn unread_discoveries(dir: &Path) -> Vec<(PathBuf, u16)> {
+/// with no port to be found is not among them. One over 4 MiB is not looked through: its port is `None`.
+pub fn unread_discoveries(dir: &Path) -> Vec<(PathBuf, Option<u16>)> {
     open_named(dir, "engine-discovery-", Trust::OwnerOnly)
         .into_iter()
         .filter_map(|(path, file)| {
+            if file.metadata().ok()?.len() > LOOSE_CAP {
+                return Some((path, None));
+            }
             let text = fsio::read_capped(file, LOOSE_CAP).ok()?;
-            Some((path, port_refused_here(&text)?))
+            Some((path, Some(port_refused_here(&text)?)))
         })
         .collect()
 }

@@ -46,15 +46,12 @@ fn own(o: &OwnFolders) -> impl Iterator<Item = String> {
         .chain(pairs("--ro-bind", &o.roots))
 }
 
-/// The mounts that put `/dev/null` over each file of `hidden` that exists: at its real path, at the path as
-/// written unless that is a link, and at every other name the `mounts` show it under.
+/// The mounts that put `/dev/null` over each file of `hidden` that exists, at every name the `mounts` show it
+/// under. A file they do not show gets none: bubblewrap would make its folders and its name in the sandbox.
 fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
     let mut at = Vec::new();
     for path in hidden.iter().filter(|p| Path::new(p).is_file()) {
         let real = real_or(path);
-        if !Path::new(path).is_symlink() {
-            at.push(path.clone());
-        }
         for mount in mounts.windows(3) {
             let [flag, from, to] = mount else { continue };
             if flag.contains("bind")
@@ -65,7 +62,6 @@ fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
                 at.push(join(&[to, below]));
             }
         }
-        at.push(real);
     }
     unique(at)
         .into_iter()

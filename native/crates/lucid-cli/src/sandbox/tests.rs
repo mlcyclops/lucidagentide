@@ -580,6 +580,7 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
         start_folder: Some("/work/start".to_owned()),
         proxy: Some(proxy(Some("/run/resolv.conf"))),
         install_roots: strings(&["/home/u/lucid"]),
+        home: root.to_str().expect("utf-8").to_owned(),
         ..ctx()
     };
     let hidden = SandboxCtx {
@@ -608,6 +609,15 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
         covers.iter().all(|c| c[2] != gone),
         "a file that is not there: {covers:?}"
     );
+
+    // A file the plan does not show: neither it nor its name is put there.
+    let elsewhere = SandboxCtx {
+        home: "/nonexistent/home".to_owned(),
+        workspace: "/nonexistent/ws".to_owned(),
+        ..hidden.clone()
+    };
+    let args = bwrap::wrap(BWRAP_BIN, &argv(), caps, &elsewhere).args;
+    assert!(!args.contains(&file), "{args:?}");
 
     let plain_profile = seatbelt::profile(&argv(), caps, &plain);
     let profile = seatbelt::profile(&argv(), caps, &hidden);
