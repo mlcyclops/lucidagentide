@@ -41,6 +41,9 @@ struct Row {
     stricter: Option<Stricter>,
     /// Neither program starts omp, and these are their exit codes: this one's, then the TypeScript's.
     neither: Option<(i32, i32)>,
+    /// A variable omp may get from the TypeScript alone: one whose name is not text, which this program leaves
+    /// out, as Bun 1.4.4 does and Bun 1.5.0 does not.
+    theirs_alone: Option<&'static str>,
 }
 
 fn set(name: &str, value: impl Into<OsString>) -> (OsString, Option<OsString>) {
@@ -56,6 +59,7 @@ fn row(vars: impl IntoIterator<Item = (OsString, Option<OsString>)>) -> Row {
         vars: vars.into_iter().collect(),
         stricter: None,
         neither: None,
+        theirs_alone: None,
     }
 }
 
@@ -242,7 +246,10 @@ fn judge(ours: &Did, theirs: &Did, row: &Row) -> Option<String> {
     if ours.code != theirs.code {
         return Some(format!("exit code {:?}, not {:?}", ours.code, theirs.code));
     }
-    let (ours, theirs) = (ours.omp.as_deref()?, theirs.omp.as_deref()?);
+    let ours = ours.omp.as_deref()?;
+    let mut theirs = theirs.omp.clone()?;
+    theirs.retain(|l| !row.theirs_alone.is_some_and(|name| l.starts_with(name)));
+    let theirs = theirs.as_slice();
     let only = |a: &[String], b: &[String]| -> Vec<String> {
         a.iter().filter(|l| !b.contains(l)).cloned().collect()
     };
@@ -299,7 +306,10 @@ fn rows(world: &World) -> Vec<Row> {
             set("LUCID_WELCOME", " OFF "),
             set("LUCID_CLI_RAW", not_text("not ")),
         ]),
-        row([(not_text("LUCID_CLI_NAME_"), Some("x".into()))]),
+        Row {
+            theirs_alone: Some("LUCID_CLI_NAME_"),
+            ..row([(not_text("LUCID_CLI_NAME_"), Some("x".into()))])
+        },
         Row {
             // Without a sandbox: inside one the TypeScript does not find a relative program.
             vars: vec![
@@ -308,6 +318,7 @@ fn rows(world: &World) -> Vec<Row> {
             ],
             stricter: Some(Stricter::RelativeOmpOnly),
             neither: None,
+            theirs_alone: None,
         },
         Row {
             // omp is a Bun script and LUCID_BUN_BIN names no file, in a folder that has a `bun`. This

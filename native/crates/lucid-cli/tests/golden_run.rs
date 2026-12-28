@@ -505,7 +505,7 @@ fn mounts<'a>(args: &'a [Value], flag: &str) -> BTreeSet<&'a str> {
 }
 
 /// The arguments of the sandbox program without the mounts this program adds: a `--ro-bind` of a folder onto
-/// itself that `theirs` does not have, and the `--bind` of a folder above such a one onto itself, inside a folder
+/// itself that `theirs` does not have but shows inside a mount of its own, and the `--bind` of a folder above such a one onto itself, inside a folder
 /// `theirs` mounts writable. That second mount opens nothing: it keeps the folder in its place, so the read-only
 /// one inside cannot be moved away. `None` when nothing was added.
 fn without_added_mounts(ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> {
@@ -514,12 +514,17 @@ fn without_added_mounts(ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> 
             .is_some_and(|rest| rest.starts_with('/'))
     };
     let known = mounts(theirs, "--ro-bind");
+    let mut writable = mounts(theirs, "--bind");
+    writable.extend(mounts(theirs, "--bind-try"));
+    // A read-only mount adds protection only where the TypeScript shows the folder already; anywhere else it
+    // opens the folder.
+    let mut visible = writable.clone();
+    visible.extend(&known);
     let read_only: Vec<&str> = mounts(ours, "--ro-bind")
         .difference(&known)
         .copied()
+        .filter(|p| visible.iter().any(|v| p == v || inside(p, v)))
         .collect();
-    let mut writable = mounts(theirs, "--bind");
-    writable.extend(mounts(theirs, "--bind-try"));
     let kept_in_place: Vec<&str> = mounts(ours, "--bind")
         .into_iter()
         .filter(|p| !writable.contains(p))
@@ -741,6 +746,21 @@ fn a_difference_is_looser_unless_it_is_one_of_the_stricter_kinds() {
         "omp",
     ];
     assert_eq!(judge(&run(spawn("bwrap", &idle)), &theirs).looser.len(), 1);
+    // A read-only mount of a folder the TypeScript does not show: looser.
+    let shown = [
+        "--bind",
+        "/h",
+        "/h",
+        "--ro-bind",
+        "/elsewhere",
+        "/elsewhere",
+        "--ro-bind",
+        "/r",
+        "/r",
+        "--",
+        "omp",
+    ];
+    assert_eq!(judge(&run(spawn("bwrap", &shown)), &theirs).looser.len(), 1);
     let refused = json!({ "calls": [], "spawn": null, "stderr": [], "exit": 1 });
     assert_eq!(judge(&theirs, &refused).looser.len(), 1);
     let stricter = judge(&refused, &theirs);

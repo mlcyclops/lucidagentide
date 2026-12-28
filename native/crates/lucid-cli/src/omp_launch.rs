@@ -171,7 +171,7 @@ fn flags_lost(bin: &str, bun: Option<&str>) -> bool {
 /// May this start omp on `bun`? An absolute path to a file this user can run: `access(X_OK)`, the
 /// system's own answer, so a `noexec` mount and an access list count. A `None`, an empty name, a
 /// relative path and a path that names no runnable file are not one.
-pub(crate) fn bun_usable(bun: Option<&str>) -> bool {
+fn bun_usable(bun: Option<&str>) -> bool {
     bun.is_some_and(|b| {
         let path = Path::new(b);
         path.is_absolute() && path.is_file() && may_run(b)

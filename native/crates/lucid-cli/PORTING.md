@@ -278,10 +278,11 @@ Tests:
 
 ## Environment (`src/repo.rs`, `src/environment.rs`)
 
-`process_env` holds one value for each name the system shows with a `=`: what is not Unicode in a name or a value
-shows as U+FFFD, as Bun shows it to the TypeScript. A value that then names nothing is refused by what reads it,
-where leaving the variable out would take the default. A name that had to be changed never replaces a variable that
-has it exactly. The sandbox reads PATH itself, byte for byte. Its readers take the last of a variable that is there
+`process_env` holds one value for each name the system shows with a `=`: what is not Unicode in a value shows as
+U+FFFD, as Bun shows it to the TypeScript. A value that then names nothing is refused by what reads it, where
+leaving the variable out would take the default. A variable whose name is not Unicode is left out and does not
+reach omp, as under Bun 1.4.4, which the app ships; Bun 1.5.0 passes it on under the name with U+FFFD, so there
+this program is stricter. The sandbox reads PATH itself, byte for byte. Its readers take the last of a variable that is there
 twice, as Bun does (`env_value` of `lucid-policy`, which also reads `LUCID_MANAGED_CONFIG`). `tests/env_bytes.rs`
 starts a child with values that are not text and compares them with `env_bytes.json`, the text Bun shows;
 `tests/sandbox_env.rs` starts one with a variable there twice.
@@ -289,9 +290,11 @@ starts a child with values that are not text and compares them with `env_bytes.j
 Newly refused, where the TypeScript starts: the session, `acp`, `--mode rpc`, `check` and `job` do nothing with an
 environment that holds a name twice with different values, or an entry without `=`, which Bun reads as an empty
 value and `process_env` does not see. The sentence names the variable and never a value, and the exit code is 1.
-The same value twice is taken. `-h`, `hub`, `stats` and the modes the TypeScript launcher runs do not look. The
-entries are read from `/proc/self/environ` on Linux and from the process's `environ` on macOS; where they cannot be
-read, only the names that are there twice are judged. `tests/env_block.rs` starts `lucid` with such blocks.
+The same value twice is taken. The modes the TypeScript launcher runs look too, since starting it builds the
+environment anew and such an entry would be gone. `-h`, `hub`, `stats` and the usage line of `agent-firewall` do
+not look. The entries are read from the process's own `environ` on Linux and macOS, which needs no `/proc`; on
+Windows only the names that are there twice are judged. `tests/env_block.rs` starts `lucid` with such blocks, also
+as a copy that may be run and not read.
 
 A `LUCID_MANAGED_CONFIG` that is not text is a policy that cannot be used: the strictest policy applies. This is
 stricter than the TypeScript, which opens the file named by the text reading and finds no policy when there is
@@ -546,7 +549,9 @@ Deviations from the TypeScript:
   the sandbox plan is, after the attach, so it holds the file of an engine this start has just started. A file
   written or replaced after that is not hidden. The TypeScript hides none.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
-  runs on Bun, of a Bun that can be run, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
+  runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
+  Only those inside the home folder or the workspace are, by name and by real path: the sandbox shows them already.
+  A folder anywhere else is not mounted for this, so the session sees of it what it sees under the TypeScript.
   One that is the home folder or holds it stays as it is.
 - A signal: SIGTERM and SIGHUP are passed on to omp in every run, not only in a session with an engine. SIGINT
   is passed on when stdin is not a terminal. A signal that was ignored when this program started stays ignored.
@@ -580,6 +585,7 @@ Tests:
   tests print why they are skipped when there is no Bun on PATH or no `node_modules`.
 - `tests/golden_run.rs`: every mode of `native/fixtures/lucid-cli/run/` through `run::run_argv`. A difference to
   the TypeScript launcher is one of two kinds in which this program protects more (the sandbox program by its
-  absolute path, more read-only folders in the sandbox), or it counts as looser, and the count has to be 0.
+  absolute path, folders the TypeScript's sandbox already shows made read-only), or it counts as looser, and the
+  count has to be 0: a mount of a folder the TypeScript does not show is looser.
   The engine of a case is the test's own: what the attach gives the run for the reply in the file; the attach
   itself is compared in `tests/engine.rs`.

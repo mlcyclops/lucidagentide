@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 use std::ffi::CString;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -17,14 +18,13 @@ const GIVEN: &str = "LUCID_ENV_BLOCK_GIVEN";
 const FAKE_OMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_omp.sh");
 const FAKE_SIDECAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_sidecar.sh");
 
-/// Replaces this process with `lucid`. `given` holds the arguments, an empty line, then the entries.
+/// Replaces this process with `lucid`. `given` holds the program and its arguments, an empty line, then the
+/// entries.
 fn become_lucid(given: &str) {
     let c = |text: &str| CString::new(text).expect("no NUL");
-    let exe = c(env!("CARGO_BIN_EXE_lucid"));
     let (args, block) = given.split_once("\n\n").expect("two parts");
-    let args: Vec<_> = std::iter::once(exe.clone())
-        .chain(args.lines().map(c))
-        .collect();
+    let args: Vec<_> = args.lines().map(c).collect();
+    let exe = args.first().expect("the program").clone();
     let block: Vec<_> = block.lines().map(c).collect();
     let pointers = |list: &[CString]| {
         list.iter()
@@ -42,13 +42,16 @@ fn become_lucid(given: &str) {
 /// A home folder, a data folder and a project of the test's own.
 struct World {
     root: PathBuf,
+    /// The built `lucid`, or a copy of it.
+    program: String,
 }
 
 impl World {
     /// `lucid` with `args` in the project, its environment the plain one followed by `more`.
     fn lucid(&self, args: &[&str], more: &[String]) -> Output {
         let dir = |name: &str| self.root.join(name).display().to_string();
-        let mut lines: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let mut lines = vec![self.program.clone()];
+        lines.extend(args.iter().map(|a| (*a).to_owned()));
         lines.push(String::new());
         lines.extend([
             "PATH=/usr/bin:/bin".to_owned(),
@@ -83,8 +86,9 @@ fn an_environment_that_can_be_read_two_ways_starts_nothing() {
     for dir in ["home", "data", "project"] {
         std::fs::create_dir_all(root.join(dir)).expect("scratch folder");
     }
-    let world = World {
+    let mut world = World {
         root: root.canonicalize().expect("scratch folder"),
+        program: env!("CARGO_BIN_EXE_lucid").to_owned(),
     };
     let only = format!("LUCID_OMP_ONLY={FAKE_OMP}");
     let owned =
@@ -108,12 +112,17 @@ fn an_environment_that_can_be_read_two_ways_starts_nothing() {
             "without \"=\"",
         ),
     ];
-    let starts: [&[&str]; 5] = [
+    let starts: [&[&str]; 9] = [
         &["-p", "hi"],
         &["acp"],
         &["--mode", "rpc"],
         &["check"],
         &["job", "wake", "none"],
+        // What the TypeScript launcher runs.
+        &["browser-relay", "native-host"],
+        &["agent-firewall", "--conn", "none"],
+        &["herd"],
+        &["kb", "list"],
     ];
     for (more, name, how) in &refused {
         for args in starts {
@@ -134,6 +143,25 @@ fn an_environment_that_can_be_read_two_ways_starts_nothing() {
             assert!(!all.contains("hidden-value"), "a value was said: {all}");
         }
     }
+    // A program that may be run and not read cannot open its own files of `/proc`.
+    let copy = world.root.join("lucid-run-only");
+    std::fs::copy(env!("CARGO_BIN_EXE_lucid"), &copy).expect("copy");
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o111)).expect("mode");
+    world.program = copy.display().to_string();
+    for args in starts {
+        let out = world.lucid(args, &owned(&["SCANNER_FAKE"]));
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {all}");
+        assert!(
+            all.contains("holds SCANNER_FAKE without \"=\""),
+            "{args:?}: {all}"
+        );
+    }
+    world.program = env!("CARGO_BIN_EXE_lucid").to_owned();
     // The same value twice is read one way only.
     let same = owned(&[&only, &only, "PATH=/usr/bin:/bin"]);
     for args in [&["-p", "hi"][..], &["acp"], &["--mode", "rpc"]] {

@@ -74,6 +74,10 @@ fn second_run(scratch: &str) {
 
     assert_eq!(env["PATH"], "/nope\u{FFFD}:/usr/bin", "PATH is kept");
     assert_eq!(env["LUCID_TWICE\u{FFFD}"], "exact", "the exactly named one");
+    assert!(
+        !env.contains_key("LUCID_ODD\u{FFFD}"),
+        "a name that is not text"
+    );
 
     for (name, _, text) in renderings() {
         assert_eq!(env[&name], text, "{name} as Bun shows it");
@@ -106,6 +110,7 @@ fn a_value_that_is_not_text_is_not_taken_for_unset() {
         .env("PATH", raw(b"/nope\xff:/usr/bin"))
         .env("LUCID_TWICE\u{FFFD}", "exact")
         .env(raw(b"LUCID_TWICE\xff"), "changed")
+        .env(raw(b"LUCID_ODD\xff"), "x")
         .output()
         .expect("the second run");
     let said = String::from_utf8_lossy(&out.stdout);

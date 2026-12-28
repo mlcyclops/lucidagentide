@@ -137,7 +137,7 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     // Before anything a start does: an environment that two readers can take differently starts nothing.
     if matches!(
         asked,
-        Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job
+        Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job | Mode::Delegate(_)
     ) && let Some(why) = environment::refusal()
     {
         return match asked {

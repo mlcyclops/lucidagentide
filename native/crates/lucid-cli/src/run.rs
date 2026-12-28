@@ -22,11 +22,11 @@ use crate::argv::{
 };
 use crate::cli::home_refusal;
 use crate::data_root::discovery_files;
-use crate::omp_launch::{Session, bun_usable, omp_entry_of, omp_session_launch};
+use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
-use crate::sandbox::folders::{install_folders, path_covered};
+use crate::sandbox::folders::{install_folders, path_covered, real_or};
 use crate::sandbox::{
     BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
     sandbox_disclosure, wrap_for_profile,
@@ -181,9 +181,15 @@ pub enum Isolate {
 
 /// The folders of the programs the next start trusts: where each of `programs` lies, by its name and by
 /// its real path, and `sidecar`. The sandbox makes them read-only, so a session cannot put another
-/// program in their place. One that is not absolute, that is not there, or that is the home folder or
-/// holds it, is left out.
-fn trusted_folders(programs: &[&str], sidecar: Option<&str>, home: &str) -> Vec<String> {
+/// program in their place. Taken are only those inside the home folder or the workspace, by name and by
+/// real path, which the session may write and sees already: naming any other folder would show it to the
+/// session. One that is not absolute, that is not there, or that is the home folder or holds it, is left out.
+fn trusted_folders(
+    programs: &[&str],
+    sidecar: Option<&str>,
+    home: &str,
+    workspace: &str,
+) -> Vec<String> {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
     let parent = |p: &Path| p.parent().map(Path::to_path_buf);
     let mut folders = Vec::new();
@@ -195,11 +201,18 @@ fn trusted_folders(programs: &[&str], sidecar: Option<&str>, home: &str) -> Vec<
         folders.push(dir.to_path_buf());
         folders.extend(real(dir));
     }
+    let named = [home, workspace];
+    let resolved = named.map(real_or);
+    let shown = |folder: &str| {
+        let name = resolve("/", &[folder]);
+        (path_covered(&name, &named) || path_covered(&name, &resolved))
+            && path_covered(&real_or(folder), &resolved)
+    };
     let mut out: Vec<String> = Vec::new();
     for folder in folders {
         let text = folder.to_string_lossy().into_owned();
         let usable = folder.is_absolute() && folder.is_dir() && !path_covered(home, &[&text]);
-        if usable && !out.contains(&text) {
+        if usable && shown(&text) && !out.contains(&text) {
             out.push(text);
         }
     }
@@ -219,15 +232,19 @@ struct Gated<'a> {
 
 /// The folders of the programs this start trusted, for the sandbox to keep read-only: those of omp, of
 /// the script omp is when it runs on Bun (`entry`), of Bun, of the scanner's Python and of its sidecar.
-fn trusted(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>, entry: Option<&str>) -> Vec<String> {
+fn trusted(
+    g: &Gated<'_>,
+    host: &Host<'_>,
+    workspace: &str,
+    bun: Option<&str>,
+    entry: Option<&str>,
+) -> Vec<String> {
     let var = |name: &str| g.env.get(name).map(String::as_str);
-    // A Bun that cannot be run is none: the folder its name lies in is not opened to the sandbox.
-    let bun = bun.filter(|_| bun_usable(bun));
     let programs: Vec<&str> = [Some(g.omp), entry, bun, var("SCANNER_PYTHON")]
         .into_iter()
         .flatten()
         .collect();
-    trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home)
+    trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home, workspace)
 }
 
 /// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
@@ -263,7 +280,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         env: g.env,
     };
     let argv = omp_session_launch(&session, g.args).map_err(|e| format!("[{label}] {e}\n"))?;
-    let read_only = trusted(g, host, bun, omp_entry_of(&argv));
+    let read_only = trusted(g, host, &workspace, bun, omp_entry_of(&argv));
     let lucid_bun = g.env.get("LUCID_BUN_BIN").map(String::as_str);
     // The files that hold an engine's token. Listed here, after the attach, so the file of an engine that
     // was just started is among them.

@@ -20,7 +20,7 @@ pub(crate) fn refusal() -> Option<String> {
             "the environment holds {name} twice with different values, so what it is set to is not certain"
         ));
     }
-    let name = bare(&block())?.escape_ascii().to_string();
+    let name = bare(entries())?.escape_ascii().to_string();
     Some(format!(
         "the environment holds {name} without \"=\", so what it is set to is not certain"
     ))
@@ -34,46 +34,41 @@ fn twice(vars: &[(OsString, OsString)]) -> Option<&OsStr> {
         .map(|(name, _)| name.as_os_str())
 }
 
-/// The first entry of an environment `block`, its entries ended by a zero byte, that has no `=`. An empty
-/// entry names nothing.
-fn bare(block: &[u8]) -> Option<&[u8]> {
-    block
-        .split(|b| *b == 0)
-        .find(|entry| !entry.is_empty() && !entry.contains(&b'='))
+/// The first of `entries` that has no `=`. An empty entry names nothing.
+fn bare<'a>(mut entries: impl Iterator<Item = &'a [u8]>) -> Option<&'a [u8]> {
+    entries.find(|entry| !entry.is_empty() && !entry.contains(&b'='))
 }
 
-/// The entries of this process's environment as the system holds them, each ended by a zero byte. Empty when
-/// they cannot be read: then only what `vars_os` shows is judged.
-#[cfg(target_os = "linux")]
-fn block() -> Vec<u8> {
-    std::fs::read("/proc/self/environ").unwrap_or_default()
-}
-
-#[cfg(target_os = "macos")]
-fn block() -> Vec<u8> {
-    let mut block = Vec::new();
-    // SAFETY: the function takes nothing and gives the address of this process's `environ`.
-    let environ = unsafe { libc::_NSGetEnviron() };
-    // SAFETY: that address is valid, and nothing in this program changes the environment.
-    let mut at = unsafe { *environ };
-    while !at.is_null() {
-        // SAFETY: `at` is inside the array, which ends in null and has not been passed yet.
+/// The entries of this process's environment as the system holds them. Read from `environ` itself and not from
+/// `/proc`, whose files a program that may be run but not read cannot open.
+#[cfg(unix)]
+fn entries() -> impl Iterator<Item = &'static [u8]> {
+    unsafe extern "C" {
+        static mut environ: *const *const std::ffi::c_char;
+    }
+    // SAFETY: the C library's pointer to the entries of this process. This is read before the program starts a
+    // thread, and nothing in it changes the environment.
+    let mut at = unsafe { environ };
+    std::iter::from_fn(move || {
+        if at.is_null() {
+            return None;
+        }
+        // SAFETY: the array ends in null, which `at` has not passed.
         let entry = unsafe { *at };
         if entry.is_null() {
-            break;
+            return None;
         }
-        // SAFETY: each entry is a string that ends in a zero byte and lives as long as the process.
-        let entry = unsafe { std::ffi::CStr::from_ptr(entry) };
-        block.extend_from_slice(entry.to_bytes_with_nul());
         // SAFETY: the entry here was not null, so the array has one more element.
         at = unsafe { at.add(1) };
-    }
-    block
+        // SAFETY: each entry is a string that ends in a zero byte and lives as long as the process.
+        Some(unsafe { std::ffi::CStr::from_ptr(entry) }.to_bytes())
+    })
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn block() -> Vec<u8> {
-    Vec::new()
+/// Windows: only the names that are there twice are judged.
+#[cfg(not(unix))]
+fn entries() -> impl Iterator<Item = &'static [u8]> {
+    std::iter::empty()
 }
 
 #[cfg(test)]
@@ -93,8 +88,9 @@ mod tests {
 
     #[test]
     fn an_entry_without_an_equals_sign_is_found_and_an_empty_one_is_not() {
-        assert_eq!(bare(b"A=1\0\0B=\0=C\0"), None);
-        assert_eq!(bare(b"A=1\0NAME\0"), Some(&b"NAME"[..]));
-        assert_eq!(bare(b""), None);
+        let found = |entries: &[&'static str]| bare(entries.iter().map(|e| e.as_bytes()));
+        assert_eq!(found(&["A=1", "", "B=", "=C"]), None);
+        assert_eq!(found(&["A=1", "NAME"]), Some(&b"NAME"[..]));
+        assert_eq!(found(&[]), None);
     }
 }

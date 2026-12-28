@@ -778,13 +778,20 @@ fn trusted_folders_are_the_named_and_the_real_ones_and_never_the_home_folder() {
     ];
     let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
     let sidecar = text(sidecar);
+    // All of them lie in the workspace.
+    let workspace = text(rig.scratch.clone());
     assert_eq!(
-        trusted_folders(&programs, Some(&sidecar), &home),
+        trusted_folders(&programs, Some(&sidecar), &home, &workspace),
         [text(links), real_dir, sidecar.clone()],
         "a relative path and a missing folder name nothing, and the home folder stays writable"
     );
     assert_eq!(
-        trusted_folders(&["/omp"], Some("/nonexistent/lucid-cli"), &home),
+        trusted_folders(&["/omp"], Some("/nonexistent/lucid-cli"), &home, &workspace),
+        Vec::<String>::new()
+    );
+    // Outside the home folder and the workspace none of them is named.
+    assert_eq!(
+        trusted_folders(&programs, Some(&sidecar), &home, &home),
         Vec::<String>::new()
     );
 }
@@ -1103,17 +1110,38 @@ fn an_attached_session_the_engine_gives_no_address_keeps_none_it_inherited() {
 }
 
 #[test]
-fn the_folder_of_a_bun_that_cannot_be_run_is_not_opened_to_the_sandbox() {
-    let mut rig = Rig::new("no-bun-mount");
+fn only_folders_inside_the_home_folder_or_the_workspace_are_made_read_only() {
+    let mut rig = Rig::new("folders");
     rig.sandbox = Ok(bwrap());
-    let elsewhere = rig.scratch.join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).expect("folder");
-    let missing = text_of(&elsewhere.join("nope"));
-    let (code, err) = rig.session(&[("LUCID_BUN_BIN", &missing)], &[]);
-    assert_eq!(code, 0, "{err}");
-    let launch = rig.calls.borrow()[0].clone();
-    let folder = text_of(&elsewhere);
-    assert!(!launch.args.contains(&folder), "{:?}", launch.args);
+    let made = |rel: &str| {
+        let dir = rig.scratch.join(rel);
+        std::fs::create_dir_all(&dir).expect("folder");
+        dir
+    };
+    let (inside, outside) = (made("home/tools"), made("elsewhere/bin"));
+    // A link in the home folder that leads out of it.
+    let link = made("home").join("link");
+    std::os::unix::fs::symlink(&outside, &link).expect("link");
+    for (python, bun) in [
+        (outside.join("python"), outside.join("nope")),
+        (link.join("python"), inside.join("nope")),
+        (inside.join("python"), link.join("nope")),
+    ] {
+        rig.calls.borrow_mut().clear();
+        rig.names = vec![("SCANNER_PYTHON", text_of(&python))];
+        let (code, err) = rig.session(&[("LUCID_BUN_BIN", &text_of(&bun))], &[]);
+        assert_eq!(code, 0, "{err}");
+        let launch = rig.calls.borrow()[0].clone();
+        for folder in [&outside, &link] {
+            assert!(!launch.args.contains(&text_of(folder)), "{:?}", launch.args);
+        }
+        let read_only = launch
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--ro-bind" && w[1] == text_of(&inside));
+        let named = python.starts_with(&inside) || bun.starts_with(&inside);
+        assert_eq!(read_only, named, "{:?}", launch.args);
+    }
 }
 
 #[test]

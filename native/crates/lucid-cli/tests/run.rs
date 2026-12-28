@@ -10,6 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -739,4 +740,48 @@ fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engin
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(Seen::of(&out).last(2), ["-p", "hi"]);
     assert_eq!(own_lines(&out), Vec::<String>::new());
+}
+
+// ---- What the sandbox shows of the folders of the programs a start trusted. ----
+
+/// A file beside the scanner's Python, both outside the home folder and the workspace, is not there for omp.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_folder_of_a_program_outside_the_home_folder_and_the_workspace_is_not_shown_to_omp() {
+    let world = World::new("beside");
+    // Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
+    let elsewhere = PathBuf::from(format!("/tmp/lucid-run-beside-{}", std::process::id()));
+    std::fs::create_dir_all(&elsewhere).expect("folder");
+    let (python, beside) = (elsewhere.join("python"), elsewhere.join("beside"));
+    std::fs::copy(FAKE_SIDECAR, &python).expect("copy");
+    std::fs::write(&beside, "not for omp").expect("file");
+    let omp = world.root.join("omp-that-looks");
+    let script = format!(
+        "#!/bin/sh\nif [ -r '{}' ]; then echo beside=read; else echo beside=absent; fi\n",
+        beside.display()
+    );
+    std::fs::write(&omp, script).expect("omp");
+    for file in [&python, &omp] {
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(file, mode).expect("mode");
+    }
+    let out = world
+        .lucid()
+        .args(["-p", "hi"])
+        .env("SCANNER_PYTHON", &python)
+        .env("LUCID_OMP_ONLY", &omp)
+        .output()
+        .expect("run lucid");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    let stderr = text(&out.stderr);
+    if stderr.contains("exec is NOT runtime-isolated") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no sandbox on a CI machine: {stderr}"
+        );
+        println!("skipped: {stderr}");
+        return;
+    }
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(text(&out.stdout), "beside=absent\n", "{stderr}");
 }

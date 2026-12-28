@@ -17,26 +17,19 @@ use std::sync::LazyLock;
 use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_base::repo_root::{RepoCandidateInput, RepoResolution, join_path, resolve_repo};
 
-/// The environment as text, as the TypeScript sees it: what is not Unicode in a name or a value shows as U+FFFD.
-/// A variable is never left out, so that one which names nothing is refused rather than taken for not set.
+/// The environment as text, as the TypeScript sees it: what is not Unicode in a value shows as U+FFFD, so
+/// that a variable which names nothing is refused rather than taken for not set. A variable whose name is not
+/// Unicode is left out, as Bun 1.4.4 leaves it out; no name this program reads is one.
 pub type Env = HashMap<String, String>;
 
-/// This process's environment. A name that had to be changed never replaces a variable that has it exactly.
+/// This process's environment.
 pub fn process_env() -> Env {
-    let mut env = Env::new();
-    for (name, value) in std::env::vars_os() {
-        let value = value.to_string_lossy().into_owned();
-        match name.into_string() {
-            Ok(name) => {
-                env.insert(name, value);
-            }
-            Err(name) => {
-                env.entry(name.to_string_lossy().into_owned())
-                    .or_insert(value);
-            }
-        }
-    }
-    env
+    std::env::vars_os()
+        .filter_map(|(name, value)| {
+            let value = value.to_string_lossy().into_owned();
+            Some((name.into_string().ok()?, value))
+        })
+        .collect()
 }
 
 /// Node's `process.platform` of this build.
