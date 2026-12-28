@@ -7,7 +7,7 @@
 # P-RELEASE.6 (ADR-0447): every installer and the app exe carry a VALID Authenticode signature from the
 # Artifact Signing profile AND a timestamp (the certificate itself lives 72 hours).
 # P-RELEASE.7 (ADR-0450): those also NAME the publisher in their version resource (CompanyName).
-# P-RELEASE.10 (ADR-0867): every other PE image the app ships (.exe, .dll, .node, .pyd anywhere under
+# P-RELEASE.10 (ADR-0870): every other PE image the app ships (.exe, .dll, .node, .pyd anywhere under
 # win-unpacked) carries a valid, timestamped signature. Smart App Control blocks an unsigned one when a
 # signed exe loads it; pi_natives.win32-x64.node shipped unsigned and the agent could not start. The
 # signer may be us or the vendor who shipped it signed (Microsoft, the PSF, DuckDB): win-signing.cjs

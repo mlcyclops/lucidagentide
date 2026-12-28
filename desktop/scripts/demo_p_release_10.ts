@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Increment P-RELEASE.10 - a signed Windows build leaves no unsigned PE image behind, and keeps every
-// vendor's signature it already had (ADR-0867).
+// vendor's signature it already had (ADR-0870).
 //
 // The bug: on a PC with Smart App Control on, LUCID could not start its agent ("Failed to load pi_natives
 // native addon for win32-x64"). The app, omp.exe and bun.exe were signed by TECHLEAD 187 LLC, but

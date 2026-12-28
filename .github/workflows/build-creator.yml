@@ -176,7 +176,7 @@ jobs:
 
       # P-RELEASE.6 (ADR-0447): the same signature proof as build-desktop.yml, against CREATOR bytes.
       # P-RELEASE.7 (ADR-0450): plus the version resource's CompanyName, as build-desktop.yml checks.
-      # P-RELEASE.10 (ADR-0867): plus a valid signature on every .exe/.dll/.node/.pyd the app ships.
+      # P-RELEASE.10 (ADR-0870): plus a valid signature on every .exe/.dll/.node/.pyd the app ships.
       - name: Verify Authenticode signatures (Windows, Azure Artifact Signing)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh

@@ -270,7 +270,7 @@ jobs:
       # version resource (CompanyName, what Explorer's Properties > Details and Add/Remove Programs show),
       # so the name a user sees on the UAC prompt, in the file's details and in the installed-programs
       # list is the same one: TECHLEAD 187 LLC.
-      # P-RELEASE.10 (ADR-0867): every other PE image the app ships (.exe, .dll, .node, .pyd) must carry a
+      # P-RELEASE.10 (ADR-0870): every other PE image the app ships (.exe, .dll, .node, .pyd) must carry a
       # valid, timestamped signature, ours or its vendor's: Smart App Control blocks an unsigned image a
       # signed exe loads, and an unsigned pi_natives.win32-x64.node kept the agent from starting. MXC must
       # still be signed by Microsoft (#735).

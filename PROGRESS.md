@@ -7270,7 +7270,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** nothing.
 - **next:** nothing planned.
 
-## P-RELEASE.10: a signed Windows build leaves no unsigned PE image and keeps vendor signatures (ADR-0867)
+## P-RELEASE.10: a signed Windows build leaves no unsigned PE image and keeps vendor signatures (ADR-0870)
 - **shipped (2026-12-28):** signed Windows builds also sign every `.dll`, `.node` and `.pyd` that came unsigned (Smart App Control blocked the unsigned `pi_natives.win32-x64.node`, so the agent could not start), keep Microsoft's and other vendors' signatures as shipped, and never touch MXC (#735); CI's verify step checks all of them and requires Microsoft's signature on MXC; `make demo-P-RELEASE.10`.
 - **stubbed:** nothing.
 - **next:** confirm on the next release's Windows run that the verify step lists the deep images as signed.
