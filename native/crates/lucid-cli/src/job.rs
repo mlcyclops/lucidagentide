@@ -324,6 +324,11 @@ fn members(object: &RawValue) -> Option<HashMap<String, Box<RawValue>>> {
 /// that cannot be held here does no harm elsewhere; as the nonce it is null, which is what
 /// `JSON.stringify` sends for a number past a double.
 pub fn wake_nonce(file: &Path, id: &str) -> Option<Value> {
+    // Reading the store puts this character where JavaScript keeps half of one, so an id that holds it could
+    // name another job. The engine gives no job such an id.
+    if id.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
     let bytes = std::fs::read(file).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let store: Box<RawValue> = lucid_base::json::from_slice(text.as_bytes()).ok()?;
@@ -348,12 +353,7 @@ pub fn wake_nonce(file: &Path, id: &str) -> Option<Value> {
     jobs.iter()
         .filter_map(|j| members(j))
         .filter(is_job)
-        // An id with half a character is no text an argument can hold, so it names no job.
-        .find(|j| {
-            j.get("id")
-                .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
-                .is_some_and(|text| text == id)
-        })?
+        .find(|j| j.get("id").is_some_and(|v| value(v).as_str() == Some(id)))?
         .get("wakeNonce")
         .map(|v| value(v))
 }
@@ -825,8 +825,13 @@ mod tests {
         assert_eq!(wake_nonce(&file, "job_b"), Some(Value::Null));
         // JavaScript keeps the half character of a stored id, so the replacement character is another id.
         let half = job(r"job_a\ud800", "n", r#""N1""#);
-        std::fs::write(&file, format!("[{half}]")).expect("write");
-        assert_eq!(wake_nonce(&file, "job_a\u{FFFD}"), None);
+        for store in [
+            format!("[{half}]"),
+            format!(r#"{{"\ud800":1,"jobs":[{half}]}}"#),
+        ] {
+            std::fs::write(&file, &store).expect("write");
+            assert_eq!(wake_nonce(&file, "job_a\u{FFFD}"), None, "{store}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
