@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // harness/runs/sandbox_engine_files.test.ts - ADR-R014: the engines publish their token files in ~/.lucid-engine,
-// whenever they start, and no contained session reaches that folder. The live rows run a real bwrap.
+// whenever they start, and no contained session reaches that folder. The live rows run a real sandbox: bwrap on Linux,
+// Seatbelt on macOS.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -85,14 +86,15 @@ test("a Windows container is given no folder that is, holds or lies in it", () =
   expect(at({}, "C:/Users/u/bun.exe")).toBe("refuse");
 });
 
-const found = process.platform === "linux" ? resolveBackend({ platform: "linux" }) : undefined;
-const bwrap = found?.ok && found.backend.isolates ? found : undefined;
-if (process.platform === "linux" && !bwrap) {
-  if (process.env.CI) throw new Error("no sandbox can be built on this CI machine");
-  console.log("sandbox_engine_files: the live rows are skipped, bwrap cannot build a sandbox here");
+const found = process.platform === "win32" ? undefined : resolveBackend();
+const sandbox = found?.ok && found.backend.isolates ? found : undefined;
+if (process.platform !== "win32" && !sandbox) {
+  const why = `no ${process.platform === "darwin" ? "sandbox-exec" : "bwrap"} here that can build a sandbox`;
+  if (process.env.LUCID_BOTH_PROGRAMS) throw new Error(why);
+  console.log(`sandbox_engine_files: the live rows are skipped, ${why}`);
 }
 
-describe.skipIf(!bwrap)("a contained session and the token files", () => {
+describe.skipIf(!sandbox)("a contained session and the token files", () => {
   /** What a session tries, once the host has published: each line it prints names an attempt that worked. `$1` is the
    *  folder of the marker files, `$2` the home folder; the rest are the folders between the workspace and the home. */
   const ATTEMPTS = `${WAIT}
@@ -143,8 +145,8 @@ echo end`;
     }
     const marks = join(workspace, "marks");
     mkdirSync(marks);
-    prepareOmpDaemon(home); // as every caller does before a start
-    const d = wrapForProfile({ argv: ["/bin/sh", "-c", ATTEMPTS, "-", marks, home, ...between], caps: CAPS, ctx: { home, workspace }, resolution: bwrap! });
+    const daemonDir = prepareOmpDaemon(home); // as every caller does before a start
+    const d = wrapForProfile({ argv: ["/bin/sh", "-c", ATTEMPTS, "-", marks, home, ...between], caps: CAPS, ctx: { home, workspace, daemonDir }, resolution: sandbox! });
     if (d.action === "refuse") throw new Error(d.reason);
     const child = Bun.spawn([d.plan.cmd, ...d.plan.args], { env: { ...process.env, ...d.plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     await marked(join(marks, "started"), child);
@@ -166,8 +168,8 @@ echo end`;
     writeFileSync(join(home, ".lucid-engine", KEY, "token"), "the-token");
     symlinkSync(join(root, "alias", "disk"), alias);
     writeFileSync(join(alias, "note"), "");
-    prepareOmpDaemon(home);
-    const d = wrapForProfile({ argv: ["/bin/sh", "-c", `test -e "$1" && cat "$2"; echo end`, "-", join(alias, "note"), token], caps: CAPS, ctx: { home, workspace: folder("alias", "ws") }, resolution: bwrap! });
+    const daemonDir = prepareOmpDaemon(home);
+    const d = wrapForProfile({ argv: ["/bin/sh", "-c", `test -e "$1" && cat "$2"; echo end`, "-", join(alias, "note"), token], caps: CAPS, ctx: { home, workspace: folder("alias", "ws"), daemonDir }, resolution: sandbox! });
     if (d.action === "refuse") throw new Error(d.reason);
     const ran = Bun.spawnSync([d.plan.cmd, ...d.plan.args], { env: { ...process.env, ...d.plan.env } });
     expect(ran.stdout.toString(), ran.stderr.toString()).toBe("end\n");
@@ -176,7 +178,7 @@ echo end`;
   test("a workspace that is a link into the folder is refused", () => {
     const home = folder("into", "home"), workspace = join(root, "into", "ws");
     symlinkSync(folder("into", "home", ".lucid-engine", KEY), workspace);
-    const d = contained({ home, workspace }, bwrap!);
+    const d = contained({ home, workspace }, sandbox!);
     expect(d.action === "refuse" && d.reason).toBe(`${workspace} holds or lies in LUCID's engine folder (${join(home, ".lucid-engine")}), which the sandbox is never given; choose another folder`);
   });
 
