@@ -7256,6 +7256,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** nothing.
 - **next:** nothing planned.
 
+## P-ASKLUCID.EDGE2: a docked Ask Lucid leaves the dialogs their buttons (#891, ADR-0807)
+- **shipped (2026-12-27):** a dialog opens beside a docked Ask Lucid, on the right and at the bottom, as Settings and the Fleet Orbit already do; the About and boot screens lie above him and keep the window; `make demo-P-ASKLUCID.EDGE2`.
+- **stubbed:** nothing.
+- **next:** a floating Ask Lucid still lies where the user put him, also over a dialog; whether he should move is open in #891.
 ## P-CHATLINK.1: a link to a workspace file in an answer opens that file (ADR-0869)
 - **shipped (2026-12-27):** documents open in Preview and source in the editor, for Main and for an agent's own folder; a file that is gone, too large or outside the folder says why; unsaved text in the editor stays; `make demo-P-CHATLINK.1`.
 - **stubbed:** nothing.
