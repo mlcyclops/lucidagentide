@@ -108,6 +108,16 @@ test("ADR-0827: an unconfirmed row is marked, says to add the folder again, keep
   expect(repo).toContain("added by you in the Security panel");
 });
 
+test("ADR-0827: a revoke-only row never says to add the folder again (the grant would be refused), and keeps Revoke", () => {
+  const h = renderSandboxSection({ ...st(), grants: [
+    { path: "C:\\Users\\dev\\AppData\\Roaming", mode: "rw", grantedAt: "2026-12-21T00:00:00.000Z", reason: "found in the old grant list", unconfirmed: true, revokeOnly: true },
+  ] });
+  expect(h).toContain("not confirmed");
+  expect(h).toContain("LUCID no longer grants this folder");
+  expect(h).not.toContain("add it again");
+  expect(h).toContain('data-grant-revoke="C:\\Users\\dev\\AppData\\Roaming"');
+});
+
 test("grants stay visible/revocable even before a spawn resolves a state (grants-only accordion)", () => {
   const h = renderSandboxSection({ state: null, egressBlocks: [], grants: [{ path: "C:\\data", mode: "rx", grantedAt: "2026-02-01T00:00:00.000Z", reason: "r" }] });
   expect(h).toContain("Runtime sandbox");
