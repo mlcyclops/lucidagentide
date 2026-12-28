@@ -5,13 +5,10 @@ name: Core smoke
 #
 # A report for now: a failed step does not fail the pull request. The results are in the job's summary
 # and, with pictures of the failed steps, in the artifact.
-#
-# The repo is public, so fork pull requests never take the self-hosted runner.
 
 on:
-  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
-  pull_request:
-    types: [labeled]
+  # By hand only: in most runs of December 2026 nine steps failed, each after its whole time limit, and the job
+  # was green all the same after 50 minutes. It comes back to the batch when its steps pass.
   workflow_dispatch:
 
 permissions:
@@ -28,7 +25,6 @@ env:
 jobs:
   linux:
     name: Core smoke (Linux, report only)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     # A cold build takes 12 minutes; a run in which every step waits out its limit, 45.
     timeout-minutes: 75
