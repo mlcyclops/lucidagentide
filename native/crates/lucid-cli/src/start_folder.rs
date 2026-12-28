@@ -136,14 +136,15 @@ fn lies_in(path: &str, dir: &str) -> bool {
 
 /// Where the start folder lives: the app's data root (`LUCID_DATA_ROOT`), else LUCID's folder in the
 /// user's configuration folder. A data root that is not absolute, or that lies in `~/.omp` (which a
-/// contained agent may write), is not used.
+/// contained agent may write), is not used. As in the TypeScript, `\` also ends the first name below
+/// `~/.omp`, so a name there that begins `..\` counts as outside, and a link check then refuses it.
 pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
     let absolute = |name: &str| env.get(name).filter(|d| Path::new(d).is_absolute());
     if let Some(given) = absolute("LUCID_DATA_ROOT") {
         let cwd = cwd();
         let given = resolve(&cwd, &[given]);
         let omp = resolve(&cwd, &[home, ".omp"]);
-        if !lies_in(&given, &omp) {
+        if !lies_in(&given, &omp) || given[omp.len()..].starts_with("/..\\") {
             return given;
         }
     }
@@ -1114,6 +1115,13 @@ mod tests {
             );
             assert_eq!(got, case["out"].as_str().expect("out"), "{case}");
         }
+    }
+
+    /// Stricter: the TypeScript makes the folder inside `~/.omp` and starts there when nothing is in the way.
+    #[test]
+    fn a_data_root_in_the_omp_folder_named_from_two_dots_and_a_backslash_is_refused() {
+        let vars = env(&[("LUCID_DATA_ROOT", "/home/u/.omp/..\\x")]);
+        assert!(data_root(&vars, "/home/u", "linux").is_err());
     }
 
     #[test]
