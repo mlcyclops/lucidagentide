@@ -7174,6 +7174,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.3 = 2.8.2-beta.2 plus the Windows build fix (`desktop/build/fetch-runtimes.ts` extracts zips with System32 `tar.exe`; beta.2's Windows job failed on a missing `unzip`, so beta.2 is macOS and Linux only), #869 (omp 19.6.0, GPT-6.3 Astra, ADR-0828), #890 (host spawns never run an exe from the child's working folder, ADR-0833), #893 (host git never enters a submodule, ADR-0804), #880 (the On agent banner bounded by the chat column, ADR-0823), #895 (shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder, ADR-0834); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** none.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package (ADR-0824, ADR-0833 and ADR-0834 are security fixes).
+## P-WAKE.1 follow-up (ADR-0483, 2026-12-21 follow-up addendum): a locked vault no longer blocks Disarm or drops OS tasks
+- **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
+- **stubbed:** not run on a packaged build with a really locked keyring.
+- **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
