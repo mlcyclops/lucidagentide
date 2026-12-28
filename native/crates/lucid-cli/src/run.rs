@@ -131,7 +131,7 @@ const COLON: &str = ":";
 
 fn fail_closed(err: &mut dyn Write, label: &str, refusal: &SessionRefusal) -> i32 {
     say(err, &format!("[{label}] FAIL-CLOSED: {refusal}\n"));
-    1
+    i32::from(refusal.exit_code())
 }
 
 /// The check before a start and the omp to run, or the exit code after the refusal was said. A home folder
@@ -348,6 +348,20 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     let welcome = welcome(&env);
     let (attended, rest) = attended(&env, passthru);
     let (wanted, rest) = engine_wanted(&env, &rest);
+    let build = |engine: Option<&SessionKind>| {
+        let asked = SessionArgv {
+            repo: host.repo,
+            welcome,
+            passthru: &rest,
+            engine,
+        };
+        build_session_args(&asked, &on_disk)
+    };
+    // What the arguments and the files decide by themselves refuses before an engine is asked.
+    let mut args = match build(None) {
+        Ok(args) => args,
+        Err(refusal) => return fail_closed(err, SESSION, &refusal),
+    };
     // Only after the check before a start passed.
     let mut engine = if wanted && !crate::attach::engine_off(&env) {
         (host.attach)(&env, err)
@@ -357,24 +371,16 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     for notice in engine.iter().flat_map(|e| &e.notices) {
         say(err, notice);
     }
-    let built = build_session_args(
-        &SessionArgv {
-            repo: host.repo,
-            welcome,
-            passthru: &rest,
-            engine: engine.as_ref().map(|e| &e.session),
-        },
-        &on_disk,
-    );
-    let args = match built {
-        Ok(args) => args,
-        Err(refusal) => {
-            if let Some(e) = engine.as_mut() {
+    if let Some(e) = engine.as_mut() {
+        // The engine's session has more protecting files.
+        args = match build(Some(&e.session)) {
+            Ok(args) => args,
+            Err(refusal) => {
                 (e.detach)();
+                return fail_closed(err, SESSION, &refusal);
             }
-            return fail_closed(err, SESSION, &refusal);
-        }
-    };
+        };
+    }
     let cwd = workspace(&env, host);
     if let Some(e) = &engine {
         // A `lucid` started from an agent's shell inherits that session's engine addresses. This session

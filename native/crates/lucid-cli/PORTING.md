@@ -95,7 +95,7 @@ The help text, and what `stats` prints for one session, are compared with files 
     19.6.0, `src/cli/flag-tables.ts`). An extension option before that end is refused.
   - A `--config` of the user where the end of the options is not certain (`settings_end_uncertain`: a `--` follows
     an option that may take it, the last argument is such an option, or an argument starts with `--=`) starts no
-    session, exit code 2 (`SessionRefusal::exit_code`, which the slice that runs the session has to use). Otherwise
+    session, exit code 2 (`SessionRefusal::exit_code`). Otherwise
     LUCID's session settings follow the user's options once more, as in the TypeScript.
   - `build_rpc_args` takes `--mode rpc` and `--mode rpc --resume <id>`, which is what omp's panel host passes, and
     refuses every other argument list.
@@ -448,6 +448,9 @@ Deviations from the TypeScript:
   `logging.enabled: false` turns the file off, as `sinksFor` does. The ring of recent events and the Security
   panel's rows are kept by the engine's own process and have no counterpart here.
 - `acp` reads `--isolate` anywhere after `acp`, as the TypeScript does; `--mode rpc` takes the whole argv.
+- The session's arguments are built once before an engine is asked, so a refusal the arguments or the files decide
+  by themselves (settings of the user with an uncertain end of the options, exit code 2; a protecting file every
+  session has) starts and attaches no engine. The TypeScript attaches first and leaves again.
 - When LUCID's files are not found (`repo::repo_root`), `check` prints `[lucid check] FAIL-CLOSED: <reason>` and
   the runs print `lucid: <reason>.`, exit code 1.
 
