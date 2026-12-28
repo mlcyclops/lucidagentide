@@ -11,6 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const here = import.meta.dir;
+const FILES = [
+  "appended.txt", "argv.json", "check.json", "engine.json", "help.txt", "looser.json", "master.txt", "preflight_cases.json",
+  "refusal.json", "sandbox.json", "start.json", "stats.json", "stats.txt", "stats_budgets.json", "stats_none.json",
+];
 const policy = join(here, "..", "..", "crates", "lucid-cli", "policy");
 
 // Linux only: the files hold what the TypeScript decides there (the app's folder under ~/.config, Linux signal names).
@@ -23,7 +27,8 @@ test.skipIf(process.platform !== "linux")(
       expect(run.stderr.toString()).toBe("");
       expect(run.status).toBe(0);
       const files = readdirSync(out);
-      expect(files).toContain("looser.json");
+      // A file that is written anywhere else is not compared, so the list is fixed.
+      expect(files.sort()).toEqual(FILES);
       // Compared as one yes or no each: a difference in a large file is not printed.
       const old = files.filter((f) => {
         const kept = join(f === "appended.txt" || f === "master.txt" ? policy : here, f);
