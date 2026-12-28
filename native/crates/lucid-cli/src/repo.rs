@@ -15,14 +15,26 @@ use std::path::Path;
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_base::repo_root::{join_path, resolved_repo};
 
-/// The environment as text. A name or value that is not Unicode is left out.
+/// The environment as text, as the TypeScript sees it: what is not Unicode in a name or a value shows as U+FFFD.
+/// A variable is never left out, so that one which names nothing is refused rather than taken for not set.
 pub type Env = HashMap<String, String>;
 
-/// This process's environment.
+/// This process's environment. A name that had to be changed never replaces a variable that has it exactly.
 pub fn process_env() -> Env {
-    std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect()
+    let mut env = Env::new();
+    for (name, value) in std::env::vars_os() {
+        let value = value.to_string_lossy().into_owned();
+        match name.into_string() {
+            Ok(name) => {
+                env.insert(name, value);
+            }
+            Err(name) => {
+                env.entry(name.to_string_lossy().into_owned())
+                    .or_insert(value);
+            }
+        }
+    }
+    env
 }
 
 /// Node's `process.platform` of this build.
