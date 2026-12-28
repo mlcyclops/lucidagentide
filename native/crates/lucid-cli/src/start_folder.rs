@@ -40,7 +40,7 @@ const USERS_OWN: [&str; 3] = [
 ];
 
 /// The variables of one env file, in the order the file names them first.
-type Vars = Vec<(String, String)>;
+pub(crate) type Vars = Vec<(String, String)>;
 
 /// Node's `process.platform` of this build.
 pub(crate) fn platform() -> &'static str {
@@ -694,7 +694,7 @@ fn filled(value: &str, own: &[(String, String)], env: &Env) -> String {
 
 /// The variables an env file sets, with the names in them filled in. A file that is not there, is not a
 /// plain file or cannot be read sets none.
-fn env_file(file: &str, env: &Env) -> Vars {
+pub(crate) fn env_file(file: &str, env: &Env) -> Vars {
     if !fs::metadata(file).is_ok_and(|m| m.is_file()) {
         return Vars::new();
     }

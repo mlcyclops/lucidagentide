@@ -103,9 +103,9 @@ pub struct SandboxCtx {
     /// omp's daemon folders ([`daemon::folders`]), which the child is kept from: bubblewrap puts an empty
     /// folder over each, Seatbelt denies their use. The passthrough leaves them.
     pub daemon_folders: Vec<String>,
-    /// The token files of the daemons a variable names ([`daemon::tokens`]), which the child is kept from:
-    /// bubblewrap puts `/dev/null` over each that is a file at the start, Seatbelt denies their use by name.
-    pub daemon_tokens: Vec<String>,
+    /// A folder a variable puts omp's daemon in that the sandbox cannot keep the child from
+    /// ([`daemon::elsewhere`]): a refusal under bubblewrap and Seatbelt.
+    pub daemon_elsewhere: Option<String>,
     /// The folder of the session's own daemon ([`daemon::prepare`], macOS), which the child may use. `None`:
     /// under Seatbelt omp has no daemon and refuses services. Bubblewrap does not read it.
     pub daemon_dir: Option<String>,
@@ -531,6 +531,22 @@ pub fn wrap_for_profile(
     if let Some(path) = ctx.hidden.iter().find(|p| !hideable(p)) {
         return refuse(&format!(
             "{path} cannot be hidden: only a regular file named by an absolute path without a slash at its end can - refusing to start"
+        ));
+    }
+    if let Some(dir) = ctx.daemon_elsewhere.as_ref().filter(|_| backend.isolates()) {
+        return refuse(&format!(
+            "OMP_DAEMON_DIR sets omp's daemon folder to {dir}, in the environment or in one of omp's env files. A contained session can be kept from that daemon only in its usual place: remove the setting to start - refusing to start"
+        ));
+    }
+    // A cover follows a link, so it must end in a folder of this name and not on another one.
+    let linked = ctx.daemon_folders.iter().find(|folder| {
+        let run = Path::new("run").join(folders::basename(folder));
+        !Path::new(&real_place(folder)).ends_with(run)
+    });
+    if let Some(folder) = linked.filter(|_| backend.isolates()) {
+        let real = real_place(folder);
+        return refuse(&format!(
+            "omp's daemon folder {folder} is a link to another folder ({real}), which cannot be hidden in its place: remove the link to start - refusing to start"
         ));
     }
     let mut ctx = Cow::Borrowed(ctx);

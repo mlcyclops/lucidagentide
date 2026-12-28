@@ -6,7 +6,7 @@
 //!
 //! The profile allows everything, then takes away the network (all of it, or all but loopback when a proxy
 //! mediates it), writing to LUCID's own folders and the start folder, all use of omp's daemon folders but the
-//! session's own, of the tokens of other daemons and of the hidden files, and all use of the engine folder.
+//! session's own and of the hidden files, and all use of the engine folder.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -66,8 +66,7 @@ fn own_daemon(ctx: &SandboxCtx) -> Option<String> {
 }
 
 /// The rules of omp's daemon folders: none of the user's can be used, nor the folder that holds the sessions'
-/// own, then the session's own is allowed again. Nor can the token of a daemon that a variable names, whether it
-/// is there or not. No folder above one of these may be renamed.
+/// own, then the session's own is allowed again. No folder above one of these may be renamed.
 fn daemon_rules(caps: ProfileCaps, ctx: &SandboxCtx) -> Vec<String> {
     let contained = join(&[&ctx.home, ".omp/run/contained"]);
     let denied = unique(
@@ -93,17 +92,7 @@ fn daemon_rules(caps: ProfileCaps, ctx: &SandboxCtx) -> Vec<String> {
             lines.push(format!("(allow network-outbound (subpath {own}))"));
         }
     }
-    let tokens = unique(
-        ctx.daemon_tokens
-            .iter()
-            .flat_map(|t| [t.clone(), real_place(t)]),
-    );
-    lines.extend(
-        tokens
-            .iter()
-            .map(|n| format!("(deny file* (literal {}))", quoted(n))),
-    );
-    lines.extend(keep_in_place(&[denied, tokens].concat()));
+    lines.extend(keep_in_place(&denied));
     lines
 }
 

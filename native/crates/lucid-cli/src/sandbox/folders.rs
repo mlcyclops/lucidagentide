@@ -62,7 +62,7 @@ pub(crate) fn dirname(path: &str) -> &str {
 }
 
 /// Node's `posix.basename`.
-fn basename(path: &str) -> &str {
+pub(crate) fn basename(path: &str) -> &str {
     let name = path.trim_end_matches('/');
     name.rfind('/')
         .and_then(|i| name.get(i + 1..))

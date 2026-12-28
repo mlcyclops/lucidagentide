@@ -141,7 +141,7 @@ fn engine_ctx(workspace: String, home: String) -> SandboxCtx {
         hidden: Vec::new(),
         engine_files: None,
         daemon_folders: Vec::new(),
-        daemon_tokens: Vec::new(),
+        daemon_elsewhere: None,
         daemon_dir: None,
     }
 }
@@ -291,7 +291,7 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
         hidden: Vec::new(),
         engine_files: None,
         daemon_folders: Vec::new(),
-        daemon_tokens: Vec::new(),
+        daemon_elsewhere: None,
         daemon_dir: None,
     };
     let omp = |file: &str| {
@@ -338,7 +338,7 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
         hidden: Vec::new(),
         engine_files: None,
         daemon_folders: Vec::new(),
-        daemon_tokens: Vec::new(),
+        daemon_elsewhere: None,
         daemon_dir: None,
     };
     for (program, starts) in [("home/bin/omp", false), ("other/omp", true)] {
@@ -468,7 +468,7 @@ fn one_folder_spelled_two_ways_has_one_cover() {
 
 /// The context of a start with the home folder `home` and the variables `env`, after the launcher's own step.
 fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
-    assert_eq!(daemon::prepare(home, "linux"), None, "Linux: none");
+    assert_eq!(daemon::prepare(env, home, "linux"), None, "Linux: none");
     SandboxCtx {
         workspace: workspace.to_owned(),
         start_folder: None,
@@ -478,45 +478,35 @@ fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
         read_only: Vec::new(),
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: daemon::folders(home),
-        daemon_tokens: daemon::tokens(env, home),
+        daemon_folders: daemon::folders(env, home),
+        daemon_elsewhere: daemon::elsewhere(env, home),
         daemon_dir: None,
     }
 }
 
-// The token of a daemon that only the user's env file names is not read, also not through a second name of the
-// home folder that a path of the start brings in; nor is the user's through a workspace that is a link to it.
+// The user's daemon folder is not read through a second name of the home folder that a path of the start brings
+// in, nor through a workspace that is a link to it.
 #[test]
-fn the_token_is_not_read_by_way_of_an_env_file_a_second_name_or_a_linked_workspace() {
+fn the_daemon_folder_is_hidden_by_way_of_a_second_name_and_a_linked_workspace() {
     use std::os::unix::fs::symlink;
     let Some(resolution) = bwrap() else { return };
     let root = scratch("daemon-ways");
     let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
-    for dir in ["disk/u/mine/d", "disk/u/.omp/run/daemon", "ws"] {
+    for dir in ["disk/u/.omp/run/daemon", "ws"] {
         std::fs::create_dir_all(root.join(dir)).expect("folder");
     }
     let home = at("disk/u");
-    let named = at("disk/u/mine/d/token");
-    let token = at("disk/u/.omp/run/daemon/token");
-    for file in [&named, &token] {
-        std::fs::write(file, "host").expect("token");
-    }
-    std::fs::write(at("disk/u/.env"), format!("OMP_DAEMON_DIR={home}/mine/d\n")).expect("env file");
+    std::fs::write(at("disk/u/.omp/run/daemon/token"), "host").expect("token");
     symlink(at("disk"), at("second")).expect("link");
     symlink(at("disk/u/.omp/run/daemon"), at("to-daemon")).expect("link");
 
     let ctx = daemons_of(&home, &at("ws"), &Env::new());
-    let read = |file: &str, more: &[&str]| {
-        shell(&resolution, &ctx, &format!("grep -q host '{file}'"), more)
-    };
-    assert!(!read(&named, &[]), "the token the env file names");
     // The path among the arguments mounts the folder above the home folder under its second name.
     let notes = at("second/notes.md");
-    let there = format!("test -e '{}'", at("second/u/mine/d/token"));
+    let there = format!("test -d '{}'", at("second/u/.omp/run/daemon"));
     assert!(shell(&resolution, &ctx, &there, &[&notes]), "shown");
-    for second in ["second/u/mine/d/token", "second/u/.omp/run/daemon/token"] {
-        assert!(!read(&at(second), &[&notes]), "{second}");
-    }
+    let read = format!("grep -q host '{}'", at("second/u/.omp/run/daemon/token"));
+    assert!(!shell(&resolution, &ctx, &read, &[&notes]), "second name");
 
     let linked = daemons_of(&home, &at("to-daemon"), &Env::new());
     let through = format!("grep -q host '{}'", at("to-daemon/token"));
@@ -527,62 +517,65 @@ fn the_token_is_not_read_by_way_of_an_env_file_a_second_name_or_a_linked_workspa
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// A variable that names LUCID's folder, the home folder or the workspace takes nothing from the session but a
-// file `token` there; one that names the default folder takes nothing at all.
+// A root that only the user's env file names is hidden whole, so a token the host's daemon makes there after the
+// session started is not read either.
 #[test]
-fn a_value_that_names_a_folder_the_session_needs_hides_only_its_token() {
+fn a_root_an_env_file_names_is_hidden_also_from_a_token_made_after_the_start() {
     let Some(resolution) = bwrap() else { return };
-    let root = scratch("daemon-values");
+    let root = scratch("daemon-env-file");
     let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
     let (home, workspace) = (at("home"), at("ws"));
-    let lucid = at("home/lucid");
-    for dir in [&home, &workspace, &lucid] {
+    for dir in [&home, &workspace] {
         std::fs::create_dir_all(dir).expect("folder");
-        std::fs::write(format!("{dir}/token"), "host").expect("token");
-        std::fs::write(format!("{dir}/other"), "other").expect("file");
     }
-    let start = |value: Option<&str>| {
-        let env: Env = value
-            .map(|v| ("OMP_DAEMON_DIR".to_owned(), v.to_owned()))
-            .into_iter()
-            .collect();
-        SandboxCtx {
-            install_roots: vec![lucid.clone()],
-            ..daemons_of(&home, &workspace, &env)
+    std::fs::write(at("home/.env"), "PI_CONFIG_DIR=.pi\n").expect("env file");
+    let ctx = daemons_of(&home, &workspace, &Env::new());
+    let token = at("home/.pi/run/daemon/token");
+    // The session says it is up, waits for the host, then looks.
+    let script = format!(
+        "touch '{workspace}/up'; while [ ! -e '{workspace}/made' ]; do sleep 0.02; done; test -d '{home}/.pi/run/daemon' && ! test -e '{token}'"
+    );
+    std::thread::scope(|scope| {
+        let session = scope.spawn(|| shell(&resolution, &ctx, &script, &[]));
+        while !Path::new(&at("ws/up")).exists() && !session.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-    };
-    let args = |ctx: &SandboxCtx| {
+        std::fs::write(&token, "host").expect("token");
+        std::fs::write(at("ws/made"), "").expect("mark");
+        assert!(session.join().expect("session"), "the token is seen");
+    });
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// A variable that puts the daemon outside the hidden folders starts nothing; one that names its usual place
+// starts.
+#[test]
+fn a_daemon_folder_elsewhere_is_refused() {
+    let Some(resolution) = bwrap() else { return };
+    let root = scratch("daemon-elsewhere");
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    let (home, workspace) = (at("home"), at("ws"));
+    for dir in [&home, &workspace] {
+        std::fs::create_dir_all(dir).expect("folder");
+    }
+    let decide = |dir: String| {
+        let env = Env::from([("OMP_DAEMON_DIR".to_owned(), dir)]);
+        let ctx = daemons_of(&home, &workspace, &env);
         let argv = ["/bin/true".to_owned()];
-        match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, ctx, &resolution) {
-            SandboxDecision::Spawn { plan, .. } => plan.args,
-            other => panic!("not a start: {other:?}"),
-        }
+        wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution)
     };
-    let plain = args(&start(None));
-    for folder in [&lucid, &home, &workspace] {
-        let ctx = start(Some(folder));
-        let token = format!("{folder}/token");
-        let mut with = args(&ctx);
-        let null = ["--ro-bind", "/dev/null", &token];
-        let added = with
-            .windows(3)
-            .position(|w| w == null)
-            .expect("over the token");
-        with.drain(added..added + 3);
-        assert_eq!(with, plain, "{folder}");
-        let sh = |script: String| shell(&resolution, &ctx, &script, &[]);
-        assert!(!sh(format!("grep -q host '{token}'")), "{token}");
-        assert!(sh(format!("grep -q other '{folder}/other'")), "{folder}");
+    let elsewhere = at("home/custom");
+    match decide(elsewhere.clone()) {
+        SandboxDecision::Refuse { reason } => assert!(
+            reason.starts_with(&format!(
+                "OMP_DAEMON_DIR sets omp's daemon folder to {elsewhere},"
+            )),
+            "{reason}"
+        ),
+        other => panic!("not a refusal: {other:?}"),
     }
-    // The default folder, which is hidden whole, stays the session's own empty folder.
-    let dir = format!("{home}/.omp/run/daemon");
-    std::fs::write(format!("{dir}/token"), "host").expect("token");
-    let ctx = start(Some(&dir));
-    assert_eq!(args(&ctx), plain);
-    let own = format!("echo mine > '{dir}/token' && grep -q mine '{dir}/token'");
-    assert!(shell(&resolution, &ctx, &own, &[]), "its own");
-    let now = std::fs::read_to_string(format!("{dir}/token")).expect("token");
-    assert_eq!(now, "host");
+    let usual = decide(at("home/.omp/run/daemon"));
+    assert!(matches!(usual, SandboxDecision::Spawn { .. }), "{usual:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -605,7 +598,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         hidden: vec![format!("{}/secret", path("home"))],
         engine_files: None,
         daemon_folders: Vec::new(),
-        daemon_tokens: Vec::new(),
+        daemon_elsewhere: None,
         daemon_dir: None,
     };
     std::fs::write(&ctx.hidden[0], "secret").expect("write");

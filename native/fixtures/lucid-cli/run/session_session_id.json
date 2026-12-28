@@ -7,10 +7,10 @@
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
    "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
-   "harness/runs/sandbox_exec.ts": "12c48b4bda5b061ebc5640a9d62e3e36d5739416",
+   "harness/runs/sandbox_exec.ts": "ad38707b267cf24b724cea5caae83a77c18b5d63",
    "desktop/master_extensions.ts": "6e3c06b7271f80f7fdbda157e75a14c815d28a87",
    "desktop/omp_bin.ts": "477365f2c94e7014bfb13a8ef624f7c5c09c75d8",
-   "desktop/start_folder.ts": "65a85132a4be06be976ace4bbb4bae80e388b325"
+   "desktop/start_folder.ts": "f3a02f946b84b9d13f4df4dee4c45fe1686dadc7"
   }
  },
  "mode": "session_session_id",

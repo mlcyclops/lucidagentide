@@ -46,7 +46,7 @@ async function build(): Promise<string> {
     { name: "AppImage", profile: "trusted-local", argv: ["/tmp/.mount_LucidAbCd/resources/runtimes/bun", "/tmp/.mount_LucidAbCd/resources/repo/cli.js"], ctx: { workspace: ws, home, startFolder: start, installRoots: ["/tmp/.mount_LucidAbCd", `${home}/Apps/Lucid.AppImage`], proxy: http } },
     { name: "names that need escaping", profile: "trusted-local", argv: ["/opt/omp", "two words", ""], ctx: { workspace: `${G}/work/a "b"\\c\té`, home, startFolder: `${home}/start "x"`, installRoots: [`${home}/lucid "q"\\z`], proxy: http } },
     // `env`: the variables set while this one is built. The state folder is not there, so it is no root of omp's.
-    { name: "daemon folders by variables", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo], proxy: http }, env: { PI_CONFIG_DIR: ".pi", OMP_DAEMON_DIR: `${G}/srv/d`, XDG_STATE_HOME: `${G}/state` } },
+    { name: "daemon folders by variables", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo], proxy: http }, env: { PI_CONFIG_DIR: ".pi", XDG_STATE_HOME: `${G}/state` } },
   ];
   const which = () => true;
   // `i` with the plans of both backends, built while its `env` is set.
@@ -117,17 +117,25 @@ async function build(): Promise<string> {
   const refusals = [
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["container-local"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
-  ].map((d) => d.reason);
+  ].map((d) => d.reason) as unknown[];
+  // A variable that puts omp's daemon elsewhere, under an isolating backend: `env` is set while it is decided.
+  const elsewhere = { ctx: { workspace: ws, home }, env: { OMP_DAEMON_DIR: `${G}/srv/d` } };
+  Object.assign(process.env, elsewhere.env);
+  try {
+    refusals.push({ ...elsewhere, reason: sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["trusted-local"], ctx: elsewhere.ctx, resolution: { ok: true, backend: new sb.BwrapBackend(which, which), disclosed: false } }).reason });
+  } finally {
+    delete process.env.OMP_DAEMON_DIR;
+  }
   // A layout with links, which is made on disk so the real paths differ from the names: the home folder is a link,
   // the program is a link to a file elsewhere in the home folder, LUCID's folder is named by a link too, and one
   // workspace lies inside the home folder by its real path. The folder is fixed, so the Rust test makes the same
-  // one; it holds only empty folders, links and two empty files, and is left in place. Linux only: elsewhere /tmp
+  // one; it holds only empty folders, links and an empty file, and is left in place. Linux only: elsewhere /tmp
   // has another real path.
   const L = "/tmp/lucid-cli-sandbox-links";
   // For `covered` below: a key folder in the engine folder with a link to it, a home with a file where the engine
   // folder goes, and one with a link there.
-  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "disk/u/custom", "ws", "disk/u/.lucid-engine/0123456789abcdef", "file-home", "link-home"]) mkdirSync(join(L, dir), { recursive: true });
-  for (const file of ["disk/u/tools/omp", "file-home/.lucid-engine", "disk/u/custom/token"]) if (!existsSync(join(L, file))) writeFileSync(join(L, file), "");
+  for (const dir of ["disk/u/src/lucid", "disk/u/tools", "disk/u/proj", "disk/u/.bun/bin", "disk/u/start", "ws", "disk/u/.lucid-engine/0123456789abcdef", "file-home", "link-home"]) mkdirSync(join(L, dir), { recursive: true });
+  for (const file of ["disk/u/tools/omp", "file-home/.lucid-engine"]) if (!existsSync(join(L, file))) writeFileSync(join(L, file), "");
   for (const [to, at] of [["disk/u", "home"], ["disk/u/src/lucid", "lucid"], ["../../tools/omp", "disk/u/.bun/bin/omp"], ["disk/u/.lucid-engine/0123456789abcdef", "inside"], ["../disk/u/tools", "link-home/.lucid-engine"], ["disk", "disk-link"]]) {
     try { symlinkSync(to, join(L, at)); } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
   }
@@ -145,8 +153,6 @@ async function build(): Promise<string> {
   // then mounts: the home folder is seen there too.
   const second = `${L}/disk/u`;
   linked.push(planned({ name: "a path through a second name", ctx: { workspace: `${L}/ws`, home: second, startFolder: `${second}/start`, installRoots: [`${second}/src/lucid`] }, argv: ["/opt/omp", `${L}/disk-link/notes.md`] }, PROFILE_CAPS["trusted-local"]));
-  // A variable places a daemon in a folder of its own: its token is covered at each of its names.
-  linked.push(planned({ name: "a token elsewhere", ctx: { workspace: `${L}/disk/u/proj`, home: linkedHome, startFolder: `${linkedHome}/start`, installRoots: [`${L}/disk/u/src/lucid`] }, argv: ["/opt/omp", "acp"], env: { OMP_DAEMON_DIR: `${L}/home/custom` } }, PROFILE_CAPS["trusted-local"]));
   // Starts over a home folder that is on disk, which holds the folder of the engines' token files (ADR-R014): what
   // wrapForProfile decides for bwrap, Seatbelt and AppContainer, in the same layout. The home folder is named through
   // its link and by its real path; one home has a file where the engine folder goes, one a link, one is not there.

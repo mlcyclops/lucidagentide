@@ -126,29 +126,6 @@ fn the_comparison_calls_a_seatbelt_profile_looser_for_each_way_it_can_be() {
     }
 }
 
-// A token of another daemon: `/dev/null` over it that is missing, or that a later mount covers, lets more
-// through, and so does a missing deny of its name.
-#[test]
-fn the_comparison_calls_a_plan_looser_when_a_token_can_be_read() {
-    let null = "--ro-bind /dev/null /home/u/custom/token";
-    let text = BWRAP.replace("--remount-ro", &format!("{null} --remount-ro"));
-    let base = plan("bwrap", &text);
-    let rust = |args: &str| plan("/usr/bin/bwrap", args);
-    assert_eq!(compare(&base, &rust(&text)), Ok(Vec::new()));
-    let covered = BWRAP.replace("--bind-try", &format!("{null} --bind-try"));
-    for args in [BWRAP.to_owned(), covered] {
-        assert!(
-            compare(&base, &rust(&args)).is_err(),
-            "not seen as looser: {args}"
-        );
-    }
-    let deny = "\n(deny file* (literal \"/home/u/custom/token\"))";
-    let text = format!("{PROFILE}{deny}");
-    let base = profile("sandbox-exec", &text);
-    let rust = profile("/usr/bin/sandbox-exec", PROFILE);
-    assert!(compare(&base, &rust).is_err(), "not seen as looser");
-}
-
 // `file*` is reading and writing: a deny of it that is missing, or that denies writing only, lets more through.
 #[test]
 fn the_comparison_reads_a_rule_of_every_file_operation_as_reading_and_writing() {

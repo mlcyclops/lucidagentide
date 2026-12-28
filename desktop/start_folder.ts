@@ -108,7 +108,7 @@ export function userHome(env: Env = process.env): string {
 }
 
 /** The variables an env file sets, with the names in them filled in. */
-function envFile(file: string, env: Env): Env {
+export function envFile(file: string, env: Env): Env {
   let fd: number | undefined;
   try {
     if (!statSync(file).isFile()) return {};
