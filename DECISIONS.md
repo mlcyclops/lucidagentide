@@ -30517,7 +30517,7 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 
 **Consequences.** A user who had moved one of these rows below its default gets what the row says from now on. A tool of an MCP server falls under no row.
 
-## ADR-0867: P-RELEASE.10, a signed Windows build leaves no unsigned PE image and keeps vendor signatures (2026-12-28)
+## ADR-0870: P-RELEASE.10, a signed Windows build leaves no unsigned PE image and keeps vendor signatures (2026-12-28)
 
 **Status:** accepted. Extends ADR-0447 and ADR-0450.
 

@@ -85,7 +85,7 @@ How it behaves:
   Authenticode signatures" step fails the job unless every installer and the
   app exe is `Valid`, signed by `CN=TECHLEAD 187 LLC` and timestamped.
 - **No unsigned PE image, and vendor signatures kept (P-RELEASE.10,
-  ADR-0867):** with any signer configured, the `afterSign` hook in
+  ADR-0870):** with any signer configured, the `afterSign` hook in
   `build/win-signing.cjs` signs every `.dll`, `.node` and `.pyd` that has no
   valid, timestamped signature (native addons such as
   `pi_natives.win32-x64.node`, the Python runtime, whisper.cpp). Smart App

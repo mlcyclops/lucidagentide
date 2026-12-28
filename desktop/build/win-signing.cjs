@@ -43,7 +43,7 @@ const CERTIFICATE_SUBJECT = "CN=TECHLEAD 187 LLC, O=TECHLEAD 187 LLC, L=Sun City
 // the updater would verify nothing.
 const PUBLISHER_NAME = "TECHLEAD 187 LLC";
 
-// P-RELEASE.10 (ADR-0867): the PE files besides .exe that the app loads. electron-builder signs only .exe
+// P-RELEASE.10 (ADR-0870): the PE files besides .exe that the app loads. electron-builder signs only .exe
 // (WinPackager.shouldSignFile). Windows Smart App Control blocks an UNSIGNED image a signed exe loads, and
 // the omp agent died on such PCs with "Failed to load pi_natives native addon for win32-x64":
 // pi_natives.win32-x64.node shipped unsigned beside a signed omp.exe and bun.exe. A .node addon and a
