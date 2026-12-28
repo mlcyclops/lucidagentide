@@ -1469,6 +1469,59 @@ fn a_reply_only_this_program_refuses_stops_the_start_and_names_the_discovery_fil
     assert_eq!(err, "");
 }
 
+#[test]
+fn a_started_engine_whose_health_reply_is_refused_is_ended_and_nothing_starts() {
+    let root = Scratch::new();
+    let engine = Fake::serve(|_| {
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n".to_vec()
+    });
+    let app = root
+        .0
+        .join("config")
+        .join(lucid_cli::data_root::IDE_USER_DATA);
+    std::fs::create_dir_all(&app).expect("app data");
+    std::fs::create_dir_all(root.0.join("repo")).expect("repo");
+    let mut record = engine.discovery(UI);
+    record.record.pid = 4_000_000_000;
+    write_discovery(&root.0.join("repo/template"), &record).expect("write");
+    // As Bun, `/bin/sh` runs the file `run` of the repo: an engine that publishes under its own number,
+    // removes its file when asked to end, and ends by itself after ten seconds.
+    let file = discovery_path(&app, engine.port);
+    let script = format!(
+        "umask 077; f='{}'; trap 'rm \"$f\"; exit 0' TERM; sed \"s/4000000000/$$/\" template > t; mv t \"$f\"; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done\n",
+        file.display()
+    );
+    std::fs::write(root.0.join("repo/run"), script).expect("run");
+    let env = env(&[
+        ("PATH", "/usr/bin:/bin"),
+        ("XDG_CONFIG_HOME", &root.path("config")),
+        ("LUCID_BUN_BIN", "/bin/sh"),
+    ]);
+    let (home, repo) = (root.path("home"), root.path("repo"));
+    let gone = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !file.exists()
+    };
+
+    let mut err = String::new();
+    let attached = lucid_cli::attach::attach_here(&env, &home, &repo, &mut |s| err.push_str(s));
+    let why = attached.expect_err("the session does not start");
+    assert!(why.contains("a reply this program cannot read"), "{why}");
+    assert!(why.ends_with("or start with --no-engine"), "{why}");
+    assert_eq!(err, "");
+    assert!(gone(), "the started engine was not ended");
+
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
+    let out = String::from_utf8_lossy(&out);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("a reply this program cannot read"), "{out}");
+    assert!(gone(), "the started engine was not ended");
+}
+
 // ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
 
 /// What one `job wake` did.
@@ -1902,7 +1955,7 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
     const START: f64 = 1_800_000_000_000.0;
     let golden = golden();
     let rows = list(&golden, "watch");
-    assert_eq!(rows.len(), 60, "the rows of the exporter");
+    assert_eq!(rows.len(), 62, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
@@ -1980,6 +2033,10 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
             "a running entry that is null, then jobs a number",
             "a jobs entry that is a number, then a window",
             "a jobs entry that is a text, then busy",
+            "a job id that is a number, then jobs false",
+            "a fireAt that is false",
+            "a fireAt that is true",
+            "a fireAt that is an empty text",
             "a fireAt that is a text",
             "a fireAt that is an object",
             "a window in a gzip reply",

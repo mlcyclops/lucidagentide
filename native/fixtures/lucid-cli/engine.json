@@ -2593,6 +2593,38 @@
       "left": false
     },
     {
+      "name": "a job id that is a number, then jobs false",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 62\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{\"id\":5,\"lastOutcome\":\"waiting\"}]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":false}}"
+      ],
+      "code": 1,
+      "looks": 2,
+      "left": false
+    },
+    {
+      "name": "a job without an id, then one without",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 1800000000000
+        }
+      },
+      "replies": [
+        "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{}]}}",
+        "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"ok\":true,\"data\":{\"jobs\":[{}]}}"
+      ],
+      "code": 0,
+      "looks": 1,
+      "left": false
+    },
+    {
       "name": "a fireAt that is false",
       "wake": {
         "ok": true,
