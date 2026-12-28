@@ -393,3 +393,129 @@ mod argv {
         }
     }
 }
+
+/// The words of a list in `omp_start.ts`: strings, `...NAME` of another list, and `graph` for the code
+/// graph tools.
+fn session_list(source: &str, expression: &str, graph: &[&str]) -> Vec<String> {
+    let Some(inner) = expression.trim().strip_prefix('[') else {
+        let name = expression.trim();
+        let (_, rest) = source
+            .split_once(&format!("\nconst {name}"))
+            .unwrap_or_else(|| panic!("{name} is gone"));
+        let value = rest.split_once('=').expect("a value").1;
+        let list = value.split_once(';').expect("its end").0;
+        return session_list(source, list.trim_end_matches(" as const"), graph);
+    };
+    let inner = inner.strip_suffix(']').expect("the end of a list");
+    let mut out = Vec::new();
+    for item in inner.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        if item == r#"...(o.codeGraph ? ["codegraph_extension"] : [])"# {
+            out.extend(graph.iter().map(|w| (*w).to_owned()));
+        } else if let Some(name) = item.strip_prefix("...") {
+            out.extend(session_list(source, name, graph));
+        } else {
+            let word = item.strip_prefix('"').and_then(|w| w.strip_suffix('"'));
+            out.push(
+                word.unwrap_or_else(|| panic!("not a word: {item}"))
+                    .to_owned(),
+            );
+        }
+    }
+    out
+}
+
+#[test]
+fn the_session_kinds_are_those_of_omp_start() {
+    use lucid_cli::session_args::{
+        Chat, Protecting, SessionKind, SessionStart, agent_session, chat_session, lane_session,
+        session_args, side_session, terminal_session,
+    };
+    let start = source("harness/launcher/omp_start.ts");
+    let chat = between(&start, "export function chatSession(", "\n  };");
+    let block = |name: &str| between(&start, &format!("const {name}: Kind = {{"), "};").to_owned();
+    let none: &[&str] = &[];
+    let with: &[&str] = &["codegraph_extension"];
+    let kinds: [(String, &[&str], SessionKind); 6] = [
+        (
+            chat.to_owned(),
+            none,
+            chat_session(Chat { code_graph: false }),
+        ),
+        (
+            chat.to_owned(),
+            with,
+            chat_session(Chat { code_graph: true }),
+        ),
+        (block("LANE_SESSION"), none, lane_session()),
+        (block("SIDE_SESSION"), none, side_session()),
+        (block("TERMINAL_SESSION"), none, terminal_session()),
+        (block("AGENT_SESSION"), none, agent_session()),
+    ];
+    assert_eq!(
+        start.matches(": Kind = {").count(),
+        4,
+        "another kind of session"
+    );
+    assert_eq!(
+        start.matches("): Kind {").count(),
+        1,
+        "another kind of session"
+    );
+    for (text, graph, kind) in kinds {
+        let (protects, convenience) = text
+            .split_once("protects:")
+            .and_then(|(_, rest)| rest.split_once("convenience:"))
+            .expect("protects and convenience");
+        let protects = session_list(&start, protects.trim().trim_end_matches(','), graph);
+        let convenience = convenience.trim().trim_end_matches('}').trim();
+        let convenience = session_list(&start, convenience.trim_end_matches(','), graph);
+        let ours: Vec<&str> = kind.protects.iter().map(|p| Protecting::name(*p)).collect();
+        assert_eq!(protects, ours);
+        assert_eq!(convenience, kind.convenience);
+    }
+
+    // The order the files register in: `BEFORE`, the loader, the redaction, the guard.
+    let mut order = session_list(&start, "BEFORE", none);
+    order.extend(
+        [
+            "convenience_extensions",
+            "vault_redact_extension",
+            "session_guard_extension",
+        ]
+        .map(str::to_owned),
+    );
+    let trusted = between(&start, "const trusted = [", "\n  ];");
+    assert_eq!(
+        quoted(trusted),
+        [
+            "security_extension",
+            "convenience_extensions",
+            "vault_redact_extension",
+            "vault_redact_extension",
+            "session_guard_extension",
+        ]
+    );
+    let every = [
+        Protecting::McpResultGate,
+        Protecting::Checkin,
+        Protecting::CommitGate,
+        Protecting::AgentTools,
+        Protecting::VaultRedact,
+    ];
+    let args = session_args(
+        &SessionStart {
+            repo: "/r",
+            protects: &every,
+            convenience: &[],
+            agent_tools: Some(&["read"]),
+            configs: &[],
+        },
+        &|_| true,
+    )
+    .expect("starts");
+    let files: Vec<&str> = args
+        .iter()
+        .filter_map(|a| a.strip_prefix("/r/harness/omp/")?.strip_suffix(".ts"))
+        .collect();
+    assert_eq!(files, order);
+}

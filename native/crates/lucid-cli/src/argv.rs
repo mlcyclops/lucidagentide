@@ -84,15 +84,17 @@ pub const NO_VALUE: [&str; 39] = [
     "--restore",
 ];
 
+/// Whether `arg`, as the argument before another one, is an option that may take it as its value.
+fn may_take(arg: &str) -> bool {
+    arg.starts_with('-') && arg != "--" && !arg.contains('=') && !NO_VALUE.contains(&arg)
+}
+
 /// Where omp stops reading options in the user's arguments. A `--` ends them, unless the argument before
 /// it is an option that may take it as its value (`--model -- -e x`: omp reads on after the `--`). An
 /// option counts as one that may, unless it holds its value (`--model=x`), is one of omp's options without a value, or is
 /// itself a `--` that was taken as a value: an option this program does not know moves the end later,
 /// never earlier.
 pub fn options_end(args: &[String]) -> usize {
-    let may_take = |a: &String| {
-        a.starts_with('-') && a != "--" && !a.contains('=') && !NO_VALUE.contains(&a.as_str())
-    };
     (0..args.len())
         .find(|&i| args[i] == "--" && !(i > 0 && may_take(&args[i - 1])))
         .unwrap_or(args.len())
@@ -195,15 +197,20 @@ pub struct SessionArgv<'a> {
 /// The omp arguments of the session in a terminal: the session's extensions with LUCID's look, the
 /// policy, then the user's arguments. With an engine the extensions are the engine session's and the
 /// policy is the desktop chat's. The prompt cache settings always load, the browser approval only with
-/// the browser extension, the quiet start only with the welcome. When the user names settings files
-/// before [`options_end`], LUCID's session settings follow there once more, because the last file wins.
+/// the browser extension, the quiet start only with the welcome. When the user names settings files,
+/// LUCID's session settings follow the user's options once more, because the last file wins.
 ///
 /// # Errors
-/// [`SessionRefusal`] when a protecting file is missing.
+/// [`SessionRefusal`], and no session is started, when the user's options name settings and the end of
+/// the options is not certain ([`settings_end_uncertain`], exit code 2), or when a protecting file is
+/// missing.
 pub fn build_session_args(
     o: &SessionArgv<'_>,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, SessionRefusal> {
+    if settings_end_uncertain(o.passthru) {
+        return Err(SessionRefusal::usage(SETTINGS_END_REFUSAL));
+    }
     let a = assets(o.repo);
     let end = options_end(o.passthru);
     let terminal = terminal_session();
@@ -254,6 +261,22 @@ pub fn foreign_extension_flag(passthru: &[String]) -> Option<&'static str> {
     passthru[..options_end(passthru)]
         .iter()
         .find_map(|x| EXTENSION_FLAGS.into_iter().find(|f| is_flag(x, f)))
+}
+
+/// What the user reads for [`settings_end_uncertain`].
+const SETTINGS_END_REFUSAL: &str = "LUCID's own settings have to be the last ones omp reads, and with --config among these arguments it cannot tell where they would go: where omp stops reading options is not certain. Put options that take a value before --config, and use `--` only right after a value.";
+
+/// Whether the user's options name settings (`--config`) while the place where omp stops reading
+/// options is not certain: a `--` follows an option that may take it as its value, the last argument
+/// is such an option, or an argument starts with `--=`. LUCID's settings have to follow the user's and
+/// still be read as settings, and there is then no place that is certain to be both.
+pub fn settings_end_uncertain(passthru: &[String]) -> bool {
+    let end = options_end(passthru);
+    let options = &passthru[..end];
+    options.iter().any(|x| is_flag(x, "--config"))
+        && (end != passthru_end(passthru)
+            || options.last().is_some_and(|x| may_take(x))
+            || options.iter().any(|x| x.starts_with("--=")))
 }
 
 /// What the user reads for [`foreign_extension_flag`], without the program's prefix and line end.
@@ -678,19 +701,36 @@ mod tests {
             foreign_extension_flag(&list(&["--append-system-prompt", "--", "--hook=/x.ts"])),
             Some("--hook")
         );
-        // The user's settings after such a `--` are settings to omp, so LUCID's follow them.
-        let args = session(&["--model", "--", "--config", "/mine.yml"], None);
-        assert_eq!(
-            args[args.len() - 6..],
-            [
-                "--model".to_owned(),
-                "--".to_owned(),
-                "--config".to_owned(),
-                "/mine.yml".to_owned(),
-                "--config".to_owned(),
-                session_config()
-            ]
-        );
+        // The user's settings where no place is certain to be after them and still be read as settings:
+        // no session is started.
+        for uncertain in [
+            &["--model", "--", "--config", "/mine.yml"][..],
+            &["--config", "/mine.yml", "--plan", "--", "x"][..],
+            &["--config", "/mine.yml", "-", "--"][..],
+            &["--config", "/mine.yml", "--lucid-extensions", "--"][..],
+            &["--config", "/mine.yml", "--=x"][..],
+            &["--config=/mine.yml", "--="][..],
+            &["--config", "/mine.yml", "--model"][..],
+            &["--config"][..],
+        ] {
+            let passthru = list(uncertain);
+            let o = SessionArgv {
+                passthru: &passthru,
+                ..PLAIN
+            };
+            let refusal = build_session_args(&o, &all).expect_err("no start");
+            assert_eq!(refusal.to_string(), SETTINGS_END_REFUSAL, "{uncertain:?}");
+            assert_eq!(refusal.exit_code(), 2);
+        }
+        for certain in [
+            &["--config", "/mine.yml", "--", "x"][..],
+            &["--config", "/mine.yml", "-p", "--", "--plan", "--"][..],
+            &["--config=/mine.yml"][..],
+            &["--model", "--", "x"][..],
+            &["--=x"][..],
+        ] {
+            assert!(!settings_end_uncertain(&list(certain)), "{certain:?}");
+        }
     }
 
     #[test]
