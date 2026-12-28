@@ -36,7 +36,8 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
 use crate::egress_policy::{
-    EgressDecision, EgressVerdict, EgressVia, clamp_egress, extract_host, is_ip_literal,
+    EgressDecision, EgressStore, EgressVerdict, EgressVia, always_asks, clamp_egress, extract_host,
+    is_ip_literal,
 };
 use crate::jsutil::js_trim;
 use crate::managed_config::PolicyList;
@@ -225,6 +226,9 @@ pub fn live_decide(ctx: WhitelistContext) -> Decide {
 /// takes a list entry as written: an entry of `allowHosts` or of the organization's `allowedHosts` opens the host it
 /// spells out, and a whitelist entry is an IPv4 address or block, a name or `*.name`. A whitelist entry that names the
 /// host only when read more loosely is left out, so the decision goes on to the next rule, as it does there.
+///
+/// A name that `allowHosts` spells out is decided by the name alone, whatever address it has, as
+/// `harness/runs/egress_proxy.ts` decides it.
 pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> EgressDecision {
     let url = if host.contains(':') {
         format!("https://[{host}]/")
@@ -245,11 +249,27 @@ pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> E
     } else {
         lists
     };
-    let decision = decide_resolved(&url, lists, addresses);
+    let judged = if listed_name(host, lists) {
+        &[]
+    } else {
+        addresses
+    };
+    let decision = decide_resolved(&url, lists, judged);
     if decision.verdict == EgressVerdict::Allow && !tools_gate_allows(host, decision.via, lists) {
         return EgressDecision::new(EgressVerdict::Prompt, EgressVia::Host);
     }
     decision
+}
+
+/// Whether `allowHosts` holds `host` as it is spelled, and neither the always-ask list nor the organization takes it
+/// back. A subdomain, another spelling of an entry and an address a listed name has are not that name.
+fn listed_name(host: &str, lists: Lists<'_>) -> bool {
+    let held = |store: &EgressStore| store.allow_hosts.iter().any(|h| h == host);
+    if !held(lists.egress) {
+        return false;
+    }
+    let egress = clamp_egress(lists.egress, lists.managed);
+    held(&egress) && !always_asks(&egress, host)
 }
 
 /// Whether `desktop/egress_policy.ts` allows `host` too. The tools of a session the lucid CLI starts are gated by that

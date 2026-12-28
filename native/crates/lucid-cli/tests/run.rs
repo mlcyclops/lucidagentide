@@ -285,14 +285,17 @@ fn the_refusals_that_need_no_scanner_failure_exit_1_2_and_127() {
         )
     );
     // An omp that cannot be run: exit 127 with this program's line. Inside a sandbox it is the sandbox
-    // program that cannot run it, and says so with its own exit code.
+    // program that cannot run it, and says so with its own exit code, which is handed on: 1 from bwrap,
+    // 71 from sandbox-exec.
     let unusable = world.root.join("omp-not-a-program");
     std::fs::write(&unusable, "").expect("file");
     let (code, stdout, lines) = run(world.lucid().env("LUCID_OMP_ONLY", &unusable));
     assert_eq!(stdout, "");
     let line = lines.last().expect("a line");
-    if line.starts_with("bwrap: ") || line.starts_with("sandbox-exec: ") {
+    if line.starts_with("bwrap: ") {
         assert_eq!(code, Some(1), "{lines:?}");
+    } else if line.starts_with("sandbox-exec: ") {
+        assert_eq!(code, Some(71), "{lines:?}");
     } else {
         assert_eq!(code, Some(127), "{lines:?}");
         assert!(
