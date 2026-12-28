@@ -443,7 +443,13 @@ Deviations from the TypeScript:
   - A discovery file this program does not judge and the TypeScript may: over 64 KiB, a process number past 32 bits,
     a `startedAt` that is no ISO time as the engine writes it (no order between such files is guessed), or a number
     past a double or nesting past 128 in a file that names a `port` and a `token`
-    (`engine_discovery::unread_discoveries`).
+    (`engine_discovery::unread_discoveries`). It counts only when what listens at the port it names answers a health
+    check with `HTTP/1.` within two seconds; otherwise, and when no port is found in it (a file over 4 MiB
+    included), the file is left alone.
+- A headless engine for a session that exits or never answers ends the session when it was started on a Bun named by
+  `LUCID_BUN_BIN` or found on PATH; the sentence names the reason, `LUCID_BUN_BIN` and `--no-engine`. The TypeScript
+  starts its engine on the Bun it runs on, and goes on without one only when that engine fails. On
+  `bin/lucid-engine` or the Bun beside the repo this program goes on the same way. `job wake` exits 1 in every case.
 - Such a sign counts when it comes before the engine that would be joined, in an earlier folder or a newer file, or
   when there is none to join. A file that cannot be read has no date and counts as the newest of its folder.
 - A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. The
@@ -459,7 +465,7 @@ Deviations from the TypeScript:
   full path (`data_root::relative_value`): a session that wants the engine does not start, and `job wake` starts no
   engine. No folder stands in for the one it names. The TypeScript reads the relative path from the working folder.
 - A headless engine the program started whose health reply it does not accept is ended at once: the session does not
-  start, and `job wake` exits 1. An engine that never answers is waited for as in the TypeScript.
+  start, and `job wake` exits 1. An engine that never answers is waited for as long as in the TypeScript.
 - A headless engine for a session is started without `BUN_OPTIONS`.
 - `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
   whatever caps and job ids the engine names.

@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
-use serde::de::IgnoredAny;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 #[cfg(unix)]
 use crate::proc::run_bounded;
@@ -447,25 +447,26 @@ fn list_newest_first<T>(
     out
 }
 
-/// The token files of `dir` this reader does not judge and the TypeScript may read: longer than 64 KiB,
-/// a process number past 32 bits, a `startedAt` that is no ISO time (so it has no place in the order),
-/// or JSON this reader cannot hold that names a `port` and a `token`.
-pub fn unread_discoveries(dir: &Path) -> Vec<PathBuf> {
+/// The token files of `dir` this reader does not judge and the TypeScript may read, each with the port
+/// it names: longer than 64 KiB, a process number past 32 bits, a `startedAt` that is no ISO time (so it
+/// has no place in the order), or JSON this reader cannot hold that names a `port` and a `token`. A file
+/// with no port to be found, one over 4 MiB included, is not among them.
+pub fn unread_discoveries(dir: &Path) -> Vec<(PathBuf, u16)> {
     open_named(dir, "engine-discovery-", Trust::OwnerOnly)
         .into_iter()
         .filter_map(|(path, file)| {
-            // One too long to look through counts.
-            let unread = fsio::read_capped(file, LOOSE_CAP).map_or(true, |t| only_refused_here(&t));
-            unread.then_some(path)
+            let text = fsio::read_capped(file, LOOSE_CAP).ok()?;
+            Some((path, port_refused_here(&text)?))
         })
         .collect()
 }
 
-/// Whether `raw`, which is a whole file, is refused here and may be a token file to the TypeScript.
-fn only_refused_here(raw: &str) -> bool {
+/// The port `raw`, which is a whole file, names, when the file is refused here and may be a token file to
+/// the TypeScript.
+fn port_refused_here(raw: &str) -> Option<u16> {
     if let Some(d) = parse_discovery(raw) {
-        return !is_iso_time(&d.record.started_at)
-            || u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
+        let long = u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
+        return (long || !is_iso_time(&d.record.started_at)).then_some(d.record.port);
     }
     match json::parse(raw) {
         Ok(Value::Object(mut d)) => {
@@ -473,18 +474,21 @@ fn only_refused_here(raw: &str) -> bool {
                 .get("pid")
                 .and_then(Value::as_f64)
                 .is_some_and(|p| p > f64::from(u32::MAX) && p.fract() == 0.0);
-            wide && {
-                d.insert("pid".to_owned(), Value::from(1));
-                parse_discovery(&Value::Object(d).to_string()).is_some()
+            if !wide {
+                return None;
             }
+            d.insert("pid".to_owned(), Value::from(1));
+            parse_discovery(&Value::Object(d).to_string()).map(|d| d.record.port)
         }
         // A number past a double, or nesting past 128: whole objects to `JSON.parse`.
         Err(json::Error::Unheld(_)) => {
-            json::from_slice::<BTreeMap<String, Option<IgnoredAny>>>(raw.as_bytes())
-                .is_ok_and(|d| d.contains_key("port") && d.contains_key("token"))
+            let d = json::from_slice::<BTreeMap<String, Box<RawValue>>>(raw.as_bytes()).ok()?;
+            d.get("token")?;
+            let port = serde_json::from_str::<Value>(d.get("port")?.get()).ok()?;
+            u16::try_from(positive_int(Some(&port))?).ok()
         }
         // Not an object, or `JSON.parse` throws too.
-        Ok(_) | Err(_) => false,
+        Ok(_) | Err(_) => None,
     }
 }
 

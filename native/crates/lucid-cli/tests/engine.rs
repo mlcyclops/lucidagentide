@@ -1227,6 +1227,78 @@ fn a_session_that_cannot_start_an_engine_does_not_start() {
 }
 
 #[test]
+fn a_file_this_program_does_not_judge_stops_the_start_only_beside_an_http_answer() {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
+    let free_port = free.local_addr().expect("address").port();
+    drop(free);
+    let ssh = Fake::serve(|_| b"SSH-2.0-OpenSSH_9.9\r\n".to_vec());
+    let web = Fake::fixed(404, &json!({}));
+    for kind in ["undated", "long", "wide pid", "big number", "deep"] {
+        for (port, refused) in [(free_port, false), (ssh.port, false), (web.port, true)] {
+            let dir = Scratch::new();
+            let mut left = web.discovery(UI);
+            left.record.port = port;
+            folder_file(&dir.0, kind, 0, &left);
+            let found = find_engine(&dir.dir());
+            assert_eq!(found.is_err(), refused, "{kind} on port {port}");
+            assert!(
+                discovery_path(&dir.0, port).exists(),
+                "{kind} is left alone"
+            );
+        }
+    }
+}
+
+/// What a session gets whose own engine exits at once, on the Bun that `env` and the install `repo` give.
+fn session_beside_an_exiting_bun(root: &Scratch, env: &Env) -> (Result<bool, String>, String) {
+    let repo = root.path("install/repo");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let mut err = String::new();
+    let attached = attach_here(env, &root.path("home"), &repo, &mut |s| err.push_str(s));
+    (attached.map(|a| a.is_some()), err)
+}
+
+/// A link to a program that exits and runs no engine, under the name of a Bun.
+fn exiting_bun(root: &Scratch, folder: &str) -> String {
+    std::fs::create_dir_all(root.path(folder)).expect("folder");
+    let bun = root.path(&format!("{folder}/bun"));
+    std::os::unix::fs::symlink("/bin/true", &bun).expect("link");
+    bun
+}
+
+#[test]
+fn an_own_engine_that_exits_on_a_named_bun_or_one_from_path_ends_the_session() {
+    let root = Scratch::new();
+    exiting_bun(&root, "bin");
+    for (name, value) in [
+        ("LUCID_BUN_BIN", "/bin/true".to_owned()),
+        ("PATH", root.path("bin")),
+    ] {
+        let env = env(&[("HOME", &root.path("home")), (name, &value)]);
+        let (attached, err) = session_beside_an_exiting_bun(&root, &env);
+        let why = attached.expect_err(name);
+        assert!(why.contains("the headless engine exited (code 0)"), "{why}");
+        assert!(why.contains("set LUCID_BUN_BIN"), "{why}");
+        assert!(why.ends_with("or start with --no-engine"), "{why}");
+        assert_eq!(err, "");
+    }
+}
+
+#[test]
+fn an_own_engine_that_exits_on_the_bundled_bun_leaves_the_session_without_one() {
+    let root = Scratch::new();
+    exiting_bun(&root, "install/runtimes");
+    let env = env(&[("HOME", &root.path("home"))]);
+    let (attached, err) = session_beside_an_exiting_bun(&root, &env);
+    assert_eq!(attached, Ok(false));
+    assert!(err.contains("the headless engine exited (code 0)"), "{err}");
+    assert!(
+        err.contains("starting without engine-backed tools"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_health_check_that_times_out_once_is_judged_by_its_second_answer() {
     let asked = AtomicU32::new(0);
     let engine = Fake::new(move |_| {
@@ -1277,6 +1349,7 @@ fn the_usage_and_the_arguments_are_the_typescripts() {
 
 fn shell(script: &str, cwd: &Scratch) -> SpawnPlan {
     SpawnPlan {
+        shipped: true,
         spawn: EngineSpawn {
             cmd: "/bin/sh".to_owned(),
             args: vec!["-c".to_owned(), script.to_owned()],

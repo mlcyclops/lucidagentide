@@ -15,11 +15,13 @@
 //! there is no engine the TypeScript would have joined. Where this program sees a sign of an engine it
 //! does not join and cannot rule out that the TypeScript would, the session does not start: the
 //! engine's tools and gates would be missing from it. Nor does it start when no engine answers and none
-//! can be started, where the TypeScript starts its own.
+//! can be started, where the TypeScript starts its own, or when an own one fails on a Bun the install
+//! does not bring.
 
 use std::cell::RefCell;
 use std::fmt;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -98,8 +100,9 @@ pub type Found = Result<Option<EngineDiscovery>, String>;
 ///
 /// # Errors
 /// One sentence when, before the verified engine or without one, there is a file only this program
-/// cannot read, or an engine that answers for a process number that is not visible or with a reply only
-/// this program refuses: nothing more is sent to it, and no engine is joined or started in its place.
+/// cannot read whose port answers with HTTP, or an engine that answers for a process number that is not
+/// visible or with a reply only this program refuses: nothing more is sent to it, and no engine is
+/// joined or started in its place.
 pub fn find_engine(dir: &str) -> Found {
     match search(dir, Walk::ToVerified) {
         (_, Some(why)) => Err(why),
@@ -126,15 +129,17 @@ fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
         ))
     };
     let dir = Path::new(dir);
-    // A file that cannot be read has no date to order it by: it counts as the newest.
+    // A file that cannot be read has no date to order it by: it counts as the newest. It is a sign of an
+    // engine only while something at its port speaks HTTP.
     let unread = unread_discoveries(dir);
     let mut why = unread
-        .first()
-        .and_then(|path| cannot(path, "is in a file this program cannot read"));
+        .iter()
+        .find(|(_, port)| answers_http(*port))
+        .and_then(|(path, _)| cannot(path, "is in a file this program cannot read"));
     let mut found = None;
     for (path, discovery) in list_discoveries(dir) {
         // Not judged, and not removed: the sentence names it.
-        if unread.contains(&path) {
+        if unread.iter().any(|(file, _)| *file == path) {
             continue;
         }
         let alive = pid_alive(i64::from(discovery.record.pid));
@@ -161,6 +166,34 @@ fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
         why = cannot(&path, what);
     }
     (found, why)
+}
+
+/// Whether what listens on loopback `port` begins its answer to a health check with `HTTP/1.`, within
+/// two seconds. A free port, silence and another protocol do not.
+fn answers_http(port: u16) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let ask = || -> std::io::Result<bool> {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut stream = TcpStream::connect_timeout(&address, left())?;
+        stream.set_write_timeout(Some(left()))?;
+        let request = format!(
+            "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes())?;
+        let mut start = [0_u8; 7];
+        let mut got = 0;
+        while got < start.len() {
+            // A zero timeout is an error, which ends the wait.
+            stream.set_read_timeout(Some(left()))?;
+            match stream.read(&mut start[got..])? {
+                0 => break,
+                n => got += n,
+            }
+        }
+        Ok(&start == b"HTTP/1.")
+    };
+    ask().unwrap_or(false)
 }
 
 /// What the health check says of the engine a file names.
@@ -491,23 +524,37 @@ fn start_engine(
         Err(NotUp::Exited(code)) => {
             settle(reader.as_ref());
             let how = code.map_or_else(|| "by a signal".to_owned(), |c| format!("code {c}"));
-            Err(Stop::Without(format!(
-                "the headless engine exited ({how}){}",
-                said()
-            )))
+            Err(not_up(
+                plan,
+                format!("the headless engine exited ({how}){}", said()),
+            ))
         }
         Err(NotUp::TimedOut) => {
             end_child(&mut child);
-            Err(Stop::Without(format!(
-                "the headless engine did not come up within {} s{}",
-                within.as_secs(),
-                said()
-            )))
+            let within = within.as_secs();
+            Err(not_up(
+                plan,
+                format!(
+                    "the headless engine did not come up within {within} s{}",
+                    said()
+                ),
+            ))
         }
         Err(NotUp::Refused(why)) => {
             end_child(&mut child);
             Err(Stop::Refuse(why))
         }
+    }
+}
+
+/// What an own engine that exits or never answers means. On a program the install brings, the TypeScript
+/// goes on without an engine too. A Bun named by `LUCID_BUN_BIN` or found on PATH may be one that cannot
+/// run the engine while the TypeScript's can, so the session does not start.
+fn not_up(plan: &SpawnPlan, why: String) -> Stop {
+    if plan.shipped {
+        Stop::Without(why)
+    } else {
+        Stop::Refuse(format!("{why}{WAYS_OUT}"))
     }
 }
 
@@ -909,7 +956,7 @@ impl EngineAttach {
 const NOTHING_TO_START: &str =
     "no engine is running, and there is neither bin/lucid-engine nor a Bun to start a headless one";
 
-/// What helps when an engine cannot be started at all.
+/// What helps when an own engine cannot be started or does not come up.
 const WAYS_OUT: &str = "; set LUCID_BUN_BIN to the absolute path of a Bun";
 
 /// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
@@ -918,8 +965,9 @@ const WAYS_OUT: &str = "; set LUCID_BUN_BIN to the absolute path of a Bun";
 ///
 /// # Errors
 /// As [`attach_engine`], when a data folder is named without a full path
-/// ([`relative_value`]: the TypeScript looks there and this program does not), and when an engine of
-/// its own cannot be started at all. The session must not start.
+/// ([`relative_value`]: the TypeScript looks there and this program does not), when an engine of
+/// its own cannot be started at all, and when one started on a Bun the install does not bring exits or
+/// never answers. The session must not start.
 pub fn attach_here(
     env: &Env,
     home: &str,
