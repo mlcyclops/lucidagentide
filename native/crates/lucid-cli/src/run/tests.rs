@@ -1103,6 +1103,20 @@ fn an_attached_session_the_engine_gives_no_address_keeps_none_it_inherited() {
 }
 
 #[test]
+fn the_folder_of_a_bun_that_cannot_be_run_is_not_opened_to_the_sandbox() {
+    let mut rig = Rig::new("no-bun-mount");
+    rig.sandbox = Ok(bwrap());
+    let elsewhere = rig.scratch.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("folder");
+    let missing = text_of(&elsewhere.join("nope"));
+    let (code, err) = rig.session(&[("LUCID_BUN_BIN", &missing)], &[]);
+    assert_eq!(code, 0, "{err}");
+    let launch = rig.calls.borrow()[0].clone();
+    let folder = text_of(&elsewhere);
+    assert!(!launch.args.contains(&folder), "{:?}", launch.args);
+}
+
+#[test]
 fn an_attach_that_refuses_ends_the_session_before_anything_of_the_start() {
     let mut rig = Rig::new("attach-refused");
     let why = "[lucid] the session does not start: why, or start with --no-engine";

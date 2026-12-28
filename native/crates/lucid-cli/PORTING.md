@@ -545,7 +545,7 @@ Deviations from the TypeScript:
   the sandbox plan is, after the attach, so it holds the file of an engine this start has just started. A file
   written or replaced after that is not hidden. The TypeScript hides none.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
-  runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
+  runs on Bun, of a Bun that can be run, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
   One that is the home folder or holds it stays as it is.
 - A signal: SIGTERM and SIGHUP are passed on to omp in every run, not only in a session with an engine. SIGINT
   is passed on when stdin is not a terminal. A signal that was ignored when this program started stays ignored.

@@ -22,7 +22,7 @@ use crate::argv::{
 };
 use crate::cli::home_refusal;
 use crate::data_root::discovery_files;
-use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
+use crate::omp_launch::{Session, bun_usable, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
@@ -221,6 +221,8 @@ struct Gated<'a> {
 /// the script omp is when it runs on Bun (`entry`), of Bun, of the scanner's Python and of its sidecar.
 fn trusted(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>, entry: Option<&str>) -> Vec<String> {
     let var = |name: &str| g.env.get(name).map(String::as_str);
+    // A Bun that cannot be run is none: the folder its name lies in is not opened to the sandbox.
+    let bun = bun.filter(|_| bun_usable(bun));
     let programs: Vec<&str> = [Some(g.omp), entry, bun, var("SCANNER_PYTHON")]
         .into_iter()
         .flatten()

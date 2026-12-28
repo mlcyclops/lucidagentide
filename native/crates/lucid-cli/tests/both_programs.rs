@@ -39,6 +39,8 @@ enum Stricter {
 struct Row {
     vars: Vec<(OsString, Option<OsString>)>,
     stricter: Option<Stricter>,
+    /// Neither program starts omp, and these are their exit codes: this one's, then the TypeScript's.
+    neither: Option<(i32, i32)>,
 }
 
 fn set(name: &str, value: impl Into<OsString>) -> (OsString, Option<OsString>) {
@@ -53,6 +55,7 @@ fn row(vars: impl IntoIterator<Item = (OsString, Option<OsString>)>) -> Row {
     Row {
         vars: vars.into_iter().collect(),
         stricter: None,
+        neither: None,
     }
 }
 
@@ -63,9 +66,12 @@ fn not_text(text: impl AsRef<OsStr>) -> OsString {
     OsString::from_vec(bytes)
 }
 
-/// A home folder, a data folder, a project, a PATH without bubblewrap and the omp of the test's own.
+/// A home folder, a data folder, a project, a PATH without bubblewrap, the omp of the test's own, one that is
+/// a Bun script, and a folder with a `bun` of the test's own.
 struct World {
     root: PathBuf,
+    /// Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
+    bun_folder: PathBuf,
 }
 
 impl World {
@@ -78,8 +84,11 @@ impl World {
         for dir in ["home", "data", "project", "bare"] {
             std::fs::create_dir_all(root.join(dir)).expect("scratch folder");
         }
+        let bun_folder = PathBuf::from(format!("/tmp/lucid-both-bun-{}", std::process::id()));
+        std::fs::create_dir_all(&bun_folder).expect("folder");
         let world = Self {
             root: root.canonicalize().expect("scratch folder"),
+            bun_folder,
         };
         // Written before anything is started, so no start finds it open for writing.
         let omp = world.path("omp");
@@ -88,6 +97,19 @@ impl World {
         );
         std::fs::write(&omp, script).expect("omp");
         std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        // The `bun` says that omp ran, as the other stand-in does.
+        let bun_omp = world.path("bun-omp");
+        std::fs::write(&bun_omp, "#!/usr/bin/env bun\n").expect("omp");
+        let bun = world.bun_folder.join("bun");
+        std::fs::write(
+            &bun,
+            "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nexit 7\n",
+        )
+        .expect("bun");
+        for file in [Path::new(&bun_omp), &bun] {
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(file, mode).expect("executable");
+        }
         // `../omp` names the script from the project, which the TypeScript looks from, and from the start
         // folder, which it starts from.
         symlink(&omp, world.root.join("data/omp")).expect("link");
@@ -100,6 +122,14 @@ impl World {
 
     fn path(&self, name: &str) -> OsString {
         self.root.join(name).into_os_string()
+    }
+
+    /// A PATH with the folder of the test's `bun` before the system's.
+    fn bun_path(&self) -> OsString {
+        let mut path = self.bun_folder.clone().into_os_string();
+        path.push(":");
+        path.push(SYSTEM_PATH);
+        path
     }
 
     /// `program` with the variables of a plain start and nothing else of this machine, then those of `row`.
@@ -133,6 +163,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.bun_folder);
     }
 }
 
@@ -172,7 +203,25 @@ fn line(bytes: &[u8]) -> String {
 }
 
 /// Why `ours` may not stand beside `theirs`, if it may not.
-fn judge(ours: &Did, theirs: &Did, stricter: Option<Stricter>) -> Option<String> {
+fn judge(ours: &Did, theirs: &Did, row: &Row) -> Option<String> {
+    if let Some((our_code, their_code)) = row.neither {
+        let held = ours.omp.is_none()
+            && theirs.omp.is_none()
+            && ours.code == Some(our_code)
+            && theirs.code == Some(their_code);
+        return (!held).then(|| {
+            format!(
+                "omp ran {} and {}, exit codes {:?} and {:?}: {}{}",
+                ours.omp.is_some(),
+                theirs.omp.is_some(),
+                ours.code,
+                theirs.code,
+                ours.stderr,
+                theirs.stderr
+            )
+        });
+    }
+    let stricter = row.stricter;
     if ours.omp.is_some() && theirs.omp.is_none() {
         return Some("LOOSER: lucid starts omp where the TypeScript refuses".to_owned());
     }
@@ -258,6 +307,17 @@ fn rows(world: &World) -> Vec<Row> {
                 set("PATH", world.path("bare")),
             ],
             stricter: Some(Stricter::RelativeOmpOnly),
+            neither: None,
+        },
+        Row {
+            // omp is a Bun script and LUCID_BUN_BIN names no file, in a folder that has a `bun`. This
+            // program says so; the TypeScript finds no `bun` inside its sandbox.
+            neither: Some((1, 127)),
+            ..row([
+                set("LUCID_OMP_ONLY", world.path("bun-omp")),
+                set("LUCID_BUN_BIN", world.bun_folder.join("nope")),
+                set("PATH", world.bun_path()),
+            ])
         },
     ]);
     rows
@@ -320,7 +380,7 @@ fn lucid_starts_omp_as_the_typescript_launcher_does() {
                     theirs.stderr
                 );
             }
-            if let Some(why) = judge(&ours, &theirs, row.stricter) {
+            if let Some(why) = judge(&ours, &theirs, row) {
                 wrong.push(format!("{args:?} {:?}: {why}", row.vars));
             }
         }
