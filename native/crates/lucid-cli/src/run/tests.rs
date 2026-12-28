@@ -757,13 +757,15 @@ fn the_folders_of_the_programs_a_start_trusts_are_read_only_in_the_sandbox() {
 
 #[test]
 fn trusted_folders_are_the_named_and_the_real_ones_and_never_the_home_folder() {
-    let rig = Rig::new("folders");
+    let rig = Rig::new("folder-names");
     let real = rig.scratch.join("real");
     let links = rig.scratch.join("links");
+    let sidecar_at = rig.scratch.join("sidecar-at");
     let sidecar = rig.scratch.join("sidecar");
-    for dir in [&real, &links, &sidecar] {
+    for dir in [&real, &links, &sidecar_at] {
         std::fs::create_dir_all(dir).expect("folder");
     }
+    std::os::unix::fs::symlink(&sidecar_at, &sidecar).expect("link");
     std::fs::write(real.join("omp"), "").expect("omp");
     std::os::unix::fs::symlink(real.join("omp"), links.join("omp")).expect("link");
     let text = |p: PathBuf| p.to_string_lossy().into_owned();
@@ -778,11 +780,12 @@ fn trusted_folders_are_the_named_and_the_real_ones_and_never_the_home_folder() {
     ];
     let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
     let sidecar = text(sidecar);
+    let sidecar_real = text(sidecar_at.canonicalize().expect("sidecar"));
     // All of them lie in the workspace.
     let workspace = text(rig.scratch.clone());
     assert_eq!(
         trusted_folders(&programs, Some(&sidecar), &home, &workspace),
-        [text(links), real_dir, sidecar.clone()],
+        [text(links), real_dir, sidecar.clone(), sidecar_real],
         "a relative path and a missing folder name nothing, and the home folder stays writable"
     );
     assert_eq!(
@@ -794,6 +797,22 @@ fn trusted_folders_are_the_named_and_the_real_ones_and_never_the_home_folder() {
         trusted_folders(&programs, Some(&sidecar), &home, &home),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_program_in_a_home_folder_reached_through_a_link_is_kept_by_the_name_given_and_the_real_one() {
+    let rig = Rig::new("linked-home");
+    let disk = rig.scratch.join("disk");
+    std::fs::create_dir_all(disk.join("bin")).expect("folder");
+    std::fs::write(disk.join("bin").join("omp"), "").expect("omp");
+    let home = rig.scratch.join("u");
+    std::os::unix::fs::symlink(&disk, &home).expect("link");
+    let real = text_of(&disk.canonicalize().expect("disk").join("bin"));
+    let named = text_of(&home.join("bin"));
+    let home = text_of(&home);
+    let kept = |omp: &str| trusted_folders(&[omp], None, &home, &home);
+    assert_eq!(kept(&format!("{named}/omp")), [named, real.clone()]);
+    assert_eq!(kept(&format!("{real}/omp")), [real]);
 }
 
 // ---- the session ----
