@@ -674,6 +674,7 @@ import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, curr
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
+import { resolveChatLink } from "./chat_link.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
@@ -7274,6 +7275,12 @@ return Bun.serve({
       if (p === "/api/personal/import/estimate" && req.method === "POST") {
         const b = await readBody<{ path?: unknown }>(req);
         return json({ ok: true, data: await estimateChatExport(String(b.path ?? "")) });
+      }
+      // UI token only. A closed lane must never fall back to Main's copy of the file.
+      if (p === "/api/chat/file-link" && req.method === "POST") {
+        const b = await readBody<{ href?: unknown; laneId?: unknown }>(req);
+        const root = b.laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === b.laneId)?.cwd;
+        return json({ ok: true, data: await resolveChatLink(root, String(b.href ?? "")) });
       }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.

@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { ChatLink } from "../chat_link.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -1704,6 +1705,7 @@ export interface LucidBridge {
   // P-IMP.2: read-only pre-import estimate (counts) for the AI-mode token/time warning.
   personalImportEstimate(path: string): Promise<PersonalImportEstimate | null>;
   // P-IDE.5: in-app editor - read a workspace file, and save the buffer THROUGH the scanner gate.
+  chatFileLink(href: string, laneId?: string): Promise<ChatLink | null>;
   editorRead(path: string): Promise<EditorReadResult | null>;
   editorSave(opts: { path: string; content: string; baseSha?: string; overwrite?: boolean }): Promise<EditorSaveResult | null>;
   // P9.4: audited Obsidian vault export + NARA-aligned CUI archive
@@ -2859,6 +2861,7 @@ export const bridge: LucidBridge = {
   personalImportStatus: (jobId) => getData(`/api/personal/import/status${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`),
   personalImportCancel: (jobId) => post("/api/personal/import/cancel", { jobId }),
   personalImportEstimate: (path) => post("/api/personal/import/estimate", { path }),
+  chatFileLink: (href, laneId) => post("/api/chat/file-link", { href, laneId }),
   editorRead: (path) => post("/api/editor/file", { path }),
   editorSave: (opts) => post("/api/editor/save", opts),
   personalExportVault: (opts) => post("/api/personal/vault", opts),
