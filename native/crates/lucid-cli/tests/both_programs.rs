@@ -233,6 +233,9 @@ fn rows(world: &World) -> Vec<Row> {
     rows.extend(names.map(|name| row([set(name, "")])));
     rows.extend([
         row([set("PATH", world.path("bare"))]),
+        // Relative, from the folder the user is in: the sandbox gets the absolute folder. The empty one is
+        // among the empty values above.
+        row([set("LUCID_WORKSPACE", "../data")]),
         // Variables a start reads or must not pass on, inherited from whoever started it.
         row([
             // Not a preload of a missing file: that stops the Bun that runs the TypeScript.
@@ -273,7 +276,8 @@ fn bun_here() -> Result<PathBuf, String> {
     let resolution = resolve_backend(&ResolveOpts {
         platform: "linux",
         require_isolation: false,
-        locate: &|bin| locate_program(bin, OsStr::new(SYSTEM_PATH), "", "", "linux"),
+        // Nothing is trusted without an absolute home folder and workspace.
+        locate: &|bin| locate_program(bin, OsStr::new(SYSTEM_PATH), CHECKOUT, CHECKOUT, "linux"),
         probe: None,
         inner_program: None,
     });
