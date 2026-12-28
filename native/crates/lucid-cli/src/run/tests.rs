@@ -546,6 +546,7 @@ fn no_variable_the_launcher_sets_or_reads_for_a_start_is_one_an_engines_reply_ma
         UNATTENDED_ENV,
     ] {
         assert!(!crate::attach::REPLY_NAMES.contains(&name), "{name}");
+        assert!(!crate::attach::OLDER_REPLY_NAMES.contains(&name), "{name}");
     }
     // And whether a person is there is set after the reply.
     let mut rig = Rig::new("reply-precedence");
@@ -1076,6 +1077,21 @@ fn an_attached_session_gets_the_engines_variables_and_none_it_inherited() {
         *rig.order.borrow(),
         ["probe", "attach", "watch", "sandbox", "spawn"]
     );
+}
+
+#[test]
+fn an_attached_session_the_engine_gives_no_address_keeps_none_it_inherited() {
+    let mut rig = Rig::new("attached-none");
+    rig.engine = Some((Env::new(), HEADLESS));
+    let inherited: Vec<(&str, &str)> = MASTER_ENGINE_ENV
+        .iter()
+        .map(|name| (*name, "inherited"))
+        .collect();
+    assert_eq!(rig.session(&inherited, &[]).0, 0);
+    let (launch, _) = rig.call();
+    for name in MASTER_ENGINE_ENV {
+        assert!(!launch.env.contains_key(name), "{name} was inherited");
+    }
 }
 
 #[test]

@@ -395,7 +395,8 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     if let Some(e) = &engine {
         // A `lucid` started from an agent's shell inherits that session's engine addresses. This session
         // has its own from the engine; one it was not given stays absent. A reply holds only names of
-        // `attach::REPLY_NAMES`, none of which this program sets or reads for the start.
+        // `attach::REPLY_NAMES` and `attach::OLDER_REPLY_NAMES`, none of which this program sets or reads for
+        // the start.
         env.retain(|name, _| !MASTER_ENGINE_ENV.contains(&name.as_str()));
         env.extend(e.env.clone());
     }
