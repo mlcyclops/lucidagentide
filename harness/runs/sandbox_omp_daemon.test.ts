@@ -104,6 +104,11 @@ test("a daemon folder that is a link to another folder refuses the start; a link
     symlinkSync(to, join(other, "profiles/x/run/daemons"));
     expect(start().action, to).toBe("refuse");
   }
+  // The usual folder through a link to nothing yet: OMP_DAEMON_DIR may name it by the place the link names.
+  const fresh = folder("links/fresh"), later = join(root, "links/later/run/daemon");
+  mkdirSync(join(fresh, ".omp/run"), { recursive: true });
+  symlinkSync(later, join(fresh, ".omp/run/daemon"));
+  expect(ompDaemonElsewhere(fresh, { HOME: fresh, OMP_DAEMON_DIR: later })).toBeNull();
 });
 
 describe.skipIf(process.platform === "win32")("the bwrap plan", () => {

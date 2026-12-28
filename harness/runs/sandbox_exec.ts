@@ -684,7 +684,7 @@ function inItsPlace(d: string): boolean {
 export function ompDaemonElsewhere(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
   const told = ompValues(home, env)("OMP_DAEMON_DIR", "PI_DAEMON_DIR");
   if (told.length === 0) return null;
-  const kept = [...ompDaemonFolders(home, env), join(home, ".omp", "run", "contained")].map(realPlace);
+  const kept = [...ompDaemonFolders(home, env), join(home, ".omp", "run", "contained")].map((p) => realPlace(p));
   return told.find((v) => !isAbsolute(v) || !kept.some((f) => inside(realPlace(v), f))) ?? null;
 }
 
@@ -731,7 +731,7 @@ interface OwnFolders { roots: string[]; above: string[] }
 function readOnlyRoots(ctx: SandboxCtx, home: string, extra: readonly string[] = []): { afterHome: OwnFolders; afterWorkspace: OwnFolders } {
   const roots = ctx.installRoots ?? [];
   const through = (folder: string, paths: readonly string[] = roots): string[] => [...new Set(paths.map((r) => pathThrough(folder, r)).filter((p) => p !== null))];
-  const others = extra.map(realPlace);
+  const others = extra.map((p) => realPlace(p));
   const above = (folder: string): string[] => [...new Set([...through(folder), ...through(folder, others)].flatMap((p) => between(folder, p)))];
   // A name that is a link inside the home folder is seen there already, and leads to the real folder.
   const named = roots.filter((r) => realOr(r) === r || !pathCovered(r, [home]));
