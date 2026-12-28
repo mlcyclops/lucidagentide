@@ -130,9 +130,10 @@ The help text, and what `stats` prints for one session, are compared with files 
   (`PI_CODING_AGENT_DIR`, from the environment or the user's env files) that is not (`lucid_start`,
   `assert_no_project_values`). The message names the variable. The TypeScript reads such a folder from the working
   folder (`relative_folders` in `start.json`). `start_env` alone reads no `.env` from such a folder.
-- Newly refused, where the TypeScript starts: an omp that is a Bun script when there is no Bun (`omp_session_launch`
-  with `None`). The TypeScript starts it on the Bun it runs on. On Windows, where the shim is not read, any omp with
-  an `omp.bunx` beside it is refused.
+- Newly refused, where the TypeScript starts: an omp that is a Bun script when there is no Bun it can be started on
+  (`omp_session_launch`): a `bun` that is `None`, an empty name, not an absolute path, or not a file this user can run.
+  The TypeScript starts it on the Bun it runs on. On Windows, where the shim is not read, any omp with an `omp.bunx`
+  beside it is refused.
 - Whether `omp_bun` can be run is the system's answer (`access`), as in the TypeScript: a `noexec` mount refuses.
 - The start folder is kept only when reading it lists exactly `bunfig.toml` and `tsconfig.json`, also on a disk that
   does not tell upper from lower case.
@@ -143,7 +144,7 @@ The help text, and what `stats` prints for one session, are compared with files 
 - The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
   folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
   The repo and Bun are arguments too. `omp_launch` starts omp as `[omp]` for no Bun (`None`, or a name that is not an
-  absolute path of a file that is there); `omp_session_launch` does so only for a name, as said above for `None`.
+  absolute path of a file this user can run); `omp_session_launch` does so only for a name, as said above.
 - `in_workspace` takes the folder the user is in as an argument, where the TypeScript reads the process's working
   folder.
 - `lucid_start` without a data root takes the start root from the environment it is given (`LUCID_DATA_ROOT`,
