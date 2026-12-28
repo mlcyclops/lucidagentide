@@ -2293,6 +2293,54 @@ fn the_shutdown_is_posted_with_the_token_and_an_engine_that_exits_is_not_killed(
 }
 
 #[test]
+fn the_shutdown_passes_the_front_gate_that_asks_a_json_content_type_of_a_post() {
+    let dir = Scratch::new();
+    let asked = dir.path("asked");
+    let script = "while [ ! -e \"$0\" ]; do sleep 0.02; done; exit 0";
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", script, &asked])
+        .spawn()
+        .expect("a shell");
+    let engine = Fake::new(move |seen| {
+        if seen.header("content-type") != Some("application/json") {
+            return (403, "forbidden".to_owned());
+        }
+        std::fs::write(&asked, "x").expect("mark");
+        (200, json!({ "ok": true }).to_string())
+    });
+    let how = shutdown_engine(
+        &Engine::new(engine.port, "TOK"),
+        &mut child,
+        Duration::from_secs(2),
+    );
+    assert_eq!(how, Stopped::Shutdown);
+}
+
+// An engine counts an API request with the token as its window's, unless it carries this mark
+// (`isUiHeartbeat` in `desktop/job_wake.ts`).
+#[test]
+fn no_attach_request_counts_as_a_window_of_the_engine() {
+    let engine = Fake::new(|seen| {
+        if seen.path == "/api/cli/attach" {
+            (404, "not found".to_owned())
+        } else {
+            (200, attach_reply(Kind::Headless).to_string())
+        }
+    });
+    let (attached, _) = attach(Some(&engine.discovery(UI)), &no_start);
+    attached.expect("attached").detach();
+    let asked: Vec<Seen> = engine
+        .seen()
+        .into_iter()
+        .filter(|s| s.path.ends_with("/attach"))
+        .collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for seen in asked {
+        assert_eq!(seen.header("x-lucid-client"), Some("job-wake"), "{seen:?}");
+    }
+}
+
+#[test]
 fn an_engine_that_does_not_exit_in_time_is_killed() {
     let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let port = closed.local_addr().expect("address").port();
