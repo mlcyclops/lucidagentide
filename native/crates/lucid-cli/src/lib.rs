@@ -15,6 +15,7 @@ pub mod data_root;
 pub mod delegate;
 #[cfg(unix)]
 pub mod egress;
+mod environment;
 pub mod job;
 mod loopback;
 pub mod omp_launch;

@@ -275,15 +275,22 @@ Tests:
   with a lone surrogate escape, with nesting over 128, or with a number beyond a double or over 1 MiB, a `SCANNER_PYTHON` that
   is not an absolute path, and a relative `LUCID_OMP_BIN` or `LUCID_OMP_ONLY`.
 
-## Environment (`src/repo.rs`)
+## Environment (`src/repo.rs`, `src/environment.rs`)
 
-`process_env` keeps every variable: what is not Unicode in a name or a value shows as U+FFFD, as Bun shows it to the
-TypeScript. A value that then names nothing is refused by what reads it, where leaving the variable out would take
-the default. A name that had to be changed never replaces a variable that has it exactly. The sandbox reads PATH
-itself, byte for byte. Of a variable that is there twice the last one counts, as in Bun (`env_value` of
-`lucid-policy`, which also reads `LUCID_MANAGED_CONFIG`). `tests/env_bytes.rs` starts a child with values that are
-not text and compares them with `env_bytes.json`, the text Bun shows; `tests/sandbox_env.rs` starts one with a
-variable there twice.
+`process_env` holds one value for each name the system shows with a `=`: what is not Unicode in a name or a value
+shows as U+FFFD, as Bun shows it to the TypeScript. A value that then names nothing is refused by what reads it,
+where leaving the variable out would take the default. A name that had to be changed never replaces a variable that
+has it exactly. The sandbox reads PATH itself, byte for byte. Its readers take the last of a variable that is there
+twice, as Bun does (`env_value` of `lucid-policy`, which also reads `LUCID_MANAGED_CONFIG`). `tests/env_bytes.rs`
+starts a child with values that are not text and compares them with `env_bytes.json`, the text Bun shows;
+`tests/sandbox_env.rs` starts one with a variable there twice.
+
+Newly refused, where the TypeScript starts: the session, `acp`, `--mode rpc`, `check` and `job` do nothing with an
+environment that holds a name twice with different values, or an entry without `=`, which Bun reads as an empty
+value and `process_env` does not see. The sentence names the variable and never a value, and the exit code is 1.
+The same value twice is taken. `-h`, `hub`, `stats` and the modes the TypeScript launcher runs do not look. The
+entries are read from `/proc/self/environ` on Linux and from the process's `environ` on macOS; where they cannot be
+read, only the names that are there twice are judged. `tests/env_block.rs` starts `lucid` with such blocks.
 
 A `LUCID_MANAGED_CONFIG` that is not text is a policy that cannot be used: the strictest policy applies. This is
 stricter than the TypeScript, which opens the file named by the text reading and finds no policy when there is

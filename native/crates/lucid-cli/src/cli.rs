@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::repo::{process_env, repo_root};
-use crate::{delegate, preflight, stats};
+use crate::{delegate, environment, preflight, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
 ///
@@ -133,7 +133,19 @@ pub(crate) const OLD_SESSION: &str = "tui";
 /// A line that cannot be written (a closed pipe) does not change the exit code, as in the TypeScript.
 pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let text: Vec<_> = argv.iter().map(|a| a.to_string_lossy()).collect();
-    match mode(&text) {
+    let asked = mode(&text);
+    // Before anything a start does: an environment that two readers can take differently starts nothing.
+    if matches!(
+        asked,
+        Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job
+    ) && let Some(why) = environment::refusal()
+    {
+        return match asked {
+            Mode::Check => say(out, &preflight::check_answer(&Err(why)).0, 1),
+            _ => say(err, &format!("lucid: {why}.\n"), 1),
+        };
+    }
+    match asked {
         Mode::Help => say(err, HELP, 0),
         Mode::Hub => say(err, HUB_REMOVED, 2),
         Mode::AgentFirewallUsage => say(err, AGENT_FIREWALL_USAGE, 2),
@@ -155,7 +167,7 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
                 Some(why) => Err(why),
                 None => repo_root(),
             };
-            match (repo, mode(&text)) {
+            match (repo, asked) {
                 // Without LUCID's files nothing is ready, and no engine of them can be started.
                 (Err(why), Mode::Check) => say(out, &preflight::check_answer(&Err(why)).0, 1),
                 (Err(why), _) => say(err, &format!("lucid: {why}.\n"), 1),
