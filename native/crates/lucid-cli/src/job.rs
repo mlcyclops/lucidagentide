@@ -348,12 +348,11 @@ pub fn wake_nonce(file: &Path, id: &str) -> Option<Value> {
     jobs.iter()
         .filter_map(|j| members(j))
         .filter(is_job)
+        // An id with half a character is no text an argument can hold, so it names no job.
         .find(|j| {
             j.get("id")
-                .map(|v| value(v))
-                .as_ref()
-                .and_then(Value::as_str)
-                == Some(id)
+                .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+                .is_some_and(|text| text == id)
         })?
         .get("wakeNonce")
         .map(|v| value(v))
@@ -824,6 +823,10 @@ mod tests {
         }
         std::fs::write(&file, format!("[{}]", job("job_b", "n", "1e999"))).expect("write");
         assert_eq!(wake_nonce(&file, "job_b"), Some(Value::Null));
+        // JavaScript keeps the half character of a stored id, so the replacement character is another id.
+        let half = job(r"job_a\ud800", "n", r#""N1""#);
+        std::fs::write(&file, format!("[{half}]")).expect("write");
+        assert_eq!(wake_nonce(&file, "job_a\u{FFFD}"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -835,7 +838,13 @@ mod tests {
         let at = home.to_string_lossy().into_owned();
         // `/usr/bin/true` stands for a Bun whose engine never publishes anything.
         let env = env(&[("HOME", &at), ("LUCID_BUN_BIN", "/usr/bin/true")]);
-        std::fs::create_dir_all(home.join(".config/lucidagentide-desktop")).expect("app folder");
+        let settings = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        let app = home.join(settings).join("lucidagentide-desktop");
+        std::fs::create_dir_all(app).expect("app folder");
         let root = engine_root_on_disk(&env, &at).expect("a root");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let port = listener.local_addr().expect("address").port();

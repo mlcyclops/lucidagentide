@@ -352,12 +352,17 @@ impl Attached {
 }
 
 /// How long [`end_child`] waits for the process it asked to end.
-const END_WAIT: Duration = Duration::from_secs(2);
+const END_WAIT: Duration = Duration::from_secs(10);
 
-/// Ask a process this program started to end, and wait up to [`END_WAIT`] for it, so that it does not
-/// stay in the process list. One that has ended is left alone: its number may be another process's by
-/// now.
+/// Ask a process this program started to end, wait up to [`END_WAIT`] for it, and end it by force after
+/// that: none is left running, none stays in the process list.
 pub(crate) fn end_child(child: &mut Child) {
+    end_child_within(child, END_WAIT);
+}
+
+/// [`end_child`] with the time to wait. One that has ended is left alone: its number may be another
+/// process's by now.
+fn end_child_within(child: &mut Child, wait: Duration) {
     if !matches!(child.try_wait(), Ok(None)) {
         return;
     }
@@ -375,8 +380,13 @@ pub(crate) fn end_child(child: &mut Child) {
     {
         let _ = child.kill();
     }
-    let deadline = Instant::now() + END_WAIT;
-    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+    let deadline = Instant::now() + wait;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -1044,7 +1054,7 @@ mod tests {
     // harness/launcher/tui_attach.test.ts A5: the variable turns the attach off. The flag is argv's.
     #[cfg(unix)]
     #[test]
-    fn an_ended_process_is_waited_for_and_one_that_ignores_the_signal_does_not_hang() {
+    fn an_ended_process_is_waited_for_and_one_that_ignores_the_signal_is_ended_by_force() {
         let mut child = Command::new("sleep").arg("10").spawn().expect("sleep");
         let pid = i32::try_from(child.id())
             .ok()
@@ -1070,14 +1080,10 @@ mod tests {
             .expect("piped")
             .read_exact(&mut ready)
             .expect("ready");
-        let started = Instant::now();
-        end_child(&mut child);
-        assert!(
-            started.elapsed() < END_WAIT + Duration::from_secs(2),
-            "hung"
-        );
-        child.kill().expect("kill");
-        child.wait().expect("ended");
+        end_child_within(&mut child, Duration::from_millis(200));
+        let ended = child.try_wait().expect("asked").expect("ended");
+        let by = std::os::unix::process::ExitStatusExt::signal(&ended);
+        assert_eq!(by, Some(libc::SIGKILL));
     }
 
     #[test]

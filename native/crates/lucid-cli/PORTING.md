@@ -505,7 +505,8 @@ Deviations from the TypeScript:
   until the 45 seconds are over, since it sees no exit code.
 - A header value with a line break is not sent (`loopback::send`).
 - Ending a started engine is SIGTERM on Linux and macOS, as Bun's `kill()`. A process that has already ended is not
-  signalled. This program then waits up to two seconds for it, so it does not stay in the process list.
+  signalled. This program then waits up to ten seconds for it and ends it by force after
+  that, so none is left running. The TypeScript waits without a limit.
 - Every attach request carries `x-lucid-client: job-wake`, which the TypeScript sends only from `job wake`. An engine
   does not count such a request as a sign of its window (`isUiHeartbeat`), so an engine started for a terminal,
   an older one without `/api/cli/attach` too, stops when its last client leaves.
