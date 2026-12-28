@@ -652,20 +652,21 @@ fn the_folder_of_a_program_inside_the_home_folder_and_the_callers_folders_are_re
         "{profile}"
     );
 
+    // Every folder of the caller is denied by a Seatbelt rule. In bubblewrap one the sandbox does not show stays
+    // away, and needs no mount.
+    let (inside, outside) = (
+        "/home/u/.local/share/lucid/runtimes/scanner-venv",
+        "/srv/sidecar",
+    );
     let more = SandboxCtx {
-        read_only: strings(&[
-            "/home/u/.local/share/lucid/runtimes/scanner-venv",
-            "/srv/sidecar",
-        ]),
+        read_only: strings(&[inside, outside]),
         ..ctx()
     };
     let args = bwrap::wrap(BWRAP_BIN, &argv(), ProfileCaps::TRUSTED_LOCAL, &more).args;
+    assert!(at(&args, &["--ro-bind", inside, inside]).is_some_and(|ro| ro > home));
+    assert!(!args.iter().any(|a| a == outside), "{args:?}");
     let profile = seatbelt::profile(&argv(), ProfileCaps::TRUSTED_LOCAL, &more);
-    for folder in &more.read_only {
-        assert!(
-            at(&args, &["--ro-bind", folder, folder]).is_some_and(|ro| ro > home),
-            "{folder}"
-        );
+    for folder in [inside, outside] {
         assert!(
             profile.contains(&format!("(deny file-write* (subpath \"{folder}\"))")),
             "{folder}"

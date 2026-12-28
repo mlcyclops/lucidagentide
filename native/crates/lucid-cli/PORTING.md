@@ -331,9 +331,9 @@ Deviations from the TypeScript:
   nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
-  that is the home folder or holds it is left out. Under `/tmp`, bubblewrap mounts such a folder only where the
-  TypeScript's plan already shows it, by its name and its real path; it mounts `/tmp/<name>` for LUCID's install
-  folders only.
+  that is the home folder or holds it is left out. Bubblewrap mounts such a folder only where the TypeScript's
+  plan already shows it, by its name and its real path, so it never shows more of the disk; it mounts `/tmp/<name>`
+  for LUCID's install folders only.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the
