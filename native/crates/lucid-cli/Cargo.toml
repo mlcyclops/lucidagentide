@@ -23,6 +23,8 @@ serde_json.workspace = true
 lucid-policy.workspace = true
 # The engine's discovery file and its health check, for the attach and `job wake`.
 lucid-models.workspace = true
+# A health reply that comes encoded unasked, which `fetch` decodes.
+flate2 = "1"
 
 # The child that runs a mode not ported yet, and the signals passed on to it.
 [target.'cfg(unix)'.dependencies]

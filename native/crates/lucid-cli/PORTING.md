@@ -424,7 +424,8 @@ Deviations from the TypeScript:
   `cliMasterSession`, which lies with the session arguments. The caller joins the two.
 - `engine_off` reads the variable only. The `--no-engine` flag is taken out of the arguments where the other
   launcher flags are.
-- No Bun and no `bin/lucid-engine`: no engine is started, and the line says so. The TypeScript falls back to the
+- No Bun and no `bin/lucid-engine`, or an engine that cannot be spawned: the session does not start, and the sentence
+  names `LUCID_BUN_BIN` and `--no-engine`; `job wake` exits 1. The TypeScript falls back to the
   Bun it runs on; this program has none and never starts itself as the engine (ADR-R012 point 7). Bun is
   `repo::launcher_bun` (`LUCID_BUN_BIN`, the bundled one, PATH), where the TypeScript's `herdBun` has no
   `LUCID_BUN_BIN`.
@@ -441,17 +442,21 @@ Deviations from the TypeScript:
   reason, the file and the ways out. The signs:
   - An engine that answers the health check for a process number that is not visible here. The number is never
     trusted on the answer alone. The TypeScript attaches to it.
-  - A reply this program cannot read: an HTTP reply its reader refuses, one that ends in a reset, a redirect (health
-    check of a live process, or attach), a body that starts as a JSON object and is not taken as JSON, capabilities as
-    a list. A reply the reader refuses stops the start also when Bun would refuse it too, since the two cannot be told
-    apart.
-  - A discovery file this program cannot read and the TypeScript may: over 64 KiB, a process number past 32 bits, a
-    number past a double, nesting past 128 (`engine_discovery::unread_discoveries`).
+  - A reply that begins with `HTTP/1.` and this program cannot read: one its reader refuses, one that ends in a
+    reset, a redirect of the attach, an attach reply that starts as a JSON object and is not taken as JSON,
+    capabilities as a list. Some of these Bun refuses too. A reply that does not begin with `HTTP/1.` is no engine.
+  - A health reply in an encoding that was not asked for (`gzip`, `deflate`) whose decoded body holds the nonce, or
+    in another encoding; a health reply that is JSON this program cannot hold.
+  - A discovery file this program does not judge and the TypeScript may: over 64 KiB, a process number past 32 bits,
+    a `startedAt` that is no ISO time as the engine writes it (no order between such files is guessed), or a number
+    past a double or nesting past 128 in a file that names a `port` and a `token`
+    (`engine_discovery::unread_discoveries`).
 - Such a sign counts when it comes before the engine that would be joined, in an earlier folder or a newer file, or
   when there is none to join. A file that cannot be read has no date and counts as the newest of its folder.
-- A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. For a
-  process that is gone the port is often another program's: a redirect is followed on `127.0.0.1` and `localhost`
-  only, and only the nonce at its end makes it an engine. A redirect that leads anywhere else leaves the file stale.
+- A discovery file is stale, and removed when its process is gone, when the health reply is not the engine's. The
+  port of a leftover file is often another program's: a redirect is followed on `127.0.0.1` and `localhost`
+  only, and only the nonce at its end makes it an engine. A redirect that leads anywhere else is no engine. The
+  check, redirects included, has two seconds.
 - An engine that did not prove itself at the first health check (it timed out, say) is judged by a second one.
 - No engine, a 404 on both paths, a refusing status and a reply that is off-shape for both leave the session
   unattached or give it an own engine, as before.
@@ -469,7 +474,7 @@ Deviations from the TypeScript:
   that end in CR LF, at most 100 headers in at most 16 KiB, no `Transfer-Encoding`, no `Content-Encoding` but
   `identity`, and `Content-Length` at most once. `fetch` also takes other 1.x versions, a 1xx before the reply, bare
   LF, chunked and longer heads.
-- A redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1), and a 3xx on a look at the job
+- Apart from the health check a redirect is not followed. `job wake` counts no 3xx answer as woken (exit code 1), and a 3xx on a look at the job
   list is no answer.
 - A gzip reply, a `Content-Encoding` that is empty or `identity` twice, are not read. In the attach and the wake
   neither is JSON with a lone surrogate escape, a number past a double or nesting past 128; the health check takes
@@ -477,7 +482,7 @@ Deviations from the TypeScript:
 - The watch of a started engine stops sooner than the TypeScript's: it ends with exit code 1 and the engine stopped
   when a look gets a reply this program cannot read, or JSON it cannot hold. As in the TypeScript, a `running` or
   `jobs` of the wrong type ends it that way, and so does a `running` entry or job entry of the wrong type (a number,
-  a text, a list, a boolean or null where the watch reads a text or an object), a job whose `id` is no text or whose
+  a text, a list, a boolean or null where the watch reads a text or an object), a job without an `id` that is a text or whose
   truthy `maxMinutes` is no number, and a wake reply's `fireAt` that is no number. A missing value stays as it is.
 - `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
   folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
@@ -517,8 +522,8 @@ Tests:
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
 - `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 40 attach replies, 18 sets of data
-  folders, 11 wakes, 10 argument lists, 54 raw replies and 62 watches (byte for byte, recorded from `fetch` over a
-  socket), 12 engines whose two paths differ and 15 layouts of engines over data folders and files. Seven tests put
+  folders, 11 wakes, 10 argument lists, 54 raw replies and 64 watches (byte for byte, recorded from `fetch` over a
+  socket), 12 engines whose two paths differ and 24 layouts of engines over data folders and files. Seven tests put
   the same cases through this crate and count the cases in which it allows what the TypeScript refuses (a reply
   taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be

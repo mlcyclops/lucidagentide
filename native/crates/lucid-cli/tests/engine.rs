@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_cli::attach::{
-    Attach, Attached, EngineAttach, OLDER_REPLY_NAMES, REPLY_NAMES, attach_engine, find_engine,
-    headless_env, start_headless,
+    Attach, Attached, EngineAttach, OLDER_REPLY_NAMES, REPLY_NAMES, attach_engine, attach_here,
+    find_engine, headless_env, start_headless,
 };
 use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root, relative_value};
 use lucid_cli::job::{
@@ -982,19 +982,41 @@ fn folder_engine(kind: String, folder: usize) -> Fake {
             if kind == "refusing" {
                 return say("403 X", "", "no");
             }
-            let env = json!({ "LUCID_WEB_READ_URL": format!("folder {folder}") });
+            let undated = if kind == "undated" { ", undated" } else { "" };
+            let env = json!({ "LUCID_WEB_READ_URL": format!("folder {folder}{undated}") });
             let reply = json!({ "clientId": "cli-abc123", "env": env, "capabilities": {} });
             return say("200 OK", "", &reply.to_string());
         }
         match kind.as_str() {
-            "redirects" if seen.path == "/login" => say("200 OK", "", "<html></html>"),
-            "redirects" => say("302 Found", "Location: /login\r\n", ""),
-            "redirects to the nonce" if seen.path != "/at" => {
+            "banner" | "reused banner" => b"SSH-2.0-OpenSSH_9.9\r\n".to_vec(),
+            "gzip page" => gzip_page(),
+            "braces reply" => say("200 OK", "", "{x}"),
+            "slow redirects" => {
+                std::thread::sleep(Duration::from_millis(1500));
+                say("302 Found", "Location: /api/health\r\n", "")
+            }
+            "redirects" | "reused redirects" if seen.path == "/login" => {
+                say("200 OK", "", "<html></html>")
+            }
+            "redirects" | "reused redirects" => say("302 Found", "Location: /login\r\n", ""),
+            "redirects to the nonce" | "reused redirect to nonce" if seen.path != "/at" => {
                 say("302 Found", "Location: /at\r\n", "")
             }
             _ => say("200 OK", "", &health),
         }
     })
+}
+
+/// A page sent in gzip, which nothing asked for.
+fn gzip_page() -> Vec<u8> {
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(b"<html></html>").expect("encoded");
+    let page = gzip.finish().expect("encoded");
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        page.len()
+    );
+    [head.into_bytes(), page].concat()
 }
 
 /// Read the request's first byte only and close: the reply goes out and the connection ends in a reset.
@@ -1023,11 +1045,23 @@ fn ended_pid() -> u32 {
 /// Write the discovery file of the `at`-th newest engine of its folder, of one of export.ts's kinds.
 fn folder_file(dir: &std::path::Path, kind: &str, at: usize, found: &EngineDiscovery) {
     let mut found = found.clone();
-    let gone = ["unseen", "redirects", "redirects to the nonce", "reset"];
+    let gone = [
+        "unseen",
+        "redirects",
+        "redirects to the nonce",
+        "reset",
+        "banner",
+        "gzip page",
+        "braces reply",
+        "slow redirects",
+    ];
     if gone.contains(&kind) {
         found.record.pid = ended_pid();
     }
     found.record.started_at = format!("2026-01-0{}T00:00:00.000Z", 9 - at);
+    if kind == "undated" {
+        "~".clone_into(&mut found.record.started_at);
+    }
     let file = discovery_path(dir, found.record.port);
     write_discovery(&file, &found).expect("write");
     let text = std::fs::read_to_string(&file).expect("read");
@@ -1046,6 +1080,9 @@ fn folder_file(dir: &std::path::Path, kind: &str, at: usize, found: &EngineDisco
     if kind == "another version" {
         text = text.replace("\"v\": 1", "\"v\": 2");
     }
+    if kind == "braces file" {
+        "{x}".clone_into(&mut text);
+    }
     std::fs::write(&file, text).expect("write");
 }
 
@@ -1053,10 +1090,11 @@ fn folder_file(dir: &std::path::Path, kind: &str, at: usize, found: &EngineDisco
 fn no_engine_of_a_later_folder_or_file_is_joined_past_one_that_the_typescript_joins() {
     let golden = golden();
     let cases = list(&golden, "folders");
-    assert_eq!(cases.len(), 15, "the cases of the exporter");
+    assert_eq!(cases.len(), 24, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let name = case["name"].as_str().expect("name");
+        let began = std::time::Instant::now();
         let root = Scratch::new();
         let (mut roots, mut engines) = (Vec::new(), Vec::new());
         for (folder, files) in list(case, "folders").iter().enumerate() {
@@ -1083,6 +1121,8 @@ fn no_engine_of_a_later_folder_or_file_is_joined_past_one_that_the_typescript_jo
             },
             &mut |s| err.push_str(s),
         );
+        // A redirect that takes its time gets the health check's two seconds and no more.
+        assert!(began.elapsed() < Duration::from_secs(15), "{name}");
         compare(
             name,
             (tried, err),
@@ -1106,8 +1146,84 @@ fn no_engine_of_a_later_folder_or_file_is_joined_past_one_that_the_typescript_jo
             "a file over 64 KiB",
             "a gone process whose redirect leads to the nonce",
             "a gone process whose reply ends in a reset",
+            "a start time that is no ISO time",
         ],
     );
+}
+
+/// Programs that are no engine, each by what it answers to any request.
+fn other_programs() -> Vec<(&'static str, Vec<u8>)> {
+    let page = |status: &str, headers: &str, body: &str| {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    };
+    let tls = vec![0x15, 0x03, 0x01, 0x00, 0x02, 0x02, 0x16];
+    vec![
+        ("a web page", page("200 OK", "", "<html></html>")),
+        (
+            "a redirect to a login",
+            page("302 Found", "Location: /login\r\n", ""),
+        ),
+        ("a page in gzip", gzip_page()),
+        ("braces that are no JSON", page("200 OK", "", "{x}")),
+        ("a TLS server", tls),
+        ("ssh", b"SSH-2.0-OpenSSH_9.9\r\n".to_vec()),
+        ("redis", b"-ERR unknown command 'GET'\r\n\r\n".to_vec()),
+        ("smtp", b"220 mail ESMTP\r\n500 bad\r\n".to_vec()),
+    ]
+}
+
+#[test]
+fn an_ordinary_leftover_does_not_stop_a_start() {
+    let found = |dir: &Scratch| find_engine(&dir.dir()).map(|engine| engine.map(|d| d.record.port));
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
+    let free_port = free.local_addr().expect("address").port();
+    drop(free);
+    let mut programs = vec![("a free port", None)];
+    programs.extend(
+        other_programs()
+            .into_iter()
+            .map(|(name, reply)| (name, Some(Fake::serve(move |_| reply.clone())))),
+    );
+    for (name, program) in &programs {
+        for pid in [ended_pid(), std::process::id()] {
+            let dir = Scratch::new();
+            let mut left = Fake::fixed(200, &json!({})).discovery("t");
+            left.record.port = program.as_ref().map_or(free_port, |p| p.port);
+            left.record.pid = pid;
+            write_discovery(&discovery_path(&dir.0, left.record.port), &left).expect("write");
+            assert_eq!(found(&dir), Ok(None), "{name}, process {pid}");
+        }
+    }
+    for (name, text) in [
+        ("an empty file", String::new()),
+        ("a cut file", "{\"v\":1,\"port\":1,\"token\":\"t".to_owned()),
+        ("a zeroed file", "\0".repeat(200)),
+        ("braces", "{x}".to_owned()),
+        (
+            "a huge number and no token",
+            "{\"port\":1,\"x\":1e999}".to_owned(),
+        ),
+    ] {
+        let dir = Scratch::new();
+        std::fs::write(dir.path("engine-discovery-1.json"), text).expect("write");
+        assert_eq!(found(&dir), Ok(None), "{name}");
+    }
+}
+
+#[test]
+fn a_session_that_cannot_start_an_engine_does_not_start() {
+    let root = Scratch::new();
+    for bun in ["bun".to_owned(), root.path("no-bun")] {
+        let env = env(&[("HOME", &root.dir()), ("LUCID_BUN_BIN", &bun)]);
+        let why =
+            attach_here(&env, &root.dir(), &root.path("repo"), &mut |_| {}).expect_err("refused");
+        assert!(why.contains("LUCID_BUN_BIN"), "{why}");
+        assert!(why.ends_with("or start with --no-engine"), "{why}");
+    }
 }
 
 #[test]
@@ -1955,7 +2071,7 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
     const START: f64 = 1_800_000_000_000.0;
     let golden = golden();
     let rows = list(&golden, "watch");
-    assert_eq!(rows.len(), 62, "the rows of the exporter");
+    assert_eq!(rows.len(), 64, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
@@ -2034,6 +2150,9 @@ fn no_watch_leaves_an_engine_up_or_succeeds_where_the_typescript_does_not() {
             "a jobs entry that is a number, then a window",
             "a jobs entry that is a text, then busy",
             "a job id that is a number, then jobs false",
+            "a job without an id, then one without",
+            "a waiting job without an id, then jobs a number",
+            "a waiting job whose id is null, then jobs a number",
             "a fireAt that is false",
             "a fireAt that is true",
             "a fireAt that is an empty text",

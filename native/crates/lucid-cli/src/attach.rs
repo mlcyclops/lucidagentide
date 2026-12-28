@@ -14,15 +14,18 @@
 //! gate and the scanner were checked before, so the session is gated either way. That holds only where
 //! there is no engine the TypeScript would have joined. Where this program sees a sign of an engine it
 //! does not join and cannot rule out that the TypeScript would, the session does not start: the
-//! engine's tools and gates would be missing from it.
+//! engine's tools and gates would be missing from it. Nor does it start when no engine answers and none
+//! can be started, where the TypeScript starts its own.
 
 use std::cell::RefCell;
 use std::fmt;
+use std::io::Read as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
     EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prune_stale_discovery,
@@ -34,7 +37,7 @@ use crate::data_root::{
     dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
 };
 use crate::job::{SpawnPlan, engine_spawn_here};
-use crate::loopback::{Reply, Request, redirect_target, send};
+use crate::loopback::{Reply, Request, exchange, redirect_target, send};
 use crate::repo::Env;
 
 /// The route. An engine from before the rename knows only [`OLD_ROUTE`].
@@ -130,6 +133,10 @@ fn search(dir: &str, walk: Walk) -> (Option<EngineDiscovery>, Option<String>) {
         .and_then(|path| cannot(path, "is in a file this program cannot read"));
     let mut found = None;
     for (path, discovery) in list_discoveries(dir) {
+        // Not judged, and not removed: the sentence names it.
+        if unread.contains(&path) {
+            continue;
+        }
         let alive = pid_alive(i64::from(discovery.record.pid));
         let health = if verify_discovery(&discovery.record) {
             Health::Ours
@@ -166,11 +173,11 @@ enum Health {
     Other,
 }
 
-/// Ask an engine that did not prove itself once more, and judge it by this answer. A redirect of a
-/// live process counts as unread. For a process that is gone, the port is often another program's by
-/// now: the redirect is followed on loopback, as `fetch` does, and only the nonce at its end counts.
+/// Ask an engine that did not prove itself once more, and judge it by this answer. The port of a
+/// leftover file is often another program's by now: a redirect is followed on loopback, as `fetch`
+/// does, and only the nonce at its end counts. The whole check has the TypeScript's time limit.
 fn ask_again(record: &EngineNonceRecord) -> Health {
-    let gone = !pid_alive(i64::from(record.pid));
+    let deadline = Instant::now() + Duration::from_secs(2);
     let (mut port, mut path) = (record.port, "/api/health".to_owned());
     // As many redirects as `fetch` follows.
     for _ in 0..=20 {
@@ -179,34 +186,15 @@ fn ask_again(record: &EngineNonceRecord) -> Health {
             path: &path,
             headers: &[],
             body: None,
-            timeout: Duration::from_secs(2),
+            timeout: deadline.saturating_duration_since(Instant::now()),
         };
-        let reply = match send(port, &request) {
+        let reply = match exchange(port, &request) {
             Ok(reply) => reply,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Health::Unread,
             Err(_) => return Health::Other,
         };
         if reply.ok() {
-            let Some(body) = reply.json() else {
-                return if may_be_an_object(&reply.body) {
-                    Health::Unread
-                } else {
-                    Health::Other
-                };
-            };
-            let ours = body.get("nonce").and_then(Value::as_str) == Some(record.nonce.as_str());
-            return match ours {
-                true if body.get("ok") == Some(&Value::Bool(true)) => Health::Ours,
-                true => Health::Unread,
-                false => Health::Other,
-            };
-        }
-        if !gone {
-            return if redirects(reply.status) {
-                Health::Unread
-            } else {
-                Health::Other
-            };
+            return judge(&reply, &record.nonce);
         }
         let followed = matches!(reply.status, 301 | 302 | 303 | 307 | 308);
         let next = reply
@@ -219,6 +207,60 @@ fn ask_again(record: &EngineNonceRecord) -> Health {
         (port, path) = next;
     }
     Health::Other
+}
+
+/// What the body of a 2xx health reply says of the engine with `nonce`. `fetch` decodes a body that
+/// was not asked for; this program joins no engine that sends one.
+fn judge(reply: &Reply, nonce: &str) -> Health {
+    let decoded;
+    let body = match &reply.encoding {
+        None => &reply.body,
+        Some(encoding) => {
+            let Some(bytes) = decode(encoding, &reply.body) else {
+                return Health::Unread;
+            };
+            decoded = bytes;
+            &decoded
+        }
+    };
+    // As `res.json()` reads it.
+    let text = String::from_utf8_lossy(body);
+    let body = match lucid_base::json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
+        Ok(body) => body,
+        Err(lucid_base::json::Error::Unheld(_)) => return Health::Unread,
+        Err(_) => return Health::Other,
+    };
+    if body.get("nonce").and_then(Value::as_str) != Some(nonce) {
+        Health::Other
+    } else if body.get("ok") == Some(&Value::Bool(true)) && reply.encoding.is_none() {
+        Health::Ours
+    } else {
+        Health::Unread
+    }
+}
+
+/// The most of a decoded health reply that is looked at.
+const DECODED_CAP: u64 = 1024 * 1024;
+
+/// `body` without its `Content-Encoding`, as far as it decodes. `None` for an encoding not read here
+/// and for a result over [`DECODED_CAP`].
+fn decode(encoding: &str, body: &[u8]) -> Option<Vec<u8>> {
+    let read = |from: &mut dyn std::io::Read| {
+        let mut out = Vec::new();
+        // A damaged end leaves what came before it.
+        let _ = from.take(DECODED_CAP + 1).read_to_end(&mut out);
+        out
+    };
+    let out = match encoding {
+        "gzip" | "x-gzip" => read(&mut MultiGzDecoder::new(body)),
+        "deflate" => Some(read(&mut ZlibDecoder::new(body)))
+            .filter(|out| !out.is_empty())
+            .unwrap_or_else(|| read(&mut DeflateDecoder::new(body))),
+        _ => return None,
+    };
+    u64::try_from(out.len())
+        .is_ok_and(|n| n <= DECODED_CAP)
+        .then_some(out)
 }
 
 /// A redirect, which `fetch` follows and this program does not.
@@ -434,7 +476,7 @@ fn start_engine(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Stop::Without(format!("the headless engine did not start: {e}")))?;
+        .map_err(|e| Stop::Refuse(format!("the headless engine did not start: {e}{WAYS_OUT}")))?;
     let (tail, reader) = child.stderr.take().map(keep_tail).unwrap_or_default();
     let said = || {
         let line = last_line(&tail);
@@ -867,14 +909,17 @@ impl EngineAttach {
 const NOTHING_TO_START: &str =
     "no engine is running, and there is neither bin/lucid-engine nor a Bun to start a headless one";
 
+/// What helps when an engine cannot be started at all.
+const WAYS_OUT: &str = "; set LUCID_BUN_BIN to the absolute path of a Bun";
+
 /// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
 /// from `repo` when none answers. `home` is the user's home folder. For a session that wants the engine
 /// only ([`engine_off`]).
 ///
 /// # Errors
-/// As [`attach_engine`], and when a data folder is named without a full path
-/// ([`relative_value`]): the TypeScript looks there and this program does not. The session must not
-/// start.
+/// As [`attach_engine`], when a data folder is named without a full path
+/// ([`relative_value`]: the TypeScript looks there and this program does not), and when an engine of
+/// its own cannot be started at all. The session must not start.
 pub fn attach_here(
     env: &Env,
     home: &str,
@@ -889,20 +934,25 @@ pub fn attach_here(
     let roots = dirs_on_disk(env, home);
     // Why the started engine may not be joined. No session starts then, whatever the attach says.
     let refused = RefCell::new(None);
+    // The TypeScript starts its engine here, so a session that cannot start one does not start.
+    let cannot = |why: String| {
+        refused.replace(Some(why.clone()));
+        why
+    };
     let start = || {
-        let plan = engine_spawn_here(env, repo).ok_or(NOTHING_TO_START)?;
+        let plan = engine_spawn_here(env, repo)
+            .ok_or_else(|| cannot(format!("{NOTHING_TO_START}{WAYS_OUT}")))?;
         let root = engine_root_on_disk(env, home);
         // The started engine publishes in its data root: the one given here, else the one it has.
         let dir = root.clone().or_else(|| root_on_disk(env, home));
-        let dir = dir.ok_or("no engine is started: the data folder has no full path")?;
+        let dir = dir.ok_or_else(|| {
+            cannot("no engine is started: the data folder has no full path".to_owned())
+        })?;
         let env = headless_env(env, root.as_deref());
         match start_engine(&plan, &env, &dir, START_WAIT) {
             Ok(at) => Ok(Some(at)),
             Err(Stop::Without(why)) => Err(why),
-            Err(Stop::Refuse(why)) => {
-                refused.replace(Some(why.clone()));
-                Err(why)
-            }
+            Err(Stop::Refuse(why)) => Err(cannot(why)),
         }
     };
     let attached = attach(&Attach {
