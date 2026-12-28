@@ -25,7 +25,7 @@ use lucid_models::engine_discovery::EngineDiscovery;
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
 use serde_json::{Map, Value, json};
 
-use crate::attach::{Whose, await_engine, end_child, find_engine};
+use crate::attach::{Whose, await_engine, end_child, find_engine, first_engine};
 use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform};
 use crate::loopback::{Request, encode_component, send};
 use crate::repo::{Env, launcher_bun};
@@ -227,20 +227,36 @@ pub struct WakeEngine<'a> {
 }
 
 /// A verified engine in any discovery folder, else a headless one started from `repo` in the desktop
-/// app's data root. `None` when none answers and none can be started: without a desktop app's data
+/// app's data root. `Ok(None)` when none answers and none can be started: without a desktop app's data
 /// folder no engine is started, since it would publish its token in `<home>/.omp`, and none is while a
 /// value that names a data folder has no full path ([`crate::data_root::relative_value`]).
-pub fn attach_here(env: &Env, home: &str, repo: &str) -> Option<WakeEngine<'static>> {
+///
+/// # Errors
+/// Why no engine may be started, as [`find_engine`] says it.
+pub fn attach_here(
+    env: &Env,
+    home: &str,
+    repo: &str,
+) -> Result<Option<WakeEngine<'static>>, String> {
     let found = |d: EngineDiscovery| Engine {
         port: d.record.port,
         token: d.token,
     };
-    if let Some(engine) = dirs_on_disk(env, home).iter().find_map(|d| find_engine(d)) {
-        return Some(WakeEngine {
+    if let Some(engine) = first_engine(&dirs_on_disk(env, home), &find_engine)? {
+        return Ok(Some(WakeEngine {
             engine: found(engine),
             stop: None,
-        });
+        }));
     }
+    Ok(start_here(env, home, repo))
+}
+
+/// The headless engine of [`attach_here`], stopped again by its `stop`.
+fn start_here(env: &Env, home: &str, repo: &str) -> Option<WakeEngine<'static>> {
+    let found = |d: EngineDiscovery| Engine {
+        port: d.record.port,
+        token: d.token,
+    };
     let root = engine_root_on_disk(env, home)?;
     let plan = engine_spawn_here(env, repo)?;
     let mut child = Command::new(&plan.spawn.cmd)
@@ -309,8 +325,8 @@ pub fn job_store(env: &Env, home: &str) -> String {
     reason = "holds closures, which have no Debug"
 )]
 pub struct Deps<'a> {
-    /// The engine to talk to; `None` when there is none.
-    pub attach: &'a dyn Fn(&Env) -> Option<WakeEngine<'a>>,
+    /// The engine to talk to; `Ok(None)` when there is none, `Err` with why none may be started.
+    pub attach: &'a dyn Fn(&Env) -> Result<Option<WakeEngine<'a>>, String>,
     /// The job's wake nonce from the user's job store.
     pub nonce: &'a dyn Fn(&str) -> Option<Value>,
     /// Wait this long.
@@ -339,12 +355,17 @@ pub fn run<S: AsRef<str>>(argv: &[S], env: &Env, deps: &mut Deps<'_>, err: &mut 
         return 2;
     };
     let nonce = (deps.nonce)(&job.id);
-    let Some(attached) = (deps.attach)(env) else {
-        (deps.out)(
-            &json!({ "ok": false, "error": "no engine: none running and starting one failed" })
-                .to_string(),
-        );
-        return 1;
+    let attached = match (deps.attach)(env) {
+        Ok(Some(attached)) => attached,
+        other => {
+            let why = other.err();
+            let why = why
+                .as_deref()
+                .unwrap_or("none running and starting one failed");
+            let error = format!("no engine: {why}");
+            (deps.out)(&json!({ "ok": false, "error": error }).to_string());
+            return 1;
+        }
     };
     let engine = &attached.engine;
     let (code, leave) = match wake(engine, &job, nonce, deps) {

@@ -80,22 +80,48 @@ pub fn engine_off(env: &Env) -> bool {
     })
 }
 
+/// What a search for a running engine gives: the engine, none, or why none may be started.
+pub type Found = Result<Option<EngineDiscovery>, String>;
+
 /// A verified engine in the folder `dir`, the newest first: its process is alive and it answers with its
 /// nonce. A dead process number is never trusted on the answer alone, since the nonce is no secret. Its
 /// file is removed only when the answer is wrong too: an engine in another process namespace runs under
 /// a number that is not visible here.
-pub fn find_engine(dir: &str) -> Option<EngineDiscovery> {
+///
+/// # Errors
+/// One sentence when there is no verified engine, but one answers for a process number that is not
+/// visible: nothing is sent to it, and no second engine may be started beside it.
+pub fn find_engine(dir: &str) -> Found {
+    let mut unseen = Ok(None);
     for (path, discovery) in list_discoveries(Path::new(dir)) {
         let alive = pid_alive(i64::from(discovery.record.pid));
         let proven = verify_discovery(&discovery.record);
         if alive && proven {
-            return Some(discovery);
+            return Ok(Some(discovery));
         }
-        if !proven {
+        if proven {
+            unseen = Err(format!(
+                "the engine named in {} answers, but its process is not visible here, so no engine is started",
+                path.display()
+            ));
+        } else {
             prune_stale_discovery(&path, &discovery, |_| alive);
         }
     }
-    None
+    unseen
+}
+
+/// The first verified engine that `find` gives for one of `dirs`, else why none may be started.
+pub(crate) fn first_engine(dirs: &[String], find: &dyn Fn(&str) -> Found) -> Found {
+    let mut none = Ok(None);
+    for dir in dirs {
+        match find(dir) {
+            Ok(None) => {}
+            Err(why) => none = Err(why),
+            found => return found,
+        }
+    }
+    none
 }
 
 /// An engine to attach to.
@@ -178,7 +204,7 @@ pub(crate) fn await_engine(
 ) -> Result<EngineDiscovery, NotUp> {
     let deadline = Instant::now() + within;
     while Instant::now() < deadline {
-        if let Some(engine) = find_engine(dir)
+        if let Ok(Some(engine)) = find_engine(dir)
             && (whose == Whose::Any || engine.record.pid == child.id())
         {
             return Ok(engine);
@@ -362,9 +388,14 @@ pub const REPLY_NAMES: [&str; 32] = [
     "LUCID_ENGINE_ENDPOINT",
 ];
 
+/// What an older engine's attach route sends beyond [`REPLY_NAMES`] and the session needs: with the
+/// address the gate asks the engine about a website, which refuses a terminal. Without it the gate
+/// decides in the terminal.
+pub const OLDER_REPLY_NAMES: [&str; 1] = ["LUCID_WEB_READ_URL"];
+
 /// Read the reply. Anything off-shape is `None`, and so is a variable that is not text or whose name
 /// does not start with `LUCID_` (`PATH` or the like): one such variable refuses the whole reply. Of the
-/// others only those in [`REPLY_NAMES`] are taken. A `LUCID_*` name the route does not send, such as
+/// others only those in [`REPLY_NAMES`] and [`OLDER_REPLY_NAMES`] are taken. Any other `LUCID_*` name, such as
 /// one of where the scanner, Bun, omp or the data lie, is left out and never reaches omp; the session
 /// keeps the rest.
 fn parse_reply(v: &Value) -> Option<AttachReply> {
@@ -375,7 +406,7 @@ fn parse_reply(v: &Value) -> Option<AttachReply> {
             return None;
         }
         let value = value.as_str()?;
-        if REPLY_NAMES.contains(&name.as_str()) {
+        if REPLY_NAMES.contains(&name.as_str()) || OLDER_REPLY_NAMES.contains(&name.as_str()) {
             env.insert(name.clone(), value.to_owned());
         }
     }
@@ -404,7 +435,7 @@ pub struct Attach<'a> {
     /// The folders a running engine is looked for in, in order.
     pub roots: &'a [String],
     /// A verified engine in one folder.
-    pub find: &'a dyn Fn(&str) -> Option<EngineDiscovery>,
+    pub find: &'a dyn Fn(&str) -> Found,
     /// Start a headless engine. `Err` holds why none came up.
     pub start: &'a dyn Fn() -> Result<Option<Attached>, String>,
 }
@@ -492,8 +523,7 @@ pub fn attach_engine(o: &Attach<'_>, stderr: &mut dyn FnMut(&str)) -> Option<Eng
 }
 
 fn attach(o: &Attach<'_>) -> Result<EngineAttach, String> {
-    let running = o.roots.iter().find_map(|root| (o.find)(root));
-    let mut at = match running {
+    let mut at = match first_engine(o.roots, o.find)? {
         Some(engine) => Attached::running(engine),
         None => (o.start)()?.ok_or("no engine running and a headless one did not start")?,
     };
@@ -764,7 +794,6 @@ mod tests {
             "LUCID_OMP_BIN",
             "LUCID_DATA_ROOT",
             "LUCID_WORKSPACE",
-            "LUCID_WEB_READ_URL",
             "LUCID_GIT_URL",
         ] {
             let v = reply(
@@ -776,6 +805,13 @@ mod tests {
             // As in the TypeScript, a value that is not text refuses the reply under any name.
             assert!(parse_reply(&reply(&json!({ name: 1 }), &json!({}))).is_none());
         }
+    }
+
+    #[test]
+    fn the_web_read_address_of_an_older_engine_reaches_the_session() {
+        let v = reply(&json!({ "LUCID_WEB_READ_URL": "u" }), &json!({}));
+        let got = parse_reply(&v).expect("well formed");
+        assert_eq!(got.env, env(&[("LUCID_WEB_READ_URL", "u")]));
     }
 
     #[test]

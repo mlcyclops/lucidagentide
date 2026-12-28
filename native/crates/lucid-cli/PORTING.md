@@ -410,11 +410,13 @@ Deviations from the TypeScript:
 - Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
   program is installed when it lies in `<repo>/bin`, links resolved.
 - A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`). Another `LUCID_*`
-  name is left out and the rest of the reply is used; the TypeScript takes every `LUCID_*` name. `tests/engine.rs`
+  name is left out and the rest of the reply is used; the TypeScript takes every `LUCID_*` name. An older engine's
+  `LUCID_WEB_READ_URL` is taken too (`attach::OLDER_REPLY_NAMES`). `tests/engine.rs`
   reads `desktop/cli_attach.ts`, `desktop/master_extensions.ts` and the two channel constants and fails when the list
   differs from what they send.
 - A discovery file whose process number is dead is never trusted on the health answer. The file is removed only when
-  the answer is wrong too.
+  the answer is wrong too. When it answers and no other engine is found, the session starts without one and `job
+  wake` exits 1, both saying why, and no engine is started. The TypeScript attaches to it.
 - A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
   full path (`data_root::relative_value`): no folder stands in for the one it names, `job wake` starts no engine, and a
   session that finds no running engine in the folders with a full path starts none and says so in one line. The
