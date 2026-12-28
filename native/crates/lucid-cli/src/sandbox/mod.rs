@@ -22,7 +22,7 @@ pub mod seatbelt;
 
 use folders::{dirname, path_covered, real_or, unique};
 use lucid_base::exe_path::is_fully_qualified;
-use lucid_policy::managed_config::{managed_config, managed_require_isolation};
+use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
 pub use lookup::{Located, locate_program};
 
@@ -388,7 +388,7 @@ pub fn require_isolation() -> bool {
 pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
     let platform = host_platform();
     // Read here, as the system holds it: a PATH that is not text is still a PATH.
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = env_value("PATH").unwrap_or_default();
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation: require_isolation(),

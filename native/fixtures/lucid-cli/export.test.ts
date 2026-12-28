@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 const here = import.meta.dir;
 const FILES = [
-  "appended.txt", "argv.json", "check.json", "engine.json", "help.txt", "looser.json", "master.txt", "preflight_cases.json",
+  "appended.txt", "argv.json", "check.json", "engine.json", "env_bytes.json", "help.txt", "looser.json", "master.txt", "preflight_cases.json",
   "refusal.json", "sandbox.json", "start.json", "stats.json", "stats.txt", "stats_budgets.json", "stats_none.json",
 ];
 const policy = join(here, "..", "..", "crates", "lucid-cli", "policy");
