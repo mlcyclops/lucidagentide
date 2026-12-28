@@ -4,26 +4,27 @@ name: Scanner
 # this compares them on every base branch. On GitHub's own runner, so fork pull requests may run it too.
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &scanner-paths
+    types: [labeled]
+    paths:
       - "scanner-sidecar/**"
       - "native/lucid-scanner/**"
       - "harness/security/scanner_*.ts"
       - ".github/workflows/scanner.yml"
-  push:
-    branches: [staging/rust-integration]
-    paths: *scanner-paths
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: scanner-${{ github.ref }}
+  group: scanner-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   compare:
     name: Python and Rust scanner agree
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

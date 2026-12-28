@@ -9,7 +9,9 @@ name: Core smoke
 # The repo is public, so fork pull requests never take the self-hosted runner.
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
+    types: [labeled]
     paths:
       - "native/**"
       - "!native/lucid-relay/**"
@@ -25,12 +27,13 @@ on:
       - "package.json"
       - "bun.lock"
       - ".github/workflows/core-smoke.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-smoke-${{ github.ref }}
+  group: core-smoke-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 env:
@@ -40,7 +43,7 @@ env:
 jobs:
   linux:
     name: Core smoke (Linux, report only)
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     # A cold build takes 12 minutes; a run in which every step waits out its limit, 45.
     timeout-minutes: 75

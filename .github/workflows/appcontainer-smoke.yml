@@ -7,7 +7,9 @@ name: Windows AppContainer smoke
 
 on:
   workflow_dispatch:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
+    types: [labeled]
     paths:
       - "tools/appcontainer/**"
       - "harness/runs/sandbox_exec.ts"
@@ -19,6 +21,7 @@ on:
 
 jobs:
   smoke:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
