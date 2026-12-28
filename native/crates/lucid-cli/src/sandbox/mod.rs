@@ -20,7 +20,9 @@ pub mod folders;
 mod lookup;
 pub mod seatbelt;
 
-use folders::{dirname, path_covered, real_or, unique};
+use std::path::Path;
+
+use folders::{dirname, real_or, unique};
 use lucid_base::exe_path::is_fully_qualified;
 use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
@@ -95,7 +97,8 @@ pub struct SandboxCtx {
 
 /// The folders a plan keeps read-only: LUCID's own, the caller's, and the folder of the program a start names
 /// when it lies inside the home folder, which is writable. A folder that is the home folder or holds it is left
-/// out.
+/// out. "Inside" is by the system's own path parts, not `path_covered`: a mount added here shows a folder, and on
+/// Linux and macOS `/home/u\x` is a neighbour of `/home/u`.
 pub(crate) fn kept_read_only(argv: &[String], ctx: &SandboxCtx) -> Vec<String> {
     let mut roots = ctx.install_roots.clone();
     roots.extend(ctx.read_only.iter().cloned());
@@ -104,7 +107,8 @@ pub(crate) fn kept_read_only(argv: &[String], ctx: &SandboxCtx) -> Vec<String> {
         let homes = [ctx.home.clone(), real_or(&ctx.home)];
         for path in [bin.clone(), real_or(bin)] {
             let folder = dirname(&path);
-            if path_covered(folder, &homes) && !homes.iter().any(|h| path_covered(h, &[folder])) {
+            let inside = homes.iter().any(|h| Path::new(folder).starts_with(h));
+            if inside && !homes.iter().any(|h| Path::new(h).starts_with(folder)) {
                 roots.push(folder.to_owned());
             }
         }
