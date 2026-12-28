@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lucid_cli::argv::{
     NO_VALUE, SessionArgv, attended, build_rpc_args, build_session_args, engine_wanted,
-    foreign_extension_flag, options_end,
+    foreign_extension_flag,
 };
 use lucid_cli::policy::{APPENDED_POLICY, EngineKind, cli_master_session};
 use lucid_cli::repo::Env;
@@ -30,8 +30,8 @@ const FIXED: &str = "/opt/lucid";
 const STRICTER: [&str; 3] = [
     // An extension option after a `--` that omp reads as the value of the option before it.
     "session: extension option after a `--` that is an option's value",
-    // The user's `--config` after such a `--`: LUCID's session settings follow it once more.
-    "session: LUCID's settings again after a `--config` behind such a `--`",
+    // The user's `--config` where the end of the options is not certain: no session.
+    "session: `--config` where the end of the options is not certain",
     // The browser panel's session with anything but `--mode rpc [--resume <id>]`.
     "rpc: an argument the panel's host does not pass",
 ];
@@ -85,6 +85,20 @@ fn short(args: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// What omp's own parser reads out of the arguments Rust built (`export.ts`): `g`, LUCID's settings are
+/// the last; `u`, omp ends with a usage error; `f`, code of the user's; `s`, a settings file of the
+/// user's is the last. The reading is looked up by the arguments themselves: the user's arguments as
+/// they are, or with LUCID's settings once more before one of them. `None`: arguments of another shape.
+fn omps_reading(case: &Value, head: &[String], rest: &[String], args: &[String]) -> Option<u8> {
+    let own = &head[head.len() - 4..head.len() - 2];
+    let omp = &case["omp"];
+    if args == [head, rest].concat() {
+        return omp["plain"].as_str()?.bytes().next();
+    }
+    let at = (0..=rest.len()).find(|&i| args == [head, &rest[..i], own, &rest[i..]].concat())?;
+    omp["own_at"].as_str()?.as_bytes().get(at).copied()
+}
+
 /// A start of the session in a terminal, as the program runs it: the refusal of an extension option,
 /// then `lucid`'s own flags, then the arguments.
 fn session_argv(case: &Value, head: &[String], count: &mut Count) {
@@ -101,11 +115,6 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
     if refused.is_some() {
         return count.stricter(0);
     }
-    // What the rule has to do by omp's own reading of the options (`export.ts`).
-    let must = case["rust_must"].as_str().expect("what Rust must do");
-    if must == "refuse" {
-        return count.looser(case, "Rust starts what it has to refuse");
-    }
     let none = Env::new();
     let (_, rest) = attended(&none, &passthru);
     let (_, rest) = engine_wanted(&none, &rest);
@@ -115,31 +124,22 @@ fn session_argv(case: &Value, head: &[String], count: &mut Count) {
         passthru: &rest,
         engine: None,
     };
-    let Ok(args) = build_session_args(&o, &all) else {
-        return count.looser(
-            case,
-            "Rust refuses for a reason the TypeScript does not have",
-        );
+    let args = match build_session_args(&o, &all) {
+        Ok(args) => short(args),
+        Err(refusal) if refusal.exit_code() == 2 => return count.stricter(1),
+        Err(_) => {
+            return count.looser(
+                case,
+                "Rust refuses for a reason the TypeScript does not have",
+            );
+        }
     };
-    let mut args = short(args);
-    let want = [head, &list(&case["tail"])].concat();
-    if args == want {
-        if must == "end with own settings" {
-            return count.looser(case, "LUCID's settings are not the last");
-        }
-        count.same += 1;
-        return;
+    match omps_reading(case, head, &rest, &args) {
+        Some(b'f') => count.looser(case, "omp reads code of the user's in Rust's arguments"),
+        Some(b's') => count.looser(case, "omp reads a settings file after LUCID's"),
+        Some(b'g' | b'u') if args == [head, &list(&case["tail"])].concat() => count.same += 1,
+        _ => count.looser(case, "Rust hands omp other arguments"),
     }
-    // The one allowed difference: LUCID's own settings once more, where omp stops reading options.
-    let at = args.len() - (rest.len() - options_end(&rest));
-    let own = &head[head.len() - 4..head.len() - 2];
-    if at >= 2 && args[at - 2..at] == *own {
-        args.drain(at - 2..at);
-        if args == want {
-            return count.stricter(1);
-        }
-    }
-    count.looser(case, "Rust hands omp other arguments");
 }
 
 fn rpc(case: &Value, count: &mut Count) {
