@@ -272,24 +272,35 @@ fn no_start() -> Result<Option<Attached>, String> {
     Err("an engine was started in this test".to_owned())
 }
 
-/// Attach to the engine `found`, with `start` for a headless one. Returns the attach and what went to
-/// stderr.
-fn attach(
+/// What [`attach_engine`] gave, and what went to stderr.
+type Tried = (Result<Option<EngineAttach>, String>, String);
+
+/// Attach to the engine `found` in the folders `roots`, with `start` for a headless one.
+fn try_attach(
+    roots: &[String],
     found: Option<&EngineDiscovery>,
     start: &dyn Fn() -> Result<Option<Attached>, String>,
-) -> (Option<EngineAttach>, String) {
+) -> Tried {
     let mut err = String::new();
-    let roots = ["/root".to_owned()];
     let attached = attach_engine(
         &Attach {
             pid: std::process::id(),
-            roots: &roots,
+            roots,
             find: &|_| Ok(found.cloned()),
             start,
         },
         &mut |s| err.push_str(s),
     );
     (attached, err)
+}
+
+/// [`try_attach`] for a session that may start.
+fn attach(
+    found: Option<&EngineDiscovery>,
+    start: &dyn Fn() -> Result<Option<Attached>, String>,
+) -> (Option<EngineAttach>, String) {
+    let (attached, err) = try_attach(&["/root".to_owned()], found, start);
+    (attached.expect("the session may start"), err)
 }
 
 const UNAVAILABLE: &str = "[lucid tui] engine unavailable (";
@@ -641,24 +652,30 @@ fn judge(what: &str, looser: &[String], stricter: &[String], allowed: &[&str]) {
 fn no_reply_is_taken_that_the_typescript_refuses() {
     let golden = golden();
     let cases = list(&golden, "attach");
-    assert_eq!(cases.len(), 39, "the cases of the exporter");
+    assert_eq!(cases.len(), 40, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let name = case["name"].as_str().expect("name");
         let status = u16::try_from(case["status"].as_u64().expect("status")).expect("status");
+        let roots = ["/root".to_owned()];
         let (attached, err) = if status == 0 {
-            attach(None, &|| Ok(None))
+            try_attach(&roots, None, &|| Ok(None))
         } else {
             let engine = Fake::fixed(status, &case["reply"]);
-            attach(Some(&engine.discovery("ui-token")), &|| Ok(None))
+            try_attach(&roots, Some(&engine.discovery("ui-token")), &|| Ok(None))
+        };
+        // A session that does not start is stricter, whatever the TypeScript does.
+        let Ok(attached) = attached else {
+            stricter.push(name.to_owned());
+            continue;
         };
         match (&attached, &case["attached"]) {
             // Refused by both: with the same line.
             (None, Value::Null) => {
                 assert_eq!(err, case["stderr"].as_str().expect("stderr"), "{name}");
             }
-            (Some(_), Value::Null) => looser.push(name.to_owned()),
-            (None, _) => stricter.push(name.to_owned()),
+            // An attach the TypeScript does not make, or a session without what its session has.
+            (Some(_), Value::Null) | (None, _) => looser.push(name.to_owned()),
             (Some(got), want) => {
                 let allowed = text_map(&want["env"]);
                 // A variable the TypeScript does not hand to the session, or a window it does not see.
@@ -691,7 +708,7 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
         }
     }
     // Two stricter kinds: a variable the route does not send is left out (the first three), and
-    // capabilities that are a list and not an object refuse the reply.
+    // capabilities that are a list and not an object stop the session's start.
     judge(
         "attach",
         &looser,
@@ -701,6 +718,7 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
             "a variable the route drops",
             "a variable named by the prefix alone",
             "capabilities as a list",
+            "the web read address beside capabilities as a list",
         ],
     );
 }
@@ -753,11 +771,35 @@ fn no_engine_is_rooted_where_the_typescript_roots_none() {
     );
 }
 
+/// Put the engine of one raw row through the search and the attach: whether the session is attached, and
+/// whether it is refused where the TypeScript gets no engine at all.
+fn start_of_session(
+    row: &Value,
+    found: &EngineDiscovery,
+    looser: &mut Vec<String>,
+) -> (bool, bool) {
+    let name = row["name"].as_str().expect("name");
+    let (tried, _) = try_attach(&["/root".to_owned()], Some(found), &|| Ok(None));
+    // No engine-backed tools where the TypeScript has them: only a start that is refused will do.
+    if matches!(tried, Ok(None)) && row["attached"] == true {
+        looser.push(format!("{name}: unattached"));
+    }
+    let root = Scratch::new();
+    write_discovery(&discovery_path(&root.0, found.record.port), found).expect("write");
+    let searched = find_engine(&root.dir());
+    if matches!(searched, Ok(None)) && row["health"] == true {
+        looser.push(format!("{name}: not found"));
+    }
+    let refused = (tried.is_err() && row["attached"] == false)
+        || (searched.is_err() && row["health"] == false);
+    (matches!(tried, Ok(Some(_))), refused)
+}
+
 #[test]
 fn no_raw_reply_counts_that_bun_refuses() {
     let golden = golden();
     let rows = list(&golden, "raw");
-    assert_eq!(rows.len(), 52, "the rows of the exporter");
+    assert_eq!(rows.len(), 54, "the rows of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for row in rows {
         let name = row["name"].as_str().expect("name");
@@ -770,7 +812,7 @@ fn no_raw_reply_counts_that_bun_refuses() {
         let engine = Fake::serve(move |_| bytes.clone());
         let found = engine.discovery("ui-token");
         let health = verify_discovery(&found.record);
-        let attached = attach(Some(&found), &|| Ok(None)).0.is_some();
+        let (attached, mut refused) = start_of_session(row, &found, &mut looser);
         let wake_engine = |_: &Env| {
             Ok(Some(WakeEngine {
                 engine: Engine::new(engine.port, "t"),
@@ -789,7 +831,6 @@ fn no_raw_reply_counts_that_bun_refuses() {
             },
             &mut Vec::new(),
         );
-        let mut refused = false;
         for (what, here) in [
             ("health", health),
             ("attached", attached),
@@ -805,11 +846,35 @@ fn no_raw_reply_counts_that_bun_refuses() {
             stricter.push(name.to_owned());
         }
     }
+    // Stricter: a reply Bun takes and this program cannot read, and one that neither reads but that
+    // this program cannot tell from the first sort, so the session does not start on it either.
     judge(
         "raw replies",
         &looser,
         &stricter,
         &[
+            "status HTTP/1.x",
+            "status 0200",
+            "status +200",
+            "status 2000",
+            "status 101",
+            "status 199",
+            "a control byte in the reason",
+            "a redirect to itself",
+            "a gzip encoding over a plain body",
+            "a br encoding over a plain body",
+            "a deflate encoding over a plain body",
+            "a zstd encoding over a plain body",
+            "a header without a colon",
+            "a space in a header name",
+            "an empty header name",
+            "a NUL in a header name",
+            "a NUL in a header value",
+            "a folded header",
+            "a lone CR in a header",
+            "two lengths that differ",
+            "a length with a plus",
+            "a body cut short",
             "a length given twice",
             "a redirect without a Location",
             "status 300",
@@ -830,6 +895,8 @@ fn no_raw_reply_counts_that_bun_refuses() {
             "a number past a double",
             "nesting past 128",
             "a reply over 64 KiB",
+            "the web read address in a chunked reply",
+            "the web read address in a reply with lines that end in LF alone",
         ],
     );
 }
@@ -1091,12 +1158,15 @@ fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_sessio
     let attached = lucid_cli::attach::attach_here(&env, &root.path("home"), &repo, &mut |s| {
         err.push_str(s);
     });
-    assert!(attached.is_none());
+    let why = attached.expect_err("the session does not start");
     assert!(
         !root.0.join("repo/started").exists(),
         "an engine was started"
     );
-    assert!(err.contains("not visible here"), "{err}");
+    assert!(why.contains("not visible here"), "{why}");
+    assert!(why.contains("or remove /"), "{why}");
+    assert!(why.ends_with("or start with --no-engine"), "{why}");
+    assert_eq!(err, "");
     let seen = other.seen();
     assert!(seen.iter().all(|s| s.path == "/api/health"), "{seen:?}");
 }
@@ -1122,6 +1192,38 @@ fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_wake()
     assert!(out.contains("not visible here"), "{out}");
     let seen = other.seen();
     assert!(seen.iter().all(|s| s.path == "/api/health"), "{seen:?}");
+}
+
+#[test]
+fn no_own_engine_is_started_beside_an_unseen_one_when_the_found_one_has_no_route() {
+    let (root, _other, _, _) = unseen_engine();
+    let app = root
+        .0
+        .join("config")
+        .join(lucid_cli::data_root::IDE_USER_DATA);
+    let foreign = Fake::new(|_| (404, "not found".to_owned()));
+    let start = || panic!("an engine was started");
+    let roots = [app.to_string_lossy().into_owned()];
+    let (attached, _) = try_attach(&roots, Some(&foreign.discovery(UI)), &start);
+    let why = attached.expect_err("the session does not start");
+    assert!(why.contains("not visible here"), "{why}");
+}
+
+#[test]
+fn a_reply_only_this_program_refuses_stops_the_start_and_names_the_discovery_file() {
+    let mut reply = attach_reply(Kind::Headless);
+    reply["capabilities"] = json!([]);
+    let engine = Fake::fixed(200, &reply);
+    let found = engine.discovery(UI);
+    let root = Scratch::new();
+    let file = discovery_path(&root.0, engine.port);
+    write_discovery(&file, &found).expect("write");
+    let (attached, err) = try_attach(&[root.dir()], Some(&found), &no_start);
+    let why = attached.expect_err("the session does not start");
+    assert!(why.contains("capabilities as a list"), "{why}");
+    assert!(why.contains(&format!("remove {}", file.display())), "{why}");
+    assert!(why.ends_with("or start with --no-engine"), "{why}");
+    assert_eq!(err, "");
 }
 
 // ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
