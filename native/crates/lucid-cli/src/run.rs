@@ -19,6 +19,7 @@ use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
 };
+use crate::cli::home_refusal;
 use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
@@ -35,6 +36,19 @@ use crate::start_folder::{is_js_space, lucid_start, resolve};
 mod live;
 
 pub use live::start_here;
+
+/// The variables the launcher sets or reads to decide what a start runs and where it keeps its files. An
+/// engine's reply does not set them.
+const LAUNCHER_ENV: [&str; 8] = [
+    "LUCID_AUDIT_PATH",
+    "LUCID_BUN_BIN",
+    "LUCID_DATA_ROOT",
+    "LUCID_OMP_BIN",
+    "LUCID_OMP_ONLY",
+    "LUCID_SCANNER_DIR",
+    "LUCID_WORKSPACE",
+    "SCANNER_PYTHON",
+];
 
 /// What the user reads when there is no omp, without the program's prefix.
 pub const NO_OMP: &str = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
@@ -133,7 +147,8 @@ fn fail_closed(err: &mut dyn Write, label: &str, refusal: &SessionRefusal) -> i3
     1
 }
 
-/// The check before a start and the omp to run, or the exit code after the refusal was said.
+/// The check before a start and the omp to run, or the exit code after the refusal was said. A home folder
+/// that is not absolute refuses before anything is looked up in it.
 fn checked(
     label: &str,
     joint: &str,
@@ -141,6 +156,10 @@ fn checked(
     host: &Host<'_>,
     err: &mut dyn Write,
 ) -> Result<String, i32> {
+    if let Some(why) = home_refusal(host.home) {
+        say(err, &format!("[{label}] FAIL-CLOSED: {why}\n"));
+        return Err(1);
+    }
     if let Err(reason) = preflight(&assets(host.repo).gate, || (host.probe)(env)) {
         say(err, &gate_refusal(label, &reason, joint));
         return Err(1);
@@ -234,12 +253,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
             say(err, &format!("[{label}] {}\n", crate::egress::NETWORK_OFF));
         }
     }
-    let (home, project) = (host.home, resolve(host.cwd, &[g.cwd]));
-    if !Path::new(home).is_absolute() || !Path::new(&project).is_absolute() {
-        return Err(format!(
-            "[{label}] FAIL-CLOSED: the home folder ({home}) and the workspace ({project}) must be absolute paths\n"
-        ));
-    }
+    let home = host.home;
     let bun = launcher_bun(g.env, host.repo).ok();
     let bun = bun.as_deref();
     let start = lucid_start(g.env, host.data_root).map_err(|e| format!("[{label}] {e}\n"))?;
@@ -256,7 +270,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
     let read_only = trusted(g, host, bun, omp_entry_of(&argv));
     let lucid_bun = g.env.get("LUCID_BUN_BIN").map(String::as_str);
     let ctx = SandboxCtx {
-        workspace: project,
+        workspace: resolve(host.cwd, &[g.cwd]),
         start_folder: Some(start.cwd.clone()),
         home: home.to_owned(),
         proxy,
@@ -379,7 +393,9 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
         // A `lucid` started from an agent's shell inherits that session's engine addresses. This session
         // has its own from the engine; one it was not given stays absent.
         env.retain(|name, _| !MASTER_ENGINE_ENV.contains(&name.as_str()));
-        env.extend(e.env.clone());
+        let given = e.env.iter();
+        let given = given.filter(|(name, _)| !LAUNCHER_ENV.contains(&name.as_str()));
+        env.extend(given.map(|(name, value)| (name.clone(), value.clone())));
     }
     // Unattended unless asked: the web gate inside omp then refuses what would wait for a person.
     let unattended = if attended { "0" } else { "1" };

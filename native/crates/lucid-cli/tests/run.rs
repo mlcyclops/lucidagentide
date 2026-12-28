@@ -298,6 +298,78 @@ fn the_refusals_that_need_no_scanner_failure_exit_1_2_and_127() {
 }
 
 #[test]
+fn a_home_folder_that_is_not_absolute_refuses_the_runs_check_and_job() {
+    let world = World::new("relative-home");
+    let why = "the home folder (home) must be an absolute path";
+    for (args, line) in [
+        (&[][..], format!("[lucid] FAIL-CLOSED: {why}")),
+        (&["acp"], format!("[lucid acp] FAIL-CLOSED: {why}")),
+        (&["check"], format!("[lucid check] FAIL-CLOSED: {why}")),
+        (&["job", "wake", "j1"], format!("lucid: {why}.")),
+    ] {
+        let out = world.lucid().args(args).env("HOME", "home").output();
+        let out = out.expect("run lucid");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(said, format!("{line}\n"), "{args:?}");
+    }
+}
+
+/// The proxy runs in `lucid` and keeps its `resolv.conf` in a folder of the temp folder until it is stopped.
+/// The bubblewrap here contains nothing: it says what the temp folder holds and starts nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_egress_proxy_is_stopped_before_lucid_exits_after_omp_ends_and_after_a_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new("proxy-stop");
+    let (bin, tmp) = (world.root.join("bin"), world.root.join("tmp"));
+    for dir in [&bin, &tmp] {
+        std::fs::create_dir_all(dir).expect("scratch folder");
+    }
+    let bwrap = bin.join("bwrap");
+    std::fs::write(
+        &bwrap,
+        "#!/bin/sh\necho \"proxy=$HTTP_PROXY\"\nls \"$TMPDIR\"\n",
+    )
+    .expect("bwrap");
+    std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let left = || {
+        std::fs::read_dir(&tmp)
+            .expect("temp folder")
+            .map(|f| f.expect("entry").file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("lucid-egress-"))
+            .collect::<Vec<_>>()
+    };
+    let run = |cmd: &mut Command| {
+        let out = cmd.env("PATH", &path).env("TMPDIR", &tmp).output();
+        out.expect("run lucid")
+    };
+
+    let out = run(&mut world.lucid());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let seen = text(&out.stdout);
+    assert!(seen.contains("proxy=http://127.0.0.1:"), "{seen}");
+    assert!(seen.contains("lucid-egress-"), "it ran meanwhile: {seen}");
+    assert_eq!(left(), Vec::<String>::new());
+
+    // The start folder cannot be made: a refusal that comes after the proxy was started.
+    let file = world.root.join("not-a-folder");
+    std::fs::write(&file, "").expect("file");
+    let out = run(world.lucid().env("LUCID_DATA_ROOT", &file));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "", "nothing was started");
+    let lines = own_lines(&out);
+    assert!(
+        lines.last().is_some_and(|l| l.starts_with("[lucid] ")),
+        "{lines:?}"
+    );
+    assert!(!text(&out.stderr).contains("egress proxy unavailable"));
+    assert_eq!(left(), Vec::<String>::new());
+}
+
+#[test]
 fn attended_takes_the_flag_away_and_tells_omp_a_person_is_there() {
     let world = World::new("attended");
     let out = world

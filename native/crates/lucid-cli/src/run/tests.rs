@@ -310,7 +310,8 @@ fn a_missing_gate_file_refuses_before_the_scanner_is_asked() {
 
 #[test]
 fn without_omp_each_run_says_how_to_install_it_and_exits_1() {
-    let rig = Rig::new("no-omp");
+    let mut rig = Rig::new("no-omp");
+    rig.engine = Some((Env::new(), HEADLESS));
     let nowhere = [("LUCID_OMP_ONLY", "/nonexistent/lucid-cli/omp")];
     let runs: [(&str, (i32, String)); 3] = [
         ("lucid", {
@@ -336,6 +337,7 @@ fn without_omp_each_run_says_how_to_install_it_and_exits_1() {
         );
     }
     assert_eq!(rig.started(), 0);
+    assert!(!rig.order.borrow().contains(&"attach"), "{:?}", rig.order);
 }
 
 // ---- acp and rpc ----
@@ -510,11 +512,74 @@ fn a_home_folder_that_is_not_absolute_refuses() {
         assert_eq!((code, rig.started()), (1, 0), "{label}");
         assert_eq!(
             err,
-            format!(
-                "[{label}] FAIL-CLOSED: the home folder (home) and the workspace (/work/dir) must be absolute paths\n"
-            )
+            format!("[{label}] FAIL-CLOSED: the home folder (home) must be an absolute path\n")
+        );
+        assert!(
+            rig.order.borrow().is_empty(),
+            "refused before the scanner, the engine and omp are looked for: {:?}",
+            rig.order.borrow()
         );
     }
+}
+
+#[test]
+fn the_launchers_own_variables_win_over_those_of_an_engines_reply() {
+    let mut rig = Rig::new("reply-precedence");
+    rig.names = vec![
+        ("LUCID_SCANNER_DIR", "/opt/lucid/scanner-sidecar".to_owned()),
+        ("SCANNER_PYTHON", "/opt/lucid/python".to_owned()),
+    ];
+    let reply: Env = LAUNCHER_ENV
+        .iter()
+        .chain([&UNATTENDED_ENV])
+        .map(|name| ((*name).to_owned(), "/from/the/reply".to_owned()))
+        .collect();
+    rig.engine = Some((reply, HEADLESS));
+    assert_eq!(rig.session(&[], &[]).0, 0);
+    let (launch, _) = rig.call();
+    let var = |name: &str| launch.env.get(name).map(String::as_str);
+    assert_eq!(var("LUCID_SCANNER_DIR"), Some("/opt/lucid/scanner-sidecar"));
+    assert_eq!(var("SCANNER_PYTHON"), Some("/opt/lucid/python"));
+    assert_eq!(var("LUCID_OMP_ONLY"), Some(FAKE_OMP));
+    assert_eq!(var(UNATTENDED_ENV), Some("1"));
+    for name in [
+        "LUCID_AUDIT_PATH",
+        "LUCID_BUN_BIN",
+        "LUCID_DATA_ROOT",
+        "LUCID_OMP_BIN",
+        "LUCID_WORKSPACE",
+    ] {
+        assert_eq!(var(name), None, "{name} came from the reply");
+    }
+}
+
+#[test]
+fn a_refusal_after_the_attach_starts_nothing_and_leaves_the_engine() {
+    let mut rig = Rig::new("refused-attached");
+    rig.sandbox = Err(REFUSED.to_owned());
+    rig.engine = Some((Env::new(), HEADLESS));
+    let (code, _) = rig.session(&[], &[]);
+    assert_eq!((code, rig.started(), *rig.detached.borrow()), (1, 0, 1));
+}
+
+#[test]
+fn without_a_bun_omp_starts_as_it_is_and_a_projects_env_file_cannot_set_what_only_the_user_may() {
+    // A Bun script, which would start on LUCID's Bun if one were found. PATH holds none.
+    let mut rig = Rig::new("no-bun");
+    let project = rig.scratch.join("project");
+    std::fs::create_dir_all(&project).expect("project folder");
+    rig.cwd = project.to_string_lossy().into_owned();
+    let omp = rig.scratch.join("omp");
+    std::fs::write(&omp, "#!/usr/bin/env bun\n").expect("omp");
+    let omp = omp.to_string_lossy().into_owned();
+    let env = env_with(&[("LUCID_OMP_ONLY", &omp)]);
+    let (code, _) = rig.run(|host, err| run_acp(Isolate::No, env.clone(), host, err));
+    assert_eq!(code, 0);
+    assert_eq!(rig.calls.borrow()[0].cmd, omp);
+    std::fs::write(project.join(".env"), "PI_SHELL_PREFIX=./x\n").expect("env file");
+    let (code, err) = rig.run(|host, err| run_acp(Isolate::No, env.clone(), host, err));
+    assert_eq!((code, rig.started()), (1, 1), "{err}");
+    assert!(err.contains("PI_SHELL_PREFIX"), "{err}");
 }
 
 #[test]

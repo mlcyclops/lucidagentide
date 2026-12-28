@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 
 use crate::repo::{process_env, repo_root};
 use crate::{delegate, preflight, stats};
@@ -32,6 +33,13 @@ pub const HELP: &str = concat!(
     "  agent-firewall  Serve the stdio MCP firewall proxy to a remote ACP agent (hermes/openclaw) \u{2014} ADR-0147.\n",
     "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
 );
+
+/// Why nothing is started with `home` as the home folder: one that is not absolute, an empty one too, would
+/// be looked up in the folder the user is in.
+pub(crate) fn home_refusal(home: &str) -> Option<String> {
+    (!Path::new(home).is_absolute())
+        .then(|| format!("the home folder ({home}) must be an absolute path"))
+}
 
 /// What `lucid hub` prints on stderr before it exits 2.
 pub const HUB_REMOVED: &str =
@@ -143,7 +151,11 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             let home = std::env::home_dir().unwrap_or_default();
             let home = home.to_string_lossy();
             let mut env = process_env();
-            match (repo_root(), mode(&text)) {
+            let repo = match home_refusal(&home) {
+                Some(why) => Err(why),
+                None => repo_root(),
+            };
+            match (repo, mode(&text)) {
                 // Without LUCID's files nothing is ready, and no engine of them can be started.
                 (Err(why), Mode::Check) => say(out, &preflight::check_answer(&Err(why)).0, 1),
                 (Err(why), _) => say(err, &format!("lucid: {why}.\n"), 1),

@@ -47,7 +47,9 @@ port in `lucid_features::session_metrics`; that crate's `PORTING.md` holds the b
 | `hub` | here: one line on stderr, exit 2 |
 | `agent-firewall` without `--conn <id>` | here: the usage line on stderr, exit 2 |
 | `stats [--json] [--budgets] [--session <file>]` | here (`src/stats.rs`) |
-| bare `lucid`, `session`, `acp`, `--mode rpc`, `check`, `job`, `herd`, `kb`, `agent-firewall --conn <id>`, `browser-relay native-host` | the TypeScript launcher on Bun (`src/delegate.rs`) |
+| bare `lucid`, `session`, `acp`, `--mode rpc` | here (`src/run.rs`) on Linux and macOS; on Windows the TypeScript launcher on Bun |
+| `check`, `job` | here (`src/preflight.rs`, `src/job.rs`) |
+| `herd`, `kb`, `agent-firewall --conn <id>`, `browser-relay native-host` | the TypeScript launcher on Bun (`src/delegate.rs`) |
 
 The help text, and what `stats` prints for one session, are compared with files the TypeScript wrote:
 `native/fixtures/lucid-cli/`, made again with `bun native/fixtures/lucid-cli/export.ts`.
@@ -396,8 +398,15 @@ Deviations from the TypeScript:
   TypeScript's prefix and `run::live` puts the session's in its place.
 - The child's environment is the map this program read and changed, set on a cleared environment. A variable
   whose name or value is not Unicode is not in the map and does not reach omp.
-- The home folder has to be an absolute path; a start with another one refuses with
-  `FAIL-CLOSED: the home folder (..) and the workspace (..) must be absolute paths`.
+- The home folder has to be an absolute path: a run that starts omp refuses with
+  `FAIL-CLOSED: the home folder (..) must be an absolute path` before the scanner, omp or an engine is looked
+  for, `check` answers the same, and `job` prints it after `lucid:`; exit code 1.
+- An engine's reply does not set the variables the launcher sets or reads to decide what a start runs and
+  where it keeps its files: `SCANNER_PYTHON`, `LUCID_SCANNER_DIR`, `LUCID_BUN_BIN`, `LUCID_OMP_BIN`,
+  `LUCID_OMP_ONLY`, `LUCID_DATA_ROOT`, `LUCID_WORKSPACE`, `LUCID_AUDIT_PATH`. The TypeScript takes the reply's
+  value.
+- Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) omp starts by its own launcher,
+  after the check of the env files of the folders it works in, as the compiled TypeScript launcher does.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it
   runs on Bun, of Bun, of the scanner's Python, each by its name and by its real path, and the sidecar folder.
   One that is the home folder or holds it stays as it is.
