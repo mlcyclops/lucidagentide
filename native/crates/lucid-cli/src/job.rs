@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -371,10 +371,14 @@ pub fn run<S: AsRef<str>>(argv: &[S], env: &Env, deps: &mut Deps<'_>, err: &mut 
     let (code, leave) = match wake(engine, &job, nonce, deps) {
         Err(code) => (code, false),
         // This command started the engine: it stays up while a job needs it.
-        Ok(fired) => (
-            0,
-            attached.stop.is_some() && keep_up(engine, &job.id, fired, deps),
-        ),
+        Ok(fired) if attached.stop.is_some() => match keep_up(engine, &job.id, fired, deps) {
+            Ok(leave) => (0, leave),
+            Err(error) => {
+                (deps.out)(&json!({ "ok": false, "error": error }).to_string());
+                (1, false)
+            }
+        },
+        Ok(_) => (0, false),
     };
     if let Some(stop) = attached.stop
         && !leave
@@ -438,14 +442,73 @@ fn wake(
     if !truthy(reply.get("ok")) {
         return Err(3);
     }
-    Ok(reply.pointer("/data/fireAt").and_then(Value::as_f64))
+    // `fireAt ?? now()`: one that is no number adds no time to the watch.
+    Ok(reply
+        .pointer("/data/fireAt")
+        .filter(|at| !at.is_null())
+        .map(|at| at.as_f64().unwrap_or(0.0)))
+}
+
+/// One look at the job list: `data` of the reply, null when there is no answer. A redirect is none.
+///
+/// # Errors
+/// Why the watch ends in failure: a reply that came and cannot be read here, or a list of the wrong
+/// type, on which the TypeScript ends with a `TypeError`.
+fn look(engine: &Engine) -> Result<Value, &'static str> {
+    const UNREADABLE: &str = "the engine's job list could not be read";
+    let request = Request {
+        method: "GET",
+        path: "/api/jobs",
+        headers: &headers(engine),
+        body: None,
+        timeout: Duration::from_secs(300),
+    };
+    let reply = match send(engine.port, &request) {
+        Ok(reply) => reply,
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(UNREADABLE),
+        Err(_) => return Ok(Value::Null),
+    };
+    // As `res.json()` reads it.
+    let text = String::from_utf8_lossy(&reply.body);
+    let data = match lucid_base::json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
+        Ok(mut body) => body.get_mut("data").map_or(Value::Null, Value::take),
+        Err(lucid_base::json::Error::Unheld(_)) => return Err(UNREADABLE),
+        Err(_) => Value::Null,
+    };
+    let redirect = (300..400).contains(&reply.status);
+    // A window that attached is seen before the lists are.
+    if !redirect && truthy(data.get("uiAttached")) {
+        return Ok(data);
+    }
+    // `new Set(running ?? [])` takes a text too; `(jobs ?? []).filter((j) => j.id ...)` does not.
+    let running = matches!(
+        data.get("running"),
+        None | Some(Value::Null | Value::String(_) | Value::Array(_))
+    );
+    let jobs = match data.get("jobs") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(list)) => !list.iter().any(Value::is_null),
+        Some(_) => false,
+    };
+    if !(running && jobs) {
+        return Err(UNREADABLE);
+    }
+    Ok(if redirect { Value::Null } else { data })
 }
 
 /// Keep the started engine up while any job is claimed, running or waiting for a busy lane: a second
 /// wake or the scheduler may have started one meanwhile. Each job is bounded by its own cap from when
 /// it was first seen (the woken job: from `fired`, when the engine fired it). Returns whether a desktop
 /// window attached meanwhile, which owns the engine from then on.
-fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -> bool {
+///
+/// # Errors
+/// As [`look`].
+fn keep_up(
+    engine: &Engine,
+    id: &str,
+    fired: Option<f64>,
+    deps: &mut Deps<'_>,
+) -> Result<bool, &'static str> {
     let start = (deps.now)();
     let ceiling = start + KEEP_UP_CEILING_MS;
     let mut deadline = start + 15.0 * 60_000.0;
@@ -453,24 +516,13 @@ fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -
     let mut first_seen = HashMap::from([(id.to_owned(), fired)]);
     loop {
         (deps.sleep)(Duration::from_secs(5));
-        let request = Request {
-            method: "GET",
-            path: "/api/jobs",
-            headers: &headers(engine),
-            body: None,
-            timeout: Duration::from_secs(300),
-        };
-        let data = send(engine.port, &request)
-            .ok()
-            .and_then(|r| r.json())
-            .and_then(|r| r.get("data").cloned())
-            .unwrap_or(Value::Null);
+        let data = look(engine)?;
         if truthy(data.get("uiAttached")) {
             (deps.out)(
                 &json!({ "ok": true, "note": "a LUCID window attached to the engine; it stays running" })
                     .to_string(),
             );
-            return true;
+            return Ok(true);
         }
         let list = |key: &str| data.get(key).and_then(Value::as_array);
         let running: Vec<&str> = list("running")
@@ -503,7 +555,7 @@ fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -
             }
         }
         if owed.is_empty() || (deps.now)() > deadline.min(ceiling) {
-            return false;
+            return Ok(false);
         }
     }
 }
