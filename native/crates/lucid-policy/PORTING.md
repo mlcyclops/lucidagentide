@@ -109,7 +109,7 @@ What the Rust code does:
 
 `EgressProxy::start` binds both listeners and serves them as tasks on the caller's tokio runtime; the value is the running proxy, and `stop` or dropping it ends them. `decideEgress` is `judge_target`, `normalizeHost` is `target_host`, `defaultDecide` is `live_decide` (`decide_for_child` over lists handed in), `egressBlockAudit` is `block_audit`, and `egress_proxy::dns` holds the wire format. A decision that panics is the TypeScript's decision that throws: refused with `decision-error`.
 
-`ensureEgressProxy` is `ensure_egress_proxy(options, bind)`: the one proxy of the process, started once, starts one at a time, the first caller's options kept. It answers the `Endpoint` (HTTP port, DNS port, `resolv.conf`) or `None`, and then nothing stays bound. `Endpoint::resolv_conf_to_bind` gives the file only when the DNS listener has port 53, the rule of `lucid_acp.ts`. `Options::live(on_event)` is what a launcher starts it with, and `audit_sink(emit)` is the `on_event` of `desktop/egress_audit.ts`: `emit` gets a `BlockAudit` for the first refusal of each host and nothing for repeats or allowed requests; the caller writes its audit event and panel row from it. `runningEgressProxyUrl` and `stopEgressProxy` are `running_egress_proxy_url` and `stop_egress_proxy`. A proxy whose runtime ended counts as not running and is replaced by the next call.
+`ensureEgressProxy` is `ensure_egress_proxy(on_event, bind)`: the one proxy of the process, started once, starts one at a time, the first caller's observer kept. It decides by the live rules (`Options::live`) and takes no others (a `compile_fail` example on it); `EgressProxy::start` takes any rules, for a proxy of the caller's own. It answers the `Endpoint` (HTTP port, DNS port, `resolv.conf`) or `None`, and then nothing stays bound. `Endpoint::resolv_conf_to_bind` gives the file only when the DNS listener has port 53, the rule of `lucid_acp.ts`. `audit_sink(emit)` is the `on_event` of `desktop/egress_audit.ts`: `emit` gets a `BlockAudit` for the first refusal of each host and nothing for repeats or allowed requests; the caller writes its audit event and panel row from it. `runningEgressProxyUrl` and `stopEgressProxy` are `running_egress_proxy_url` and `stop_egress_proxy`. A proxy whose runtime ended counts as not running and is replaced by the next call.
 
 What the Rust code does:
 
@@ -121,7 +121,13 @@ Nothing in the Rust app starts the proxy yet; `lucid-cli` will. The writers behi
 
 ### This branch's TypeScript and the Rust proxy, rule by rule
 
-The rules of this crate follow commit e41333d41 (above); the session a launcher starts is gated by the TypeScript of this branch. `tests/diff_egress_branch.rs` runs 46,440 decisions (90 pairs of store files, 6 policies, 86 targets) through both, from `tests/fixtures/egress_branch.json`, which `bun native/crates/lucid-policy/diff/gen_egress_branch.ts` writes from the TypeScript as checked out. It fails when one target is allowed here and refused there (0 now), and it counts the decisions that are the same (24,535) and those refused only here (10,033, of the 26 kinds in its `STRICTER` list). `tests/ts_egress_proxy.rs` is `harness/runs/egress_proxy.test.ts` one test for one (21, and 1 for a runtime that ended), `tests/egress_unattended.rs` the refusal and audit cases of `harness/launcher/tui_unattended.test.ts` at the proxy.
+The rules of this crate follow commit e41333d41 (above); the session a launcher starts is gated by the TypeScript of this branch. `tests/diff_egress_branch.rs` runs the same decisions through both, from `tests/fixtures/egress_branch.json`, which `bun native/crates/lucid-policy/diff/gen_egress_branch.ts` writes from the TypeScript as checked out:
+
+- the grid: 74,256 decisions (136 pairs of store files, among them files with a byte order mark and with a byte that is not UTF-8; 6 policies; 91 targets). It fails when one target is allowed here and refused there (0), and it pins the decisions that are the same (40,260) and those refused only here (16,604, of the 26 kinds in its `STRICTER` list);
+- the same grid with the rules of this crate alone, without `tools_gate_allows`: it pins 665 targets allowed here and refused there, so the test above is known to be able to fail;
+- 66 policy file cases (22 files, 3 pairs of store files, 6,006 decisions): the file is read by each side's own reader (`managedConfig` through `LUCID_MANAGED_CONFIG`, `load_policy` here) and decided by the proxy's default decision. 0 allowed only here, 4,802 the same, 359 refused only here; one kind shows only there, a setting written twice, which makes the file unusable here.
+
+`tests/ts_egress_proxy.rs` is `harness/runs/egress_proxy.test.ts` one test for one (21, and 1 for a runtime that ended), `tests/egress_unattended.rs` the refusal and audit cases of `harness/launcher/tui_unattended.test.ts` at the proxy.
 
 | Rule | TypeScript (this branch) | Rust before | Rust now |
 | --- | --- | --- | --- |
@@ -131,7 +137,8 @@ The rules of this crate follow commit e41333d41 (above); the session a launcher 
 | `resolv.conf` handed to the sandbox | only with DNS port 53 (`lucid_acp.ts`) | the caller's business | `Endpoint::resolv_conf_to_bind` |
 | Audit of refusals | first refusal per host, by a sink | `block_audit` only | `audit_sink` with the caller's callback |
 | `allowHosts` entry | opens the host it spells out (`includes`) | also `*.name`, a port, a URL, capitals, spaces, an IPv4 block | for a child: the host it spells out |
-| Whitelist entry | IPv4 address or block for a dotted address; name or `*.name` | also a URL or port in a name, other address notations, an IPv4 entry for an IPv6 address that carries it | for a child: as the TypeScript |
+| Whitelist entry | IPv4 address or block for a dotted address, every number decimal; name or `*.name` | also a URL or port in a name, other address notations, an IPv4 entry for an IPv6 address that carries it | for a child: as the TypeScript |
+| Policy file with a setting written twice | the last one counts | the file is unusable, the strictest policy applies | unchanged |
 | Organization's `allowedHosts` | holds the host itself (trimmed, lower case) | also `*.name` and blocks | for a child: the host itself |
 | Target of a child | regex: lower case, port and brackets and one trailing dot dropped; refuses spaces, slashes, control characters | must be its own parsed host, at most 253 characters; refuses user info, `#`, `?`, other address notations, a port out of range | unchanged |
 | Egress file that cannot be read (not JSON, not an object, lists that are not lists of strings, an always-ask entry that cannot be read) | the empty store | every host refused | unchanged |
@@ -184,7 +191,7 @@ What the Rust code does:
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 21, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), resolved_cases 3 (the shared case file), resolved_rules 21, address 1, address_generated 1 (10,000 addresses and 2,000 lists of them), egress_proxy 32, ts_egress_proxy 22, egress_unattended 1, diff_egress_branch 7, live_lists 1, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 21, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), resolved_cases 3 (the shared case file), resolved_rules 21, address 1, address_generated 1 (10,000 addresses and 2,000 lists of them), egress_proxy 32, ts_egress_proxy 22, egress_unattended 1, diff_egress_branch 9, live_lists 1, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 

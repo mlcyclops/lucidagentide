@@ -15,9 +15,11 @@ use lucid_policy::egress_proxy::{
     Action, Channel, Decide, ProxyDecision, ProxyEvent, block_audit, decide_for_child, dns,
     host_from_absolute_uri, judge_target, target_host,
 };
-use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
+use lucid_policy::managed_config::{
+    GroupPolicy, ManagedConfig, ManagedEgressPolicy, PolicyList, PolicySources, load_policy,
+};
 use lucid_policy::network_whitelist::{WhitelistContext, WhitelistStore, load_whitelist};
-use lucid_policy::resolved::Lists;
+use lucid_policy::resolved::{Lists, decide_resolved};
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -52,6 +54,15 @@ fn managed(v: &Value) -> Option<ManagedEgressPolicy> {
     })
 }
 
+/// Writes a file body of the fixture; one that starts with `hex:` is those bytes.
+fn write_body(at: &Path, text: &str) {
+    match text.strip_prefix("hex:") {
+        Some(hex) => fs::write(at, bytes(&Value::from(hex))),
+        None => fs::write(at, text),
+    }
+    .expect("written");
+}
+
 /// The two store files of a case, written and read as the user's own.
 fn stores(dir: &Path, pair: &Value) -> (EgressStore, WhitelistStore) {
     let (egress_at, whitelist_at) = (
@@ -64,17 +75,26 @@ fn stores(dir: &Path, pair: &Value) -> (EgressStore, WhitelistStore) {
     ] {
         let _ = fs::remove_file(at);
         if let Some(text) = body.as_str() {
-            fs::write(at, text).expect("written");
+            write_body(at, text);
         }
     }
     (load_egress(&egress_at), load_whitelist(&whitelist_at))
 }
 
-/// The rules the proxy asks, over the lists of a case.
-fn rules(
+/// Which rules decide.
+#[derive(Clone, Copy)]
+enum Rules {
+    /// The ones the proxy asks.
+    Proxy,
+    /// The rules of this crate alone, without the gate of the session's tools.
+    CrateAlone,
+}
+
+fn rules_with(
     egress: &EgressStore,
     whitelist: &WhitelistStore,
     managed: Option<&ManagedEgressPolicy>,
+    which: Rules,
 ) -> Decide {
     let (egress, whitelist, managed) = (egress.clone(), whitelist.clone(), managed.cloned());
     std::sync::Arc::new(move |host, addresses| {
@@ -84,8 +104,25 @@ fn rules(
             whitelist: &whitelist,
             egress: &egress,
         };
-        decide_for_child(host, lists, addresses)
+        if matches!(which, Rules::Proxy) {
+            return decide_for_child(host, lists, addresses);
+        }
+        let url = if host.contains(':') {
+            format!("https://[{host}]/")
+        } else {
+            format!("https://{host}/")
+        };
+        decide_resolved(&url, lists, addresses)
     })
+}
+
+/// The rules the proxy asks, over the lists of a case.
+fn rules(
+    egress: &EgressStore,
+    whitelist: &WhitelistStore,
+    managed: Option<&ManagedEgressPolicy>,
+) -> Decide {
+    rules_with(egress, whitelist, managed, Rules::Proxy)
 }
 
 fn outcome(d: &ProxyDecision) -> String {
@@ -103,16 +140,64 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-#[test]
-fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() {
+/// The decisions of a run, compared one by one.
+#[derive(Default)]
+struct Tally {
+    compared: usize,
+    /// The same action, reason and layer.
+    same: usize,
+    /// Refused here and allowed by the TypeScript.
+    stricter: usize,
+    /// Allowed here and refused by the TypeScript. Any one fails the test.
+    looser: Vec<String>,
+    /// Both refuse, with reasons that should not differ.
+    wrong: Vec<String>,
+}
+
+impl Tally {
+    /// Decides every target with `decide` and compares with the row of the fixture; `files` names the case.
+    fn add_row(&mut self, all: &Value, row: &Value, decide: &Decide, files: &str) {
+        let (targets, outcomes) = (texts(&all["targets"]), texts(&all["outcomes"]));
+        for (target, code) in targets.iter().zip(row.as_array().expect("a row")) {
+            let code = usize::try_from(code.as_u64().expect("a code")).expect("small");
+            let (ts, rust) = (outcomes[code], outcome(&judge_target(target, decide, &[])));
+            let case = || format!("{target:?}: TypeScript {ts}, Rust {rust} ({files})");
+            self.compared += 1;
+            self.same += usize::from(rust == ts);
+            match (rust.starts_with("allow"), ts.starts_with("allow")) {
+                // Both allow; the layer that says so may differ.
+                (true, true) => {}
+                (true, false) => self.looser.push(case()),
+                (false, true) => self.stricter += 1,
+                // Both refuse: the same reason, unless this side cannot read the name or the other one threw.
+                (false, false) => {
+                    if rust != ts
+                        && !rust.contains("unparseable-host")
+                        && !ts.contains("decision-error")
+                    {
+                        self.wrong.push(case());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compared, the same, stricter, looser.
+    fn counts(&self) -> (usize, usize, usize, usize) {
+        (self.compared, self.same, self.stricter, self.looser.len())
+    }
+
+    fn shown(list: &[String]) -> String {
+        list[..list.len().min(40)].join("\n")
+    }
+}
+
+/// The grid of store files, policies and targets, with the proxy's rules or without the gate of the session's tools.
+fn grid(name: &str, which: Rules) -> Tally {
     let all = fixture();
-    let (targets, outcomes) = (texts(&all["targets"]), texts(&all["outcomes"]));
     let policies = all["managed"].as_array().expect("policies");
-    let dir = scratch("egress-branch");
-    let (mut compared, mut same, mut stricter) = (0_usize, 0_usize, 0_usize);
-    // Looser: allowed here and refused by the TypeScript. Any one fails the test.
-    let mut looser = Vec::new();
-    let mut wrong = Vec::new();
+    let dir = scratch(name);
+    let mut tally = Tally::default();
     for pair in all["decisions"].as_array().expect("cases") {
         let (egress, whitelist) = stores(&dir, pair);
         for (policy, row) in policies
@@ -120,54 +205,86 @@ fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() 
             .zip(pair["byManaged"].as_array().expect("rows"))
         {
             let managed = managed(policy);
-            let decide = rules(&egress, &whitelist, managed.as_ref());
-            for (target, code) in targets.iter().zip(row.as_array().expect("row")) {
-                let code = usize::try_from(code.as_u64().expect("a code")).expect("small");
-                let (ts, rust) = (outcomes[code], outcome(&judge_target(target, &decide, &[])));
-                compared += 1;
-                let ts_allows = ts.starts_with("allow");
-                let case = || {
-                    format!(
-                        "{target:?}: TypeScript {ts}, Rust {rust} (egress {}, whitelist {}, policy {policy})",
-                        pair["egress"], pair["whitelist"]
-                    )
-                };
-                let ok = if rust.starts_with("allow") {
-                    // Both allow; the layer that says so may differ.
-                    if !ts_allows {
-                        looser.push(case());
-                    }
-                    true
-                } else if ts_allows {
-                    stricter += 1;
-                    true
-                } else {
-                    // Both refuse: the same reason, unless this side cannot read the name or the other one threw.
-                    rust == ts || rust.contains("unparseable-host") || ts.contains("decision-error")
-                };
-                same += usize::from(rust == ts);
-                if !ok {
-                    wrong.push(case());
-                }
-            }
+            let decide = rules_with(&egress, &whitelist, managed.as_ref(), which);
+            let files = format!(
+                "egress {}, whitelist {}, policy {policy}",
+                pair["egress"], pair["whitelist"]
+            );
+            tally.add_row(&all, row, &decide, &files);
         }
     }
     fs::remove_dir_all(&dir).expect("cleanup");
-    let shown = |list: &[String]| list[..list.len().min(40)].join("\n");
+    tally
+}
+
+#[test]
+fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() {
+    let tally = grid("egress-branch", Rules::Proxy);
     assert_eq!(
-        looser.len(),
+        tally.looser.len(),
         0,
-        "looser than the TypeScript, of {compared}:\n{}",
-        shown(&looser)
+        "looser than the TypeScript:\n{}",
+        Tally::shown(&tally.looser)
     );
-    assert!(
-        wrong.is_empty(),
-        "{} of {compared}:\n{}",
-        wrong.len(),
-        shown(&wrong)
-    );
+    assert!(tally.wrong.is_empty(), "{}", Tally::shown(&tally.wrong));
     // The numbers of the fixture as generated: a change in either side's rules shows here.
-    assert_eq!((compared, same, stricter), (46_440, 24_535, 10_033));
+    assert_eq!(tally.counts(), (74_256, 40_260, 16_604, 0));
+}
+
+/// The test above can fail: with the rules of this crate alone the same grid has targets the TypeScript refuses.
+#[test]
+fn without_the_gate_of_the_session_tools_the_grid_has_looser_cases() {
+    assert_eq!(
+        grid("egress-ungated", Rules::CrateAlone).counts(),
+        (74_256, 39_650, 16_375, 665)
+    );
+}
+
+/// The policy file is read by each side's own reader (`managedConfig` and `load_policy`), and the decision is the
+/// proxy's default one over the three files.
+#[test]
+fn a_policy_file_is_never_read_as_a_weaker_policy() {
+    let all = fixture();
+    let dir = scratch("egress-policy-files");
+    let mut tally = Tally::default();
+    // The one kind of stricter case only a policy file shows: a setting written twice makes the file unusable here.
+    let mut twice = Tally::default();
+    for case in all["policyFiles"].as_array().expect("cases") {
+        let (egress, whitelist) = stores(&dir, case);
+        let file = dir.join("managed-config.json");
+        write_body(&file, case["policy"].as_str().expect("a policy file"));
+        let loaded = load_policy(&PolicySources {
+            machine: dir.join("no-machine-file.json"),
+            variable: Some(file),
+            registry: GroupPolicy::Absent,
+        });
+        let managed = loaded
+            .policy
+            .config()
+            .and_then(ManagedConfig::egress_policy);
+        let decide = rules(&egress, &whitelist, managed.as_ref());
+        let files = format!(
+            "policy file {}, egress {}, whitelist {}",
+            case["policy"], case["egress"], case["whitelist"]
+        );
+        tally.add_row(&all, &case["row"], &decide, &files);
+        if case["policy"]
+            .as_str()
+            .is_some_and(|p| p.matches("allowedHosts").count() == 2)
+        {
+            twice.add_row(&all, &case["row"], &decide, &files);
+        }
+    }
+    fs::remove_dir_all(&dir).expect("cleanup");
+    assert_eq!(twice.counts(), (273, 94, 163, 0));
+    assert_eq!(
+        tally.looser.len(),
+        0,
+        "looser than the TypeScript:\n{}",
+        Tally::shown(&tally.looser)
+    );
+    assert!(tally.wrong.is_empty(), "{}", Tally::shown(&tally.wrong));
+    assert_eq!(tally.counts(), (6_006, 4_802, 359, 0));
 }
 
 /// A case of the fixture: the rule it shows, the egress file, the whitelist file (`None`: no file; a text that starts
@@ -432,6 +549,27 @@ const AS_WRITTEN: &[Case] = &[
         Some("~0x7f.1"),
         0,
         "8.8.4.4",
+    ),
+    (
+        "a whitelist address written with a leading zero",
+        None,
+        Some("~*.listed.example"),
+        0,
+        "8.0.0.1",
+    ),
+    (
+        "a leading zero in a later part of a whitelist address",
+        None,
+        Some("~*.listed.example"),
+        0,
+        "192.168.8.1",
+    ),
+    (
+        "a whitelist address of four parts with leading zeros",
+        None,
+        Some("~0x7f.1"),
+        0,
+        "192.168.8.1",
     ),
     (
         "a wildcard on the organization's allow list",

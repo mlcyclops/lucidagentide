@@ -15,11 +15,21 @@ use super::{Bind, BlockAudit, EgressProxy, Endpoint, Observer, Options, block_au
 static SHARED: StartLock<Option<EgressProxy>> = StartLock::const_new(None);
 
 /// Starts the proxy of this process once and answers where it listens: the HTTP port, the DNS port and the
-/// `resolv.conf` ([`Endpoint::resolv_conf_to_bind`] says whether to bind it). Callers that start together get the one
-/// proxy, and `options` and `bind` of a later call are not used: the first caller's observer stays. A proxy whose
+/// `resolv.conf` ([`Endpoint::resolv_conf_to_bind`] says whether to bind it). It decides by the live rules
+/// ([`Options::live`]) and no others, and tells `on_event` of every decision. Callers that start together get the one
+/// proxy, and `on_event` and `bind` of a later call are not used: the first caller's observer stays. A proxy whose
 /// runtime ended is replaced. `None`: it could not be started, nothing stays bound, and the caller runs its child
 /// without network.
-pub async fn ensure_egress_proxy(options: Options, bind: Bind) -> Option<Endpoint> {
+///
+/// The rules are not the caller's to choose ([`EgressProxy::start`] takes any, for a proxy of its own):
+///
+/// ```compile_fail
+/// use lucid_policy::egress_proxy::{Bind, Decide, Options, ensure_egress_proxy};
+/// fn start(rules: Decide) {
+///     drop(ensure_egress_proxy(Options::new(rules), Bind::default()));
+/// }
+/// ```
+pub async fn ensure_egress_proxy(on_event: Option<Observer>, bind: Bind) -> Option<Endpoint> {
     let mut shared = SHARED.lock().await;
     if let Some(proxy) = shared.as_ref().filter(|p| p.running()) {
         return Some(proxy.endpoint().clone());
@@ -27,7 +37,9 @@ pub async fn ensure_egress_proxy(options: Options, bind: Bind) -> Option<Endpoin
     if let Some(ended) = shared.take() {
         ended.stop().await;
     }
-    let proxy = EgressProxy::start(options, bind).await.ok()?;
+    let proxy = EgressProxy::start(Options::live(on_event), bind)
+        .await
+        .ok()?;
     let endpoint = proxy.endpoint().clone();
     *shared = Some(proxy);
     Some(endpoint)

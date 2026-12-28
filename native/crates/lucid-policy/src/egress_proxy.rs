@@ -41,7 +41,7 @@ use crate::egress_policy::{
 use crate::jsutil::js_trim;
 use crate::managed_config::PolicyList;
 use crate::network_whitelist::{
-    EntryKind, MAX_AUTHORITY, WhitelistContext, WhitelistEntry, entry_applies, is_ipv4,
+    EntryKind, MAX_AUTHORITY, WhitelistContext, WhitelistEntry, entry_applies, ipv4_to_int,
 };
 use crate::resolved::{
     Lists, Resolver, decide_resolved, look_up, system_resolver, texts, with_live_lists,
@@ -276,8 +276,21 @@ fn tools_gate_allows(host: &str, via: EgressVia, lists: Lists<'_>) -> bool {
 fn matches_as_written(e: &WhitelistEntry, host: &str) -> bool {
     let pattern = js_trim(&e.pattern).to_lowercase();
     if e.kind == EntryKind::Ip {
-        let base = pattern.split('/').next().unwrap_or_default();
-        return is_ipv4(host) && is_ipv4(base);
+        // Every number is decimal: `010` is ten.
+        let Some(address) = ipv4_to_int(host) else {
+            return false;
+        };
+        return match pattern.split_once('/') {
+            None => ipv4_to_int(&pattern) == Some(address),
+            Some((base, bits)) => match (ipv4_to_int(base), bits.parse::<u32>()) {
+                (Some(_), Ok(0)) => true,
+                (Some(base), Ok(bits @ 1..=32)) => {
+                    let mask = u32::MAX << (32 - bits);
+                    base & mask == address & mask
+                }
+                _ => false,
+            },
+        };
     }
     let name = pattern.strip_prefix('.').unwrap_or(&pattern);
     match name.strip_prefix("*.") {
@@ -360,8 +373,8 @@ pub struct Options {
 }
 
 impl Options {
-    /// [`Options::new`] over the live rules ([`live_decide`]) with `on_event` told of every decision: what the
-    /// process-wide proxy of a launcher is started with.
+    /// [`Options::new`] over the live rules ([`live_decide`]) with `on_event` told of every decision: what
+    /// [`ensure_egress_proxy`] starts the proxy of the process with.
     pub fn live(on_event: Option<Observer>) -> Self {
         Self {
             on_event,
