@@ -287,17 +287,24 @@ Deviations from the TypeScript:
   where it is not given.
 - The sandbox program is looked up once, and the absolute path of that lookup is what the probe runs and what the
   plan starts (`Backend::Bwrap(path)`, `Backend::Seatbelt(path)`); the TypeScript asks `Bun.which` and starts the
-  bare name. `live_resolution` takes `bwrap` from the absolute folders of PATH
-  (`lucid_base::exe_path::program_path`) and `sandbox-exec` only from `/usr/bin/sandbox-exec`. A lookup answer
-  that is not an absolute path counts as not found. The bwrap probe runs an absolute `true`, and both probes run
-  with `/` as working folder.
+  bare name. `locate_program` takes `bwrap` from the first absolute folder of PATH where the current user can
+  change neither the folder, the file nor the file's folder (real paths: not the owner, no write for group or
+  others; for root: owned by root, no write for group or others, outside the home folder), and names that folder
+  by its real path. `sandbox-exec` counts only at `/usr/bin/sandbox-exec`. A `bwrap` that is only in other places
+  is never started and the answer is a refusal that names it, not the passthrough. The bwrap probe runs an
+  absolute `true` (found the same way, else `/usr/bin/true` or `/bin/true`); without one the answer is a refusal.
+  Both probes run with `/` as working folder.
+- `SandboxCtx.hidden` names files the child must not read or write; the TypeScript has no such list. bubblewrap
+  puts `/dev/null` over each one that exists, after every mount that could show it; Seatbelt denies `file-read*`
+  and `file-write*` on each after the allows, and the removal or renaming of the folders above it. A relative path
+  or a folder in the list is a refusal. The passthrough hides nothing. With an empty list the plan is unchanged.
 - More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
   next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
   that is the home folder or holds it is left out.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
-- A backend is a value of `Backend`, not an object with `which` and a probe inside: `bwrap::available` and
-  `seatbelt::available` take the two as arguments.
+- A backend is a value of `Backend`, not an object with `which` and a probe inside: `resolve_backend` takes the
+  lookup and the probe.
 - `wrap_for_profile` refuses an empty argument list, where the TypeScript passthrough would start `undefined`.
 - Paths are text handled as Node's `path.posix` handles them, on every host.
 
@@ -310,19 +317,33 @@ Seatbelt profile, variables: with and without a proxy, with DNS on port 53, a pa
 that need escaping), every `resolveBackend` answer per platform, the disclosure lines and the refusals; the Rust must
 equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the
 workspace lands, a write to LUCID's own folder, to the start folder and to a folder outside the plan fails, and no
-network interface but loopback is there. It prints why and passes on a host where bwrap is missing or cannot build a
-sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the working folder with `.` first on PATH: neither
-is started.
+network interface but loopback is there, and a hidden file under home cannot be read. It prints why and passes on a
+host where bwrap is missing or cannot build a sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the
+working folder with `.` first on PATH: neither is started, and a `bwrap` that only a relative folder provides is a
+refusal.
 
-The differential test (`src/sandbox/differential.rs`) runs the 912 `decisions` of `sandbox.json` (four platforms,
-with and without the policy, the sandbox program missing, not working and working, three profiles, no proxy, a
-proxy and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace
-outside and inside the home folder) through the Rust and compares each answer with the TypeScript's. It fails on
-any case where the Rust lets more through: a start where the TypeScript refuses, a start that is not contained
-where the TypeScript's is, a plan with a network, a visible path, a writable path or a missing rule that the
-TypeScript's plan does not have, or another refusal sentence. It also fails when the Rust is stricter in a way
-that is not one of the three listed kinds: an empty argument list is refused, Windows with a `lucid-appcontainer`
-helper installed is refused, the folder of a program inside the home folder is read-only.
+The differential test (`src/sandbox/differential.rs`) runs the 1140 `decisions` of `sandbox.json` (four
+platforms, with and without the policy, the sandbox program missing, not working and working, on Linux also no
+`true` program and a `bwrap` only in a relative folder or in the home folder, three profiles, no proxy, a proxy
+and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace outside and
+inside the home folder) through the Rust and compares each answer with the TypeScript's, and the 27 `linked`
+starts of a folder layout with links made on disk. It fails on any case where the Rust lets more through: a start
+where the TypeScript refuses, a start that is not contained where the TypeScript's is, a plan with a network, a
+visible path, a writable path, a mount that may be skipped or a missing rule that the TypeScript's plan does not
+have, or another refusal sentence. `src/sandbox/differential_selftest.rs` checks that the comparison says so for
+each of these. It also fails when the Rust is stricter in a way that is not one of the five listed kinds, read
+from what differs:
+
+1. an empty argument list is refused;
+2. Windows with a `lucid-appcontainer` helper installed is refused;
+3. a `bwrap` that cannot be tried for want of a `true` program is refused;
+4. a sandbox program only in a relative folder of PATH or where the user can write it is refused (this includes a
+   lookup answer that is not absolute);
+5. the folder of a program inside the home folder is read-only.
+
+A managed policy that is present and cannot be used requires isolation on both sides. `SandboxCtx.hidden` is not
+in the grid, because the TypeScript has no counterpart. `native/fixtures/lucid-cli/sandbox_export.test.ts`
+(`bun test`) fails when `sandbox.json` is not what the TypeScript builds today.
 
 ## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
 

@@ -32,8 +32,19 @@ fn a_bwrap_or_a_true_in_the_working_folder_is_never_started() {
 
     let mut env = process_env();
     env.insert("PATH".to_owned(), path);
-    let resolution = live_resolution(&env);
+    let home = env.get("HOME").cloned().unwrap_or_default();
+    let resolution = live_resolution(&env, &home);
 
+    let started = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert_eq!(started, "", "a program of the working folder was started");
+
+    // bwrap only in a relative folder of PATH: not started, and no start without it either.
+    std::fs::create_dir_all(dir.join("bin")).expect("folder");
+    std::fs::copy(dir.join("bwrap"), dir.join("bin/bwrap")).expect("copy");
+    env.insert("PATH".to_owned(), "bin".to_owned());
+    let relative = live_resolution(&env, &home);
+    let reason = relative.expect_err("a bwrap that is only in a relative folder is a refusal");
+    assert!(reason.contains("bin/bwrap"), "{reason}");
     let started = std::fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(started, "", "a program of the working folder was started");
     match resolution {
