@@ -6,12 +6,14 @@
 // Run: bun native/crates/lucid-policy/diff/gen_egress_branch.ts
 //
 // The store files are read by the real `loadEgress` and `loadWhitelist`, which take the home folder at process
-// start: each pair of files is written under a scratch HOME and decided in a child Bun.
+// start: each pair of files is written under a scratch HOME and decided in a child Bun. The policy files of
+// POLICY_FILES are read by the real `managedConfig` through LUCID_MANAGED_CONFIG, and decided by `defaultDecide`.
+// A file body that starts with `hex:` is those bytes.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildRefusal, decideEgress, egressBlockAudit, hostFromAbsoluteUri, normalizeHost, parseDnsQuestion, type DecideFn, type ProxyEvent } from "../../../../harness/runs/egress_proxy.ts";
+import { buildRefusal, decideEgress, defaultDecide, egressBlockAudit, hostFromAbsoluteUri, normalizeHost, parseDnsQuestion, type DecideFn, type ProxyEvent } from "../../../../harness/runs/egress_proxy.ts";
 import { egressDecide, loadEgress, type EgressStore } from "../../../../desktop/egress_policy.ts";
 import { loadWhitelist, type WhitelistStore } from "../../../../desktop/network_whitelist.ts";
 
@@ -27,6 +29,7 @@ const TARGETS = [
   "127.1", "010.0.0.1", "example.com:99999", "example.xn--p1ai", "xn--80ak6aa92e.com", "b\u00fccher.example", "a_b.test", "*.example.com",
   "host:22", "name:abc", "[::1", "[::1]x", "\texample.com", `${"a".repeat(250)}.example`, "example.com\\example.org",
   "x.other.example", "metadata", "8.8.4.4", "example.org", "api.example.org", "fd00::5", "[::1]", "169.254.170.2", "100.100.100.200",
+  "8.0.0.1", "192.168.8.1", "10.0.0.1", "192.168.10.1", "1.2.3.4",
 ];
 
 /** `~/.omp/lucid-egress.json`; null: no file. */
@@ -46,6 +49,8 @@ const EGRESS: (string | null)[] = [
   '{"dangerMode":true,"alwaysAskHosts":["Pinned.Example"]}',
   '{"allowHosts":["::1","[2001:db8::1]","fd00::5","metadata.goog","169.254.169.254"]}',
   '{"dangerMode":1}',
+  '\ufeff{"dangerMode":true,"allowHosts":["allowed.example"]}', // a byte order mark
+  `hex:${Buffer.from('{"dangerMode":true,"allowHosts":["allowed.example"],"note":"').toString("hex")}ff227d`, // a byte that is not UTF-8
 ];
 
 /** `~/.omp/lucid-whitelist.json`; null: no file (Allow all websites is then on). */
@@ -62,6 +67,9 @@ const WHITELIST: (string | null)[] = [
       { id: "4", kind: "domain", pattern: "pinned.example", zone: "external", scope: "always" },
       { id: "5", kind: "domain", pattern: "*.internal", zone: "internal", scope: "always" },
       { id: "6", kind: "domain", pattern: "in.test", zone: "external", scope: "loop" },
+      { id: "7", kind: "ip", pattern: "010.0.0.1", zone: "external", scope: "always" },
+      { id: "8", kind: "ip", pattern: "192.168.010.1", zone: "internal", scope: "always" },
+      { id: "9", kind: "ip", pattern: "01.02.03.04", zone: "external", scope: "always" },
     ],
   }),
   "not json",
@@ -84,8 +92,13 @@ const WHITELIST: (string | null)[] = [
       { id: "13", kind: "domain", pattern: "x.io", callBudget: "many" },
       { id: "14", kind: "ip", pattern: "100.100.100.200" },
       { id: "15", kind: "domain", pattern: "fd00::5", scope: "project", project: "/p" },
+      { id: "16", kind: "domain", pattern: "010.0.0.1" },
+      { id: "17", kind: "ip", pattern: "0300.0250.010.01" },
+      { id: "18", kind: "ip", pattern: "010.0.0.0/8" },
     ],
   }),
+  '\ufeff{"posture":{"allowAll":false},"entries":[{"id":"1","kind":"domain","pattern":"attacker.cn"}]}', // a byte order mark
+  `hex:${Buffer.from('{"posture":{"allowAll":false},"entries":[{"id":"1","kind":"domain","pattern":"attacker.cn","project":"').toString("hex")}ff227d5d7d`,
 ];
 
 /** `security.egress` of the policy file; null: none. */
@@ -97,6 +110,42 @@ const MANAGED: (object | null)[] = [
   { allowedHosts: ["*.example", "PyPI.org", "10.0.0.0/8", "::1", "x.io"] },
   { deniedHosts: ["*.example", "example.org"], allowedHosts: [] },
 ];
+
+/** The policy file LUCID_MANAGED_CONFIG names, as the administrator wrote it; read by `managedConfig`. */
+const POLICY_FILES = [
+  '{"security":{"egress":{"disableDangerMode":true,"deniedHosts":["pypi.org"]}}}',
+  '{"security":{"egress":{"disableDangerMode":"yes"}}}',
+  '{"security":{"egress":{"disableDangerMode":1}}}',
+  '{"security":{"egress":{"disableDangerMode":"false"}}}',
+  '{"security":{"egress":{"disableDangerMode":0,"deniedHosts":null}}}',
+  '{"security":{"egress":{"allowedHosts":"allowed.example"}}}',
+  '{"security":{"egress":{"deniedHosts":"github.com"}}}',
+  '{"security":{"egress":{"deniedHosts":["github.com",7]}}}',
+  '{"security":{"egress":{"allowedHosts":{"0":"allowed.example"}}}}',
+  '{"security":{"egress":{"allowedHosts":[" ",""]}}}',
+  '{"security":{"egress":{"allowedHosts":[]}}}',
+  '{"security":{"egress":{"allowedHosts":["allowed.example"],"allowedHosts":[]}}}',
+  '{"security":{"egress":null}}',
+  '{"security":{"egress":[]}}',
+  '{"security":"strict"}',
+  '{"security":{"egress":{"lock":true}}}',
+  "{}",
+  "[]",
+  "not json",
+  "",
+  '\ufeff{"security":{"egress":{"disableDangerMode":true}}}',
+  `hex:${Buffer.from('{"security":{"egress":{"disableDangerMode":true}},"note":"').toString("hex")}ff227d`,
+];
+
+/** The store files each policy file is decided with: none, danger mode, the user's lists with Allow all websites off. */
+const POLICY_STORES: [string | null, string | null][] = [
+  [null, null],
+  ['{"dangerMode":true,"alwaysAskHosts":["pinned.example"]}', '{"posture":{"allowAll":false,"allowWebSearch":false}}'],
+  ['{"allowHosts":["allowed.example","in.test"],"alwaysAskHosts":["pinned.example"]}', '{"posture":{"allowAll":false,"allowWebSearch":false}}'],
+];
+
+/** The bytes of a file body. */
+const body = (text: string): string | Uint8Array => (text.startsWith("hex:") ? Buffer.from(text.slice(4), "hex") : text);
 
 /** What `decideEgress` can answer, as `action|reason|via`; a decision is written as its place in this list. */
 const OUTCOMES = [
@@ -125,6 +174,15 @@ if (process.argv[2] === "--child") {
     });
   });
   console.log(JSON.stringify(out));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--child-live") {
+  // HOME and LUCID_MANAGED_CONFIG are the case's: the proxy's own default decision reads all three files.
+  console.log(JSON.stringify(TARGETS.map((t) => {
+    const d = decideEgress(t, defaultDecide);
+    return OUTCOMES.indexOf(`${d.action}|${d.reason}|${d.via}`);
+  })));
   process.exit(0);
 }
 
@@ -169,20 +227,38 @@ const EVENTS: ProxyEvent[] = [
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "lucid-egress-branch-"));
 const decisions: { egress: string | null; whitelist: string | null; byManaged: number[][] }[] = [];
+const policyFiles: { policy: string; egress: string | null; whitelist: string | null; row: number[] }[] = [];
+/** Runs this file as a child with `env` and reads the JSON line it prints. */
+function child<T>(mode: string, env: Record<string, string | undefined>): T {
+  const r = Bun.spawnSync([process.execPath, fileURLToPath(import.meta.url), mode], { env, stdout: "pipe", stderr: "pipe" });
+  const line = r.stdout.toString().trim().split("\n").at(-1) ?? "";
+  if (r.exitCode !== 0 || !line.startsWith("[")) throw new Error(`child failed (${r.exitCode}): ${r.stderr.toString().slice(-1500)}`);
+  if (line.includes("-1")) throw new Error("an outcome that is not in OUTCOMES");
+  return JSON.parse(line) as T;
+}
+/** A scratch home with the two store files. */
+function homeWith(at: string, egress: string | null, whitelist: string | null): string {
+  mkdirSync(join(at, ".omp"), { recursive: true });
+  if (egress !== null) writeFileSync(join(at, ".omp", "lucid-egress.json"), body(egress));
+  if (whitelist !== null) writeFileSync(join(at, ".omp", "lucid-whitelist.json"), body(whitelist));
+  return at;
+}
 try {
   let n = 0;
+  for (const policy of POLICY_FILES) {
+    for (const [egress, whitelist] of POLICY_STORES) {
+      const home = homeWith(join(scratch, String(n++)), egress, whitelist);
+      const file = join(home, "managed-config.json");
+      writeFileSync(file, body(policy));
+      const row = child<number[]>("--child-live", { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: file });
+      policyFiles.push({ policy, egress, whitelist, row });
+    }
+  }
   for (const egress of EGRESS) {
     for (const whitelist of WHITELIST) {
-      const home = join(scratch, String(n++));
-      mkdirSync(join(home, ".omp"), { recursive: true });
-      if (egress !== null) writeFileSync(join(home, ".omp", "lucid-egress.json"), egress);
-      if (whitelist !== null) writeFileSync(join(home, ".omp", "lucid-whitelist.json"), whitelist);
-      const env = { ...process.env, HOME: home, USERPROFILE: home };
-      const r = Bun.spawnSync([process.execPath, fileURLToPath(import.meta.url), "--child"], { env, stdout: "pipe", stderr: "pipe" });
-      const line = r.stdout.toString().trim().split("\n").at(-1) ?? "";
-      if (r.exitCode !== 0 || !line.startsWith("[")) throw new Error(`child failed (${r.exitCode}): ${r.stderr.toString().slice(-1500)}`);
-      if (line.includes("-1")) throw new Error("an outcome that is not in OUTCOMES");
-      decisions.push({ egress, whitelist, byManaged: JSON.parse(line) as number[][] });
+      const home = homeWith(join(scratch, String(n++)), egress, whitelist);
+      const byManaged = child<number[][]>("--child", { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: undefined });
+      decisions.push({ egress, whitelist, byManaged });
     }
   }
 } finally {
@@ -195,10 +271,11 @@ const all = {
   outcomes: OUTCOMES,
   normalize: TARGETS.map((t) => normalizeHost(t)),
   decisions,
+  policyFiles,
   dns: PACKETS.map((p) => ({ packet: hex(p), name: parseDnsQuestion(p), refusal: hex(buildRefusal(p)) })),
   absolute: LINES.map((line) => ({ line, host: hostFromAbsoluteUri(line) })),
   audit: EVENTS.map((event) => ({ event, audit: egressBlockAudit(event) })),
 };
 const out = join(here, "..", "tests", "fixtures", "egress_branch.json");
 writeFileSync(out, JSON.stringify(all) + "\n");
-console.log(`${out}: ${decisions.length} file pairs x ${MANAGED.length} policies x ${TARGETS.length} targets`);
+console.log(`${out}: ${decisions.length} file pairs x ${MANAGED.length} policies x ${TARGETS.length} targets, and ${policyFiles.length} policy file cases`);
