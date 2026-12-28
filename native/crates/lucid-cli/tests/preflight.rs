@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lucid_cli::preflight::{check, preflight, resolve_scanner_env};
-use lucid_cli::repo::{Env, assets};
+use lucid_cli::repo::{Env, assets, resolve_omp};
 use lucid_cli::scanner_probe::{
     PROBE_TIMEOUT, choose_sidecar_dir, probe_scanner, scanner_spawn_spec,
 };
@@ -379,8 +379,13 @@ const CASES: &str = concat!(
 
 /// The cases where this program is stricter than the TypeScript: it refuses, or leaves out, what the
 /// TypeScript lets through. A case that joins or leaves this list is a change to look at.
-const STRICTER: [&str; 4] = [
+const STRICTER: [&str; 9] = [
+    "check: SCANNER_PYTHON a relative path that names nothing, a bundled Python",
+    "check: SCANNER_PYTHON the bare name python3, which PATH holds",
     "environment: SCANNER_PYTHON is a bare name that PATH holds",
+    "omp: LUCID_OMP_BIN a relative path to a file that is there",
+    "omp: LUCID_OMP_ONLY a relative path to a file that is there",
+    "reply: a good answer over 1 MiB long",
     "reply: a lone surrogate escape",
     "reply: a number beyond a double",
     "reply: nesting 200 deep",
@@ -417,7 +422,7 @@ impl Differences {
     }
 }
 
-/// Each line is the one thing a started sidecar writes. They run side by side: a refused one takes as long
+/// Each reply is the one thing a started sidecar writes. They run side by side: a refused one takes as long
 /// as the fake stays.
 fn sort_replies(all: &Value, repo: &str, found: &mut Differences) {
     let replies = all["replies"].as_array().expect("replies");
@@ -430,7 +435,7 @@ fn sort_replies(all: &Value, repo: &str, found: &mut Differences) {
         let runs: Vec<_> = replies
             .iter()
             .map(|case| {
-                let mut env = fake_env("line");
+                let mut env = fake_env(case["mode"].as_str().expect("mode"));
                 let line = case["line"].as_str().expect("line");
                 env.insert("SCANNER_FAKE_LINE".to_owned(), line.to_owned());
                 scope.spawn(move || probe_scanner(&env, repo, PROBE_TIMEOUT).is_ok())
@@ -484,6 +489,147 @@ fn sort_probes(all: &Value, repo: &str, found: &mut Differences) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A made-up install for the cases that look for a Python or for omp: a repo with the gate file and a
+/// server.py, a home folder beside it, and programs that are links to the fake, there for one case at a time.
+struct Install {
+    dir: PathBuf,
+}
+
+impl Install {
+    fn new() -> Self {
+        Self {
+            dir: scratch("install"),
+        }
+    }
+
+    fn at(&self, path: &str) -> String {
+        self.dir.join(path).to_string_lossy().into_owned()
+    }
+
+    fn repo(&self) -> String {
+        for file in [
+            "repo/harness/omp/security_extension.ts",
+            "repo/scanner-sidecar/server.py",
+        ] {
+            let file = self.dir.join(file);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folders");
+            std::fs::write(file, "").expect("file");
+        }
+        self.at("repo")
+    }
+
+    /// Runs `run` with a link to the fake at each of `paths`.
+    fn with<T>(&self, paths: &[String], run: impl FnOnce() -> T) -> T {
+        for path in paths {
+            std::fs::create_dir_all(Path::new(path).parent().expect("parent")).expect("folders");
+            std::os::unix::fs::symlink(FAKE, path).expect("link");
+        }
+        let out = run();
+        for path in paths {
+            std::fs::remove_file(path).expect("unlink");
+        }
+        out
+    }
+}
+
+impl Drop for Install {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The path a `path` kind of a case stands for.
+fn path_of(kind: &str, python3: String) -> String {
+    match kind {
+        "none" => "/nonexistent".to_owned(),
+        "python3" => python3,
+        "fake" => Path::new(FAKE)
+            .parent()
+            .expect("parent")
+            .to_string_lossy()
+            .into_owned(),
+        other => panic!("PATH kind {other}"),
+    }
+}
+
+/// The whole `check` in a made-up install and home folder: which Python is looked for, and whether a start
+/// would pass. The exporter's relative file that is there is `export.ts`; here it is `Cargo.toml`, in the
+/// folder the tests run in.
+fn sort_checks(all: &Value, found: &mut Differences) {
+    let install = Install::new();
+    let repo = install.repo();
+    let home = install.at("home");
+    let venv = "LucidAgentIDE/runtimes/scanner-venv/bin/python";
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    for case in all["checks"].as_array().expect("checks") {
+        let files: Vec<String> = strings(&case["files"])
+            .iter()
+            .map(|file| match file.as_str() {
+                "bundled" => install.at(&format!("runtimes/python-linux-{arch}/bin/python3")),
+                "sidecar venv" => install.at("repo/scanner-sidecar/.venv/bin/python"),
+                "home venv" => install.at(&format!("home/.config/{venv}")),
+                "xdg venv" => install.at(&format!("xdg/{venv}")),
+                other => panic!("file kind {other}"),
+            })
+            .collect();
+        let path = path_of(case["path"].as_str().expect("path"), install.at("pybin"));
+        let mut env = Env::from([
+            ("SCANNER_FAKE".to_owned(), "ok".to_owned()),
+            ("PATH".to_owned(), path),
+        ]);
+        if let Some(python) = case["python"].as_str() {
+            let python = python.replace("<fake>", FAKE);
+            let python = python.replace("export.ts", "Cargo.toml");
+            env.insert("SCANNER_PYTHON".to_owned(), python);
+        }
+        if let Some(xdg) = case["xdg"].as_str() {
+            let xdg = xdg.replace("<xdg>", &install.at("xdg"));
+            env.insert("XDG_CONFIG_HOME".to_owned(), xdg);
+        }
+        let mut programs = files;
+        programs.push(install.at("pybin/python3"));
+        let code = install.with(&programs, || check(&mut env, &repo, &home, &mut Vec::new()));
+        let name = format!("check: {}", case["name"].as_str().expect("name"));
+        found.sort(name, (flag(case, "pass"), code == 0));
+    }
+}
+
+/// Which omp is found in the same made-up install.
+fn sort_omps(all: &Value, found: &mut Differences) {
+    let install = Install::new();
+    let repo = install.repo();
+    let home = install.at("home");
+    let named = install.at("named/omp");
+    for case in all["omps"].as_array().expect("omps") {
+        let mut programs = vec![named.clone()];
+        programs.extend(
+            strings(&case["files"])
+                .iter()
+                .map(|file| match file.as_str() {
+                    "bundled" => install.at("repo/node_modules/.bin/omp"),
+                    "home" => install.at("home/.bun/bin/omp"),
+                    "path" => install.at("ompbin/omp"),
+                    other => panic!("file kind {other}"),
+                }),
+        );
+        let mut env = Env::from([("PATH".to_owned(), install.at("ompbin"))]);
+        for (key, variable) in [("only", "LUCID_OMP_ONLY"), ("bin", "LUCID_OMP_BIN")] {
+            if let Some(value) = case[key].as_str() {
+                let value = value.replace("<omp>", &named);
+                let value = value.replace("export.ts", "Cargo.toml");
+                env.insert(variable.to_owned(), value);
+            }
+        }
+        let ours = install.with(&programs, || resolve_omp(&env, &repo, &home).is_some());
+        let name = format!("omp: {}", case["name"].as_str().expect("name"));
+        found.sort(name, (flag(case, "found"), ours));
+    }
+}
+
 /// Which variables the sidecar's Python gets, and which folder the sidecar is started from.
 fn sort_environments(all: &Value, found: &mut Differences) {
     for case in all["env"].as_array().expect("env") {
@@ -516,7 +662,8 @@ fn sort_environments(all: &Value, found: &mut Differences) {
 
 /// Every case of `preflight_cases.json`, decided by the TypeScript when the exporter ran, decided again here:
 /// what a sidecar's line means for the scan, which variables the sidecar's Python gets, which folder the
-/// sidecar is started from, and whether the check passes for a gate file and a probe.
+/// sidecar is started from, whether the check passes for a gate file and a probe, the whole check in made-up
+/// installs, and which omp is found.
 #[test]
 fn this_program_lets_nothing_through_that_the_typescript_refuses() {
     let cases = std::fs::read_to_string(CASES).expect("preflight_cases.json");
@@ -526,6 +673,8 @@ fn this_program_lets_nothing_through_that_the_typescript_refuses() {
     sort_replies(&all, &repo, &mut found);
     sort_probes(&all, &repo, &mut found);
     sort_environments(&all, &mut found);
+    sort_checks(&all, &mut found);
+    sort_omps(&all, &mut found);
     for case in all["gates"].as_array().expect("gates") {
         let (there, scanner) = (flag(case, "gate"), flag(case, "scanner"));
         let gate = if there {

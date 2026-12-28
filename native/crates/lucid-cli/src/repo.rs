@@ -177,7 +177,8 @@ pub fn resolve_omp(env: &Env, repo: &str, home: &str) -> Option<String> {
     named
         .into_iter()
         .chain([bundled, users])
-        .find(|c| exists(c))
+        // With a relative repo or home folder the working folder would supply the program.
+        .find(|c| is_fully_qualified(c, platform()) && exists(c))
         .or_else(|| program_path("omp", env, platform(), is_executable))
 }
 
@@ -343,6 +344,20 @@ mod tests {
         let fake = dir.program("omp");
         let both = env(&[("LUCID_OMP_ONLY", "Cargo.toml"), ("LUCID_OMP_BIN", &fake)]);
         assert_eq!(resolve_omp(&both, &repo, &home), None);
+    }
+
+    #[test]
+    fn a_relative_or_empty_home_or_repo_gives_no_omp() {
+        // A folder inside the one these tests run in, so that a relative path leads to it.
+        let name = format!("tests/scratch-omp-{}", std::process::id());
+        let dir = Scratch(PathBuf::from(&name));
+        dir.program(".bun/bin/omp");
+        dir.program("node_modules/.bin/omp");
+        assert!(exists(&format!("{name}/.bun/bin/omp")));
+        let none = env(&[("PATH", "/nonexistent")]);
+        assert_eq!(resolve_omp(&none, "/repo", &name), None);
+        assert_eq!(resolve_omp(&none, &name, "/home/nobody"), None);
+        assert_eq!(resolve_omp(&none, "/repo", ""), None);
     }
 
     #[test]

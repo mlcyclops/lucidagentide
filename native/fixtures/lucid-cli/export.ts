@@ -109,13 +109,65 @@ const ENVIRONMENTS: { name: string; python: string | null; path: "none" | "pytho
   { name: "LUCID_SCANNER_DIR is empty", python: "<fake>", path: "none", dir: "" },
 ];
 
+/** Replies the fake writes in a mode of its own, because no variable can hold them. */
+const REPLY_MODES: Record<string, string> = {
+  "a good answer over 1 MiB long": "long_reply",
+  "a good answer whose line does not end": "no_line_end",
+};
+
+/** Whole checks before a start (`resolveScannerEnv`, then `preflight`) in a made-up install: a repo with the gate
+ *  file and a server.py, a home folder, and the Pythons named in `files`, each of them the fake. `bundled` is
+ *  `<repo>/../runtimes/python-<platform>-<arch>/bin/python3`, `sidecar venv` the repo's `scanner-sidecar/.venv`,
+ *  `home venv` the app's venv under `~/.config`, `xdg venv` the same under the folder `<xdg>`. `python` is
+ *  SCANNER_PYTHON, `xdg` is XDG_CONFIG_HOME, `path` is PATH as in ENVIRONMENTS. Linux only: the app's folder is
+ *  elsewhere on macOS and Windows. */
+const CHECKS: { name: string; python?: string; xdg?: string; files: string[]; path: "none" | "python3" }[] = [
+  { name: "no Python anywhere", files: [], path: "none" },
+  { name: "a bundled Python", files: ["bundled"], path: "none" },
+  { name: "a venv in the sidecar folder", files: ["sidecar venv"], path: "none" },
+  { name: "the app's venv under the home folder", files: ["home venv"], path: "none" },
+  { name: "the app's venv under XDG_CONFIG_HOME", xdg: "<xdg>", files: ["xdg venv"], path: "none" },
+  { name: "XDG_CONFIG_HOME set, the app's venv only under the home folder", xdg: "<xdg>", files: ["home venv"], path: "none" },
+  { name: "XDG_CONFIG_HOME relative, the app's venv only under the home folder", xdg: "cfg", files: ["home venv"], path: "none" },
+  { name: "XDG_CONFIG_HOME relative, a bundled Python", xdg: "cfg", files: ["bundled"], path: "none" },
+  { name: "XDG_CONFIG_HOME empty, the app's venv under the home folder", xdg: "", files: ["home venv"], path: "none" },
+  { name: "only a python3 on PATH", files: [], path: "python3" },
+  { name: "SCANNER_PYTHON absolute, no other Python", python: "<fake>", files: [], path: "none" },
+  { name: "SCANNER_PYTHON absolute and not there, no other Python", python: "/no/such/python", files: [], path: "none" },
+  { name: "SCANNER_PYTHON absolute and not there, a bundled Python", python: "/no/such/python", files: ["bundled"], path: "none" },
+  { name: "SCANNER_PYTHON a relative path that names nothing, a bundled Python", python: "bin/python", files: ["bundled"], path: "none" },
+  { name: "SCANNER_PYTHON a relative path that names nothing, no other Python", python: "bin/python", files: [], path: "python3" },
+  { name: "SCANNER_PYTHON a relative path to a file that is there, a bundled Python", python: "export.ts", files: ["bundled"], path: "none" },
+  { name: "SCANNER_PYTHON the bare name python3, which PATH holds", python: "python3", files: [], path: "python3" },
+  { name: "SCANNER_PYTHON empty, a venv in the sidecar folder", python: "", files: ["sidecar venv"], path: "none" },
+];
+
+/** Which omp is found (`resolveOmp`) in the same made-up install. `<omp>` is a program that is there; `files` names
+ *  the other places that hold one: `bundled` the repo's `node_modules/.bin`, `home` `~/.bun/bin`, `path` a PATH folder. */
+const OMPS: { name: string; only?: string; bin?: string; files: string[] }[] = [
+  { name: "no omp anywhere", files: [] },
+  { name: "LUCID_OMP_BIN absolute", bin: "<omp>", files: [] },
+  { name: "LUCID_OMP_BIN absolute and not there", bin: "/no/such/omp", files: [] },
+  { name: "LUCID_OMP_BIN a relative path to a file that is there", bin: "export.ts", files: [] },
+  { name: "LUCID_OMP_BIN relative, another omp on PATH", bin: "bin/omp", files: ["path"] },
+  { name: "LUCID_OMP_ONLY absolute", only: "<omp>", files: [] },
+  { name: "LUCID_OMP_ONLY absolute with spaces around", only: " <omp>\n", files: [] },
+  { name: "LUCID_OMP_ONLY absolute and not there, omp everywhere else", only: "/no/such/omp", bin: "<omp>", files: ["bundled", "home", "path"] },
+  { name: "LUCID_OMP_ONLY a relative path to a file that is there", only: "export.ts", files: [] },
+  { name: "LUCID_OMP_ONLY a relative path that names nothing, omp everywhere else", only: "bin/omp", bin: "<omp>", files: ["bundled", "home", "path"] },
+  { name: "LUCID_OMP_ONLY empty, omp on PATH", only: "", files: ["path"] },
+  { name: "omp in the repo", files: ["bundled"] },
+  { name: "omp in the home folder", files: ["home"] },
+  { name: "omp on PATH", files: ["path"] },
+];
+
 /** The cases that call the TypeScript's own functions. They run in a child of this script,
  *  `export.ts pure <folder> <fake>`, started in this folder with the scratch environment, and print one JSON object.
- *  `<folder>/..` holds `pybin/python3` (the fake) and the folder `empty`. */
+ *  `<folder>/..` holds `pybin/python3` (the fake), the folder `empty`, and `home`, which is this child's home folder. */
 async function pure(bare: string, fake: string): Promise<void> {
   // Loaded here only: the launcher reads the working folder and the environment when it loads, and the parent run
   // must not do that in the caller's folder.
-  const { preflight, probeScanner, resolveScannerEnv } = await import(launcher);
+  const { preflight, probeScanner, resolveOmp, resolveScannerEnv } = await import(launcher);
   const { chooseSidecarDir, scannerSpawnSpec } = await import(join(repo, "harness", "security", "scanner_client.ts"));
   const line = (pf: { ok: boolean; reason?: string }) => ({
     code: pf.ok ? 0 : 1,
@@ -142,22 +194,62 @@ async function pure(bare: string, fake: string): Promise<void> {
     }
   }
   const environments = [];
-  const paths = { none: "/nonexistent", python3: join(bare, "..", "pybin"), fake: join(fake, "..") };
-  for (const e of ENVIRONMENTS) {
-    const dir = e.dir === undefined || e.dir === "<sidecar>" ? join(bare, "scanner-sidecar") : e.dir === "<empty>" ? join(bare, "..", "empty") : e.dir;
-    const set: Record<string, string | null> = { SCANNER_FAKE: "ok", PATH: paths[e.path], SCANNER_PYTHON: e.python === "<fake>" ? fake : e.python, LUCID_SCANNER_DIR: dir };
+  const scratch = join(bare, "..");
+  const paths = { none: "/nonexistent", python3: join(scratch, "pybin"), fake: join(fake, "..") };
+  /** `run` with these variables set in this process (null: not set), and the files at `files` there for its time. */
+  const within = async <T>(set: Record<string, string | null | undefined>, files: string[], run: () => T | Promise<T>): Promise<T> => {
     const before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
-    for (const [k, v] of Object.entries(set)) v === null ? delete process.env[k] : (process.env[k] = v);
-    const pass = (await probeScanner()).ok;
-    for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    for (const [k, v] of Object.entries(set)) v == null ? delete process.env[k] : (process.env[k] = v);
+    for (const f of files) {
+      mkdirSync(join(f, ".."), { recursive: true });
+      symlinkSync(fake, f);
+    }
+    try {
+      return await run();
+    } finally {
+      for (const f of files) rmSync(f);
+      for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    }
+  };
+  for (const e of ENVIRONMENTS) {
+    const dir = e.dir === undefined || e.dir === "<sidecar>" ? join(bare, "scanner-sidecar") : e.dir === "<empty>" ? join(scratch, "empty") : e.dir;
+    const set = { SCANNER_FAKE: "ok", PATH: paths[e.path], SCANNER_PYTHON: e.python === "<fake>" ? fake : e.python, LUCID_SCANNER_DIR: dir };
+    const pass = await within(set, [], async () => (await probeScanner()).ok);
     environments.push({ ...e, dir: e.dir ?? "<sidecar>", pass });
+  }
+  const home = join(scratch, "home");
+  const venv = ["LucidAgentIDE", "runtimes", "scanner-venv", "bin", "python"];
+  const pythons: Record<string, string> = {
+    bundled: join(scratch, "runtimes", `python-${process.platform}-${process.arch}`, "bin", "python3"),
+    "sidecar venv": join(bare, "scanner-sidecar", ".venv", "bin", "python"),
+    "home venv": join(home, ".config", ...venv),
+    "xdg venv": join(scratch, "xdg", ...venv),
+  };
+  const checks = [];
+  for (const c of CHECKS) {
+    const set = { SCANNER_FAKE: "ok", PATH: paths[c.path], SCANNER_PYTHON: c.python === "<fake>" ? fake : c.python, XDG_CONFIG_HOME: c.xdg === "<xdg>" ? join(scratch, "xdg") : c.xdg, LUCID_SCANNER_DIR: null };
+    const pass = await within(set, c.files.map((f) => pythons[f]!), async () => {
+      resolveScannerEnv(process.env, bare);
+      return (await preflight({ gate })).ok;
+    });
+    checks.push({ name: c.name, python: c.python ?? null, xdg: c.xdg ?? null, files: c.files, path: c.path, pass });
+  }
+  const named = join(scratch, "named", "omp");
+  const places: Record<string, string> = { bundled: join(bare, "node_modules", ".bin", "omp"), home: join(home, ".bun", "bin", "omp"), path: join(scratch, "ompbin", "omp") };
+  const omps = [];
+  for (const o of OMPS) {
+    const env: Record<string, string> = { PATH: join(scratch, "ompbin") };
+    if (o.only !== undefined) env.LUCID_OMP_ONLY = o.only.replace("<omp>", named);
+    if (o.bin !== undefined) env.LUCID_OMP_BIN = o.bin.replace("<omp>", named);
+    const found = await within({}, [named, ...o.files.map((f) => places[f]!)], () => resolveOmp(env, bare) !== null);
+    omps.push({ name: o.name, only: o.only ?? null, bin: o.bin ?? null, files: o.files, found });
   }
   // Last: it changes this process's environment. SCANNER_PYTHON names a file that is not there, and `bare` holds
   // the gate file and a server.py and nothing else, so there is no Python to find. `lucid check` itself would look
   // in this checkout, which may have one (a venv, a bundled runtime).
   resolveScannerEnv(process.env, bare);
   const no_python_file = line(await preflight({ gate }));
-  process.stdout.write(JSON.stringify({ environments, gates, env, dirs, no_python_file }));
+  process.stdout.write(JSON.stringify({ environments, checks, omps, gates, env, dirs, no_python_file }));
 }
 
 if (process.argv[2] === "pure") {
@@ -169,17 +261,19 @@ if (process.argv[2] === "pure") {
 // start folder goes to a scratch folder. Without node_modules Bun fetches the packages into `.bun` here: removed at the end.
 const scratch = mkdtempSync(join(tmpdir(), "lucid-cli-export-"));
 const env = { ...process.env, HOME: here, LUCID_DATA_ROOT: scratch };
+// Where the files are written: this folder, or the one LUCID_CLI_EXPORT_OUT names (export.test.ts compares them).
+const out = process.env.LUCID_CLI_EXPORT_OUT || here;
 const run = (...args: string[]) => {
   const r = spawnSync(process.execPath, [launcher, ...args], { env, cwd: here });
   if (r.status !== 0) throw new Error(`lucid ${args.join(" ")}: exit ${r.status}\n${r.stderr}`);
   return r;
 };
 try {
-  writeFileSync(join(here, "help.txt"), run("--help").stderr);
-  writeFileSync(join(here, "stats.txt"), run("stats", "--session", session).stdout);
-  writeFileSync(join(here, "stats.json"), run("stats", "--json", "--session", session).stdout);
-  writeFileSync(join(here, "stats_budgets.json"), run("stats", "--json", "--budgets", "--session", session).stdout);
-  writeFileSync(join(here, "stats_none.json"), run("stats", "--json", "--session", join(here, "missing.jsonl")).stdout);
+  writeFileSync(join(out, "help.txt"), run("--help").stderr);
+  writeFileSync(join(out, "stats.txt"), run("stats", "--session", session).stdout);
+  writeFileSync(join(out, "stats.json"), run("stats", "--json", "--session", session).stdout);
+  writeFileSync(join(out, "stats_budgets.json"), run("stats", "--json", "--budgets", "--session", session).stdout);
+  writeFileSync(join(out, "stats_none.json"), run("stats", "--json", "--session", join(here, "missing.jsonl")).stdout);
   // `lucid check` with tests/fake_sidecar.sh of the crate as the scanner's Python: what it prints and its exit code
   // for each way the sidecar answers or fails.
   const fake = join(here, "..", "..", "crates", "lucid-cli", "tests", "fake_sidecar.sh");
@@ -194,25 +288,29 @@ try {
   mkdirSync(join(bare, "scanner-sidecar"));
   writeFileSync(join(bare, "harness", "omp", "security_extension.ts"), "");
   writeFileSync(join(bare, "scanner-sidecar", "server.py"), "");
-  mkdirSync(join(scratch, "empty"));
-  mkdirSync(join(scratch, "pybin"));
+  for (const folder of ["empty", "pybin", "home"]) mkdirSync(join(scratch, folder));
   symlinkSync(fake, join(scratch, "pybin", "python3"));
-  const child = spawnSync(process.execPath, [import.meta.path, "pure", bare, fake], { env: { ...env, SCANNER_PYTHON: join(scratch, "no-such-python") }, cwd: here });
+  const child = spawnSync(process.execPath, [import.meta.path, "pure", bare, fake], { env: { ...env, HOME: join(scratch, "home"), SCANNER_PYTHON: join(scratch, "no-such-python") }, cwd: here });
   if (child.status !== 0) throw new Error(`export.ts pure: exit ${child.status}\n${child.stderr}`);
   const { no_python_file, ...rules } = JSON.parse(child.stdout.toString());
   check.no_python_file = no_python_file;
-  writeFileSync(join(here, "check.json"), `${JSON.stringify(check, null, 2)}\n`);
-  // Each line of REPLIES as the one thing a sidecar writes (the fake's mode `line`): passes when `lucid check` exits 0.
-  const verdict = (line: string) =>
-    new Promise<boolean>((resolve, reject) => {
-      const c = spawn(process.execPath, [launcher, "check"], { env: { ...env, SCANNER_PYTHON: fake, SCANNER_FAKE: "line", SCANNER_FAKE_LINE: line }, cwd: here, stdio: "ignore" });
-      c.on("error", reject);
-      c.on("exit", (code) => resolve(code === 0));
-    });
-  const names = Object.keys(REPLIES);
-  const passes = await Promise.all(names.map((n) => verdict(REPLIES[n]!)));
-  const replies = names.map((name, i) => ({ name, line: REPLIES[name], pass: passes[i] }));
-  writeFileSync(join(here, "preflight_cases.json"), `${JSON.stringify({ replies, ...rules }, null, 1)}\n`);
+  writeFileSync(join(out, "check.json"), `${JSON.stringify(check, null, 2)}\n`);
+  // Each reply as the one thing a sidecar writes: a line of REPLIES through the fake's mode `line`, or a mode of
+  // REPLY_MODES. It passes when `lucid check` exits 0.
+  const verdict = (mode: string, line: string) => {
+    const { promise, resolve, reject } = Promise.withResolvers<boolean>();
+    const c = spawn(process.execPath, [launcher, "check"], { env: { ...env, SCANNER_PYTHON: fake, SCANNER_FAKE: mode, SCANNER_FAKE_LINE: line }, cwd: here, stdio: "ignore" });
+    c.on("error", reject);
+    c.on("exit", (code) => resolve(code === 0));
+    return promise;
+  };
+  const cases = [
+    ...Object.entries(REPLIES).map(([name, line]) => ({ name, mode: "line", line })),
+    ...Object.entries(REPLY_MODES).map(([name, mode]) => ({ name, mode, line: "" })),
+  ];
+  const passes = await Promise.all(cases.map((c) => verdict(c.mode, c.line)));
+  const replies = cases.map((c, i) => ({ ...c, pass: passes[i] }));
+  writeFileSync(join(out, "preflight_cases.json"), `${JSON.stringify({ replies, ...rules }, null, 1)}\n`);
 } finally {
   for (const dir of [scratch, join(here, ".bun")]) rmSync(dir, { recursive: true, force: true });
 }
