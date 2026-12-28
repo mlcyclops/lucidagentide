@@ -18,8 +18,8 @@ use super::daemon;
 use super::folders::dirname;
 use super::tests::{env_of, golden, list, plan_of, text};
 use super::{
-    Backend, Located, ProfileCaps, ResolveOpts, Resolved, SandboxCtx, SandboxDecision, SandboxPlan,
-    SandboxProxy, resolve_backend, wrap_for_profile,
+    Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
+    resolve_backend, wrap_for_profile,
 };
 
 pub(super) const EMPTY: &str = "an empty argument list is refused";
@@ -547,12 +547,12 @@ fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
     let mut compared = 0;
     for case in cases {
         let backend = match case["backend"].as_str() {
-            Some("bwrap") => Backend::Bwrap(super::bwrap::PROGRAM.to_owned()),
-            Some("seatbelt") => Backend::Seatbelt(super::seatbelt::PROGRAM.to_owned()),
+            Some("bwrap") => super::Backend::Bwrap(super::bwrap::PROGRAM.to_owned()),
+            Some("seatbelt") => super::Backend::Seatbelt(super::seatbelt::PROGRAM.to_owned()),
             Some("appcontainer") => continue,
             other => panic!("backend {other:?}"),
         };
-        let resolution = Ok(Resolved {
+        let resolution = Ok(super::Resolved {
             backend,
             disclosed: false,
         });

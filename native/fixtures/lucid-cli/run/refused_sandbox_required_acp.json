@@ -7,7 +7,7 @@
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
    "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
-   "harness/runs/sandbox_exec.ts": "947eaa5cf8d4060ddf3d2023bda98657169dd011",
+   "harness/runs/sandbox_exec.ts": "bcac5497f8d361d2186601cebe2df85b8e2acd5a",
    "desktop/master_extensions.ts": "6e3c06b7271f80f7fdbda157e75a14c815d28a87",
    "desktop/omp_bin.ts": "477365f2c94e7014bfb13a8ef624f7c5c09c75d8",
    "desktop/start_folder.ts": "f3a02f946b84b9d13f4df4dee4c45fe1686dadc7"
