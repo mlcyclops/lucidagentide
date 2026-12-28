@@ -813,32 +813,8 @@ fn the_session_refuses_without_lucids_settings_files() {
 }
 
 #[test]
-fn a_protecting_file_that_is_missing_refuses_before_the_engine_or_leaves_it() {
-    let refused = |rig: &Rig| {
-        let (code, err) = rig.session(&[], &[]);
-        assert_eq!((code, rig.started()), (1, 0));
-        let refusal = err.lines().last().expect("a line");
-        assert!(
-            refusal.starts_with("[lucid] FAIL-CLOSED: LUCID did not start this session: "),
-            "{err}"
-        );
-    };
-    // The terminal session's parts are there, those only the engine's session has are not.
-    let parts = [
-        "security_extension.ts",
-        "mcp_result_gate.ts",
-        "convenience_extensions.ts",
-        "session_guard_extension.ts",
-        "cache_config.yml",
-        "browser_approval.yml",
-        "session_config.yml",
-    ];
-    let mut attached = Rig::new("engine-part-missing").with_repo(&parts);
-    attached.engine = Some((Env::new(), HEADLESS));
-    refused(&attached);
-    assert_eq!(*attached.detached.borrow(), 1);
-
-    // A part every session has is missing: no engine is asked.
+fn a_protecting_file_that_is_missing_refuses_and_leaves_the_engine() {
+    // The gate and the settings are there; the session's other protecting extension is not.
     let mut rig = Rig::new("part-missing").with_repo(&[
         "security_extension.ts",
         "cache_config.yml",
@@ -846,8 +822,15 @@ fn a_protecting_file_that_is_missing_refuses_before_the_engine_or_leaves_it() {
         "session_config.yml",
     ]);
     rig.engine = Some((Env::new(), HEADLESS));
-    refused(&rig);
-    assert_eq!(*rig.order.borrow(), ["probe"]);
+    let (code, err) = rig.session(&[], &[]);
+    assert_eq!(code, 1);
+    assert_eq!(rig.started(), 0);
+    let refusal = err.lines().last().expect("a line");
+    assert!(
+        refusal.starts_with("[lucid] FAIL-CLOSED: LUCID did not start this session: "),
+        "{err}"
+    );
+    assert_eq!(*rig.detached.borrow(), 1);
     for (label, (code, err)) in [
         ("lucid acp", rig.acp(Isolate::No)),
         ("lucid rpc", rig.rpc(&["--mode", "rpc"])),

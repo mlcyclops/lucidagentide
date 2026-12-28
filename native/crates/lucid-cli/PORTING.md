@@ -454,9 +454,7 @@ Deviations from the TypeScript:
   `logging.enabled: false` turns the file off, as `sinksFor` does. The ring of recent events and the Security
   panel's rows are kept by the engine's own process and have no counterpart here.
 - `acp` reads `--isolate` anywhere after `acp`, as the TypeScript does; `--mode rpc` takes the whole argv.
-- The session's arguments are built once before an engine is asked, so a refusal the arguments or the files decide
-  by themselves (settings of the user with an uncertain end of the options, exit code 2; a protecting file every
-  session has) starts and attaches no engine. The TypeScript attaches first and leaves again.
+- Settings of the user with an uncertain end of the options refuse, exit code 2, before an engine is asked.
 - When LUCID's files are not found (`repo::repo_root`), `check` prints `[lucid check] FAIL-CLOSED: <reason>` and
   the runs print `lucid: <reason>.`, exit code 1.
 

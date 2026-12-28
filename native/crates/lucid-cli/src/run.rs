@@ -18,6 +18,7 @@ use std::path::Path;
 use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
+    settings_end_uncertain,
 };
 use crate::cli::home_refusal;
 use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
@@ -357,11 +358,12 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
         };
         build_session_args(&asked, &on_disk)
     };
-    // What the arguments and the files decide by themselves refuses before an engine is asked.
-    let mut args = match build(None) {
-        Ok(args) => args,
-        Err(refusal) => return fail_closed(err, SESSION, &refusal),
-    };
+    // A refusal the arguments decide by themselves asks no engine.
+    if settings_end_uncertain(&rest)
+        && let Err(refusal) = build(None)
+    {
+        return fail_closed(err, SESSION, &refusal);
+    }
     // Only after the check before a start passed.
     let mut engine = if wanted && !crate::attach::engine_off(&env) {
         (host.attach)(&env, err)
@@ -371,16 +373,15 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     for notice in engine.iter().flat_map(|e| &e.notices) {
         say(err, notice);
     }
-    if let Some(e) = engine.as_mut() {
-        // The engine's session has more protecting files.
-        args = match build(Some(&e.session)) {
-            Ok(args) => args,
-            Err(refusal) => {
+    let args = match build(engine.as_ref().map(|e| &e.session)) {
+        Ok(args) => args,
+        Err(refusal) => {
+            if let Some(e) = engine.as_mut() {
                 (e.detach)();
-                return fail_closed(err, SESSION, &refusal);
             }
-        };
-    }
+            return fail_closed(err, SESSION, &refusal);
+        }
+    };
     let cwd = workspace(&env, host);
     if let Some(e) = &engine {
         // A `lucid` started from an agent's shell inherits that session's engine addresses. This session
