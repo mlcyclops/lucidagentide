@@ -174,6 +174,8 @@ async function build(): Promise<string> {
   // Arguments that mount a link to the folder above the home folder and, below it, a key folder of the engine folder:
   // the cover of the engine folder by that name holds both.
   cover(`${L}/ws`, `${L}/disk/u`, undefined, ["bwrap"], ["/opt/omp", `${L}/disk-link/note`, `${L}/disk-link/u/.lucid-engine/0123456789abcdef/token`]);
+  // A link to a key folder, spelled four ways in one start: with `//`, with `/./`, plain, and on the way to `..`.
+  cover(`${L}/ws`, `${L}/disk/u`, undefined, ["bwrap"], ["/opt/omp", `${L}/inside/x`, `/${L}/inside/x`, `${L}/./inside/x`, `${L}/inside/../0123456789abcdef/x`]);
   // What only a Windows container refuses: a folder that holds it, by its real path and in another spelling.
   cover(`${L}/disk/u`, linkedHome, undefined, ["appcontainer"]);
   cover(`${L}/HOME/`, linkedHome, undefined, ["appcontainer"]);

@@ -118,8 +118,8 @@ pub fn real_place(p: &str) -> String {
 }
 
 /// The names the sandbox shows the folder or file `folder` under (`mountNames`): one for each mount of `args`
-/// that puts a path onto itself and holds it, and the mount itself when it lies inside the folder. Paths are
-/// compared by their real places and by their parts. Nothing that no mount shows has a name.
+/// that puts a path onto itself and holds it, and the mount itself when it lies inside the folder, one spelling
+/// for each. Paths are compared by their real places and by their parts. Nothing that no mount shows has a name.
 pub fn mount_names(args: &[String], folder: &str) -> Vec<String> {
     let real = real_place(folder);
     let names = args.windows(3).filter_map(|mount| {
@@ -131,10 +131,11 @@ pub fn mount_names(args: &[String], folder: &str) -> Vec<String> {
         let shown = real_or(to);
         match Path::new(&real).strip_prefix(&shown) {
             Ok(rest) => Some(join(&[to, rest.to_str()?])),
-            Err(_) => Path::new(&shown).starts_with(&real).then(|| to.clone()),
+            Err(_) => Path::new(&shown).starts_with(&real).then(|| join(&[to])),
         }
     });
-    unique(names)
+    // `join` keeps a slash at the end, which is another spelling of the same name.
+    unique(names.map(|name| name.trim_end_matches('/').to_owned()))
 }
 
 /// `p` without the slashes at its end and with `/` for every `\`; `/` for what is left empty.
@@ -176,14 +177,16 @@ pub fn bwrap_exec_root(abs_path: &str) -> Option<String> {
 }
 
 /// The `--ro-bind-try` arguments for the absolute paths in `paths` that no folder of `mounted` covers, one per
-/// folder (`bwrapHostBinds`).
+/// folder (`bwrapHostBinds`). Each path is taken as text in one spelling, so what is mounted is what the covers
+/// are named by: the kernel follows a link before a `..`, the text does not.
 pub fn bwrap_host_binds<S: AsRef<str>, M: AsRef<str>>(paths: &[S], mounted: &[M]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for p in paths {
-        if path_covered(p.as_ref(), mounted) {
+        let p = join(&[&p.as_ref().replace('\\', "/")]);
+        if path_covered(&p, mounted) {
             continue;
         }
-        let Some(root) = bwrap_exec_root(p.as_ref()) else {
+        let Some(root) = bwrap_exec_root(&p) else {
             continue;
         };
         if !seen.contains(&root) && !path_covered(&root, mounted) {

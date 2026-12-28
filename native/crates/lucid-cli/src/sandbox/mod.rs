@@ -132,7 +132,8 @@ pub(crate) fn kept_read_only(argv: &[String], ctx: &SandboxCtx) -> Vec<String> {
     if let Some(bin) = argv.first().filter(|bin| bin.starts_with('/')) {
         // The home folder by both its names: a link to the program may lead back into it by the real one.
         let homes = [ctx.home.clone(), real_or(&ctx.home)];
-        for path in [bin.clone(), real_or(bin)] {
+        let bin = join(&[bin]);
+        for path in [bin.clone(), real_or(&bin)] {
             let folder = dirname(&path);
             let inside = homes.iter().any(|h| Path::new(folder).starts_with(h));
             if inside && !homes.iter().any(|h| Path::new(h).starts_with(folder)) {
@@ -485,7 +486,7 @@ fn engine_folder(ctx: &SandboxCtx) -> Result<Option<String>, String> {
         .find(|p| !p.is_empty() && Path::new(&real_place(p)).starts_with(&real))
     {
         return Err(format!(
-            "{path} holds or lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
+            "{path} lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
         ));
     }
     match make_engine_files_dir(home) {

@@ -37,7 +37,7 @@
 
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep, win32 as win32Path } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { engineFilesDir, makeEngineFilesDir } from "../../desktop/engine_discovery.ts"; // ADR-R014
@@ -624,15 +624,15 @@ function inside(path: string, root: string): boolean {
 }
 
 /** The names the folder `folder` has in the bwrap plan `args`, by its binds of a path on itself: its place below each
- *  that shows it, and each that lies inside it. A folder no bind shows has none. */
+ *  that shows it, and each that lies inside it, one spelling for each. A folder no bind shows has none. */
 export function mountNames(args: readonly string[], folder: string): string[] {
   const real = realPlace(folder), names = new Set<string>();
   for (let i = 0; i + 2 < args.length; i++) {
     const m = args[i + 1]!;
     if (!/^--(ro-)?bind(-try)?$/.test(args[i]!) || args[i + 2] !== m) continue;
     const shown = realOr(m);
-    if (inside(real, shown)) names.add(join(m, relative(shown, real)));
-    else if (inside(shown, real)) names.add(m);
+    if (inside(real, shown)) names.add(resolve(m, relative(shown, real)));
+    else if (inside(shown, real)) names.add(resolve(m));
   }
   return [...names];
 }
@@ -728,11 +728,12 @@ const bwrapOwn = (o: OwnFolders): string[] => [...o.above.flatMap((p) => ["--bin
 
 /** Extra `--ro-bind-try` pairs for absolute paths the stock mount plan cannot see. One bind per
  *  install root. A path already under a mounted prefix is skipped. `--ro-bind-try` so a stale path
- *  does not abort the sandbox; a path that exists on the host is mounted. */
+ *  does not abort the sandbox; a path that exists on the host is mounted. Each path is taken as text in one spelling,
+ *  so what is mounted is what the covers are named by: the kernel follows a link before a `..`, the text does not. */
 export function bwrapHostBinds(paths: readonly string[], mounted: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const p of paths) {
+  for (const p of paths.map((path) => join(path.replace(/\\/g, "/")))) {
     if (pathCovered(p, mounted)) continue;
     const root = bwrapExecRoot(p);
     if (!root || seen.has(root) || pathCovered(root, mounted)) continue;
@@ -1185,7 +1186,7 @@ function coverEngineFiles(backend: SandboxBackend["name"], ctx: SandboxCtx, prog
     ? [ctx.workspace, ...(ctx.grantRw ?? []), ...(ctx.grantRx ?? []), ctx.tmpDir, ctx.startFolder, program && dirname(program)]
         .find((p) => p && (windowsOverlap(p, folder) || windowsOverlap(place(p), real)))
     : [ctx.workspace, ctx.startFolder].find((p) => p && pathCovered(place(p), [real]));
-  if (refused !== undefined) return { reason: `${refused} holds or lies in LUCID's engine folder (${folder}), which the sandbox is never given; choose another folder` };
+  if (refused !== undefined) return { reason: `${refused} ${windows ? "is, holds or lies" : "lies"} in LUCID's engine folder (${folder}), which the sandbox is never given; choose another folder` };
   if (windows) return { ctx };
   try {
     const engineFiles = makeEngineFilesDir(home);

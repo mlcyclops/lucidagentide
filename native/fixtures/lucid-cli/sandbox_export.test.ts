@@ -18,5 +18,5 @@ test.skipIf(process.platform !== "linux")("sandbox.json equals what sandbox_expo
   expect(golden.plans.length).toBe(11);
   expect(golden.decisions.length).toBe(1524);
   expect(golden.linked.length).toBe(29);
-  expect(golden.covered.length).toBe(44);
+  expect(golden.covered.length).toBe(45);
 });

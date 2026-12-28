@@ -339,9 +339,13 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         daemon_dir,
     };
     let not_contained = |reason: &str| {
-        format!(
-            "[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{DASH} exec must be runtime-isolated under this org's policy (ADR-0157).\n"
-        )
+        // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.
+        let policy = if resolution.is_err() {
+            format!("{DASH} exec must be runtime-isolated under this org's policy (ADR-0157).")
+        } else {
+            String::new()
+        };
+        format!("[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{policy}\n")
     };
     let (plan, disclosed) = match wrap_for_profile(&argv, caps, &ctx, &resolution) {
         SandboxDecision::Spawn {

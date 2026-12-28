@@ -8823,8 +8823,10 @@ const LAUNCH: EngineNonceRecord = {
   v: 1, pid: process.pid, port: ENGINE_PORT, nonce: process.env.LUCID_ENGINE_NONCE,
   version: APP_VERSION, flavor: BUILD.flavor, startedAt: new Date().toISOString(),
 };
+let engineFolder = false; // made and restricted: a record may be written in it
 try {
   if (!makeEngineFilesDir()) throw new Error("there is no home folder");
+  engineFolder = true;
   // P-WAKE.1 (ADR-0483): a wake-spawned engine publishes its token only for the desktop app's data root.
   if (publishTokenDiscovery({ wakeSpawned: WAKE_SPAWNED, dataRoot: process.env.LUCID_DATA_ROOT, home: homedir(), platform: process.platform })) writeDiscovery(DISCOVERY_PATH, { ...LAUNCH, token: TOKEN });
   else console.error("[discovery] a wake-started engine with no desktop data root publishes no token file (never ~/.omp)");
@@ -8838,7 +8840,8 @@ try {
 // earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
 // (reattachHeldLanes, below). A failed write is logged; those lanes then keep calling the port they were launched with.
 try { laneHolders?.publishEndpoint(ENGINE_PORT); } catch (err) { console.error(`[fleet] could not publish the engine endpoint file: ${String(err)}`); }
-try {
+// Without the engine folder the record is written only where the operator names a folder of its own.
+if (engineFolder || process.env.LUCID_DISCOVERY_NONCE_DIR) try {
   writeNonceRecord(NONCE_PATH, LAUNCH, resolveNonceGroup(process.env.LUCID_DISCOVERY_NONCE_GROUP));
 } catch (err) {
   // Fail-closed: an unknown group or a refused chown publishes no record, never a wrongly shared one.

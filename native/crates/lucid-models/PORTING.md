@@ -22,7 +22,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 | model_pricing | desktop/model_pricing.ts | 501365dd552a9a11d0a6ed6d554956c353da8504 |
 | model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
 | acp | desktop/acp.ts | 4289e6ee1ec6b2fc6332e674e16313a93cd63899 |
-| engine_discovery | desktop/engine_discovery.ts | 69915073a5b231b42215ab16113f62d31e55d12a |
+| engine_discovery | desktop/engine_discovery.ts | 078a85a3c49707a8a3fbfe751f9a943d0a6d9b71 |
 | local_providers_runtime | desktop/local_providers_runtime.ts | edf2e9e1bb270482c2698330348e7a2edc61bc1e |
 | omp_bin | desktop/omp_bin.ts | 0fff62d17072b1a49e4463de05d98d67b0b1c456 |
 | result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
@@ -392,7 +392,7 @@ Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no 
 
 Paths: a caller must pass the real home folder (on Windows: USERPROFILE), never an empty default. `env_bin` and `installed` are used as given.
 
-## engine_discovery (desktop/engine_discovery.ts 69915073a5b231b42215ab16113f62d31e55d12a)
+## engine_discovery (desktop/engine_discovery.ts 078a85a3c49707a8a3fbfe751f9a943d0a6d9b71)
 
 Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (the TS cases of the files and their folders, plus characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 7, data folder keys 33 for all three platforms, one data folder through a link, written file bytes 2; off Windows only).
 

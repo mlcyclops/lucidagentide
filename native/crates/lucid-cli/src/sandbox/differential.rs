@@ -552,7 +552,7 @@ fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
     linked_layout();
     let golden = golden();
     let cases = golden["covered"].as_array().expect("covered");
-    assert_eq!(cases.len(), 44);
+    assert_eq!(cases.len(), 45);
     let mut compared = 0;
     for case in cases {
         let backend = match case["backend"].as_str() {
@@ -570,7 +570,7 @@ fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
         assert_eq!(rust, decision_of(&case["decision"]), "{case}");
         compared += 1;
     }
-    assert_eq!(compared, 34);
+    assert_eq!(compared, 35);
 }
 
 // Real paths that differ from the names: the plans for a home folder that is a link, a program that is a link,

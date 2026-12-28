@@ -32,7 +32,7 @@ import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, readdirSync, re
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { healthVerdict } from "./port_guard.ts";
-import { restrictToUser } from "./secret_fallback.ts";
+import { isUserOnly, restrictToUser } from "./secret_fallback.ts";
 
 /** The nonce-only record (ADR-0503): enough to find and prove the engine, nothing that opens a route. */
 export interface EngineNonceRecord {
@@ -70,18 +70,18 @@ export function engineFilesDir(home: string = homedir()): string {
   return join(home, ".lucid-engine");
 }
 
-/** Make engineFilesDir (0700; on Windows the user is its only entry) when it is not there, for the engine that writes
- *  in it and for a sandbox that covers it: an absent folder cannot be covered. Null when there is no home folder to
- *  hold it. Throws when it cannot be made or restricted, or something else has its name. */
+/** Make engineFilesDir (0700; on Windows the user is its only entry, also in one that is there) when it is not there,
+ *  for the engine that writes in it and for a sandbox that covers it: an absent folder cannot be covered. Null when
+ *  there is no home folder to hold it. Throws when it cannot be made or restricted, or something else has its name. */
 export function makeEngineFilesDir(home: string = homedir()): string | null {
   if (!existsSync(home)) return null;
   const dir = engineFilesDir(home);
   let made = true;
   try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; made = false; }
   if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a folder; remove it`);
-  if (made && process.platform === "win32") {
+  if (process.platform === "win32" && (made || !isUserOnly(dir, "win32"))) {
     try { restrictToUser(dir, "win32", "engine folder"); } catch (e) {
-      try { rmdirSync(dir); } catch { /* something is in it by now */ }
+      if (made) try { rmdirSync(dir); } catch { /* something is in it by now */ }
       throw e;
     }
   }

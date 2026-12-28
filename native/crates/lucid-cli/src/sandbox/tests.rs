@@ -777,7 +777,7 @@ fn a_start_whose_engine_folder_cannot_be_covered_is_refused() {
     let folder = root.path("u/.lucid-engine");
     let held = |path: &str| {
         format!(
-            "{path} holds or lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
+            "{path} lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
         )
     };
     let at_home = |home: &str, workspace: String, start: Option<String>| SandboxCtx {

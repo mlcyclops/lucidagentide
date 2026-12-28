@@ -461,6 +461,22 @@ fn a_policy_that_requires_isolation_without_a_backend_refuses_every_run() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_start_the_sandbox_refuses_for_its_own_reason_names_no_policy() {
+    for (label, run) in RUNS {
+        let mut rig = Rig::new("refused-start");
+        rig.sandbox = Ok(bwrap());
+        rig.cwd = format!("{}/.lucid-engine", rig.home);
+        let (code, err) = run(&rig);
+        assert_eq!((code, rig.started()), (1, 0), "{label}");
+        let end = format!(
+            "which the sandbox is never given; choose another folder\n[{label}] refusing to start\n"
+        );
+        assert!(err.ends_with(&end), "{err}");
+    }
+}
+
 #[test]
 fn the_disclosed_passthrough_starts_the_unchanged_argv_and_says_so() {
     let rig = Rig::new("disclosed");

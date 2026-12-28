@@ -11,12 +11,12 @@
 // window has attached to it meanwhile. It is stopped through its authenticated POST /api/engine/shutdown, so the
 // engine stops its lanes itself (a signal is a hard terminate on Windows); a kill is only the fallback.
 //
-// Where it looks: the desktop app's userData discovery dir (Electron starts its engine with LUCID_DATA_ROOT set
-// to it; an OS task runs with no such variable), every other instance's (`<name>-<port>`, the Creator flavor's) and
-// ~/.omp. What it starts when none answers: bin/lucid-engine in a packaged install (resolveEngineSpawn, as the
+// Which engines it looks for: the one on the desktop app's userData (Electron starts its engine with LUCID_DATA_ROOT
+// set to it; an OS task runs with no such variable), those on every other instance's (`<name>-<port>`, the Creator
+// flavor's) and on ~/.omp, each through that data folder's key in ~/.lucid-engine. What it starts when none answers: bin/lucid-engine in a packaged install (resolveEngineSpawn, as the
 // desktop app does), `bun desktop/dev.ts` only in a source checkout, always with the app's data root as its
 // LUCID_DATA_ROOT, so it is the app's engine to every client and reads the app's settings (wakeDataRoot). No app
-// data root on the machine: no engine is started. The token files themselves lie in ~/.lucid-engine (ADR-R014).
+// data root on the machine: no engine is started. The token files lie in ~/.lucid-engine (ADR-R014).
 //
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
@@ -103,10 +103,10 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
 /** The Creator flavor's userData folder name (app.setName(productName), build_flavor.ts CREATOR_FLAVOR). */
 const CREATOR_USER_DATA = "LucidCreator";
 
-/** The data folder of every engine a wake looks for: LUCID_DATA_ROOT when set, else the app's userData (herdDataRoot's rule);
- *  then every other LUCID desktop instance's userData: a non-default LUCID_PORT instance publishes in
- *  `<name>-<port>` (main.ts), the Creator flavor in its own product folder and its `-<port>` siblings; then ~/.omp,
- *  where a standalone dev engine publishes. `list` reads the app-data base dir (names only). */
+/** The data folder of every engine a wake looks for: LUCID_DATA_ROOT when set, else the app's userData (herdDataRoot's
+ *  rule); then every other LUCID desktop instance's userData: a non-default LUCID_PORT instance has `<name>-<port>`
+ *  (main.ts), the Creator flavor its own product folder and its `-<port>` siblings; then ~/.omp, a standalone dev
+ *  engine's. `list` reads the app-data base dir (names only). */
 export function wakeDiscoveryDirs(env: Env, platform: string = process.platform, home: string = homedir(), exists: (p: string) => boolean = existsSync, list: (dir: string) => string[] = (d) => { try { return readdirSync(d); } catch { return []; } }): string[] {
   const base = appDataBase(env, platform, home);
   const names = list(base);

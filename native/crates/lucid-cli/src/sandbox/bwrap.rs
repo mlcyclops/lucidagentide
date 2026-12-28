@@ -12,7 +12,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{OwnFolders, bwrap_host_binds, mount_names, read_only_roots, real_or, unique};
+use super::folders::{
+    OwnFolders, bwrap_host_binds, join, mount_names, read_only_roots, real_or, unique,
+};
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, daemon_env, kept_read_only, proxy_child_env};
 
 /// The name bubblewrap is looked for by. It is started by the absolute path the lookup gave.
@@ -115,7 +117,8 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     if let Some(real) = argv
         .first()
         .filter(|bin| bin.starts_with('/'))
-        .and_then(|bin| std::fs::canonicalize(bin).ok())
+        // By its spelling as text, as `realpathSync` takes it.
+        .and_then(|bin| std::fs::canonicalize(join(&[bin])).ok())
         .and_then(|real| real.into_os_string().into_string().ok())
     {
         host_paths.push(real);

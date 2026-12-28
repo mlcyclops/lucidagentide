@@ -345,7 +345,8 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
   } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
   const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd, daemonDir }, resolution: o.sandbox });
   if (d.action === "refuse") {
-    o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
+    // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.
+    o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start${o.sandbox.ok ? "" : " — exec must be runtime-isolated under this org's policy (ADR-0157)."}\n`);
     return Promise.resolve(1);
   }
   if (d.disclosed) o.err(`[${o.label}] ${sandboxDisclosure()}\n`);

@@ -32,6 +32,9 @@ on:
       - "desktop/engine_owners.ts"
       - "desktop/internal_routes.ts"
       - "tools/port_drift*.ts"
+      # The sandbox of both launchers, run for real by the step "omp inside the sandbox".
+      - "harness/runs/sandbox_*.ts"
+      - "desktop/engine_discovery.ts"
       - ".github/workflows/rust-app.yml"
   push:
     branches: [staging/rust-integration, "windows/**"]

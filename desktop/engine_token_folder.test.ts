@@ -6,7 +6,7 @@
 // for itself. The page at GET / of an engine the lucid CLI started holds no token. Home and data folder are temporary.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoveryDir, discoveryPath, engineFilesDir, readDiscovery } from "./engine_discovery.ts";
@@ -80,6 +80,17 @@ test("any other engine keeps running when the folder cannot be made", async () =
   await e.up();
   expect(e.proc.exitCode).toBeNull();
   expect(await e.err()).toContain(engineFilesDir(h.home));
+}, 90_000);
+
+test.each([false, true])("with a link in the folder's place nothing is written through it (nonce folder named: %p)", async (named) => {
+  const h = newHome();
+  const [target, shared] = [join(h.root, "elsewhere"), join(h.root, "shared")];
+  mkdirSync(target);
+  symlinkSync(target, engineFilesDir(h.home), "junction");
+  const e = boot(h, named ? { LUCID_DISCOVERY_NONCE_DIR: shared } : {});
+  await e.up();
+  expect(readdirSync(target)).toEqual([]);
+  if (named) expect(readdirSync(shared)).toEqual([`engine-nonce-${e.port}.json`]);
 }, 90_000);
 
 /** GET / of a new engine started with `more`, and the UI token from its discovery file. */

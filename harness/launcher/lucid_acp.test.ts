@@ -10,7 +10,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   APPENDED_POLICY,
@@ -337,6 +337,18 @@ test("managed require-isolation with no backend FAIL-CLOSES the launch - never a
   expect(spy.calls.length).toBe(0); // omp was NOT launched
   expect(errOut).toMatch(/FAIL-CLOSED/);
   expect(errOut).toMatch(/runtime isolation/);
+  expect(errOut).toEndWith("\n[lucid acp] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n");
+});
+
+test.skipIf(process.platform === "win32")("a start the sandbox refuses for its own reason names no policy", async () => {
+  const spy = spawnSpy({ exit: 0 });
+  let errOut = "";
+  // A bwrap that is taken to work; a workspace in the engine folder is refused before anything is made there.
+  const sandbox = resolveBackend({ platform: "linux", which: () => true, probe: () => true });
+  const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: join(homedir(), ".lucid-engine"), env: {}, sandbox, proxyStart: async () => null, stderr: (s) => (errOut += s) });
+  expect(code).toBe(1);
+  expect(spy.calls.length).toBe(0);
+  expect(errOut).toEndWith("which the sandbox is never given; choose another folder\n[lucid acp] refusing to start\n");
 });
 
 test("the disclosed passthrough spawns the UNCHANGED argv and prints the loud disclosure line", async () => {

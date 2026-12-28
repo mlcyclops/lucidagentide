@@ -23,7 +23,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resetSandboxStatus } from "./sandbox_status.ts";
 import { listIncidents } from "./incident_store.ts"; // no HOME-derived state at module load, so static is safe
@@ -589,9 +589,10 @@ describe("usage limit flag (P-ACCT.2)", () => {
 });
 
 // ADR-R014: a refused sandbox plan starts no agent. A process of its own: the home folder is read from the HOME a
-// process started with. A Windows container is refused by its folders, not by what has the engine folder's name.
+// process started with. A Windows container is refused by its folders, not by what has the engine folder's name. On
+// Linux a stand-in bwrap that exits 0 makes the backend count as working: a refusal comes before anything runs in it.
 const found = process.platform === "win32" ? undefined : resolveBackend();
-describe.skipIf(!(found?.ok && found.backend.isolates))("a refused sandbox plan", () => {
+describe.skipIf(process.platform !== "linux" && !(found?.ok && found.backend.isolates))("a refused sandbox plan", () => {
   test("a file in place of ~/.lucid-engine: no agent process is spawned and the error names it", async () => {
     const home = join(ROOT, "refused-home"), pids = join(ROOT, "refused-pids.log");
     mkdirSync(join(home, ".omp"), { recursive: true });
@@ -599,6 +600,12 @@ describe.skipIf(!(found?.ok && found.backend.isolates))("a refused sandbox plan"
     const settings = join(home, ".omp", "lucid-gui.json");
     writeFileSync(settings, JSON.stringify({ workspace: WS }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
+    if (process.platform === "linux") {
+      const bin = join(ROOT, "refused-bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      env.PATH = `${bin}${delimiter}${env.PATH}`;
+    }
     const code = `const { backend } = await import(${JSON.stringify(join(import.meta.dir, "acp_backend.ts"))});
 console.log(await backend.newSession().then(() => "started", (e) => e.message));
 process.exit(0);`;

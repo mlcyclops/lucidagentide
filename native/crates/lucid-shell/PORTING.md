@@ -15,7 +15,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/build_flavor.ts` | `71b2a0bf5cdeb7f4732bf048a7588cacd9ee0e40` | `8f8d3229f6` |
 | `desktop/crash_dumps.ts` | `463852c8d9b5daff00e2b5e68701fecef5789fce` | `8f8d3229f6` |
 | `desktop/dev.ts` | not ported: named for who writes the discovery files | |
-| `desktop/engine_discovery.ts` | `69915073a5b231b42215ab16113f62d31e55d12a` | `8f8d3229f6` |
+| `desktop/engine_discovery.ts` | `078a85a3c49707a8a3fbfe751f9a943d0a6d9b71` | `8f8d3229f6` |
 | `desktop/engine_launch.ts` | `3a1b80b4a90c66b7b2c8ed0ccf782ab7fd2a56b5` | `8f8d3229f6` |
 | `desktop/gpu_watchdog.ts` | `817885bb9a120c852c436fabc8b994b9c1380343` | `8f8d3229f6` |
 | `desktop/leftover_reaper.ts` | `ce1d0702b22473b7d1f4c5e6f0a2e900526e7b4f` | `8f8d3229f6` |

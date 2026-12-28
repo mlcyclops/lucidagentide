@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { discoveryDir, discoveryPath, writeDiscovery } from "../../desktop/engine_discovery.ts";
 import type { ProfileCaps } from "./profiles.ts";
-import { AppContainerBackend, prepareOmpDaemon, resolveBackend, wrapForProfile, type BackendResolution, type SandboxCtx } from "./sandbox_exec.ts";
+import { AppContainerBackend, BwrapBackend, prepareOmpDaemon, resolveBackend, wrapForProfile, type BackendResolution, type SandboxCtx } from "./sandbox_exec.ts";
 
 setDefaultTimeout(60_000);
 const CAPS: ProfileCaps = { canWrite: true, canExec: true, canNetwork: false, isolation: "none" };
@@ -67,6 +67,14 @@ describe.skipIf(process.platform === "win32")("the engine folder of a home folde
     for (const up of [home, real, dirname(real)]) expect(lines).toContain(`(deny file-write-unlink (literal ${JSON.stringify(up)}))`);
     expect(statSync(join(real, ".lucid-engine")).mode & 0o777).toBe(0o700);
   });
+});
+
+// The second name comes from a folder LUCID reads, not from an argument.
+test.skipIf(process.platform === "win32")("a folder two mounts spell differently has one cover", () => {
+  const at = folder("two-mounts"), home = folder("two-mounts", "home"), key = folder("two-mounts", "home", ".lucid-engine", KEY), inside = join(at, "inside");
+  symlinkSync(key, inside);
+  const { args } = new BwrapBackend(() => true, () => true).wrap(["/usr/bin/true", `${inside}/x`], CAPS, { home, workspace: folder("two-mounts", "ws"), installRoots: [`/${inside}/`], engineFiles: join(home, ".lucid-engine") });
+  expect(args.filter((a, i) => args[i - 1] === "--tmpfs" && a.includes("inside"))).toEqual([inside]);
 });
 
 test("a Windows container is given no folder that is, holds or lies in it", () => {
@@ -175,11 +183,35 @@ echo end`;
     expect(ran.stdout.toString(), ran.stderr.toString()).toBe("end\n");
   });
 
+  // `inside` is a link to a key folder. Each spelling gives the folder a second name among the mounts of one plan.
+  const spellings: [string, (at: string) => string[]][] = [
+    ["two slashes", (at) => [`/${at}/inside/x`]],
+    ["two slashes beside the plain one", (at) => [`${at}/inside/x`, `/${at}/inside/x`]],
+    ["a dot folder", (at) => [`${at}/./inside/x`]],
+    ["a dot folder beside the plain one", (at) => [`${at}/inside/x`, `${at}/./inside/x`]],
+    ["a link and ..", (at) => [`${at}/inside/../${KEY}/x`]],
+    ["a link and .. beside the plain one", (at) => [`${at}/inside/x`, `${at}/inside/../${KEY}/x`]],
+  ];
+
+  test.each(spellings.map(([name, spell], n) => [name, spell, n] as const))("one folder spelled two ways has one cover: %s", (_, spell, n) => {
+    const at = folder("spell", String(n)), home = folder("spell", String(n), "home"), key = folder("spell", String(n), "home", ".lucid-engine", KEY);
+    writeFileSync(join(key, "token"), "the-token");
+    symlinkSync(key, join(at, "inside"));
+    const args = spell(at);
+    // What the session reads: the token beside each argument, and at the two places the link and `..` lead to.
+    const tokens = [...args.map((a) => a.slice(0, -1) + "token"), `${at}/inside/token`, `${at}/${KEY}/token`];
+    const daemonDir = prepareOmpDaemon(home);
+    const d = wrapForProfile({ argv: ["/bin/sh", "-c", `cat ${tokens.join(" ")}; echo end`, "-", ...args], caps: CAPS, ctx: { home, workspace: folder("spell", String(n), "ws"), daemonDir }, resolution: sandbox! });
+    if (d.action === "refuse") throw new Error(d.reason);
+    const ran = Bun.spawnSync([d.plan.cmd, ...d.plan.args], { env: { ...process.env, ...d.plan.env } });
+    expect(ran.stdout.toString(), ran.stderr.toString()).toBe("end\n");
+  });
+
   test("a workspace that is a link into the folder is refused", () => {
     const home = folder("into", "home"), workspace = join(root, "into", "ws");
     symlinkSync(folder("into", "home", ".lucid-engine", KEY), workspace);
     const d = contained({ home, workspace }, sandbox!);
-    expect(d.action === "refuse" && d.reason).toBe(`${workspace} holds or lies in LUCID's engine folder (${join(home, ".lucid-engine")}), which the sandbox is never given; choose another folder`);
+    expect(d.action === "refuse" && d.reason).toBe(`${workspace} lies in LUCID's engine folder (${join(home, ".lucid-engine")}), which the sandbox is never given; choose another folder`);
   });
 
   // The whole launcher, in a process of its own with a home folder of its own, and a shell script as omp.

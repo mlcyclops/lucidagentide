@@ -422,6 +422,50 @@ fn shell(
     }
 }
 
+// `inside` is a link to a key folder. Each spelling gives the folder a second name among the mounts of one plan.
+#[test]
+fn one_folder_spelled_two_ways_has_one_cover() {
+    use std::os::unix::fs::symlink;
+    let Some(resolution) = bwrap() else { return };
+    let spellings: [(&[&str], Option<&str>); 7] = [
+        (&["/{at}/inside/x"], None),
+        (&["{at}/inside/x", "/{at}/inside/x"], None),
+        (&["{at}/./inside/x"], None),
+        (&["{at}/inside/x", "{at}/./inside/x"], None),
+        (&["{at}/inside/../{key}/x"], None),
+        (&["{at}/inside/x", "{at}/inside/../{key}/x"], None),
+        (&["{at}/inside/x"], Some("/{at}/inside/")),
+    ];
+    let name = "0123456789abcdef";
+    let mut shown = Vec::new();
+    for (n, (args, root_of_lucid)) in spellings.into_iter().enumerate() {
+        let root = scratch(&format!("spelled-{n}"));
+        let at = root.to_string_lossy().into_owned();
+        let spell = |s: &str| s.replace("{at}", &at).replace("{key}", name);
+        let key = root.join("home/.lucid-engine").join(name);
+        std::fs::create_dir_all(&key).expect("key folder");
+        std::fs::create_dir_all(root.join("ws")).expect("folder");
+        std::fs::write(key.join("token"), "the-token").expect("token");
+        symlink(&key, root.join("inside")).expect("link");
+        let mut ctx = daemons_of(&spell("{at}/home"), &spell("{at}/ws"), &Env::new());
+        ctx.install_roots = root_of_lucid.map(spell).into_iter().collect();
+        let args: Vec<String> = args.iter().copied().map(spell).collect();
+        // What the program reads: the token beside each argument, and at the two places the link and `..` lead to.
+        let tokens: Vec<String> = args
+            .iter()
+            .map(|a| format!("{}token", a.trim_end_matches('x')))
+            .chain([spell("{at}/inside/token"), spell("{at}/{key}/token")])
+            .collect();
+        let script = format!("test -z \"$(cat {})\"", tokens.join(" "));
+        let more: Vec<&str> = args.iter().map(String::as_str).collect();
+        if !shell(&resolution, &ctx, &script, &more) {
+            shown.push(n);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    assert_eq!(shown, Vec::<usize>::new(), "spellings that show a token");
+}
+
 /// The context of a start with the home folder `home` and the variables `env`, after the launcher's own step.
 fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
     assert_eq!(daemon::prepare(home, "linux"), None, "Linux: none");
