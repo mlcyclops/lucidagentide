@@ -31,28 +31,29 @@ fn exists(p: &str) -> bool {
     Path::new(p).exists()
 }
 
-/// The desktop app's data folder (`userDataDir`), where its first start puts the scanner's Python.
-fn user_data_dir(env: &Env, home: &str, platform: &str) -> String {
+/// The desktop app's data folder (`userDataDir`), where its first start puts the scanner's Python. None
+/// when the variable that names its parent holds a path that is not absolute: the folder it means lies
+/// in the working folder, which is not looked at, and no other folder stands in for it.
+fn user_data_dir(env: &Env, home: &str, platform: &str) -> Option<String> {
     let or = |name: &str, rest: &[&str]| {
-        // A folder named by a relative path counts as not named.
-        env.get(name)
-            .filter(|v| is_fully_qualified(v, platform))
-            .cloned()
-            .unwrap_or_else(|| {
-                let parts: Vec<&str> = std::iter::once(home).chain(rest.iter().copied()).collect();
-                join_path(&parts)
-            })
+        if let Some(named) = env.get(name).filter(|v| !v.is_empty()) {
+            return is_fully_qualified(named, platform).then(|| named.clone());
+        }
+        let parts: Vec<&str> = std::iter::once(home).chain(rest.iter().copied()).collect();
+        Some(join_path(&parts))
     };
-    match platform {
-        "win32" => join_path(&[&or("APPDATA", &["AppData", "Roaming"]), "LucidAgentIDE"]),
-        "darwin" => join_path(&[home, "Library", "Application Support", "LucidAgentIDE"]),
-        _ => join_path(&[&or("XDG_CONFIG_HOME", &[".config"]), "LucidAgentIDE"]),
-    }
+    let parent = match platform {
+        "win32" => or("APPDATA", &["AppData", "Roaming"])?,
+        "darwin" => join_path(&[home, "Library", "Application Support"]),
+        _ => or("XDG_CONFIG_HOME", &[".config"])?,
+    };
+    Some(join_path(&[&parent, "LucidAgentIDE"]))
 }
 
 /// Every Python the scanner may run on, best first (`scannerPythonCandidates`): the bundled one beside
 /// the repo (`<repo>/../runtimes/python-<platform>-<arch>`), the one of a checkout (`<repo>/desktop/runtimes/...`),
-/// the repo's `scanner-sidecar/.venv`, the desktop app's `runtimes/scanner-venv`.
+/// the repo's `scanner-sidecar/.venv`, the desktop app's `runtimes/scanner-venv`. Only absolute paths: with a
+/// relative repo or home folder the working folder would supply the Python.
 fn scanner_python_candidates(
     env: &Env,
     repo: &str,
@@ -85,14 +86,14 @@ fn scanner_python_candidates(
         &[repo, "..", "runtimes", &leaf],
         &[repo, "desktop", "runtimes", &leaf],
     ];
-    let venvs: [&[&str]; 2] = [
-        &[repo, "scanner-sidecar", ".venv"],
-        &[&data, "runtimes", "scanner-venv"],
-    ];
+    let project_venv = under(&[repo, "scanner-sidecar", ".venv"], venv_python);
+    let app_venv = data.map(|data| under(&[&data, "runtimes", "scanner-venv"], venv_python));
     bundled
         .iter()
         .flat_map(|base| programs.iter().map(move |p| under(base, p)))
-        .chain(venvs.iter().map(|venv| under(venv, venv_python)))
+        .chain(std::iter::once(project_venv))
+        .chain(app_venv)
+        .filter(|c| is_fully_qualified(c, platform))
         .collect()
 }
 
@@ -290,8 +291,8 @@ mod tests {
             )
         );
         assert_eq!(
-            user_data_dir(&Env::new(), "/home/u", "linux"),
-            "/home/u/.config/LucidAgentIDE"
+            user_data_dir(&Env::new(), "/home/u", "linux").as_deref(),
+            Some("/home/u/.config/LucidAgentIDE")
         );
     }
 
@@ -308,17 +309,32 @@ mod tests {
     }
 
     #[test]
-    fn a_config_folder_named_by_a_relative_path_counts_as_not_named() {
+    fn a_config_folder_named_by_a_relative_path_names_no_folder_and_none_stands_in() {
         let relative = Env::from([("XDG_CONFIG_HOME".to_owned(), "cfg".to_owned())]);
-        assert_eq!(
-            user_data_dir(&relative, "/home/u", "linux"),
-            "/home/u/.config/LucidAgentIDE"
-        );
+        assert_eq!(user_data_dir(&relative, "/home/u", "linux"), None);
         let absolute = Env::from([("XDG_CONFIG_HOME".to_owned(), "/cfg".to_owned())]);
         assert_eq!(
-            user_data_dir(&absolute, "/home/u", "linux"),
-            "/cfg/LucidAgentIDE"
+            user_data_dir(&absolute, "/home/u", "linux").as_deref(),
+            Some("/cfg/LucidAgentIDE")
         );
+        // An empty value is no value, as in the TypeScript.
+        let empty = Env::from([("XDG_CONFIG_HOME".to_owned(), String::new())]);
+        assert_eq!(
+            user_data_dir(&empty, "/home/u", "linux").as_deref(),
+            Some("/home/u/.config/LucidAgentIDE")
+        );
+        // With the relative value the app's venv under the home folder is not a candidate either.
+        let all = scanner_python_candidates(&relative, "/repo", "/home/u", "linux", "x64");
+        assert_eq!(all.len(), 7, "{all:?}");
+        assert!(all.iter().all(|c| !c.contains("scanner-venv")), "{all:?}");
+    }
+
+    #[test]
+    fn a_relative_repo_or_home_folder_gives_no_python_to_look_for() {
+        let all = scanner_python_candidates(&Env::new(), "repo", "home", "linux", "x64");
+        assert_eq!(all, Vec::<String>::new());
+        let home_only = scanner_python_candidates(&Env::new(), "/repo", "", "linux", "x64");
+        assert_eq!(home_only.len(), 7, "{home_only:?}");
     }
 
     #[test]

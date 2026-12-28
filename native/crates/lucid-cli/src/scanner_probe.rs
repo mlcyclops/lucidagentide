@@ -12,7 +12,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
@@ -30,6 +30,9 @@ const REQUEST_ID: &str = "s1";
 
 /// A line of the sidecar longer than this is passed over like one that is not JSON.
 const MAX_LINE: u64 = 1 << 20;
+
+/// How many lines wait to be looked at before the reading waits as well.
+const LINES_WAITING: usize = 16;
 
 /// Where a sidecar folder came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +253,12 @@ fn ask(child: &mut Child, timeout: Duration) -> Result<(), String> {
     let _ = stdin.flush();
     let lines = read_lines(stdout);
     loop {
-        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        // Asked before each line: `recv_timeout` hands out a line that waits even when no time is left.
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timed_out());
+        }
+        match lines.recv_timeout(left) {
             Ok(line) => {
                 if let Some(settled) = settle(&line) {
                     return settled;
@@ -278,7 +286,7 @@ fn unavailable(reason: &str) -> String {
 /// The sidecar's output, line by line, from a thread of its own so that the wait can end on time. The
 /// channel closes when the output ends.
 fn read_lines(stdout: ChildStdout) -> Receiver<String> {
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(LINES_WAITING);
     std::thread::spawn(move || {
         let mut out = BufReader::new(stdout);
         let mut line = Vec::new();

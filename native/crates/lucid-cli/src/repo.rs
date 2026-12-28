@@ -177,7 +177,8 @@ pub fn resolve_omp(env: &Env, repo: &str, home: &str) -> Option<String> {
     named
         .into_iter()
         .chain([bundled, users])
-        .find(|c| exists(c))
+        // With a relative repo or home folder the working folder would supply the program.
+        .find(|c| is_fully_qualified(c, platform()) && exists(c))
         .or_else(|| program_path("omp", env, platform(), is_executable))
 }
 
@@ -222,7 +223,7 @@ pub fn launcher_bun(env: &Env, repo: &str) -> Result<String, NoBun> {
         };
     }
     let bundled = join_path(&[repo, "..", "runtimes", &exe("bun")]);
-    if exists(&bundled) {
+    if Path::new(&bundled).is_file() {
         return Ok(bundled);
     }
     program_path("bun", env, platform(), is_executable).ok_or(NoBun::NotFound)
@@ -346,6 +347,20 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_or_empty_home_or_repo_gives_no_omp() {
+        // A folder inside the one these tests run in, so that a relative path leads to it.
+        let name = format!("tests/scratch-omp-{}", std::process::id());
+        let dir = Scratch(PathBuf::from(&name));
+        dir.program(".bun/bin/omp");
+        dir.program("node_modules/.bin/omp");
+        assert!(exists(&format!("{name}/.bun/bin/omp")));
+        let none = env(&[("PATH", "/nonexistent")]);
+        assert_eq!(resolve_omp(&none, "/repo", &name), None);
+        assert_eq!(resolve_omp(&none, &name, "/home/nobody"), None);
+        assert_eq!(resolve_omp(&none, "/repo", ""), None);
+    }
+
+    #[test]
     fn a_root_without_its_proof_or_a_relative_root_is_refused() {
         let root = |root: &str, proven| RepoResolution {
             root: root.to_owned(),
@@ -432,6 +447,16 @@ mod tests {
         // An empty value is no value.
         let empty = env(&[("PATH", &path), ("LUCID_BUN_BIN", "")]);
         assert_eq!(launcher_bun(&empty, &repo), Ok(bundled));
+    }
+
+    #[test]
+    fn a_folder_where_the_bundled_bun_would_be_is_not_taken() {
+        let dir = Scratch::new();
+        let repo = dir.path("install/repo");
+        let on_path = dir.program("bin/bun");
+        dir.program("install/runtimes/bun/inside");
+        let e = env(&[("PATH", &dir.path("bin"))]);
+        assert_eq!(launcher_bun(&e, &repo), Ok(on_path));
     }
 
     #[test]

@@ -58,7 +58,9 @@ The help text, and what `stats` prints for one session, are compared with files 
   is still accepted and is what the launcher is handed, but the help text does not show it: four lines of the help
   (the usage line, `(default)`, `session`, `Fail-closed`) differ from the TypeScript's, and a test holds the rest
   equal.
-- Bun: `LUCID_BUN_BIN`, else `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
+- An install is expected to be a whole checkout or package in a folder of its own, outside the folders that sessions
+  work in.
+- Bun: `LUCID_BUN_BIN`, else the file `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
   last choice is the Bun it runs on, which this program does not have. Without a Bun a mode that is not ported
   refuses with one line and exit 1. A `LUCID_BUN_BIN` that is not an absolute path refuses too.
 - The Bun flags of the TypeScript launcher's start name `harness/omp/empty_bunfig.toml` and
@@ -226,8 +228,10 @@ Deviations from the TypeScript:
 - Paths that are not absolute are not looked up in the working folder or on PATH. A `SCANNER_PYTHON` that is not an
   absolute path (a relative path, a bare name) refuses: `resolve_scanner_env` returns the reason and takes the value
   out, `check` prints it, and the probe starts nothing. A relative `LUCID_SCANNER_DIR` or repo holds no `server.py`;
-  a relative gate path counts as a missing gate; a relative `XDG_CONFIG_HOME` or `APPDATA` counts as not set. The
-  TypeScript takes each of them as it is.
+  a relative gate path counts as a missing gate; a relative `XDG_CONFIG_HOME` or `APPDATA` names no config folder,
+  and no other folder stands in for it, so the app's venv is not looked for. The TypeScript takes each of them as it is.
+- Only absolute paths are candidates for the scanner's Python and for omp, so a relative or empty repo or home folder
+  supplies neither.
 - `check` returns 1 when its line cannot be written. The TypeScript returns the preflight's code.
 - `LUCID_SCANNER_DIR`, `LUCID_OMP_ONLY` and a line of the sidecar are trimmed as JavaScript trims (U+FEFF is white
   space, U+0085 is not).
@@ -255,11 +259,13 @@ Tests:
   skipped when there is none; with `CI` set a missing Python fails it.
 - `native/fixtures/lucid-cli/preflight_cases.json` holds what the TypeScript decides for a list of cases: lines a
   sidecar writes (through `lucid check`), variable names (`scannerSpawnSpec`), sidecar folders (`chooseSidecarDir`)
-  gate file with probe (`preflight`), and probes in environments that differ in `SCANNER_PYTHON`, PATH and
-  `LUCID_SCANNER_DIR` (`probeScanner`). One test decides each case again here and fails when this program lets
+  gate file with probe (`preflight`), probes in environments that differ in `SCANNER_PYTHON`, PATH and
+  `LUCID_SCANNER_DIR` (`probeScanner`), whole checks in made-up installs (`resolveScannerEnv`, then `preflight`) and
+  which omp is found (`resolveOmp`). `export.test.ts` beside it writes the file again and fails when it differs from
+  what is checked in. One test decides each case again here and fails when this program lets
   through a case the TypeScript refuses. The cases where it is the stricter one are a fixed list in the test: a reply
-  with a lone surrogate escape, with nesting over 128, or with a number beyond a double, and a `SCANNER_PYTHON` that
-  is a bare name PATH holds.
+  with a lone surrogate escape, with nesting over 128, or with a number beyond a double or over 1 MiB, a `SCANNER_PYTHON` that
+  is not an absolute path, and a relative `LUCID_OMP_BIN` or `LUCID_OMP_ONLY`.
 
 ## Sandbox (`src/sandbox/`)
 
