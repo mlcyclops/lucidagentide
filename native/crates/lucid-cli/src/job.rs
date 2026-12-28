@@ -41,6 +41,9 @@ pub const HELP: &str = concat!(
 /// The header that keeps these calls from counting as a desktop window, and its value.
 const CLIENT: (&str, &str) = ("x-lucid-client", "job-wake");
 
+/// The longest cap of a job, in minutes, that keeps a started engine up.
+const MAX_CAP_MINUTES: f64 = 24.0 * 60.0;
+
 /// How long an engine has to exit after it was asked to.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
@@ -465,6 +468,8 @@ fn keep_up(engine: &Engine, id: &str, fired: Option<f64>, deps: &mut Deps<'_>) -
                 .entry((*id).to_owned())
                 .or_insert_with(|| (deps.now)());
             if let Some(minutes) = cap {
+                // The engine names the cap. A day is the most this command waits on its word.
+                let minutes = minutes.min(MAX_CAP_MINUTES);
                 deadline = deadline.max(seen + (minutes + 5.0) * 60_000.0);
             }
         }

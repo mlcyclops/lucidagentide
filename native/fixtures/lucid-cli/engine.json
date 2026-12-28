@@ -628,6 +628,66 @@
       "attached": null
     },
     {
+      "name": "the scanner's folder",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LUCID_SCANNER_DIR": "/x"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LUCID_SCANNER_DIR": "/x"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "a variable the route drops",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LUCID_WEB_READ_URL": "http://127.0.0.1:1/x"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
       "name": "a variable named by the prefix alone",
       "status": 200,
       "reply": {
@@ -771,7 +831,7 @@
       "reply": {
         "clientId": "cli-abc123",
         "env": {
-          "LUCID_A": ""
+          "LUCID_DEV_URL": ""
         },
         "capabilities": {
           "browser": false,
@@ -783,7 +843,7 @@
       "stderr": "",
       "attached": {
         "env": {
-          "LUCID_A": ""
+          "LUCID_DEV_URL": ""
         },
         "notices": [
           "[lucid tui] engine is headless: browser and request_secret tools are off\n"

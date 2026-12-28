@@ -150,6 +150,16 @@ Deviations from the TypeScript:
   `LUCID_BUN_BIN`.
 - Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
   program is installed when it lies in `<repo>/bin`, links resolved.
+- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`); any other name makes
+  the reply malformed. The TypeScript takes every `LUCID_*` name. `tests/engine.rs` reads `desktop/cli_attach.ts`,
+  `desktop/master_extensions.ts` and the two channel constants and fails when the list differs from what they send.
+- A discovery file whose process is gone is removed without asking its port.
+- Only folders with a full path are searched or used as a data root. A relative `LUCID_DATA_ROOT`, `XDG_CONFIG_HOME`
+  or `APPDATA` counts as not set, a relative `LUCID_DATA_ROOT` is not handed to a started engine, and with no home
+  folder no engine is started for a session.
+- A headless engine for a session is started without `BUN_OPTIONS`.
+- `job wake` keeps a started engine up for at most 24 hours (and the five minutes of grace) on a job's cap.
+- `data_root::discovery_files` lists every `engine-discovery-*.json` of the searched folders, for a sandbox to hide.
 - Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
   is on".
 - A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
@@ -185,8 +195,9 @@ Tests:
   header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
-- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 36 attach replies, 13 sets of data
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 13 sets of data
   folders, 11 wakes and 10 argument lists. Three tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
-  named in the test; there is one kind, the capabilities that are a list.
+  named in the test; there are two kinds in the attach replies, a variable the route does not send and the
+  capabilities that are a list.
