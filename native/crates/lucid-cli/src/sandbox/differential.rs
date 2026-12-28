@@ -14,12 +14,14 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use super::daemon;
 use super::folders::dirname;
 use super::tests::{golden, list, plan_of, text};
 use super::{
     Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
     resolve_backend, wrap_for_profile,
 };
+use crate::repo::Env;
 
 pub(super) const EMPTY: &str = "an empty argument list is refused";
 pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
@@ -113,14 +115,18 @@ enum Rule {
     AllowWrite,
     /// The folder itself may not be removed or renamed.
     DenyUnlink,
+    /// Neither read nor write.
+    DenyAll,
+    AllowAll,
 }
 
-/// What a Seatbelt profile means for writing.
+/// What a Seatbelt profile means for reading and writing.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Seatbelt {
     /// The file rules in order: the later one wins, and without one everything is allowed.
     rules: Vec<(Rule, String)>,
-    /// Every other line, which must be the same on both sides: the network rules.
+    /// Every other line, which must be the same on both sides: the network rules, and the reading of the folder
+    /// above the session's own daemon folder.
     rest: Vec<String>,
 }
 
@@ -130,6 +136,8 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
         ("(deny file-write* (subpath ", Rule::DenyWrite),
         ("(allow file-write* (subpath ", Rule::AllowWrite),
         ("(deny file-write-unlink (literal ", Rule::DenyUnlink),
+        ("(deny file* (subpath ", Rule::DenyAll),
+        ("(allow file* (subpath ", Rule::AllowAll),
     ];
     for line in profile.split('\n') {
         let rule = heads.iter().find_map(|(head, rule)| {
@@ -139,8 +147,9 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
         if let Some(rule) = rule {
             out.rules.push(rule);
         } else {
+            let file_rule = line.contains("file-") || line.contains("file*");
             assert!(
-                !line.contains("file-"),
+                !file_rule || line.starts_with("(allow file-read* (literal "),
                 "a file rule this test does not know: {line}"
             );
             out.rest.push(line.to_owned());
@@ -150,11 +159,12 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
 }
 
 impl Seatbelt {
-    /// Whether files at `path` can be written.
+    /// Whether files at `path` can be read, and written.
     fn access(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
+            Rule::DenyAll if held(path, &[p]) => Some(Access::Absent),
             Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
+            Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -164,8 +174,8 @@ impl Seatbelt {
     fn removable(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
             Rule::DenyUnlink if p == path => Some(Access::ReadOnly),
-            Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
+            Rule::DenyWrite | Rule::DenyAll if held(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -367,6 +377,8 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        daemon_folders: daemon::folders(&Env::new(), &text(&case["ctx"]["home"])),
+        daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
 }
 

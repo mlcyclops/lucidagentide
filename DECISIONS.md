@@ -30872,3 +30872,32 @@ The increment ids `P-TUI.0` to `P-TUI.6` in `PROGRESS.md` and earlier ADRs are h
 **Consequences.** Bun, `node_modules`, `harness/omp/` and the scanner sidecar keep shipping beside the program. The Rust package stops asserting that it ships no launcher (`native/xtask/src/package.rs`). The demo of the terminal session (`desktop/scripts/demo_p_tui_1.ts`) gets a switch that names the launcher program.
 
 Relates to ADR-R008, ADR-R010, ADR-R011, ADR-0150, ADR-0724, ADR-0803, ADR-0868.
+
+## ADR-R013 -- A contained session has an omp daemon of its own (2026-12-28)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-28), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** omp 19 runs what outlives one tool call in a daemon: services started by name, the completion and notify lines of those services, language servers, tool servers (MCP), the shared browser, the small-model workers, the file-touch channel of shell commands, session leases and the messages between omp instances. A client finds it through a folder: `OMP_DAEMON_DIR`, else `run/daemon` below omp's folder in the home folder, which holds the socket and the token a client has to show. The first omp that needs the daemon starts it, detached, and it serves every omp that can read the folder. Background jobs of the shell (`cmd &`), subagents and evaluation cells run in the omp process and need no daemon.
+
+**Decision.**
+1. The sandbox plan covers the daemon folders, in both launchers and for every session the engine contains with bubblewrap or Seatbelt. The plan does it, so no caller can leave it out. Covered are the folders omp can be told to use (`OMP_DAEMON_DIR`, `PI_CONFIG_DIR`, `XDG_STATE_HOME`) as the session's start sees them.
+2. Linux: an empty folder in memory lies over `run/daemon` and `run/daemons` (the browser's profile) for the length of the session. omp starts a daemon there as it always does, inside the session's sandbox. The folders above are mounts of their own, so they keep their names.
+3. macOS has no mounts. The profile denies reading, writing and connecting to the daemon folder and to the folders of other sessions, and the launcher makes a folder for this start (`~/.omp/run/contained/<pid>-<random>`, mode 0700) that `OMP_DAEMON_DIR` names. A later start removes one that is a week old and whose launcher has ended.
+4. Without a folder of its own a session has no daemon, and omp refuses a service with its own sentence. On Linux a start whose mount cannot be made does not start.
+5. Windows keeps ADR-0825 item 1: `~/.omp/run/daemon-contained`, one folder for the contained sessions of the user.
+
+**What changes for a user.** Services, `proc://`, `wait`, notify lines and the headless browser work as before inside one session. These no longer cross from one contained session to another, or to an omp outside:
+- `omp ps` in another terminal does not list a contained session's services.
+- A service with `launch.persist`, or one left by `-p`, `acp` or `--mode rpc`, runs on after the session, contained as before and without the session's proxy. It ends by its process id.
+- `agent://peers` shows only instances of the same session.
+- omp's check that a session file is open in another omp sees only the same session: the same session resumed twice at once is not refused.
+- omp's shared limit on parallel requests to one local model counts one session.
+- A language server or tool server runs once per session, and what omp's daemon keeps in its folder starts empty.
+- On macOS the browser profile is still one per project, so the second session that opens the browser in the same project gets omp's sentence that the profile is in use.
+- On Linux a browser window (not headless) has no display inside the sandbox.
+
+**Rejected.** Refusing services in contained sessions: agents depend on them. One daemon shared by all contained sessions: a session would reach what another one started. A process namespace per session: omp and LUCID compare process ids across sessions. Passing only `OMP_DAEMON_DIR` on Linux: the shared folder would stay readable.
+
+**Checks.** `harness/runs/sandbox_omp_daemon.test.ts` runs a real omp in a real bubblewrap; `native/crates/lucid-cli/tests/sandbox_bwrap.rs` runs the Rust plan; the differential test compares the plans byte by byte. `ompDaemonFolders` is compared with omp's own functions, so an omp that moves the folder fails a test.
+
+Relates to ADR-0157, ADR-0166, ADR-0168, ADR-0825, ADR-R012.

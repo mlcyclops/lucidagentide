@@ -9,9 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use lucid_cli::repo::Env;
 use lucid_cli::sandbox::{
-    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, locate_program,
-    resolve_backend, wrap_for_profile,
+    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, daemon,
+    locate_program, resolve_backend, wrap_for_profile,
 };
 
 /// An empty folder that is not under `/tmp`, which the plan replaces with an empty one.
@@ -89,6 +90,8 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
         install_roots: Vec::new(),
         read_only: vec![at("kept"), at("home/link")],
         hidden: Vec::new(),
+        daemon_folders: Vec::new(),
+        daemon_dir: None,
     };
     let omp = |file: &str| {
         let argv = [at("home/bin/omp"), file.to_owned()];
@@ -132,6 +135,8 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
         install_roots: Vec::new(),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        daemon_folders: Vec::new(),
+        daemon_dir: None,
     };
     for (program, starts) in [("home/bin/omp", false), ("other/omp", true)] {
         let argv = [at(program)];
@@ -145,6 +150,68 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
                 assert_eq!(run(&plan), starts, "{program}");
             }
             other => panic!("not an isolated start: {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// The user's daemon folders are empty private folders inside the sandbox, at every name they have, and the
+// folders above them keep their place and name.
+#[test]
+fn the_users_daemon_folders_are_hidden_and_their_parents_keep_their_place() {
+    use std::os::unix::fs::symlink;
+    let Some(resolution) = bwrap() else { return };
+    let root = scratch("daemons");
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    for dir in ["disk/u", "ws", "told/d"] {
+        std::fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    symlink(at("disk/u"), at("link")).expect("link");
+    // The home folder by its real name and through a link, each with a workspace beside it and as the workspace.
+    for home in [at("disk/u"), at("link")] {
+        for workspace in [at("ws"), home.clone()] {
+            let env = Env::from([("OMP_DAEMON_DIR".to_owned(), at("told/d"))]);
+            // As the launcher does before a start.
+            assert_eq!(daemon::prepare(&env, &home, "linux"), None);
+            let token = format!("{home}/.omp/run/daemon/token");
+            let told = at("told/d/token");
+            std::fs::write(&token, "host").expect("token");
+            std::fs::write(&told, "host").expect("token");
+            let ctx = SandboxCtx {
+                workspace: workspace.clone(),
+                start_folder: None,
+                home: home.clone(),
+                proxy: None,
+                install_roots: Vec::new(),
+                read_only: Vec::new(),
+                hidden: Vec::new(),
+                daemon_folders: daemon::folders(&env, &home),
+                daemon_dir: None,
+            };
+            let sh = |script: &str| {
+                let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+                match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution) {
+                    SandboxDecision::Spawn {
+                        plan,
+                        isolated: true,
+                        ..
+                    } => run(&plan),
+                    other => panic!("not an isolated start: {other:?}"),
+                }
+            };
+            let case = format!("home {home}, workspace {workspace}");
+            assert!(sh(&format!("test -d '{home}/.omp/run/daemon'")), "{case}");
+            for file in [&token, &told] {
+                assert!(!sh(&format!("cat '{file}'")), "{file} is read: {case}");
+                let own = format!("echo mine > '{file}' && grep -q mine '{file}'");
+                assert!(sh(&own), "its own at {file}: {case}");
+                let now = std::fs::read_to_string(file).expect("token");
+                assert_eq!(now, "host", "{case}");
+            }
+            for folder in [".omp/run/daemon", ".omp/run/daemons", ".omp/run", ".omp"] {
+                let moved = sh(&format!("mv '{home}/{folder}' '{home}/moved'"));
+                assert!(!moved, "{folder} is renamed: {case}");
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -167,6 +234,8 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         install_roots: vec![path("home/lucid")],
         read_only: vec![path("home/tools/bin")],
         hidden: vec![format!("{}/secret", path("home"))],
+        daemon_folders: Vec::new(),
+        daemon_dir: None,
     };
     std::fs::write(&ctx.hidden[0], "secret").expect("write");
     std::fs::write(format!("{}/open", ctx.home), "open").expect("write");

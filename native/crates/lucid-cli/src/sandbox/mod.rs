@@ -16,6 +16,7 @@
 //! start.
 
 pub mod bwrap;
+pub mod daemon;
 pub mod folders;
 mod lookup;
 pub mod seatbelt;
@@ -93,6 +94,21 @@ pub struct SandboxCtx {
     /// yet only under the name as given. A relative path, a path that ends in `/` and anything that exists and is
     /// not a regular file are a refusal. The passthrough hides nothing.
     pub hidden: Vec<String>,
+    /// omp's daemon folders ([`daemon::folders`]), which the child is kept from: bubblewrap puts an empty
+    /// folder over each, Seatbelt denies their use. The passthrough leaves them.
+    pub daemon_folders: Vec<String>,
+    /// The folder of the session's own daemon ([`daemon::prepare`], macOS), which the child may use. `None`:
+    /// under Seatbelt omp has no daemon and refuses services. Bubblewrap does not read it.
+    pub daemon_dir: Option<String>,
+}
+
+/// The variables that say where omp's daemon is, set for every contained child: the folder of its own, else
+/// empty, which omp reads as unset.
+fn daemon_env(own: Option<String>) -> Vec<(String, String)> {
+    vec![
+        ("OMP_DAEMON_DIR".to_owned(), own.unwrap_or_default()),
+        ("OMP_DAEMON_TCP".to_owned(), String::new()),
+    ]
 }
 
 /// The folders a plan keeps read-only: LUCID's own, the caller's, and the folder of the program a start names

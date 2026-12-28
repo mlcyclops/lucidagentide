@@ -10,7 +10,20 @@ import { join } from "node:path";
 
 const here = import.meta.dir;
 
+/** The variables the plans follow. The file is built without them, whatever the caller has set. */
+const DAEMON_VARS = ["OMP_DAEMON_DIR", "OMP_DAEMON_TCP", "PI_CONFIG_DIR", "XDG_STATE_HOME"];
+
 export async function sandboxGolden(): Promise<string> {
+  const saved = DAEMON_VARS.map((n) => [n, process.env[n]] as const);
+  for (const n of DAEMON_VARS) delete process.env[n];
+  try {
+    return await build();
+  } finally {
+    for (const [n, v] of saved) if (v !== undefined) process.env[n] = v;
+  }
+}
+
+async function build(): Promise<string> {
   const sb = await import(join(here, "..", "..", "..", "harness", "runs", "sandbox_exec.ts"));
   const { PROFILE_CAPS } = await import(join(here, "..", "..", "..", "harness", "runs", "profiles.ts"));
   const G = "/lucid-golden";
@@ -23,8 +36,8 @@ export async function sandboxGolden(): Promise<string> {
   const inputs = [
     { name: "bare", profile: "trusted-local", argv: ["/opt/omp", "acp", "-e", "/repo/gate.ts"], ctx: { workspace: ws, home } },
     { name: "network off", profile: "container-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo], proxy: dns } },
-    { name: "no proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`] } },
-    { name: "proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], proxy: http } },
+    { name: "no proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], daemonDir: `${home}/.omp/run/contained/1-a` } },
+    { name: "proxy", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], proxy: http, daemonDir: `${home}/.omp/run/contained/1-a` } },
     { name: "proxy with DNS on 53", profile: "trusted-local", argv: bun, ctx: { workspace: ws, home, startFolder: start, installRoots: [repo, `${G}/opt/runtimes`], proxy: dns } },
     { name: "workspace is the repo", profile: "trusted-local", argv: bun, ctx: { workspace: repo, home, startFolder: start, installRoots: [repo], proxy: dns } },
     { name: "repo inside the workspace", profile: "trusted-local", argv: bun, ctx: { workspace: `${home}/src`, home, startFolder: start, installRoots: [repo, `${home}/src/lucid/vendor/deep/packages`], proxy: http } },

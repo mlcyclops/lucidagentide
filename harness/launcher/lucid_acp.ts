@@ -36,7 +36,7 @@ import { formatStats, rateLimits, sessionStats } from "../../tools/session_metri
 // .node package - `bun build --compile` (compile-lucid) chases those statically and the release
 // build dies resolving other-OS binaries. The dynamic import keeps the compiled launcher lean;
 // `lucid kb` still works wherever node_modules exists (the packaged app + dev checkouts).
-import { installFolders, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
+import { installFolders, prepareOmpDaemon, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
 import { ensureEgressProxy } from "../runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { caps } from "../runs/profiles.ts";
@@ -330,6 +330,12 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     proxy = (await (o.proxyStart ?? liveProxyStart)()) ?? undefined;
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
+  // A contained omp has a daemon of its own: the sandbox hides the user's.
+  let daemonDir: string | undefined;
+  if (o.sandbox.ok && o.sandbox.backend.isolates) {
+    daemonDir = prepareOmpDaemon(homedir());
+    if (!daemonDir && process.platform === "darwin") o.err(`[${o.label}] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n`);
+  }
   // P-SEC.STARTFOLDER1 (ADR-0858): omp starts on LUCID's Bun (ADR-0838) in LUCID's start folder and goes to the project by --cwd.
   let start: ReturnType<typeof lucidStart>;
   let argv: string[];
@@ -337,7 +343,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     start = lucidStart(o.env);
     argv = [...ompSessionLaunch(o.omp, resolve(o.cwd), o.env, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
   } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
-  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd, daemonDir }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);

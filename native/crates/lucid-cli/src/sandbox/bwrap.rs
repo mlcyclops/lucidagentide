@@ -4,14 +4,17 @@
 //! The Linux backend (`BwrapBackend` of `harness/runs/sandbox_exec.ts`): the start wrapped in bubblewrap.
 //!
 //! System folders read-only, a new `/proc`, `/dev` and `/tmp`, the home folder and the workspace writable,
-//! LUCID's own folders and the start folder read-only, and no network unless a proxy mediates it.
+//! LUCID's own folders and the start folder read-only, empty folders over omp's daemon folders, and no network
+//! unless a proxy mediates it.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{OwnFolders, bwrap_host_binds, join, read_only_roots, real_or, unique};
-use super::{ProfileCaps, SandboxCtx, SandboxPlan, kept_read_only, proxy_child_env};
+use super::folders::{
+    OwnFolders, bwrap_host_binds, folder_names, join, read_only_roots, real_or, unique,
+};
+use super::{ProfileCaps, SandboxCtx, SandboxPlan, daemon_env, kept_read_only, proxy_child_env};
 
 /// The name bubblewrap is looked for by. It is started by the absolute path the lookup gave.
 pub const PROGRAM: &str = "bwrap";
@@ -91,9 +94,13 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, workspace,
     ];
     // LUCID's folders as the TypeScript has them, and with the folders only this program adds.
-    let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace);
-    let (mut after_home, after_workspace) =
-        read_only_roots(&kept_read_only(argv, ctx), home, workspace);
+    let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace, &[]);
+    let (mut after_home, after_workspace) = read_only_roots(
+        &kept_read_only(argv, ctx),
+        home,
+        workspace,
+        &ctx.daemon_folders,
+    );
     // The arguments as written plus the real path of the program, so a link that leads outside the mounts is
     // still visible. A path that is not on this host is not an error.
     let mut host_paths = argv.to_vec();
@@ -147,10 +154,10 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         opts.extend(["--ro-bind", start, start, "--chdir", start].map(str::to_owned));
     }
     // No network for a profile without it, and none without a proxy to mediate it.
-    let mut env = Vec::new();
+    let mut env = daemon_env(None);
     match ctx.proxy.as_ref().filter(|_| caps.can_network) {
         Some(proxy) => {
-            env = proxy_child_env(&proxy.http_proxy_url);
+            env.extend(proxy_child_env(&proxy.http_proxy_url));
             // The proxy answers DNS on port 53: the later mount wins over /etc above.
             if let Some(resolv) = proxy.resolv_conf_path.as_deref().filter(|p| !p.is_empty()) {
                 opts.extend(["--ro-bind", resolv, "/etc/resolv.conf"].map(str::to_owned));
@@ -160,6 +167,16 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     }
     // After every mount that could show them.
     opts.extend(hide(&opts, &ctx.hidden));
+    // An empty folder over each of omp's daemon folders, after every mount that could show one.
+    let daemons = ctx
+        .daemon_folders
+        .iter()
+        .flat_map(|d| folder_names(d, home, workspace));
+    opts.extend(
+        unique(daemons)
+            .into_iter()
+            .flat_map(|name| ["--tmpfs".to_owned(), name]),
+    );
     // The last mount option: the root holds the folders bwrap makes on the way to each mount.
     opts.extend(["--remount-ro", "/", "--"].map(str::to_owned));
     opts.extend(argv.iter().cloned());

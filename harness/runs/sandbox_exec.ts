@@ -35,7 +35,7 @@
 // `lucid-appcontainer` helper land here; the native helper itself + Linux slirp raw-socket forwarding are
 // follow-ups. Pure + hermetic: `which` is injectable and `ctx.proxy` is a plain path/URL record.
 
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
@@ -194,6 +194,9 @@ export interface SandboxCtx {
   /** LUCID's own folders (installFolders below): the contained child can read all of them and write none, except
    *  a workspace that is one or lies inside one. bwrap and Seatbelt; the Windows backends have `grantRx`. */
   installRoots?: readonly string[];
+  /** The folder of this session's own omp daemon (`prepareOmpDaemon`). Seatbelt only: bwrap gives every session an
+   *  empty one. Absent on macOS: the contained omp has no daemon. */
+  daemonDir?: string;
   /** P-SANDBOX.9 (ADR-0386): extra dirs the contained child must READ+EXECUTE (the app's own repo tree,
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
    *  AppContainer can read NOTHING its SID was not granted, unlike bwrap/Seatbelt's read-only host view. */
@@ -596,14 +599,80 @@ function between(folder: string, path: string): string[] {
   return parts.map((_, i) => join(folder, ...parts.slice(0, i + 1)));
 }
 
+/** The real path of `p`; for one that does not exist, the real place of its parent joined with its name. */
+export function realPlace(p: string): string {
+  try { return realpathSync(p); } catch {
+    const up = dirname(p);
+    return up === p ? p : join(realPlace(up), basename(p));
+  }
+}
+
+/** Every name the folder `p` has in a contained session: its real place, and the ways to it through a linked home
+ *  folder or workspace. */
+export function folderNames(p: string, home: string, workspace: string): string[] {
+  const real = realPlace(p);
+  return [...new Set([real, pathThrough(home, real), pathThrough(workspace, real)].filter((n) => n !== null))];
+}
+
+/** The folders omp finds its daemons through (named services, language servers, tool servers, browser): under its
+ *  folders in the home folder and in XDG_STATE_HOME, and `OMP_DAEMON_DIR`. A contained session sees none of the
+ *  user's. */
+export function ompDaemonFolders(home: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const roots = [join(home, ".omp")];
+  if (env.PI_CONFIG_DIR) roots.push(join(home, env.PI_CONFIG_DIR));
+  // omp takes XDG_STATE_HOME once its folder there exists; a mount on a folder below it would make it.
+  const state = env.XDG_STATE_HOME;
+  if (state && isAbsolute(state) && existsSync(join(state, "omp"))) roots.push(join(state, "omp"));
+  const folders = roots.flatMap((r) => [join(r, "run", "daemon"), join(r, "run", "daemons")]);
+  if (env.OMP_DAEMON_DIR && isAbsolute(env.OMP_DAEMON_DIR)) folders.push(env.OMP_DAEMON_DIR);
+  return [...new Set(folders)];
+}
+
+const STALE_DAEMON_FOLDER_MS = 7 * 86_400_000;
+
+/** Has the process `pid` ended? One that cannot be signalled has not. */
+function processEnded(pid: number): boolean {
+  try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/** What the launcher does on disk before an isolating backend wraps omp. Linux: makes every daemon folder, because the
+ *  plan binds the folders above them and a bind needs its source; returns undefined. macOS: makes and returns a folder
+ *  for this session's own daemon, and removes those of starts that ended over a week ago; undefined when it cannot. */
+export function prepareOmpDaemon(home: string, platform: string = process.platform, env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+  if (platform === "linux") {
+    for (const d of ompDaemonFolders(home, env)) {
+      try { mkdirSync(d, { recursive: true, mode: 0o700 }); } catch { /* a folder the plan needs and lacks stops the start */ }
+    }
+    return undefined;
+  }
+  if (platform !== "darwin") return undefined;
+  const contained = join(home, ".omp", "run", "contained");
+  try {
+    mkdirSync(contained, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(contained)) {
+      const pid = /^(\d+)-/.exec(name)?.[1];
+      if (!pid || !processEnded(Number(pid))) continue;
+      try {
+        const old = join(contained, name);
+        if (Date.now() - lstatSync(old).mtimeMs > STALE_DAEMON_FOLDER_MS) rmSync(old, { recursive: true, force: true });
+      } catch { /* left for a later start */ }
+    }
+    return realpathSync(mkdtempSync(join(contained, `${process.pid}-`)));
+  } catch {
+    return undefined;
+  }
+}
+
 interface OwnFolders { roots: string[]; above: string[] }
 /** The paths of LUCID's own folders that stay read-only, in two steps: after the home folder, which may hold them, and
  *  again after the workspace, for one that lies inside it. A workspace inside one of them, or the same, stays writable.
- *  `above`: the folders on the way there, which stay writable and keep their place and name. */
-function readOnlyRoots(ctx: SandboxCtx, home: string): { afterHome: OwnFolders; afterWorkspace: OwnFolders } {
+ *  `above`: the folders on the way there, and on the way to each of `extra`, which stay writable and keep their place
+ *  and name. */
+function readOnlyRoots(ctx: SandboxCtx, home: string, extra: readonly string[] = []): { afterHome: OwnFolders; afterWorkspace: OwnFolders } {
   const roots = ctx.installRoots ?? [];
-  const through = (folder: string): string[] => [...new Set(roots.map((r) => pathThrough(folder, r)).filter((p) => p !== null))];
-  const above = (folder: string): string[] => [...new Set(through(folder).flatMap((p) => between(folder, p)))];
+  const through = (folder: string, paths: readonly string[] = roots): string[] => [...new Set(paths.map((r) => pathThrough(folder, r)).filter((p) => p !== null))];
+  const others = extra.map(realPlace);
+  const above = (folder: string): string[] => [...new Set([...through(folder), ...through(folder, others)].flatMap((p) => between(folder, p)))];
   // A name that is a link inside the home folder is seen there already, and leads to the real folder.
   const named = roots.filter((r) => realOr(r) === r || !pathCovered(r, [home]));
   return {
@@ -631,7 +700,8 @@ export function bwrapHostBinds(paths: readonly string[], mounted: readonly strin
 
 /** Linux bubblewrap backend. Mount plan per ADR-0157: workspace rw, system paths ro(-try so a
  *  missing path never aborts), fresh proc/dev/tmp, die-with-parent, and the enforcement bit
- *  `--unshare-net` when the profile denies network (total deny; DNS included).
+ *  `--unshare-net` when the profile denies network (total deny; DNS included), and an empty folder over each of omp's
+ *  daemon folders, so the contained omp runs a daemon of its own inside the sandbox.
  *  The packaged install root is bound too: `/opt` is not one of the stock mounts, and that is why a
  *  Mint deb died at `bwrap: execvp /opt/LucidAgentIDE/.../omp: No such file or directory`. */
 export class BwrapBackend implements SandboxBackend {
@@ -645,7 +715,8 @@ export class BwrapBackend implements SandboxBackend {
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
     const home = ctx.home ?? homedir();
     const mounted = ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, ctx.workspace];
-    const own = readOnlyRoots(ctx, home);
+    const daemons = ompDaemonFolders(home);
+    const own = readOnlyRoots(ctx, home, daemons);
     // The literal argv plus argv[0]'s real path, so a symlink whose target sits outside the install
     // root is still mounted. A missing host path is not an error: the literal bind still applies.
     const hostPaths = [...argv];
@@ -677,7 +748,8 @@ export class BwrapBackend implements SandboxBackend {
       ...bwrapOwn(own.afterWorkspace),
       ...(ctx.startFolder ? ["--ro-bind", ctx.startFolder, ctx.startFolder, "--chdir", ctx.startFolder] : []),
     ];
-    const env: Record<string, string> = {};
+    // Empty reads as unset in omp: the session takes no daemon the caller's environment names.
+    const env: Record<string, string> = { OMP_DAEMON_DIR: "", OMP_DAEMON_TCP: "" };
     // P-SANDBOX.2 (ADR-0166): three network states for the wrap —
     //   (a) canNetwork:false           → --unshare-net (total deny; the DNS-TXT exfil dies at the syscall).
     //   (b) canNetwork:true + proxy     → MEDIATED: bind the generated resolv.conf over /etc/resolv.conf so
@@ -696,6 +768,8 @@ export class BwrapBackend implements SandboxBackend {
     } else {
       args.push("--unshare-net");
     }
+    // After every other mount, so none uncovers them.
+    for (const n of new Set(daemons.flatMap((d) => folderNames(d, home, ctx.workspace)))) args.push("--tmpfs", n);
     // The last mount option: the root holds the folders bwrap makes on the way to each mount, and they keep their names.
     args.push("--remount-ro", "/", "--", ...argv);
     return { cmd: "bwrap", args, env };
@@ -706,7 +780,8 @@ export class BwrapBackend implements SandboxBackend {
  *  network posture, but Seatbelt lets us do something bwrap can't cheaply: confine egress to LOOPBACK
  *  ONLY, so a raw-IP socket that ignores HTTP_PROXY is DENIED by the kernel (bwrap merely drops it via
  *  --unshare-net; the slirp funnel is still Linux follow-up work). FS stays permissive — filesystem
- *  containment remains omp `--isolate`'s job (ADR-0028), exactly as the bwrap plan binds $HOME rw.
+ *  containment remains omp `--isolate`'s job (ADR-0028), exactly as the bwrap plan binds $HOME rw. omp's daemon
+ *  folders are denied, except the session's own (`ctx.daemonDir`).
  *
  *  Three network states, matching BwrapBackend:
  *   (a) canNetwork:false          → deny ALL network + deny mDNSResponder mach-lookup (DNS truly cut).
@@ -727,11 +802,25 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
   }
   // The later rule wins, as the later mount does in the bwrap plan. Seatbelt sees real paths only.
   const deny = (p: string): string => `(deny file-write* (subpath ${JSON.stringify(p)}))`;
-  const own = readOnlyRoots(ctx, ctx.home ?? homedir());
+  const home = ctx.home ?? homedir();
+  const own = readOnlyRoots(ctx, home);
   const keep = (p: string): string => `(deny file-write-unlink (literal ${JSON.stringify(p)}))`;
   const rules = (o: OwnFolders): Set<string> => new Set([...o.above.map((p) => keep(realOr(p))), ...o.roots.map((p) => deny(realOr(p)))]);
   if (own.afterHome.roots.length > 0) lines.push(...rules(own.afterHome), `(allow file-write* (subpath ${JSON.stringify(realOr(ctx.workspace))}))`, ...rules(own.afterWorkspace));
   if (ctx.startFolder) lines.push(`(deny file-write* (subpath ${JSON.stringify(ctx.startFolder)}))`);
+  // omp's daemon folders, the `daemons` ones aside, and the folder that holds every session's own.
+  const folders = [...ompDaemonFolders(home).filter((d) => !d.endsWith("/run/daemons")), join(home, ".omp", "run", "contained")];
+  const denied = [...new Set(folders.flatMap((f) => [f, realPlace(f)]))];
+  for (const n of denied) lines.push(`(deny file* (subpath ${JSON.stringify(n)}))`, `(deny network-outbound (subpath ${JSON.stringify(n)}))`);
+  if (ctx.daemonDir) {
+    const mine = realPlace(ctx.daemonDir);
+    lines.push(`(allow file-read* (literal ${JSON.stringify(dirname(mine))}))`, `(allow file* (subpath ${JSON.stringify(mine)}))`);
+    if (mediated) lines.push(`(allow network-outbound (subpath ${JSON.stringify(mine)}))`);
+  }
+  // No folder on the way to a denied one can be renamed, which would give it a name no rule has.
+  const ancestors = new Set<string>();
+  for (const n of denied) for (let up = dirname(n); up !== dirname(up); up = dirname(up)) ancestors.add(up);
+  for (const up of ancestors) lines.push(keep(up));
   return lines.join("\n");
 }
 
@@ -749,7 +838,7 @@ export class SeatbeltBackend implements SandboxBackend {
     return this.which("sandbox-exec") && this.probe("sandbox-exec");
   }
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
-    const env: Record<string, string> = {};
+    const env: Record<string, string> = { OMP_DAEMON_DIR: ctx.daemonDir ? realPlace(ctx.daemonDir) : "", OMP_DAEMON_TCP: "" };
     if (caps.canNetwork && ctx.proxy) {
       Object.assign(env, proxyChildEnv(ctx.proxy.httpProxyUrl));
     }

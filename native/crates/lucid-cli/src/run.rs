@@ -28,8 +28,8 @@ use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
 use crate::sandbox::folders::{install_folders, real_or};
 use crate::sandbox::{
-    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
-    sandbox_disclosure, wrap_for_profile,
+    Backend, BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, daemon,
+    host_platform, sandbox_disclosure, wrap_for_profile,
 };
 use crate::session_args::{SessionKind, SessionRefusal, on_disk};
 use crate::signals::Ended;
@@ -257,9 +257,35 @@ fn trusted(
     trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home, workspace)
 }
 
+/// The folder of the session's own omp daemon, after what a contained start needs on disk was made. When
+/// macOS gives none, omp's background services are off in the session, and one line says so.
+fn daemon_dir(
+    g: &Gated<'_>,
+    home: &str,
+    resolution: &BackendResolution,
+    err: &mut dyn Write,
+) -> Option<String> {
+    let platform = match resolution.as_ref().map(|r| &r.backend) {
+        Ok(Backend::Bwrap(_)) => "linux",
+        Ok(Backend::Seatbelt(_)) => "darwin",
+        Ok(Backend::Noop) | Err(_) => return None,
+    };
+    let dir = daemon::prepare(g.env, home, platform);
+    if dir.is_none() && platform == "darwin" {
+        let label = g.label;
+        say(
+            err,
+            &format!(
+                "[{label}] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n"
+            ),
+        );
+    }
+    dir
+}
+
 /// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
 /// the spawn): the proxy when the sandbox contains and the session may use the network, LUCID's start
-/// folder, the launch on LUCID's Bun, then the sandbox's decision.
+/// folder, the launch on LUCID's Bun, omp's daemon folders, then the sandbox's decision.
 ///
 /// # Errors
 /// The lines of the refusal.
@@ -298,6 +324,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         .into_iter()
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
+    let daemon_dir = daemon_dir(g, home, &resolution, err);
     let ctx = SandboxCtx {
         workspace,
         start_folder: Some(start.cwd.clone()),
@@ -306,6 +333,8 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
         read_only,
         hidden,
+        daemon_folders: daemon::folders(g.env, home),
+        daemon_dir,
     };
     let not_contained = |reason: &str| {
         format!(
