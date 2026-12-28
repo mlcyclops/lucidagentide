@@ -111,7 +111,20 @@ The help text, and what `stats` prints for one session, are compared with files 
   The TypeScript launcher joins the two itself.
 - Newly refused, where the TypeScript starts: a data root (the folder that holds `omp-start`) that is not the user's
   own or that group or others may write to. `start_folder` then says `LUCID could not make its start folder ..., so
-  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`.
+  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`, and
+  for the user's own folder names the `chmod` that fixes it. A user whose umask lets the group write (`002`) may have
+  to run it once on a folder the desktop app made.
+- Newly refused, where the TypeScript starts: a folder above the data root (on its real path) that is neither the
+  user's nor root's, or that group or others may write to and that is not sticky.
+- Newly refused, where the TypeScript starts: a data root that is not an absolute path (a start root worked out from
+  a home folder that is not absolute).
+- Newly refused, where the TypeScript starts: more than one `--cwd` among omp's arguments.
+- A `LUCID_DATA_ROOT` that leads into `~/.omp` through a link is not used, like one named there; the TypeScript
+  compares the names only.
+- A folder of the user's own that is not an absolute path, as under a `HOME` that is not, has no `.env` that counts:
+  the TypeScript reads it from the working folder.
+- The start folder is kept only when reading it lists exactly `bunfig.toml` and `tsconfig.json`, also on a disk that
+  does not tell upper from lower case.
 - Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
   among omp's arguments names and whose env files set `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` or
   `PI_CONFIG_FILES` while the user does not. The TypeScript reads the workspace's env files only; here the workspace
@@ -131,7 +144,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   It is made with `mkdir`, which fails when the name is taken, and is set to mode 0700 whatever the umask is.
 - Env files are read as Bun 1.4.4 and 1.5.0 read them (`util.parseEnv`, Bun's `src/dotenv/env_loader.rs`); the cases
   in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
-  (`$constructor`) is filled with nothing here.
+  (`$constructor`), and that the file does not set, is filled as the TypeScript fills it, with the text of that
+  property (`filled_names` in `start.json`).
 - The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
   read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
   `assert_no_project_values` keep their platform argument.
@@ -333,6 +347,16 @@ Deviations from the TypeScript:
   `LUCID_BUN_BIN`.
 - Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
   program is installed when it lies in `<repo>/bin`, links resolved.
+- A reply's variables are taken only when the attach route sends them (`attach::REPLY_NAMES`); any other name makes
+  the reply malformed. The TypeScript takes every `LUCID_*` name. `tests/engine.rs` reads `desktop/cli_attach.ts`,
+  `desktop/master_extensions.ts` and the two channel constants and fails when the list differs from what they send.
+- A discovery file whose process is gone is removed without asking its port.
+- Only folders with a full path are searched or used as a data root. A relative `LUCID_DATA_ROOT`, `XDG_CONFIG_HOME`
+  or `APPDATA` counts as not set, a relative `LUCID_DATA_ROOT` is not handed to a started engine, and with no home
+  folder no engine is started for a session.
+- A headless engine for a session is started without `BUN_OPTIONS`.
+- `job wake` keeps a started engine up for at most 24 hours (and the five minutes of grace) on a job's cap.
+- `data_root::discovery_files` lists every `engine-discovery-*.json` of the searched folders, for a sandbox to hide.
 - Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
   is on".
 - A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
@@ -368,11 +392,12 @@ Tests:
   header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
 - `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
   engine. It needs no network beyond `127.0.0.1`.
-- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 36 attach replies, 13 sets of data
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 38 attach replies, 13 sets of data
   folders, 11 wakes and 10 argument lists. Three tests put the same cases through this crate and count the cases in
   which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
   a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
-  named in the test; there is one kind, the capabilities that are a list.
+  named in the test; there are two kinds in the attach replies, a variable the route does not send and the
+  capabilities that are a list.
 
 ## The runs that start omp (`src/run.rs`, `src/egress.rs`, `src/signals.rs`)
 
@@ -401,10 +426,6 @@ Deviations from the TypeScript:
 - The home folder has to be an absolute path: a run that starts omp refuses with
   `FAIL-CLOSED: the home folder (..) must be an absolute path` before the scanner, omp or an engine is looked
   for, `check` answers the same, and `job` prints it after `lucid:`; exit code 1.
-- An engine's reply does not set the variables the launcher sets or reads to decide what a start runs and
-  where it keeps its files: `SCANNER_PYTHON`, `LUCID_SCANNER_DIR`, `LUCID_BUN_BIN`, `LUCID_OMP_BIN`,
-  `LUCID_OMP_ONLY`, `LUCID_DATA_ROOT`, `LUCID_WORKSPACE`, `LUCID_AUDIT_PATH`. The TypeScript takes the reply's
-  value.
 - Without a Bun (`LUCID_BUN_BIN`, `<repo>/../runtimes/bun`, `bun` on PATH) omp starts by its own launcher,
   after the check of the env files of the folders it works in, as the compiled TypeScript launcher does.
 - The folders of the programs a start trusted are read-only in the sandbox: those of omp, of omp's script when it

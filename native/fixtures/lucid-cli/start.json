@@ -1433,6 +1433,102 @@
   },
   {
    "files": {
+    ".env": "PI_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nPI_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "toString=\nPI_SHELL_PREFIX=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nPI_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nPI_SHELL_PREFIX=${__proto__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
     ".env": "OMP_SHELL_PREFIX=x\n"
    },
    "env": {},
@@ -1746,6 +1842,102 @@
   {
    "files": {
     ".env": "-OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nOMP_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "toString=\nOMP_SHELL_PREFIX=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nOMP_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nOMP_SHELL_PREFIX=${__proto__}\n"
    },
    "env": {},
    "platform": "linux",
@@ -2073,6 +2265,102 @@
   },
   {
    "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nCLAUDE_CODE_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "toString=\nCLAUDE_CODE_SHELL_PREFIX=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nCLAUDE_CODE_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nCLAUDE_CODE_SHELL_PREFIX=${__proto__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
     ".env": "PI_CONFIG_FILES=x\n"
    },
    "env": {},
@@ -2386,6 +2674,102 @@
   {
    "files": {
     ".env": "-PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nPI_CONFIG_FILES=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "toString=\nPI_CONFIG_FILES=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nPI_CONFIG_FILES=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nPI_CONFIG_FILES=${__proto__}\n"
    },
    "env": {},
    "platform": "linux",
@@ -2713,6 +3097,102 @@
   },
   {
    "files": {
+    ".env": "OMP_CONFIG_FILES=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nOMP_CONFIG_FILES=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "toString=\nOMP_CONFIG_FILES=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nOMP_CONFIG_FILES=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nOMP_CONFIG_FILES=${__proto__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
     ".env": "pi_shell_prefix=x\n"
    },
    "env": {},
@@ -3026,6 +3506,102 @@
   {
    "files": {
     ".env": "-pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\npi_shell_prefix=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "toString=\npi_shell_prefix=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\npi_shell_prefix=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=\npi_shell_prefix=${__proto__}\n"
    },
    "env": {},
    "platform": "linux",
@@ -3353,6 +3929,102 @@
   },
   {
    "files": {
+    ".env": "Omp_Config_Files=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nOmp_Config_Files=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "toString=\nOmp_Config_Files=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nOmp_Config_Files=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nOmp_Config_Files=${__proto__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
     ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
    },
    "env": {},
@@ -3673,6 +4345,102 @@
   },
   {
    "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nOMP_CLAUDE_CODE_SHELL_PREFIX=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "toString=\nOMP_CLAUDE_CODE_SHELL_PREFIX=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nOMP_CLAUDE_CODE_SHELL_PREFIX=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nOMP_CLAUDE_CODE_SHELL_PREFIX=${__proto__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
     ".env": "PI_OTHER=x\n"
    },
    "env": {},
@@ -3986,6 +4754,102 @@
   {
    "files": {
     ".env": "-PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=${toString}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$hasOwnProperty$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$valueOf\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=${__lookupGetter__}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$constructorx\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$Constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "constructor=x\nPI_OTHER=$constructor\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "toString=\nPI_OTHER=$toString\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=x\nPI_OTHER=$__proto__\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "__proto__=\nPI_OTHER=${__proto__}\n"
    },
    "env": {},
    "platform": "linux",
@@ -7726,6 +8590,286 @@
    },
    "root_mode": 450,
    "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 493,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 493,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 493,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 509,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 509,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 509,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 511,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 511,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 511,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 1023,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 1023,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 1023,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 1021,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 1021,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 1021,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "parent_mode": 450,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "parent_mode": 450,
+   "result": "kept"
+  },
+  {
+   "root": "none",
+   "parent_mode": 450,
+   "result": "made"
+  }
+ ],
+ "filled_names": [
+  {
+   "name": "__defineGetter__",
+   "prefix": "<function __defineGetter__() { [native code] }>",
+   "files": "function __defineGetter__() { [native code] }"
+  },
+  {
+   "name": "__defineSetter__",
+   "prefix": "<function __defineSetter__() { [native code] }>",
+   "files": "function __defineSetter__() { [native code] }"
+  },
+  {
+   "name": "__lookupGetter__",
+   "prefix": "<function __lookupGetter__() { [native code] }>",
+   "files": "function __lookupGetter__() { [native code] }"
+  },
+  {
+   "name": "__lookupSetter__",
+   "prefix": "<function __lookupSetter__() { [native code] }>",
+   "files": "function __lookupSetter__() { [native code] }"
+  },
+  {
+   "name": "__proto__",
+   "prefix": "<[object Object]>",
+   "files": "[object Object]"
+  },
+  {
+   "name": "constructor",
+   "prefix": "<function Object() { [native code] }>",
+   "files": "function Object() { [native code] }"
+  },
+  {
+   "name": "hasOwnProperty",
+   "prefix": "<function hasOwnProperty() { [native code] }>",
+   "files": "function hasOwnProperty() { [native code] }"
+  },
+  {
+   "name": "isPrototypeOf",
+   "prefix": "<function isPrototypeOf() { [native code] }>",
+   "files": "function isPrototypeOf() { [native code] }"
+  },
+  {
+   "name": "propertyIsEnumerable",
+   "prefix": "<function propertyIsEnumerable() { [native code] }>",
+   "files": "function propertyIsEnumerable() { [native code] }"
+  },
+  {
+   "name": "toLocaleString",
+   "prefix": "<function toLocaleString() { [native code] }>",
+   "files": "function toLocaleString() { [native code] }"
+  },
+  {
+   "name": "toString",
+   "prefix": "<function toString() { [native code] }>",
+   "files": "function toString() { [native code] }"
+  },
+  {
+   "name": "valueOf",
+   "prefix": "<function valueOf() { [native code] }>",
+   "files": "function valueOf() { [native code] }"
+  },
+  {
+   "name": "length",
+   "prefix": "<>",
+   "files": null
+  },
+  {
+   "name": "prototype",
+   "prefix": "<>",
+   "files": null
+  },
+  {
+   "name": "name",
+   "prefix": "<>",
+   "files": null
+  },
+  {
+   "name": "UNSET",
+   "prefix": "<>",
+   "files": null
   }
  ]
 }

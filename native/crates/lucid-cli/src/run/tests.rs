@@ -523,34 +523,30 @@ fn a_home_folder_that_is_not_absolute_refuses() {
 }
 
 #[test]
-fn the_launchers_own_variables_win_over_those_of_an_engines_reply() {
-    let mut rig = Rig::new("reply-precedence");
-    rig.names = vec![
-        ("LUCID_SCANNER_DIR", "/opt/lucid/scanner-sidecar".to_owned()),
-        ("SCANNER_PYTHON", "/opt/lucid/python".to_owned()),
-    ];
-    let reply: Env = LAUNCHER_ENV
-        .iter()
-        .chain([&UNATTENDED_ENV])
-        .map(|name| ((*name).to_owned(), "/from/the/reply".to_owned()))
-        .collect();
-    rig.engine = Some((reply, HEADLESS));
-    assert_eq!(rig.session(&[], &[]).0, 0);
-    let (launch, _) = rig.call();
-    let var = |name: &str| launch.env.get(name).map(String::as_str);
-    assert_eq!(var("LUCID_SCANNER_DIR"), Some("/opt/lucid/scanner-sidecar"));
-    assert_eq!(var("SCANNER_PYTHON"), Some("/opt/lucid/python"));
-    assert_eq!(var("LUCID_OMP_ONLY"), Some(FAKE_OMP));
-    assert_eq!(var(UNATTENDED_ENV), Some("1"));
+fn no_variable_the_launcher_sets_or_reads_for_a_start_is_one_an_engines_reply_may_hold() {
     for name in [
         "LUCID_AUDIT_PATH",
         "LUCID_BUN_BIN",
         "LUCID_DATA_ROOT",
         "LUCID_OMP_BIN",
+        "LUCID_OMP_ONLY",
+        "LUCID_SCANNER_DIR",
         "LUCID_WORKSPACE",
+        "SCANNER_PYTHON",
+        UNATTENDED_ENV,
     ] {
-        assert_eq!(var(name), None, "{name} came from the reply");
+        assert!(!crate::attach::REPLY_NAMES.contains(&name), "{name}");
     }
+    // And whether a person is there is set after the reply.
+    let mut rig = Rig::new("reply-precedence");
+    let reply = Env::from([(UNATTENDED_ENV.to_owned(), "0".to_owned())]);
+    rig.engine = Some((reply, HEADLESS));
+    assert_eq!(rig.session(&[], &[]).0, 0);
+    let (launch, _) = rig.call();
+    assert_eq!(
+        launch.env.get(UNATTENDED_ENV).map(String::as_str),
+        Some("1")
+    );
 }
 
 #[test]

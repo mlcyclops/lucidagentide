@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_cli::attach::{
-    Attach, Attached, EngineAttach, attach_engine, find_engine, headless_env, start_headless,
+    Attach, Attached, EngineAttach, REPLY_NAMES, attach_engine, find_engine, headless_env,
+    start_headless,
 };
 use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root};
 use lucid_cli::job::{
@@ -515,6 +516,72 @@ fn an_engine_that_was_running_is_never_ended_and_one_that_does_not_answer_the_de
     assert!(!std::path::Path::new(&dir.path("ended")).exists());
 }
 
+// ---- the variables the engine of today sends ----
+
+fn source(file: &str) -> String {
+    let path = format!("{}/../../../{file}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).expect(file)
+}
+
+/// The `LUCID_*` texts of the list that `head` opens.
+fn listed(text: &str, head: &str) -> Vec<String> {
+    let list = text.split_once(head).expect(head).1;
+    let list = list.split_once("];").expect("the list ends").0;
+    list.split('"')
+        .filter(|t| t.starts_with("LUCID_"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The text of `export const <name> = "...";`.
+fn constant(file: &str, name: &str) -> String {
+    let text = source(file);
+    let rest = text
+        .split_once(&format!("export const {name} = \""))
+        .expect(name)
+        .1;
+    rest.split_once('"').expect("the text ends").0.to_owned()
+}
+
+#[test]
+fn every_variable_the_engine_sends_today_is_taken_and_no_other_is_listed() {
+    let route = source("desktop/cli_attach.ts");
+    let dropped = listed(&route, "CLI_DROPPED_ENV: readonly string[] = [");
+    let mut sent = listed(
+        &source("desktop/master_extensions.ts"),
+        "MASTER_ENGINE_ENV: readonly string[] = [",
+    );
+    sent.retain(|name| !dropped.contains(name));
+    // What the route adds to them: a new one shows here.
+    let added: Vec<&str> = route
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains("env[") && l.contains(" = ") || l.contains("env.LUCID_"))
+        .collect();
+    assert_eq!(
+        added,
+        [
+            "env[k] = v;",
+            "env[CHANNEL_ENV] = key;",
+            "env.LUCID_INTERJECT_TARGET = clientId;",
+            "if (endpoint) env[ENDPOINT_ENV] = endpoint;",
+        ]
+    );
+    sent.push(constant("harness/omp/engine_channel.ts", "CHANNEL_ENV"));
+    sent.push("LUCID_INTERJECT_TARGET".to_owned());
+    sent.push(constant("harness/omp/engine_endpoint.ts", "ENDPOINT_ENV"));
+    assert_eq!(sent, REPLY_NAMES);
+
+    let vars: serde_json::Map<String, Value> =
+        sent.iter().map(|n| (n.clone(), json!("x"))).collect();
+    let engine = Fake::fixed(
+        200,
+        &json!({ "clientId": "cli-abc123", "env": vars, "capabilities": {} }),
+    );
+    let (attached, err) = attach(Some(&engine.discovery("ui-token")), &|| Ok(None));
+    assert_eq!(attached.expect("taken").env.len(), sent.len(), "{err}");
+}
+
 // ---- the TypeScript's answers for the same replies ----
 
 fn golden() -> Value {
@@ -566,7 +633,7 @@ fn judge(what: &str, looser: &[String], stricter: &[String], allowed: &[&str]) {
 fn no_reply_is_taken_that_the_typescript_refuses() {
     let golden = golden();
     let cases = list(&golden, "attach");
-    assert_eq!(cases.len(), 36, "the cases of the exporter");
+    assert_eq!(cases.len(), 38, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let name = case["name"].as_str().expect("name");
@@ -604,8 +671,19 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
             }
         }
     }
-    // The one stricter kind: capabilities that are a list and not an object.
-    judge("attach", &looser, &stricter, &["capabilities as a list"]);
+    // Two stricter kinds: a variable the route does not send (the first three), and capabilities that
+    // are a list and not an object.
+    judge(
+        "attach",
+        &looser,
+        &stricter,
+        &[
+            "the scanner's folder",
+            "a variable the route drops",
+            "a variable named by the prefix alone",
+            "capabilities as a list",
+        ],
+    );
 }
 
 #[test]
@@ -734,6 +812,39 @@ fn a_started_engine_that_ends_gives_its_exit_code_and_its_last_line() {
 }
 
 #[test]
+fn the_last_line_of_an_ended_engine_is_read_even_when_it_arrives_after_the_exit() {
+    let root = Scratch::new();
+    // A process the engine started writes after the engine has ended.
+    let script = "(sleep 0.35; echo late >&2) & exit 48";
+    let vars = headless_env(&env(&[("PATH", "/usr/bin:/bin")]), Some(&root.dir()));
+    let why = start_headless(
+        &shell(script, &root),
+        &vars,
+        &root.dir(),
+        Duration::from_secs(20),
+    )
+    .expect_err("the engine ended");
+    assert_eq!(why, "the headless engine exited (code 48): late");
+}
+
+#[test]
+fn a_started_engine_gets_no_bun_options() {
+    let root = Scratch::new();
+    let vars = headless_env(
+        &env(&[("PATH", "/usr/bin:/bin"), ("BUN_OPTIONS", "--preload x")]),
+        Some(&root.dir()),
+    );
+    let why = start_headless(
+        &shell("echo \"[$BUN_OPTIONS]\" >&2; exit 3", &root),
+        &vars,
+        &root.dir(),
+        Duration::from_secs(20),
+    )
+    .expect_err("the engine ended");
+    assert_eq!(why, "the headless engine exited (code 3): []");
+}
+
+#[test]
 fn a_started_engine_that_does_not_come_up_in_time_is_ended() {
     let root = Scratch::new();
     let script = "trap 'echo x > ended; exit 0' TERM; echo waiting >&2; i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done";
@@ -806,6 +917,30 @@ fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed
     assert!(dead_file.exists(), "a running engine's file was removed");
 }
 
+#[test]
+fn a_file_whose_process_is_gone_is_removed_without_asking_its_port() {
+    let root = Scratch::new();
+    // Something else answers on the port with the right nonce: the nonce is no secret.
+    let other = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
+    let mut gone = Command::new("true").spawn().expect("true");
+    let pid = gone.id();
+    gone.wait().expect("ended");
+    let mut dead = other.discovery(UI);
+    dead.record.pid = pid;
+    let file = discovery_path(&root.0, dead.record.port);
+    write_discovery(&file, &dead).expect("write");
+    assert!(
+        find_engine(&root.dir()).is_none(),
+        "a dead engine's file was trusted"
+    );
+    assert!(!file.exists(), "the dead engine's file stays");
+    assert!(
+        other.seen().is_empty(),
+        "the token's port was asked: {:?}",
+        other.seen()
+    );
+}
+
 // ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
 
 /// What one `job wake` did.
@@ -847,6 +982,7 @@ fn wake(
         (200, json!({ "ok": true, "data": poll(*n) }).to_string())
     });
     let stopped_at = Cell::new(None);
+    let sleeps = Cell::new(0);
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = job::run(
@@ -864,7 +1000,11 @@ fn wake(
                 })
             },
             nonce: &|_| nonce.cloned(),
-            sleep: &|_| {},
+            // A wait that never ends fails the test.
+            sleep: &|_| {
+                sleeps.set(sleeps.get() + 1);
+                assert!(sleeps.get() < 5000, "job wake does not stop waiting");
+            },
             now,
             out: &mut |line| out.push(line.to_owned()),
         },
@@ -973,6 +1113,29 @@ fn a_job_that_never_ends_is_waited_for_until_its_cap_and_no_longer() {
     assert!(woke.stopped);
     // Fired at 0: owed until minute 35. The clock is read once before the first look and once a look.
     assert_eq!(woke.polls_at_stop, 35);
+}
+
+#[test]
+fn a_cap_the_engine_names_holds_the_command_for_a_day_at_most() {
+    let poll =
+        |_| json!({ "running": ["job_a"], "jobs": [{ "id": "job_a", "maxMinutes": 1e300 }] });
+    let clock = Cell::new(0.0);
+    let now = || {
+        clock.set(clock.get() + 3_600_000.0);
+        clock.get()
+    };
+    let woke = wake(
+        &["wake", "job_a"],
+        Some(&json!("N")),
+        Ran::Started,
+        &fired(),
+        poll,
+        &now,
+    );
+    assert_eq!(woke.code, 0);
+    assert!(woke.stopped);
+    // Fired at 0: owed for 24 hours and five minutes. The clock moves an hour a look.
+    assert_eq!(woke.polls_at_stop, 24);
 }
 
 #[test]

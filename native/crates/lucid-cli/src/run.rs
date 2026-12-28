@@ -37,19 +37,6 @@ mod live;
 
 pub use live::start_here;
 
-/// The variables the launcher sets or reads to decide what a start runs and where it keeps its files. An
-/// engine's reply does not set them.
-const LAUNCHER_ENV: [&str; 8] = [
-    "LUCID_AUDIT_PATH",
-    "LUCID_BUN_BIN",
-    "LUCID_DATA_ROOT",
-    "LUCID_OMP_BIN",
-    "LUCID_OMP_ONLY",
-    "LUCID_SCANNER_DIR",
-    "LUCID_WORKSPACE",
-    "SCANNER_PYTHON",
-];
-
 /// What the user reads when there is no omp, without the program's prefix.
 pub const NO_OMP: &str = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
 
@@ -391,11 +378,10 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     let cwd = workspace(&env, host);
     if let Some(e) = &engine {
         // A `lucid` started from an agent's shell inherits that session's engine addresses. This session
-        // has its own from the engine; one it was not given stays absent.
+        // has its own from the engine; one it was not given stays absent. A reply holds only names of
+        // `attach::REPLY_NAMES`, none of which this program sets or reads for the start.
         env.retain(|name, _| !MASTER_ENGINE_ENV.contains(&name.as_str()));
-        let given = e.env.iter();
-        let given = given.filter(|(name, _)| !LAUNCHER_ENV.contains(&name.as_str()));
-        env.extend(given.map(|(name, value)| (name.clone(), value.clone())));
+        env.extend(e.env.clone());
     }
     // Unattended unless asked: the web gate inside omp then refuses what would wait for a person.
     let unattended = if attended { "0" } else { "1" };
