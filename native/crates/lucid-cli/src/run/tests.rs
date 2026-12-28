@@ -546,7 +546,8 @@ fn a_seatbelt_session_gets_a_daemon_folder_of_its_own_and_is_told_when_it_cannot
         err,
         "[lucid acp] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n"
     );
-    assert_eq!(rig.calls.borrow()[1].env["OMP_DAEMON_DIR"], "");
+    let users = format!("{}/.omp/run/daemon", rig.home);
+    assert_eq!(rig.calls.borrow()[1].env["OMP_DAEMON_DIR"], users);
 }
 
 // ---- what the start must keep ----

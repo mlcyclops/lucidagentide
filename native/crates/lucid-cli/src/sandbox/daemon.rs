@@ -3,9 +3,10 @@
 
 //! omp's daemon folders (`ompDaemonFolders` and `prepareOmpDaemon` of `harness/runs/sandbox_exec.ts`).
 //!
-//! omp runs named services, language servers, tool servers and its browser in a daemon it finds through a
-//! folder in the home folder. A contained session has a daemon of its own: the sandbox hides the user's
-//! folders ([`folders`]), and the launcher makes what the session needs before the start ([`prepare`]).
+//! omp runs named services, language servers, tool servers and its browser in a daemon it finds through
+//! folders below its own roots, or in a folder a variable names. A contained session has a daemon of its own:
+//! the sandbox hides the user's folders ([`folders`]), and the launcher makes what the session needs before
+//! the start ([`prepare`]).
 
 use std::collections::hash_map::RandomState;
 use std::fs::DirBuilder;
@@ -18,6 +19,7 @@ use lucid_base::processes::pid_alive;
 
 use super::folders::{join, unique};
 use crate::repo::Env;
+use crate::start_folder::{named, users_env_files};
 
 /// How long the folder of a session that has ended stays (macOS).
 const KEPT: Duration = Duration::from_hours(7 * 24);
@@ -27,44 +29,81 @@ fn set<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
     env.get(name).map(String::as_str).filter(|v| !v.is_empty())
 }
 
+/// The names of the folders under `<root>/profiles`, sorted by code point.
+fn profiles(root: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(join(&[root, "profiles"])) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
 /// The folders omp finds a daemon through, for the home folder `home` and the variables `env`
-/// (`ompDaemonFolders`): `run/daemon` and `run/daemons` of each of omp's roots, then `OMP_DAEMON_DIR`.
+/// (`ompDaemonFolders`): the run folders of each of omp's roots and of its profiles, then the folders a
+/// variable names. Each variable counts with every value it has, in `env` and in each of the user's env files.
 pub fn folders(env: &Env, home: &str) -> Vec<String> {
+    let files = users_env_files(env, home);
+    let values = |names: &[&str]| {
+        let given = names.iter().filter_map(|name| set(env, name));
+        let in_files = files
+            .iter()
+            .flat_map(|file| names.iter().filter_map(|name| named(file, name)));
+        unique(given.chain(in_files).map(str::to_owned))
+    };
     let mut roots = vec![join(&[home, ".omp"])];
-    if let Some(dir) = set(env, "PI_CONFIG_DIR") {
-        roots.push(join(&[home, dir]));
-    }
-    // omp takes it once `<state>/omp` is there.
-    if let Some(state) = set(env, "XDG_STATE_HOME").filter(|s| s.starts_with('/')) {
-        let root = join(&[state, "omp"]);
-        if Path::new(&root).exists() {
-            roots.push(root);
+    let config = values(&["PI_CONFIG_DIR", "OMP_CONFIG_DIR"]);
+    roots.extend(config.iter().map(|dir| join(&[home, dir])));
+    // omp takes a state folder once its `omp` folder is there.
+    let states = values(&["XDG_STATE_HOME"]);
+    let states = states
+        .iter()
+        .filter(|state| state.starts_with('/'))
+        .map(|state| join(&[state, "omp"]))
+        .chain([join(&[home, ".local/state/omp"])]);
+    roots.extend(states.filter(|root| Path::new(root).exists()));
+    let mut all = Vec::new();
+    for root in unique(roots) {
+        for name in ["run/daemon", "run/daemons", "run/collab-hosts"] {
+            all.push(join(&[&root, name]));
+        }
+        for profile in profiles(&root) {
+            all.push(join(&[&root, "profiles", &profile, "run/daemons"]));
         }
     }
-    let own = set(env, "OMP_DAEMON_DIR")
-        .filter(|d| d.starts_with('/'))
-        .map(str::to_owned);
-    let in_roots = unique(roots)
-        .into_iter()
-        .flat_map(|root| ["run/daemon", "run/daemons"].map(|name| join(&[&root, name])));
-    unique(in_roots.chain(own))
+    let told = values(&["OMP_DAEMON_DIR", "PI_DAEMON_DIR"]);
+    all.extend(told.into_iter().filter(|dir| dir.starts_with('/')));
+    unique(all)
+}
+
+/// The folders of [`folders`] that Seatbelt denies: all but the `run/daemons` ones.
+pub(super) fn denied(folders: &[String]) -> impl Iterator<Item = &String> {
+    folders.iter().filter(|f| !f.ends_with("/run/daemons"))
 }
 
 /// What a contained start needs on disk (`prepareOmpDaemon`), made by the launcher before the start.
 ///
-/// `linux`: every folder of [`folders`], so that the sandbox can mount over it; `None`. `darwin`: a new folder
-/// for this session in `<home>/.omp/run/contained`, by its real path, or `None` when it cannot be made; the
-/// old folders of ended sessions go. Any other platform: nothing.
+/// `linux`: every folder of [`folders`], so that the sandbox can mount over it; `None`. `darwin`: every folder
+/// Seatbelt denies, then a new folder for this session in `<home>/.omp/run/contained`, by its real path, or
+/// `None` when it cannot be made; the old folders of ended sessions go. Any other platform: nothing.
 pub fn prepare(env: &Env, home: &str, platform: &str) -> Option<String> {
+    // A folder that cannot be made fails a bubblewrap start at its mount.
+    let make = |folder: &String| {
+        let _ = private().recursive(true).create(folder);
+    };
     match platform {
         "linux" => {
-            for folder in folders(env, home) {
-                // A folder that cannot be made fails the start at its mount.
-                let _ = private().recursive(true).create(folder);
-            }
+            folders(env, home).iter().for_each(make);
             None
         }
-        "darwin" => session_folder(&join(&[home, ".omp/run/contained"])).ok(),
+        "darwin" => {
+            denied(&folders(env, home)).for_each(make);
+            session_folder(&join(&[home, ".omp/run/contained"])).ok()
+        }
         _ => None,
     }
 }

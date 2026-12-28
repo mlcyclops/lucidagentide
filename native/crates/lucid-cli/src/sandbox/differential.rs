@@ -16,12 +16,11 @@ use serde_json::Value;
 
 use super::daemon;
 use super::folders::dirname;
-use super::tests::{golden, list, plan_of, text};
+use super::tests::{env_of, golden, list, plan_of, text};
 use super::{
     Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
     resolve_backend, wrap_for_profile,
 };
-use crate::repo::Env;
 
 pub(super) const EMPTY: &str = "an empty argument list is refused";
 pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
@@ -87,7 +86,7 @@ fn bwrap_of(args: &[String]) -> Bwrap {
                 }
                 out.mounts.push((to, access));
             }
-            "--die-with-parent" => out.rest.push(flag.clone()),
+            "--die-with-parent" | "--unshare-user-try" => out.rest.push(flag.clone()),
             "--proc" | "--dev" | "--chdir" | "--remount-ro" => {
                 out.rest.extend([flag.clone(), value()]);
             }
@@ -377,7 +376,7 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
         hidden: Vec::new(),
-        daemon_folders: daemon::folders(&Env::new(), &text(&case["ctx"]["home"])),
+        daemon_folders: daemon::folders(&env_of(case), &text(&case["ctx"]["home"])),
         daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
 }
@@ -528,7 +527,7 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
     let root = linked_layout();
     let golden = golden();
     let cases = golden["linked"].as_array().expect("linked");
-    assert_eq!(cases.len(), 27);
+    assert_eq!(cases.len(), 28);
     // Where the program of the cases inside the home folder is, by every name it has.
     let folders: Vec<String> = [
         "home/.bun/bin",
@@ -579,5 +578,5 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
             }
         }
     }
-    assert_eq!((equal, stricter), (18, 36));
+    assert_eq!((equal, stricter), (20, 36));
 }

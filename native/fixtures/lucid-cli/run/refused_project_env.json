@@ -7,10 +7,10 @@
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
    "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
-   "harness/runs/sandbox_exec.ts": "8364e40cc00996c897a2194d99e198501dcf3515",
+   "harness/runs/sandbox_exec.ts": "f65ec1b567ed8d1018eb40e7843be0178b7cd6c6",
    "desktop/master_extensions.ts": "6e3c06b7271f80f7fdbda157e75a14c815d28a87",
    "desktop/omp_bin.ts": "477365f2c94e7014bfb13a8ef624f7c5c09c75d8",
-   "desktop/start_folder.ts": "2a78495f8eb7a7bf669db4cba658eb6fb75e308e"
+   "desktop/start_folder.ts": "65a85132a4be06be976ace4bbb4bae80e388b325"
   }
  },
  "mode": "refused_project_env",

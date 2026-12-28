@@ -11,9 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{
-    OwnFolders, bwrap_host_binds, folder_names, join, read_only_roots, real_or, unique,
-};
+use super::folders::{OwnFolders, bwrap_host_binds, mount_names, read_only_roots, real_or, unique};
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, daemon_env, kept_read_only, proxy_child_env};
 
 /// The name bubblewrap is looked for by. It is started by the absolute path the lookup gave.
@@ -52,20 +50,10 @@ fn own(o: &OwnFolders) -> impl Iterator<Item = String> {
 /// The mounts that put `/dev/null` over each file of `hidden` that exists, at every name the `mounts` show it
 /// under. A file they do not show gets none: bubblewrap would make its folders and its name in the sandbox.
 fn hide(mounts: &[String], hidden: &[String]) -> Vec<String> {
-    let mut at = Vec::new();
-    for path in hidden.iter().filter(|p| Path::new(p).is_file()) {
-        let real = real_or(path);
-        for mount in mounts.windows(3) {
-            let [flag, from, to] = mount else { continue };
-            if flag.contains("bind")
-                && from == to
-                && let Ok(below) = Path::new(&real).strip_prefix(real_or(from))
-                && let Some(below) = below.to_str()
-            {
-                at.push(join(&[to, below]));
-            }
-        }
-    }
+    let at = hidden
+        .iter()
+        .filter(|p| Path::new(p).is_file())
+        .flat_map(|p| mount_names(mounts, p));
     unique(at)
         .into_iter()
         .flat_map(|p| ["--ro-bind".to_owned(), "/dev/null".to_owned(), p])
@@ -116,6 +104,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     let mut put = |items: &[&str]| opts.extend(items.iter().map(|s| (*s).to_owned()));
     put(&[
         "--die-with-parent",
+        "--unshare-user-try",
         "--proc",
         "/proc",
         "--dev",
@@ -154,7 +143,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         opts.extend(["--ro-bind", start, start, "--chdir", start].map(str::to_owned));
     }
     // No network for a profile without it, and none without a proxy to mediate it.
-    let mut env = daemon_env(None);
+    let mut env = daemon_env(None, home);
     match ctx.proxy.as_ref().filter(|_| caps.can_network) {
         Some(proxy) => {
             env.extend(proxy_child_env(&proxy.http_proxy_url));
@@ -167,13 +156,14 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     }
     // After every mount that could show them.
     opts.extend(hide(&opts, &ctx.hidden));
-    // An empty folder over each of omp's daemon folders, after every mount that could show one.
-    let daemons = ctx
-        .daemon_folders
-        .iter()
-        .flat_map(|d| folder_names(d, home, workspace));
+    // An empty folder over each of omp's daemon folders, at every name a mount shows it under.
+    let daemons = unique(
+        ctx.daemon_folders
+            .iter()
+            .flat_map(|d| mount_names(&opts, d)),
+    );
     opts.extend(
-        unique(daemons)
+        daemons
             .into_iter()
             .flat_map(|name| ["--tmpfs".to_owned(), name]),
     );

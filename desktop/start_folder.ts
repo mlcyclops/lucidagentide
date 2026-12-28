@@ -118,12 +118,17 @@ function envFile(file: string, env: Env): Env {
   } catch { return {}; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
+/** What the user's own env files set, in omp's order: the agent folder's, the omp folder's, the home folder's. */
+export function userEnvFiles(env: Env, home: string): Env[] {
+  const first = join(home, env.PI_CONFIG_DIR || ".omp");
+  return [env.PI_CODING_AGENT_DIR || join(first, "agent"), first, home].map((dir) => envFile(join(dir, ".env"), env));
+}
+
 /** Where omp keeps the user's settings (P-GATE.2, ADR-0853), as omp itself finds it: what the user set for this start,
  *  else in one of his own env files, else omp's default. `agentDir`: the folder of the active profile. */
 export function ompFolders(env: Env = process.env, home: string = userHome(env)): { env: { PI_CONFIG_DIR: string; PI_CODING_AGENT_DIR: string; OMP_PROFILE: string }; agentDir: string } {
   const from = (files: readonly Env[], name: string): string | undefined => files.map((f) => f[`PI_${name}`] || f[`OMP_${name}`]).find(Boolean);
-  const first = join(home, env.PI_CONFIG_DIR || ".omp");
-  const files = [env.PI_CODING_AGENT_DIR || join(first, "agent"), first, home].map((dir) => envFile(join(dir, ".env"), env)); // omp's order
+  const files = userEnvFiles(env, home);
   const configDir = env.PI_CONFIG_DIR || from(files, "CONFIG_DIR") || ".omp";
   const root = join(home, configDir);
   const profile = (env.OMP_PROFILE ?? env.PI_PROFILE)?.trim() || files.map((f) => f.OMP_PROFILE || f.PI_PROFILE).find(Boolean) || "default"; // "" would leave it open

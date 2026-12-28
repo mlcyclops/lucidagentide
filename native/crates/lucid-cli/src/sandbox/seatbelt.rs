@@ -13,7 +13,9 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use super::folders::{OwnFolders, dirname, join, read_only_roots, real_or, real_place, unique};
-use super::{ProfileCaps, SandboxCtx, SandboxPlan, daemon_env, kept_read_only, proxy_child_env};
+use super::{
+    ProfileCaps, SandboxCtx, SandboxPlan, daemon, daemon_env, kept_read_only, proxy_child_env,
+};
 
 /// The name `sandbox-exec` is looked for by. It is started by the absolute path the lookup gave.
 pub const PROGRAM: &str = "sandbox-exec";
@@ -68,9 +70,7 @@ fn own_daemon(ctx: &SandboxCtx) -> Option<String> {
 fn daemon_rules(caps: ProfileCaps, ctx: &SandboxCtx) -> Vec<String> {
     let contained = join(&[&ctx.home, ".omp/run/contained"]);
     let denied = unique(
-        ctx.daemon_folders
-            .iter()
-            .filter(|f| !f.ends_with("/run/daemons"))
+        daemon::denied(&ctx.daemon_folders)
             .chain([&contained])
             .flat_map(|f| [f.clone(), real_place(f)]),
     );
@@ -159,7 +159,7 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
 
 /// The plan that runs `argv` under the profile, with the `sandbox-exec` at `program` (`SeatbeltBackend.wrap`).
 pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
-    let mut env = daemon_env(own_daemon(ctx));
+    let mut env = daemon_env(own_daemon(ctx), &ctx.home);
     if let Some(proxy) = ctx.proxy.as_ref().filter(|_| caps.can_network) {
         env.extend(proxy_child_env(&proxy.http_proxy_url));
     }
