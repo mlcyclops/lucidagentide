@@ -154,9 +154,9 @@ import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readL
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, startupWake, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy, managedMcpListed } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
@@ -173,7 +173,7 @@ import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, wr
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
-import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
+import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
 import { getState as trainerState, submitAnswer as trainerAnswer, getGames as trainerGames, setRole as trainerSetRole, useDemoPack as trainerUseDemoPack } from "./trainer_session.ts"; // P-TRAINER.7/.8 (ADR-0255) // P-PREVIEW.4: read a local file's content for the preview
@@ -674,6 +674,7 @@ import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, curr
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
+import { resolveChatLink } from "./chat_link.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
@@ -3489,11 +3490,13 @@ return Bun.serve({
           saveWhitelist(store);
           return json({ ok: true, data: store.entries.find((e) => e.id === id) ?? null });
         }
-        return json({ ok: true, data: loadWhitelist().entries }); // entries carry no secret, only an opaque vaultRef
+        const store = loadWhitelist();
+        return json({ ok: true, data: store.entries, unreadable: !!store.unreadable }); // entries carry no secret, only an opaque vaultRef
       }
       if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); saveWhitelist(removeEntry(loadWhitelist(), String(b.id ?? ""))); return json({ ok: true }); }
       // P-NETWL.5 (ADR-0108): the egress posture (allow-all + web-search toggles). GET returns the EFFECTIVE
-      // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises.
+      // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises, and
+      // `unreadable`: the store files that could not be read (P-POLICY.4), which make every site ask.
       if (p === "/api/whitelist/posture") {
         if (req.method === "POST") {
           const b = await readBody<{ allowAll?: unknown; allowWebSearch?: unknown }>(req);
@@ -3501,9 +3504,8 @@ return Bun.serve({
           if (typeof b.allowAll === "boolean") patch.allowAll = b.allowAll;
           if (typeof b.allowWebSearch === "boolean") patch.allowWebSearch = b.allowWebSearch;
           saveWhitelist(setPosture(loadWhitelist(), patch)); // stored raw; the effective value is clamped on read
-          return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged() } });
         }
-        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged() } });
+        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged(), unreadable: unreadableNetworkFiles() } });
       }
       // ADR-0009 Phase D: developer-mode logging view. GET is gated server-side on developerMode
       // (returns null when off); POST {enabled} flips the mode. Read-only, metadata-only.
@@ -7274,6 +7276,12 @@ return Bun.serve({
         const b = await readBody<{ path?: unknown }>(req);
         return json({ ok: true, data: await estimateChatExport(String(b.path ?? "")) });
       }
+      // UI token only. A closed lane must never fall back to Main's copy of the file.
+      if (p === "/api/chat/file-link" && req.method === "POST") {
+        const b = await readBody<{ href?: unknown; laneId?: unknown }>(req);
+        const root = b.laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === b.laneId)?.cwd;
+        return json({ ok: true, data: await resolveChatLink(root, String(b.href ?? "")) });
+      }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.
       if (p === "/api/editor/file" && req.method === "POST") {
@@ -7449,7 +7457,12 @@ return Bun.serve({
         if (rearmed) { const refused = armRefusal(id); if (refused) return json({ ok: false, error: refused }); }
         // P-WAKE.1: an edit re-signs an armed job only when what is stored is what the user signed. A job changed
         // outside LUCID keeps its stale snapshot through an edit (the tick suspends it); only an explicit re-arm signs it.
-        const signed = current.armed && !current.suspended && snapshotState(current) === "ok";
+        // A disarm never reads the arm key, so it works while the vault cannot be read; an edit that keeps the job
+        // armed then waits for the key instead of saving an unsigned change the tick would suspend.
+        let signed: boolean;
+        try { signed = editResigns(current, merged.spec.armed); } catch (e) {
+          return json({ ok: false, error: `the scheduled jobs arm key cannot be read right now (${e instanceof Error ? e.message : String(e)}); disarm the job, or edit it once the vault can be read` });
+        }
         // P-JOBEDIT.1 (ADR-0798): a new schedule applies from its next fire; fires the old cursor would owe under it are not.
         const recron = merged.spec.cron !== current.cron;
         let job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined } : {}), ...(rearmed || recron ? { lastFireAt: Date.now() } : {}) }));
@@ -8760,7 +8773,10 @@ backend.startAutomationScheduler();
   if (jobs.length) {
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
+    // A key that cannot be read at this start leaves registered tasks alone (startupWake): disabling them here would
+    // be for good, since only the Jobs sheet's switch registers tasks again.
+    const wake = startupWake(jobArmKey, externalWake, (e) => console.error(`[jobs] the scheduled jobs arm key is unavailable at start, so OS tasks are left as they are: ${e instanceof Error ? e.message : String(e)}`));
+    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake, ...(wake ? { launcher } : {}) });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {

@@ -222,8 +222,9 @@ import { VoiceEqualizer } from "./voice_eq.ts"; // P-VOICE.4 (ADR-0248): the glo
 import type { AuthStatus, ElevenVoiceView, EmbeddingsConfigView, JudgmentView, KeyVaultStatus, TtsEngineView, VoiceListView, VoiceSettingsView } from "./bridge.ts";
 import { changeGraphSvg, schemaSvg, type ChangeGraph, type ModuleChange, type GraphEdge, type StoreChange } from "../../harness/brief/change_graph.ts"; // P-REPORT.8: report annex graphs
 import { assumedCacheRate, priceFor } from "../model_pricing.ts";
+import { claudeReleaseFor, claudeVersionLabel, newestAtOrBelow, parseClaudeVersion, type ClaudeVersion } from "../claude_releases.ts";
 import { DIGEST_MIN_CHARS } from "../../harness/voice/spoken_digest.ts"; // P-VOICE.6: slow-engine spoken digest
-import { applyEditorTheme, closeIde, colorizeCode, guessLanguage, openIde, setIdeExclusivity, setIdeHooks } from "./ide_panel.ts";
+import { applyEditorTheme, closeIde, colorizeCode, guessLanguage, hasUnsavedEdits, openIde, setIdeExclusivity, setIdeHooks } from "./ide_panel.ts";
 // P-THEME.1: the theme registry (ids, labels, swatches, light/dark grouping). Pure + unit-tested.
 import { DEFAULT_THEME_ID, SYSTEM_THEME_ID, resolveTheme, themeAttr, themeGroups, THEMES, type ThemeDef } from "./theme.ts";
 // P-SEASON.1 (ADR-0525): special themes for U.S. holidays and event months, and their animated backdrops.
@@ -349,7 +350,7 @@ const state = {
   // P-MODEL.2: pre-config placeholder for the badge, replaced the moment loadConfig lands. It must be a
   // CURRENT flagship, not a stale one: this string is painted before any real model is known, so a stale
   // value here reads to the user as "the app defaults to an old model" (the reported Opus 4.8 bug).
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   security: null as SecuritySnapshot | null,
   memory: null as MemorySnapshot | null,
   ledger: null as import("./bridge.ts").UsageLedger | null, // P10.2 cross-model usage ledger
@@ -417,7 +418,7 @@ const state = {
   creds: [] as import("./bridge.ts").CredMetaView[], // P-KEYS.1 (ADR-0107) vault metadata (ref → kind/label/last4)
   localProviders: [] as import("../local_providers.ts").LocalProviderDef[], // P-LOCAL.3 (ADR-0135) self-hosted/custom LLM endpoints
   attachments: [] as Attachment[], // P-VISION.1 (ADR-0136) pasted/dropped images staged for the next message
-  posture: { allowAll: true, allowWebSearch: true, managedLocked: false } as import("./bridge.ts").EgressPostureView, // P-NETWL.5 (ADR-0108)
+  posture: { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] } as import("./bridge.ts").EgressPostureView, // P-NETWL.5 (ADR-0108)
   managed: null as import("./bridge.ts").ManagedPolicy | null, // ADR-0068 (P-ENT.1) enterprise locks
   userRole: null as UserRole | null, // ADR-0088 (P-ROLE.1): chosen role; null until onboarding picks one
   tourSeen: false, // ADR-0089 (P-ROLE.1b): first-run walkthrough already shown (finished or skipped)
@@ -437,18 +438,14 @@ const shortModelId = (v: string) => v.replace(/^anthropic\//, "").replace(/^asks
 const MODEL_CTX: Record<string, number> = {
   // P-MODEL.12 (ADR-0828): GPT-6.3 Astra's window depends on the route; keep in sync with tools/session_metrics.ts.
   "openai-codex/gpt-6.3-astra": 922_000, "openai/gpt-6.3-astra": 272_000,
-  // P-MODEL.2: Fable/Mythos 5.1 and Opus 5.5 / Opus 5 are all 1M-context; GPT-6 (astra) ships at 1M too,
-  // which is the first OpenAI generation to match Claude's window, so it must not inherit the 256K GPT-5 default.
-  // P-MODEL.10 (ADR-pending): Fable/Mythos 5.2 (omp 18.18.6 catalog): 1M context, 128K max output.
-  "claude-fable-5-2": 1_000_000, "claude-mythos-5-2": 1_000_000,
-  "claude-fable-5-1": 1_000_000, "claude-mythos-5-1": 1_000_000,
-  "claude-fable-5": 1_000_000, "claude-mythos-5": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000,
+  // P-MODEL.13 (ADR-0867): Claude 5.x windows (Opus 5 and newer, Sonnet 5.5 and newer, Haiku 5.5, Fable and
+  // Mythos 5 and newer) come from the release table in claude_releases.ts through modelCtx below, so a newer
+  // release gets its line's window without an entry here. These are the older Claude ids the table does not cover.
+  // GPT-6 (astra) ships at 1M, the first OpenAI generation to match Claude's window, so it must not inherit the
+  // 256K GPT-5 default.
+  "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000,
   "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-sonnet-4-5": 1_000_000,
   "claude-haiku-4-5": 200_000,
-  // Sonnet 5.5 (omp 18.4.4 catalog): 1M context, 128K max output.
-  "claude-sonnet-5-5": 1_000_000,
-  // Haiku 5.5 (omp 18.8.6 catalog): 1M context, 128K max output, adaptive thinking.
-  "claude-haiku-5-5": 1_000_000,
   "gpt-6-astra": 1_000_000, "gpt-6-sol": 1_000_000, "gpt-6-luna": 1_000_000,
   // Grok 4.6 / 4.7 (omp 18.2.10 catalog, xai + xai-oauth): 500K context.
   "grok-4.7": 500_000, "grok-4.6": 500_000,
@@ -470,7 +467,9 @@ const MODEL_CTX: Record<string, number> = {
 };
 // Provider-prefixed ids (`xai-oauth/grok-4.7`, `openai-codex/gpt-6-sol`) fall back to the bare id, the
 // same fallback the hover cards already use (stripProvider below); without it those windows never matched.
-const modelCtx = (v: string): number | undefined => MODEL_CTX[shortModelId(v)] ?? MODEL_CTX[v.replace(/^[^/]*\//, "")];
+// A gateway id with its own entry (`google-claude-fable-5`, 200K) wins over the Claude release table.
+const modelCtx = (v: string): number | undefined =>
+  MODEL_CTX[shortModelId(v)] ?? MODEL_CTX[v.replace(/^[^/]*\//, "")] ?? claudeReleaseFor(v)?.ctx;
 // Friendly label for the CURRENTLY-selected model - resolve its name from config,
 // falling back to the bare value before config has loaded.
 function modelLabel(value: string): string {
@@ -6945,7 +6944,7 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
         <button class="btn-mini danger" data-wl-remove="${esc(e.id)}">${icon("close", 12)} Remove</button>
       </div></div></div>`;
   }).join("")
-    : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
+    : posture.unreadable.length ? "" : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
   const form = `<div class="prov" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add to whitelist</span></div>
       <div class="prov-body">
@@ -6997,9 +6996,13 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
       ? `<div class="set-note">${icon("shield", 12)} Managed by your organization - the curated whitelist is enforced. Contact your <b>Support Desk</b> to request a site.</div>`
       : `<div class="set-note">${icon("info", 12)} The curated whitelist below is <b>enforced only when "Allow all" is off</b>. Even with allow-all on, the agent still asks before a public IP or a foreign-country site.</div>`}
   </div>`;
-  const body = p.allowAll && !p.managedLocked
+  // P-POLICY.4 (ADR-0843): a store file that could not be read makes every site ask, whatever the toggles say.
+  const unreadable = p.unreadable.length
+    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. ${p.unreadable.length > 1 ? "Files" : "File"}: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}</span></div>`
+    : "";
+  const body = unreadable + (p.allowAll && !p.managedLocked
     ? toggles + `<div class="wl-standby">${rows + form}</div>` + note
-    : toggles + rows + form + note;
+    : toggles + rows + form + note);
   return setCard("whitelist", "Network Whitelist", "domains · IPs · trust-scoped", body, true);
 }
 function hydrateWhitelist(): void {
@@ -12002,7 +12005,8 @@ function loadPreview(target: string, lane: PrevLane = prevLane): void {
     void bridge.previewEgressAllows(remoteUrl).then((allowed) => {
       if (prevPathByLane[lane] !== target) return; // a newer Open in this lane superseded it
       if (canPreviewRemote(remoteUrl, allowed)) {
-        if (kind) kind.textContent = r.label; frame.src = encodeURI(remoteUrl); frame.hidden = !active; if (active) empty.hidden = true;
+        // Load the parser's own text of the URL that was asked about, so both name the same host.
+        if (kind) kind.textContent = r.label; frame.src = new URL(remoteUrl).href; frame.hidden = !active; if (active) empty.hidden = true;
       } else {
         if (kind) kind.textContent = "";
         showEmpty(`Remote site not approved for preview: ${r.label}. Ask the agent to visit it - you'll get an egress approval prompt, then it can preview here.`);
@@ -12313,11 +12317,40 @@ window.addEventListener("message", (ev) => {
   });
 });
 
-// Normal app anchors use the same OS-browser boundary, including links in rendered chat and hints.
+// P-CHATLINK.1 (ADR-0869): a delayed lookup must not replace a newer selection or an unsaved buffer.
+let chatLinkRequest = 0;
+async function openChatFile(href: string): Promise<void> {
+  const request = ++chatLinkRequest;
+  const target = state.composerTarget;
+  const folder = pushSource().cwd;
+  const current = () => request === chatLinkRequest && sameTarget(target, state.composerTarget) && folder === pushSource().cwd;
+  const warn = (desc?: string) => showToast({ tone: "warn", title: "Couldn't open the file", desc: desc || "The workspace is unavailable.", timeout: 4000 });
+  const link = await bridge.chatFileLink(href, isLaneTarget(target) ? target.laneId : undefined).catch(() => null);
+  if (!current()) return;
+  if (!link || "error" in link) { warn(link?.error); return; }
+  if (link.preview) {
+    if (hasUnsavedEdits()) { warn("Save or discard your editor changes first."); return; }
+    openPreviewFile(link.path);
+    return;
+  }
+  const file = await bridge.editorRead(link.path).catch(() => null);
+  if (!current()) return;
+  if (!file?.ok || typeof file.content !== "string") { warn(file?.error); return; }
+  if (hasUnsavedEdits()) { warn("Save or discard your editor changes first."); return; }
+  await openIde({ path: link.path, code: file.content, sha256: file.sha256, mtime: file.mtime });
+}
+
+// Read the original destination BEFORE the browser resolves it against the engine URL.
 function openAppLink(ev: MouseEvent): void {
   if (ev.defaultPrevented || (ev.type === "auxclick" ? ev.button !== 1 : ev.button !== 0)) return;
   const a = ev.target instanceof Element ? ev.target.closest("a[href]") : null;
   if (!(a instanceof HTMLAnchorElement) || a.hasAttribute("download")) return;
+  const href = a.getAttribute("href")!.trim();
+  if (a.closest("#thread .msg .text") && href && !/^(?:[#?]|[a-z][a-z\d+.-]*:)/i.test(href)) {
+    ev.preventDefault();
+    void openChatFile(href);
+    return;
+  }
   const url = externalHttpUrl(a.href);
   if (!url || new URL(url).origin === location.origin) return;
   ev.preventDefault();
@@ -21536,7 +21569,7 @@ function wire(): void {
 
   // P-IDE.4: "View in IDE" on chat code blocks → open the read-only Monaco panel (delegated, one
   // listener for all current + future blocks). Exclusivity: opening the IDE closes Settings + KG.
-  setIdeExclusivity(() => { closeSettings(); closeKnowledge(); closeAgentBuilder(); });
+  setIdeExclusivity(() => { closeSettings(); closeKnowledge(); closeAgentBuilder(); closePreview(); });
   // P-IDE.5: the IDE drops edited code into the chat composer ("Send to chat"), and resolves a
   // Save-As destination (folder pick → filename prompt) for snippets with no bound path.
   setIdeHooks({
@@ -21824,7 +21857,7 @@ let configWarmTimer: number | null = null; // the single scheduled re-poll (one 
 //                     a heuristic on every single launch. "Use the last model I was using" is what the
 //                     user asked for, and it is also what the backend's resolveStartupModel already
 //                     does, so consulting it here stops the renderer from fighting the backend.
-//   3. curated default - preferredDefaultModel walks DEFAULT_MODEL_PREFERENCE (Opus 5 first). This is
+//   3. curated default - preferredDefaultModel walks DEFAULT_MODEL_PREFERENCE (newest Opus first). This is
 //                     what a genuinely NEW install lands on. It replaced topModel-within-the-current-
 //                     family, which ranked by raw version digits and therefore produced an arbitrary
 //                     answer across providers (a "6" beating a "5" tells you nothing when the scales
@@ -22458,6 +22491,12 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   // P-MODEL.2: Opus 5.5 (2026-09-22) opens the Claude 5.5 family. Anthropic's own framing: Fable-5.1-level
   // results on most work at 40% lower running cost than Opus 5 ($4/$20 per Mtok), with adaptive thinking
   // always on, and their new agentic-coding lead (Terminal-Bench 4.0 66.4% at xhigh, GDPval-AA v2.1 1846).
+  // P-MODEL.13 (ADR-0867): Opus 5.6 and Sonnet 5.6 (2026-12-21, omp 19.8.7 catalog) keep the 5.5 prices
+  // ($4/$20 and $2/$10 per Mtok), 1M context, 128K output, adaptive thinking always on, default effort medium.
+  // Anthropic's framing: Opus 5.6 for long-running agentic coding and knowledge work, and its first pick for
+  // most workloads; Sonnet 5.6 the best combination of speed and intelligence. Cache reads bill at 5% of input.
+  "claude-opus-5-6": { exp: 3, iq: 5, eff: "Anthropic's newest Opus and its recommended starting point: $4/$20 per Mtok, unchanged from Opus 5.5, with adaptive thinking always on.", best: "Long-running agentic coding, hard bugs, and architecture.", ctx: "1M" },
+  "claude-sonnet-5-6": { exp: 2, iq: 4, eff: "Anthropic's newest Sonnet: its best balance of speed and intelligence at $2/$10 per Mtok, half Opus 5.6's rate.", best: "Everyday coding, refactors, and code review at a workhorse price.", ctx: "1M" },
   "claude-opus-5-5": { exp: 3, iq: 5, eff: "First of the Claude 5.5 family: Fable-5.1-level results on most work at 40% lower cost than Opus 5, with adaptive thinking always on.", best: "Hard bugs, architecture, and long-horizon agentic coding.", ctx: "1M" },
   "claude-opus-5": { exp: 3, iq: 5, eff: "Frontier-class reasoning at about half the prior Opus price; a low/medium/high effort toggle trades cost for depth.", best: "Hard bugs, architecture, and long-horizon agentic coding.", ctx: "1M" },
   "claude-opus-4-8": { exp: 4, iq: 5, eff: "Top-tier reasoning with strong value at the Opus tier.", best: "Hard bugs, architecture, multi-file refactors.", ctx: "1M" },
@@ -22579,8 +22618,22 @@ function inferModelInfo(value: string): ModelInfo {
   const best = fam === "gpt-o" ? "Step-by-step reasoning, math, logic." : small ? "Quick edits, lookups, high-volume tasks." : big ? "Hard bugs, architecture, complex reasoning." : "Everyday coding and analysis.";
   return { exp, iq, eff, best, ctx };
 }
+// P-MODEL.13 (ADR-0867): the curated Claude cards by line and version. Another route's spelling of a rated
+// release (`amazon-bedrock/global.anthropic.claude-opus-5-6`) gets that release's card, and a release with no
+// card (the next Opus) borrows its line's newest earlier card, saying so, instead of the generic inferred one.
+const CLAUDE_CARDS: (ClaudeVersion & { key: string })[] = Object.keys(MODEL_INFO).flatMap((key) => {
+  const v = key.startsWith("claude-") ? parseClaudeVersion(key) : null;
+  return v ? [{ ...v, key }] : [];
+});
 function resolveModelInfo(value: string): ModelInfo {
-  return MODEL_INFO[shortModelId(value)] ?? MODEL_INFO[stripProvider(value)] ?? inferModelInfo(value);
+  const curated = MODEL_INFO[shortModelId(value)] ?? MODEL_INFO[stripProvider(value)];
+  if (curated) return curated;
+  const v = parseClaudeVersion(value);
+  const prior = v && newestAtOrBelow(v, CLAUDE_CARDS);
+  if (!v || !prior) return inferModelInfo(value);
+  const card = MODEL_INFO[prior.key]!;
+  if (prior.major === v.major && prior.minor === v.minor) return card;
+  return { ...card, eff: `LUCID has not rated ${claudeVersionLabel(v)} yet, so this card carries ${claudeVersionLabel(prior)}'s ratings.` };
 }
 function modelTipHTML(value: string): string {
   const info = resolveModelInfo(value);

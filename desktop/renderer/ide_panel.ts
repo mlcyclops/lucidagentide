@@ -50,6 +50,7 @@ let hooks: { sendToChat?: (text: string) => void; pickSavePath?: (suggestedName:
 export function setIdeHooks(h: { sendToChat?: (text: string) => void; pickSavePath?: (suggestedName: string) => Promise<string | null> }): void { hooks = h; }
 
 export function setIdeExclusivity(cb: () => void): void { onBeforeOpen = cb; }
+export function hasUnsavedEdits(): boolean { return doc.dirty; }
 export function isIdeOpen(): boolean { return !!panel?.classList.contains("open"); }
 
 /** P-THEME.1: re-theme the live Monaco instance (no reload). Safe to call before Monaco loads. */

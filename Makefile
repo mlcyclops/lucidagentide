@@ -327,6 +327,10 @@ demo-P-ABOUT.1: ## P-ABOUT.1 (ADR-0087): About panel — single-sourced app vers
 demo-P-EXEC.1: ## P-EXEC.1 (ADR-0066): per-action exec approval — classifier (safe/risky/catastrophic), prompt interactive + block unattended, standing allows, managed denylist
 	$(BUN) run desktop/scripts/demo_p_exec_1.ts
 
+.PHONY: demo-P-POLICY.2
+demo-P-POLICY.2: ## P-POLICY.2 (ADR-0841): commands are rated by the words a shell would pass; runs the shared case files, the ask handler against the fake agent, and the remote lanes' rules
+	$(BUN) test desktop/policy_cases.test.ts desktop/policy_cases_more.test.ts desktop/quoted_line_breaks.test.ts desktop/exec_policy.test.ts desktop/acp_backend_exec_ask.test.ts desktop/controller/remote_approval.test.ts
+
 .PHONY: demo-P-GOAL.13
 demo-P-GOAL.13: ## P-GOAL.13 (ADR-0067): unattended loop Speed↔Risk dial — graded tiers T0-T4, loopVerdict (T4 always blocks, unset=safest), managed ceiling, AAR Blocks section
 	$(BUN) run desktop/scripts/demo_p_goal_13.ts
@@ -378,6 +382,11 @@ demo-P-MODEL.10: ## P-MODEL.10 (ADR-0526): omp 18.18.6 with Claude Fable 5.2 / M
 demo-P-MODEL.12: ## P-MODEL.12 (ADR-0828): omp 19.6.0 with GPT-6.3 Astra - every omp package pinned together, R-07 at 104 ids, the MCP and artifact gates take omp's audio and video blocks and pass neither, 8/40 USD per Mtok row for GPT-6.2 and 6.3 Astra, a picker card, 6.3 Astra the GPT default when listed, its 922K Codex window opened for that model only, frozen prefix still byte-stable
 	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/omp/mcp_result_gate.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/renderer/agent_flow.test.ts
 	$(BUN) run desktop/scripts/demo_p_model_12_window.ts
+	$(BUN) run harness/scripts/demo02_prefix_hash.ts
+
+.PHONY: demo-P-MODEL.13
+demo-P-MODEL.13: ## P-MODEL.13 (ADR-0867): omp 19.8.7 with Claude Opus 5.6 and Sonnet 5.6 - every omp package pinned together, R-07 at 106 ids, one Claude release table for prices, windows and cards that a newer release inherits by line, the default ladder names Claude lines so the next Opus lands with no edit, frozen prefix still byte-stable
+	$(BUN) test $(TEST_IGNORES) desktop/claude_releases.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/startup_model.test.ts harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts
 	$(BUN) run harness/scripts/demo02_prefix_hash.ts
 
 .PHONY: demo-P-OMP.1821
@@ -556,6 +565,11 @@ demo-P-PERF.5: ## P-PERF.5 (ADR-0132): switch hygiene - optimistic model switch,
 .PHONY: demo-P-NETWL.5
 demo-P-NETWL.5: ## P-NETWL.5 (ADR-0108): egress posture — allow-all + web-search toggles; whitelist enforces only when allow-all is off; still prompts for public IPs / foreign TLDs; managed clamp
 	$(BUN) run desktop/scripts/demo_p_netwl_5.ts
+
+.PHONY: demo-P-POLICY.4
+demo-P-POLICY.4: ## P-POLICY.4 (ADR-0843): one reading of network targets, host lists and store files; the proxy forwards only what was decided. Real-UI proof of the unreadable-list line in Settings (boots its own QA engine and headless Chromium, build the renderer first): node desktop/scripts/demo_p_policy_4.mjs
+	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts harness/runs/egress_proxy_requests.test.ts
+	node --check desktop/scripts/demo_p_policy_4.mjs
 
 .PHONY: demo-P-AGENT.1
 demo-P-AGENT.1: ## P-AGENT.1 (ADR-0133): Agent Spec — a valid v1 DAG round-trips through DuckDB (migration 0010); a cyclic/invalid spec is refused fail-closed and never persisted
@@ -1282,6 +1296,9 @@ demo-P-RELEASE.6: ## P-RELEASE.6 (ADR-0447): Windows Authenticode through Azure 
 .PHONY: demo-P-RELEASE.7
 demo-P-RELEASE.7: ## P-RELEASE.7 (ADR-0450): every RELEASED Windows build is signed by TECHLEAD 187 LLC, fail-closed - runs both workflows' real Configure step (a tag/publish_latest/beta_release run on Windows with no signer secret exits non-zero, Azure or the .pfx fallback satisfies it, a test dispatch may stay unsigned, macOS is only marked), proves win-signing.cjs throws on an unsigned release run directly and through electron-builder's own getConfig for both Windows configs, and pins one publisher identity (the certificate CN) on package.json author/appx/linux, the About source and the served renderer bundle
 	$(BUN) run desktop/scripts/demo_p_release_7.ts
+.PHONY: demo-P-RELEASE.10
+demo-P-RELEASE.10: ## P-RELEASE.10 (ADR-0867): a signed Windows build leaves no unsigned .dll/.node/.pyd and keeps vendor signatures - Smart App Control blocked the unsigned pi_natives.win32-x64.node and the agent could not start; both Windows configs (electron-builder's own getConfig) carry the signUnsignedImages afterSign hook exactly when a signer is configured; the hook over a staged app of real files signs only the unsigned images, leaves Microsoft's and the PSF's files byte for byte and never touches resources/mxc (#735); no PE image in the packed trees has another extension; CI's verify-win-signatures.ps1 fails on an unsigned addon and on an MXC file not signed by Microsoft
+	$(BUN) run desktop/scripts/demo_p_release_10.ts
 .PHONY: demo-office
 demo-office: ## P-OFFICE.1 (ADR-0306): Word/Excel/PowerPoint through the pinned OfficeCLI binary as a GATED skill - the skill is version-pinned and forbids the piped `curl | bash` installer (which exec_policy independently classifies T4 always-prompt), exec_policy grades officecli by subcommand (view/get safe T0, create/add/set/remove/close T1, install/watch T2, an unknown verb fail-closed T3), and the live create -> add -> view outline -> view html -> close round-trip runs wherever the pinned binary is installed and prints a VISIBLE skip where it is not
 	$(BUN) run desktop/scripts/demo_office.ts
@@ -1941,6 +1958,12 @@ demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays wi
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/queue_model.test.ts
 	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-CHATLINK.1
+demo-P-CHATLINK.1: ## P-CHATLINK.1 (ADR-0869): a link to a workspace file in an answer opens it, a document in Preview and source in the editor, for Main and for an agent. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_chatlink_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/chat_link.test.ts
+	node --check desktop/scripts/demo_p_chatlink_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_chatlink_1.mjs; else echo "demo-P-CHATLINK.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-VIZ.LANE1
 demo-P-VIZ.LANE1: ## P-VIZ.LANE1 (ADR-0683): the Agent Worlds node panel is a Fleet lane card body (one renderer, lane_view.ts): live thinking and tool chips stream in, pasted or dropped images become mini chips with an x, a busy lane's Send stages onto the engine's queue with the strip's Update, Steer, reorder and remove, and the panel resizes by its edges and grip (keyboard too), persisted. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7821): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7821/ node desktop/scripts/demo_p_viz_lane_1.mjs

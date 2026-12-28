@@ -416,7 +416,30 @@ describe("P-MODEL.2 - preferredDefaultModel (the curated fresh-install default)"
     const got = preferredDefaultModel(mk("anthropic/claude-opus-4-8", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-5"));
     expect(got?.value).toBe("anthropic/claude-opus-5");
   });
-  it("Opus 5.5 outranks Opus 5 when both are offered: its entry precedes, and the Opus 5 entry is end-anchored", () => {
+  it("P-MODEL.13: Opus 5.6 and Sonnet 5.6 are the new defaults of their lines, on every route spelling", () => {
+    const all = ["anthropic/claude-opus-5", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-5",
+                 "anthropic/claude-sonnet-5-6", "anthropic/claude-haiku-5-5", "anthropic/claude-fable-5-2", "openai-codex/gpt-6.3-astra"];
+    expect(preferredDefaultModel(mk(...all))?.value).toBe("anthropic/claude-opus-5-6");
+    expect(preferredDefaultModel(mk("openrouter/anthropic/claude-opus-5.5", "openrouter/anthropic/claude-opus-5.6"))?.value).toBe("openrouter/anthropic/claude-opus-5.6");
+    expect(preferredDefaultModel(mk("anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-6", "anthropic/claude-haiku-5-5"))?.value).toBe("anthropic/claude-sonnet-5-6");
+    // Sonnet stays the balanced tier: a newer Sonnet never outranks an older Opus.
+    expect(preferredDefaultModel(mk("anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-5"))?.value).toBe("anthropic/claude-opus-5-5");
+  });
+  it("P-MODEL.13: the next Claude release becomes its line's default with no code change, and only within its line", () => {
+    expect(preferredDefaultModel(mk("anthropic/claude-opus-5-6", "anthropic/claude-opus-5-7"))?.value).toBe("anthropic/claude-opus-5-7");
+    expect(preferredDefaultModel(mk("anthropic/claude-opus-5-6", "anthropic/claude-opus-6"))?.value).toBe("anthropic/claude-opus-6");
+    expect(preferredDefaultModel(mk("anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-7"))?.value).toBe("anthropic/claude-sonnet-5-7");
+    // A new Sonnet does not jump over GPT-6 Astra, and a new GPT does not jump over the Opus line.
+    expect(preferredDefaultModel(mk("anthropic/claude-sonnet-5-7", "openai-codex/gpt-6.3-astra"))?.value).toBe("openai-codex/gpt-6.3-astra");
+    expect(preferredDefaultModel(mk("anthropic/claude-opus-5-6", "openai-codex/gpt-7-astra"))?.value).toBe("anthropic/claude-opus-5-6");
+    // Opus 4.x is not part of the line entry, so it still sits below GPT-6.
+    expect(preferredDefaultModel(mk("anthropic/claude-opus-4-8", "openai-codex/gpt-6-astra"))?.value).toBe("openai-codex/gpt-6-astra");
+    // Variants and snapshots of a future release never match the line entry.
+    for (const v of ["claude-opus-5-7-mini", "claude-opus-5-7-fast", "claude-opus-5-7-1m", "claude-opus-5-7-20270301", "claude-sonnet-5-7-lite"]) {
+      expect(DEFAULT_MODEL_PREFERENCE.some((p) => p.test(v))).toBe(false);
+    }
+  });
+  it("Opus 5.5 outranks Opus 5 when both are offered: the newest release of the line wins its entry", () => {
     expect(preferredDefaultModel(mk("anthropic/claude-opus-5", "anthropic/claude-opus-5-5"))?.value).toBe("anthropic/claude-opus-5-5");
     expect(preferredDefaultModel(mk("anthropic/claude-opus-5"))?.value).toBe("anthropic/claude-opus-5"); // no 5.5 offered -> Opus 5 still hits its own entry
   });
@@ -505,9 +528,8 @@ describe("P-MODEL.10 - Fable 5.2 / Mythos 5.2 (omp 18.18.6)", () => {
     expect(preferredDefaultModel(mk("anthropic/claude-fable-5", "anthropic/claude-fable-5-1", F52))?.value).toBe(F52);
     expect(preferredDefaultModel(mk(F52, "anthropic/claude-opus-5-5"))?.value).toBe("anthropic/claude-opus-5-5");
     expect(preferredDefaultModel(mk(F52, "openai-codex/gpt-6-astra"))?.value).toBe("openai-codex/gpt-6-astra");
-    // The 5.2 entries are version-anchored: neither can be selected by a 5.1 or a future 5.20 id.
-    expect(DEFAULT_MODEL_PREFERENCE.some((p) => p.test("claude-fable-5-1") || p.test("claude-mythos-5-1"))).toBe(false);
-    expect(DEFAULT_MODEL_PREFERENCE.some((p) => p.test("claude-fable-5-20"))).toBe(false);
+    // P-MODEL.13: the Fable / Mythos entry names the line, so a future release outranks 5.2 with no edit.
+    expect(preferredDefaultModel(mk(F52, "anthropic/claude-fable-5-3"))?.value).toBe("anthropic/claude-fable-5-3");
   });
   it("Mythos 5.2 is never synthesized: it is picked only when the account's model list carries it", () => {
     // Without Mythos in the reported list, the Fable 5.2 entry wins and nothing names Mythos.

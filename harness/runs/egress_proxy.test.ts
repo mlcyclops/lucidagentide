@@ -14,6 +14,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createSocket } from "node:dgram";
 import { connect as tcpConnect, createServer as createTcpServer, type Server as TcpServer } from "node:net";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer as createHttpServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import {
   buildRefusal,
@@ -75,6 +78,26 @@ test("defaultDecide reuses the real egress brain and always returns a well-forme
   const d = decideEgress("localhost", defaultDecide);
   expect(["allow", "deny"]).toContain(d.action);
   expect(d.host).toBe("localhost");
+});
+
+// P-POLICY.4 (ADR-0843): the proxy with its default decision, in a child process whose home is an empty temp folder.
+test("the default decision follows the network target rules", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-egress-proxy-"));
+  try {
+    writeFileSync(join(home, "managed.json"), "{}");
+    const deny = [
+      "2001:db8::1", "[2001:db8::1]:443", "[::]:80", "[::ffff:203.0.113.9]:443", "::ffff:203.0.113.9", "203.0.113.9:443",
+      "example.de.", "example.de..", "example.xn--p1ai", "169.254.169.254:80", "metadata.google.internal.", "[fd00:ec2::254]:80",
+      // the name asked for is the name decided on: a target with URL syntax in it is not a host
+      "example.com#.example.de", "example.com?.example.de", "example.de@example.com",
+    ];
+    const allow = ["localhost:3000", "[::1]:3000", "[fd12::5]:443", "10.1.2.3:8080", "build01", "printer.local.", "example.com:443", "example.com."];
+    const code = `const { decideEgress } = await import(${JSON.stringify(join(import.meta.dir, "egress_proxy.ts"))});
+console.log("RESULT " + JSON.stringify(${JSON.stringify([...deny, ...allow])}.map((h) => [h, decideEgress(h).action])));`;
+    const r = Bun.spawnSync([process.execPath, "-e", code], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: join(home, "managed.json") } });
+    const line = r.stdout.toString().split("\n").find((l) => l.startsWith("RESULT ")) ?? "RESULT null";
+    expect(JSON.parse(line.slice(7))).toEqual([...deny.map((h) => [h, "deny"]), ...allow.map((h) => [h, "allow"])]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 // ── DNS wire format ────────────────────────────────────────────────────────────────────────────────

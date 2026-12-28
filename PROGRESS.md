@@ -7174,6 +7174,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.3 = 2.8.2-beta.2 plus the Windows build fix (`desktop/build/fetch-runtimes.ts` extracts zips with System32 `tar.exe`; beta.2's Windows job failed on a missing `unzip`, so beta.2 is macOS and Linux only), #869 (omp 19.6.0, GPT-6.3 Astra, ADR-0828), #890 (host spawns never run an exe from the child's working folder, ADR-0833), #893 (host git never enters a submodule, ADR-0804), #880 (the On agent banner bounded by the chat column, ADR-0823), #895 (shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder, ADR-0834); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** none.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package (ADR-0824, ADR-0833 and ADR-0834 are security fixes).
+## P-WAKE.1 follow-up (ADR-0483, 2026-12-21 follow-up addendum): a locked vault no longer blocks Disarm or drops OS tasks
+- **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
+- **stubbed:** not run on a packaged build with a really locked keyring.
+- **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
@@ -7194,6 +7198,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## P-MODEL.13: Claude Opus 5.6 and Sonnet 5.6 on omp 19.8.7; the next Claude release needs no LUCID change (ADR-0867)
+- **shipped (2026-12-21):** omp 19.6.0 to 19.8.7 (bundles both models; R-07 at 106 ids: sarvam, stencil, subq added, factory-droid removed). `desktop/claude_releases.ts` is the one Claude release table; prices, the context ring, session metrics and picker cards read it, and a release newer than the table inherits its line's newest row. The default ladder names Claude lines, so Opus 5.6 is the default today and the next Opus becomes it the day omp lists it. Opus 5.6 and Sonnet 5.6 cards, placeholder, offline list and launcher.
+- **stubbed:** no live Opus 5.6 or Sonnet 5.6 turn was run from this branch.
+- **next:** a new Claude line or a release that changes a price or window still needs a row in `CLAUDE_RELEASES`.
 ## P-DESK.POLISH1: scheduled runs with a model, history and HTML report (ADR-0860); Fleet restore, the lane mic, plugin apps in the browser, Preview mute (ADR-0861)
 - **shipped (2026-12-24):** a schedule picks its model (starts on the main composer's), lists its last 50 runs with the report path, and can write an HTML report drawn by LUCID from the agent's `lucid-report` block (tables, charts, lucid-sketch diagrams) and open it; Change folder sits below Activate; Side by Side comes back from Minimize as it was; the lane mic is Send's size inside the prompt box with its waveform; plugin apps are laid out at desktop width in Preview and open in the OS browser; Preview has a Mute button; `make demo-P-DESK.POLISH1`.
 - **stubbed:** no packaged-app run; the report's auto-open is off in QA engines, so opening it was checked by command only.
@@ -7226,6 +7234,12 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** each Fleet request has an id, and `/api/fleet/answer` answers the request it names; every window shows the open request when it has changed.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+- **shipped (2026-12-23):** P-POLICY.4 (ADR-0843): one host function and one managed-list check for websites, plugin downloads, image edits and the subprocess proxy; a store file that cannot be read makes every host ask.
+- **stubbed:** IPv6 CIDR blocks on host lists count as unreadable.
+- **next:** the Rust policy port reads the same case file, `desktop/fixtures/policy_cases/network.json`.
+- **shipped (2026-12-23):** P-POLICY.2 (ADR-0841): commands are rated by the words a shell passes, through one reader (`desktop/command_words.ts`) shared with the remote lanes; the ratings are plain data in `desktop/fixtures/policy_cases/`.
+- **stubbed:** none.
+- **next:** the Rust port reads the same case files.
 
 ## Release cut: v2.8.2-beta.5 (prerelease): scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes
 - **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
@@ -7246,6 +7260,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-27):** a dialog opens beside a docked Ask Lucid, on the right and at the bottom, as Settings and the Fleet Orbit already do; the About and boot screens lie above him and keep the window; `make demo-P-ASKLUCID.EDGE2`.
 - **stubbed:** nothing.
 - **next:** a floating Ask Lucid still lies where the user put him, also over a dialog; whether he should move is open in #891.
+## P-CHATLINK.1: a link to a workspace file in an answer opens that file (ADR-0869)
+- **shipped (2026-12-27):** documents open in Preview and source in the editor, for Main and for an agent's own folder; a file that is gone, too large or outside the folder says why; unsaved text in the editor stays; `make demo-P-CHATLINK.1`.
+- **stubbed:** nothing.
+- **next:** go to the line a link names; source files of a project outside the home folder (the editor's limit, ADR-0023).
 ## P-AUTO.FULL2: Agent can run in full auto, and full auto covers sub-agents (ADR-0865)
 - **shipped (2026-12-25):** the mode picker's Agent opens Agent and Full auto; full auto asks about nothing in the main chat as in Fleet, sub-agents run their commands instead of being refused, and a bolt on the model badge shows it; `make demo-P-AUTO.FULL2`.
 - **stubbed:** nothing.
@@ -7255,3 +7273,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** edits, deletes, web pages, searches and sub-agents of a `/goal` stop at their row of the dial, for its sub-agents too; unmoved rows let a goal write, look things up and delegate, and delete nothing; `make demo-P-GOAL.DIAL2`.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## P-RELEASE.10: a signed Windows build leaves no unsigned PE image and keeps vendor signatures (ADR-0867)
+- **shipped (2026-12-28):** signed Windows builds also sign every `.dll`, `.node` and `.pyd` that came unsigned (Smart App Control blocked the unsigned `pi_natives.win32-x64.node`, so the agent could not start), keep Microsoft's and other vendors' signatures as shipped, and never touch MXC (#735); CI's verify step checks all of them and requires Microsoft's signature on MXC; `make demo-P-RELEASE.10`.
+- **stubbed:** nothing.
+- **next:** confirm on the next release's Windows run that the verify step lists the deep images as signed.

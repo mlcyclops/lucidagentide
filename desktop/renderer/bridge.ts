@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { ChatLink } from "../chat_link.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -1704,6 +1705,7 @@ export interface LucidBridge {
   // P-IMP.2: read-only pre-import estimate (counts) for the AI-mode token/time warning.
   personalImportEstimate(path: string): Promise<PersonalImportEstimate | null>;
   // P-IDE.5: in-app editor - read a workspace file, and save the buffer THROUGH the scanner gate.
+  chatFileLink(href: string, laneId?: string): Promise<ChatLink | null>;
   editorRead(path: string): Promise<EditorReadResult | null>;
   editorSave(opts: { path: string; content: string; baseSha?: string; overwrite?: boolean }): Promise<EditorSaveResult | null>;
   // P9.4: audited Obsidian vault export + NARA-aligned CUI archive
@@ -1940,8 +1942,9 @@ export interface CredMetaView { ref: string; kind: string; label?: string; last4
 // ADR-0221: BYO-embeddings config (non-secret; the key lives in the vault behind vaultRef).
 export interface EmbeddingsConfigView { enabled: boolean; baseUrl: string; model: string; dim: number; authKind: "none" | "bearer" | "apikey"; headerName?: string; vaultRef?: string }
 
-/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles + whether an enterprise policy locks them. */
-export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean }
+/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles, whether an enterprise policy locks them, and
+ *  `unreadable`: the network store files that could not be read, by path (while there is one, every site asks). */
+export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean; unreadable: string[] }
 
 /** A curated network-whitelist entry (P-NETWL.2, ADR-0106). Non-secret: `auth` holds only an opaque
  *  `vaultRef` into the credential vault, never the secret itself. Mirrors network_whitelist.ts WhitelistEntry. */
@@ -2177,8 +2180,8 @@ async function probeRead(path: string): Promise<{ reached: boolean; ok: boolean;
 // for the offline case, and a long speculative catalog here would show models the user may not have.
 // Keep the head in sync with model_families.DEFAULT_MODEL_PREFERENCE when a new flagship ships.
 const FALLBACK_CONFIG: ConfigOption[] = [
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: "anthropic/claude-opus-5-5", options: [
-    { value: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" }, { value: "anthropic/claude-opus-5", name: "Claude Opus 5" }, { value: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6" }, { value: "anthropic/claude-haiku-4-5", name: "Claude Haiku 4.5" },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "anthropic/claude-opus-5-6", options: [
+    { value: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" }, { value: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" }, { value: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6" }, { value: "anthropic/claude-haiku-4-5", name: "Claude Haiku 4.5" },
   ] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
   { id: "thinking", name: "Thinking", category: "thought_level", type: "select", currentValue: "high", options: [
@@ -2858,6 +2861,7 @@ export const bridge: LucidBridge = {
   personalImportStatus: (jobId) => getData(`/api/personal/import/status${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`),
   personalImportCancel: (jobId) => post("/api/personal/import/cancel", { jobId }),
   personalImportEstimate: (path) => post("/api/personal/import/estimate", { path }),
+  chatFileLink: (href, laneId) => post("/api/chat/file-link", { href, laneId }),
   editorRead: (path) => post("/api/editor/file", { path }),
   editorSave: (opts) => post("/api/editor/save", opts),
   personalExportVault: (opts) => post("/api/personal/vault", opts),
@@ -2928,7 +2932,7 @@ export const bridge: LucidBridge = {
   whitelistList: async () => (await getData("/api/whitelist")) ?? [], // P-NETWL.2
   whitelistUpsert: (entry) => post("/api/whitelist", entry), // P-NETWL.2
   whitelistRemove: async (id) => { await post("/api/whitelist/remove", { id }); }, // P-NETWL.2
-  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false }, // P-NETWL.5
+  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] }, // P-NETWL.5
   setWhitelistPosture: (patch) => post("/api/whitelist/posture", patch), // P-NETWL.5
   capturePreview: (rect) => (shell?.capturePreview ? shell.capturePreview(rect) : Promise.resolve(null)), // P-PREVIEW.1
   previewEgressAllows: async (url) => { const d = await getData(`/api/preview/egress-check?url=${encodeURIComponent(url)}`); return !!(d as { allow?: boolean } | null)?.allow; }, // P-PREVIEW.3b
