@@ -102,9 +102,10 @@ async function build(): Promise<string> {
   }
   // A home folder under /tmp, which the plan replaces with an empty one: a program inside it, and one in a folder
   // beside it whose name goes on with a backslash, which is another folder's name and not a part of the home folder.
-  const tmpHome = "/tmp/lucid-golden/home/u";
-  const tmpCtx = { workspace: ws, home: tmpHome, startFolder: `${tmpHome}/start`, installRoots: [repo] };
-  for (const platform of ["linux", "darwin"]) {
+  // Seatbelt replaces nothing and names real paths, and /tmp is a link on macOS: there the home folder is one whose path
+  // is the same on every host.
+  for (const [platform, tmpHome] of [["linux", "/tmp/lucid-golden/home/u"], ["darwin", `${G}/tmp/home/u`]] as const) {
+    const tmpCtx = { workspace: ws, home: tmpHome, startFolder: `${tmpHome}/start`, installRoots: [repo] };
     const resolution = sb.resolveBackend({ platform, requireIsolation: false, which: () => true, probe: () => true, locate: () => null });
     for (const argv of [[`${tmpHome}/.bun/bin/omp`, "acp"], [`${tmpHome}\\x/bin/omp`, "acp"]]) {
       const caps = PROFILE_CAPS["trusted-local"];

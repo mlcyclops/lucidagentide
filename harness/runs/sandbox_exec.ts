@@ -590,7 +590,7 @@ export function installFolders(repoRoot: string, bunBin: string | undefined, cop
 /** Where `root` can be reached through the mount of `folder`, or null: a linked home or workspace has a path of its own
  *  to it. `folder` itself is not an answer. */
 function pathThrough(folder: string, root: string): string | null {
-  const rel = relative(realOr(folder), realOr(root));
+  const rel = relative(realPlace(folder), realPlace(root));
   return !rel || rel.split(/[\\/]/)[0] === ".." || isAbsolute(rel) ? null : join(folder, rel);
 }
 
@@ -625,7 +625,7 @@ export function mountNames(args: readonly string[], folder: string): string[] {
   for (let i = 0; i + 2 < args.length; i++) {
     const m = args[i + 1]!;
     if (!/^--(ro-)?bind(-try)?$/.test(args[i]!) || args[i + 2] !== m) continue;
-    const shown = realOr(m);
+    const shown = realPlace(m); // as `real`: a path that is not on disk may still lie below a link
     if (inside(real, shown)) names.add(join(m, relative(shown, real)));
     else if (inside(shown, real)) names.add(m);
   }

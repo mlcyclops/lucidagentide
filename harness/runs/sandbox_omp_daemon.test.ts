@@ -137,6 +137,14 @@ describe.skipIf(process.platform === "win32")("the bwrap plan", () => {
     expect(mounts(plan({ home, workspace: link }).args)).toContainEqual(["--tmpfs", link]);
   });
 
+  test("a home folder that is not there yet, below a link, is covered by its name like one that is", () => {
+    const link = join(root, "later-link"), home = join(link, "home");
+    symlinkSync(folder("later-disk"), link);
+    const got = mounts(plan({ home, workspace: folder("ws") }).args);
+    for (const d of under(join(home, ".omp"))) expect(got).toContainEqual(["--tmpfs", d]);
+    expect(got).toContainEqual(["--bind", join(home, ".omp/run")]);
+  });
+
   test("the variables name the covered folder and no address, so omp takes neither from an env file", () => {
     const home = folder("h");
     expect(plan({ home, workspace: folder("ws") }).env).toMatchObject({ OMP_DAEMON_DIR: join(home, ".omp/run/daemon"), OMP_DAEMON_TCP: " " });

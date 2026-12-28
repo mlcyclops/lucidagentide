@@ -1172,6 +1172,13 @@ fn a_folder_has_a_name_for_each_mount_that_shows_it_or_part_of_it() {
         ]),
         Vec::<String>::new()
     );
+    // A mount that is not on disk yet, below a link, holds what lies in it as one that is.
+    let args = ["--bind-try".to_owned(), at("link/new"), at("link/new")];
+    let folder = at("link/new/run/daemon");
+    assert_eq!(
+        folders::mount_names(&args, &folder),
+        std::slice::from_ref(&folder)
+    );
 }
 
 #[test]

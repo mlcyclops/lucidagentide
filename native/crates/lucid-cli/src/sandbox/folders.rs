@@ -137,7 +137,8 @@ pub fn mount_names(args: &[String], folder: &str) -> Vec<String> {
         if from != to || !binds.contains(&flag.as_str()) {
             return None;
         }
-        let shown = real_or(to);
+        // As `real`: a path that is not on disk may still lie below a link.
+        let shown = real_place(to);
         match Path::new(&real).strip_prefix(&shown) {
             Ok(rest) => Some(join(&[to, rest.to_str()?])),
             Err(_) => Path::new(&shown).starts_with(&real).then(|| to.clone()),
@@ -263,7 +264,7 @@ pub fn install_folders(
 /// Where `root` can be reached through the mount of `folder`, when it lies inside it (`pathThrough`). `folder`
 /// itself is not an answer.
 fn path_through(folder: &str, root: &str) -> Option<String> {
-    let rel = relative(&real_or(folder), &real_or(root));
+    let rel = relative(&real_place(folder), &real_place(root));
     let first = rel.split(['\\', '/']).next().unwrap_or("");
     if rel.is_empty() || first == ".." || rel.starts_with('/') {
         return None;
