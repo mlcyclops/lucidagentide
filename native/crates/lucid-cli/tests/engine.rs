@@ -380,7 +380,8 @@ fn an_engine_that_refuses_gives_one_line_and_no_second_engine() {
         err,
         format!("{UNAVAILABLE}attach refused: HTTP 403{WITHOUT}")
     );
-    assert_eq!(engine.seen().len(), 1, "{:?}", engine.seen());
+    // Both paths of the route, and nothing else.
+    assert_eq!(engine.seen().len(), 2, "{:?}", engine.seen());
 }
 
 #[test]
@@ -899,6 +900,248 @@ fn no_raw_reply_counts_that_bun_refuses() {
             "the web read address in a reply with lines that end in LF alone",
         ],
     );
+}
+
+/// Judge one session against what the TypeScript's gives (`attached` is its session's variables): the
+/// stricter and the looser cases are listed by name.
+fn compare(
+    name: &str,
+    tried: Tried,
+    attached: &Value,
+    looser: &mut Vec<String>,
+    stricter: &mut Vec<String>,
+) {
+    let (tried, _) = tried;
+    match tried {
+        Err(why) => {
+            assert!(why.ends_with("or start with --no-engine"), "{name}: {why}");
+            stricter.push(name.to_owned());
+        }
+        Ok(None) if attached.is_null() => {}
+        Ok(Some(got)) if !attached.is_null() => {
+            if got.env != text_map(attached) {
+                looser.push(format!("{name}: {:?}", got.env));
+            }
+        }
+        Ok(got) => looser.push(format!("{name}: {got:?}")),
+    }
+}
+
+/// An engine that answers each path of the attach route with its row's status and body; no body at
+/// all where the row has none.
+fn two_paths(current: Value, earlier: Value) -> Fake {
+    Fake::serve(move |seen| {
+        let row = if seen.path == "/api/cli/attach" {
+            &current
+        } else {
+            &earlier
+        };
+        if row.is_null() {
+            return Vec::new();
+        }
+        let body = row["reply"]
+            .as_str()
+            .map_or_else(|| row["reply"].to_string(), str::to_owned);
+        let status = &row["status"];
+        format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    })
+}
+
+#[test]
+fn where_the_two_paths_differ_the_earlier_one_decides_as_in_the_typescript() {
+    let golden = golden();
+    let cases = list(&golden, "paths");
+    assert_eq!(cases.len(), 12, "the cases of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let engine = two_paths(case["current"].clone(), case["earlier"].clone());
+        let found = engine.discovery(UI);
+        let tried = try_attach(&["/root".to_owned()], Some(&found), &|| Ok(None));
+        compare(name, tried, &case["attached"], &mut looser, &mut stricter);
+    }
+    judge("paths", &looser, &stricter, &[]);
+}
+
+/// One engine of a data folder, as export.ts serves it.
+fn folder_engine(kind: String, folder: usize) -> Fake {
+    Fake::serve(move |seen| {
+        let say = |status: &str, headers: &str, body: &str| {
+            format!(
+                "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        };
+        let health = json!({ "ok": true, "nonce": NONCE }).to_string();
+        if seen.method == "POST" {
+            if kind == "refusing" {
+                return say("403 X", "", "no");
+            }
+            let env = json!({ "LUCID_WEB_READ_URL": format!("folder {folder}") });
+            let reply = json!({ "clientId": "cli-abc123", "env": env, "capabilities": {} });
+            return say("200 OK", "", &reply.to_string());
+        }
+        match kind.as_str() {
+            "redirects" if seen.path == "/login" => say("200 OK", "", "<html></html>"),
+            "redirects" => say("302 Found", "Location: /login\r\n", ""),
+            "redirects to the nonce" if seen.path != "/at" => {
+                say("302 Found", "Location: /at\r\n", "")
+            }
+            _ => say("200 OK", "", &health),
+        }
+    })
+}
+
+/// Read the request's first byte only and close: the reply goes out and the connection ends in a reset.
+fn resetting_engine() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0_u8]);
+            let health = json!({ "ok": true, "nonce": NONCE });
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n{health}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    port
+}
+
+/// The number of a process that has ended.
+fn ended_pid() -> u32 {
+    let mut gone = Command::new("true").spawn().expect("true");
+    let pid = gone.id();
+    gone.wait().expect("ended");
+    pid
+}
+
+/// Write the discovery file of the `at`-th newest engine of its folder, of one of export.ts's kinds.
+fn folder_file(dir: &std::path::Path, kind: &str, at: usize, found: &EngineDiscovery) {
+    let mut found = found.clone();
+    let gone = ["unseen", "redirects", "redirects to the nonce", "reset"];
+    if gone.contains(&kind) {
+        found.record.pid = ended_pid();
+    }
+    found.record.started_at = format!("2026-01-0{}T00:00:00.000Z", 9 - at);
+    let file = discovery_path(dir, found.record.port);
+    write_discovery(&file, &found).expect("write");
+    let text = std::fs::read_to_string(&file).expect("read");
+    let text = text.trim_end().strip_suffix('}').expect("an object");
+    let more = match kind {
+        "big number" => Some("1e999".to_owned()),
+        "deep" => Some(format!("{}{}", "[".repeat(200), "]".repeat(200))),
+        "long" => Some(format!("\"{}\"", "y".repeat(65536))),
+        _ => None,
+    };
+    let mut text = more.map_or_else(|| format!("{text}}}"), |x| format!("{text},\"x\":{x}}}"));
+    if kind == "wide pid" {
+        let pid = format!("\"pid\": {}", found.record.pid);
+        text = text.replace(&pid, "\"pid\": 4294967297");
+    }
+    if kind == "another version" {
+        text = text.replace("\"v\": 1", "\"v\": 2");
+    }
+    std::fs::write(&file, text).expect("write");
+}
+
+#[test]
+fn no_engine_of_a_later_folder_or_file_is_joined_past_one_that_the_typescript_joins() {
+    let golden = golden();
+    let cases = list(&golden, "folders");
+    assert_eq!(cases.len(), 15, "the cases of the exporter");
+    let (mut looser, mut stricter) = (Vec::new(), Vec::new());
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let root = Scratch::new();
+        let (mut roots, mut engines) = (Vec::new(), Vec::new());
+        for (folder, files) in list(case, "folders").iter().enumerate() {
+            let dir = root.0.join(folder.to_string());
+            std::fs::create_dir_all(&dir).expect("folder");
+            for (at, kind) in texts(files).into_iter().enumerate() {
+                let engine = folder_engine(kind.clone(), folder);
+                let mut found = engine.discovery(UI);
+                if kind == "reset" {
+                    found.record.port = resetting_engine();
+                }
+                folder_file(&dir, &kind, at, &found);
+                engines.push(engine);
+            }
+            roots.push(dir.to_string_lossy().into_owned());
+        }
+        let mut err = String::new();
+        let tried = attach_engine(
+            &Attach {
+                pid: std::process::id(),
+                roots: &roots,
+                find: &find_engine,
+                start: &|| Ok(None),
+            },
+            &mut |s| err.push_str(s),
+        );
+        compare(
+            name,
+            (tried, err),
+            &case["attached"],
+            &mut looser,
+            &mut stricter,
+        );
+    }
+    // One stricter kind: a sign of an engine that is not joined stops the session, where the
+    // TypeScript attaches to it or to a later one, or goes on without.
+    judge(
+        "folders",
+        &looser,
+        &stricter,
+        &[
+            "an unseen engine before a visible one",
+            "an unseen engine newer than a visible one",
+            "a process number past 32 bits",
+            "a number past a double in the file",
+            "nesting past 128 in the file",
+            "a file over 64 KiB",
+            "a gone process whose redirect leads to the nonce",
+            "a gone process whose reply ends in a reset",
+        ],
+    );
+}
+
+#[test]
+fn a_health_check_that_times_out_once_is_judged_by_its_second_answer() {
+    let asked = AtomicU32::new(0);
+    let engine = Fake::new(move |_| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        (200, json!({ "ok": true, "nonce": NONCE }).to_string())
+    });
+    let root = Scratch::new();
+    let found = engine.discovery(UI);
+    write_discovery(&discovery_path(&root.0, engine.port), &found).expect("write");
+    assert_eq!(proven(&root).expect("the engine").token, UI);
+}
+
+#[test]
+fn a_folder_variable_without_a_full_path_stops_the_session() {
+    for name in ["LUCID_DATA_ROOT", "XDG_CONFIG_HOME"] {
+        let root = Scratch::new();
+        let env = env(&[(name, "data")]);
+        let mut err = String::new();
+        let attached = lucid_cli::attach::attach_here(
+            &env,
+            &root.path("home"),
+            &root.path("repo"),
+            &mut |s| err.push_str(s),
+        );
+        let why = attached.expect_err("the session does not start");
+        assert!(why.contains(&format!("{name} has no full path")), "{why}");
+        assert!(why.ends_with("or start with --no-engine"), "{why}");
+        assert_eq!(err, "");
+    }
 }
 
 #[test]
