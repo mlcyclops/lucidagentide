@@ -72,7 +72,8 @@ fn not_text(text: impl AsRef<OsStr>) -> OsString {
 
 /// A home folder, a data folder, a project, a PATH without bubblewrap, the omp of the test's own, one that is
 /// a Bun script, one that looks for a file, and a folder outside them with a `bun` of the test's own, a second
-/// home folder and, beside that, a folder whose name goes on with a backslash.
+/// home folder that holds that omp too and, beside it, a folder whose name goes on with a backslash and one
+/// with a name of its own.
 struct World {
     root: PathBuf,
     /// Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
@@ -124,8 +125,21 @@ impl World {
         let script = format!(
             "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nif [ -r \"$BESIDE\" ]; then echo beside=read; else echo beside=absent; fi\nexec '{FAKE_OMP}' \"$@\"\n"
         );
-        std::fs::write(&looking, script).expect("omp");
-        for file in [Path::new(&bun_omp), &bun, &python, Path::new(&looking)] {
+        std::fs::write(&looking, &script).expect("omp");
+        // In a folder of its own inside that home folder, which this program keeps read-only.
+        let at_home = home.join("bin/omp");
+        std::fs::create_dir_all(home.join("bin")).expect("folder");
+        std::fs::write(&at_home, script).expect("omp");
+        let sibling = world.outside.join("sibling");
+        std::fs::create_dir_all(&sibling).expect("folder");
+        std::fs::write(sibling.join("file"), "not for omp").expect("file");
+        for file in [
+            Path::new(&bun_omp),
+            &bun,
+            &python,
+            Path::new(&looking),
+            &at_home,
+        ] {
             let mode = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(file, mode).expect("executable");
         }
@@ -341,6 +355,12 @@ fn rows(world: &World) -> Vec<Row> {
             set("SCANNER_PYTHON", world.outside.join("h\\x/python")),
             set("BESIDE", world.outside.join("h\\x/file")),
             set("LUCID_OMP_ONLY", world.path("looking-omp")),
+        ]),
+        // omp in a home folder under `/tmp`: of the host's `/tmp` the sandbox shows that folder and no more.
+        row([
+            set("HOME", world.outside.join("h")),
+            set("LUCID_OMP_ONLY", world.outside.join("h/bin/omp")),
+            set("BESIDE", world.outside.join("sibling/file")),
         ]),
         Row {
             // omp is a Bun script and LUCID_BUN_BIN names no file, in a folder that has a `bun`. This
