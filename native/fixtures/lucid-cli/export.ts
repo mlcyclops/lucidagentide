@@ -531,6 +531,7 @@ import { parseEnv } from "node:util";
       [{ XDG_CONFIG_HOME: "/x/cfg" }, "/Users/u", "darwin"], [{ LUCID_DATA_ROOT: "/data/lucid" }, "/home/u", "linux"], [{ LUCID_DATA_ROOT: "/data/../d/./lucid/" }, "/home/u", "linux"],
       [{ LUCID_DATA_ROOT: "data" }, "/home/u", "linux"], [{ LUCID_DATA_ROOT: "/home/u/.omp" }, "/home/u", "linux"], [{ LUCID_DATA_ROOT: "/home/u/.omp/lucid" }, "/home/u", "linux"],
       [{ LUCID_DATA_ROOT: "/home/u/x/../.omp/a" }, "/home/u", "darwin"], [{ LUCID_DATA_ROOT: "/home/u/.ompx" }, "/home/u", "linux"], [{ LUCID_DATA_ROOT: "" }, "/home/u", "linux"],
+      [{ LUCID_DATA_ROOT: "/home/u/.omp/..\\x" }, "/home/u", "linux"],
     ];
     const texts = [
       "A=1\nB=2\n", "export A=x\n", "export A=\"x\"\n", "A = spaced value \n", "A=\"q\" # c\n", "A=x # c\n", "A=x#c\n", "A='s q' t\n", "A=\"multi\nline\"\nB=2\n",

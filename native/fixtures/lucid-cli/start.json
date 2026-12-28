@@ -469,6 +469,14 @@
    "home": "/home/u",
    "platform": "linux",
    "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/home/u/.omp/..\\x"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.omp/..\\x"
   }
  ],
  "parse_env": [
