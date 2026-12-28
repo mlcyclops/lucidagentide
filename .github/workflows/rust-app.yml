@@ -121,12 +121,6 @@ jobs:
       - name: ALSA headers and bubblewrap
         if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev bubblewrap
-      # lucid-cli compares the built program with the TypeScript launcher of this checkout, which needs its
-      # packages. No dependency's install script is needed.
-      - name: the TypeScript packages (Linux)
-        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
-        working-directory: .
-        run: bun install --frozen-lockfile --ignore-scripts
       - name: clippy (-D warnings)
         if: steps.tests.outputs.scope != 'none'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
