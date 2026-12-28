@@ -29,6 +29,7 @@ mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
+pub mod voice;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -992,6 +993,20 @@ impl ChatArea {
         }
     }
 
+    /// Sends what the composer holds, past the same checks as Send (app.ts `send()`): nothing
+    /// goes while it is empty or [`Composer::may_send`] refuses, and the text stays. For a part:
+    /// the stream is read on the area's next frame, so every part sees the turn's events.
+    pub(super) fn send_composer(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let text = self.composer.text().trim().to_owned();
+        if text.is_empty() || !self.composer.may_send(ctx) {
+            return;
+        }
+        self.composer.set_text("");
+        // Sent, not re-staged: an Update's old slot no longer applies.
+        self.restage_before = None;
+        self.send(text, ctx, now);
+    }
+
     /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
@@ -1236,6 +1251,8 @@ impl Area for ChatArea {
             }
             let serial = self.transcript.serial();
             let transcript = &mut self.transcript;
+            // Borrowed by the hook for this draw; nothing it calls reaches the area.
+            let parts = &mut self.parts;
             let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
                 Slot::BeforeAnswer(i, t) => {
                     if let Some(v) = turns.get_mut(&i)
@@ -1289,6 +1306,13 @@ impl Area for ChatArea {
                             hud: &v.hud,
                         };
                         v.report.ui(ui, t, &run, ctx);
+                    }
+                }
+                Slot::Actions(i, t, row, taken) => {
+                    for p in parts.iter_mut() {
+                        let mut rest = row;
+                        rest.max.x -= taken.get();
+                        taken.set(taken.get() + p.reply_action_ui(ui, i, t, rest));
                     }
                 }
                 Slot::AfterMessage(i) => {
@@ -1481,6 +1505,11 @@ impl ChatArea {
     /// Pins the Timeline's clock (tests and evidence).
     pub fn set_timeline_clock(&mut self, clock: timeline_model::Clock) {
         self.timeline.set_clock(clock);
+    }
+
+    /// Speaks and listens through `audio` instead of this machine's sound card.
+    pub fn set_audio(&mut self, audio: &std::rc::Rc<dyn lucid_audio::Audio>) {
+        self.each_part(|p, _| p.set_audio(audio));
     }
 
     /// The staged prompts, in run order.
