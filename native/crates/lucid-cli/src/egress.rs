@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lucid_base::repo_root::join_path;
 use lucid_policy::egress_proxy::{
-    Bind, BlockAudit, Options, audit_sink, ensure_egress_proxy, stop_egress_proxy,
+    Bind, BlockAudit, audit_sink, ensure_egress_proxy, stop_egress_proxy,
 };
 use lucid_policy::managed_config::managed_config;
 use serde_json::{Value, json};
@@ -146,12 +146,12 @@ fn append(path: &str, line: &str) -> std::io::Result<()> {
 /// caller then starts without a network. The proxy serves while `runtime` runs, which it does while the
 /// child is waited for.
 pub fn start(runtime: &Runtime, file: AuditFile) -> Option<SandboxProxy> {
-    let options = Options::live(Some(audit_sink(move |audit| file.write(audit))));
+    let on_event = Some(audit_sink(move |audit| file.write(audit)));
     let bind = Bind {
         dns_port: 53,
         ..Bind::default()
     };
-    let at = runtime.block_on(ensure_egress_proxy(options, bind))?;
+    let at = runtime.block_on(ensure_egress_proxy(on_event, bind))?;
     Some(SandboxProxy {
         // The proxy's `resolv.conf` is of use only when it answers on the port a resolver asks.
         resolv_conf_path: at
