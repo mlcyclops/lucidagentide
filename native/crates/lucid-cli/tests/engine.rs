@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_cli::attach::{
-    Attach, Attached, EngineAttach, REPLY_NAMES, attach_engine, find_engine, headless_env,
-    start_headless,
+    Attach, Attached, EngineAttach, OLDER_REPLY_NAMES, REPLY_NAMES, attach_engine, find_engine,
+    headless_env, start_headless,
 };
 use lucid_cli::data_root::{data_root, discovery_dirs, engine_data_root, relative_value};
 use lucid_cli::job::{
@@ -284,7 +284,7 @@ fn attach(
         &Attach {
             pid: std::process::id(),
             roots: &roots,
-            find: &|_| found.cloned(),
+            find: &|_| Ok(found.cloned()),
             start,
         },
         &mut |s| err.push_str(s),
@@ -641,7 +641,7 @@ fn judge(what: &str, looser: &[String], stricter: &[String], allowed: &[&str]) {
 fn no_reply_is_taken_that_the_typescript_refuses() {
     let golden = golden();
     let cases = list(&golden, "attach");
-    assert_eq!(cases.len(), 38, "the cases of the exporter");
+    assert_eq!(cases.len(), 39, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let name = case["name"].as_str().expect("name");
@@ -671,7 +671,10 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
                 assert_eq!(err, "", "{name}");
                 let sent: Env = allowed
                     .iter()
-                    .filter(|(k, _)| REPLY_NAMES.contains(&k.as_str()))
+                    .filter(|(k, _)| {
+                        let older = OLDER_REPLY_NAMES.contains(&k.as_str());
+                        older || REPLY_NAMES.contains(&k.as_str())
+                    })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 assert_eq!(got.env, sent, "{name}");
@@ -769,10 +772,10 @@ fn no_raw_reply_counts_that_bun_refuses() {
         let health = verify_discovery(&found.record);
         let attached = attach(Some(&found), &|| Ok(None)).0.is_some();
         let wake_engine = |_: &Env| {
-            Some(WakeEngine {
+            Ok(Some(WakeEngine {
                 engine: Engine::new(engine.port, "t"),
                 stop: None,
-            })
+            }))
         };
         let code = job::run(
             &["wake", "job_a"],
@@ -980,6 +983,10 @@ fn a_program_that_cannot_be_started_says_so() {
 
 // ---- finding an engine: harness/launcher/hub_tui.ts findEngine ----
 
+fn proven(root: &Scratch) -> Option<EngineDiscovery> {
+    find_engine(&root.dir()).expect("an engine may be started")
+}
+
 #[test]
 fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed() {
     let root = Scratch::new();
@@ -987,11 +994,14 @@ fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed
         "/api/health" => (200, json!({ "ok": true, "nonce": NONCE }).to_string()),
         _ => (404, String::new()),
     });
-    assert!(find_engine(&root.dir()).is_none(), "an empty folder");
+    assert!(
+        matches!(find_engine(&root.dir()), Ok(None)),
+        "an empty folder"
+    );
     let live = health.discovery(UI);
     let live_file = discovery_path(&root.0, live.record.port);
     write_discovery(&live_file, &live).expect("write");
-    let found = find_engine(&root.dir()).expect("the engine answers with its nonce");
+    let found = proven(&root).expect("the engine answers with its nonce");
     assert_eq!((found.record.port, found.token.as_str()), (health.port, UI));
 
     // A newer file whose engine answers with another nonce, and whose process is gone: not found, removed.
@@ -1004,7 +1014,7 @@ fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed
     dead.record.started_at = "2027-01-01T00:00:00.000Z".to_owned();
     let dead_file = discovery_path(&root.0, 2);
     write_discovery(&dead_file, &dead).expect("write");
-    let found = find_engine(&root.dir()).expect("the proven engine");
+    let found = proven(&root).expect("the proven engine");
     assert_eq!(found.token, UI);
     assert!(!dead_file.exists(), "the dead engine's file stays");
     assert!(live_file.exists());
@@ -1012,10 +1022,7 @@ fn an_engine_is_found_only_when_it_proves_itself_and_a_dead_ones_file_is_removed
     // The same with a process that runs: its file stays.
     dead.record.pid = std::process::id();
     write_discovery(&dead_file, &dead).expect("write");
-    assert_eq!(
-        find_engine(&root.dir()).expect("the proven engine").token,
-        UI
-    );
+    assert_eq!(proven(&root).expect("the proven engine").token, UI);
     assert!(dead_file.exists(), "a running engine's file was removed");
 }
 
@@ -1032,8 +1039,8 @@ fn a_dead_process_number_is_not_trusted_on_the_health_answer_alone() {
     let file = discovery_path(&root.0, dead.record.port);
     write_discovery(&file, &dead).expect("write");
     assert!(
-        find_engine(&root.dir()).is_none(),
-        "a dead process number was trusted"
+        find_engine(&root.dir()).is_err(),
+        "a dead process number was trusted, or a second engine may start"
     );
     assert!(file.exists(), "a file whose engine answers was removed");
     let seen = other.seen();
@@ -1042,6 +1049,72 @@ fn a_dead_process_number_is_not_trusted_on_the_health_answer_alone() {
             .all(|s| s.path == "/api/health" && s.header("x-lucid-token").is_none()),
         "more than the health check went out: {seen:?}"
     );
+}
+
+/// An app data folder whose discovery file names a dead process number while its engine still answers,
+/// and a made-up checkout in which starting an engine leaves the file `repo/started`.
+fn unseen_engine() -> (Scratch, Fake, Env, String) {
+    let root = Scratch::new();
+    let other = Fake::fixed(200, &json!({ "ok": true, "nonce": NONCE }));
+    let mut gone = Command::new("true").spawn().expect("true");
+    let mut unseen = other.discovery(UI);
+    unseen.record.pid = gone.id();
+    gone.wait().expect("ended");
+    let app = root
+        .0
+        .join("config")
+        .join(lucid_cli::data_root::IDE_USER_DATA);
+    std::fs::create_dir_all(&app).expect("app data");
+    write_discovery(&discovery_path(&app, unseen.record.port), &unseen).expect("write");
+    // As Bun, `/bin/sh` runs the file `run` of the repo.
+    std::fs::create_dir_all(root.0.join("repo")).expect("repo");
+    std::fs::write(root.0.join("repo/run"), "echo x > started\n").expect("run");
+    let env = env(&[
+        ("XDG_CONFIG_HOME", &root.path("config")),
+        ("LUCID_BUN_BIN", "/bin/sh"),
+    ]);
+    let repo = root.path("repo");
+    (root, other, env, repo)
+}
+
+#[test]
+fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_session() {
+    let (root, other, env, repo) = unseen_engine();
+    let mut err = String::new();
+    let attached = lucid_cli::attach::attach_here(&env, &root.path("home"), &repo, &mut |s| {
+        err.push_str(s);
+    });
+    assert!(attached.is_none());
+    assert!(
+        !root.0.join("repo/started").exists(),
+        "an engine was started"
+    );
+    assert!(err.contains("not visible here"), "{err}");
+    let seen = other.seen();
+    assert!(seen.iter().all(|s| s.path == "/api/health"), "{seen:?}");
+}
+
+#[test]
+fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_wake() {
+    let (root, other, env, repo) = unseen_engine();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = job::run_here(
+        &["wake", "j1"],
+        &env,
+        &root.path("home"),
+        &repo,
+        &mut out,
+        &mut err,
+    );
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        !root.0.join("repo/started").exists(),
+        "an engine was started"
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("not visible here"), "{out}");
+    let seen = other.seen();
+    assert!(seen.iter().all(|s| s.path == "/api/health"), "{seen:?}");
 }
 
 // ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
@@ -1093,14 +1166,14 @@ fn wake(
         &Env::new(),
         &mut Deps {
             attach: &|_| {
-                Some(WakeEngine {
+                Ok(Some(WakeEngine {
                     engine: Engine::new(engine.port, "t"),
                     stop: (ran == Ran::Started).then(|| {
                         let stop: Box<dyn FnOnce() + '_> =
                             Box::new(|| stopped_at.set(Some(*polls.lock().expect("count"))));
                         stop
                     }),
-                })
+                }))
             },
             nonce: &|_| nonce.cloned(),
             // A wait that never ends fails the test.
@@ -1349,7 +1422,7 @@ fn a_usage_error_is_exit_code_2_and_no_engine_is_exit_code_1() {
     let mut deps = Deps {
         attach: &|_| {
             attached.set(attached.get() + 1);
-            None
+            Ok(None)
         },
         nonce: &|_| None,
         sleep: &|_| {},
@@ -1378,10 +1451,10 @@ fn an_engine_that_does_not_answer_the_wake_is_exit_code_1_and_is_stopped() {
     let mut out = Vec::new();
     let mut deps = Deps {
         attach: &|_| {
-            Some(WakeEngine {
+            Ok(Some(WakeEngine {
                 engine: Engine::new(port, "t"),
                 stop: Some(Box::new(|| stopped.set(true))),
-            })
+            }))
         },
         nonce: &|_| None,
         sleep: &|_| {},
@@ -1413,7 +1486,7 @@ fn no_wake_counts_as_woken_that_the_typescript_counts_as_refused() {
         if case["engine"] == json!(false) {
             let mut out = Vec::new();
             let mut deps = Deps {
-                attach: &|_| None,
+                attach: &|_| Ok(None),
                 nonce: &|_| None,
                 sleep: &|_| {},
                 now: &|| 0.0,
