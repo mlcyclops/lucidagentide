@@ -25,7 +25,7 @@ use lucid_models::engine_discovery::EngineDiscovery;
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
 use serde_json::{Map, Value, json};
 
-use crate::attach::{Whose, await_engine, end_child, find_engine, first_engine};
+use crate::attach::{NotUp, Whose, await_engine, end_child, find_engine, first_engine};
 use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform};
 use crate::loopback::{Request, encode_component, send};
 use crate::repo::{Env, launcher_bun};
@@ -248,18 +248,20 @@ pub fn attach_here(
             stop: None,
         }));
     }
-    Ok(start_here(env, home, repo))
+    start_here(env, home, repo)
 }
 
 /// The headless engine of [`attach_here`], stopped again by its `stop`.
-fn start_here(env: &Env, home: &str, repo: &str) -> Option<WakeEngine<'static>> {
+fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'static>>, String> {
     let found = |d: EngineDiscovery| Engine {
         port: d.record.port,
         token: d.token,
     };
-    let root = engine_root_on_disk(env, home)?;
-    let plan = engine_spawn_here(env, repo)?;
-    let mut child = Command::new(&plan.spawn.cmd)
+    let (Some(root), Some(plan)) = (engine_root_on_disk(env, home), engine_spawn_here(env, repo))
+    else {
+        return Ok(None);
+    };
+    let Ok(mut child) = Command::new(&plan.spawn.cmd)
         .args(&plan.spawn.args)
         .current_dir(&plan.cwd)
         .env_clear()
@@ -270,19 +272,26 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Option<WakeEngine<'static>> 
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let Ok(engine) = await_engine(&mut child, &root, Whose::Any, crate::attach::START_WAIT) else {
-        end_child(&mut child);
-        return None;
+    else {
+        return Ok(None);
     };
-    let engine = found(engine);
+    let engine = match await_engine(&mut child, &root, Whose::Any, crate::attach::START_WAIT) {
+        Ok(engine) => found(engine),
+        Err(not_up) => {
+            end_child(&mut child);
+            return match not_up {
+                NotUp::Refused(why) => Err(why),
+                NotUp::Exited(_) | NotUp::TimedOut => Ok(None),
+            };
+        }
+    };
     let started = engine.clone();
-    Some(WakeEngine {
+    Ok(Some(WakeEngine {
         engine,
         stop: Some(Box::new(move || {
             shutdown_engine(&started, &mut child, SHUTDOWN_GRACE);
         })),
-    })
+    }))
 }
 
 /// The wake nonce of job `id` in the job store `file`, as the store holds it. `None` when the store

@@ -449,6 +449,8 @@ Deviations from the TypeScript:
 - A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
   full path (`data_root::relative_value`): a session that wants the engine does not start, and `job wake` starts no
   engine. No folder stands in for the one it names. The TypeScript reads the relative path from the working folder.
+- A headless engine the program started whose health reply it does not accept is ended at once: the session does not
+  start, and `job wake` exits 1. An engine that never answers is waited for as in the TypeScript.
 - A headless engine for a session is started without `BUN_OPTIONS`.
 - `job wake` keeps a started engine up for at most 24 hours and five minutes from when it starts to watch it,
   whatever caps and job ids the engine names.
