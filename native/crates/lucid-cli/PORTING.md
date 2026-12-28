@@ -109,7 +109,20 @@ The help text, and what `stats` prints for one session, are compared with files 
   The TypeScript launcher joins the two itself.
 - Newly refused, where the TypeScript starts: a data root (the folder that holds `omp-start`) that is not the user's
   own or that group or others may write to. `start_folder` then says `LUCID could not make its start folder ..., so
-  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`.
+  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`, and
+  for the user's own folder names the `chmod` that fixes it. A user whose umask lets the group write (`002`) may have
+  to run it once on a folder the desktop app made.
+- Newly refused, where the TypeScript starts: a folder above the data root (on its real path) that is neither the
+  user's nor root's, or that group or others may write to and that is not sticky.
+- Newly refused, where the TypeScript starts: a data root that is not an absolute path (a start root worked out from
+  a home folder that is not absolute).
+- Newly refused, where the TypeScript starts: more than one `--cwd` among omp's arguments.
+- A `LUCID_DATA_ROOT` that leads into `~/.omp` through a link is not used, like one named there; the TypeScript
+  compares the names only.
+- A folder of the user's own that is not an absolute path, as under a `HOME` that is not, has no `.env` that counts:
+  the TypeScript reads it from the working folder.
+- The start folder is kept only when reading it lists exactly `bunfig.toml` and `tsconfig.json`, also on a disk that
+  does not tell upper from lower case.
 - Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
   among omp's arguments names and whose env files set `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` or
   `PI_CONFIG_FILES` while the user does not. The TypeScript reads the workspace's env files only; here the workspace
@@ -129,7 +142,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   It is made with `mkdir`, which fails when the name is taken, and is set to mode 0700 whatever the umask is.
 - Env files are read as Bun 1.4.4 and 1.5.0 read them (`util.parseEnv`, Bun's `src/dotenv/env_loader.rs`); the cases
   in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
-  (`$constructor`) is filled with nothing here.
+  (`$constructor`), and that the file does not set, is filled as the TypeScript fills it, with the text of that
+  property (`filled_names` in `start.json`).
 - The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
   read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
   `assert_no_project_values` keep their platform argument.

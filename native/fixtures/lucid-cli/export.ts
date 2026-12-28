@@ -437,6 +437,9 @@ import { parseEnv } from "node:util";
       "K=x\n", "export K=x\n", "K = \"x\"\n", "K: x\n", "K:x\n", "K='x'\n", "K=`x`\n", "K=\n", "K=\"\"\n", "K=$EMPTY\n", "K=${HOME}\n", " \tK=x\n", "\uFEFFK=x\n", "#K=x\n", "K=x\r", "export\tK=x\n",
       "A=1\nK=x", "K=x\nK=\n", "K=\nK=x\n", "K=#x\n", "K= #x\n", "K=\n\"x\"\n", "A=\"\nK=x\n\"\n", "A='open\nK=x\n", "K\n=x\n", "exportK=x\n", "export export K=x\n", "K=$K\n", "K=$UNSET\n", "K=${UNSET}x\n",
       "K=' '\n", "K=\\\n", "A=1 K=x\n", "A=1;K=x\n", "K =x # c\n", "K=x=y\n", "\n\n\nK=x\n", "K=\"x\ny\"\n", "K.=x\n", "-K=x\n",
+      // A name every JavaScript object answers to, alone, beside a name that is not set, and as a name the file sets itself.
+      "K=$constructor\n", "K=${toString}\n", "K=$__proto__\n", "K=$hasOwnProperty$UNSET\n", "K=$valueOf\n", "K=${__lookupGetter__}\n", "K=$constructorx\n", "K=$Constructor\n",
+      "constructor=x\nK=$constructor\n", "toString=\nK=$toString\n", "__proto__=x\nK=$__proto__\n", "__proto__=\nK=${__proto__}\n",
     ];
     const projects: { files: Record<string, string>; env: Record<string, string>; platform: string }[] = [];
     for (const key of keys) for (const line of lines) projects.push({ files: { ".env": line.replaceAll("K", key) }, env: {}, platform: "linux" });
@@ -458,7 +461,7 @@ import { parseEnv } from "node:util";
     // startFolder keeps it ("kept"), puts a new one there ("made") or starts nothing ("refused"). Modes are decimal.
     type Entry = { name: string; kind: "file" | "link" | "dir" | "second_name"; text?: string; mode?: number };
     type Found = { kind: "dir" | "file" | "link" | "dangling"; mode?: number; entries?: Entry[] };
-    type Folder = { root: "dir" | "file" | "none"; root_mode?: number; found?: Found };
+    type Folder = { root: "dir" | "file" | "none"; root_mode?: number; parent_mode?: number; found?: Found };
     const good: Entry[] = [{ name: "bunfig.toml", kind: "file", text: "", mode: 0o600 }, { name: "tsconfig.json", kind: "file", text: "{}\n", mode: 0o600 }];
     const but = (i: number, e: Partial<Entry>): Entry[] => good.map((g, n) => (n === i ? { ...g, ...e } : g));
     const dir = (entries: Entry[], mode = 0o700): Folder => ({ root: "dir", found: { kind: "dir", mode, entries } });
@@ -472,6 +475,8 @@ import { parseEnv } from "node:util";
       dir(but(0, { kind: "link" })), dir(but(1, { kind: "link" })), dir(but(0, { kind: "second_name" })), dir(but(1, { kind: "second_name" })), dir(but(0, { kind: "dir" })), dir(but(1, { kind: "dir" })),
       { root: "dir", found: { kind: "file" } }, { root: "dir", found: { kind: "link" } }, { root: "dir", found: { kind: "dangling" } },
       ...[0o700, 0o755, 0o775, 0o777, 0o757, 0o770, 0o1777, 0o720, 0o702].flatMap((root_mode): Folder[] => [{ root: "dir", root_mode }, { ...dir(good), root_mode }, { ...dir(good, 0o755), root_mode }]),
+      // The folder above the data root: `parent_mode` is its mode.
+      ...[0o755, 0o775, 0o777, 0o1777, 0o1775, 0o702].flatMap((parent_mode): Folder[] => [{ root: "dir", parent_mode }, { ...dir(good), parent_mode }, { root: "none", parent_mode }]),
     ];
     const inode = (p: string): number | null => { try { return fs.lstatSync(p).ino; } catch { return null; } };
     const start_folders = folders.map((f, n) => {
@@ -492,11 +497,19 @@ import { parseEnv } from "node:util";
       if (f.found?.kind === "link") { const theirs = join(base, "theirs"); fs.mkdirSync(theirs, { mode: 0o700 }); fill(theirs, good); fs.chmodSync(theirs, 0o700); fs.symlinkSync(theirs, found); }
       if (f.found?.kind === "dangling") fs.symlinkSync(join(base, "nothing"), found);
       if (f.root_mode !== undefined) fs.chmodSync(root, f.root_mode);
+      if (f.parent_mode !== undefined) fs.chmodSync(base, f.parent_mode);
       const before = inode(found);
       const verdict = said(() => startFolder(root));
       const result = String(verdict).startsWith("StartFolderError: ") ? "refused" : before !== null && inode(found) === before ? "kept" : "made";
-      for (const p of [root, found]) { try { if (fs.lstatSync(p).isDirectory()) fs.chmodSync(p, 0o700); } catch { /* not there */ } } // so that the scratch folder can be removed
+      for (const p of [base, root, found]) { try { if (fs.lstatSync(p).isDirectory()) fs.chmodSync(p, 0o700); } catch { /* not there */ } } // so that the scratch folder can be removed
       return { ...f, result };
+    });
+    // What a name that every JavaScript object answers to is filled with, in the user's own env file `<T>/names/.env`.
+    const names = at("names");
+    const filled_names = [...Object.getOwnPropertyNames(Object.prototype).sort(), "length", "prototype", "name", "UNSET"].map((name) => {
+      put(join(names, ".env"), `PI_SHELL_PREFIX=<$${name}>\nPI_CONFIG_FILES=\${${name}}\n`);
+      const out = startEnv({ HOME: names, toString: "env", UNSET_ELSEWHERE: "1" });
+      return { name, prefix: out.PI_SHELL_PREFIX ?? null, files: out.PI_CONFIG_FILES ?? null };
     });
     const own = { file: "PI_SHELL_PREFIX=$P/${Q}x$NOPE${}$ ${R\nP=own\nQ=file\nCLAUDE_CODE_SHELL_PREFIX='$Q $R'\n", env: { HOME: home, R: "env", P: "env", BUN_OPTIONS: "--x" } };
     put(join(home, ".env"), own.file);
@@ -508,6 +521,7 @@ import { parseEnv } from "node:util";
       start_env: { ...own, out: startEnv(own.env) },
       project_values,
       start_folders,
+      filled_names,
     }, null, 1);
     writeFileSync(join(here, "start.json"), `${shown.replaceAll(T, "<T>")}\n`);
   } finally {
