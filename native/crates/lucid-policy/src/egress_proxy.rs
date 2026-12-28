@@ -223,12 +223,27 @@ pub fn live_decide(ctx: WhitelistContext) -> Decide {
 /// The decision for a normalized `host` a child asks for, over the given lists: [`decide_resolved`], and an allow
 /// stands only when `desktop/egress_policy.ts`, the gate of the session's own tools, allows the host too. That file
 /// takes a list entry as written: an entry of `allowHosts` or of the organization's `allowedHosts` opens the host it
-/// spells out, and a whitelist entry is an IPv4 address or block, a name or `*.name`.
+/// spells out, and a whitelist entry is an IPv4 address or block, a name or `*.name`. A whitelist entry that names the
+/// host only when read more loosely is left out, so the decision goes on to the next rule, as it does there.
 pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> EgressDecision {
     let url = if host.contains(':') {
         format!("https://[{host}]/")
     } else {
         format!("https://{host}/")
+    };
+    let loose =
+        |e: &WhitelistEntry| entry_applies(e, host, lists.ctx) && !matches_as_written(e, host);
+    let kept;
+    let lists = if lists.whitelist.entries.iter().any(loose) {
+        let mut whitelist = lists.whitelist.clone();
+        whitelist.entries.retain(|e| !loose(e));
+        kept = whitelist;
+        Lists {
+            whitelist: &kept,
+            ..lists
+        }
+    } else {
+        lists
     };
     let decision = decide_resolved(&url, lists, addresses);
     if decision.verdict == EgressVerdict::Allow && !tools_gate_allows(host, decision.via, lists) {

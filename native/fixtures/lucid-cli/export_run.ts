@@ -14,7 +14,7 @@
 //   - the sandbox is the real resolveBackend for Linux with a bwrap that is there or not, and the proxy a fixed port;
 //   - the engine is the real attachEngine with a discovery and an HTTP answer that are made up.
 // Paths are written as <repo>, <home>, <ws>, <start> and <bun>, the platform's name as <platform> (README.md).
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { plugin } from "bun";
@@ -30,8 +30,15 @@ interface Case {
   preflight?: string;
   /** Files of the fixture repo that are not there. */
   absent?: string[];
-  /** none: no bwrap on PATH. bwrap: a working one. required: none, and the managed policy requires one. */
-  sandbox?: "none" | "bwrap" | "required";
+  /** none: no bwrap on PATH. bwrap: a working one. broken: one that fails its probe. required, broken_required: as
+   *  none and broken, and the managed policy requires a sandbox. */
+  sandbox?: "none" | "bwrap" | "broken" | "required" | "broken_required";
+  /** omp's script names a shell instead of Bun, so omp is started by itself. */
+  plainOmp?: boolean;
+  /** Files of the workspace: path to text. */
+  files?: Record<string, string>;
+  /** How the child ends: its exit code (default 0), or "error" when it does not start. */
+  child?: number | "error";
   /** With bwrap: false when the proxy does not come up. */
   proxy?: boolean;
   /** The engine that answers the attach; absent: none is found and none starts. */
@@ -63,18 +70,49 @@ const CASES: Case[] = [
   { mode: "refused_sandbox_required", argv: [], exit: 1, sandbox: "required" },
   { mode: "sandbox_bwrap_proxy", argv: [], exit: 0, sandbox: "bwrap", proxy: true },
   { mode: "sandbox_bwrap_network_off", argv: [], exit: 0, sandbox: "bwrap", proxy: false },
+  { mode: "sandbox_bwrap_broken", argv: [], exit: 0, sandbox: "broken" },
+  { mode: "refused_sandbox_broken", argv: [], exit: 1, sandbox: "broken_required" },
+  { mode: "refused_sandbox_required_acp", argv: ["acp"], exit: 1, sandbox: "required" },
+  { mode: "refused_no_gate", argv: [], exit: 1, absent: ["harness/omp/security_extension.ts"] },
+  // The files that protect a session beside the gate, one in each mode.
+  { mode: "refused_missing_part", argv: [], exit: 1, absent: ["harness/omp/session_guard_extension.ts"] },
+  { mode: "refused_missing_part_acp", argv: ["acp"], exit: 1, absent: ["harness/omp/mcp_result_gate.ts"] },
+  { mode: "refused_missing_part_rpc", argv: ["--mode", "rpc"], exit: 1, absent: ["harness/omp/session_config.yml"] },
+  { mode: "refused_missing_part_attached", argv: [], exit: 1, absent: ["harness/omp/convenience_extensions.ts"], engine: HEADLESS },
+  { mode: "refused_isolate_no_overlay", argv: ["acp", "--isolate"], exit: 1, absent: ["harness/omp/acp_config.yml"] },
+  { mode: "refused_missing_browser_approval", argv: [], exit: 1, absent: ["harness/omp/browser_approval.yml"] },
+  { mode: "refused_missing_start_preload", argv: [], exit: 1, absent: ["harness/omp/start_preload.ts"] },
+  { mode: "refused_preflight_acp", argv: ["acp"], exit: 1, preflight: "scan timeout after 4000ms" },
+  { mode: "refused_preflight_rpc", argv: ["--mode", "rpc"], exit: 1, preflight: "scan timeout after 4000ms" },
+  { mode: "refused_project_env", argv: [], exit: 1, plainOmp: true, files: { ".env": "PI_SHELL_PREFIX=fixture\n" } },
+  { mode: "child_exit_3", argv: [], exit: 3, child: 3 },
+  { mode: "spawn_error", argv: [], exit: 127, child: "error" },
 ];
 const PROXY_PORT = 43128, ENGINE_PORT = 45990, CLIENT = "tui-0123456789abcdef";
+/** The files that decide what the golden files hold. Their git blob ids are recorded, and golden_run.rs compares
+ *  them with the checkout. */
+const SOURCES = [
+  "harness/launcher/lucid_acp.ts",
+  "harness/launcher/omp_start.ts",
+  "harness/launcher/tui_attach.ts",
+  "harness/omp/protection_refusal.ts",
+  "harness/runs/profiles.ts",
+  "harness/runs/sandbox_exec.ts",
+  "desktop/master_extensions.ts",
+  "desktop/omp_bin.ts",
+  "desktop/start_folder.ts",
+];
 
 const here = import.meta.dir;
 const checkout = join(here, "..", "..", "..");
-const [world, commit] = process.argv.slice(2);
+const [world, blobs, given_out] = process.argv.slice(2);
+/** Where the files are written: run/ beside this script, or for export_run.test.ts the folder it names. */
+const out = given_out ?? process.env.LUCID_EXPORT_RUN_OUT ?? join(here, "run");
 
 if (!world) {
-  // The staging commit the launcher is read at: where this branch left staging, or its head on staging itself.
-  const sha = [["merge-base", "HEAD", "origin/staging/rust-integration"], ["rev-parse", "HEAD"]]
-    .map((args) => Bun.spawnSync(["git", "-C", checkout, ...args]).stdout.toString().trim()).find((out) => /^[0-9a-f]{40}$/.test(out));
-  if (!sha) throw new Error("no commit: run this in a git checkout");
+  const ids = Bun.spawnSync(["git", "-C", checkout, "hash-object", ...SOURCES]).stdout.toString().trim().split("\n");
+  if (ids.length !== SOURCES.length || !ids.every((id) => /^[0-9a-f]{40}$/.test(id))) throw new Error("no blob ids: run this in a git checkout");
+  const read = JSON.stringify(Object.fromEntries(SOURCES.map((file, i) => [file, ids[i]])));
   // Not the temp folder: under /tmp the sandbox binds LUCID's own folders a second way, and the files would say so.
   const root = realpathSync(mkdtempSync(join(here, ".world-")));
   if (root.startsWith("/tmp/")) throw new Error("this checkout lies under /tmp: run the export in one that does not");
@@ -94,7 +132,7 @@ if (!world) {
       LUCID_BROWSER_URL: "http://127.0.0.1:9/inherited/browser",
       LUCID_GIT_URL: "http://127.0.0.1:9/inherited/git",
     };
-    const run = Bun.spawnSync([process.execPath, import.meta.path, root, sha], { env, cwd: join(root, "ws"), stdio: ["ignore", "inherit", "inherit"] });
+    const run = Bun.spawnSync([process.execPath, import.meta.path, root, read, out], { env, cwd: join(root, "ws"), stdio: ["ignore", "inherit", "inherit"] });
     if (run.exitCode !== 0) throw new Error(`the export stopped with exit ${run.exitCode}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -108,12 +146,12 @@ const start = join(home, "data", "omp-start"), bun = join(home, ".bun", "bin", "
 const given: Env = { ...process.env };
 
 /** The fixture repo: harness/omp of this checkout, and an omp installed as the Bun shim the package manager makes. */
-function makeRepo(absent: readonly string[]): void {
+function makeRepo(absent: readonly string[], plainOmp = false): void {
   rmSync(repo, { recursive: true, force: true });
   cpSync(join(checkout, "harness", "omp"), join(repo, "harness", "omp"), { recursive: true });
   const cli = join(repo, "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js");
   mkdirSync(dirname(cli), { recursive: true });
-  writeFileSync(cli, "#!/usr/bin/env bun\n", { mode: 0o755 });
+  writeFileSync(cli, plainOmp ? "#!/bin/sh\n" : "#!/usr/bin/env bun\n", { mode: 0o755 });
   mkdirSync(join(repo, "node_modules", ".bin"));
   symlinkSync("../@oh-my-pi/pi-coding-agent/dist/cli.js", join(repo, "node_modules", ".bin", "omp"));
   for (const file of absent) rmSync(join(repo, file));
@@ -162,10 +200,12 @@ const { attachEngine } = await import(join(checkout, "harness", "launcher", "tui
 const { resolveBackend } = await import(join(checkout, "harness", "runs", "sandbox_exec.ts"));
 if (L.repoRoot() !== repo) throw new Error(`the launcher's repo is ${L.repoRoot()}, not the fixture repo`);
 
-rmSync(join(here, "run"), { recursive: true, force: true });
-mkdirSync(join(here, "run"));
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
 for (const c of CASES) {
-  makeRepo(c.absent ?? []);
+  makeRepo(c.absent ?? [], c.plainOmp);
+  for (const file of readdirSync(ws)) rmSync(join(ws, file), { recursive: true });
+  for (const [file, text] of Object.entries(c.files ?? {})) writeFileSync(join(ws, file), text);
   for (const name of Object.keys(process.env)) if (!(name in given)) delete process.env[name]; // what the case before set
   process.chdir(ws);
   const calls: string[] = [];
@@ -188,9 +228,15 @@ for (const c of CASES) {
     spawnFn: (cmd: string, args: string[], o: { cwd: string; env: Env }) => {
       calls.push("spawn");
       spawn = { cmd, args, cwd: o.cwd, env: difference(given, o.env) };
-      return { on: (ev: string, cb: (code: number) => void) => { if (ev === "exit") queueMicrotask(() => cb(0)); } };
+      const [event, value] = c.child === "error" ? ["error", new Error("fixture spawn error")] : ["exit", c.child ?? 0];
+      return { on: (ev: string, cb: (arg: unknown) => void) => { if (ev === event) queueMicrotask(() => cb(value)); } };
     },
-    sandbox: resolveBackend({ platform: "linux", requireIsolation: c.sandbox === "required", which: () => c.sandbox === "bwrap", probe: () => true }),
+    sandbox: resolveBackend({
+      platform: "linux",
+      requireIsolation: c.sandbox === "required" || c.sandbox === "broken_required",
+      which: () => c.sandbox === "bwrap" || c.sandbox === "broken" || c.sandbox === "broken_required",
+      probe: () => c.sandbox === "bwrap",
+    }),
     proxyStart: async () => { calls.push("proxy"); return c.proxy ? { host: "127.0.0.1", httpPort: PROXY_PORT, httpProxyUrl: `http://127.0.0.1:${PROXY_PORT}` } : null; },
     stderr: (s: string) => { stderr += s; },
   };
@@ -216,7 +262,7 @@ for (const c of CASES) {
   if (exit !== c.exit) throw new Error(`${c.mode}: exit ${exit}, written for ${c.exit}\n${stderr}`);
   if (stderr && !stderr.endsWith("\n")) throw new Error(`${c.mode}: stderr does not end with a line end`);
   const golden = fixed({
-    source: { sha: commit, launcher: "harness/launcher/lucid_acp.ts", exporter: "native/fixtures/lucid-cli/export_run.ts" },
+    source: { exporter: "native/fixtures/lucid-cli/export_run.ts", blobs: JSON.parse(blobs!) },
     mode: c.mode,
     argv: c.argv,
     env: sorted(given),
@@ -227,6 +273,9 @@ for (const c of CASES) {
       sandbox: c.sandbox ?? "none",
       proxy: c.sandbox === "bwrap" && c.proxy ? PROXY_PORT : null,
       engine: reply ?? null,
+      plainOmp: c.plainOmp ?? false,
+      files: c.files ?? {},
+      child: c.child ?? 0,
     },
     calls,
     spawn,
@@ -235,5 +284,5 @@ for (const c of CASES) {
   });
   const text = `${JSON.stringify(golden, null, 1)}\n`;
   for (const path of [world, realpathSync(checkout), userInfo().homedir]) if (text.includes(path)) throw new Error(`${c.mode}: a path of this machine is in the file (${path})`);
-  writeFileSync(join(here, "run", `${c.mode}.json`), text);
+  writeFileSync(join(out, `${c.mode}.json`), text);
 }

@@ -1,10 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Increment P-TUI.1 (ADR-0868): `lucid tui` attaches to the engine.
+// Increment P-TUI.1 (ADR-0868), named P-CLI.1 since ADR-R012: lucid in a terminal attaches to the engine.
 //
 // Boots the REAL headless desktop/dev.ts engine with a scratch data root, then runs the REAL launcher
-// (`bun harness/launcher/lucid_acp.ts tui -p ...`, gate + scanner preflight included). omp is a scripted stand-in
+// (`bun harness/launcher/lucid_acp.ts tui -p ...`, gate + scanner preflight included; with LUCID_LAUNCHER_BIN set,
+// that program in its place, for example the Rust `lucid` at <repo>/bin/lucid). omp is a scripted stand-in
 // (LUCID_OMP_BIN) that loads the extensions the session names: it imports fleet_extension and lets it register its tools, then
 // its one "turn" calls fleet_status. The extension calls the engine on the TUI's channel (engineFetch, MAC + proof),
 // so the printed answer can only come from the engine. Then:
@@ -14,7 +15,8 @@
 //   [4] after the TUI exits its channel key is refused: the registration is gone
 //   [5] the engine stops cleanly
 //
-// Run with: bun run desktop/scripts/demo_p_tui_1.ts
+// Run with: bun run desktop/scripts/demo_p_cli_1.ts
+//           LUCID_LAUNCHER_BIN=<repo>/bin/lucid bun run desktop/scripts/demo_p_cli_1.ts
 
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,14 +30,19 @@ function assert(cond: unknown, msg: string): void {
   console.log("  \u2713 " + msg);
 }
 
-console.log("== #ADR-0868 P-TUI.1: lucid tui attaches to the engine ==\n");
+console.log("== #ADR-0868 P-CLI.1: lucid in a terminal attaches to the engine ==\n");
 if (process.platform === "win32") { console.log("  (POSIX demo: the scripted omp is a #! script)"); process.exit(0); }
 
 const repo = join(import.meta.dir, "..", "..");
+// The launcher under test: the program LUCID_LAUNCHER_BIN names, else the TypeScript launcher on Bun.
+const launcherBin = process.env.LUCID_LAUNCHER_BIN?.trim();
+const launcher = launcherBin ? [launcherBin] : ["bun", join(repo, "harness", "launcher", "lucid_acp.ts")];
+console.log(`  launcher: ${launcher.join(" ")}\n`);
 const dataRoot = mkdtempSync(join(tmpdir(), "lucid-tui1-"));
 const home = mkdtempSync(join(tmpdir(), "lucid-tui1-home-"));
 const workspace = mkdtempSync(join(tmpdir(), "lucid-tui1-ws-"));
-const out = join(dataRoot, "agent-report.json");
+// In the workspace: under bwrap /tmp is the sandbox's own, so a report written beside the data root would not reach this script.
+const out = join(workspace, "agent-report.json");
 
 // The scripted omp: load every extension the session names (omp_start.ts sessionArgs: --trusted-extension paths, then --lucid-extensions names), run one turn that calls fleet_status.
 const ompBin = join(dataRoot, "bin", "omp");
@@ -71,13 +78,14 @@ try {
   assert(disc && disc.pid === engine.pid, `the headless engine is up on ${enginePort} and published its discovery file`);
 
   console.log("\n[1] the real launcher attaches");
-  const tui = Bun.spawn(["bun", join(repo, "harness", "launcher", "lucid_acp.ts"), "tui", "-p", "what is my fleet doing?"], {
-    cwd: workspace, env: { ...baseEnv, LUCID_OMP_BIN: ompBin, LUCID_WELCOME: "off" }, stdout: "pipe", stderr: "pipe",
+  // A launcher that is not a Bun program has no Bun of its own to start the scripted omp on: it is told this one.
+  const tui = Bun.spawn([...launcher, "tui", "-p", "what is my fleet doing?"], {
+    cwd: workspace, env: { ...baseEnv, LUCID_OMP_BIN: ompBin, LUCID_WELCOME: "off", LUCID_BUN_BIN: process.env.LUCID_BUN_BIN ?? process.execPath }, stdout: "pipe", stderr: "pipe",
   });
   const [stdout, stderr, exit] = await Promise.all([new Response(tui.stdout).text(), new Response(tui.stderr).text(), tui.exited]);
   process.stdout.write(stdout.split("\n").map((l) => (l ? "    | " + l : l)).join("\n"));
-  process.stderr.write(stderr.split("\n").filter((l) => l.startsWith("[lucid tui]")).map((l) => "    | " + l + "\n").join(""));
-  assert(exit === 0, `lucid tui exited 0`);
+  process.stderr.write(stderr.split("\n").filter((l) => l.startsWith("[lucid tui]") || l.startsWith("[lucid]")).map((l) => "    | " + l + "\n").join(""));
+  assert(exit === 0, `lucid exited 0`);
   assert(existsSync(out), "the agent ran and wrote its report");
   const rep = JSON.parse(readFileSync(out, "utf8")) as { exts: string[]; text: string; isError: boolean; env: Record<string, string> };
   assert(rep.exts[0] === "security_extension.ts", `the gate is the first extension (${rep.exts[0]})`);
@@ -113,7 +121,7 @@ try {
   for (const d of [dataRoot, home, workspace]) rmSync(d, { recursive: true, force: true });
 }
 if (code === 0) {
-  console.log("\n[6] an engine lucid tui started stops itself once its last client is gone (a killed launcher too)");
+  console.log("\n[6] an engine lucid started stops itself once its last client is gone (a killed launcher too)");
   const root = mkdtempSync(join(tmpdir(), "lucid-tui1-own-"));
   const own = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...baseEnv, LUCID_DATA_ROOT: root, PORT: String(enginePort), LUCID_TUI_SPAWNED: "1" }, stdout: "ignore", stderr: "ignore" });
   const clientA = Bun.spawn(["sleep", "300"]);
@@ -136,6 +144,6 @@ if (code === 0) {
     for (const p of [own, clientA, clientB]) try { p.kill("SIGKILL"); } catch { /* gone */ }
     rmSync(root, { recursive: true, force: true });
   }
-  console.log("\nP-TUI.1 demo passed.");
+  console.log("\nP-CLI.1 demo passed.");
 }
 process.exit(code);

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use lucid_base::repo_root::join_path;
 use lucid_models::engine_discovery::EngineDiscovery;
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::attach::{NotUp, Whose, await_engine, end_child, find_engine, first_engine};
@@ -39,7 +40,7 @@ pub const HELP: &str = concat!(
 );
 
 /// The header that keeps these calls from counting as a desktop window, and its value.
-const CLIENT: (&str, &str) = ("x-lucid-client", "job-wake");
+pub(crate) const CLIENT: (&str, &str) = ("x-lucid-client", "job-wake");
 
 /// The most a started engine is kept up, counted from when this command starts to watch it: the caps
 /// and the ids of the jobs are the engine's word.
@@ -202,7 +203,8 @@ pub fn shutdown_engine(engine: &Engine, child: &mut Child, grace: Duration) -> S
         &Request {
             method: "POST",
             path: "/api/engine/shutdown",
-            headers: &[("x-lucid-token", &engine.token), CLIENT],
+            // The engine's front gate asks `content-type: application/json` of a POST.
+            headers: &headers(engine),
             body: None,
             timeout: grace,
         },
@@ -218,7 +220,6 @@ pub fn shutdown_engine(engine: &Engine, child: &mut Child, grace: Duration) -> S
         std::thread::sleep(Duration::from_millis(50));
     }
     end_child(child);
-    let _ = child.wait();
     Stopped::Killed
 }
 
@@ -265,8 +266,17 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
         port: d.record.port,
         token: d.token,
     };
-    let (Some(root), Some(plan)) = (engine_root_on_disk(env, home), engine_spawn_here(env, repo))
-    else {
+    let Some(root) = engine_root_on_disk(env, home) else {
+        return Ok(None);
+    };
+    // One more look, as `attachOrSpawnEngine` takes: another wake may have started an engine meanwhile.
+    if let Some(engine) = find_engine(&root)? {
+        return Ok(Some(WakeEngine {
+            engine: found(engine),
+            stop: None,
+        }));
+    }
+    let Some(plan) = engine_spawn_here(env, repo) else {
         return Ok(None);
     };
     let Ok(mut child) = Command::new(&plan.spawn.cmd)
@@ -302,30 +312,50 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
     }))
 }
 
+/// The members of a JSON object, each still as its text; the last of a repeated name counts.
+fn members(object: &RawValue) -> Option<HashMap<String, Box<RawValue>>> {
+    lucid_base::json::from_slice(object.get().as_bytes()).ok()
+}
+
 /// The wake nonce of job `id` in the job store `file`, as the store holds it. `None` when the store
 /// cannot be read or holds no such job or no nonce.
+///
+/// The store is taken as `JSON.parse` takes it. Only the values looked at are decoded, so a number
+/// that cannot be held here does no harm elsewhere; as the nonce it is null, which is what
+/// `JSON.stringify` sends for a number past a double.
 pub fn wake_nonce(file: &Path, id: &str) -> Option<Value> {
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    let jobs = match &raw {
-        Value::Array(list) => list,
-        Value::Object(store) => store.get("jobs")?.as_array()?,
-        _ => return None,
+    // Reading the store puts this character where JavaScript keeps half of one, so an id that holds it could
+    // name another job. The engine gives no job such an id.
+    if id.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let store: Box<RawValue> = lucid_base::json::from_slice(text.as_bytes()).ok()?;
+    let list = if store.get().starts_with('[') {
+        store
+    } else {
+        members(&store)?.remove("jobs")?
     };
-    let text = |job: &Value, key: &str| job.get(key).is_some_and(Value::is_string);
+    let jobs: Vec<Box<RawValue>> = lucid_base::json::from_slice(list.get().as_bytes()).ok()?;
+    let value = |raw: &RawValue| lucid_base::json::parse(raw.get()).unwrap_or(Value::Null);
+    let is_text = |v: Option<&Box<RawValue>>| v.is_some_and(|v| v.get().starts_with('"'));
     // What the engine takes for a job: the rest of the store's entries do not count.
-    let is_job = |job: &Value| {
+    let is_job = |job: &HashMap<String, Box<RawValue>>| {
         ["id", "name", "prompt", "cron"]
             .iter()
-            .all(|k| text(job, k))
+            .all(|k| is_text(job.get(*k)))
             && job
                 .get("target")
-                .is_some_and(|t| t.is_object() && text(t, "cwd"))
+                .and_then(|t| members(t))
+                .is_some_and(|t| is_text(t.get("cwd")))
     };
     jobs.iter()
-        .filter(|j| is_job(j))
-        .find(|j| j.get("id").and_then(Value::as_str) == Some(id))?
+        .filter_map(|j| members(j))
+        .filter(is_job)
+        .find(|j| j.get("id").is_some_and(|v| value(v).as_str() == Some(id)))?
         .get("wakeNonce")
-        .cloned()
+        .map(|v| value(v))
 }
 
 /// The job store: `LUCID_SCHEDULED_JOBS_FILE`, else `<home>/.omp/lucid-scheduled-jobs.json`.
@@ -769,6 +799,95 @@ mod tests {
         assert_eq!(wake_nonce(&file, "job_a"), None);
         assert_eq!(wake_nonce(&dir.join("missing.json"), "job_a"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_odd_value_in_one_job_does_not_lose_the_nonce_of_another() {
+        let dir = std::env::temp_dir().join(format!("lucid-cli-odd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let file = dir.join("jobs.json");
+        let job = |id: &str, name: &str, nonce: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"{name}","prompt":"p","cron":"c","target":{{"cwd":"/w"}},"wakeNonce":{nonce}}}"#
+            )
+        };
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for odd in [
+            job("job_b", r"cut \ud83d", r#""N2""#),
+            job("job_b", "n", "1e999"),
+            job("job_b", "n", &deep),
+        ] {
+            let store = format!(r#"{{"jobs":[{},{odd}]}}"#, job("job_a", "n", r#""N1""#));
+            std::fs::write(&file, store).expect("write");
+            assert_eq!(wake_nonce(&file, "job_a"), Some(json!("N1")), "{odd:.80}");
+        }
+        std::fs::write(&file, format!("[{}]", job("job_b", "n", "1e999"))).expect("write");
+        assert_eq!(wake_nonce(&file, "job_b"), Some(Value::Null));
+        // JavaScript keeps the half character of a stored id, so the replacement character is another id.
+        let half = job(r"job_a\ud800", "n", r#""N1""#);
+        for store in [
+            format!("[{half}]"),
+            format!(r#"{{"\ud800":1,"jobs":[{half}]}}"#),
+        ] {
+            std::fs::write(&file, &store).expect("write");
+            assert_eq!(wake_nonce(&file, "job_a\u{FFFD}"), None, "{store}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // An engine that published in the chosen folder after the first look is joined, not doubled.
+    #[test]
+    fn an_engine_already_in_the_chosen_folder_is_joined_before_one_is_started() {
+        use std::io::{BufRead as _, BufReader};
+        let home = std::env::temp_dir().join(format!("lucid-cli-again-{}", std::process::id()));
+        let at = home.to_string_lossy().into_owned();
+        // `/usr/bin/true` stands for a Bun whose engine never publishes anything.
+        let env = env(&[("HOME", &at), ("LUCID_BUN_BIN", "/usr/bin/true")]);
+        let settings = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        let app = home.join(settings).join("lucidagentide-desktop");
+        std::fs::create_dir_all(app).expect("app folder");
+        let root = engine_root_on_disk(&env, &at).expect("a root");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().expect("address").port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut head = BufReader::new(&stream).lines();
+                while head.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                let body = r#"{"ok":true,"nonce":"n1"}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let record = lucid_models::engine_discovery::EngineNonceRecord {
+            pid: std::process::id(),
+            port,
+            nonce: "n1".to_owned(),
+            version: "test".to_owned(),
+            flavor: "lucid".to_owned(),
+            started_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        };
+        let published = lucid_models::engine_discovery::EngineDiscovery {
+            record,
+            token: "TOK".to_owned(),
+        };
+        lucid_models::engine_discovery::write_discovery(
+            &lucid_models::engine_discovery::discovery_path(Path::new(&root), port),
+            &published,
+        )
+        .expect("published");
+        let joined = start_here(&env, &at, &at)
+            .expect("no refusal")
+            .expect("engine");
+        assert_eq!(joined.engine.port, port);
+        assert!(joined.stop.is_none(), "an engine was started");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

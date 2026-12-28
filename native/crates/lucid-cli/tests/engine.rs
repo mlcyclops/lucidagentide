@@ -1258,11 +1258,14 @@ fn session_beside_an_exiting_bun(root: &Scratch, env: &Env) -> (Result<bool, Str
     (attached.map(|a| a.is_some()), err)
 }
 
+/// `true` where both Linux and macOS have it.
+const TRUE: &str = "/usr/bin/true";
+
 /// A link to a program that exits and runs no engine, under the name of a Bun.
 fn exiting_bun(root: &Scratch, folder: &str) -> String {
     std::fs::create_dir_all(root.path(folder)).expect("folder");
     let bun = root.path(&format!("{folder}/bun"));
-    std::os::unix::fs::symlink("/bin/true", &bun).expect("link");
+    std::os::unix::fs::symlink(TRUE, &bun).expect("link");
     bun
 }
 
@@ -1271,7 +1274,7 @@ fn an_own_engine_that_exits_on_a_named_bun_or_one_from_path_ends_the_session() {
     let root = Scratch::new();
     exiting_bun(&root, "bin");
     for (name, value) in [
-        ("LUCID_BUN_BIN", "/bin/true".to_owned()),
+        ("LUCID_BUN_BIN", TRUE.to_owned()),
         ("PATH", root.path("bin")),
     ] {
         let env = env(&[("HOME", &root.path("home")), (name, &value)]);
@@ -1326,7 +1329,9 @@ fn a_health_check_that_times_out_once_is_judged_by_its_second_answer() {
 
 #[test]
 fn a_folder_variable_without_a_full_path_stops_the_session() {
-    for name in ["LUCID_DATA_ROOT", "XDG_CONFIG_HOME"] {
+    // macOS has no app data variable: its app data folder is under the home folder.
+    let app_data = (!cfg!(target_os = "macos")).then_some("XDG_CONFIG_HOME");
+    for name in std::iter::once("LUCID_DATA_ROOT").chain(app_data) {
         let root = Scratch::new();
         let env = env(&[(name, "data")]);
         let mut err = String::new();
@@ -1568,6 +1573,17 @@ fn a_dead_process_number_is_not_trusted_on_the_health_answer_alone() {
     );
 }
 
+/// The desktop app's data folder in `root`, whose home folder is `root/home`: on Linux under the
+/// `XDG_CONFIG_HOME` of these tests, `root/config`; macOS has it under the home folder.
+fn app_folder(root: &Scratch) -> PathBuf {
+    let base = if cfg!(target_os = "macos") {
+        "home/Library/Application Support"
+    } else {
+        "config"
+    };
+    root.0.join(base).join(lucid_cli::data_root::IDE_USER_DATA)
+}
+
 /// An app data folder whose discovery file names a dead process number while its engine still answers,
 /// and a made-up checkout in which starting an engine leaves the file `repo/started`.
 fn unseen_engine() -> (Scratch, Fake, Env, String) {
@@ -1577,10 +1593,7 @@ fn unseen_engine() -> (Scratch, Fake, Env, String) {
     let mut unseen = other.discovery(UI);
     unseen.record.pid = gone.id();
     gone.wait().expect("ended");
-    let app = root
-        .0
-        .join("config")
-        .join(lucid_cli::data_root::IDE_USER_DATA);
+    let app = app_folder(&root);
     std::fs::create_dir_all(&app).expect("app data");
     write_discovery(&discovery_path(&app, unseen.record.port), &unseen).expect("write");
     // As Bun, `/bin/sh` runs the file `run` of the repo.
@@ -1640,10 +1653,7 @@ fn an_answering_engine_with_an_unseen_process_gets_no_second_engine_for_a_wake()
 #[test]
 fn no_own_engine_is_started_beside_an_unseen_one_when_the_found_one_has_no_route() {
     let (root, _other, _, _) = unseen_engine();
-    let app = root
-        .0
-        .join("config")
-        .join(lucid_cli::data_root::IDE_USER_DATA);
+    let app = app_folder(&root);
     let foreign = Fake::new(|_| (404, "not found".to_owned()));
     let start = || panic!("an engine was started");
     let roots = [app.to_string_lossy().into_owned()];
@@ -1675,10 +1685,7 @@ fn a_started_engine_whose_health_reply_is_refused_is_ended_and_nothing_starts() 
     let engine = Fake::serve(|_| {
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n".to_vec()
     });
-    let app = root
-        .0
-        .join("config")
-        .join(lucid_cli::data_root::IDE_USER_DATA);
+    let app = app_folder(&root);
     std::fs::create_dir_all(&app).expect("app data");
     std::fs::create_dir_all(root.0.join("repo")).expect("repo");
     let mut record = engine.discovery(UI);
@@ -2283,6 +2290,54 @@ fn the_shutdown_is_posted_with_the_token_and_an_engine_that_exits_is_not_killed(
     );
     assert_eq!(seen[0].header("x-lucid-token"), Some("TOK"));
     assert_eq!(seen[0].header("x-lucid-client"), Some("job-wake"));
+}
+
+#[test]
+fn the_shutdown_passes_the_front_gate_that_asks_a_json_content_type_of_a_post() {
+    let dir = Scratch::new();
+    let asked = dir.path("asked");
+    let script = "while [ ! -e \"$0\" ]; do sleep 0.02; done; exit 0";
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", script, &asked])
+        .spawn()
+        .expect("a shell");
+    let engine = Fake::new(move |seen| {
+        if seen.header("content-type") != Some("application/json") {
+            return (403, "forbidden".to_owned());
+        }
+        std::fs::write(&asked, "x").expect("mark");
+        (200, json!({ "ok": true }).to_string())
+    });
+    let how = shutdown_engine(
+        &Engine::new(engine.port, "TOK"),
+        &mut child,
+        Duration::from_secs(2),
+    );
+    assert_eq!(how, Stopped::Shutdown);
+}
+
+// An engine counts an API request with the token as its window's, unless it carries this mark
+// (`isUiHeartbeat` in `desktop/job_wake.ts`).
+#[test]
+fn no_attach_request_counts_as_a_window_of_the_engine() {
+    let engine = Fake::new(|seen| {
+        if seen.path == "/api/cli/attach" {
+            (404, "not found".to_owned())
+        } else {
+            (200, attach_reply(Kind::Headless).to_string())
+        }
+    });
+    let (attached, _) = attach(Some(&engine.discovery(UI)), &no_start);
+    attached.expect("attached").detach();
+    let asked: Vec<Seen> = engine
+        .seen()
+        .into_iter()
+        .filter(|s| s.path.ends_with("/attach"))
+        .collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for seen in asked {
+        assert_eq!(seen.header("x-lucid-client"), Some("job-wake"), "{seen:?}");
+    }
 }
 
 #[test]

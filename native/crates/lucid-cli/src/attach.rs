@@ -38,7 +38,7 @@ use serde_json::Value;
 use crate::data_root::{
     dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
 };
-use crate::job::{SpawnPlan, engine_spawn_here};
+use crate::job::{CLIENT, SpawnPlan, engine_spawn_here};
 use crate::loopback::{Reply, Request, exchange, redirect_target, send};
 use crate::repo::Env;
 
@@ -47,9 +47,9 @@ const ROUTE: &str = "/api/cli/attach";
 /// The route's earlier path, tried when an engine answers 404 to [`ROUTE`].
 const OLD_ROUTE: &str = "/api/tui/attach";
 
-/// What starts each line: the TypeScript's bytes. ADR-R012 point 10 gives the new prefix to the change
-/// that joins the modes.
-const PREFIX: &str = "[lucid tui]";
+/// What starts each line: the TypeScript's bytes. The session puts its own prefix in their place when it
+/// prints them (ADR-R012 point 10, `run::live`).
+pub(crate) const PREFIX: &str = "[lucid tui]";
 
 /// How long a started engine has to publish its discovery file.
 pub const START_WAIT: Duration = Duration::from_secs(45);
@@ -351,9 +351,18 @@ impl Attached {
     }
 }
 
-/// Ask a process this program started to end. One that has ended is left alone: its number may be
-/// another process's by now.
+/// How long [`end_child`] waits for the process it asked to end.
+const END_WAIT: Duration = Duration::from_secs(10);
+
+/// Ask a process this program started to end, wait up to [`END_WAIT`] for it, and end it by force after
+/// that: none is left running, none stays in the process list.
 pub(crate) fn end_child(child: &mut Child) {
+    end_child_within(child, END_WAIT);
+}
+
+/// [`end_child`] with the time to wait. One that has ended is left alone: its number may be another
+/// process's by now.
+fn end_child_within(child: &mut Child, wait: Duration) {
     if !matches!(child.try_wait(), Ok(None)) {
         return;
     }
@@ -370,6 +379,15 @@ pub(crate) fn end_child(child: &mut Child) {
     #[cfg(not(unix))]
     {
         let _ = child.kill();
+    }
+    let deadline = Instant::now() + wait;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -702,10 +720,15 @@ impl fmt::Debug for EngineAttach {
 }
 
 /// The headers of every attach request. The token goes in a header, never in the address.
-fn headers(engine: &EngineDiscovery) -> [(&str, &str); 2] {
+///
+/// The client header is the wake's: it is the one value an engine does not count as a sign of its
+/// window. Without it a request to an engine started for a terminal, even one answered 404, holds
+/// that engine up for two more minutes.
+fn headers(engine: &EngineDiscovery) -> [(&str, &str); 3] {
     [
         ("content-type", "application/json"),
         ("x-lucid-token", &engine.token),
+        CLIENT,
     ]
 }
 
@@ -1029,6 +1052,40 @@ mod tests {
     }
 
     // harness/launcher/tui_attach.test.ts A5: the variable turns the attach off. The flag is argv's.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_process_is_waited_for_and_one_that_ignores_the_signal_is_ended_by_force() {
+        let mut child = Command::new("sleep").arg("10").spawn().expect("sleep");
+        let pid = i32::try_from(child.id())
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .expect("a pid");
+        end_child(&mut child);
+        // A process not waited for still takes the null signal.
+        assert!(
+            rustix::process::test_kill_process(pid).is_err(),
+            "still in the process list"
+        );
+
+        let script = "trap '' TERM; echo ready; exec sleep 10";
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a shell");
+        let mut ready = [0_u8; 6];
+        child
+            .stdout
+            .take()
+            .expect("piped")
+            .read_exact(&mut ready)
+            .expect("ready");
+        end_child_within(&mut child, Duration::from_millis(200));
+        let ended = child.try_wait().expect("asked").expect("ended");
+        let by = std::os::unix::process::ExitStatusExt::signal(&ended);
+        assert_eq!(by, Some(libc::SIGKILL));
+    }
+
     #[test]
     fn the_engine_is_wanted_unless_the_variable_says_otherwise() {
         assert!(!engine_off(&env(&[])));

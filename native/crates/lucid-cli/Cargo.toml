@@ -18,7 +18,7 @@ path = "src/main.rs"
 lucid-base.workspace = true
 # `lucid stats`: the session numbers are ported there.
 lucid-features.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 # The sandbox asks the managed policy whether isolation is required.
 lucid-policy.workspace = true
 # The engine's discovery file and its health check, for the attach and `job wake`.

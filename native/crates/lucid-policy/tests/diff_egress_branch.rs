@@ -228,7 +228,7 @@ fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() 
     );
     assert!(tally.wrong.is_empty(), "{}", Tally::shown(&tally.wrong));
     // The numbers of the fixture as generated: a change in either side's rules shows here.
-    assert_eq!(tally.counts(), (74_256, 40_260, 16_604, 0));
+    assert_eq!(tally.counts(), (83_538, 45_743, 18_348, 0));
 }
 
 /// The test above can fail: with the rules of this crate alone the same grid has targets the TypeScript refuses.
@@ -236,7 +236,7 @@ fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() 
 fn without_the_gate_of_the_session_tools_the_grid_has_looser_cases() {
     assert_eq!(
         grid("egress-ungated", Rules::CrateAlone).counts(),
-        (74_256, 39_650, 16_375, 665)
+        (83_538, 44_422, 18_149, 973)
     );
 }
 
@@ -586,6 +586,69 @@ const AS_WRITTEN: &[Case] = &[
         "10.1.2.3",
     ),
 ];
+
+/// The whitelist file with Allow all websites on and entries that name a target only when read loosely.
+const LOOSE: Option<&str> = Some("~github.com:443");
+
+/// One case of each rule where a whitelist entry that does not name the target as written is passed over, and the
+/// next rule decides on both sides.
+const FALLS_THROUGH: &[Case] = &[
+    ("an entry with a port", None, LOOSE, 0, "github.com"),
+    ("an entry that is a URL", None, LOOSE, 0, "allowed.example"),
+    (
+        "an entry with a port beside the same name as written",
+        None,
+        LOOSE,
+        0,
+        "pypi.org",
+    ),
+    (
+        "an entry with a port for an IPv6 address",
+        None,
+        LOOSE,
+        0,
+        "::1",
+    ),
+    (
+        "an entry with a port for a host the organization denies",
+        None,
+        LOOSE,
+        1,
+        "github.com",
+    ),
+    (
+        "an entry with a port for an always-ask host",
+        DANGER,
+        LOOSE,
+        0,
+        "pinned.example",
+    ),
+    (
+        "an entry with a port under a policy that forbids Allow all websites",
+        None,
+        LOOSE,
+        2,
+        "github.com",
+    ),
+    (
+        "an address entry in another notation",
+        None,
+        LOOSE,
+        0,
+        "192.168.0.5",
+    ),
+];
+
+#[test]
+fn a_whitelist_entry_read_loosely_lets_the_next_rule_decide() {
+    let all = fixture();
+    let dir = scratch("egress-falls-through");
+    for case in FALLS_THROUGH {
+        let (ts, rust) = both(&all, &dir, case);
+        assert_eq!(outcome(&rust), ts, "{}", case.0);
+    }
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
 
 /// What both sides say to a case of the fixture.
 fn both(all: &Value, dir: &Path, case: &Case) -> (String, ProxyDecision) {

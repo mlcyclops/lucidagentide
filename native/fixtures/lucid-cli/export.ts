@@ -353,7 +353,7 @@ try {
     if (last && last[1] === c - 1) last[1] = c; else unprinted.push([c, c]);
   }
   const labels = /const LABELS[^{]*\{([^}]*)\}/.exec(readFileSync(refusalSource, "utf8"))![1]!;
-  const names = [...labels.matchAll(/^\s*"?([\w.]+)"?:/gm)].map((m) => m[1]!);
+  const labelNames = [...labels.matchAll(/^\s*"?([\w.]+)"?:/gm)].map((m) => m[1]!);
   const cases: [string[], "absent" | "foreign" | "one of" | "silent"][] = [
     [[], "absent"], [["security_extension.ts"], "absent"], [["mcp_result_gate", "session_config.yml"], "absent"],
     [["mine.ts", "a\u001b[2Jb\u202e"], "foreign"], [["session_guard_extension"], "silent"],
@@ -361,7 +361,7 @@ try {
   ];
   writeFileSync(join(out, "refusal.json"), json({
     unprinted: unprinted.map(([from, to]) => `${from!.toString(16)}-${to!.toString(16)}`),
-    labels: names.map((n) => [n, partLabel(n)]),
+    labels: labelNames.map((n) => [n, partLabel(n)]),
     refusals: cases.map(([parts, why]) => ({ parts, why, text: protectionRefusal(parts, why) })),
   }));
 

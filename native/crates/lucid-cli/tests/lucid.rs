@@ -46,23 +46,11 @@ fn code(out: &Output) -> Option<i32> {
 fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
     let repo = repo();
     let cwd = scratch("delegate");
-    // The word the TypeScript launcher knows the explicit session by: still accepted, and what it is handed.
-    let old = "tui";
-    let modes: [&[&str]; 13] = [
-        &[],
-        &["session", "--model", "haiku", "two words"],
-        &[old, "--continue"],
-        &["--model", "haiku", "-p", "hi"],
-        &["acp", "--isolate"],
-        &["--mode", "rpc", "--resume", "s1"],
-        &["check"],
-        &["job", "wake", "j1"],
-        &["herd"],
+    let modes: [&[&str]; 4] = [
+        &["herd", "session"],
         &["browser-relay", "native-host"],
         &["kb", "search", "two words", "--limit", "3"],
         &["agent-firewall", "--conn", "c1"],
-        // Only the first word is the mode: a later `session` stays as it is.
-        &["session", "--session-id", "session"],
     ];
     for argv in modes {
         let out = lucid()
@@ -79,10 +67,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
             format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
             format!("{repo}/harness/launcher/lucid_acp.ts"),
         ];
-        expected.extend(argv.iter().enumerate().map(|(i, a)| {
-            let word = if i == 0 && *a == "session" { old } else { a };
-            word.to_owned()
-        }));
+        expected.extend(argv.iter().map(|a| (*a).to_owned()));
         expected.push("mark=kept".to_owned());
         // Bun reads flags from this variable too, so the child does not get it.
         expected.push("bun_options=unset".to_owned());
@@ -99,7 +84,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
 fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
     let empty = scratch("no-bun");
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("PATH", &empty)
         .output()
         .expect("run lucid");
@@ -115,7 +100,7 @@ fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
 #[test]
 fn a_bun_that_cannot_start_exits_127() {
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("LUCID_BUN_BIN", "/nonexistent/lucid-cli/bun")
         .output()
         .expect("run lucid");
@@ -164,7 +149,7 @@ fn exit_within(child: &mut Child, pid: Pid, within: Duration) -> Option<i32> {
 #[test]
 fn sigterm_and_sighup_are_passed_on_to_the_child() {
     for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
-        let (mut child, pid) = waiting(lucid().arg("session"));
+        let (mut child, pid) = waiting(lucid().arg("herd"));
         kill_process(pid, signal).expect("signal lucid");
         let status = child.wait().expect("wait");
         assert_eq!(status.code(), Some(exit), "{signal:?}");
@@ -174,7 +159,7 @@ fn sigterm_and_sighup_are_passed_on_to_the_child() {
 #[test]
 fn sigint_sent_to_lucid_alone_is_passed_on_when_stdin_is_not_a_terminal() {
     // What a program that started `lucid acp` does to stop it. No terminal sends the child the signal.
-    let (mut child, pid) = waiting(lucid().arg("acp"));
+    let (mut child, pid) = waiting(lucid().arg("kb"));
     kill_process(pid, Signal::INT).expect("signal lucid");
     assert_eq!(
         exit_within(&mut child, pid, Duration::from_secs(5)),
@@ -187,7 +172,7 @@ fn a_signal_that_was_ignored_at_the_start_stays_ignored_in_lucid_and_in_the_chil
     // As `nohup lucid ...` starts it: the shell sets SIGHUP to be ignored and becomes lucid.
     let mut nohup = Command::new("/bin/sh");
     nohup
-        .args(["-c", "trap '' HUP; exec \"$0\" session"])
+        .args(["-c", "trap '' HUP; exec \"$0\" herd"])
         .arg(env!("CARGO_BIN_EXE_lucid"));
     let (mut child, pid) = waiting(&mut nohup);
     kill_process(pid, Signal::HUP).expect("signal lucid");
@@ -208,7 +193,7 @@ fn a_signal_that_was_ignored_at_the_start_stays_ignored_in_lucid_and_in_the_chil
 #[test]
 fn a_child_that_a_signal_ended_gives_128_plus_the_signal() {
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("LUCID_BUN_BIN", FAKE_BUN)
         .env("FAKE_BUN_WAIT", "kill")
         .output()
@@ -222,7 +207,7 @@ fn lucid_started_through_a_link_runs_the_launcher_of_its_repo() {
     let link = dir.join("lucid");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_lucid"), &link).expect("link");
     let out = Command::new(&link)
-        .arg("check")
+        .arg("herd")
         .env("LUCID_BUN_BIN", FAKE_BUN)
         .output()
         .expect("run lucid");

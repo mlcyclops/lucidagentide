@@ -198,12 +198,12 @@ fn holds_token(name: &str) -> bool {
 }
 
 /// The absolute path of every `engine-discovery-*.json` in every folder of [`dirs_on_disk`], and of the
-/// temporary copies beside them. Each may hold an engine's token, so a sandbox hides them all from its
+/// temporary copies beside them. Each may hold an engine's token, so a sandbox hides those listed from its
 /// child. Only regular files are listed: an engine renames its file into place and never makes a link, so
 /// a link or a folder under such a name is not followed or covered. Owner, mode and text do not count.
 /// The folders of an empty environment are listed too, where an app that was started without these
-/// variables keeps its files. A folder that cannot be read adds none, and a file that appears later is
-/// not in the list.
+/// variables keeps its files. A folder that cannot be read adds none, and a file written or replaced
+/// after the call is not covered by it.
 pub fn discovery_files(env: &Env, home: &str) -> Vec<PathBuf> {
     let mut dirs = dirs_on_disk(env, home);
     for dir in dirs_on_disk(&Env::new(), home) {
