@@ -3,7 +3,7 @@
 
 //! The bwrap plan, run for real: a program starts inside it, the workspace can be written, and LUCID's own
 //! folder, the start folder and a folder outside the plan cannot. Skipped, with the reason printed, on a host
-//! where bwrap is missing or cannot build a sandbox.
+//! where bwrap is missing or cannot build a sandbox, except with `CI` set, where they fail.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ fn run(plan: &SandboxPlan) -> bool {
         .success()
 }
 
-/// The host's bubblewrap, or `None`, with the reason printed, where there is none that works.
+/// The host's bubblewrap, or `None`, with the reason printed, where there is none that works and `CI` is not set.
 #[expect(clippy::print_stderr, reason = "a skipped test says why")]
 fn bwrap() -> Option<lucid_cli::sandbox::BackendResolution> {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -48,6 +48,10 @@ fn bwrap() -> Option<lucid_cli::sandbox::BackendResolution> {
     if matches!(&resolution, Ok(r) if matches!(r.backend, Backend::Bwrap(_))) {
         return Some(resolution);
     }
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "no sandbox can be built on this CI machine ({resolution:?})"
+    );
     eprintln!(
         "skipped: bwrap is not on PATH or cannot build a sandbox on this host ({resolution:?})"
     );

@@ -565,6 +565,12 @@ fn sort_checks(all: &Value, found: &mut Differences) {
     let repo = install.repo();
     let home = install.at("home");
     let venv = "LucidAgentIDE/runtimes/scanner-venv/bin/python";
+    let mac = cfg!(target_os = "macos");
+    let (platform, app_data) = if mac {
+        ("darwin", "Library/Application Support")
+    } else {
+        ("linux", ".config")
+    };
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",
@@ -574,9 +580,9 @@ fn sort_checks(all: &Value, found: &mut Differences) {
         let files: Vec<String> = strings(&case["files"])
             .iter()
             .map(|file| match file.as_str() {
-                "bundled" => install.at(&format!("runtimes/python-linux-{arch}/bin/python3")),
+                "bundled" => install.at(&format!("runtimes/python-{platform}-{arch}/bin/python3")),
                 "sidecar venv" => install.at("repo/scanner-sidecar/.venv/bin/python"),
-                "home venv" => install.at(&format!("home/.config/{venv}")),
+                "home venv" => install.at(&format!("home/{app_data}/{venv}")),
                 "xdg venv" => install.at(&format!("xdg/{venv}")),
                 other => panic!("file kind {other}"),
             })
@@ -599,9 +605,27 @@ fn sort_checks(all: &Value, found: &mut Differences) {
         programs.push(install.at("pybin/python3"));
         let code = with_links(&programs, || check(&mut env, &repo, &home, &mut Vec::new()));
         let name = format!("check: {}", case["name"].as_str().expect("name"));
-        found.sort(name, (flag(case, "pass"), code == 0));
+        let theirs = MACOS_CHECKS
+            .iter()
+            .find(|(of, _)| mac && case["name"] == *of)
+            .map_or_else(|| flag(case, "pass"), |(_, pass)| *pass);
+        found.sort(name, (theirs, code == 0));
     }
 }
+
+/// The `checks` of the case file are what the TypeScript decides on Linux. On macOS its `userDataDir` does
+/// not read `XDG_CONFIG_HOME`, so these, which set it, are decided the other way.
+const MACOS_CHECKS: [(&str, bool); 3] = [
+    ("the app's venv under XDG_CONFIG_HOME", false),
+    (
+        "XDG_CONFIG_HOME set, the app's venv only under the home folder",
+        true,
+    ),
+    (
+        "XDG_CONFIG_HOME relative, the app's venv only under the home folder",
+        true,
+    ),
+];
 
 /// Which omp is found in the same made-up install.
 fn sort_omps(all: &Value, found: &mut Differences) {
