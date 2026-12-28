@@ -236,11 +236,27 @@ describe.skipIf(!box)("a real omp", () => {
     expect({ code, results: results.length }, err.slice(-2000)).toEqual({ code: 0, results: calls.length });
     return results;
   }
-  /** Writes where the caller runs and the daemon token it sees to `<marks>/<name>`. */
-  const look = (marks: string, name: string) => `{ ${PLACE}; cat "\${OMP_DAEMON_DIR:-$HOME/.omp/run/daemon}/token"; echo; } > ${marks}/${name}`;
+  /** Writes where the caller runs, the daemon token it sees and, for a service, its process and its daemon's to `<marks>/<name>`. */
+  const look = (marks: string, name: string) => `{ ${PLACE}; cat "\${OMP_DAEMON_DIR:-$HOME/.omp/run/daemon}/token"; echo; echo $$ $PPID; } > ${marks}/${name}`;
   const shell = (marks: string, name: string): Call => ["bash", { command: look(marks, name), i: "Looking" }];
-  const service = (marks: string, name: string, secs: number): Call => ["bash", { command: `${look(marks, name)}; echo it-is-up; sleep ${secs}`, name, ready: { log: "it-is-up", timeout: 30 }, i: "Serving" }];
+  const served: string[] = [];
+  const service = (marks: string, name: string, secs: number): Call => {
+    served.push(join(marks, name));
+    return ["bash", { command: `${look(marks, name)}; echo it-is-up; sleep ${secs}`, name, ready: { log: "it-is-up", timeout: 30 }, i: "Serving" }];
+  };
   const seen = (marks: string, name: string) => { const [ns, token] = readFileSync(join(marks, name), "utf8").split("\n"); return { ns, token }; };
+
+  // What `omp -p` serves outlives it, so the services and their daemons end here, while their folders are still there.
+  afterAll(async () => {
+    const pids = served.filter((f) => existsSync(f)).flatMap((f) => readFileSync(f, "utf8").trim().split("\n").at(-1)!.split(" ").map(Number));
+    // Only a process that is still omp's: an ended one's number may be another's by now.
+    const left = () => pids.filter((pid) => Bun.spawnSync(["ps", "-ww", "-o", "command=", "-p", String(pid)]).stdout.toString().includes("empty_bunfig.toml"));
+    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      for (const pid of left()) try { process.kill(pid, signal); } catch { /* it has ended */ }
+      for (let i = 0; i < 50 && left().length > 0; i++) await Bun.sleep(100);
+    }
+    expect(left()).toEqual([]);
+  });
 
   test.each(["the user's daemon first", "the contained session first"])("a service runs where its session runs: %s", async (order) => {
     const at = order.includes("user") ? "a" : "b";
@@ -271,7 +287,11 @@ describe.skipIf(!box)("a real omp", () => {
     writeFileSync(join(theirs, "token"), "host");
     const look: Call = ["bash", { command: `ls -A ${theirs}; echo listed; touch ${theirs}/daemon.sock`, i: "Looking" }];
     const said = await session(home, ws, true, [shell(ws, "shell"), service(ws, "inside", 1), look]);
-    expect(said[2]).toStartWith("listed");
+    // On Linux the folder is there and empty; on macOS it can be neither listed nor written to.
+    const [listing, touching] = said[2]!.split("listed");
+    if (MAC) for (const answer of [listing, touching]) expect(answer).toContain("Operation not permitted");
+    else expect(listing).toBe("");
+    expect(listing).not.toContain("token");
     expect(seen(ws, "inside").ns).toBe(seen(ws, "shell").ns!);
     expect(readdirSync(theirs)).toEqual(["token"]);
   });
