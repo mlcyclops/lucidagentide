@@ -157,14 +157,25 @@ pub struct Session<'a> {
 }
 
 /// Would omp start without LUCID's flags where the TypeScript puts them on? `bin` is a Bun script and
-/// there is no Bun: the TypeScript then starts it on the Bun it runs on itself. On Windows its shim is
-/// not read here at all.
+/// there is no Bun it can be started on: a `bun` that is `None`, an empty name, not an absolute path, or
+/// not a file this user can run. The TypeScript then starts it on the Bun it runs on itself. On Windows
+/// its shim is not read here at all.
 fn flags_lost(bin: &str, bun: Option<&str>) -> bool {
     if cfg!(windows) {
         Path::new(bin).with_extension("bunx").exists()
     } else {
-        bun.is_none() && shim_script(bin).is_some()
+        !bun_usable(bun) && shim_script(bin).is_some()
     }
+}
+
+/// May this start omp on `bun`? An absolute path to a file this user can run: `access(X_OK)`, the
+/// system's own answer, so a `noexec` mount and an access list count. A `None`, an empty name, a
+/// relative path and a path that names no runnable file are not one.
+fn bun_usable(bun: Option<&str>) -> bool {
+    bun.is_some_and(|b| {
+        let path = Path::new(b);
+        path.is_absolute() && path.is_file() && may_run(b)
+    })
 }
 
 /// The whole argv of a session: [`omp_launch`], then omp's own `args` with the folder it works in
@@ -311,13 +322,16 @@ mod tests {
         let acp = ["acp", "-e", "x"];
         assert_eq!(i.whole(bun, &acp), want["with_bun"]);
         assert_eq!(i.whole(bun, &["--model", "m"]), want["session_with_bun"]);
-        // The TypeScript's "no Bun" is an empty name.
-        assert_eq!(i.whole(Some(""), &acp), want["without_bun"]);
-        let none = i.dir.path("runtimes/none");
-        assert_eq!(
-            i.session(&i.shim, &i.env, Some(&none)),
-            want["bun_not_there"]
+        // A Bun that is not there, is not a file, or that this user cannot run is no Bun, and a Bun script
+        // with no Bun is not started. The TypeScript starts it on the Bun it runs on; the Rust refuses.
+        let no_bun = Value::from(
+            "StartFolderError: LUCID did not start the agent: omp is a Bun script, and there is no Bun to start it on with LUCID's flags. Set LUCID_BUN_BIN to Bun's absolute path.",
         );
+        assert_eq!(i.session(&i.shim, &i.env, Some("")), no_bun);
+        let none = i.dir.path("runtimes/none");
+        assert_eq!(i.session(&i.shim, &i.env, Some(&none)), no_bun);
+        let not_a_file = i.dir.dir("runtimes/not-a-file");
+        assert_eq!(i.session(&i.shim, &i.env, Some(&not_a_file)), no_bun);
         assert_eq!(i.session(&i.plain, &i.env, bun), want["not_a_shim"]);
         let with_bom = i
             .dir
@@ -325,14 +339,13 @@ mod tests {
         assert_eq!(i.session(&with_bom, &i.env, bun), want["script_with_bom"]);
 
         i.dir.file("ws/.env", "OMP_SHELL_PREFIX=theirs\n", 0o644);
-        assert_eq!(
-            i.session(&i.shim, &i.env, Some("")),
-            want["project_names_the_shell"]
-        );
+        // The Bun-script refusal comes before the project's env files are read, so a Bun script with no
+        // Bun is refused for the Bun, not for the env file.
+        assert_eq!(i.session(&i.shim, &i.env, Some("")), no_bun);
         assert_eq!(i.session(&i.shim, &i.env, bun), want["project_with_bun"]);
         let mut mine = i.env.clone();
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
-        assert_eq!(i.session(&i.shim, &mine, Some("")), want["user_named_it"]);
+        assert_eq!(i.session(&i.shim, &mine, Some("")), no_bun);
 
         let program = join_path(&[&i.repo, "harness", "omp", "omp_bun"]);
         chmod(&program, 0o644);
@@ -462,8 +475,8 @@ mod tests {
         let file = i
             .dir
             .file("other-project/.env", "OMP_SHELL_PREFIX=theirs\n", 0o644);
-        let start = |bun, args: &[&str]| {
-            omp_session_launch(&i.start(&i.shim, &i.env, bun), args).map_err(|e| e.to_string())
+        let start = |bin: &str, bun, args: &[&str]| {
+            omp_session_launch(&i.start(bin, &i.env, bun), args).map_err(|e| e.to_string())
         };
         let refusal = format!(
             "LUCID did not start the agent: the project's file {file} sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
@@ -474,22 +487,28 @@ mod tests {
             &["--cwd", "../other-project", "hi"],
             &["--cwd=../other-project"],
         ];
-        // No Bun that can be used: omp starts as it is.
+        // No Bun that can be used. A Bun-script omp with no Bun is refused for the Bun before the folder
+        // is read, so this uses a launcher that is no Bun script: it starts as it is, and the check reads
+        // the folder a `--cwd` names.
         let no_bun = Some("");
         for args in named {
-            assert_eq!(start(no_bun, args), Err(refusal.clone()), "{args:?}");
+            assert_eq!(
+                start(&i.plain, no_bun, args),
+                Err(refusal.clone()),
+                "{args:?}"
+            );
             // On LUCID's Bun omp reads no env file by itself, so any folder is taken.
-            let on_bun = start(Some(&i.bun), args).expect("launch");
+            let on_bun = start(&i.shim, Some(&i.bun), args).expect("launch");
             assert_eq!(on_bun[0], i.bun, "{args:?}");
         }
         // A folder that is not named is not read.
-        let clean = start(no_bun, &["--cwd", "sub", "hi"]).expect("launch");
+        let clean = start(&i.plain, no_bun, &["--cwd", "sub", "hi"]).expect("launch");
         let sub = format!("{}/sub", i.ws);
-        assert_eq!(clean, [i.shim.as_str(), "--cwd", &sub, "hi"]);
+        assert_eq!(clean, [i.plain.as_str(), "--cwd", &sub, "hi"]);
         let mut mine = i.env.clone();
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
-        let users = omp_session_launch(&i.start(&i.shim, &mine, no_bun), &["--cwd", &other]);
-        assert_eq!(users.expect("launch")[0], i.shim);
+        let users = omp_session_launch(&i.start(&i.plain, &mine, no_bun), &["--cwd", &other]);
+        assert_eq!(users.expect("launch")[0], i.plain);
     }
 
     // omp takes the last `--cwd`, and only the first is made absolute: with more than one, the folder that is
@@ -512,13 +531,14 @@ mod tests {
                 assert_eq!(said, refusal, "{args:?}");
             }
         }
-        // One is taken, and what omp gets holds no relative folder.
+        // One is taken, and what omp gets holds no relative folder. A launcher that is no Bun script
+        // starts with no Bun, so this uses one: a Bun-script omp with no Bun is refused before the args.
         let once = omp_session_launch(
-            &i.start(&i.shim, &i.env, Some("")),
+            &i.start(&i.plain, &i.env, Some("")),
             &["--cwd", "../x", "hi"],
         );
         let x = format!("{}/x", i.dir.root());
-        assert_eq!(once.expect("launch"), [i.shim.as_str(), "--cwd", &x, "hi"]);
+        assert_eq!(once.expect("launch"), [i.plain.as_str(), "--cwd", &x, "hi"]);
     }
 
     // The TypeScript has a Bun of its own to fall back on, so it starts a Bun-script omp with the flags.
@@ -534,6 +554,26 @@ mod tests {
         );
         // A launcher that is no Bun script needs none.
         assert_eq!(session(&i.plain).expect("launch")[0], i.plain);
+    }
+
+    // A LUCID_BUN_BIN that names no file is no Bun, also when its folder holds a `bun` that runs.
+    #[test]
+    fn a_bun_bin_that_names_no_runnable_file_is_no_bun() {
+        let i = Install::new();
+        // A folder that holds a runnable `bun`, and a `LUCID_BUN_BIN` that names a file not there in it.
+        let folder = i.dir.dir("home/.bun/bin");
+        let found = i.dir.file("home/.bun/bin/bun", "", 0o755);
+        let missing = join_path(&[&folder, "nope"]);
+        assert!(!std::path::Path::new(&missing).exists());
+        let refusal = "LUCID did not start the agent: omp is a Bun script, and there is no Bun to start it on with LUCID's flags. Set LUCID_BUN_BIN to Bun's absolute path.";
+        let said = omp_session_launch::<&str>(&i.start(&i.shim, &i.env, Some(&missing)), &[])
+            .expect_err("refused")
+            .to_string();
+        assert_eq!(said, refusal);
+        // The `bun` in that folder is a real, runnable file: named, it starts omp with the flags.
+        let on_bun =
+            omp_session_launch(&i.start(&i.shim, &i.env, Some(&found)), &["acp"]).expect("launch");
+        assert_eq!(on_bun[0], found);
     }
 
     // The mode of a file and the answer of the system, on any host.
