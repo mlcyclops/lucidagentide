@@ -431,8 +431,18 @@ Deviations from the TypeScript:
   reads `desktop/cli_attach.ts`, `desktop/master_extensions.ts` and the two channel constants and fails when the list
   differs from what they send.
 - A discovery file whose process number is dead is never trusted on the health answer. The file is removed only when
-  the answer is wrong too. When it answers and no other engine is found, the session starts without one and `job
-  wake` exits 1, both saying why, and no engine is started. The TypeScript attaches to it.
+  the answer is wrong too. When it answers and no other engine is found, the session does not start and `job
+  wake` exits 1, both saying why, and no engine is started. The TypeScript attaches to it. The same holds for an
+  engine whose health reply only this program refuses.
+- The session does not start where an engine answered that the TypeScript might attach to and this program does not:
+  its process is not visible, or its reply is one this program cannot read (an HTTP reply its reader refuses, a
+  redirect, a body that starts as a JSON object and is not taken as JSON, capabilities as a list). `attach_here` and
+  `attach_engine` return the sentence as `Err`; the caller prints it and exits 1. It names the reason, the discovery
+  file and `--no-engine`. A reply the reader refuses stops the start also when Bun would refuse it too, since the two
+  cannot be told apart. No engine, a 404 on both paths, a refusing status and a reply that is off-shape for both
+  leave the session unattached or give it an own engine, as before.
+- Before an own engine replaces one that answered 404, the discovery folders are walked again, past the verified
+  engine: beside one that cannot be used no engine is started, and the session does not start.
 - A `LUCID_DATA_ROOT`, app data variable (`XDG_CONFIG_HOME` on Linux, `APPDATA` on Windows) or home folder without a
   full path (`data_root::relative_value`): no folder stands in for the one it names, `job wake` starts no engine, and a
   session that finds no running engine in the folders with a full path starts none and says so in one line. The
@@ -455,9 +465,9 @@ Deviations from the TypeScript:
   TypeScript, a `running` or `jobs` of the wrong type, or a null in `jobs`, ends it that way.
 - `data_root::discovery_files` lists the regular files `engine-discovery-*.json` of the searched and the default
   folders, and the `.json.tmp-*` copies a cut-off write leaves, for a sandbox to hide.
-- Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
+- Capabilities that are a list and not an object stop the session's start. The TypeScript takes a list as "nothing
   is on".
-- A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
+- A reply that is not JSON and does not start as an object: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
   message of its JSON parser.
 - A failed request carries the message of the system's error, where the TypeScript's carries Bun's.
 - A started engine that a signal ended: `the headless engine exited (by a signal)`. The TypeScript keeps waiting
