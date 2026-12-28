@@ -79,13 +79,24 @@ fn tmp_folder(p: &str) -> Option<String> {
     (!name.is_empty()).then(|| format!("/tmp/{name}"))
 }
 
+/// Whether the sandbox already shows the folder `p` at that name: a mount of `shown` holds it by path parts, and
+/// holds its real path by its own real path, so no link leads out of it.
+fn visible(p: &str, shown: &[&str]) -> bool {
+    let real = real_or(p);
+    shown
+        .iter()
+        .any(|m| Path::new(p).starts_with(m) && Path::new(&real).starts_with(real_or(m)))
+}
+
 /// The plan that runs `argv` inside the bubblewrap at `program` (`BwrapBackend.wrap`).
 pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
     let (home, workspace) = (ctx.home.as_str(), ctx.workspace.as_str());
     let mounted = [
         "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, workspace,
     ];
-    let (after_home, after_workspace) =
+    // LUCID's folders as the TypeScript has them, and with the folders only this program adds.
+    let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace);
+    let (mut after_home, after_workspace) =
         read_only_roots(&kept_read_only(argv, ctx), home, workspace);
     // The arguments as written plus the real path of the program, so a link that leads outside the mounts is
     // still visible. A path that is not on this host is not an error.
@@ -110,14 +121,27 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         "/tmp",
     ]);
     // An AppImage runs from a folder in /tmp. A folder of the new /tmp could be renamed, a mount cannot.
-    for p in unique(after_home.roots.iter().filter_map(|p| tmp_folder(p))) {
-        put(&["--ro-bind", &p, &p]);
+    let tmp = unique(ts_after_home.roots.iter().filter_map(|p| tmp_folder(p)));
+    for p in &tmp {
+        put(&["--ro-bind", p, p]);
     }
     for system in ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc"] {
         put(&["--ro-bind-try", system, system]);
     }
+    let host_binds = bwrap_host_binds(&host_paths, &mounted);
+    // A folder only this program adds never shows more of /tmp than the TypeScript's plan does.
+    let shown: Vec<&str> = mounted
+        .into_iter()
+        .chain(tmp.iter().map(String::as_str))
+        .chain(host_binds.iter().skip(1).step_by(3).map(String::as_str))
+        .chain(ctx.start_folder.as_deref().filter(|s| !s.is_empty()))
+        .collect();
+    let in_tmp = |p: &str| Path::new(p).starts_with("/tmp");
+    after_home.roots.retain(|p| {
+        ts_after_home.roots.contains(p) || !(in_tmp(p) || in_tmp(&real_or(p))) || visible(p, &shown)
+    });
     // Before the writable mounts, so a workspace inside the install folder stays writable: the later mount wins.
-    opts.extend(bwrap_host_binds(&host_paths, &mounted));
+    opts.extend(host_binds);
     opts.extend(["--bind-try", home, home].map(str::to_owned));
     // Not -try: without LUCID's own folders there is no session.
     opts.extend(own(&after_home));

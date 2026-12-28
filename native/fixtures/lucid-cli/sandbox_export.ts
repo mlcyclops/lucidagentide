@@ -79,6 +79,18 @@ export async function sandboxGolden(): Promise<string> {
       }
     }
   }
+  // A home folder under /tmp, which the plan replaces with an empty one: a program inside it, and one in a folder
+  // beside it whose name goes on with a backslash, which is another folder's name and not a part of the home folder.
+  const tmpHome = "/tmp/lucid-golden/home/u";
+  const tmpCtx = { workspace: ws, home: tmpHome, startFolder: `${tmpHome}/start`, installRoots: [repo] };
+  for (const platform of ["linux", "darwin"]) {
+    const resolution = sb.resolveBackend({ platform, requireIsolation: false, which: () => true, probe: () => true, locate: () => null });
+    for (const argv of [[`${tmpHome}/.bun/bin/omp`, "acp"], [`${tmpHome}\\x/bin/omp`, "acp"]]) {
+      const caps = PROFILE_CAPS["trusted-local"];
+      const d = sb.wrapForProfile({ argv, caps, ctx: { ...tmpCtx, proxy: undefined }, resolution });
+      decisions.push({ platform, requireIsolation: false, host: "working", onPath: true, works: true, profile: "trusted-local", caps, ctx: tmpCtx, proxy: null, argv, backend: resolution.ok ? resolution.backend.name : null, decision: d });
+    }
+  }
   const disclosure = Object.fromEntries(["linux", "darwin", "win32"].map((p) => [p, sb.sandboxDisclosure(p)]));
   const refusals = [
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
