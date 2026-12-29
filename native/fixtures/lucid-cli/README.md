@@ -85,6 +85,8 @@ A reader replaces the longer path first: the start folder and the Bun lie inside
 | --- | --- | --- |
 | `session_bare` | `lucid` | defaults: probe passes, no bwrap, no engine |
 | `session_prompt` | `lucid -p x` | defaults |
+| `session_word` | `lucid session -p x` | defaults |
+| `session_old_word` | `lucid tui -p x` | defaults; the first line on stderr is the notice about the word |
 | `session_resume` | `lucid --resume fixture-session` | defaults |
 | `session_session_id` | `lucid --session-id fixture-session` | defaults |
 | `session_continue` | `lucid -c` | defaults |
