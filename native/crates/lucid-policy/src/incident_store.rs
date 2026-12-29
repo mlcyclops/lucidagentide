@@ -486,7 +486,7 @@ pub fn record_incident(
         input: stored_input(input),
     };
     let meta = persist(dir, &rec).ok()?;
-    prune(dir);
+    prune_incidents(dir, &mut list_incidents(Some(dir)));
     Some(meta)
 }
 
@@ -568,8 +568,11 @@ pub fn update_incident(
     persist(dir, &rec).ok()
 }
 
-fn prune(dir: &Path) {
-    for old in list_incidents(Some(dir)).into_iter().skip(INCIDENT_KEEP) {
+/// Delete what `listed`, the [`list_incidents`] of `dir`, has beyond the newest [`INCIDENT_KEEP`], and drop it from
+/// `listed`. Only those records are touched: one written since the folder was read stays. A file that cannot be
+/// deleted is left.
+pub fn prune_incidents(dir: &Path, listed: &mut Vec<IncidentMeta>) {
+    for old in listed.drain(listed.len().min(INCIDENT_KEEP)..) {
         for ext in [".json", ".md"] {
             let _ = std::fs::remove_file(dir.join(format!("{}{ext}", old.id)));
         }

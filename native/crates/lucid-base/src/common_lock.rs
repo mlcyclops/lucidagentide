@@ -9,6 +9,9 @@
 //! lock to clean up, and so no moment in which two launches both clean up and both win. TypeScript takes it through
 //! `SQLite`, which locks fixed bytes of the file (`fcntl` on Linux and macOS, `LockFileEx` on Windows). This side uses the
 //! same call: on all bytes with `fcntl`, on those fixed bytes on Windows, where a lock also stops others from reading.
+//! A group that several processes write safely together is also held shared ([`group_lock_shared`]), by a read lock on
+//! the same bytes; only this side takes such a lock. It also tells its holder whether another one of its kind was there
+//! ([`FileLock::joined`]), which a try of `SQLite` for the file never counts as.
 //!
 //! - Never delete a lock file: a second file under the same name is a second lock.
 //! - Never open a held lock file elsewhere in the holding process.
@@ -43,8 +46,18 @@ const CALLERS_MAX: usize = 32;
 #[derive(Debug)]
 pub struct FileLock {
     file: Option<File>,
+    joined: bool,
     #[cfg(unix)]
     id: (u64, u64),
+}
+
+/// Who may hold the lock at the same time.
+#[derive(Debug, Clone, Copy)]
+enum Holders {
+    /// Nobody else.
+    One,
+    /// Others that take it in this way.
+    Many,
 }
 
 /// The files this process has locked. `fcntl` locks belong to the process: a second one on the same file would succeed,
@@ -62,11 +75,15 @@ impl FileLock {
     /// Another thread panicked in here before.
     #[cfg(unix)]
     pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
-        Self::acquire(path, open)
+        Self::acquire(path, Holders::One, open)
     }
 
     #[cfg(unix)]
-    fn acquire(path: &Path, open: fn(&Path) -> io::Result<File>) -> io::Result<Option<Self>> {
+    fn acquire(
+        path: &Path,
+        holders: Holders,
+        open: fn(&Path) -> io::Result<File>,
+    ) -> io::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, fcntl_lock};
         use rustix::io::Errno;
         use std::os::unix::fs::MetadataExt;
@@ -84,15 +101,22 @@ impl FileLock {
                 "the lock file is not a regular file",
             ));
         }
-        match fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
+        let lock = match holders {
+            Holders::One => FlockOperation::NonBlockingLockExclusive,
+            Holders::Many => FlockOperation::NonBlockingLockShared,
+        };
+        match fcntl_lock(&file, lock) {
             Ok(()) => {}
             Err(Errno::AGAIN | Errno::ACCESS) => return Ok(None),
             Err(e) => return Err(e.into()),
         }
+        // Asked with the lock held: a holder that is there now has had it since before this one took it.
+        let joined = matches!(holders, Holders::Many) && another_has_the_first_byte(&file)?;
         let id = (m.dev(), m.ino());
         held.push(id);
         Ok(Some(Self {
             file: Some(file),
+            joined,
             id,
         }))
     }
@@ -103,14 +127,54 @@ impl FileLock {
     /// The file cannot be created, opened or locked.
     #[cfg(windows)]
     pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
+        Self::acquire(path, Holders::One)
+    }
+
+    #[cfg(windows)]
+    fn acquire(path: &Path, holders: Holders) -> io::Result<Option<Self>> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
-        Ok(lock_sqlite_bytes(&file)?.then_some(Self { file: Some(file) }))
+        if !lock_bytes(&file, SQLITE_BYTES, holders)? {
+            return Ok(None);
+        }
+        // From here on, dropping it unlocks.
+        let mut lock = Self {
+            file: Some(file),
+            joined: false,
+        };
+        if let (Holders::Many, Some(file)) = (holders, &lock.file) {
+            let Some(joined) = join(file)? else {
+                return Ok(None);
+            };
+            lock.joined = joined;
+        }
+        Ok(Some(lock))
     }
+
+    /// For a lock of [`group_lock_shared`]: whether another one held the group shared when this one took it, and so has
+    /// held it since before. False for every other lock.
+    #[must_use]
+    pub fn joined(&self) -> bool {
+        self.joined
+    }
+}
+
+/// Whether another process has a lock on the first byte of the file. `SQLite` never locks that one, so such a holder is
+/// no try of `desktop/common_lock.ts`: it has locked all bytes, as this side does.
+#[cfg(unix)]
+fn another_has_the_first_byte(file: &File) -> io::Result<bool> {
+    use rustix::process::{Flock, FlockType, fcntl_getlk};
+
+    let alone = Flock {
+        start: 0,
+        length: 1,
+        ..Flock::from(FlockType::WriteLock)
+    };
+    Ok(fcntl_getlk(file, &alone)?.is_some())
 }
 
 #[cfg(unix)]
@@ -125,18 +189,43 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Where the bytes `SQLite` uses for its own locks begin.
+/// Bytes of a file, from an offset on, that are locked together.
 #[cfg(windows)]
-fn sqlite_bytes() -> windows_sys::Win32::System::IO::OVERLAPPED {
-    use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
-    OVERLAPPED {
-        Anonymous: OVERLAPPED_0 {
-            Anonymous: OVERLAPPED_0_0 {
-                Offset: 0x4000_0000,
-                OffsetHigh: 0,
+#[derive(Debug, Clone, Copy)]
+struct Bytes {
+    from: u32,
+    count: u32,
+}
+
+/// The bytes `SQLite` uses for its own locks: `PENDING_BYTE` and the 511 after it. Not the whole file: Windows would then
+/// refuse `SQLite` the read of the header with which it opens the file.
+#[cfg(windows)]
+const SQLITE_BYTES: Bytes = Bytes {
+    from: 0x4000_0000,
+    count: 512,
+};
+
+/// The byte after them, which `SQLite` never locks. Every holder of a shared lock locks it as well, so it shows the next
+/// one that somebody is there.
+#[cfg(windows)]
+const HOLDERS_BYTE: Bytes = Bytes {
+    from: 0x4000_0200,
+    count: 1,
+};
+
+#[cfg(windows)]
+impl Bytes {
+    fn at(self) -> windows_sys::Win32::System::IO::OVERLAPPED {
+        use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
+        OVERLAPPED {
+            Anonymous: OVERLAPPED_0 {
+                Anonymous: OVERLAPPED_0_0 {
+                    Offset: self.from,
+                    OffsetHigh: 0,
+                },
             },
-        },
-        ..OVERLAPPED::default()
+            ..OVERLAPPED::default()
+        }
     }
 }
 
@@ -144,31 +233,51 @@ fn sqlite_bytes() -> windows_sys::Win32::System::IO::OVERLAPPED {
 impl Drop for FileLock {
     /// Windows frees the locks of a file that is closed when it finds the time; said explicitly, it is now.
     fn drop(&mut self) {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
         if let Some(file) = &self.file {
-            let mut at = sqlite_bytes();
-            // SAFETY: as in `lock_sqlite_bytes`.
-            let _ = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 512, 0, &raw mut at) };
+            // The holder's byte first: who finds it locked knows that the group is too. An exclusive lock has none.
+            unlock_bytes(file, HOLDERS_BYTE);
+            unlock_bytes(file, SQLITE_BYTES);
         }
     }
 }
 
-/// Locks the bytes `SQLite` uses for its own locks (`PENDING_BYTE` and the 511 after it); false when they are taken.
-/// Not the whole file: Windows would then refuse `SQLite` the read of the header with which it opens the file.
 #[cfg(windows)]
-fn lock_sqlite_bytes(file: &File) -> io::Result<bool> {
+fn unlock_bytes(file: &File, bytes: Bytes) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    let mut at = bytes.at();
+    // SAFETY: as in `lock_bytes`.
+    let _ = unsafe { UnlockFileEx(file.as_raw_handle(), 0, bytes.count, 0, &raw mut at) };
+}
+
+/// For a shared lock: locks the holder's byte, and says whether another holder had it. `None` when one is just asking.
+#[cfg(windows)]
+fn join(file: &File) -> io::Result<Option<bool>> {
+    // Only a lock somebody else has on it stands in the way of a try to have it alone.
+    let alone = lock_bytes(file, HOLDERS_BYTE, Holders::One)?;
+    if alone {
+        unlock_bytes(file, HOLDERS_BYTE);
+    }
+    Ok(lock_bytes(file, HOLDERS_BYTE, Holders::Many)?.then_some(!alone))
+}
+
+/// Locks `bytes` of the file; false when they are taken.
+#[cfg(windows)]
+fn lock_bytes(file: &File, bytes: Bytes, holders: Holders) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
     use windows_sys::Win32::Storage::FileSystem::{
         LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
     };
 
-    let mut at = sqlite_bytes();
-    let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+    let mut at = bytes.at();
+    let flags = match holders {
+        Holders::One => LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+        Holders::Many => LOCKFILE_FAIL_IMMEDIATELY,
+    };
     // SAFETY: the handle is open for as long as `file` is borrowed, and was opened without FILE_FLAG_OVERLAPPED, so the
     // call is over when it returns and nothing keeps the pointer to `at`.
-    let ok = unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 512, 0, &raw mut at) };
+    let ok = unsafe { LockFileEx(file.as_raw_handle(), flags, 0, bytes.count, 0, &raw mut at) };
     if ok != 0 {
         return Ok(true);
     }
@@ -225,12 +334,12 @@ fn group_file(folder: &Path, group: &str) -> PathBuf {
 /// One attempt on a group's lock file. The file has no access rights except while somebody opens it for its lock: the
 /// holder must not open it a second time, and like this it cannot.
 #[cfg(unix)]
-fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
+fn try_group(path: &Path, holders: Holders) -> io::Result<Option<FileLock>> {
     use std::fs::{Permissions, metadata, set_permissions};
     use std::os::unix::fs::PermissionsExt as _;
 
     // Nothing waits in here, which keeps the moment short.
-    FileLock::acquire(path, |path| {
+    FileLock::acquire(path, holders, |path| {
         if metadata(path).is_ok_and(|m| matches!(m.permissions().mode() & 0o777, 0)) {
             // The open says why it does not work.
             let _ = set_permissions(path, Permissions::from_mode(0o600));
@@ -243,8 +352,8 @@ fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
 
 /// One attempt on a group's lock file. Windows ties a lock to its handle.
 #[cfg(windows)]
-fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
-    FileLock::try_acquire(path)
+fn try_group(path: &Path, holders: Holders) -> io::Result<Option<FileLock>> {
+    FileLock::acquire(path, holders)
 }
 
 /// Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
@@ -257,6 +366,30 @@ const ERRORS: Duration = Duration::from_millis(250);
 /// # Errors
 /// `group` is not 1 to 64 of `a-z`, `0-9` and `-`, or the lock file cannot be created, opened or locked.
 pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Option<FileLock>> {
+    wait_for_group(folder, group, Holders::One, wait)
+}
+
+/// [`group_lock`] for a group that several processes write safely together: any number of them hold it at once, and
+/// while one does, every [`group_lock`] is refused, that of `desktop/common_lock.ts` included. `None` when somebody
+/// still holds it alone after `wait`. On Linux and macOS a process holds each file once: a second try of the holder
+/// gets `None`.
+///
+/// # Errors
+/// As [`group_lock`].
+pub fn group_lock_shared(
+    folder: &Path,
+    group: &str,
+    wait: Duration,
+) -> io::Result<Option<FileLock>> {
+    wait_for_group(folder, group, Holders::Many, wait)
+}
+
+fn wait_for_group(
+    folder: &Path,
+    group: &str,
+    holders: Holders,
+    wait: Duration,
+) -> io::Result<Option<FileLock>> {
     let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     if !(1..=64).contains(&group.len()) || !group.bytes().all(ok) {
         return Err(io::Error::new(
@@ -269,7 +402,7 @@ pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Opti
     let deadline = Instant::now() + wait;
     let mut errors_since = None;
     loop {
-        match try_group(&path) {
+        match try_group(&path, holders) {
             Ok(lock) if lock.is_some() || Instant::now() >= deadline => return Ok(lock),
             Ok(_) => errors_since = None,
             Err(e) if errors_since.get_or_insert_with(Instant::now).elapsed() >= ERRORS => {

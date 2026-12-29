@@ -995,6 +995,55 @@ fn char_git_broker_forced_config_shape_and_env_rules() {
 }
 
 #[test]
+fn char_git_broker_a_ref_storage_value_is_one_of_gits_two_formats() {
+    for (value, refused) in [
+        (Some("files"), false),
+        (Some("reftable"), false),
+        (Some("files:///elsewhere/.git"), true),
+        (Some("Files"), true),
+        (Some(""), true),
+        (None, true),
+    ] {
+        assert_eq!(
+            refused_config_value("extensions.refStorage", value),
+            refused,
+            "{value:?}"
+        );
+    }
+    assert!(!refused_config_value("core.bare", Some("anything")));
+}
+
+#[test]
+fn char_git_broker_a_key_is_named_without_its_subsection() {
+    for (key, label) in [
+        (
+            "credential.https://u:p@h.example.helper",
+            "credential.<...>.helper",
+        ),
+        ("filter.x.clean", "filter.<...>.clean"),
+        ("alias.st", "alias.st"),
+        ("include", "include"),
+        ("a..b", "a.<...>.b"),
+    ] {
+        assert_eq!(key_label(key), label);
+    }
+}
+
+#[test]
+fn ts_host_git_sites_agent_git_refusals_name_the_subcommand_or_the_option_never_its_value() {
+    for argv in [
+        &["--config-env=http.extraHeader=tok-1", "status"][..],
+        &["-chttp.extraHeader=tok-1", "status"],
+        &["rebase", "-xecho tok-1"],
+        &["nope tok-1"],
+    ] {
+        let why = plan_git_call(argv, "C:\\w", "C:\\w").unwrap_err();
+        let result = refused_git_call(argv, &why);
+        assert!(!format!("{why}{}", result.sub).contains("tok-1"), "{why}");
+    }
+}
+
+#[test]
 fn char_git_broker_refused_config_key_is_case_insensitive_and_returns_the_first_offender() {
     assert_eq!(refused_config_key(&["CORE.FileMode", "USER.Name"]), None);
     assert_eq!(
