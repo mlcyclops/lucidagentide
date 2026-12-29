@@ -125,7 +125,7 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
     Mode::Delegate(delegated)
 }
 
-/// The word the TypeScript launcher knows the explicit session by.
+/// The older word for `session`: the same session, with a one-line notice on stderr first.
 pub(crate) const OLD_SESSION: &str = "tui";
 
 /// Run `lucid` with `argv` (the arguments after the program name) and return its exit code.
@@ -188,13 +188,7 @@ fn start<S: AsRef<str>>(text: &[S], _argv: &[OsString], err: &mut dyn Write) -> 
 
 /// Windows keeps the TypeScript launcher for the runs that start omp (ADR-R012 point 1).
 #[cfg(not(unix))]
-fn start<S: AsRef<str>>(text: &[S], argv: &[OsString], err: &mut dyn Write) -> i32 {
-    // The TypeScript launcher takes `session` for a prompt: it gets its own word.
-    if text.first().is_some_and(|a| a.as_ref() == "session") {
-        let mut argv = argv.to_vec();
-        argv[0] = OsString::from(OLD_SESSION);
-        return delegate::run(&argv, err);
-    }
+fn start<S: AsRef<str>>(_text: &[S], argv: &[OsString], err: &mut dyn Write) -> i32 {
     delegate::run(argv, err)
 }
 
@@ -211,37 +205,11 @@ mod tests {
     const D: fn(Delegated) -> Mode = Mode::Delegate;
 
     #[test]
-    fn help_is_the_text_of_the_typescript_launcher_but_for_the_name_of_the_session() {
+    fn help_is_the_text_of_the_typescript_launcher() {
         let theirs = include_str!("../../../fixtures/lucid-cli/help.txt");
-        let differing: Vec<(usize, &str)> = HELP
-            .lines()
-            .zip(theirs.lines())
-            .enumerate()
-            .filter(|(_, (ours, theirs))| ours != theirs)
-            .map(|(i, (ours, _))| (i, ours))
-            .collect();
-        assert_eq!(HELP.lines().count(), theirs.lines().count());
         assert_eq!(
-            differing,
-            [
-                (
-                    0,
-                    "usage: lucid [omp args\u{2026}] | lucid acp [--isolate] | lucid session [omp args\u{2026}] | lucid herd [args\u{2026}] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>"
-                ),
-                (
-                    1,
-                    "  (default)       Bare `lucid` starts the gated session in a terminal \u{2014} same as `lucid session`. Non-subcommand args pass through to omp (initial prompt, --model, -p, \u{2026})."
-                ),
-                (
-                    3,
-                    "  session         Start the gated Lucid agent in omp's native terminal UI (explicit spelling of the default)."
-                ),
-                (
-                    14,
-                    "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable."
-                ),
-            ],
-            "regenerate the other lines with native/fixtures/lucid-cli/export.ts"
+            HELP, theirs,
+            "regenerate with native/fixtures/lucid-cli/export.ts"
         );
         // The only place the older word is left is the name of a variable the launcher reads.
         assert_eq!(
