@@ -29,10 +29,6 @@ const HELD: &str = "system CPU has been at 93% for 34s (held 90%+ for 30s is not
 const OK: &str = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l9"}}}"#;
 const URL: &str = "https://github.com/acme/widgets.git";
 const PAT: &str = "ghp_test_not_real";
-const VAULT_LIST: &str =
-    r#"{"ok":true,"data":{"status":{"custody":"os","state":"ok"},"entries":[]}}"#;
-const PUT_OK: &str = r#"{"ok":true,"data":{"ref":"git_pat_github_com"}}"#;
-const PUT_FAIL: &str = r#"{"ok":false,"error":"the secret was not stored: disk full"}"#;
 const ASKSAGE_OFF: &str = r#"{"ok":true,"data":{"configured":false,"only":false}}"#;
 const ASKSAGE_ONLY: &str = r#"{"ok":true,"data":{"configured":true,"only":true}}"#;
 const MANAGED_OFF: &str = r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#;
@@ -68,7 +64,6 @@ struct FakeEngine {
     /// Paths whose replies wait for [`release`].
     hold: Vec<&'static str>,
     held: Mutex<Vec<(Method, String, EngineReply)>>,
-    put: &'static str,
     spawn: Option<String>,
     /// The `/api/fleet/status` answer.
     status: String,
@@ -116,8 +111,6 @@ impl FakeEngine {
             }
             (Method::Get, "/api/fleet/boards") => BOARDS_NONE.to_owned(),
             (Method::Get, "/api/workspace") => self.workspace.to_owned(),
-            (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
-            (Method::Post, "/api/vault/put") => self.put.to_owned(),
             (Method::Get, "/api/config") => self.config.to_owned(),
             (Method::Get, "/api/config?fresh=1") => CONFIG.to_owned(),
             (Method::Get, "/api/asksage") => self.asksage.to_owned(),
@@ -175,7 +168,6 @@ fn harness_with(
             config: CONFIG,
             hold: Vec::new(),
             held: Mutex::default(),
-            put: PUT_OK,
             spawn,
             status: EMPTY.to_owned(),
             asked: Arc::default(),
@@ -342,28 +334,14 @@ fn spawn_posts_the_bridge_body_and_clears_the_token() {
     assert_eq!(
         spawn_bodies(&h),
         [
-            json!({"cwd": "/home/me/projects/lucidagentide", "model": "anthropic/claude-opus-5-5", "name": "scout", "repoUrl": URL, "pat": PAT, "worktree": true})
+            json!({"cwd": "/home/me/projects/lucidagentide", "model": "anthropic/claude-opus-5-5", "name": "scout", "repoUrl": URL, "pat": PAT, "patHost": "github.com", "worktree": true})
         ]
     );
-    // Remember is on: the token is vaulted under its host before the spawn.
+    // Nothing is stored: the only write is the spawn.
     let asked = h.state().engine.asked.lock().expect("lock").clone();
-    let order: Vec<&str> = asked
-        .iter()
-        .map(|(p, _)| p.as_str())
-        .filter(|p| p.contains("put") || p.contains("spawn"))
-        .collect();
-    assert_eq!(order, ["/api/vault/put", "/api/fleet/spawn"]);
-    let put: Value = serde_json::from_str(
-        asked
-            .iter()
-            .find(|(p, _)| p == "/api/vault/put")
-            .and_then(|(_, b)| b.as_deref())
-            .expect("put"),
-    )
-    .expect("json");
-    assert_eq!(
-        put,
-        json!({"ref": "git_pat_github_com", "kind": "apikey", "value": PAT, "label": "GitHub token (github.com)"})
+    assert!(
+        !asked.iter().any(|(p, _)| p.starts_with("/api/vault")),
+        "{asked:?}"
     );
     // The refusal is the engine's words; the token field is empty after the attempt.
     h.get_by_label(HELD);
@@ -442,34 +420,6 @@ fn spawn_esc_closes_and_x_closes() {
     h.get_by_label("Close the new-agent form").click();
     h.run();
     assert!(h.query_by_label("The folder this agent works in").is_none());
-}
-
-#[test]
-fn spawn_token_not_saved_leads_the_refusal() {
-    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(refused(HELD)));
-    h.state_mut().engine.put = PUT_FAIL;
-    type_url(&mut h, URL);
-    type_into(
-        &mut h,
-        "Personal access token for this repository host",
-        PAT,
-    );
-    click_spawn(&mut h);
-    h.get_by_label(&format!(
-        "Token not saved (the secret was not stored: disk full) - used for this clone only. {HELD}"
-    ));
-    // Unticking Remember sends no put at all.
-    h.state_mut().engine.asked.lock().expect("lock").clear();
-    type_into(
-        &mut h,
-        "Personal access token for this repository host",
-        PAT,
-    );
-    h.get_by_label("Remember this token").click();
-    h.run();
-    click_spawn(&mut h);
-    let asked = h.state().engine.asked.lock().expect("lock").clone();
-    assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
 }
 
 /// The form over [`MIXED`], its settings set by `tune`.
@@ -606,9 +556,9 @@ fn spawn_sends_nothing_while_the_lockdown_setting_is_unreadable() {
 }
 
 #[test]
-fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
+fn spawn_waits_for_the_models() {
     let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
-        e.hold = vec!["/api/config", "/api/vault/list"];
+        e.hold = vec!["/api/config"];
     });
     type_url(&mut h, URL);
     type_into(
@@ -616,7 +566,6 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
         "Personal access token for this repository host",
         PAT,
     );
-    h.get_by_label("Checking whether this machine can store the token\u{2026}");
     click_spawn(&mut h);
     assert_eq!(
         spawn_bodies(&h),
@@ -625,11 +574,6 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
     );
     release(&mut h);
     click_spawn(&mut h);
-    let asked = h.state().engine.asked.lock().expect("lock").clone();
-    assert!(
-        !asked.iter().any(|(p, _)| p == "/api/vault/put"),
-        "Remember stayed off"
-    );
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
 }
 
@@ -693,9 +637,7 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
         h.event(e);
     }
     h.run();
-    let asked = h.state().engine.asked.lock().expect("lock").clone();
     // The token typed for github.com stays with that host.
-    assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
     let body = &spawn_bodies(&h)[0];
     assert_eq!(body["repoUrl"], "https://gitlab.com/team/app.git");
     assert_eq!(body.get("pat"), None);
@@ -734,47 +676,33 @@ fn spawn_token_belongs_to_the_host_it_was_typed_for() {
 }
 
 #[test]
-fn spawn_still_goes_when_the_form_is_reopened_while_the_token_saves() {
-    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
-        e.hold = vec!["/api/vault/put"];
-    });
-    type_url(&mut h, URL);
-    type_into(&mut h, TOKEN_FIELD, PAT);
-    click_spawn(&mut h);
-    h.get_by_label("Close the new-agent form").click();
-    h.run();
-    h.get_by_label("+ Agent").click();
-    h.run();
-    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
-    release(&mut h);
-    h.run();
-    let bodies = spawn_bodies(&h);
-    assert_eq!(bodies.len(), 1);
-    assert_eq!(bodies[0]["repoUrl"], URL);
-    // The new form is its own: open and not busy.
-    h.get_by_label("Spawn");
-}
-
-#[test]
 fn spawn_clicking_the_words_toggles_the_box() {
     let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
     type_url(&mut h, URL);
-    type_into(
-        &mut h,
-        "Personal access token for this repository host",
-        PAT,
-    );
-    h.get_by_label("Remember this token for github.com, encrypted by this machine")
-        .click();
     h.get_by_label("Own worktree: this agent gets a new branch and its own copy of the repo, so it runs beside other agents here. I accept that merging it back can conflict.").click();
     h.run();
     click_spawn(&mut h);
-    let asked = h.state().engine.asked.lock().expect("lock").clone();
-    assert!(
-        !asked.iter().any(|(p, _)| p == "/api/vault/put"),
-        "Remember turned off by its words"
-    );
     assert_eq!(spawn_bodies(&h)[0]["worktree"], true);
+}
+
+#[test]
+fn spawn_refuses_an_address_whose_host_reads_two_ways() {
+    for url in [
+        r"https://evil.example\@github.com/a/b",
+        "https://evil.example?@github.com/a/b",
+        "https://evil.example#@github.com/a/b",
+        "https://github.com./a/b",
+        "https://127.1/a/b",
+    ] {
+        let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+        type_url(&mut h, url);
+        assert!(h.query_by_label(TOKEN_FIELD).is_none(), "{url}");
+        click_spawn(&mut h);
+        h.get_by_label(
+            "That is not a repo URL. Paste an https:// link, or a git@host:org/repo remote.",
+        );
+        assert_eq!(spawn_bodies(&h), Vec::<Value>::new(), "{url}");
+    }
 }
 
 #[test]
@@ -862,9 +790,8 @@ const PROMPT_FIELD: &str = "Prompt this agent";
 
 #[test]
 fn spawn_the_name_typed_while_the_form_loads_is_kept() {
-    const LOADS: [&str; 6] = [
+    const LOADS: [&str; 5] = [
         "/api/config",
-        "/api/vault/list",
         "/api/asksage",
         "/api/managed",
         "/api/local-providers",
@@ -977,6 +904,33 @@ fn spawn_the_name_typed_while_an_agent_comes_up_is_kept() {
     });
     h.get_by_label_contains("Next that needs you");
     assert_eq!(text_of(&h, NAME_FIELD), "helper for docs");
+}
+
+#[test]
+fn spawn_token_host_keeps_the_port() {
+    let ported = "https://git.example.org:8443/team/app.git";
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, ported);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["patHost"], "git.example.org:8443");
+
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, ported);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    retype_url(&mut h, "https://git.example.org/team/app.git");
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0].get("pat"), None);
+}
+
+#[test]
+fn spawn_token_is_sent_over_https_only() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, "http://git.example.org/team/app.git");
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    click_spawn(&mut h);
+    let body = &spawn_bodies(&h)[0];
+    assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
 }
 
 /// The first fleet status arrives while the pointer is down on "+ Agent": the meters come into the

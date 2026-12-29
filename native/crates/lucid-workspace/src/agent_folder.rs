@@ -41,7 +41,12 @@
 //! | none | | new, and old after a copy | |
 //!
 //! After recovery the journal stays until the host says that the user has seen the answer
-//! (`recovery_shown`): a stop before that brings the answer again.
+//! (`recovery_shown`): a stop before that brings the answer again. While a journal is there, only a
+//! Point at on the Agent it is about runs, unless its change still runs; once it has succeeded the
+//! journal is cleared, and one this version cannot read is moved beside itself instead.
+//!
+//! The copy, move and state update use the real paths of both folders, checked again right before
+//! the change. LUCID's state and files that name a folder by the spelling the user used follow too.
 //!
 //! "Finish" writes the state, notes `committed`, ties git's worktrees of a move and repoints the files;
 //! each can run twice. A failed state write takes the disk change back: the rename is reversed, or the
@@ -113,6 +118,8 @@ const PROCESS_QUERY: Duration = Duration::from_secs(10);
 const SAME_START_MS: u64 = 2000;
 const UNKNOWN_PLACES_MSG: &str = "LUCID could not tell which folders it must not touch (your home folder or the system's folders are unknown). Nothing changed.";
 const MODE_MSG: &str = "Choose point, copy or move.";
+const MOVED_MSG: &str =
+    "A folder of this change moved while it was being checked. Nothing changed. Try again.";
 
 // ── errors ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -491,7 +498,22 @@ fn refusal(p: &str, places: &Places, pass: Pass) -> Option<String> {
     if key(&p) == key(temp) {
         return Some("the system's temp folder itself".to_owned());
     }
-    if exempts(temp) && within(&p, temp, rules) {
+    // The home folder's own protected folders stay protected when the temp folder is inside one,
+    // except Windows' standard temp folder under AppData\Local\Temp. A temp folder that is the top
+    // of a protected folder opens nothing.
+    let home_own = |x: &str| within(x, home, rules) && key(x) != key(home);
+    let standard_temp = join(
+        rules,
+        &join(rules, &join(rules, home, "AppData"), "Local"),
+        "Temp",
+    );
+    let in_home_protected = protect.iter().any(|x| {
+        home_own(x)
+            && within(&p, x, rules)
+            && !(within(temp, &standard_temp, rules) && within(&standard_temp, x, rules))
+    });
+    let temp_is_protected = protect.iter().any(|x| key(x) == key(temp));
+    if exempts(temp) && !in_home_protected && !temp_is_protected && within(&p, temp, rules) {
         return None;
     }
     if within(home, &p, rules) && key(home) != key(&p) {
@@ -506,6 +528,16 @@ fn refusal(p: &str, places: &Places, pass: Pass) -> Option<String> {
                 return Some("your home folder itself".to_owned());
             }
         } else if within(&p, x, rules) {
+            // On macOS /tmp is /private/tmp: a folder written under /tmp that leads there is the
+            // user's. Written as /private/tmp it is protected.
+            if pass == Pass::Resolved
+                && rules == PathRules::Posix
+                && key(x) == key("/private")
+                && within(&p, "/private/tmp", rules)
+                && key(&p) != key("/private/tmp")
+            {
+                continue;
+            }
             // A home folder that resolves into a system folder (/home to /var/home) keeps its own
             // children usable.
             let home_child =
@@ -847,17 +879,21 @@ pub fn path_spellings(from: &str, to: &str, home: &str, rules: PathRules) -> Vec
     if f.contains(' ') {
         add(f.replace(' ', "%20"), t.replace(' ', "%20"));
     }
-    let h = fold(home);
-    if !h.is_empty()
-        && within(&f, &h, rules)
-        && same_path_key(&f, rules) != same_path_key(&h, rules)
-        && within(&t, &h, rules)
-    {
-        let skip = h.encode_utf16().count() + 1;
-        add(
-            format!("~/{}", slice_utf16_from(&f, skip)),
-            format!("~/{}", slice_utf16_from(&t, skip)),
-        );
+    // The home folder as named and as its real path: a folder under a linked home keeps its `~`
+    // spelling.
+    let real_home = real_path(home).unwrap_or_else(|_| home.to_owned());
+    for h in [fold(home), fold(&real_home)] {
+        if !h.is_empty()
+            && within(&f, &h, rules)
+            && same_path_key(&f, rules) != same_path_key(&h, rules)
+            && within(&t, &h, rules)
+        {
+            let skip = h.encode_utf16().count() + 1;
+            add(
+                format!("~/{}", slice_utf16_from(&f, skip)),
+                format!("~/{}", slice_utf16_from(&t, skip)),
+            );
+        }
     }
     pairs.sort_by_key(|x| std::cmp::Reverse(x.find.encode_utf16().count()));
     pairs
@@ -1144,6 +1180,63 @@ pub struct TreeEntry {
     pub accessed: SystemTime,
     /// Last change.
     pub modified: SystemTime,
+    /// Which file it is (unix; zeros elsewhere).
+    pub node: Node,
+}
+
+/// Which file an entry is, and when its metadata last changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Node {
+    /// The volume.
+    pub dev: u64,
+    /// The file on it.
+    pub ino: u64,
+    /// Seconds and nanoseconds of the last change.
+    pub changed: (i64, i64),
+}
+
+impl Node {
+    fn of(meta: &fs::Metadata) -> Node {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Node {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                changed: (meta.ctime(), meta.ctime_nsec()),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            Node::default()
+        }
+    }
+}
+
+/// The first mount point strictly below `dir` in the text of `/proc/self/mountinfo` (a bind mount
+/// of the same file system has no other device number).
+pub fn mount_below(dir: &str, table: &str) -> Option<String> {
+    let rules = PathRules::HOST;
+    table.lines().find_map(|line| {
+        let raw = line.split(' ').nth(4)?;
+        let mut parts = raw.split('\\');
+        let mut point = parts.next().unwrap_or_default().as_bytes().to_vec();
+        for part in parts {
+            let code = part.get(..3).and_then(|o| u8::from_str_radix(o, 8).ok());
+            if let Some(byte) = code {
+                point.push(byte);
+                point.extend_from_slice(part.get(3..).unwrap_or_default().as_bytes());
+            } else {
+                point.push(b'\\');
+                point.extend_from_slice(part.as_bytes());
+            }
+        }
+        let point = String::from_utf8(point).ok()?;
+        (within(&point, dir, rules) && same_path_key(&point, rules) != same_path_key(dir, rules))
+            .then_some(point)
+    })
 }
 
 fn walk_into(
@@ -1190,6 +1283,7 @@ fn walk_into(
             },
             accessed: meta.accessed().unwrap_or(UNIX_EPOCH),
             modified: meta.modified().unwrap_or(UNIX_EPOCH),
+            node: Node::of(&meta),
         });
         if kind == EntryKind::Dir {
             walk_into(&entry.path(), &r, stopped, out)?;
@@ -1259,11 +1353,18 @@ fn is_same_tree(
         })
 }
 
-/// Whether `folder` still holds exactly what was listed there, with the
-/// links of `links`.
+/// Whether `folder` still holds exactly what was listed there, with the links of `links`. A file is
+/// the same file, not changed since (its size and time can be put back; when its metadata last changed
+/// cannot).
 fn unchanged_since(listed: &[TreeEntry], folder: &Path, links: &Path) -> bool {
-    walk_tree(folder, &|| false)
-        .is_ok_and(|now| is_same_tree(listed, &now, folder, links, Duration::ZERO))
+    walk_tree(folder, &|| false).is_ok_and(|now| {
+        let files: HashMap<&str, Node> = now.iter().map(|e| (e.rel.as_str(), e.node)).collect();
+        is_same_tree(listed, &now, folder, links, Duration::ZERO)
+            && listed
+                .iter()
+                .filter(|e| e.kind == EntryKind::File)
+                .all(|e| files.get(e.rel.as_str()) == Some(&e.node))
+    })
 }
 
 /// Whether every entry of `copy` is still what was copied from `from`, where `listed` was: a file is as
@@ -1592,32 +1693,35 @@ fn remove_empty_stage(stage: &str) -> io::Result<()> {
     }
 }
 
-/// Puts the names in the new folder on disk (its files are already): only then may the old folder go.
-/// Windows has no such call for a folder.
-fn sync_folders(to: &Path, copied: &[TreeEntry]) -> io::Result<()> {
+/// Puts the names in the new folder on disk (its files are already), and those of the folders on the
+/// way up to `up_to`, the first that already existed: only then may the old folder go. Windows has no
+/// such call for a folder.
+fn sync_folders(to: &Path, copied: &[TreeEntry], up_to: &Path) -> io::Result<()> {
     if !cfg!(unix) {
         return Ok(());
     }
     let dirs = copied.iter().filter(|e| e.kind == EntryKind::Dir);
+    let above = to.ancestors().skip(1);
+    let made = above.clone().take_while(|d| *d != up_to).count();
     dirs.map(|e| at(to, &e.rel))
-        .chain(
-            [Some(to), to.parent()]
-                .into_iter()
-                .flatten()
-                .map(Path::to_path_buf),
-        )
+        .chain([to.to_path_buf()])
+        .chain(above.take(made + 1).map(Path::to_path_buf))
         .try_for_each(|dir| match File::open(dir)?.sync_all() {
             // A file system that cannot do this for a folder has nothing more to offer.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
-                ) =>
-            {
-                Ok(())
-            }
+            Err(e) if folder_sync_unsupported(&e) => Ok(()),
             done => done,
         })
+}
+
+fn folder_sync_unsupported(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EBADF) {
+        return true;
+    }
+    matches!(
+        e.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
 }
 
 /// The highest folder on the way to `p` that does not exist yet. Removed again after a failure.
@@ -1664,11 +1768,33 @@ fn times_of(e: &TreeEntry) -> FileTimes {
 
 /// One byte past the listed size is read at most, so a file that grew fails the check. For a move the
 /// file is on disk when this returns: the old one will be deleted.
-fn copy_file(src: &Path, dst: &Path, entry: &TreeEntry, mode: FolderMode) -> io::Result<()> {
+fn copy_file(src: &Path, dst: &Path, entry: &TreeEntry, mode: FolderMode) -> Result<(), Fail> {
     let input = open_itself(src)?;
-    let permissions = input.metadata()?.permissions();
+    // The same regular file the listing saw, right before and right after.
+    let listed = || -> io::Result<fs::Permissions> {
+        let meta = input.metadata()?;
+        if meta.len() == entry.size
+            && meta.modified().unwrap_or(UNIX_EPOCH) == entry.modified
+            && Node::of(&meta) == entry.node
+        {
+            Ok(meta.permissions())
+        } else {
+            Err(io::ErrorKind::InvalidData.into())
+        }
+    };
+    let changed = |_| {
+        Fail::Said(format!(
+            "{} changed while it was being copied. Nothing changed: the copy was removed.",
+            entry.rel
+        ))
+    };
+    let permissions = listed().map_err(changed)?;
     let mut output = create_private(dst)?;
-    io::copy(&mut input.take(entry.size.saturating_add(1)), &mut output)?;
+    io::copy(
+        &mut (&input).take(entry.size.saturating_add(1)),
+        &mut output,
+    )?;
+    listed().map_err(changed)?;
     output.set_permissions(permissions)?;
     let _ = output.set_times(times_of(entry));
     if mode == FolderMode::Move {
@@ -1710,7 +1836,7 @@ fn copy_entries(
     let dirs = || all.iter().filter(|e| e.kind == EntryKind::Dir);
     for e in dirs() {
         live.go_on(STOPPED_MSG)?;
-        fs::create_dir(at(to, &e.rel))?;
+        private_dir(&at(to, &e.rel))?;
     }
     for e in all.iter().filter(|e| e.kind != EntryKind::Dir) {
         live.go_on(STOPPED_MSG)?;
@@ -1750,14 +1876,14 @@ enum Target {
 
 /// What happened to the disk.
 enum DiskChange {
-    Renamed,
+    Renamed(Target),
     Copied(Landed),
 }
 
 impl DiskChange {
     fn how(&self) -> How {
         match self {
-            DiskChange::Renamed => How::Rename,
+            DiskChange::Renamed(_) => How::Rename,
             DiskChange::Copied(_) => How::Copy,
         }
     }
@@ -1812,16 +1938,16 @@ fn may_land(to: &str) -> Result<Target, Fail> {
 }
 
 /// The one-volume move. `false`: another volume, so the caller copies.
-fn rename_into<H: FolderHost>(host: &H, from: &str, to: &str) -> Result<bool, Fail> {
+fn rename_into<H: FolderHost>(host: &H, from: &str, to: &str) -> Result<Option<Target>, Fail> {
     make_parent(to)?;
     let target = may_land(to)?;
     clear_target(to, target)?;
     let Err(e) = host.rename(Path::new(from), Path::new(to)) else {
-        return Ok(true);
+        return Ok(Some(target));
     };
     give_back(to, target);
     if e.kind() == io::ErrorKind::CrossesDevices || err_code(&e) == Some("EXDEV") {
-        return Ok(false);
+        return Ok(None);
     }
     let code = code_of(&e);
     Err(Fail::Said(match err_code(&e) {
@@ -1921,6 +2047,7 @@ pub struct Repointed<J> {
 /// Settings and jobs after the Agent's folder changed. Main's folder and the folder lists follow a
 /// move, or a point away from a folder that is gone (deduplicated, order kept). Jobs that target the
 /// folder follow a point or a move. A copy changes nothing.
+#[expect(clippy::too_many_arguments, reason = "the source function's arguments")]
 pub fn repoint_state<J: FolderJob>(
     state: &FolderState,
     jobs: &[J],
@@ -1929,6 +2056,38 @@ pub fn repoint_state<J: FolderJob>(
     mode: FolderMode,
     origin: Origin,
     rules: PathRules,
+    real: &dyn Fn(&str) -> Option<String>,
+) -> Repointed<J> {
+    repoint_names(state, jobs, &[(from, to)], mode, origin, rules, real)
+}
+
+/// Where `p` lies after the folder changed, or `None` when it was not in it. `names` are the old folder
+/// and the new one in every spelling, the real paths last. A record is followed once: under the first
+/// spelling that holds it as written, else by where it leads.
+fn followed(
+    p: &str,
+    names: &[(&str, &str)],
+    rules: PathRules,
+    real: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if let Some((from, to)) = names.iter().find(|(from, _)| within(p, from, rules)) {
+        return Some(rebase(p, from, to, rules));
+    }
+    let (from, to) = names.last()?;
+    real(p)
+        .filter(|r| within(r, from, rules))
+        .map(|r| rebase(&r, from, to, rules))
+}
+
+/// [`repoint_state`] for a folder named by several spellings.
+fn repoint_names<J: FolderJob>(
+    state: &FolderState,
+    jobs: &[J],
+    names: &[(&str, &str)],
+    mode: FolderMode,
+    origin: Origin,
+    rules: PathRules,
+    real: &dyn Fn(&str) -> Option<String>,
 ) -> Repointed<J> {
     let mut out = Repointed {
         settings: state.clone(),
@@ -1939,13 +2098,8 @@ pub fn repoint_state<J: FolderJob>(
     if mode == FolderMode::Copy {
         return out;
     }
-    let map = |p: &str| {
-        if within(p, from, rules) {
-            rebase(p, from, to, rules)
-        } else {
-            p.to_owned()
-        }
-    };
+    let hit = |p: &str| followed(p, names, rules, real);
+    let map = |p: &str| hit(p).unwrap_or_else(|| p.to_owned());
     let follow_all = |list: &mut Option<Vec<String>>| {
         if let Some(list) = list {
             let mut seen = std::collections::HashSet::new();
@@ -1960,9 +2114,9 @@ pub fn repoint_state<J: FolderJob>(
         let s = &mut out.settings;
         if let Some(workspace) = s.workspace.as_mut()
             && !workspace.is_empty()
-            && within(workspace, from, rules)
+            && let Some(moved) = hit(workspace)
         {
-            *workspace = map(workspace);
+            *workspace = moved;
             out.main_moved = true;
         }
         follow_all(&mut s.recent_workspaces);
@@ -1975,9 +2129,8 @@ pub fn repoint_state<J: FolderJob>(
         }
     }
     for job in &mut out.jobs {
-        if within(job.cwd(), from, rules) {
+        if let Some(cwd) = hit(job.cwd()) {
             out.jobs_moved += 1;
-            let cwd = map(job.cwd());
             job.move_to(cwd);
         }
     }
@@ -2250,6 +2403,37 @@ pub fn write_folder_journal(journal: Option<&FolderJournal>, file: &Path) -> io:
     written
 }
 
+/// Moves the record at `file` beside itself, kept, and returns where it went.
+///
+/// # Errors
+///
+/// It cannot be moved.
+pub fn set_folder_journal_aside(file: &Path) -> io::Result<PathBuf> {
+    let mut aside = file.as_os_str().to_owned();
+    aside.push(format!(".unread-{}", now_ms()));
+    let aside = PathBuf::from(aside);
+    fs::rename(file, &aside)?;
+    Ok(aside)
+}
+
+/// When this machine started, epoch ms; `None` when that cannot be told.
+fn boot_ms() -> Option<u64> {
+    if cfg!(target_os = "linux") {
+        let stat = fs::read_to_string("/proc/stat").ok()?;
+        let seconds: u64 = stat
+            .lines()
+            .find_map(|line| line.strip_prefix("btime "))?
+            .trim()
+            .parse()
+            .ok()?;
+        seconds.checked_mul(1000)
+    } else if cfg!(unix) {
+        process(1).ok().flatten().as_ref().and_then(start_of)
+    } else {
+        None
+    }
+}
+
 /// The process `pid`, if there is one now.
 fn process(pid: u32) -> io::Result<Option<ProcRow>> {
     let pid = NonZeroU32::new(pid).ok_or(io::ErrorKind::InvalidInput)?;
@@ -2284,6 +2468,13 @@ fn maker_of(j: &FolderJournal) -> Maker {
     let Some(pid) = j.pid.filter(|&pid| pid != std::process::id()) else {
         return Maker::Gone;
     };
+    // Written before this machine started: nothing that runs now wrote it.
+    if j.pid_started_at.is_none()
+        && j.at > 0
+        && boot_ms().is_some_and(|boot| j.at.saturating_add(SAME_START_MS) < boot)
+    {
+        return Maker::Gone;
+    }
     let row = match process(pid) {
         Ok(Some(row)) => row,
         Ok(None) => return Maker::Gone,
@@ -2298,6 +2489,16 @@ fn maker_of(j: &FolderJournal) -> Maker {
 }
 
 // ── the host ────────────────────────────────────────────────────────────────────────────────────────
+
+/// Why [`FolderHost::update_state`] did not confirm a change.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_enums, reason = "stored or not known")]
+pub enum SaveError {
+    /// Nothing was stored: the settings and the jobs are as they were.
+    NotStored(io::Error),
+    /// The change may be stored and is not known to be taken back.
+    Unconfirmed(io::Error),
+}
 
 /// A Fleet lane's status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2407,11 +2608,12 @@ pub trait FolderHost {
     /// again on newer values; it calls nothing of the host.
     ///
     /// # Errors
-    /// They cannot be read or written; both are as they were.
+    /// [`SaveError::NotStored`] when they cannot be read or written and both are as they were;
+    /// [`SaveError::Unconfirmed`] when the host cannot say that.
     fn update_state(
         &self,
         change: &mut dyn FnMut(&mut FolderState, &mut Vec<Self::Job>),
-    ) -> io::Result<()>;
+    ) -> Result<(), SaveError>;
     /// Re-keys the chat sessions whose recorded folder `map` moves; how many moved.
     ///
     /// # Errors
@@ -2434,6 +2636,17 @@ pub trait FolderHost {
     fn write_journal(&self, journal: Option<&FolderJournal>) -> io::Result<()>;
     /// Records one security event.
     fn audit(&self, event: &FolderAudit);
+    /// The folders the scheduled jobs target, read before the disk changes.
+    ///
+    /// # Errors
+    /// The jobs cannot be read.
+    fn job_folders(&self) -> io::Result<Vec<String>>;
+    /// Moves a record this version cannot read beside the journal, kept
+    /// ([`set_folder_journal_aside`]).
+    ///
+    /// # Errors
+    /// It cannot be moved.
+    fn set_journal_aside(&self) -> io::Result<()>;
     /// Every rename of a change; a test makes a move cross volumes.
     ///
     /// # Errors
@@ -2522,10 +2735,12 @@ pub enum FolderPhase {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct FolderProgress {
-    /// The old folder.
+    /// The old folder, by its real path.
     pub from: String,
-    /// The new folder.
+    /// The new folder, by its real path.
     pub to: String,
+    /// The old folder as the user named it.
+    pub typed: String,
     /// The mode.
     pub mode: FolderMode,
     /// The step.
@@ -2589,42 +2804,43 @@ struct Moved {
 }
 
 /// Writes LUCID's state for a change whose disk part has happened: `names` are the old folder and the new
-/// one, in every spelling to follow. When it fails nothing is written. Sessions and the ledger are best
+/// one, in every spelling to follow. When it fails nothing is written, or ([`SaveError::Unconfirmed`])
+/// what was written is not known. Sessions and the ledger are best
 /// effort. A copy leaves the state alone.
+/// `names`: the folders under each spelling they were named by, the real paths last. `before`: the
+/// real path of each stored folder before the disk changed.
 fn commit_state<H: FolderHost>(
     names: &[(&str, &str)],
     mode: FolderMode,
     host: &H,
-) -> io::Result<Moved> {
+    before: &HashMap<String, Option<String>>,
+) -> Result<Moved, SaveError> {
     let mut moved = Moved {
         main: false,
         jobs: 0,
         sessions: 0,
     };
-    let Some((from, _)) = names.first().filter(|_| mode != FolderMode::Copy) else {
+    let Some(&(from, _)) = names.last().filter(|_| mode != FolderMode::Copy) else {
         return Ok(moved);
     };
     let rules = PathRules::HOST;
-    let origin = match look(from)? {
-        There::Nothing => Origin::Gone,
-        There::Folder | There::Other => Origin::Here,
+    // Like `existsSync`: a link whose target is gone counts as gone.
+    let origin = match fs::metadata(from) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Origin::Gone,
+        Err(e) => return Err(SaveError::NotStored(e)),
+        Ok(_) => Origin::Here,
+    };
+    let real = |p: &str| match before.get(p) {
+        Some(real) => real.clone(),
+        None => real_path(p).ok(),
     };
     host.update_state(&mut |settings, jobs| {
-        (moved.main, moved.jobs) = (false, 0);
-        for (from, to) in names {
-            let next = repoint_state(settings, jobs, from, to, mode, origin, rules);
-            moved.main |= next.main_moved;
-            moved.jobs += next.jobs_moved;
-            (*settings, *jobs) = (next.settings, next.jobs);
-        }
+        let next = repoint_names(settings, jobs, names, mode, origin, rules, &real);
+        (moved.main, moved.jobs) = (next.main_moved, next.jobs_moved);
+        (*settings, *jobs) = (next.settings, next.jobs);
     })?;
     if mode == FolderMode::Move || origin == Origin::Gone {
-        let map = |p: &str| {
-            names
-                .iter()
-                .find(|(from, _)| within(p, from, rules))
-                .map(|(from, to)| rebase(p, from, to, rules))
-        };
+        let map = |p: &str| followed(p, names, rules, &real);
         // A session left behind is still on disk, under the old folder.
         moved.sessions = host.rekey_sessions(&map).unwrap_or(0);
         // Fail-quiet, like every ledger write.
@@ -2711,7 +2927,7 @@ struct Change<'a, H> {
     from: &'a str,
     to: &'a str,
     /// `from` and `to` with links resolved.
-    real: [String; 2],
+    typed: [&'a str; 2],
     /// The highest folder this change makes on the way to `to`.
     top: Option<PathBuf>,
     host: &'a H,
@@ -2720,23 +2936,50 @@ struct Change<'a, H> {
 
 impl<H: FolderHost> Change<'_, H> {
     fn journal(&self, phase: JournalPhase, how: Option<How>) -> FolderJournal {
-        let [from, to] = &self.real;
-        let named = from != self.from || to != self.to;
+        let named = self.named();
         FolderJournal {
-            from: from.clone(),
-            to: to.clone(),
+            from: self.from.to_owned(),
+            to: self.to.to_owned(),
             mode: self.mode,
             rewrite: self.rewrite,
             phase,
             how,
-            stage: (phase == JournalPhase::Copying).then(|| stage_for(to)),
+            stage: (phase == JournalPhase::Copying).then(|| stage_for(self.to)),
             id: Some(self.id.clone()),
             pid: Some(std::process::id()),
             pid_started_at: *OWN_START,
-            typed: named.then(|| self.from.to_owned()),
-            typed_to: named.then(|| self.to.to_owned()),
+            typed: named.then(|| self.typed[0].to_owned()),
+            typed_to: named.then(|| self.typed[1].to_owned()),
             at: now_ms(),
         }
+    }
+
+    /// Whether the user named a folder by another spelling than its real path.
+    fn named(&self) -> bool {
+        let key = |p: &str| same_path_key(p, PathRules::HOST);
+        key(self.typed[0]) != key(self.from) || key(self.typed[1]) != key(self.to)
+    }
+
+    /// The real path of each folder LUCID stores, while the disk is as it was: one saved as a link
+    /// to the folder itself leads nowhere after.
+    fn stored_folders(&self) -> io::Result<HashMap<String, Option<String>>> {
+        let settings = self.host.load_settings()?;
+        let asked = settings.workspace_setup_asked.iter().flatten();
+        let all = settings
+            .workspace
+            .iter()
+            .chain(settings.recent_workspaces.iter().flatten())
+            .chain(settings.report_repos.iter().flatten())
+            .cloned()
+            .chain(asked.map(|(folder, _)| folder.clone()))
+            .chain(self.host.job_folders()?);
+        Ok(all
+            .filter(|p| is_absolute(p, PathRules::HOST))
+            .map(|p| {
+                let real = real_path(&p).ok();
+                (p, real)
+            })
+            .collect())
     }
 
     /// A journal write after the disk has changed (or after a failure) is best effort: failing it
@@ -2761,8 +3004,10 @@ impl<H: FolderHost> Change<'_, H> {
             // A journal that cannot be written runs nothing.
             self.host
                 .write_journal(Some(&self.journal(JournalPhase::Renaming, None)))?;
-            if rename_into(self.host, from, to).inspect_err(|_| self.nothing_left())? {
-                return Ok(Some(DiskChange::Renamed));
+            if let Some(target) =
+                rename_into(self.host, from, to).inspect_err(|_| self.nothing_left())?
+            {
+                return Ok(Some(DiskChange::Renamed(target)));
             }
         }
         // Another volume, or a copy: it can be stopped until it is checked.
@@ -2810,6 +3055,24 @@ impl<H: FolderHost> Change<'_, H> {
                 return Err(Fail::Said(format!(
                     "The git repository in this folder is set to work in a folder with a fixed place, so git in a copy would work there and not in the copy. Choose Point at, or take core.worktree out of its settings first ({}). Nothing changed.",
                     elsewhere.join(", ")
+                )));
+            }
+        }
+        // A move that copies deletes the old folder after: one that holds another volume is not
+        // deleted through it.
+        if self.mode == FolderMode::Move {
+            let root = Node::of(&fs::symlink_metadata(from)?);
+            let other = all
+                .iter()
+                .find(|e| e.node.dev != root.dev)
+                .map(|e| at(from, &e.rel).display().to_string())
+                .or_else(|| {
+                    let table = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+                    mount_below(self.from, &table)
+                });
+            if let Some(other) = other {
+                return Err(Fail::Said(format!(
+                    "LUCID will not move this folder by copying it: it holds another volume ({other}). Choose Copy instead, or move that volume out of the folder first. Nothing changed."
                 )));
             }
         }
@@ -2915,19 +3178,23 @@ impl<H: FolderHost> Change<'_, H> {
         let why = code_of(e);
         let undone = match change {
             None => Ok(()),
-            Some(DiskChange::Renamed) => {
+            Some(&DiskChange::Renamed(target)) => {
                 if self.host.rename(Path::new(to), Path::new(from)).is_err() {
                     // The journal stays: the next start writes the state for where the folder is.
                     return Fail::Said(format!(
                         "LUCID could not save the Agent's new folder ({why}) and could not put the folder back. It is at {to}: choose Point at to use it there."
                     ));
                 }
+                give_back(to, target);
                 Ok(())
             }
             Some(DiskChange::Copied(landed)) => self.take_copy_back(landed),
         };
-        // The original is where it was and LUCID uses it, whatever became of the copy.
-        self.nothing_left();
+        // The original is where it was and LUCID uses it, whatever became of the copy. A point wrote
+        // no journal and made no folder: it leaves the journal an earlier change left.
+        if change.is_some() {
+            self.nothing_left();
+        }
         Fail::Said(match undone {
             Ok(()) => format!(
                 "LUCID could not save the Agent's new folder ({why}), so the change was undone. Nothing changed."
@@ -2968,9 +3235,16 @@ impl<H: FolderHost> Change<'_, H> {
             Ok(Some(_)) => Some("A Fleet lane works in the old one"),
             Err(_) => Some("LUCID could not tell whether a Fleet lane works in the old one"),
         };
-        if let Err(e) = sync_folders(to, copied) {
-            let why = format!("It could not be confirmed on disk ({})", code_of(&e));
-            return kept(&why, from);
+        // The folders made on the way to the new one are new names too.
+        let up_to = self
+            .top
+            .as_deref()
+            .and_then(Path::parent)
+            .or_else(|| to.parent())
+            .unwrap_or(to);
+        if let Err(e) = sync_folders(to, copied, up_to) {
+            let what = format!("it could not be confirmed on disk: {}", code_of(&e));
+            return broken(&what, from);
         }
         if let Some(why) = lanes() {
             return kept(why, from);
@@ -2987,12 +3261,16 @@ impl<H: FolderHost> Change<'_, H> {
             let back = self.host.rename(old, Path::new(from)).is_ok();
             if back { from } else { aside.as_str() }
         };
-        let why = if unchanged_since(copied, old, to) {
-            lanes()
-        } else {
-            Some("The old one changed while it was copied")
-        };
-        if let Some(why) = why {
+        if !unchanged_since(copied, old, to) {
+            let place = put_back();
+            return match damage() {
+                Some(what) => broken(&what, place),
+                None => Some(format!(
+                    "The Agent uses the new folder. The old one changed while it was copied, so what changed is only in {place}. The old one was kept: copy what you need from it, then delete it yourself."
+                )),
+            };
+        }
+        if let Some(why) = lanes() {
             return kept(why, put_back());
         }
         if let Some(what) = damage() {
@@ -3012,6 +3290,11 @@ impl<H: FolderHost> Change<'_, H> {
     fn apply(&self, places: &Places) -> Result<FolderChangeView, Fail> {
         let (mode, from, to) = (self.mode, self.from, self.to);
         self.live.go_on(STOPPED_EARLY_MSG)?;
+        let before = self.stored_folders()?;
+        let mut names = vec![(from, to)];
+        if self.named() {
+            names.insert(0, (self.typed[0], self.typed[1]));
+        }
         let change = self.disk()?;
         // The disk has changed (or a point needs none): from here LUCID's state follows, or the disk
         // goes back.
@@ -3021,9 +3304,16 @@ impl<H: FolderHost> Change<'_, H> {
         if how.is_some() {
             self.note(Some(&self.journal(JournalPhase::Commit, how)));
         }
-        let moved = match commit_state(&[(from, to)], mode, self.host) {
+        let moved = match commit_state(&names, mode, self.host, &before) {
             Ok(moved) => moved,
-            Err(e) => return Err(self.undo(change.as_ref(), &e)),
+            Err(SaveError::NotStored(e)) => return Err(self.undo(change.as_ref(), &e)),
+            // The settings may name the new folder: it stays there, and so does the journal.
+            Err(SaveError::Unconfirmed(e)) => {
+                return Err(Fail::Said(format!(
+                    "LUCID could not save the Agent's new folder ({}) and could not set its settings back. The folder is at {to}: choose Point at to use it there.",
+                    code_of(&e)
+                )));
+            }
         };
         if how.is_some() {
             self.note(Some(&self.journal(JournalPhase::Committed, how)));
@@ -3041,14 +3331,7 @@ impl<H: FolderHost> Change<'_, H> {
             None => (None, Vec::new()),
         };
         let files = if self.rewrite {
-            rewrite_agent_files(
-                Path::new(to),
-                from,
-                to,
-                &places.home,
-                PathRules::HOST,
-                &self.id,
-            )
+            repoint_files(to, &names, &places.home, &self.id)
         } else {
             Rewritten::default()
         };
@@ -3128,7 +3411,8 @@ impl FolderChanges {
         if !is_absolute(from, rules) {
             return false;
         }
-        let key = same_path_key(&resolve("", from, rules), rules);
+        let typed = resolve("", from, rules);
+        let key = same_path_key(&real_path(&typed).unwrap_or(typed), rules);
         self.live()
             .as_ref()
             .filter(|l| same_path_key(&l.from, rules) == key)
@@ -3140,7 +3424,7 @@ impl FolderChanges {
     }
 
     /// Makes this the running change unless one is.
-    fn claim(&self, from: &str, to: &str, mode: FolderMode) -> Option<Running<'_>> {
+    fn claim(&self, from: &str, to: &str, typed: &str, mode: FolderMode) -> Option<Running<'_>> {
         let mut running = self.live();
         if running.is_some() {
             return None;
@@ -3148,6 +3432,7 @@ impl FolderChanges {
         let progress = FolderProgress {
             from: from.to_owned(),
             to: to.to_owned(),
+            typed: typed.to_owned(),
             mode,
             phase: FolderPhase::Waiting,
             files: 0,
@@ -3172,22 +3457,35 @@ impl FolderChanges {
     /// # Errors
     ///
     /// The sentence for the user: the change did not run, or was stopped or undone.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the steps of one operation, in order"
+    )]
     pub fn run<H: FolderHost>(
         &self,
         req: &FolderChangeRequest,
         host: &H,
     ) -> Result<FolderChangeView, FolderError> {
         let places = host.places();
+        let rules = PathRules::HOST;
+        let typed_from = resolve("", js_trim(&req.from), rules);
+        let typed_to = resolve("", js_trim(&req.to), rules);
+        if req.mode == FolderMode::Point
+            && is_absolute(js_trim(&req.from), rules)
+            && same_folder(&typed_from, &typed_to)
+            && Path::new(&typed_from).is_dir()
+            && let Some(settled) = settle_here(host, &typed_from)?
+        {
+            return Ok(settled);
+        }
         if let Some(bad) = check_folder_change(req, places.as_ref()) {
             return Err(FolderError(bad));
         }
         let Some(places) = places else {
             return Err(FolderError(UNKNOWN_PLACES_MSG.to_owned()));
         };
-        let rules = PathRules::HOST;
-        let from = resolve("", js_trim(&req.from), rules);
-        let to = resolve("", js_trim(&req.to), rules);
-        let Some(running) = self.claim(&from, &to, req.mode) else {
+        let [from, to] = real_ends(req.mode, &typed_from, &typed_to)?;
+        let Some(running) = self.claim(&from, &to, &typed_from, req.mode) else {
             return Err(FolderError(BUSY_MSG.to_owned()));
         };
         let live = &running.1;
@@ -3202,16 +3500,22 @@ impl FolderChanges {
             else {
                 return Ok(Err(BUSY_ELSEWHERE_MSG.to_owned()));
             };
-            // Its journal is the only record of what it left. A point needs none.
-            if req.mode != FolderMode::Point {
-                match host.read_journal() {
-                    Ok(None) => {}
-                    Ok(Some(earlier)) if maker_of(&earlier) == Maker::Runs => {
-                        return Ok(Err(BUSY_ELSEWHERE_MSG.to_owned()));
-                    }
-                    Ok(Some(earlier)) => return Ok(Err(unfinished(&earlier))),
-                    Err(e) => return Err(Fail::Said(unreadable_journal(&e))),
+            // Its journal is the only record of what an earlier change left. Only a Point at on
+            // that change's Agent goes on, and it settles the record once it has succeeded.
+            let mut settle = None;
+            match host.read_journal() {
+                Ok(None) => {}
+                Ok(Some(earlier)) if maker_of(&earlier) == Maker::Runs => {
+                    return Ok(Err(BUSY_ELSEWHERE_MSG.to_owned()));
                 }
+                Ok(Some(earlier))
+                    if req.mode == FolderMode::Point && concerns(&earlier, &typed_from) =>
+                {
+                    settle = Some(Settle::Clear);
+                }
+                Ok(Some(earlier)) => return Ok(Err(unfinished(&earlier))),
+                Err(_) if req.mode == FolderMode::Point => settle = Some(Settle::Aside),
+                Err(e) => return Err(Fail::Said(unreadable_journal(&e))),
             }
             // The folders may have changed while the lanes were asked.
             if let Some(again) = check_folder_change(req, Some(&places)) {
@@ -3220,7 +3524,12 @@ impl FolderChanges {
             if live.stopped() {
                 return Ok(Err(STOPPED_EARLY_MSG.to_owned()));
             }
-            let real = [real_path(&from)?, real_path(&to)?];
+            // The folders checked again must still lead to the real paths the change uses.
+            let key = |p: &str| same_path_key(p, rules);
+            match real_ends(req.mode, &typed_from, &typed_to) {
+                Ok([f, t]) if key(&f) == key(&from) && key(&t) == key(&to) => {}
+                _ => return Ok(Err(MOVED_MSG.to_owned())),
+            }
             let work = || {
                 let parent = Path::new(&to).parent();
                 let change = Change {
@@ -3229,7 +3538,7 @@ impl FolderChanges {
                     rewrite: req.rewrite,
                     from: &from,
                     to: &to,
-                    real: real.clone(),
+                    typed: [&typed_from, &typed_to],
                     top: parent
                         .filter(|_| req.mode != FolderMode::Point)
                         .and_then(first_missing),
@@ -3238,9 +3547,27 @@ impl FolderChanges {
                 };
                 change.apply(&places)
             };
+            let settled = |done: FolderChangeView| {
+                // A Point at a folder the settings already name, after a move whose save was not
+                // confirmed: Main still runs in the folder that is gone.
+                if req.mode == FolderMode::Point
+                    && !done.main_moved
+                    && !Path::new(&from).exists()
+                    && host.main_folder().is_ok_and(|m| may_be_within(&m, &to))
+                {
+                    host.restart_main();
+                }
+                // A record that stays is named again at the next start.
+                match settle {
+                    Some(Settle::Clear) => drop(host.write_journal(None)),
+                    Some(Settle::Aside) => drop(host.set_journal_aside()),
+                    None => {}
+                }
+                done
+            };
             let main = host.main_folder()?;
             if req.mode != FolderMode::Move || !may_be_within(&main, &from) {
-                return work().map(Ok);
+                return work().map(settled).map(Ok);
             }
             let mut done = None;
             let answer = host.hold_main(&mut || {
@@ -3255,10 +3582,100 @@ impl FolderChanges {
                     "Main's agents were not confirmed stopped. Nothing changed.".to_owned(),
                 ));
             };
-            done.map(Ok)
+            done.map(settled).map(Ok)
         };
         conclude(host, req.mode, attempt())
     }
+}
+
+/// Repoints the files under `root` for every spelling in `names`.
+fn repoint_files(root: &str, names: &[(&str, &str)], home: &str, id: &str) -> Rewritten {
+    let mut all = Rewritten::default();
+    let mut done = Vec::new();
+    for (from, to) in names {
+        let files = rewrite_agent_files(Path::new(root), from, to, home, PathRules::HOST, id);
+        done.extend(files.changed.iter().cloned());
+        all.changed.extend(files.changed);
+        all.failed.extend(files.failed);
+    }
+    all.changed.sort();
+    all.changed.dedup();
+    all.failed.sort();
+    all.failed.dedup();
+    // One that another spelling's pass could write names the old folder no more.
+    if names.len() > 1 {
+        all.failed.retain(|f| !done.contains(f));
+    }
+    all
+}
+
+/// The real paths of both folders. A Point at takes a link whose target was moved by hand for the
+/// folder itself.
+fn real_ends(mode: FolderMode, from: &str, to: &str) -> Result<[String; 2], FolderError> {
+    let cannot = |p: &str| {
+        FolderError(format!(
+            "LUCID cannot read {p} (a folder on the way cannot be opened, or a link leads nowhere). Nothing changed."
+        ))
+    };
+    let old = match real_path(from) {
+        Ok(real) => real,
+        Err(_) if mode == FolderMode::Point && is_link(from) => from.to_owned(),
+        Err(_) => return Err(cannot(from)),
+    };
+    let new = real_path(to).map_err(|_| cannot(to))?;
+    Ok([old, new])
+}
+
+/// Whether two paths name one folder, as written or with links resolved.
+fn same_folder(a: &str, b: &str) -> bool {
+    let key = |p: &str| same_path_key(p, PathRules::HOST);
+    key(a) == key(b)
+        || matches!((resolved_key(a), resolved_key(b)), (Ok(a), Ok(b)) if key(&a) == key(&b))
+}
+
+/// Whether the folder asked about is one the record names.
+fn concerns(j: &FolderJournal, asked: &str) -> bool {
+    [Some(&j.from), Some(&j.to), j.typed.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|p| same_folder(p, asked))
+}
+
+/// A Point at the folder the Agent already uses settles the record of an unfinished change about it.
+/// `None`: there is no such record.
+fn settle_here<H: FolderHost>(
+    host: &H,
+    asked: &str,
+) -> Result<Option<FolderChangeView>, FolderError> {
+    let said = |e: &io::Error| FolderError(unreadable_journal(e));
+    let Some(_lock) = host
+        .lock()
+        .map_err(|e| FolderError(format!("{} Nothing changed.", lock_unknown(&e))))?
+    else {
+        return Err(FolderError(BUSY_ELSEWHERE_MSG.to_owned()));
+    };
+    match host.read_journal() {
+        Ok(Some(j)) if maker_of(&j) == Maker::Runs => {
+            return Err(FolderError(BUSY_ELSEWHERE_MSG.to_owned()));
+        }
+        Ok(Some(j)) if concerns(&j, asked) => host.write_journal(None).map_err(|e| said(&e))?,
+        Ok(_) => return Ok(None),
+        Err(_) => host.set_journal_aside().map_err(|e| said(&e))?,
+    }
+    Ok(Some(FolderChangeView {
+        path: real_path(asked).unwrap_or_else(|_| asked.to_owned()),
+        mode: FolderMode::Point,
+        files: Vec::new(),
+        unchanged: Vec::new(),
+        worktrees: None,
+        worktrees_left: Vec::new(),
+        stage_left: None,
+        removed_old: false,
+        leftover: None,
+        main_moved: false,
+        jobs_moved: 0,
+        sessions_moved: 0,
+    }))
 }
 
 /// Records how a claimed change ended and words the answer. A refusal (`Ok(Err)`) is not recorded.
@@ -3316,16 +3733,23 @@ fn conclude<H: FolderHost>(
     }
 }
 
+/// What a Point at does with an earlier change's record once it has succeeded.
+#[derive(Clone, Copy)]
+enum Settle {
+    Clear,
+    Aside,
+}
+
 fn unfinished(j: &FolderJournal) -> String {
     format!(
-        "An earlier folder change, from {} to {}, was not finished. Connect the drives the two are on and restart LUCID so it can finish or undo it, then try again.",
+        "An earlier folder change ({} to {}) is not finished yet. Connect the drives the two are on and restart LUCID so it can finish it, or choose Point at on that Agent and pick the folder it is in now.",
         j.from, j.to
     )
 }
 
 fn unreadable_journal(e: &io::Error) -> String {
     format!(
-        "LUCID could not read its record of an earlier folder change ({}), so it cannot tell whether one was interrupted. Nothing changed.",
+        "LUCID could not read its record of an earlier folder change ({}), so it cannot tell whether one was interrupted. Nothing changed. Choose Point at on the Agent it was for and pick the folder it is in now.",
         code_of(e)
     )
 }
@@ -3472,7 +3896,13 @@ fn resume<H: FolderHost>(host: &H, j: &FolderJournal, places: &Places) -> Option
     let there = by_copy && look(&stage).ok()? != There::Nothing;
     // A path that cannot be resolved is refused below too, but that is "cannot tell".
     resolved_key(to).ok()?;
-    let bad = unsafe_folder(to, places);
+    // The new folder is judged as the user named it while that name still leads there, as it was when
+    // the change began: on macOS `/tmp/app` is the user's, and `/private/tmp/app` written out is not.
+    let named = j
+        .typed_to
+        .as_deref()
+        .filter(|typed| resolved_key(typed).ok() == resolved_key(to).ok());
+    let bad = unsafe_folder(named.unwrap_or(to), places);
     let there = if !there {
         Stage::Nothing
     } else if bad.is_some() || !is_ours(&stage, j.id.as_deref()).ok()? {
@@ -3740,11 +4170,13 @@ impl<H: FolderHost> Interrupted<'_, H> {
         let FolderJournal { from, to, mode, .. } = self.j;
         let mut names = vec![(from.as_str(), to.as_str())];
         if let Some(typed) = &self.j.typed {
-            names.push((typed, self.j.typed_to.as_ref().unwrap_or(to)));
+            names.insert(0, (typed, self.j.typed_to.as_ref().unwrap_or(to)));
         }
         let mut main_moved = false;
         if self.j.phase != JournalPhase::Committed {
-            main_moved = commit_state(&names, *mode, self.host).ok()?.main;
+            main_moved = commit_state(&names, *mode, self.host, &HashMap::new())
+                .ok()?
+                .main;
             // From here on the new folder is changed: without this note a second recovery would take
             // that for somebody else's work.
             let mut journal = self.j.clone();
@@ -3772,15 +4204,7 @@ impl<H: FolderHost> Interrupted<'_, H> {
             );
         }
         if self.j.rewrite {
-            let mut failed = Vec::new();
-            for (from, to_name) in &names {
-                let root = Path::new(to);
-                let home = &places.home;
-                let files = rewrite_agent_files(root, from, to_name, home, PathRules::HOST, mark);
-                failed.extend(files.failed);
-            }
-            failed.sort();
-            failed.dedup();
+            let failed = repoint_files(to, &names, &places.home, mark).failed;
             name(
                 "These files still name the old folder, because LUCID could not write them",
                 &failed,
@@ -3822,6 +4246,80 @@ mod tests {
         assert!(lock_folder_changes(&file).expect("lockable").is_some());
         drop(copy);
         fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_resolved_and_one_that_leads_nowhere_has_no_real_path() {
+        let root = std::env::temp_dir().join(format!("lw-real-{}", new_id()));
+        fs::create_dir_all(root.join("dir")).expect("made");
+        let root = fs::canonicalize(&root).expect("real");
+        let link = |a: &str, b: &str| std::os::unix::fs::symlink(root.join(a), root.join(b));
+        link("dir", "via").expect("linked");
+        link("gone", "dead").expect("linked");
+        let text = |p: PathBuf| p.display().to_string();
+        assert_eq!(
+            real_path(&text(root.join("via/not/yet"))).expect("real"),
+            text(root.join("dir/not/yet"))
+        );
+        assert!(real_path(&text(root.join("dead"))).is_err());
+        fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_after_the_listing_is_not_copied() {
+        let root = std::env::temp_dir().join(format!("lw-swap-{}", new_id()));
+        let (from, to) = (root.join("from"), root.join("to"));
+        fs::create_dir_all(&from).expect("made");
+        fs::create_dir_all(&to).expect("made");
+        fs::write(from.join("a.txt"), "aaaa").expect("written");
+        fs::write(root.join("other"), "ssss").expect("written");
+        let listed = walk_tree(&from, &|| false).unwrap_or_default();
+        let entry = listed.first().expect("listed");
+        let was = fs::metadata(from.join("a.txt")).expect("there");
+        // Another file under the same name, with the same size and time.
+        fs::write(from.join("new"), "bbbb").expect("written");
+        File::options()
+            .write(true)
+            .open(from.join("new"))
+            .and_then(|f| f.set_modified(was.modified()?))
+            .expect("timed");
+        fs::rename(from.join("new"), from.join("a.txt")).expect("swapped");
+        let got = copy_file(
+            &from.join("a.txt"),
+            &to.join("a.txt"),
+            entry,
+            FolderMode::Copy,
+        );
+        assert!(
+            matches!(got, Err(Fail::Said(why)) if why.contains("changed while it was being copied"))
+        );
+        // A link in its place is not followed.
+        fs::remove_file(from.join("a.txt")).expect("removed");
+        std::os::unix::fs::symlink(root.join("other"), from.join("a.txt")).expect("linked");
+        let got = copy_file(
+            &from.join("a.txt"),
+            &to.join("b.txt"),
+            entry,
+            FolderMode::Copy,
+        );
+        assert!(got.is_err() && !to.join("b.txt").exists());
+        fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_sync_the_file_system_does_not_support_is_not_a_failure() {
+        for code in [libc::EINVAL, libc::EOPNOTSUPP, libc::EBADF] {
+            assert!(
+                folder_sync_unsupported(&io::Error::from_raw_os_error(code)),
+                "{code}"
+            );
+        }
+        assert!(!folder_sync_unsupported(&io::Error::from_raw_os_error(
+            libc::EIO
+        )));
     }
 
     /// The new folder loses a file after it was found whole.

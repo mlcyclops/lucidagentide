@@ -38,7 +38,7 @@ import { creatorAdmission, type CreatorSample, type GpuTelemetry } from "../../d
 import { createJob, foldJobs, jobsLedger, type JobAdmissionSnapshot, type JobIo } from "../../desktop/creator_jobs.ts";
 import { decodeTimelineDoc } from "../../desktop/creator_editor.ts";
 import { chipStripHtml, isEditorAlignData } from "../../desktop/renderer/creator_editor.ts";
-import { listDiscoveries } from "../../desktop/engine_discovery.ts";
+import { discoveryDir, listDiscoveries } from "../../desktop/engine_discovery.ts";
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail = "") => {
@@ -282,6 +282,8 @@ async function endToEnd(root: string, whistleDir: string): Promise<void> {
   const dataRoot = join(root, "data");
   const home = join(root, "home");
   const creatorDir = join(root, "creator");
+  for (const d of [dataRoot, home]) mkdirSync(d, { recursive: true });
+  const published = discoveryDir({ LUCID_DATA_ROOT: dataRoot }, home);
   // A concrete free port: the engine's Host gate checks against its CONFIGURED port (demo_p_tui_0's rule).
   const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
   const port = probe.port!;
@@ -298,6 +300,7 @@ async function endToEnd(root: string, whistleDir: string): Promise<void> {
       LUCID_CREATOR_DIR: creatorDir,
       LUCID_WHISTLE_DIR: whistleDir, // the same verified files: the engine never stages or downloads here
       HOME: home,
+      USERPROFILE: home,
       ...(parent ? { LUCID_MAIN_PID: String(parent.pid), LUCID_PARENT_WATCH_MS: "250" } : {}),
     },
     stdout: "pipe",
@@ -309,10 +312,10 @@ async function endToEnd(root: string, whistleDir: string): Promise<void> {
   void drain(engine.stderr);
   try {
     const deadline = Date.now() + 90_000;
-    let found = listDiscoveries(dataRoot);
+    let found = listDiscoveries(published);
     while (found.length === 0 && Date.now() < deadline && engine.exitCode === null) {
       await Bun.sleep(250);
-      found = listDiscoveries(dataRoot);
+      found = listDiscoveries(published);
     }
     if (found.length === 0) {
       check("the scratch Creator engine boots and publishes its discovery file", false, `exit ${engine.exitCode}; log tail: ${log.slice(-800)}`);

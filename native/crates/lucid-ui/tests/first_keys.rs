@@ -15,8 +15,10 @@ use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::{
-    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
+    ShellEvent, StreamCall, StreamSink,
 };
 use lucid_ui::shell::{Nav, Shell};
 use serde_json::{Value, json};
@@ -32,6 +34,8 @@ struct State {
     slow: Cell<usize>,
     sent: RefCell<Vec<String>>,
     sinks: RefCell<Vec<StreamSink>>,
+    /// The requests for another session that are not answered yet.
+    switches: RefCell<Vec<StreamSink>>,
     upgraded: Cell<bool>,
     /// A first start: no role chosen yet.
     fresh: Cell<bool>,
@@ -78,6 +82,8 @@ impl Engine for Late {
         } else if let StreamCall::Send(p) = call {
             self.0.sent.borrow_mut().push(format!("{p:?}"));
             self.0.sinks.borrow_mut().push(sink);
+        } else {
+            self.0.switches.borrow_mut().push(sink);
         }
         stream
     }
@@ -790,4 +796,212 @@ fn a_waiting_message_with_a_command_is_not_promised_to_go_out() {
     steps(&mut h, &engine, 10);
     h.get_by_label_contains("it comes back into the box");
     assert!(h.query_by_label_contains("goes out as soon as").is_none());
+}
+
+fn shell_on(engine: &Late, open: Option<AreaId>) -> Harness<'static, Shell> {
+    engine.0.up.set(true);
+    let mut shell = Shell::new(Box::new(engine.clone()));
+    if let Some(id) = open {
+        shell.set_nav(Nav::default().open(id));
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(1320.0, 860.0))
+        .with_step_dt(0.05)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    steps(&mut h, engine, 30);
+    h
+}
+
+/// The press and the release come in two frames, as from a hand.
+fn click_label(h: &mut Harness<'_, Shell>, engine: &Late, label: &str) {
+    let at = h.get_by_label(label).rect().center();
+    click_at(h, engine, at);
+    steps(h, engine, 3);
+}
+
+/// Types into the sessions search of the sidebar.
+fn search_sessions(h: &mut Harness<'_, Shell>, engine: &Late) {
+    click_label(h, engine, "Search sessions by title or by what was said");
+    type_in(h, engine, "old");
+}
+
+fn shortcut(h: &mut Harness<'_, Shell>, engine: &Late) {
+    let keys = lucid_ui::shell::SHORTCUTS[0].keys;
+    h.key_press_modifiers(keys.modifiers, keys.logical_key);
+    steps(h, engine, 5);
+}
+
+/// Every way out of a field gives the typing back to the message box.
+#[test]
+fn typing_reaches_the_box_after_each_way_out_of_a_field() {
+    type Way = fn(&Late) -> Harness<'static, Shell>;
+    let ways: [(&str, Way); 5] = [
+        ("Cancel of a request", |engine| {
+            let mut h = shell_on(engine, None);
+            open_request(&mut h, engine);
+            type_in(&mut h, engine, "x");
+            click_label(&mut h, engine, "Cancel");
+            h
+        }),
+        ("Close of Settings", |engine| {
+            let mut h = shell_on(engine, Some(AreaId::Settings));
+            click_label(&mut h, engine, "Search settings");
+            type_in(&mut h, engine, "theme");
+            click_label(&mut h, engine, "Close Settings");
+            h
+        }),
+        ("a click beside the sidebar search", |engine| {
+            let mut h = shell_on(engine, None);
+            search_sessions(&mut h, engine);
+            click_at(&mut h, engine, egui::pos2(700.0, 300.0));
+            steps(&mut h, engine, 3);
+            h
+        }),
+        ("the Ask Lucid shortcut", |engine| {
+            let mut h = shell_on(engine, None);
+            shortcut(&mut h, engine);
+            let field = h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid");
+            let at = field.rect().center();
+            click_at(&mut h, engine, at);
+            type_in(&mut h, engine, "why");
+            shortcut(&mut h, engine);
+            h
+        }),
+        ("a screen reader's focus", |engine| {
+            let mut h = shell_on(engine, None);
+            search_sessions(&mut h, engine);
+            h.get_by_role(Role::MultilineTextInput).focus();
+            steps(&mut h, engine, 3);
+            h
+        }),
+    ];
+    let lost: Vec<&str> = ways
+        .iter()
+        .filter(|(_, way)| {
+            let engine = Late::default();
+            let mut h = way(&engine);
+            type_in(&mut h, &engine, "after");
+            let boxed = h
+                .get_all_by_role(Role::MultilineTextInput)
+                .filter_map(|n| n.accesskit_node().value())
+                .any(|v| v == "after");
+            !boxed
+        })
+        .map(|(how, _)| *how)
+        .collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// The message box had the focus before the dialog came: it does not get it back by itself.
+#[test]
+fn the_box_gets_nothing_of_a_dialog_that_closed_over_it() {
+    let engine = Late::default();
+    let mut h = shell_on(&engine, None);
+    click(&mut h, &engine);
+    open_request(&mut h, &engine);
+    type_in(&mut h, &engine, "first part ");
+    engine.0.secret.set(false);
+    steps(&mut h, &engine, GONE);
+    type_in(&mut h, &engine, "second part");
+    assert_eq!(message_box(&h), "");
+}
+
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: Late,
+}
+
+/// The conversation alone, so that a test can raise what the window would.
+fn conversation(engine: &Late) -> Harness<'static, Direct> {
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: engine.clone(),
+    };
+    let mut h = Harness::builder().with_step_dt(0.05).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run_steps(3);
+    h
+}
+
+fn send_direct(h: &mut Harness<'_, Direct>, engine: &Late, prompt: &str) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    engine.next_frame();
+    h.step();
+    h.get_by_role(Role::MultilineTextInput).type_text(prompt);
+    engine.next_frame();
+    h.step();
+    h.key_press(Key::Enter);
+    for _ in 0..5 {
+        engine.next_frame();
+        h.step();
+    }
+}
+
+fn steps_direct(h: &mut Harness<'_, Direct>, engine: &Late, n: usize) {
+    for _ in 0..n {
+        engine.next_frame();
+        h.step();
+    }
+}
+
+#[test]
+fn a_waiting_message_does_not_go_into_another_session() {
+    for moved in [
+        ShellEvent::SessionReset,
+        ShellEvent::WorkspaceOpened("/other".into()),
+    ] {
+        let engine = Late::default();
+        let mut h = conversation(&engine);
+        send_direct(&mut h, &engine, "for the first session");
+        let s = h.state_mut();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+        s.area.on_event(&moved, &ctx);
+        engine.0.up.set(true);
+        steps_direct(&mut h, &engine, 40);
+        nothing_sent(&engine, "another session");
+        assert_eq!(h.state().area.staged().len(), 1, "{moved:?}");
+    }
+}
+
+#[test]
+fn the_second_waiting_message_goes_when_the_first_comes_back_into_the_box() {
+    let engine = Late::default();
+    let mut h = conversation(&engine);
+    send_direct(&mut h, &engine, "please /review the notes");
+    send_direct(&mut h, &engine, "and the second one");
+    engine.0.up.set(true);
+    steps_direct(&mut h, &engine, 60);
+    let sent = engine.0.sent.borrow();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("and the second one"), "{sent:?}");
+}
+
+/// Settings closes by itself under the typing: the box, which had the focus before, does not get it back.
+#[test]
+fn what_is_typed_into_settings_that_closes_by_itself_does_not_reach_the_box() {
+    let engine = Late::default();
+    let mut h = shell_on(&engine, None);
+    click_label(&mut h, &engine, "New session");
+    click(&mut h, &engine);
+    click_label(&mut h, &engine, "Settings");
+    click_label(&mut h, &engine, "Search settings");
+    type_in(&mut h, &engine, "first part ");
+    let answer = engine.0.switches.borrow_mut().pop().expect("a request");
+    answer.line(r#"{"ok":true}"#.to_owned());
+    answer.finish(Ok(()));
+    steps(&mut h, &engine, 10);
+    assert!(h.query_by_label("Search settings").is_none(), "it closed");
+    type_in(&mut h, &engine, "second part");
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 20);
+    assert_eq!(message_box(&h), "");
+    nothing_sent(&engine, "Settings closed by itself");
 }

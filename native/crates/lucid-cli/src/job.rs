@@ -4,7 +4,8 @@
 //! `lucid job wake <jobId> [--trigger <name>]`: the one command an OS task runs (port of
 //! `harness/launcher/job_cli.ts`, and of `attachOrSpawnEngine` in `harness/launcher/hub_tui.ts`).
 //!
-//! It never starts omp. It finds a verified engine, starts LUCID's own headless engine when none answers,
+//! It never starts omp. It finds a verified engine, starts LUCID's own headless engine when none answers
+//! (on the usual port, and when that is taken and no engine of the user's holds it, on a free one),
 //! and asks it to wake the job with `POST /api/jobs/<id>/wake`. The engine decides. This process carries
 //! the job's id, the trigger's name and the job's wake nonce, which it reads from the user's own job
 //! store and never from the arguments (any local user can read those). An engine this command started is
@@ -21,14 +22,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::repo_root::join_path;
-use lucid_models::engine_discovery::EngineDiscovery;
+use lucid_models::engine_discovery::{EngineDiscovery, discovery_dir, prepare_discovery_dir};
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
-use crate::attach::{NotUp, Whose, await_engine, end_child, find_engine, first_engine};
-use crate::data_root::{dirs_on_disk, engine_root_on_disk, host_platform};
-use crate::loopback::{Request, encode_component, send};
+use crate::attach::{
+    Found, NotUp, START_WAIT, Whose, await_engine, end_child, find_engine, first_engine,
+};
+use crate::data_root::{engine_root_on_disk, host_platform, token_dirs};
+use crate::loopback::{Reply, Request, encode_component, send};
 use crate::repo::{Env, bun_and_origin};
 
 /// The usage, written to stderr with exit code 2.
@@ -41,6 +44,14 @@ pub const HELP: &str = concat!(
 
 /// The header that keeps these calls from counting as a desktop window, and its value.
 pub(crate) const CLIENT: (&str, &str) = ("x-lucid-client", "job-wake");
+
+/// How a started engine ends when its port is taken, or when another wake's engine has the data folder
+/// (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
+const PORT_BUSY: i32 = 48;
+
+/// How long after a first try ended with [`PORT_BUSY`] an engine is looked for: one publishes right
+/// after it has bound its port.
+const BOUND_TO_PUBLISHED: Duration = Duration::from_secs(3);
 
 /// The most a started engine is kept up, counted from when this command starts to watch it: the caps
 /// and the ids of the jobs are the engine's word.
@@ -147,8 +158,8 @@ pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
 }
 
 /// The environment of an engine a wake starts: marked, so its shutdown route accepts the wake, and
-/// rooted at the desktop app's data root, so its discovery file with the token is the app's and never
-/// in `<home>/.omp`.
+/// rooted at the desktop app's data root, so clients find it as the app's engine and it reads the app's
+/// settings. The port stays the caller's.
 pub fn spawn_env(env: &Env, data_root: &str) -> Env {
     let mut env = env.clone();
     env.insert("LUCID_DATA_ROOT".to_owned(), data_root.to_owned());
@@ -235,13 +246,20 @@ pub struct WakeEngine<'a> {
     pub stop: Option<Box<dyn FnOnce() + 'a>>,
 }
 
-/// A verified engine in any discovery folder, else a headless one started from `repo` in the desktop
-/// app's data root. `Ok(None)` when none answers and none can be started: without a desktop app's data
-/// folder no engine is started, since it would publish its token in `<home>/.omp`, and none is while a
-/// value that names a data folder has no full path ([`crate::data_root::relative_value`]).
+/// A verified engine of any data folder ([`token_dirs`]), else a headless one started from `repo` in the
+/// desktop app's data root. `Ok(None)` when none answers and none can be started: none is started without
+/// a desktop app's data folder, or while a value that names a data folder has no full path
+/// ([`crate::data_root::relative_value`]).
+///
+/// The started engine first takes the caller's port, where it is the only engine and has the lane holders.
+/// When it ends with `PORT_BUSY` and no engine appears within `BOUND_TO_PUBLISHED`, one more is started
+/// on a free port, without lane holders; when that one ends the same way, the engine that has the data
+/// folder is looked for until [`crate::attach::START_WAIT`] after the first start. An engine this command
+/// did not start has no `stop`.
 ///
 /// # Errors
-/// Why no engine may be started, as [`find_engine`] says it.
+/// Why no engine may be started, as [`find_engine`] says it, or why a started one could not publish its
+/// file, naming the folder ([`prepare_discovery_dir`]).
 pub fn attach_here(
     env: &Env,
     home: &str,
@@ -251,7 +269,7 @@ pub fn attach_here(
         port: d.record.port,
         token: d.token,
     };
-    if let Some(engine) = first_engine(&dirs_on_disk(env, home), &find_engine)? {
+    if let Some(engine) = first_engine(&token_dirs(env, home), &find_engine)? {
         return Ok(Some(WakeEngine {
             engine: found(engine),
             stop: None,
@@ -260,56 +278,105 @@ pub fn attach_here(
     start_here(env, home, repo)
 }
 
+/// A verified engine of `dirs` ([`first_engine`]), looked for until `until`: there is no event to wait
+/// for.
+fn engine_by(dirs: &[String], until: Instant) -> Found {
+    loop {
+        let found = first_engine(dirs, &find_engine)?;
+        if found.is_some() || Instant::now() >= until {
+            return Ok(found);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// The headless engine of [`attach_here`], stopped again by its `stop`.
 fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'static>>, String> {
     let found = |d: EngineDiscovery| Engine {
         port: d.record.port,
         token: d.token,
     };
+    let joined = |d| {
+        Some(WakeEngine {
+            engine: found(d),
+            stop: None,
+        })
+    };
     let Some(root) = engine_root_on_disk(env, home) else {
         return Ok(None);
     };
+    let folder = Path::new(home);
     // One more look, as `attachOrSpawnEngine` takes: another wake may have started an engine meanwhile.
-    if let Some(engine) = find_engine(&root)? {
-        return Ok(Some(WakeEngine {
-            engine: found(engine),
-            stop: None,
-        }));
+    let look = discovery_dir(Some(&root), folder);
+    if let Some(engine) = find_engine(&look.to_string_lossy())? {
+        return Ok(joined(engine));
     }
     let Some(plan) = engine_spawn_here(env, repo) else {
         return Ok(None);
     };
-    let Ok(mut child) = Command::new(&plan.spawn.cmd)
-        .args(&plan.spawn.args)
-        .current_dir(&plan.cwd)
-        .env_clear()
-        .envs(spawn_env(env, &root))
-        // A BUN_OPTIONS from outside is not passed on to a program LUCID starts.
-        .env_remove("BUN_OPTIONS")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return Ok(None);
-    };
-    let engine = match await_engine(&mut child, &root, Whose::Any, crate::attach::START_WAIT) {
-        Ok(engine) => found(engine),
-        Err(not_up) => {
-            end_child(&mut child);
-            return match not_up {
-                NotUp::Refused(why) => Err(why),
-                NotUp::Exited(_) | NotUp::TimedOut => Ok(None),
-            };
+    // The engine ends when it cannot publish its file, so none is started where it could not.
+    let dir = prepare_discovery_dir(Some(&root), folder).map_err(|e| e.to_string())?;
+    let dir = dir.to_string_lossy();
+    let mut vars = spawn_env(env, &root);
+    let deadline = Instant::now() + START_WAIT;
+    for free_port in [false, true] {
+        if free_port {
+            vars.insert("PORT".to_owned(), "0".to_owned());
+            // The lanes stay with the engine that has the usual port, whatever it is.
+            vars.insert("LUCID_LANE_HOLDERS".to_owned(), "0".to_owned());
         }
-    };
-    let started = engine.clone();
-    Ok(Some(WakeEngine {
-        engine,
-        stop: Some(Box::new(move || {
-            shutdown_engine(&started, &mut child, SHUTDOWN_GRACE);
-        })),
-    }))
+        let Ok(mut child) = Command::new(&plan.spawn.cmd)
+            .args(&plan.spawn.args)
+            .current_dir(&plan.cwd)
+            .env_clear()
+            .envs(&vars)
+            // A BUN_OPTIONS from outside is not passed on to a program LUCID starts.
+            .env_remove("BUN_OPTIONS")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return Ok(None);
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        match await_engine(&mut child, &dir, Whose::Any, left) {
+            Ok(engine) if engine.record.pid == child.id() => {
+                let engine = found(engine);
+                let started = engine.clone();
+                return Ok(Some(WakeEngine {
+                    engine,
+                    stop: Some(Box::new(move || {
+                        shutdown_engine(&started, &mut child, SHUTDOWN_GRACE);
+                    })),
+                }));
+            }
+            // Another's engine appeared first: it is joined, and this command's own is not needed.
+            Ok(engine) => {
+                end_child(&mut child);
+                return Ok(joined(engine));
+            }
+            Err(NotUp::Exited(Some(PORT_BUSY))) => {
+                let until = if free_port {
+                    deadline
+                } else {
+                    Instant::now() + BOUND_TO_PUBLISHED
+                };
+                if let Some(engine) = engine_by(&token_dirs(env, home), until)? {
+                    return Ok(joined(engine));
+                }
+            }
+            Err(NotUp::Refused(why)) => {
+                end_child(&mut child);
+                return Err(why);
+            }
+            Err(NotUp::Exited(_) | NotUp::TimedOut) => {
+                end_child(&mut child);
+                return Ok(None);
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The members of a JSON object, each still as its text; the last of a repeated name counts.
@@ -402,20 +469,21 @@ pub fn run<S: AsRef<str>>(argv: &[S], env: &Env, deps: &mut Deps<'_>, err: &mut 
         return 2;
     };
     let nonce = (deps.nonce)(&job.id);
-    let attached = match (deps.attach)(env) {
-        Ok(Some(attached)) => attached,
-        other => {
-            let why = other.err();
-            let why = why
-                .as_deref()
-                .unwrap_or("none running and starting one failed");
-            let error = format!("no engine: {why}");
-            (deps.out)(&json!({ "ok": false, "error": error }).to_string());
-            return 1;
-        }
+    let Some(mut attached) = attach(env, deps) else {
+        return 1;
     };
+    let mut reply = post_wake(&attached.engine, &job, nonce.as_ref());
+    // A joined engine may have ended meanwhile (another wake stops the one it started): attach once
+    // more. The claim on a job keeps a wake that did arrive from running it twice.
+    if reply.is_err() && attached.stop.is_none() {
+        let Some(next) = attach(env, deps) else {
+            return 1;
+        };
+        attached = next;
+        reply = post_wake(&attached.engine, &job, nonce.as_ref());
+    }
     let engine = &attached.engine;
-    let (code, leave) = match wake(engine, &job, nonce, deps) {
+    let (code, leave) = match answer(reply, deps) {
         Err(code) => (code, false),
         // This command started the engine: it stays up while a job needs it.
         Ok(fired) if attached.stop.is_some() => match keep_up(engine, &job.id, fired, deps) {
@@ -444,23 +512,26 @@ fn headers(engine: &Engine) -> [(&str, &str); 3] {
     ]
 }
 
-/// Ask the engine to wake the job and print its answer. `Ok` holds when the engine fired the job, if
-/// it said so.
-///
-/// # Errors
-/// The exit code: 3 when the engine refused, 1 when it did not answer.
-fn wake(
-    engine: &Engine,
-    job: &WakeArgs,
-    nonce: Option<Value>,
-    deps: &mut Deps<'_>,
-) -> Result<Option<f64>, i32> {
+/// The engine of [`Deps::attach`]; `None` after the line that says why there is none.
+fn attach<'a>(env: &Env, deps: &mut Deps<'a>) -> Option<WakeEngine<'a>> {
+    let why = match (deps.attach)(env) {
+        Ok(Some(attached)) => return Some(attached),
+        Ok(None) => "none running and starting one failed".to_owned(),
+        Err(why) => why,
+    };
+    let error = format!("no engine: {why}");
+    (deps.out)(&json!({ "ok": false, "error": error }).to_string());
+    None
+}
+
+/// Ask the engine to wake the job.
+fn post_wake(engine: &Engine, job: &WakeArgs, nonce: Option<&Value>) -> io::Result<Reply> {
     let mut body = Map::new();
     body.insert("trigger".to_owned(), Value::from(job.trigger.as_str()));
     if let Some(nonce) = nonce {
-        body.insert("nonce".to_owned(), nonce);
+        body.insert("nonce".to_owned(), nonce.clone());
     }
-    let reply = send(
+    send(
         engine.port,
         &Request {
             method: "POST",
@@ -470,7 +541,14 @@ fn wake(
             // The engine answers once the job has been handed to its lane.
             timeout: Duration::from_secs(300),
         },
-    );
+    )
+}
+
+/// Print the engine's answer to the wake. `Ok` holds when the engine fired the job, if it said so.
+///
+/// # Errors
+/// The exit code: 3 when the engine refused, 1 when it did not answer.
+fn answer(reply: io::Result<Reply>, deps: &mut Deps<'_>) -> Result<Option<f64>, i32> {
     // A redirect is not followed, and its body is no answer of the job's.
     let reply = match reply {
         Ok(reply) if !(300..400).contains(&reply.status) => Ok(reply),
@@ -626,8 +704,8 @@ fn keep_up(
     }
 }
 
-/// [`run`] on this machine: the engines of every data folder, a headless engine started from `repo`
-/// when none answers, and the job store under `home`. Lines go to `out`.
+/// [`run`] on this machine: the engines of every data folder ([`token_dirs`]), a headless engine
+/// started from `repo` when none answers, and the job store under `home`. Lines go to `out`.
 pub fn run_here<S: AsRef<str>>(
     argv: &[S],
     env: &Env,
@@ -758,19 +836,21 @@ mod tests {
 
     // harness/launcher/job_cli.test.ts "P1".
     #[test]
-    fn a_started_engine_is_marked_and_rooted_at_the_apps_data_root() {
+    fn a_started_engine_is_marked_rooted_at_the_apps_data_root_and_keeps_the_port() {
         let app = "/home/u/.config/lucidagentide-desktop";
         let given = env(&[
             ("HOME", "/h"),
             ("LUCID_ENGINE_WAKE_SPAWNED", "0"),
             ("LUCID_DATA_ROOT", "/home/u/.omp"),
+            ("PORT", "5319"),
         ]);
         assert_eq!(
             spawn_env(&given, app),
             env(&[
                 ("HOME", "/h"),
                 ("LUCID_DATA_ROOT", app),
-                ("LUCID_ENGINE_WAKE_SPAWNED", "1")
+                ("LUCID_ENGINE_WAKE_SPAWNED", "1"),
+                ("PORT", "5319")
             ])
         );
     }
@@ -877,8 +957,9 @@ mod tests {
             record,
             token: "TOK".to_owned(),
         };
+        let folder = prepare_discovery_dir(Some(&root), &home).expect("token folder");
         lucid_models::engine_discovery::write_discovery(
-            &lucid_models::engine_discovery::discovery_path(Path::new(&root), port),
+            &lucid_models::engine_discovery::discovery_path(&folder, port),
             &published,
         )
         .expect("published");

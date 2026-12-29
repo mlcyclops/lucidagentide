@@ -245,6 +245,10 @@ impl Slash {
         true
     }
 
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// The prompt in the field waits no more: it goes with the next press.
     pub(super) fn stop_waiting(&mut self) {
         self.waiting = None;

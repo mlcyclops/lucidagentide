@@ -558,7 +558,8 @@ test("seatbelt denies writing LUCID's folders, and a workspace inside one stays 
   const deny = p.indexOf('(deny file-write* (subpath "/Users/u/lucid"))');
   expect(deny).toBeGreaterThan(0);
   expect(p.indexOf('(allow file-write* (subpath "/work/ws"))')).toBeGreaterThan(deny); // the later rule wins
-  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toContain("file-write*");
+  // Without them no write rule of their own: only omp's daemon folders are denied.
+  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toMatch(/\((allow|deny) file-write\* /);
 });
 
 // ── wrapForProfile: the fail-closed decision point ────────────────────────────
