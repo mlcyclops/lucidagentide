@@ -63,7 +63,7 @@ annexes byte-equal in every role and report period.
 - Counts are integers: a numstat figure beyond `u64` saturates where JavaScript keeps a float.
 
 Tests: the 26 of `engineering_update.test.ts`, the 8 of `compliance.test.ts`, 6 of the 7 of `change_graph.test.ts`, and
-the 5 differential ones.
+the 6 differential ones.
 
 ## session_metrics (`tools/session_metrics.ts`, P-NVIM.3, ADR-0155)
 

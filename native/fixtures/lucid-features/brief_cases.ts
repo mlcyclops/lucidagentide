@@ -13,7 +13,7 @@ import { buildChangeGraph, buildSchemaChanges, parseGitChanges, renderAnnexes } 
 import { renderCkl, renderPoamCsv } from "../../../harness/brief/compliance.ts";
 import {
   buildEngineeringUpdate, buildPodcastScript, mergeUpdates, parseAdrs, parseProgress, renderEngineeringBrief,
-  renderScript, speakable, type AarLike, type ActivityLine, type BriefRole, type EngineeringUpdate,
+  renderScript, ScriptOnlyBackend, speakable, type AarLike, type ActivityLine, type BriefRole, type EngineeringUpdate,
 } from "../../../harness/brief/engineering_update.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
@@ -30,7 +30,7 @@ const WORDS = [
   "&", "+", "%", "/", "|", "\u00b7", "\u2022", "\u2192", "\u279c", "->", "(", ")", "[", "]", "()", "( , )", "( - )",
   "`edit.mode`", "`", "```", "**bold**", "**", "*", "_it_", "~", "# ", "## ", "###### ", "####### ", ":", ";", ",",
   ".", "!", "?", "...", "-", "--", "\u2013", "\u2014", "<b>", "\"quoted\"", "\\", "\t", "\u00a0", "\u0085", "\ufeff",
-  "\u2028", "\u{1f389}", "\u{10428}", "\u00df", "\u00e9t\u00e9", "\u0149", "resolved", "closed", "vulnerability", "in process",
+  "\u2028", "\r\n", "\n", "\r", "\u{1f389}", "\u{10428}", "\u00df", "\u00e9t\u00e9", "\u0149", "resolved", "closed", "vulnerability", "in process",
   "prompt injection", "trust label", "login", "oauth", "race", "flaw", "classified", "offline", "whitelist", "the",
   "work", "of", "engine", "page", "report", "DEPENDS ON", "depends on", "Blocked by", "blocked BY", "**Status:**",
 ] as const;
@@ -200,5 +200,8 @@ const git = Array.from({ length: 200 }, () => {
   return { in: { numstat, nameStatus, range, notRead }, out };
 });
 
+const script = buildPodcastScript(cases[0]!.out.update, "developer");
+const scriptOnly = { in: script, out: await new ScriptOnlyBackend().synthesize(script) };
+
 // A string cut inside a surrogate pair goes out as UTF-8, where the lone half is U+FFFD.
-process.stdout.write(JSON.stringify({ docs, parsed, cases, merges, speech, git }, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)));
+process.stdout.write(JSON.stringify({ docs, parsed, cases, merges, speech, git, scriptOnly }, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)));

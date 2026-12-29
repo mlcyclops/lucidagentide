@@ -14,8 +14,9 @@ use lucid_features::brief::change_graph::{
 };
 use lucid_features::brief::compliance::{render_ckl, render_poam_csv};
 use lucid_features::brief::engineering_update::{
-    AarLike, BriefRole, LineDelta, UpdateArgs, build_engineering_update, build_podcast_script,
-    merge_updates, parse_adrs, parse_progress, render_engineering_brief, render_script, speakable,
+    AarLike, BriefRole, LineDelta, PodcastScript, PodcastTurn, UpdateArgs,
+    build_engineering_update, build_podcast_script, merge_updates, parse_adrs, parse_progress,
+    render_engineering_brief, render_script, script_only, speakable,
 };
 use lucid_workspace::repo_activity::{ActivityLine, EngineeringUpdate};
 use serde_json::{Value, json};
@@ -214,6 +215,22 @@ fn merged_updates_are_equal() {
             parts.iter().map(|(repo, u)| (*repo, u)).collect();
         assert_eq!(json!(merge_updates(&borrowed)), case["out"], "merge {i}");
     }
+}
+
+#[test]
+fn the_script_only_answer_is_equal() {
+    let case = &TS["scriptOnly"];
+    let script = PodcastScript {
+        title: text(&case["in"]["title"]).to_owned(),
+        turns: list(&case["in"]["turns"])
+            .iter()
+            .map(|t| PodcastTurn {
+                speaker: text(&t["speaker"]).to_owned(),
+                text: text(&t["text"]).to_owned(),
+            })
+            .collect(),
+    };
+    assert_eq!(json!(script_only(script)), case["out"]);
 }
 
 #[test]
