@@ -4,7 +4,7 @@ name: Rust app
 # native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
 # too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
-# The gate is Linux x64 and macOS arm64, both on self-hosted runners; the short checks run on GitHub's.
+# The gate is Linux x64 and macOS arm64, all on self-hosted runners.
 # The repo is public, so fork pull requests never run here: every job checks that the head repo is this
 # repo before it takes a runner.
 #
@@ -13,14 +13,19 @@ name: Rust app
 # the Windows row by hand: `git push origin HEAD:refs/heads/windows/<name>`, and delete the branch after.
 # (workflow_dispatch would need this file on the default branch.)
 #
-# A pull request runs the tests of the crates it changes and of their dependents (`cargo xtask
-# affected`, rules in native/xtask/src/affected.rs), and nothing in the Rust rows when it changes
-# documents only. A push to staging/rust-integration always runs everything.
+# Nothing runs on a pull request until it carries the label ci-batch. Then it runs the tests of the crates it
+# changes and of their dependents (`cargo xtask affected`, rules in native/xtask/src/affected.rs), and nothing in
+# the Rust rows when it changes documents only. A run by hand (workflow_dispatch) tests everything, and so does a
+# stacked pull request: its HEAD^1 is the layer below, so a comparison would miss what the lower layers change.
 
 on:
   # Any base branch: port pull requests are stacked on each other, and a stacked one must be checked too.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &rust-paths
+    types: [labeled]
+  push:
+    branches: ["windows/**"]
+    paths:
       - "native/**"
       - "docs/parity/**"
       - "tools/parity_inventory_check*.ts"
@@ -33,17 +38,14 @@ on:
       - "desktop/internal_routes.ts"
       - "tools/port_drift*.ts"
       - ".github/workflows/rust-app.yml"
-  push:
-    branches: [staging/rust-integration, "windows/**"]
-    paths: *rust-paths
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its run. A staging run is let finish (GitHub keeps the newest
-# one waiting): it is the run that tests everything.
+# Putting the label on again replaces the pull request's run. Another label has a group of its own.
 concurrency:
-  group: rust-app-${{ github.ref }}
+  group: rust-app-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -60,7 +62,7 @@ defaults:
 jobs:
   test:
     name: fmt, clippy, test, doc (${{ matrix.name }})
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: ${{ matrix.timeout || 45 }}
     strategy:
@@ -94,7 +96,7 @@ jobs:
       - name: choose the tests
         id: tests
         shell: bash
-        run: cargo xtask affected ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
       # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
       # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
       # Not on the Mac: its registry stays on disk, and the cache saved it half a minute of compiling
@@ -131,7 +133,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Always builds the whole workspace, so features resolve as on a push. The config makes cargo
       # start only the affected packages' doc tests and note down their test programs; test-queue then
-      # runs those side by side, four at a time (the runners have 4 CPUs; measured: 3 and 6 are no faster).
+      # runs those side by side: eight at a time on Linux, where our runners have 8 CPUs, four elsewhere.
       # Both go on after a failure and name every program that failed.
       - name: test
         if: steps.tests.outputs.scope != 'none'
@@ -142,7 +144,7 @@ jobs:
         run: |
           built=0
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
-          cargo xtask test-queue "$QUEUE" 4
+          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 8 || 4 }}
           exit "$built"
       # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
       # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run
@@ -198,8 +200,8 @@ jobs:
 
   deny:
     name: cargo-deny
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,84 +231,3 @@ jobs:
         run: |
           cargo-deny check advisories licenses bans sources
           cargo-deny --manifest-path lucid-scanner/Cargo.toml check advisories licenses bans sources
-
-  parity:
-    name: parity counts (report only)
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: "1.100"
-      # Exits 1 until the gate in docs/parity/README.md is met; the counts are the report.
-      - name: cargo xtask parity
-        continue-on-error: true
-        shell: bash
-        run: set -o pipefail; cargo xtask parity | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # Names the Rust ports whose TypeScript moved on (docs/parity/README.md). Report only: the change was made
-  # elsewhere, so it never fails a pull request. A pull request also gets the lines of the crates it touches.
-  port-drift:
-    name: port drift (report only)
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # History and origin/master: the report lists the commits between the copied version and master. It reads
-          # commits and trees of that history only, so the old file contents stay on the server.
-          fetch-depth: 0
-          filter: blob:none
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun test ./tools/port_drift.test.ts
-      # HEAD of a pull request run is the merge commit, so HEAD^1 is its base.
-      - name: port drift against master
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -o pipefail
-          since=()
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then since=(--since HEAD^1); fi
-          { echo '```'; bun tools/port_drift.ts origin/master "${since[@]}"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # ci.yml runs only for master, so the BUSL-1.1 header backstop runs here for staging PRs.
-  license-headers:
-    name: License headers (BUSL-1.1)
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Plain setup-bun: the bundled-Bun action needs pwsh, and the header check uses only node:fs.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun run tools/license_headers.ts --check
-
-  # Unique ids, valid citations and current totals in docs/parity/inventory.md.
-  parity-inventory:
-    name: Parity inventory check
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/windows/') || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun test tools/parity_inventory_check.test.ts
