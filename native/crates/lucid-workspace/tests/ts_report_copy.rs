@@ -1013,13 +1013,12 @@ fn ts_report_copy_leaves_only_the_format_in_each_copys_config_at_once_or_when_a_
         set_modified(file, old);
     }
     set_modified(&b, SystemTime::now());
-    w.copies.clean_copies(Duration::from_millis(1_500));
+    let busy = Duration::from_millis(1_500);
+    assert!(w.copies.clean_copies(busy), "one is left");
     assert_eq!(fs::read_to_string(&a).unwrap(), FORMAT);
     assert_eq!(fs::read_to_string(&b).unwrap(), dirty, "it is young");
-    let end = Instant::now() + Duration::from_secs(15);
-    while fs::read_to_string(&b).unwrap() != FORMAT && Instant::now() < end {
-        thread::sleep(Duration::from_millis(50));
-    }
+    thread::sleep(busy);
+    assert!(!w.copies.clean_copies(busy));
     for config in [&a, &b, &c] {
         assert_eq!(fs::read_to_string(config).unwrap(), FORMAT);
     }

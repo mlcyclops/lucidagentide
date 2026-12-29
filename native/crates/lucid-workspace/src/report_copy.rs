@@ -468,11 +468,11 @@ impl ReportCopies {
     }
 
     /// The engine's start: each copy's config is its plain format. A config younger than `busy`
-    /// ([`CLEAN_BUSY`]) can belong to a fetch of another engine on this data folder, so it is looked
-    /// at once more after that time, on a thread of its own. A clean config is not touched: its date
-    /// is the copy's last use. Only regular files in a copy's own folder are read or written, and
-    /// none is waited for. A copy that cannot be cleaned is logged.
-    pub fn clean_copies(&self, busy: Duration) {
+    /// ([`CLEAN_BUSY`]) can belong to a fetch of another engine on this data folder, so it is left as
+    /// it is: the answer is then true, and the caller looks again after that time. A clean config is
+    /// not touched: its date is the copy's last use. Only regular files in a copy's own folder are
+    /// read or written, and none is waited for. A copy that cannot be cleaned is logged.
+    pub fn clean_copies(&self, busy: Duration) -> bool {
         let mut again = false;
         for name in self.copy_names() {
             let failed = |e: &io::Error| log_failure(&format!("clean the copy {name}"), e);
@@ -488,16 +488,7 @@ impl ReportCopies {
                 failed(&e);
             }
         }
-        if again {
-            let later = self.clone();
-            let spawned = std::thread::Builder::new().spawn(move || {
-                std::thread::sleep(busy);
-                later.clean_copies(busy);
-            });
-            if let Err(e) = spawned {
-                log_failure("look at the young copies again", &e);
-            }
-        }
+        again
     }
 
     /// The engine's start: copies are kept in the engine's data folder, so the ones in LUCID's own

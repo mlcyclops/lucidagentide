@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::body::Bytes;
 use hyper::{Method, StatusCode};
@@ -39,13 +39,14 @@ use lucid_settings::FileError;
 use lucid_settings::change::Object;
 use lucid_settings::sender::Reader;
 use lucid_workspace::repo_collect::ReportCollector;
-use lucid_workspace::report_copy::{CLEAN_BUSY, ReportCopies};
+use lucid_workspace::report_copy::ReportCopies;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::internal::InternalCalls;
 use crate::log::log;
+use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Owner, OwnerTable};
 use crate::proxy::Refusal;
 use crate::settings_link::{NoVault, SettingsLink};
@@ -318,27 +319,65 @@ impl Reports {
 
     /// Makes the two clean-ups of the report copies (`cleanCopies`, `removeOldCopies`) each time `served`, the owners
     /// that count, gives this program the group, and forgets the last brief when the group goes: the next one is made
-    /// by the TypeScript engine. Returns when the sender of `served` is gone.
-    pub async fn clean_when_owned(self: Arc<Self>, mut served: watch::Receiver<OwnerTable>) {
+    /// by the TypeScript engine. A young copy is looked at again `busy` later ([`CLEAN_BUSY`]), if the group is still
+    /// this program's. The group does not go during a look, for which it takes a guard of `guards`. Returns when the
+    /// sender of `served` is gone.
+    ///
+    /// [`CLEAN_BUSY`]: lucid_workspace::report_copy::CLEAN_BUSY
+    pub async fn clean_when_owned(
+        self: Arc<Self>,
+        mut served: watch::Receiver<OwnerTable>,
+        guards: Guards,
+        busy: Duration,
+    ) {
         let mut owned = false;
         // As for the incidents: the owners are sent anew at every start of the engine, once the group's lock is taken.
         while served.changed().await.is_ok() {
-            let owns = served
-                .borrow_and_update()
-                .groups()
-                .any(|g| g.name() == "reports" && g.owner() == Owner::Rust);
-            // No request of the group is at work here when it goes, so none sets the brief after this.
-            if !owns {
+            if !owns_the_group(&served.borrow_and_update()) {
+                owned = false;
+                // No request of the group is at work here when it goes, so none sets the brief after this.
                 *self.last.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            }
-            if owns && !owned {
+            } else if !owned
+                // No guard while a change of owner is under way: the next send of the owners asks again.
+                && let Some(at_work) = guards.take(&served, "reports")
+            {
+                owned = true;
                 let reports = Arc::clone(&self);
-                tokio::task::spawn_blocking(move || {
-                    reports.copies.clean_copies(CLEAN_BUSY);
-                    reports.copies.remove_old_copies();
-                });
+                tokio::spawn(reports.clean(served.clone(), guards.clone(), at_work, busy));
             }
-            owned = owns;
+        }
+    }
+
+    /// The clean-ups of one time this program got the group, the first of them under `at_work`.
+    async fn clean(
+        self: Arc<Self>,
+        served: watch::Receiver<OwnerTable>,
+        guards: Guards,
+        at_work: Guard,
+        busy: Duration,
+    ) {
+        let reports = Arc::clone(&self);
+        let first = tokio::task::spawn_blocking(move || {
+            let _at_work = at_work;
+            let young = reports.copies.clean_copies(busy);
+            reports.copies.remove_old_copies();
+            young
+        });
+        let mut young = first.await.unwrap_or(false);
+        while young {
+            tokio::time::sleep(busy).await;
+            if !owns_the_group(&served.borrow()) {
+                return;
+            }
+            // No guard while a change of owner is under way, which may leave the group here: asked again later.
+            if let Some(at_work) = guards.take(&served, "reports") {
+                let reports = Arc::clone(&self);
+                let look = tokio::task::spawn_blocking(move || {
+                    let _at_work = at_work;
+                    reports.copies.clean_copies(busy)
+                });
+                young = look.await.unwrap_or(false);
+            }
         }
     }
 
@@ -565,6 +604,13 @@ impl Reports {
         };
         Some(answer.into())
     }
+}
+
+/// Whether `served` gives this program the group.
+fn owns_the_group(served: &OwnerTable) -> bool {
+    served
+        .groups()
+        .any(|g| g.name() == "reports" && g.owner() == Owner::Rust)
 }
 
 /// What `await req.json()` gives, `None` where the route then fails: for a text that is not JSON, and for `null`, whose

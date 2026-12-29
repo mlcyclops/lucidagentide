@@ -86,6 +86,12 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
+  // The names of the saved keys, which a report asks for first: not given while the file `hold` is there.
+  if (path === "/api/vault/list") {
+    note("asked", path);
+    while (existsSync(data + "/hold")) await Bun.sleep(10);
+    return Response.json({ ok: true, data: { entries: [] } });
+  }
   // A lent request, which can take its time.
   if (path === "/api/usage/limits/report") {
     if ((await req.text()).includes("slow")) await Bun.sleep(5000);
@@ -1174,6 +1180,87 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(2).await;
     assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
+fn get(front: &Front, path: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+        front.addr
+    )
+}
+
+/// Wishes `reports` to the TypeScript engine while `client`'s report is under way, until `end` lets it finish: the
+/// engine takes the group only once that is answered, and goes on meanwhile.
+async fn the_group_stays_until_answered(
+    front: &mut Front,
+    data: &Path,
+    mut client: Conn,
+    end: impl FnOnce(),
+) {
+    front.give("a", "{}").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(front.usage_by().await, Owner::Typescript, "the app goes on");
+    assert_eq!(lines(&data.join("starts")).len(), 1, "{}", front.log());
+    end();
+    let head = soon("the answer", client.head()).await.expect("answered");
+    let body = client.body(&head).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(common::status(&head), 200, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    front.up(2).await;
+    let request = get(front, "/api/reports");
+    let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!((code, &body["by"]), (200, &json!("typescript")), "{body}");
+}
+
+#[tokio::test]
+async fn a_brief_and_the_picker_end_before_their_group_goes() {
+    for target in ["/api/brief", "/api/report/repos"] {
+        let data = Folder::new();
+        workspace(&data.0);
+        let hold = data.0.join("hold");
+        std::fs::write(&hold, "").expect("written");
+        let owners = r#"{ "reports": "rust" }"#;
+        let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+        front.up(1).await;
+        let mut client = connect_when_up(front.addr).await;
+        client.send(get(&front, target)).await;
+        soon("the question for the saved keys", async {
+            while !data.0.join("asked").exists() {
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
+        let end = || std::fs::remove_file(&hold).expect("removed");
+        the_group_stays_until_answered(&mut front, &data.0, client, end).await;
+        front.stop().await;
+    }
+}
+
+/// The rollup asks the engine nothing: it is held by a ledger that is a pipe.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_rollup_ends_before_its_group_goes() {
+    let data = Folder::new();
+    let ledger = data.0.join("home/.omp/lucid-eval-metrics.jsonl");
+    std::fs::create_dir_all(ledger.parent().expect("parent")).expect("made");
+    let made = std::process::Command::new("mkfifo").arg(&ledger).status();
+    assert!(made.expect("mkfifo runs").success());
+    let owners = r#"{ "reports": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client.send(post(&front, "/api/eval/rollup", "{}")).await;
+    // The pipe opens for writing once the rollup reads it. A thread of its own, which nothing waits for.
+    let (opened, writer) = oneshot::channel();
+    std::thread::spawn(move || opened.send(std::fs::File::options().write(true).open(ledger)));
+    let writer = soon("the read of the ledger", writer)
+        .await
+        .expect("opened")
+        .expect("a writer");
+    the_group_stays_until_answered(&mut front, &data.0, client, || drop(writer)).await;
     front.stop().await;
 }
 

@@ -58,6 +58,7 @@ use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::settings_file;
 use lucid_policy::managed_config::PolicySources;
+use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -279,7 +280,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, &state, &calls);
-            tokio::spawn(Arc::clone(&reports).clean_when_owned(served));
+            let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
+            tokio::spawn(task);
             door = door
                 .with_internal(calls)
                 .with_skills(skills)

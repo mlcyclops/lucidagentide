@@ -132,7 +132,8 @@ What this program asks the engine it started, over its socket file:
 
 The last brief's update is kept in memory, as the engine does, for the two exports and the audio. Until the
 TypeScript engine has come up once in this run, a route that reads the settings or the workspace answers 503
-(`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group.
+(`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group, and a young one again 60 s later if it still has it.
+A look at the copies takes the guard below.
 A route that runs git or writes a file takes the group's guard once its body is in and holds it to its end
 (`owner_switch`). A change of owner waits up to 30 s for it, with the TypeScript engine still running, and is then
 refused: the collector's git runs are not ended for it, so a long collection has that effect.

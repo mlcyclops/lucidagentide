@@ -20,6 +20,7 @@ use common::{Conn, Folder, SmallEngine, header, prove, soon, status, who};
 use lucid_base::origin_guard::ReqShape;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::owner_switch::Guards;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{Config, Reports};
@@ -30,7 +31,7 @@ use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{FollowUp, Owner, Request as SettingsRequest};
 use lucid_settings::registry::Effect;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
-use lucid_workspace::report_copy::{ObjectFormat, copy_name};
+use lucid_workspace::report_copy::{CLEAN_BUSY, ObjectFormat, copy_name};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
@@ -1179,7 +1180,9 @@ async fn the_last_brief_is_forgotten_when_the_group_goes() {
     let repo = home.repo("first-repo");
     let front = Front::start(&home).await;
     let (serving, served) = watch::channel(table("typescript"));
-    tokio::spawn(Arc::clone(&front.reports).clean_when_owned(served));
+    let cleaning =
+        Arc::clone(&front.reports).clean_when_owned(served, Guards::default(), CLEAN_BUSY);
+    tokio::spawn(cleaning);
     serving.send_replace(table("rust"));
     front.brief(&[&repo], "executive").await;
     let filename = async || {
@@ -1426,7 +1429,9 @@ async fn the_copies_are_cleaned_when_this_program_gets_the_group() {
     home.put(&before, "[core]\n");
     let front = Front::start(&home).await;
     let (serving, served) = watch::channel(table("typescript"));
-    tokio::spawn(Arc::clone(&front.reports).clean_when_owned(served));
+    let cleaning =
+        Arc::clone(&front.reports).clean_when_owned(served, Guards::default(), CLEAN_BUSY);
+    tokio::spawn(cleaning);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(home.has(&before), "not ours yet");
     serving.send_replace(table("rust"));
@@ -1436,4 +1441,44 @@ async fn the_copies_are_cleaned_when_this_program_gets_the_group() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_young_copy_is_looked_at_again_only_while_the_group_is_this_program_s() {
+    let busy = Duration::from_secs(2);
+    let (stays, goes) = (Home::new(), Home::new());
+    let mut looked = Vec::new();
+    for home in [&stays, &goes] {
+        let name = copy_name(home.root.to_str().expect("UTF-8"), ObjectFormat::Sha1);
+        let copy = format!("data/report-copies/{name}/config");
+        home.put(
+            &copy,
+            "[remote \"origin\"]\n\turl = https://left@example.test/a.git\n",
+        );
+        // The first look is over when the old copy is gone.
+        let before = format!("home/.omp/report-copies/{name}/config");
+        home.put(&before, "[core]\n");
+        let (owners, served) = watch::channel(table("typescript"));
+        let reports = Arc::new(Reports::new(home.config(home.env())));
+        tokio::spawn(reports.clean_when_owned(served, Guards::default(), busy));
+        owners.send_replace(table("rust"));
+        soon("the first look", async {
+            while home.has(&before) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(home.text(&copy).contains("example.test"), "it is young");
+        looked.push((owners, copy));
+    }
+    looked[1].0.send_replace(table("typescript"));
+    soon("the second look", async {
+        while stays.text(&looked[0].1).contains("example.test") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    // The other one's time has passed as well.
+    tokio::time::sleep(busy / 2).await;
+    assert!(goes.text(&looked[1].1).contains("example.test"));
 }
