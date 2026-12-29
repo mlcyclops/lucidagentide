@@ -143,6 +143,17 @@ pub struct DiscoveredSkill {
     pub native_invocation: Option<String>,
 }
 
+/// What stands in the way of an end of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EndNow {
+    /// Nothing.
+    Free,
+    /// What would be cut off, for the user.
+    Busy(String),
+    /// It cannot say: it is not up, or it is silent.
+    NoAnswer,
+}
+
 /// The way to the engine's internal calls.
 #[derive(Clone)]
 pub struct InternalCalls {
@@ -410,14 +421,20 @@ impl InternalCalls {
         Ok(busy.ok_or_else(no_data)?.busy)
     }
 
-    /// Why the engine should not be ended now. One that is not up has nothing to lose, and one that is silent hangs. One
-    /// that gives another answer than a yes or a no works, and may work on something.
-    pub(crate) async fn why_not_end(&self) -> Option<String> {
-        let asked = timeout(BUSY_WAIT, self.busy()).await.ok()?;
+    /// Whether the engine should be ended now. One that is not up cannot say, and one that is silent hangs. One that
+    /// gives another answer than a yes or a no works, and may work on something.
+    pub(crate) async fn why_not_end(&self) -> EndNow {
+        let Ok(asked) = timeout(BUSY_WAIT, self.busy()).await else {
+            return EndNow::NoAnswer;
+        };
         if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
-            return None;
+            return EndNow::NoAnswer;
         }
-        asked.unwrap_or_else(|e| Some(format!("nobody knows whether it is busy: {e}")))
+        match asked {
+            Ok(None) => EndNow::Free,
+            Ok(Some(why)) => EndNow::Busy(why),
+            Err(e) => EndNow::Busy(format!("nobody knows whether it is busy: {e}")),
+        }
     }
 
     /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as

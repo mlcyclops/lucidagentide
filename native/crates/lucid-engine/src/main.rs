@@ -8,7 +8,7 @@
 //! `bundled` are read from `DIR/desktop`. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
-//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
+//! `--owners FILE` names a JSON object from group to owner (`{"usage": "typescript"}`) that counts before the table this
 //! program was built with. It is read at the start and again for each line `owners` on standard input. A file that
 //! cannot be used stops the start; later, it is reported and nothing changes. A group changes its owner once the engine
 //! is not busy. When the engine does not start then, the last owners that worked count again. With
