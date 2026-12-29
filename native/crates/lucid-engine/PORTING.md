@@ -79,8 +79,11 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A transcript line over 64 MiB is left out.
 - Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
   rename.
-- `GET /api/incidents` deletes the incidents beyond the newest `INCIDENT_KEEP` before it answers. The TypeScript
-  engine deletes only when it records one, which this program never does.
+- The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
+  `GET /api/incidents` answers. The TypeScript engine deletes only when it records one, which this program never does.
+- `seen`, `update` and that deleting run under the lock `incidents-write` in the incident folder, since several front
+  doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
+  deleted.
 
 ## Comparing before a switch
 
