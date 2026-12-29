@@ -1015,7 +1015,39 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
     front.stop().await;
 }
 
+/// A record of an incident that is a pipe for now: whoever reads it waits, for as long as the test wants, so that a
+/// request that changes it is under way.
+#[cfg(unix)]
+struct Stalled {
+    record: PathBuf,
+    text: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Stalled {
+    /// Once the front door has looked at the incidents at its start.
+    async fn new(record: &Path) -> Self {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let text = std::fs::read(record).expect("there");
+        std::fs::remove_file(record).expect("it is ours");
+        let made = std::process::Command::new("mkfifo").arg(record).status();
+        assert!(made.expect("mkfifo").success(), "no pipe");
+        Self {
+            record: record.to_owned(),
+            text,
+        }
+    }
+
+    /// Gives whoever waits for it the record.
+    async fn go_on(self) {
+        let written = tokio::task::spawn_blocking(move || std::fs::write(self.record, self.text));
+        let written = soon("a reader", written).await.expect("runs");
+        written.expect("written");
+    }
+}
+
 /// A write that runs when the group is wanted elsewhere ends first, also when its client has gone.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_write_under_way_ends_before_its_group_goes() {
     for client_stays in [true, false] {
@@ -1024,8 +1056,7 @@ async fn a_write_under_way_ends_before_its_group_goes() {
         let owners = r#"{ "incidents": "rust" }"#;
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
-        // The lock of one write, which the request waits for.
-        let writing = held(&data.0.join("incidents"), "incidents-write");
+        let writing = Stalled::new(&record).await;
         let mut client = connect_when_up(front.addr).await;
         let seen = format!(r#"{{"id":"{id}"}}"#);
         client
@@ -1037,7 +1068,7 @@ async fn a_write_under_way_ends_before_its_group_goes() {
         assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
         assert!(!front.log().contains(ENDS), "and so does the engine");
         let client = client_stays.then_some(client);
-        drop(writing);
+        writing.go_on().await;
         if let Some(mut client) = client {
             let head = soon("the answer", client.head()).await.expect("answered");
             let body = client.body(&head).await;
@@ -1096,14 +1127,15 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
 
 /// A request can have something to record in the TypeScript engine, so that one is not ended under it, also when the
 /// request's own group stays.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     let data = Folder::new();
-    let (id, _) = incident(&data.0);
+    let (id, record) = incident(&data.0);
     let owners = r#"{ "incidents": "rust", "usage": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
-    let writing = held(&data.0.join("incidents"), "incidents-write");
+    let writing = Stalled::new(&record).await;
     let mut client = connect_when_up(front.addr).await;
     let seen = format!(r#"{{"id":"{id}"}}"#);
     client
@@ -1114,7 +1146,7 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     front.give("a", r#"{ "incidents": "rust" }"#).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!front.log().contains(ENDS), "{}", front.log());
-    drop(writing);
+    writing.go_on().await;
     let head = soon("the answer", client.head()).await.expect("answered");
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(2).await;
@@ -1185,11 +1217,10 @@ async fn the_old_incidents_are_deleted_once_a_change_has_brought_the_group() {
 #[tokio::test]
 async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
     let data = Folder::new();
-    let (id, _) = incident(&data.0);
+    let (id, record) = incident(&data.0);
     let mut front = Front::start(&data.0, "a", free_port(), r#"{ "incidents": "rust" }"#).await;
     front.up(1).await;
-    // The request waits for it, for 2 s.
-    let _writing = held(&data.0.join("incidents"), "incidents-write");
+    let _writing = Stalled::new(&record).await;
     let mut client = connect_when_up(front.addr).await;
     let seen = format!(r#"{{"id":"{id}"}}"#);
     client
