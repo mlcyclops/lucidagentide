@@ -23,7 +23,6 @@ use regex::{Regex, RegexBuilder};
 use url::Url;
 
 use crate::js::{js_number, js_trim};
-use crate::repo_activity::first_units;
 
 /// What the user is told when a typed token came without its host.
 const NO_HOST_NOTE: &str =
@@ -96,6 +95,11 @@ pub fn general_token_host(url: &str) -> bool {
     token_host(url).is_some_and(|h| {
         matches!(h.as_str(), "github.com" | "gitlab.com" | "dev.azure.com") || is_visualstudio(&h)
     })
+}
+
+/// The first `max` UTF-16 units; half a surrogate pair cut off at the end reads as U+FFFD.
+fn first_units(s: &str, max: usize) -> String {
+    String::from_utf16_lossy(&s.encode_utf16().take(max).collect::<Vec<_>>())
 }
 
 /// The `host[:port]` a CI variable names (a bare host or a URL), lower case.

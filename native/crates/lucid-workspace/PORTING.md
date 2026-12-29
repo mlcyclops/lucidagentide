@@ -15,26 +15,19 @@ commit in the last column, the one that brought the port in. After `checked agai
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
-| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | checked against `c7fbd4fe5` |
-| `desktop/git_sweep.ts` | `5e359a6f1554cbbccb03af36e8b43384ba8889a4` | checked against `c7fbd4fe5` |
-| `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | checked against `c7fbd4fe5` |
+| `desktop/git_broker.ts` | `1ff346e65aca174c1acd45a59c90071d813b9940` | `128b049947` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
-| `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `ea7bbb97c9` |
-| `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `ea7bbb97c9` |
-| `desktop/repo_collect.ts` | `f6119b9ed90f356e856160f084f6a20565e036d0` | checked against `c7fbd4fe5` |
-| `desktop/report_copy.ts` | `6a950f588968bbc7e46e3fedfc7e0eb059ca6ebf` | checked against `c7fbd4fe5` |
-| `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `ea7bbb97c9` |
-| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `c7fbd4fe5` |
-| `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `c7fbd4fe5` |
+| `desktop/git_sweep.ts` | `5e359a6f1554cbbccb03af36e8b43384ba8889a4` | checked against `a2cdf62ea` |
+| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `a2cdf62ea` |
+| `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `a2cdf62ea` |
 | `desktop/real_path.ts` | `1e24ff4b8d2ce62a3959b3515714d76f54049be7` | `630ee5871f` |
 
-`ea7bbb97c9`, `a2fed4c396` and `630ee5871f` are the heads of the changes for ADR-0851 (#1164), ADR-0846
-(#1153) and ADR-0852 (#1169). `staging` does not hold ADR-0852: `agent_folder` follows it beside `staging`'s
-`desktop/agent_folder.ts`, and `desktop/real_path.ts` is not in `staging`, so `tools/port_drift.ts` names it
-as deleted.
+`a2fed4c396` and `630ee5871f` are the heads of the changes for ADR-0846 (#1153) and ADR-0852 (#1169).
+`staging` does not hold ADR-0852: `agent_folder` follows it beside `staging`'s `desktop/agent_folder.ts`, and
+`desktop/real_path.ts` is not in `staging`, so `tools/port_drift.ts` names it as deleted.
 
 ## Dependencies
 
@@ -249,7 +242,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - Command lines:
   - Redirections (`2>&1`, `>f`, `&>f`), comments and a backslash at the end of a line are read as the shell reads them (`char_git_sweep_a_redirection_is_no_path_and_no_argument`, `..._a_comment_is_not_read`, `..._a_continued_line_is_one_line`).
   - `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
-- A refusal names git and the subcommand, as the source of ADR-0851 does (see "Git in reports").
+- A refusal names git and the subcommand, as the source does (ADR-0851).
 - Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
 - `tests/ts_git_sweep.rs` pins which command lines count as a sweep.
 
@@ -370,47 +363,42 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - Tests `char_repo_activity_*`: the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
 - Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
-### repo_collect (desktop/repo_collect.ts; "Git in reports", ADR-0851)
+### repo_collect (desktop/repo_collect.ts)
 
-- `repo_collect.test.ts`: `ts_repo_collect_`. `report_host_git.test.ts`: `ts_report_host_git_` in `tests/ts_report_git.rs`. `report_copy.test.ts`: `ts_report_copy_` there, or the table below.
-- API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, `report_fetch_dir`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported), the fetch folder, its environment, the provider key names and the audit sink; `git` and `gh` default to a lookup on PATH.
-- **Whoever implements `ReportHost`**: `update_report_repos` must be one step against every other writer of the settings. `provider_names` must answer with every env name Settings > Providers configures and every saved key; on an error no git runs.
-- Git on the user's repository goes through `host_git`. A repository whose settings it does not read, and every part git gave no answer for, is named in the report (`RepoGap`), never shown as empty.
-- Nothing is fetched into the user's repository. The origin is fetched into a bare repository of LUCID's own under `report_fetch_dir(data_root)` (`<data root>/report-fetch`), with the user's global and system login, http, ssh, address and object check settings passed in git's environment, so none of it is written to disk. With no answer from git about those settings nothing is fetched, and the report says so. Only `https` and `ssh` origins are fetched. A fetch brings branches only, 500 commits deep and without files where the server supports that, in at most 25 s and 256 MiB. The repository is removed once its branches are read; one a killed engine left is removed by a later report.
-- A user with `fetch.fsck.*` exceptions gets the files too (`--no-filter`): git does not apply those exceptions to a fetch that leaves files out.
-- The picker reads the origin and the branch tips from the repository's files and dates them with an empty repository of LUCID's own. `gh` runs in a temporary folder with `-R host/owner/repo`.
+- 14 of 14 TS tests. `char_` tests: 24.
+- API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, `report_fetch_dir`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported), the fetch folder and the audit sink; `git` and `gh` default to a lookup on PATH.
+- **Whoever implements `ReportHost`**: `update_report_repos` must be one step against every other writer of the settings.
+- git and gh run through `lucid_base::child::run_bounded`, at most 16 MiB of output each.
+- Where a report fetches: a bare repository of LUCID's own, `~/.omp/lucid-report-fetch/fetch-<id>` (`report_fetch_dir`), folder mode 0700, no hooks, git's own settings plus the user's global ones. It is made for one repo of one report and removed once its branches are read. One that a killed engine left is removed, by its full name and age, by the first report an hour or more later. A fetch brings the branches only, 500 commits deep (what a branch's log is read to) and without files where the server supports that, in at most 25 s and 256 MiB. This repository on GitHub (637 branches) took 0.9 s and 4.9 MB.
 
-**`report_copy.test.ts` tests without a counterpart of the same name.** The source keeps a copy of each repository between reports; here none is kept, so there is nothing to clean or expire.
+Refusals:
 
-| TS test | Rust |
+| Rust does | Tests (`char_repo_collect_`) |
 | --- | --- |
-| holds only what the user's repository lacks; is made again when the user's repository dropped an object it relied on; a copy with many packs is made again | none: no copy is kept, each report fetches afresh |
-| goes with its repository's entry and after 30 days without use; leaves only the format in each copy's config; a config dated after now is cleaned; a config that is a pipe or a link does not keep the engine from starting | none: nothing is kept for the engine's start to clean |
-| a copy, or report-copies, that is a link; copies outside the app's data folder are removed; one data folder for both | `ts_report_copy_is_not_made_through_a_link`; none for the rest, as above |
-| a pipe named shallow does not keep the engine from answering | none: there is no event loop to hold here; the calls block their own thread and git is time-bounded |
-| no window asks for a login | `ts_report_copy_a_login_helper_and_ssh_are_told_not_to_ask` |
-| which addresses may be fetched and how they are shown, and which never are (two tables) | `ts_report_copy_remote_address_may_be_fetched_and_is_shown_without_user_info`, `ts_report_copy_remote_address_is_never_fetched` in `tests/ts_repo_activity.rs` |
-| an `insteadOf` whose login is for another host (a table) | `ts_report_copy_an_insteadof_that_adds_a_login_is_used_for_its_own_host_only`, and `ts_report_copy_the_login_of_an_insteadof_is_for_its_own_host` in `tests/ts_repo_collect.rs` |
-| dates loose, packed, remote-only, worktree and refused repositories as git does | `ts_report_copy_the_picker_dates_every_kind_of_repository_as_git_does` |
-| host git's hooks folder on Windows; elsewhere it is the null device | `ts_report_copy_host_gits_hooks_folder_on_windows_is_in_the_data_folder_and_empty`, `ts_report_copy_elsewhere_the_hooks_folder_is_the_null_device` in `tests/ts_host_git.rs` |
-| the brief and its script name a repository whose settings are not read | `ts_report_copy_the_brief_names_a_repository_whose_settings_are_not_read` (the script belongs to `engineering_update.ts`, not ported) |
+| git runs with hooks, the file-system monitor and signature display off | `hooks_and_monitors_of_a_repo_are_not_run` |
+| nothing is fetched into the user's repository: its branches, tags, `.git` files and settings are as they were | `a_sync_keeps_every_branch_and_tag_whatever_the_settings_say`, `a_sync_writes_through_no_link_in_the_repo` |
+| the remote's URL is read once; no other setting of the repo reaches the fetch, a change during the report included | `a_repos_own_settings_do_not_reach_the_fetch`, `settings_that_change_before_the_sync_do_not_reach_it` |
+| only `https`, `http`, `ssh`, `git` and `file` are fetched from, whatever the user's settings say | `a_url_runs_no_helper_program`, `a_url_runs_no_helper_program_whatever_the_users_settings_allow` |
+| LUCID's own repository is private, bounded in size and gone afterwards | `lucids_own_repository_is_private_and_gone_after_the_report`, `a_fetch_is_bounded_in_size` |
+| inherited `GIT_*` variables reach git, and `gh`, which runs git, only when they say how to reach a remote or where the user's settings are | `inherited_git_variables_do_not_reach_git` |
+| git answers for the listed folder only, not for a parent's repository | `an_empty_git_folder_does_not_answer_for_its_parent` |
+| what cannot be read is said, and an unreadable `gh` list is an error | `what_could_not_be_read_is_said`, `a_pr_list_that_cannot_be_read_is_an_error` |
+| a branch name is never read as an option | `a_branch_named_like_an_option_is_only_a_branch` |
+| the picker gives the remote URL without user info | `the_picker_lists_each_existing_repo_once_without_user_info` |
+| only an `https://`, `http://`, `git@` or `ssh://` URL reaches `clone_repo` | `adding_a_repo_checks_it_and_keeps_20` |
+| reading history opens no transport, and no git fetches what a partial clone lacks | `no_git_fetches_missing_objects_on_its_own` |
 
 Other differences:
 
-- Every report fetches afresh, where the source brings only what is new. A large repository on a slow line, or on a server that cannot leave files out, can reach the 25 s or 256 MiB every time; the report then reads local history and says so.
+- After a report the repo's own `origin/*` branches are where they were.
+- Credentials, a proxy or an ssh command that only the repo's own settings name are not used: such a fetch fails and local history is read. The user's global settings and `GIT_SSH_COMMAND` are used.
+- Every report fetches afresh, where the TS brings only what is new. A large repository on a slow line, or on a server that cannot leave files out, can reach the 25 s or 256 MiB every time; the report then reads local history and says so.
 - A SHA-256 repository is reported (`a_sha256_repo_is_reported`).
+- The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
+- With no git, an entry says `git is not installed`.
 - Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
 
 Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.
-
-### host_git (desktop/host_git.ts, desktop/child_env.ts; ADR-0851)
-
-- `host_git.test.ts`: `ts_host_git_` in `tests/ts_host_git.rs`. The refusal test of `host_git_sites.test.ts` is there too; its other tests, and `host_git_callers.test.ts`, cover modules that are not ported (the vault's `.env` scan, monthly code activity, goal loop scopes, the engineering brief's script) or git repair of worktrees, which the port does without git (`agent_folder`).
-- `char_` tests: 1. Differential: 500 calls on a user's repository, 500 on LUCID's own, 300 ssh commands, 400 refused calls (`tests/diff_host_git.rs`): the arguments and the environment git is started with.
-- API: `HostGit::{run, repo_paths, own}`, `own_call`, `user_call`, `host_refused_config_key`, `batch_ssh`, `scrub_child_env`, `empty_hooks_dir`, and `GitRun`, `HostOptions`, `OwnOptions`, `RepoPaths`.
-- **Whoever builds `HostGit`**: `env` is the engine's environment, `provider_names` as above (an `Err` refuses every call), `hooks_dir` from `empty_hooks_dir`.
-- The differential cases pin which settings refuse a repository, the forced settings and the environment git gets.
-- Untested: the Windows hooks folder and file holds.
 
 ### clone_token (the token rules of desktop/workspace.ts; ADR-0846)
 

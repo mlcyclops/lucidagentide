@@ -21,8 +21,6 @@ mod fsread;
 pub mod git_broker;
 /// Sweeping git commands in a shared checkout (port of `desktop/git_sweep.ts`).
 pub mod git_sweep;
-/// LUCID's own git on a repository an agent can write (port of `desktop/host_git.ts`).
-pub mod host_git;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
