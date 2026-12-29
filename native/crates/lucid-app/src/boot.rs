@@ -808,6 +808,16 @@ impl EngineRun {
         self.output.clone()
     }
 
+    /// No engine answers now.
+    pub(crate) fn is_down(&mut self) -> bool {
+        self.exited() || self.is_between_engines()
+    }
+
+    /// [`Self::take_notice`] or [`Self::take_message`] has something.
+    pub(crate) fn has_news(&self) -> bool {
+        self.notice.is_some() || new_message(&mut self.heard.clone(), &self.sup.door()).is_some()
+    }
+
     /// What the user should be told, once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
@@ -1015,7 +1025,7 @@ const WAIT_SLICE: Duration = Duration::from_millis(500);
 /// How often the engine's helpers are written down. On Windows the engine's job already knows its members.
 pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
 
-/// How long the window waits between engine liveness checks once up.
+/// How long lies between two engine liveness checks once up.
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]

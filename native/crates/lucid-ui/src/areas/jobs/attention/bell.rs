@@ -18,6 +18,7 @@ use super::{
     BELL_TIP, EMPTY_TEXT, Item, LIST_DEADLINE_SECS, Listed, POLL_SECS, bell_label, count_text,
     dropdown, glyph, head_text, items_of, row_meta, row_tip,
 };
+use crate::areas::seen::Seen;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The dropdown's width (`.cfg-sec` in the popover).
@@ -86,6 +87,7 @@ pub struct AttentionBell {
     last_poll: Option<f64>,
     /// Window focus as of this frame, `None` while the window system does not say.
     focused: Option<bool>,
+    seen: Seen,
     /// Bumped by every ack: a list asked for before it is stale and dropped.
     run: u64,
     /// The lane the composer is attached to (`viewingLane`).
@@ -337,11 +339,13 @@ impl AttentionBell {
         }
     }
 
-    /// Draws the bell (and its dropdown while open), polls every [`POLL_SECS`] and on window
-    /// focus. Draws nothing while hidden.
+    /// Draws the bell (and its dropdown while open), polls every [`POLL_SECS`] (less often behind
+    /// other windows, not at all while the window is hidden) and when the window comes back. Draws nothing while hidden.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let focused = ui.input(|i| i.viewport().focused);
-        let came_back = focused == Some(true) && self.focused == Some(false);
+        let seen = Seen::of(ui);
+        let came_back =
+            std::mem::replace(&mut self.seen, seen) != Seen::Front && seen == Seen::Front;
         self.focused = focused;
         self.drain(ui, ctx);
         let t = ui.input(|i| i.time);
@@ -350,12 +354,13 @@ impl AttentionBell {
             self.supersede();
             self.unreadable = true;
         }
-        if came_back || self.last_poll.is_none_or(|l| t - l >= POLL_SECS) {
+        if came_back {
+            self.last_poll = None;
+        }
+        if seen.due(ui, self.last_poll, POLL_SECS) {
             self.last_poll = Some(t);
             self.refresh(ui, ctx);
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
 
         let n = self.items.len();
         let bell_focused = self

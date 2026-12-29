@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::sessions::reply_data;
 use super::view::WsBar;
+use crate::areas::seen::Seen;
 use crate::areas::{AreaCtx, EngineCall};
 use crate::repo_chip::{ChipVariant, chip_parts, hosted_repo, push_label};
 
@@ -41,10 +42,14 @@ fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One GET route, asked again every [`POLL_S`] while the window is visible.
+/// One GET route, asked again every [`POLL_S`] while the window is visible, or only until it answered.
 #[derive(Debug)]
 struct Feed {
     path: &'static str,
+    /// What it answers changes only with an event the caller hears of, which refreshes it.
+    once: bool,
+    /// The last answer had data.
+    known: bool,
     /// Replaced on refresh, so a late reply to an older request lands in the dropped one.
     slot: Arc<Mutex<Slot>>,
     /// Frame time of the last request; `None` asks on the next frame.
@@ -55,6 +60,8 @@ impl Feed {
     fn new(path: &'static str) -> Self {
         Self {
             path,
+            once: false,
+            known: false,
             slot: Arc::default(),
             asked_at: None,
         }
@@ -63,25 +70,23 @@ impl Feed {
     fn refresh(&mut self) {
         self.slot = Arc::default();
         self.asked_at = None;
+        self.known = false;
     }
 
     /// Asks when due and hands out a reply once.
     fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Option<Answer> {
-        let (now, hidden) = ui.input(|i| (i.time, i.viewport().visible() == Some(false)));
-        let wait = if !ctx.engine().is_running() {
-            WAIT_S
-        } else if hidden {
-            POLL_S
-        } else {
-            if self.asked_at.is_none_or(|at| now - at >= POLL_S) {
-                self.asked_at = Some(now);
-                self.ask(ctx);
-            }
-            POLL_S - (now - self.asked_at.unwrap_or(now))
-        };
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
-        lock(&self.slot).answer.take()
+        if !ctx.engine().is_running() {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(WAIT_S));
+        } else if !(self.once && self.known) && Seen::of(ui).due(ui, self.asked_at, POLL_S) {
+            self.asked_at = Some(ui.input(|i| i.time));
+            self.ask(ctx);
+        }
+        let answer = lock(&self.slot).answer.take();
+        if let Some(a) = &answer {
+            self.known = matches!(a, Answer::Data(_));
+        }
+        answer
     }
 
     fn ask(&self, ctx: &AreaCtx<'_>) {
@@ -146,7 +151,10 @@ pub(super) struct RepoState {
 impl Default for RepoState {
     fn default() -> Self {
         Self {
-            workspace: Feed::new("/api/workspace"),
+            workspace: Feed {
+                once: true,
+                ..Feed::new("/api/workspace")
+            },
             repo: Feed::new("/api/repo/context"),
             live: Live::Waiting,
             boot: None,
