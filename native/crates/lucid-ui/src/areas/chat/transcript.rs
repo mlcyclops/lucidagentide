@@ -177,6 +177,8 @@ pub struct AssistantTurn {
     took_ms: Option<f64>,
     /// The settled answer's sections and chips, built once at settle.
     parts: Option<Vec<Part>>,
+    /// The goal loop this turn shows (`goal/run.rs`).
+    goal: Option<Box<super::goal::run::RunView>>,
 }
 
 impl AssistantTurn {
@@ -402,6 +404,31 @@ impl Transcript {
             live: true,
             ..AssistantTurn::default()
         }));
+    }
+
+    /// Adds `line` as the user's message and opens the turn that shows a goal loop.
+    pub(super) fn push_goal(&mut self, line: String) -> usize {
+        self.push_user(line);
+        let at = self.entries.len() - 1;
+        if let Some(Entry::Assistant(t)) = self.entries.get_mut(at) {
+            t.goal = Some(Box::default());
+        }
+        at
+    }
+
+    /// The goal loop of the turn at `entry`.
+    pub(super) fn goal_mut(&mut self, entry: usize) -> Option<&mut super::goal::run::RunView> {
+        match self.entries.get_mut(entry) {
+            Some(Entry::Assistant(t)) => t.goal.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// Ends the turn at `entry`, if it is still the live one.
+    pub(super) fn settle_at(&mut self, entry: usize) {
+        if self.live == Some(entry) {
+            self.settle();
+        }
     }
 
     /// Shows the images of `data_urls` under the latest prompt.
@@ -874,7 +901,10 @@ pub enum Slot<'a> {
 fn words(e: &Entry) -> String {
     match e {
         Entry::User { text, .. } => text.clone(),
-        Entry::Assistant(t) => t.text.clone(),
+        Entry::Assistant(t) => t
+            .goal
+            .as_ref()
+            .map_or_else(|| t.text.clone(), |run| run.words()),
         Entry::Notice(n) => n.text.clone(),
         Entry::ToolFails(g) => {
             let lines: Vec<&str> = g.iter().map(|f| f.reason.as_str()).collect();
@@ -980,6 +1010,9 @@ fn turn_ui(
         parts_ui(ui, id.with("parts"), parts);
     } else if !t.text.is_empty() {
         prose(ui, t.doc(), Ends::Trim);
+    }
+    if let Some(goal) = &mut t.goal {
+        goal.ui(ui, id.with("goal"));
     }
     hook(ui, Slot::AfterText(i, t));
     // Each new card lands right under the text, so the newest is first.

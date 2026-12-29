@@ -9,7 +9,7 @@ use egui::{
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
 use lucid_ui_kit::parts::keyed;
-use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
+use lucid_ui_kit::widgets::{field_id, icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
 use super::view::{self, CadenceKind, Fill, Missed};
@@ -420,7 +420,11 @@ fn form(
             ui.label(RichText::new("New job").strong());
         }
         let name = field_row(ui, "Name", |ui| {
-            let r = ui.add(TextEdit::singleline(&mut v.name).hint_text("Nightly ticket triage"));
+            let r = ui.add(
+                TextEdit::singleline(&mut v.name)
+                    .id(field_id(ui, "Name"))
+                    .hint_text("Nightly ticket triage"),
+            );
             name_node(ui, &r, "Name");
             r
         });
@@ -458,6 +462,7 @@ fn form(
         field_row(ui, "Prompt", |ui| {
             let r = ui.add(
                 TextEdit::multiline(&mut v.prompt)
+                    .id(field_id(ui, "Prompt"))
                     .desired_rows(3)
                     .hint_text("What the agent should do when the job fires"),
             );
@@ -503,9 +508,12 @@ fn when(ui: &mut Ui, v: &mut view::JobFormValues, now: i64, tz: i32) {
                 });
             name_node(ui, &r.response, "When");
             if v.kind == CadenceKind::Cron {
+                let cron = field_id(ui, "Cron expression");
                 let c = ui.add_sized(
                     vec2(160.0, 20.0),
-                    TextEdit::singleline(&mut v.cron).hint_text("0 2 * * 1-5"),
+                    TextEdit::singleline(&mut v.cron)
+                        .id(cron)
+                        .hint_text("0 2 * * 1-5"),
                 );
                 name_node(ui, &c, "Cron expression");
             } else {
