@@ -47,6 +47,7 @@ pub mod providers;
 pub mod remote;
 pub mod repo_git;
 pub mod reports;
+pub(crate) mod seen;
 pub mod settings;
 pub mod shell;
 pub mod skills_plugins;
@@ -714,6 +715,12 @@ impl<'a> AreaCtx<'a> {
         self.requests.restoring.set(on);
     }
 
+    /// Tells the shell whether a turn runs in the conversation, drawn or not.
+    #[expect(clippy::fn_params_excessive_bools, reason = "a flag being set")]
+    pub(crate) fn turn_runs(&self, runs: bool) {
+        self.requests.turn.set(Some(runs));
+    }
+
     /// The turn a recovery run served is no longer the one on screen (`hooks.alive()` false).
     pub fn recovery_moved_on(&self) {
         self.requests
@@ -1037,6 +1044,8 @@ pub struct Requests {
     recovery: RefCell<Vec<RecoveryMsg>>,
     /// The startup recovery is restoring the previous session.
     restoring: Cell<bool>,
+    /// A turn runs in the conversation; `None` before the conversation said.
+    turn: Cell<Option<bool>>,
     /// What is not ported opens in the old window ([`crate::old_window`]).
     /// `Some`: with the areas this build does not have.
     old_window: Cell<Option<&'static [AreaId]>>,
@@ -1066,6 +1075,11 @@ impl Requests {
     /// Whether a queued event or open request needs another frame to take effect.
     pub fn needs_frame(&self) -> bool {
         !self.events.borrow().is_empty() || self.open.get().is_some()
+    }
+
+    /// Whether a turn runs in the conversation, once it said ([`AreaCtx::turn_runs`]).
+    pub(crate) fn turn(&self) -> Option<bool> {
+        self.turn.get()
     }
 
     /// Takes the toast keys to dismiss.
