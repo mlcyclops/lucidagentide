@@ -723,6 +723,7 @@ impl PickerScreen {
                     }
                     self.thinking = thinking;
                     self.config = Some(Load::Ready(c));
+                    ctx.raise(ShellEvent::of(ModelsRefreshed));
                 }
                 Msg::Picked(..) => {
                     self.unconfirmed(ctx, "Model");
