@@ -13,7 +13,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
-import { readDiscovery } from "./engine_discovery.ts";
+import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.ts";
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
@@ -443,7 +443,7 @@ describe("the real engine", () => {
     const other = (await groupLock(h.data, "usage", 0))!;
     expect(await refuses(h, { owners: without() })).toContain('still holds the group "usage"');
     other.release();
-    expect(existsSync(join(h.data, `engine-discovery-${PORT}.json`))).toBe(false);
+    expect(existsSync(discoveryPath(discoveryDir(h.env, h.home), PORT))).toBe(false);
   }, 120_000);
 
   test("a second one on the same data folder and port does not start while the first runs, and does right after it is killed", async () => {
@@ -591,7 +591,8 @@ describe("internal calls", () => {
     expect((await call(REPO_CLONE, { url: "/etc" })).json).toMatchObject({ ok: false });
     expect((await call(REPO_CLONE, {})).status).toBe(400);
     expect((await call("/internal/other")).status).toBe(404);
-    for (const text of [e.out(), e.err(), readFileSync(join(h.data, `engine-discovery-${PORT}.json`), "utf8"), ...agents().map((c) => JSON.stringify(c))]) expect(text).not.toContain(e.internal);
-    expect(readDiscovery(join(h.data, `engine-discovery-${PORT}.json`))?.token).toBe(e.ui);
+    const published = discoveryPath(discoveryDir(h.env, h.home), PORT);
+    for (const text of [e.out(), e.err(), readFileSync(published, "utf8"), ...agents().map((c) => JSON.stringify(c))]) expect(text).not.toContain(e.internal);
+    expect(readDiscovery(published)?.token).toBe(e.ui);
   }, 180_000);
 });

@@ -22,7 +22,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 | model_pricing | desktop/model_pricing.ts | 501365dd552a9a11d0a6ed6d554956c353da8504 |
 | model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
 | acp | desktop/acp.ts | 4289e6ee1ec6b2fc6332e674e16313a93cd63899 |
-| engine_discovery | desktop/engine_discovery.ts | d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220 |
+| engine_discovery | desktop/engine_discovery.ts | 078a85a3c49707a8a3fbfe751f9a943d0a6d9b71 |
 | local_providers_runtime | desktop/local_providers_runtime.ts | edf2e9e1bb270482c2698330348e7a2edc61bc1e |
 | omp_bin | desktop/omp_bin.ts | 0fff62d17072b1a49e4463de05d98d67b0b1c456 |
 | result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
@@ -90,7 +90,7 @@ Fixture: `tests/fixtures/differential.json`, cases in `diff/cases_<module>.ts` k
 | model_pricing | list_price 186, price_for 20, assumed_cache_rate 13 |
 | model_roles | heavy_role_model 23, model_roles_overlay_yaml 14 |
 | acp | rpc_error 715 |
-| engine_discovery | parse_discovery 350, parse_nonce_record 350, resolve_nonce_group 19, dirs 4, written 2 |
+| engine_discovery | parse_discovery 350, parse_nonce_record 350, resolve_nonce_group 19, dirs 7, data_dir_key 33, through_a_link 1, written 2 |
 | local_providers_runtime | merge_models_yaml 192, materialize 24, egress_entry 8 |
 | omp_bin | omp_candidates 7, resolve_omp_bin 49, probe_verdict 16, is_omp_spawn_failure 18, omp_unavailable_report 8 |
 | result_window | threshold_kb_for_context 19, window_for_threshold 18, resolve_result_window 120, parse_result_window_setting 16, human_bytes 23, chat_model_context_window 12, spill_from_raw_output 55 |
@@ -392,9 +392,11 @@ Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no 
 
 Paths: a caller must pass the real home folder (on Windows: USERPROFILE), never an empty default. `env_bin` and `installed` are used as given.
 
-## engine_discovery (desktop/engine_discovery.ts d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220)
+## engine_discovery (desktop/engine_discovery.ts 078a85a3c49707a8a3fbfe751f9a943d0a6d9b71)
 
-Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (all 18 TS cases, plus 4 characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 4, written file bytes 2; off Windows only).
+Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (the TS cases of the files and their folders, plus characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 7, data folder keys 33 for all three platforms, one data folder through a link, written file bytes 2; off Windows only).
+
+The token files of every engine lie in `~/.lucid-engine/<key>/` (ADR-R014). The differential holds TypeScript and Rust to the same keys. Not ported: `takeOwnPort` and `removeOwnDiscovery`, which are the engine's side (`dev.ts`).
 
 Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
 
@@ -402,6 +404,9 @@ Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading
 | --- | --- |
 | `EngineDiscovery extends EngineNonceRecord` | `EngineDiscovery { record, token }` |
 | `env` object, `homedir()` | explicit `Option<&str>` values and `home: &Path` (the caller passes the real home; on Windows USERPROFILE) |
+| `engineDataDir`, `engineFilesDir`, `makeEngineFilesDir` | `data_dir`, `engine_files_dir`, `make_engine_files_dir` (`Ok(None)` for `null`) |
+| `dataDirKey(realDir, platform)`, `discoveryDir(env, home)` | `data_dir_key`, `discovery_dir` (Windows: the `\\?\` prefix of `canonicalize` goes before the key is made) |
+| `dev.ts` making the folders before it publishes | `prepare_discovery_dir`, which also proves that a file can be made in the key folder |
 | `writeNonceRecord(path, anyShape, gid)` dropping extra keys | takes `&EngineNonceRecord`, which has no token |
 | `verifyDiscovery(d, fetchImpl)` | `verify_discovery(record)`, `verify_discovery_with(nonce, fetch)` |
 

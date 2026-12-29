@@ -144,7 +144,7 @@ impl ScanLog {
         }
         let folder = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(folder)?;
-        let _lock = lock::writer(folder, "skills", LOCK_WAIT)?;
+        let _lock = lock::writer(folder, lock::SKILLS_WRITE, LOCK_WAIT)?;
         let mut line = serde_json::to_string(&Line { key, verdict })?;
         line.push('\n');
         fs::OpenOptions::new()
@@ -180,7 +180,7 @@ mod tests {
         let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
         for round in 0..10_u64 {
             // Another engine writes the ledger while two scans of one skill finish here.
-            let held = lock::writer(&base, "skills", LOCK_WAIT).unwrap();
+            let held = lock::writer(&base, lock::SKILLS_WRITE, LOCK_WAIT).unwrap();
             std::thread::scope(|s| {
                 let log = &log;
                 s.spawn(move || log.record("k", TrustLabel::Trusted, round * 2));

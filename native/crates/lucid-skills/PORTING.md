@@ -140,7 +140,7 @@ TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
 - `publish` is a blocking call. A panic stands for the TS throw ("publisher threw: .."). `publishers_for` takes the managed `skillRegistry` settings (`managed_config.ts` is not ported here), and the registered remotes are a `RemotePublishers` value in place of the module global. With no home folder and no `localRoot` there is no local publisher.
 - Stricter than the original: `manifestSignature`, made with the same key, signs `manifest_signing_text`: name, version, `SKILL.md`'s size and hash, and every resource's path, size and hash (`desktop/fixtures/skill_manifest_v1.json`, one Ed25519 and one ECDSA P-256 example).
 - Every resource path is a plain path under `res` that names no registry file, and no two may be one file; otherwise the whole publish is refused. So are files over 2 MiB (`SKILL.md`, `artifact.json`), 32 MiB (a resource) or 128 MiB (all resources), before anything is written.
-- The registry root and every folder below it are real folders; a version is built beside the published one and swapped in under the common `skills` lock (`<root's parent>/locks/skills.lock`); files are the user's only (0600, folders 0700).
+- The registry root and every folder below it are real folders; a version is built beside the published one and swapped in under the common `skills-write` lock (`<root's parent>/locks/skills-write.lock`); files are the user's only (0600, folders 0700).
 - The organization's policy (`publish_refusal`) is asked at each publish, for every publisher.
 - A load gives the whole artifact or `None`: each listed file is a regular file under `res` whose size and hash match; a field of the wrong type means `None`. A manifest without `files` and `manifestSignature` gives the file names with no content.
 - On Windows: a name, version or resource path that Windows cannot keep as written is refused.
@@ -155,7 +155,7 @@ TS blob `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403`.
 
 - Trusted keys: `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
 - Stricter than the original: extra files are installed only under a `manifestSignature` of the same trusted key that matches them; a wrong one installs nothing. Without one, `SKILL.md` alone is installed and the card says how many files were left out.
-- Stricter than the original: `.omp`, `.omp/skills` and `.omp/skills-replaced` are real folders; the skill's folder is built beside the old one and swapped in under the common lock (`.omp/locks/skills.lock`). The marker adds `files` (path to SHA-256), `filesLeftOut` and `replacedFolder`. An old folder that holds anything but unchanged files of a registry install is moved to `.omp/skills-replaced/<name>.<hex>` and the card says where.
+- Stricter than the original: `.omp`, `.omp/skills` and `.omp/skills-replaced` are real folders; the skill's folder is built beside the old one and swapped in under the common lock (`.omp/locks/skills-write.lock`). The marker adds `files` (path to SHA-256), `filesLeftOut` and `replacedFolder`. An old folder that holds anything but unchanged files of a registry install is moved to `.omp/skills-replaced/<name>.<hex>` and the card says where.
 
 Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every refusal, the kept folders, links) and the race of two engines in `tests/routes.rs`.
 
@@ -167,7 +167,7 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 - `SkillsHost` gives the routes what is not theirs: the gate (`harness/security`, not ported; a dead scanner is a blocking decision), omp's skill discovery (`discoverRaw` of `skills_data.ts`: omp stays the authority on which skills exist), the block log, telemetry, the running turn and the restart. The routes cannot be served before the engine has them.
 - The secret detectors of `harness/agent/secret_guard.ts` have a copy in `commands.rs`; `lucid-features` owns that folder.
 - `builtin_commands.json` is `BUILTIN_COMMANDS` of `builtins.ts`, written out.
-- Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined by a re-scan; imports and saved commands go into real folders only, through a temp file and a rename; writes hold the common lock; command files are read up to 1 MiB.
+- Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined by a re-scan; imports and saved commands go into real folders only, through a temp file and a rename; writes hold the common lock `skills-write` (not `skills`, which an engine that owns the group holds for its run); command files are read up to 1 MiB.
 - A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
 - The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
 
