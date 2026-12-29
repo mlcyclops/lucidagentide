@@ -14,6 +14,7 @@ use regex::Regex;
 use crate::gov::bare_name;
 use crate::host::SkillsHost;
 use crate::import::{Existing, Import, gated_import, slugify, taken};
+use crate::lock::Locks;
 
 /// One reviewed candidate (`SkillCandidate`; its rationale is not written). The name is one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +63,7 @@ impl<'a> Candidate<'a> {
     /// skill of its name, hidden or not and in any folder, when that cannot be told, or when something is where
     /// its folder would go.
     #[must_use]
-    pub fn codify(&self, workspace: &Path, host: &dyn SkillsHost) -> Import {
+    pub fn codify(&self, workspace: &Path, locks: &Locks, host: &dyn SkillsHost) -> Import {
         let slug = slugify(self.name);
         let names = match host.skill_names(workspace) {
             Ok(names) => names,
@@ -77,7 +78,14 @@ impl<'a> Candidate<'a> {
         if names.iter().any(|name| bare_name(name) == slug) {
             return taken(slug);
         }
-        gated_import(slug, &self.skill_md(), workspace, host, Existing::Keep)
+        gated_import(
+            slug,
+            &self.skill_md(),
+            workspace,
+            locks,
+            host,
+            Existing::Keep,
+        )
     }
 }
 

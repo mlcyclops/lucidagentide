@@ -31,10 +31,21 @@ both believe they own a group, for example after an update that moved a group wh
 The group lock lies beside the files and not always in the data folder. Files under `~/.omp` are shared by instances on
 different ports, which have different data folders and are allowed to run together. For such a group, only one instance can
 own the lock for its whole run, so there everyone takes the lock around each write instead and lets go after it.
-Such a lock for one write has a name of its own (`skills-write`, `usage-write`), because an engine holds `skills.lock`
-and `usage.lock` for its run and the files may lie in its data folder. The same holds for what is fetched into
+Such a lock for one write has a name of its own (`skills-write-<hash>`, `usage-write`), because an engine holds
+`skills.lock` and `usage.lock` for its run and the files may lie in its data folder. The same holds for what is fetched into
 `~/.omp/whisper`: `whisper-server` is held while the pinned server is staged there, `whisper-model` while a model is
 downloaded.
+
+The writes of the group `skills` go to folders that must not take a lock file: a workspace is the user's own folder,
+often a git repository, where `git add` stops at a file without access rights, and an agent writes there; the folder
+above a registry of the organization's policy may not be writable. So all their write locks lie in `~/.omp/locks`,
+which every LUCID of a user shares whatever its data folder is. There is one per folder written to, named
+`skills-write-<16 hex>.lock`: the first 16 hex digits of the SHA-256 of the folder's real path (links resolved; of a
+folder that is not there yet, the real path of the nearest one above it, then the rest). The folders are a workspace's
+`.omp`, `~/.omp`, the folder of the switches, that of the scan ledger and a registry's root. Two users who publish into
+one registry take a lock each, so their writes do not take turns, as with the TypeScript engine, which takes none. A
+development build may have left `<workspace>/.omp/locks/skills-write.lock` behind; nothing reads or deletes it. Code:
+`native/crates/lucid-skills/src/lock.rs`.
 
 ## Decided
 
@@ -245,7 +256,7 @@ None of this is in the code yet, because it depends on which old versions have t
    (`desktop/engine_owners.ts`, `native/crates/lucid-engine/src/owner_switch.rs`), and only in an engine that the Rust
    program in front has started.
 5. A refused group lock means no writes to that group. Done, and stricter: the TypeScript engine does not start while somebody holds one of its groups. Still to do before a group with files under `~/.omp` moves: the lock around each write there, for instances with
-   other data folders.
+   other data folders. `lucid-engine-rs` takes it for the groups `usage` and `skills`; a TypeScript engine takes none.
 6. When no supported version is without the new lock, the old locks go.
 
 To take a step back, release a version without the call. The files left behind do no harm and need no migration. Steps 4
