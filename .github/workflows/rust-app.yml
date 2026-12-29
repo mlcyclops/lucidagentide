@@ -4,7 +4,7 @@ name: Rust app
 # native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
 # too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
-# The gate is Linux x64 and macOS arm64, both on self-hosted runners; the short checks run on GitHub's.
+# The gate is Linux x64 and macOS arm64, all on self-hosted runners.
 # The repo is public, so fork pull requests never run here: every job checks that the head repo is this
 # repo before it takes a runner.
 #
@@ -201,7 +201,7 @@ jobs:
   deny:
     name: cargo-deny
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

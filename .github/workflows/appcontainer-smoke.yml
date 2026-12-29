@@ -12,8 +12,8 @@ on:
     types: [labeled]
 jobs:
   smoke:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: windows-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

@@ -22,13 +22,15 @@ concurrency:
 jobs:
   test:
     name: Settings path (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: ${{ matrix.os }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: Linux, runs-on: [self-hosted, Linux, X64] }
+          - { os: Windows, runs-on: [self-hosted, windows, r630-win] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
