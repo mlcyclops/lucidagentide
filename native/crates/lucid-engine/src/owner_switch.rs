@@ -45,7 +45,8 @@ const SHARED: &[&str] = &["usage", "incidents"];
 /// next one that finds a group shared knows that its holder has looked for TypeScript engines.
 const SWITCH: &str = "owner-switch";
 
-/// How long another front door may take for that.
+/// How long another front door may take for that, and how long a shared group is waited for: only a TypeScript engine
+/// that looks whether it is free can have it alone, and that one can stand still.
 const SWITCH_WAIT: Duration = Duration::from_secs(5);
 
 /// Between two tries to get [`SWITCH`].
@@ -227,7 +228,7 @@ impl OwnerSwitch {
     }
 
     /// Makes the wanted owners the real ones. Only while no TypeScript engine of this program runs. When it fails,
-    /// nothing has changed. Given up, it has taken nothing: the only wait is the one for another front door.
+    /// nothing has changed. Given up, it has taken nothing: it waits only for locks that others have.
     ///
     /// A TypeScript engine of somebody else that owns groups keeps every other group from coming to this program. Until
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
@@ -256,12 +257,13 @@ impl OwnerSwitch {
             if self.held.contains_key(name) {
                 continue;
             }
-            let how: Take = if SHARED.contains(&name) {
-                group_lock_shared
+            let lock = if SHARED.contains(&name) {
+                self.lock_within(group_lock_shared, name, SWITCH_WAIT)
+                    .await?
             } else {
-                group_lock
+                self.lock(group_lock, name, MOMENT)?
             };
-            let lock = self.lock(how, name, MOMENT)?.ok_or_else(|| {
+            let lock = lock.ok_or_else(|| {
                 format!("another engine still holds the group {name} in {place}; quit every LUCID that uses this folder")
             })?;
             // Whoever had a shared group before this one has looked, and no engine can have taken it since.
@@ -298,17 +300,28 @@ impl OwnerSwitch {
 
     /// The lock under which one front door at a time takes and gives the locks of groups.
     async fn switching(&self) -> Result<FileLock, String> {
+        let lock = self.lock_within(group_lock, SWITCH, SWITCH_WAIT).await?;
+        lock.ok_or_else(|| {
+            format!(
+                "another LUCID still holds the lock {SWITCH} in {} after {} s; quit every LUCID that uses this folder",
+                self.folder.display(),
+                SWITCH_WAIT.as_secs()
+            )
+        })
+    }
+
+    /// [`Self::lock`] without holding up the thread while it waits, so that a stop is heard.
+    async fn lock_within(
+        &self,
+        take: Take,
+        name: &str,
+        wait: Duration,
+    ) -> Result<Option<FileLock>, String> {
         let began = Instant::now();
         loop {
-            if let Some(lock) = self.lock(group_lock, SWITCH, Duration::ZERO)? {
+            let lock = self.lock(take, name, Duration::ZERO)?;
+            if lock.is_some() || began.elapsed() >= wait {
                 return Ok(lock);
-            }
-            if began.elapsed() >= SWITCH_WAIT {
-                return Err(format!(
-                    "another LUCID still holds the lock {SWITCH} in {} after {} s; quit every LUCID that uses this folder",
-                    self.folder.display(),
-                    SWITCH_WAIT.as_secs()
-                ));
             }
             tokio::time::sleep(SWITCH_AGAIN).await;
         }

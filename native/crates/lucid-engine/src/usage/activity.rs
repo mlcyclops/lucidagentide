@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Lines changed this month per workspace (`codeActivity` and `cachedCodeActivity` in `tools/memory_data.ts`), with
-//! each count remembered in `lucid-code-activity.json`, which the TypeScript engine reads and writes too.
+//! each count remembered in `lucid-code-activity.json`, which the TypeScript engine reads as well and writes when it
+//! owns the group.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

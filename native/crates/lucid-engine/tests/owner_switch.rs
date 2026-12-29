@@ -366,16 +366,20 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
 
 /// With nothing switched a second LUCID on the folder runs beside the first. While both run nothing moves, and the first
 /// goes on as before. Once a group has moved, no engine that would own it starts.
+///
+/// Both front doors are in this process, which can hold a shared lock once only, so they leave `usage` to their engines.
 #[tokio::test]
 async fn two_on_one_folder_share_it_until_a_group_moves() {
+    const NOTHING: &str = r#"{ "usage": "typescript" }"#;
+    const SKILLS_IN_RUST: &str = r#"{ "usage": "typescript", "skills": "rust" }"#;
     let data = Folder::new();
-    let first = Running::start(&data, "{}").await;
+    let first = Running::start(&data, NOTHING).await;
     first.up().await;
-    let second = Running::start(&data, "{}").await;
+    let second = Running::start(&data, NOTHING).await;
     second.up().await;
     let starts = data.0.join("starts");
     assert_eq!(lines(&starts).len(), 2);
-    first.wish(r#"{ "skills": "rust" }"#);
+    first.wish(SKILLS_IN_RUST);
     // Both tries fail before an engine is started.
     soon("the way back", async {
         while lines(&starts).len() < 3 {
@@ -387,9 +391,9 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
     second.up().await;
     second.stop().await;
 
-    first.wish(r#"{ "skills": "rust" }"#);
+    first.wish(SKILLS_IN_RUST);
     first.owned_by(Owner::Rust).await;
-    let second = Running::start(&data, "{}").await;
+    let second = Running::start(&data, NOTHING).await;
     let mut state = second.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
     drop(soon("a reason", down).await.expect("supervised"));
@@ -810,7 +814,7 @@ async fn a_typescript_probe_that_stands_still_is_not_taken_for_a_front_door() {
         }
     })
     .await;
-    // Longer than the front door waits for one that only looks.
+    // Longer than a look at a lock takes.
     tokio::time::sleep(Duration::from_millis(330)).await;
     engine.go_on().await;
     assert_eq!(engine.said().await, "released");
@@ -818,6 +822,19 @@ async fn a_typescript_probe_that_stands_still_is_not_taken_for_a_front_door() {
     assert_eq!(front.usage_by().await, Owner::Typescript, "{}", front.log());
     assert!(free(&data.0, "usage"));
     front.stop().await;
+}
+
+/// One that never goes on holds the lock for good: the start ends and says who is in the way.
+#[tokio::test]
+async fn a_typescript_probe_that_never_goes_on_ends_the_start() {
+    let data = Folder::new();
+    let mut engine = Script::start(&data.0, STALLED);
+    assert_eq!(engine.said().await, "holding");
+    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    let end = soon("the end", front.child.wait()).await.expect("it ran");
+    assert_eq!(end.code(), Some(1), "{}", front.log());
+    let why = "cannot start: another engine still holds the group usage";
+    assert!(front.log().contains(why), "{}", front.log());
 }
 
 /// A front door that stands still at any point of its start while the one that shares the group dies, and a TypeScript

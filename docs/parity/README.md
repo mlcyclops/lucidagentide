@@ -114,9 +114,10 @@ a user can observe it do is listed in `engine-behaviors.md`. Those rows are open
 of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
 reads only `inventory.md` today, so its totals leave them out.
 
-Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
-HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
-are still open, and their status is corrected in a later change.
+Until the cutover ships, the TypeScript engine keeps running behind `lucid-engine-rs` ("Engine owners" below), and
+the Rust app talks to that program over the same loopback HTTP API as the Electron renderer. It answers the groups the
+table gives to it and passes every other request on. The TypeScript engine is not a Rust equivalent: rows marked
+`parity` on its proof alone are still open, and their status is corrected in a later change.
 
 ## Engine owners
 
@@ -173,6 +174,8 @@ with state files that it owns:
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
 - While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 5 s for that. Until
   it has the lock of a group, `lucid-engine-rs` does not answer for it: a request gets 503, as while the engine is away.
+  A shared lock it waits for up to 5 s as well: only a TypeScript engine that looks whether the group is free can have
+  it alone, and that one can stand still.
 - Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It takes a shared group
   first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
   not ask, because that one has asked, and no TypeScript engine can have taken the group since.
