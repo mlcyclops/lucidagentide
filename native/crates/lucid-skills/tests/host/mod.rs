@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
@@ -61,6 +62,8 @@ pub(crate) struct Host {
     pub(crate) events: Mutex<Vec<String>>,
     pub(crate) scanned: Mutex<Vec<String>>,
     pub(crate) restarts: AtomicU64,
+    /// Once set, each discovery finds the write lock below this `.omp` free.
+    pub(crate) free_at_discovery: Mutex<Option<PathBuf>>,
 }
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -100,6 +103,10 @@ impl SkillsHost for Host {
         locked(&self.events).push(format!("{event} {}", fields.join(" ")));
     }
     fn discover(&self, _: &Path) -> Vec<DiscoveredSkill> {
+        if let Some(omp) = &*locked(&self.free_at_discovery) {
+            let free = lucid_base::common_lock::group_lock(omp, "skills-write", Duration::ZERO);
+            assert!(free.expect("a lock file").is_some(), "held over discovery");
+        }
         locked(&self.skills).clone()
     }
     fn turn_running(&self) -> bool {

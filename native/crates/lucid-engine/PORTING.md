@@ -84,7 +84,7 @@ TypeScript engine:
 | What | How, and without an answer |
 |---|---|
 | The skills omp would load | `/internal/skills/discover`; the list is empty |
-| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine; the refusal stands and the log names the tool only |
+| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine, with `reason` and `findings` cut to 4,000 characters; one request waits 30 s for all its records; the refusal stands and the log names the tool only |
 | What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; a turn counts as running |

@@ -188,6 +188,25 @@ fn the_list_classifies_roots_and_a_rescan_labels_and_locks() {
 }
 
 #[test]
+fn no_write_waits_for_a_discovery() {
+    let e = Engine::new();
+    e.skill("ws/.omp/skills/mine", "mine", "clean");
+    *locked(&e.host.free_at_discovery) = Some(e.ws().join(".omp"));
+    let mine = json!({ "name": "mine" });
+    for route in [skills_inspect, skills_rescan, skills_publish, skills_remove] {
+        assert_eq!(e.call(route, &mine)["ok"], true);
+    }
+}
+
+#[test]
+fn a_byte_order_mark_before_a_body_is_passed_over() {
+    let e = Engine::new();
+    let answer = skills_import(&e.routes, "\u{feff}{}".as_bytes());
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.body, r#"{"ok":true,"data":{"results":[]}}"#);
+}
+
+#[test]
 fn a_rescan_waits_for_an_install_another_engine_has_under_way() {
     let e = Engine::new();
     let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");

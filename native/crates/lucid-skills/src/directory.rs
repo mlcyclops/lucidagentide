@@ -203,6 +203,9 @@ impl Directory<'_> {
 
     /// The lock a registry install swaps a workspace skill under, so a read never sees the swap half done.
     /// A workspace that cannot hold it is read without it.
+    ///
+    /// Taken after omp's discovery, which may take long and must not hold up a write; what is read of the skill's
+    /// folder, its marker included, is read under it.
     fn reading(&self) -> Option<lucid_base::common_lock::FileLock> {
         let omp = self.workspace.join(".omp");
         omp.is_dir()
@@ -210,13 +213,10 @@ impl Directory<'_> {
             .flatten()
     }
 
-    fn find(&self, name: &str, host: &dyn SkillsHost) -> Option<(DiscoveredSkill, SkillRoot)> {
-        let skill = host
-            .discover(self.workspace)
+    fn find(&self, name: &str, host: &dyn SkillsHost) -> Option<DiscoveredSkill> {
+        host.discover(self.workspace)
             .into_iter()
-            .find(|s| s.name == name)?;
-        let root = self.root_of(&skill.base_dir);
-        Some((skill, root))
+            .find(|s| s.name == name)
     }
 
     /// Every discovered skill.
@@ -254,10 +254,11 @@ impl Directory<'_> {
             reason: Some(reason.to_owned()),
             ..Inspect::default()
         };
-        let reading = self.reading();
-        let Some((skill, root)) = self.find(name, host) else {
+        let Some(skill) = self.find(name, host) else {
             return failed("skill not found");
         };
+        let reading = self.reading();
+        let root = self.root_of(&skill.base_dir);
         let Some(file) = within(&skill.base_dir, &skill.file_path) else {
             return failed("unsafe skill path");
         };
@@ -307,8 +308,8 @@ impl Directory<'_> {
         name: &str,
         host: &dyn SkillsHost,
     ) -> Result<(String, String), &'static str> {
+        let skill = self.find(name, host).ok_or("skill not found")?;
         let _reading = self.reading();
-        let (skill, _) = self.find(name, host).ok_or("skill not found")?;
         let file = within(&skill.base_dir, &skill.file_path).ok_or("unsafe skill path")?;
         let max = u64::try_from(MAX_TEXT_BYTES).unwrap_or(u64::MAX);
         real_file::real_path(&file)
@@ -344,14 +345,15 @@ impl Directory<'_> {
     /// Runs the gate over the skill and records the verdict.
     #[must_use]
     pub fn rescan(&self, name: &str, host: &dyn SkillsHost) -> Rescan {
-        let reading = self.reading();
-        let Some((skill, root)) = self.find(name, host) else {
+        let Some(skill) = self.find(name, host) else {
             return Rescan {
                 name: name.to_owned(),
                 reason: Some("skill not found".into()),
                 ..Rescan::default()
             };
         };
+        let reading = self.reading();
+        let root = self.root_of(&skill.base_dir);
         let key = root.key(name);
         let done = |trust, findings, blocked, reason| Rescan {
             ok: true,
@@ -424,9 +426,10 @@ impl Directory<'_> {
             reason: Some(reason),
             ..Removal::default()
         };
-        let Some((skill, root)) = self.find(name, host) else {
+        let Some(skill) = self.find(name, host) else {
             return failed(None, "skill not found".into());
         };
+        let root = self.root_of(&skill.base_dir);
         if !root.removable() {
             return failed(
                 Some(root),

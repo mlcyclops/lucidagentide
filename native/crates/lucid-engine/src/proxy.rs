@@ -820,10 +820,7 @@ fn report_plan(reports: &Reports, request: &Request<Incoming>, path: &str) -> re
         method: request.method().as_str(),
         path,
         query: request.uri().query(),
-        token: request
-            .headers()
-            .get("x-lucid-token")
-            .and_then(|v| v.to_str().ok()),
+        token: ui_token(request.headers()),
     };
     let small = request
         .body()
@@ -857,11 +854,15 @@ fn asked<'a, B>(request: &'a Request<B>, path: &'a str) -> Asked<'a> {
         method: request.method().as_str(),
         path,
         query: request.uri().query(),
-        token: request
-            .headers()
-            .get("x-lucid-token")
-            .and_then(|v| v.to_str().ok()),
+        token: ui_token(request.headers()),
     }
+}
+
+/// `x-lucid-token`. None of two counts: the engine joins them, which is no token.
+fn ui_token(headers: &HeaderMap) -> Option<&str> {
+    let mut sent = headers.get_all("x-lucid-token").iter();
+    let first = sent.next().filter(|_| sent.next().is_none())?;
+    first.to_str().ok()
 }
 
 /// A body whose length is told and small enough to hold.

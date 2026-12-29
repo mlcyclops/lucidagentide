@@ -48,7 +48,7 @@ pub struct SkillsRoutes {
     pub home: PathBuf,
     /// LUCID's `skills/builtin`.
     pub builtin_dir: PathBuf,
-    /// The folder of the settings file ([`crate::builtin_skills::state_dir`]).
+    /// The folder of the settings file.
     pub state_dir: PathBuf,
     /// The scan ledger.
     pub verdicts: ScanLog,
@@ -58,7 +58,7 @@ pub struct SkillsRoutes {
     pub remotes: RemotePublishers,
     /// The organization's publish policy ([`crate::skill_publish::publish_refusal`]).
     pub policy: PublishPolicy,
-    /// The trusted registry keys ([`crate::registry_install::load_trusted_keys`]).
+    /// The trusted registry keys ([`crate::registry_install::trusted_keys`]).
     pub trusted_keys: Box<dyn Fn() -> Vec<TrustedKey> + Send + Sync>,
     /// The engine around them.
     pub host: Arc<dyn SkillsHost>,
@@ -97,9 +97,10 @@ fn unreadable() -> Answer {
     }
 }
 
-/// The body's JSON; `null` has no fields to read.
+/// The body's JSON, without a byte order mark in front as Bun reads it; `null` has no fields to read.
 fn read(body: &[u8]) -> Option<Value> {
-    Value::parse(&String::from_utf8_lossy(body))
+    let text = String::from_utf8_lossy(body);
+    Value::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
         .ok()
         .filter(|v| *v != Value::Null)
 }

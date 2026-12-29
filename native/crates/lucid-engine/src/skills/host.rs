@@ -8,6 +8,7 @@
 //! Each call blocks and may wait for the engine: make it on a thread of the runtime that may block
 //! (`spawn_blocking`), as the routes run.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
@@ -22,7 +23,7 @@ use lucid_skills::gov;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision};
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::internal::{self, CallError, CommandEvent, CommandMode, InternalCalls};
 use crate::log::log;
@@ -31,6 +32,16 @@ use crate::log::log;
 const REASON_MAX: usize = 300;
 /// Before a block that did not reach the engine is sent once more.
 const RETRY: Duration = Duration::from_millis(500);
+/// How long one request waits for its block records, all of them together.
+const RECORD_WAIT: Duration = Duration::from_secs(30);
+/// The longest `reason` and `findings` of a block, in UTF-16 units. The engine refuses a call over 64 KiB, and one
+/// unit takes at most six bytes there.
+const BLOCK_TEXT_MAX: usize = 4000;
+
+thread_local! {
+    /// How long the request on this thread has waited for block records. A route runs on one thread.
+    static RECORDING: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
 
 /// Asks `GET /api/chat/status` with the UI token: the status and body of the answer, `None` without one.
 pub(crate) type ChatStatus = Box<
@@ -67,10 +78,30 @@ impl SkillsHost {
         let _ = self.chat_status.set(chat_status);
     }
 
+    /// A new request runs on this thread from here on.
+    pub(crate) fn request_begins() {
+        RECORDING.set(Duration::ZERO);
+    }
+
     /// Waits for `call` on this thread.
     fn wait<T>(call: impl Future<Output = T>) -> T {
         Handle::current().block_on(call)
     }
+}
+
+/// `call` within what is left of `total` after `spent`, to which the time it takes is added. `None` when nothing is
+/// left or the time ran out.
+async fn within<T>(
+    spent: Duration,
+    total: Duration,
+    call: impl Future<Output = T>,
+) -> (Option<T>, Duration) {
+    let Some(left) = total.checked_sub(spent).filter(|l| !l.is_zero()) else {
+        return (None, spent);
+    };
+    let began = Instant::now();
+    let done = timeout(left, call).await.ok();
+    (done, spent + began.elapsed())
 }
 
 /// Whether the answer says that a turn runs (`backend.turnStatus()?.running`). `None` when it says neither.
@@ -125,11 +156,11 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
         let told = internal::Block {
             tool: block.tool,
             severity: block.severity,
-            findings: &block.findings,
-            reason: &block.reason,
+            findings: slice_utf16(&block.findings, BLOCK_TEXT_MAX),
+            reason: slice_utf16(&block.reason, BLOCK_TEXT_MAX),
             session_id: None,
         };
-        let sent = Self::wait(async {
+        let record = async {
             match self.calls.record_block(&told).await {
                 // The engine did not get it.
                 Err(CallError::NotSent(_)) => {
@@ -138,13 +169,18 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
                 }
                 done => done,
             }
-        });
-        if let Err(e) = sent {
-            log(format_args!(
-                "skills: a block of {} was not recorded: {e}",
-                block.tool
-            ));
-        }
+        };
+        let (sent, waited) = Self::wait(within(RECORDING.get(), RECORD_WAIT, record));
+        RECORDING.set(waited);
+        let why = match sent {
+            Some(Ok(_)) => return,
+            Some(Err(e)) => e.to_string(),
+            None => "the engine does not answer in time".to_owned(),
+        };
+        log(format_args!(
+            "skills: a block of {} was not recorded: {why}",
+            block.tool
+        ));
     }
 
     fn emit(&self, event: &'static str, fields: &[(&'static str, &str)]) {
@@ -211,6 +247,19 @@ mod tests {
         ] {
             assert_eq!(running(body.as_bytes()), says, "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_waits_of_a_request_share_one_deadline() {
+        let total = Duration::from_millis(30);
+        let (done, spent) = within(Duration::ZERO, total, async { 1 }).await;
+        assert_eq!(done, Some(1));
+        let (done, spent) = within(spent, total, std::future::pending::<()>()).await;
+        assert_eq!(done, None);
+        assert!(spent >= total, "{spent:?}");
+        // Nothing is left, so the call is not even made.
+        let (done, after) = within(spent, total, async { panic!("called") }).await;
+        assert_eq!((done, after), (None::<()>, spent));
     }
 
     #[test]

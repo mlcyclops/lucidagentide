@@ -11,10 +11,11 @@
 
 mod host;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
@@ -39,6 +40,11 @@ use crate::log::log;
 use crate::workspace::Workspace;
 
 pub(crate) use host::ChatStatus;
+
+thread_local! {
+    /// The current workspace of the request on this thread, which its route reads. A route runs on one thread.
+    static WORKSPACE: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
+}
 
 /// What the group is given at the start.
 #[derive(Clone)]
@@ -76,8 +82,6 @@ pub struct Skills {
     routes: SkillsRoutes,
     host: Arc<SkillsHost>,
     workspace: Workspace,
-    /// The workspace the settings named when they were asked last, which the routes read.
-    current: Arc<Mutex<PathBuf>>,
     companion: Companion,
     ui_token: String,
     /// The TypeScript engine has come up once in this run.
@@ -186,15 +190,10 @@ impl Skills {
             Some(v) if v == "1" => Companion::Yes,
             _ => Companion::No,
         };
-        let current = Arc::new(Mutex::new(PathBuf::new()));
         let host = Arc::new(SkillsHost::new(env, &folder, calls));
         let around: Arc<dyn Around> = Arc::<SkillsHost>::clone(&host);
-        let asked = Arc::clone(&current);
         let routes = SkillsRoutes {
-            workspace: Box::new(move || {
-                let now = asked.lock().unwrap_or_else(PoisonError::into_inner);
-                now.clone()
-            }),
+            workspace: Box::new(|| WORKSPACE.with_borrow(Clone::clone)),
             home: home.clone(),
             builtin_dir: folder.join("skills").join("builtin"),
             state_dir,
@@ -209,7 +208,6 @@ impl Skills {
             routes,
             host,
             workspace: Workspace::new(home, folder, settings),
-            current,
             companion,
             ui_token,
             engine_came_up: AtomicBool::new(false),
@@ -262,9 +260,10 @@ impl Skills {
 
     /// The answer to `plan`, with the request's `body`. Blocks: call it on a thread of the runtime that may.
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
+        SkillsHost::request_begins();
         if plan.needs_workspace() {
             match self.workspace.current() {
-                Ok(now) => *self.current.lock().unwrap_or_else(PoisonError::into_inner) = now,
+                Ok(now) => WORKSPACE.set(now),
                 Err(e) => {
                     log(format_args!("skills: the settings cannot be read: {e}"));
                     return Answer::internal_error();
