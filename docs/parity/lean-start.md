@@ -6,7 +6,7 @@ Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts 
 
 ## The setting
 
-`IDLE_STOP_MS` in `native/crates/lucid-engine/src/start_line.rs`, 10 minutes. It goes into the line as `ompIdleMs` and `whisperIdleMs`.
+`IDLE_STOP_MS` in `native/crates/lucid-engine/src/start_line.rs`, 10 minutes. It goes into the line as `ompIdleMs`, and as `whisperIdleMs` while the TypeScript engine owns the group `voice`. While `lucid-engine-rs` owns that group, `whisperIdleMs` is left out: that program starts and stops whisper-server itself, after the same time.
 
 ## omp
 
@@ -48,3 +48,5 @@ Side completions (Ask Lucid, summaries) have an omp of their own. It stops after
 ## whisper-server
 
 The first clip starts it, from the microphone or from a phone. The model is still fetched at the first start of the app. A server that somebody else started on the port is used and never stopped. On Linux the engine ends the servers of engines that have crashed when it starts: a server holds the process id of its engine in its environment, and it is such a leftover once its parent is another process. If the user stops the server in the settings, no clip starts it again.
+
+While `lucid-engine-rs` owns `voice` (`native/crates/lucid-engine/src/voice/`), as the built-in table says, it is the one that does this. It starts the server before it passes a clip of the microphone (`POST /api/transcribe`) on to the engine, and the server counts as used until the answer is through. A phone's clip reaches the engine over the relay and not through that program, so there the server starts with a share that guests may drive and stays up while the share is on. The same program fetches Whistle's files where no folder has them, since the engine then cannot.
