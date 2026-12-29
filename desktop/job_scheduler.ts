@@ -11,7 +11,8 @@
 //     next tick (recorded `waiting`, the fire is not consumed), so a human's turn is never preempted; a lane another
 //     engine's holder runs (`heldElsewhere`) counts as busy;
 //   - a lane that is GONE is brought back exactly as the orbit's Recover does (name, folder, model and the
-//     recorded session from the ledger), then prompted;
+//     recorded session from the ledger), then prompted; not while another running engine has that session open
+//     (`sessionElsewhere`), then the job waits;
 //   - a target whose folder no longer exists SUSPENDS the job with the reason (never retargeted);
 //   - the job's autoApprove snapshot is applied for the run and the lane's previous value restored after;
 //   - `maxMinutes` cancels the lane's turn and records `timeout`;
@@ -34,6 +35,8 @@ export interface JobSchedulerDeps {
   /** An engine without lane holders: whether another engine's holder still runs the agent of this lane, which
    *  `lanes` does not list. It counts as busy, so it is never started a second time. */
   heldElsewhere?: (laneId: string) => boolean;
+  /** Whether another running engine has this session open. No lane is brought back on such a session. */
+  sessionElsewhere?: (sessionId: string) => boolean;
   /** Resolves when the lane's turn ends; the sink sees the lane's events. */
   prompt: (laneId: string, text: string, sink: (e: { type: string; message?: string; text?: string }) => void) => Promise<void>;
   /** Bring a recorded lane back (name, cwd, model, session). */
@@ -196,6 +199,7 @@ export class JobScheduler {
     if (!lane) {
       const hit = this.deps.ledgerLookup({ laneId: target.laneId, name: target.name, cwd: target.cwd }) ?? { laneId: "", name: target.name, cwd: target.cwd, model: target.model };
       if (this.deps.heldElsewhere?.(hit.laneId)) return this.#waiting(job, hit.laneId, "another engine's holder runs the agent; the run starts when that has ended", now, manual);
+      if (hit.sessionId && this.deps.sessionElsewhere?.(hit.sessionId)) return this.#waiting(job, hit.laneId, "another LUCID has the agent's session open; the run starts when it is closed there", now, manual);
       const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
