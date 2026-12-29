@@ -115,12 +115,12 @@ TypeScript engine:
 
 | What | How, and without an answer |
 |---|---|
-| The skills omp would load | `/internal/skills/discover`; the list is empty |
-| The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; the draft is refused |
+| The skills omp would load | `/internal/skills/discover`; 503 `engine_down` when the engine cannot be asked, an empty list when it refuses |
+| The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; 503 `engine_down` when the engine cannot be asked, the draft is refused when it refuses |
 | A refusal, for the Security panel | `/internal/security/block`, with `reason` and `findings` cut to 4,000 characters; one that did not reach the engine is kept and sent once an engine is up (`docs/parity/internal-calls.md`, "Once"); one request waits 30 s for all its records; the refusal stands and the log names the tool only |
 | What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; kept in the same way; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
-| Whether a chat turn runs | `GET /api/chat/status` with the UI token; no answer counts as a running turn |
+| Whether a chat turn runs | `GET /api/chat/status` with the UI token; 503 `engine_down` without an answer, and an answer that says neither counts as a running turn |
 
 The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
 has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
