@@ -165,10 +165,29 @@ the engine does not start.
 **The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
 names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups. One without
 such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
-with state files that it owns. Before such a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held.
+with state files that it owns:
+
+- `usage` and `incidents` stay sound when several processes write their files, so their locks are shared: every
+  `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
+  lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
+  allow that. The lock of any other group belongs to one `lucid-engine-rs`.
+- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 5 s for that. Until
+  it has the lock of a group, `lucid-engine-rs` does not answer for it: a request gets 503, as while the engine is away.
+- Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It takes a shared group
+  first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
+  not ask, because that one has asked, and no TypeScript engine can have taken the group since.
+- An `engine-<its own port>` that is held is the engine of a `lucid-engine-rs` that was killed, which ends a moment later:
+  it is waited for. So is an `engine-<port>` of another port whose `front-door-<port>` is free.
+- A TypeScript engine that is in the way before `lucid-engine-rs` has had an engine of its own up (the Electron app, an
+  older release) does not stop the start: for this run every group with state files goes to TypeScript, and the log names
+  the other one. A shared group that a `lucid-engine-rs` has stays with it. Later, a change of owners that brings a group
+  here is refused while that engine runs, and the user is told.
+
 A group without state files, like `bundled`, has nothing to lock: every `lucid-engine-rs` on the folder answers its routes.
-So two LUCIDs share a folder as long as all groups with state files are TypeScript, and no such group moves while both run:
-the user is told the port of the other one, or that it has no start line.
+So two LUCIDs share a folder when both give each group with state files to the same engine and those in Rust are shared
+ones. No other group with state files moves while both run: the user is told the port of the other one, or that it has no
+start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
+start with it and the last owners count again.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
 `front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
@@ -191,6 +210,11 @@ it is busy ([internal-calls.md](internal-calls.md)): a chat turn, a goal loop, a
 grooming of a knowledge graph or a render. While it is, the change waits, the log says for what, and
 everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
 that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
+
+A group that `lucid-engine-rs` answers goes only when no request of it is at work. Such a request takes a guard of its
+group once its body is in, before it does anything, and keeps it to the end of its work, also when the client has gone.
+A request that comes to that point when its group is on its way gets 503 and nothing is done. The switch waits up to
+30 s for the guards it gave out; then the change is refused, the group stays and the user is told.
 
 Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
 and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long

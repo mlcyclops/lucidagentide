@@ -220,7 +220,7 @@ const RAN_WELL: Duration = Duration::from_secs(60);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long a start waits for the end of an earlier engine on the same data folder. That one ends by itself soon after
 /// the program that started it.
-const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
 /// How long requests may take to end before the engine is ended because a group changes its owner. Streams go on longer.
 const SWITCH_WAIT: Duration = Duration::from_secs(3);
 /// After this time a start without an end is worth a line in the log.
@@ -278,7 +278,14 @@ pub async fn supervise(
         };
         // What stands in the way of every start says nothing about the owners.
         let free = waited.is_ok();
-        let started = waited.and_then(|()| owners.settle()).map(|table| {
+        let settled = match waited {
+            Ok(()) => tokio::select! {
+                settled = owners.settle() => settled,
+                () = &mut stop => return Ok(()),
+            },
+            Err(reason) => Err(reason),
+        };
+        let started = settled.map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
             let apart = old.not_shared();
             let child = start(&command, &what, &socket, &secret, &table, apart)?;
@@ -579,7 +586,7 @@ const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and th
      from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.
-const SWITCHING: &str = "a group changes its owner";
+pub(crate) const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.
 pub(crate) const NOT_IT: &str = "the program on its socket is not the engine that was started";
