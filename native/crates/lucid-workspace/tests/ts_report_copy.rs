@@ -714,6 +714,7 @@ fn ts_report_copy_dates_loose_packed_remote_only_worktree_and_refused_repositori
             common.join(".git")
         };
         let stdin: String = branch_tips(&common)
+            .expect("the refs are read")
             .iter()
             .flat_map(|t| [t.clone(), "\n".to_owned()])
             .collect();
