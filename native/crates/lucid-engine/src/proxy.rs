@@ -209,8 +209,8 @@ impl FrontDoor {
         self
     }
 
-    /// Answers the routes of the group `reports` that [`Reports`] serves when the table gives the group to this
-    /// program, and passes the rest of the group on.
+    /// Answers the routes of the group `reports` with `reports` when the table gives the group to this program, and
+    /// passes the lent ones on. Without it they are answered with 501. `reports` asks the engine of this door.
     #[must_use]
     pub fn with_reports(mut self, reports: Arc<Reports>) -> Self {
         self.reports = Some(reports);
@@ -258,13 +258,11 @@ impl FrontDoor {
     pub async fn serve(self, listener: TcpListener) {
         let door = Arc::new(self);
         if let Some(skills) = door.skills.clone() {
-            let mut engine = door.engine.clone();
-            tokio::spawn(async move {
-                let up = engine.wait_for(|s| matches!(s, EngineState::Up(_)));
-                if up.await.is_ok() {
-                    skills.engine_is_up();
-                }
-            });
+            door.once_up(move || skills.engine_is_up());
+        }
+        if let Some(reports) = door.reports.clone() {
+            reports.ask_with(door.ask_engine());
+            door.once_up(move || reports.engine_is_up());
         }
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
@@ -295,6 +293,60 @@ impl FrontDoor {
                 door.connection(stream, admission).await;
             });
         }
+    }
+
+    /// Runs `then` when the engine has come up.
+    fn once_up(&self, then: impl FnOnce() + Send + 'static) {
+        let mut engine = self.engine.clone();
+        tokio::spawn(async move {
+            let up = engine.wait_for(|s| matches!(s, EngineState::Up(_)));
+            if up.await.is_ok() {
+                then();
+            }
+        });
+    }
+
+    /// The way in which the group `reports` asks the engine: as the app does, with the UI token the group asks for,
+    /// and marked as a request of this program, so that a route the table lends is answered.
+    fn ask_engine(&self) -> reports::AskEngine {
+        let way = self.way();
+        let host = format!("127.0.0.1:{}", self.public_port);
+        let internal = self.internal.clone();
+        let token: Arc<str> = self
+            .reports
+            .as_ref()
+            .map_or("", |reports| reports.ui_token())
+            .into();
+        Box::new(move |method, path, body| {
+            let way = way.clone();
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, &*host)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-lucid-token", &*token)
+                .body(Full::new(body))
+                .map_err(|e| e.to_string())
+                .and_then(|mut request| {
+                    if let Some(calls) = &internal {
+                        calls
+                            .mark(request.headers_mut())
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(request)
+                });
+            Box::pin(async move {
+                let request = request?;
+                let answer = async { way.delivery(path.into())?.ask_whole(request).await };
+                match answer.await {
+                    Ok(answer) => Ok((answer.status(), answer.into_body())),
+                    Err(refusal) => {
+                        refusal.log(path);
+                        Err(refusal.to_string())
+                    }
+                }
+            })
+        })
     }
 
     async fn connection(&self, stream: TcpStream, admission: Admission) {
@@ -407,11 +459,20 @@ impl FrontDoor {
         if owner == Some(Owner::Rust) && name == Some("skills") {
             return self.start_skills(request, &path);
         }
-        let (is_usage, is_bundled, is_voice, is_reports) = (
+        if owner == Some(Owner::Rust) && name == Some("reports") {
+            let Some(reports) = self.reports.as_ref() else {
+                return Err(Refusal::NotServed);
+            };
+            let plan = reports.plan(asked_reports(&request, &path));
+            // A lent request goes on as any other one.
+            if plan != reports::Plan::Pass {
+                return self.start_reports(reports, plan, request, label);
+            }
+        }
+        let (is_usage, is_bundled, is_voice) = (
             name == Some("usage"),
             name == Some("bundled"),
             name == Some("voice"),
-            name == Some("reports"),
         );
         if owner == Some(Owner::Rust) && is_voice {
             let Some(voice) = self.voice.as_ref() else {
@@ -424,21 +485,7 @@ impl FrontDoor {
                 }
                 voice::Plan::Pass => {}
             }
-        } else if owner == Some(Owner::Rust) && is_reports {
-            let Some(reports) = self.reports.as_ref() else {
-                return Err(Refusal::NotServed);
-            };
-            match report_plan(reports, &request, &path) {
-                reports::Plan::Answer(read) => {
-                    return Ok(Started::Own(answer_report(Arc::clone(reports), read)));
-                }
-                reports::Plan::Change(change) => {
-                    let reports = Arc::clone(reports);
-                    return Ok(Started::Own(self.change(reports, change, request, label)));
-                }
-                reports::Plan::Pass => {}
-            }
-        } else if owner == Some(Owner::Rust) {
+        } else if owner == Some(Owner::Rust) && name != Some("reports") {
             if let Some(files) = self.bundled.as_ref().filter(|_| is_bundled) {
                 return Ok(Started::Own(answer_bundled(
                     Arc::clone(files),
@@ -479,6 +526,40 @@ impl FrontDoor {
             }
         }
         self.pass(request, label, talk).map(Started::Passed)
+    }
+
+    /// This program's answer to a route of the group `reports`. A body it is made from is read within the limit first.
+    fn answer_report(
+        &self,
+        reports: Arc<Reports>,
+        job: reports::Job,
+        request: Request<Incoming>,
+    ) -> Own {
+        let limit = self.limits.body;
+        let upload = job.reads_body().then(|| {
+            let body = request.into_body();
+            Upload {
+                sent: Arc::new(Sent::new(&body)),
+                body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+                wait: self.limits.body_wait,
+                pause: None,
+            }
+        });
+        tokio::spawn(async move {
+            let body = match upload {
+                Some(upload) => upload
+                    .collect()
+                    .await
+                    .map_err(|e| upload_refusal(&*e, limit))?
+                    .to_bytes(),
+                None => Bytes::new(),
+            };
+            match reports.run(job, body).await {
+                Ok(reports::Answer::Json(body)) => Ok(data_reply(body)),
+                Ok(reports::Answer::Down(reason)) => Err(Refusal::EngineDown(reason)),
+                Err(broken) => Err(Refusal::Broken(broken)),
+            }
+        })
     }
 
     /// A way to the engine, when it is up.
@@ -617,6 +698,44 @@ impl FrontDoor {
         })))
     }
 
+    /// A request of the group `reports`, which this program answers as `plan` says.
+    fn start_reports(
+        &self,
+        reports: &Arc<Reports>,
+        plan: reports::Plan,
+        request: Request<Incoming>,
+        label: &Arc<str>,
+    ) -> Result<Started, Refusal> {
+        let own = match plan {
+            reports::Plan::Answer(job) => {
+                // As a request that is passed on to an engine that is starting.
+                if job.needs_workspace()
+                    && !reports.engine_came_up()
+                    && let EngineState::Down(reason) = &*self.engine.borrow()
+                {
+                    return Err(Refusal::EngineDown(reason.clone()));
+                }
+                self.answer_report(Arc::clone(reports), job, request)
+            }
+            reports::Plan::Change(change) => {
+                if request.body().size_hint().lower() > reports::CHANGE_MAX {
+                    return Err(Refusal::TooLarge(reports::CHANGE_MAX));
+                }
+                self.change(Arc::clone(reports), change, request, label)
+            }
+            reports::Plan::Refuse => {
+                own_words(request.method(), StatusCode::FORBIDDEN, "forbidden")
+            }
+            reports::Plan::NotAllowed => own_words(
+                request.method(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method not allowed",
+            ),
+            reports::Plan::Pass => return Err(Refusal::NotServed),
+        };
+        Ok(Started::Own(own))
+    }
+
     /// Reads a request's body within the limit, then makes this program's answer to it on a thread that may block.
     fn answer_whole(
         &self,
@@ -734,7 +853,7 @@ impl FrontDoor {
             let body = timeout(wait, Limited::new(body, limit).collect())
                 .await
                 .map_err(|_| Refusal::Stalled)?
-                .map_err(|_| Refusal::ClientLeft)?
+                .map_err(|e| upload_refusal(&*e, reports::CHANGE_MAX))?
                 .to_bytes();
             let held = body.clone();
             let answer = tokio::task::spawn_blocking(move || reports.change(change, &held))
@@ -803,37 +922,35 @@ enum Started {
 
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 
-/// This program's answer to a read of the group `reports`.
-fn answer_report(reports: Arc<Reports>, read: reports::Read) -> Own {
-    tokio::spawn(async move {
-        tokio::task::spawn_blocking(move || reports.answer(read))
-            .await
-            .map(data_reply)
-            .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
-    })
+/// The parts of a request that decide what the group `reports` does with it.
+fn asked_reports<'a, B>(request: &'a Request<B>, path: &'a str) -> reports::Asked<'a> {
+    let Asked {
+        method,
+        path,
+        query,
+        token,
+    } = asked(request, path);
+    reports::Asked {
+        method,
+        path,
+        query,
+        token,
+    }
 }
 
-/// What happens with a request of the group `reports`. A change with a body that is large or of unknown length goes
-/// on unread.
-fn report_plan(reports: &Reports, request: &Request<Incoming>, path: &str) -> reports::Plan {
-    let asked = reports::Asked {
-        method: request.method().as_str(),
-        path,
-        query: request.uri().query(),
-        token: request
-            .headers()
-            .get("x-lucid-token")
-            .and_then(|v| v.to_str().ok()),
-    };
-    let small = request
-        .body()
-        .size_hint()
-        .exact()
-        .is_some_and(|n| n <= reports::CHANGE_MAX);
-    match reports.plan(asked) {
-        reports::Plan::Change(_) if !small => reports::Plan::Pass,
-        plan => plan,
+/// The engine's refusal of a request of the group `reports`, in plain words: 403 without the token, and 405 for
+/// another method on the route that only reads. To `HEAD` its server names no kind of content.
+fn own_words(method: &Method, status: StatusCode, words: &'static str) -> Own {
+    let mut response = reply(status, "text/plain;charset=utf-8", words.to_owned());
+    if method == Method::HEAD {
+        response.headers_mut().remove(header::CONTENT_TYPE);
     }
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        response
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("GET"));
+    }
+    tokio::spawn(async { Ok(response) })
 }
 
 /// This program's own answer to a request of the group `bundled`. The body of the request is not read.

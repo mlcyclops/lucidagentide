@@ -51,6 +51,7 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
@@ -240,7 +241,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = owner_switch(&folder, &target, wanted);
+    // The owners the switch goes by: the wishes, passed on by the group `reports`.
+    let (pass_on, gated) = watch::channel(wanted.borrow().clone());
+    let (switch, served) = owner_switch(&folder, &target, gated);
     let mut door = FrontDoor::new(port, engine, served.clone(), limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
@@ -251,20 +254,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let nonce = nonce()?;
             let (first, told) = first_start(told)?;
             let home = std::env::home_dir().ok_or("there is no home folder")?;
-            let reports = reports::Config::new(
-                home.clone(),
-                command.folder.clone(),
-                |name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()),
-                told.main_token.clone(),
-            );
-            door = door.with_reports(Arc::new(Reports::new(reports)));
             let group = Config::new(
                 home,
                 command.folder.clone(),
                 environment(),
                 told.main_token.clone(),
             );
-            let incidents = incidents(&group, told.main_token.clone(), served);
+            let incidents = incidents(&group, told.main_token.clone(), served.clone());
             let voice = Arc::new(Voice::new(voice::Config::new(
                 group.home.clone(),
                 &command.folder,
@@ -282,7 +278,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
-            door = door.with_internal(calls).with_skills(skills);
+            let owners = (wanted, pass_on, served);
+            let reports = reports_group(&group, &command.folder, &told, &state, &calls, owners);
+            door = door
+                .with_internal(calls)
+                .with_skills(skills)
+                .with_reports(reports);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -318,6 +319,45 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The wishes for owners, the switch they are passed on to and the owners it has made real.
+type Owners = (
+    watch::Receiver<OwnerTable>,
+    watch::Sender<OwnerTable>,
+    watch::Receiver<OwnerTable>,
+);
+
+/// The group `reports`, for the engine installed in `folder` and told what `told` says. It changes its setting through
+/// a link of its own. Tasks of their own clean the report copies when this program gets the group, and hold a change of
+/// `owners` back while a report runs.
+fn reports_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    state: &watch::Sender<EngineState>,
+    calls: &InternalCalls,
+    (wished, switch, served): Owners,
+) -> Arc<Reports> {
+    // As text, a variable that is not UTF-8 as the TypeScript reads it.
+    let env = std::env::vars_os()
+        .map(|(name, value)| {
+            let text = |v: OsString| v.to_string_lossy().into_owned();
+            (text(name), text(value))
+        })
+        .collect();
+    let config = reports::Config::new(
+        group.home.clone(),
+        folder.to_path_buf(),
+        env,
+        told.main_token.clone(),
+    );
+    let token = told.settings_token.as_deref().unwrap_or_default();
+    let settings = SettingsLink::new(state.subscribe(), token, config.settings.clone());
+    let reports = Arc::new(Reports::new(config).with_engine(calls.clone(), settings));
+    tokio::spawn(Arc::clone(&reports).clean_when_owned(served.clone()));
+    tokio::spawn(Arc::clone(&reports).hold_owner_changes(wished, switch, served));
+    reports
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so

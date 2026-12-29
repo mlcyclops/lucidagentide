@@ -2,7 +2,8 @@
 
 The front door itself is new code. `src/usage/` is a port: the routes of the group `usage`
 (`docs/parity/engine-owners.json`) and what they read. `src/voice/` answers the managed Whisper of the group `voice`
-with `lucid_media`'s `whisper_*` modules, and `src/skills/` the group `skills` with `lucid_skills::routes`.
+with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with `lucid_skills::routes`, and
+`src/reports/` the group `reports` with `lucid_workspace::repo_collect` and `lucid_features::{brief, evals}`.
 
 ## Sources
 
@@ -18,7 +19,7 @@ Sources that a module header or a file name points to and that this crate does n
 
 | TypeScript source | |
 |---|---|
-| `desktop/dev.ts` | not ported as a module: `src/usage/`, `src/voice/` and `src/skills/` answer their groups' routes only, the rest is passed on |
+| `desktop/dev.ts` | not ported as a module: `src/usage/`, `src/voice/`, `src/skills/` and `src/reports/` answer their groups' routes only, the rest is passed on |
 | `desktop/collab/host.ts` | not ported: `src/skills/host.rs` is new code that shares the name |
 | `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it |
 | `desktop/parent_watch.ts` | not ported here: `src/parent.rs` calls the rule in `lucid_base::parent_watch` |
@@ -104,6 +105,49 @@ Differences from the TypeScript engine, beside those in the `PORTING.md` of `luc
   scans.
 - Settings that are damaged and have no copy answer `internal error`; the TypeScript engine goes on with defaults.
 
+## The group `reports`
+
+Answered here when the table gives `reports` to this program: its 14 routes, with the answers of `desktop/dev.ts`.
+`HEAD` and a request without the UI token are answered here too. The table lends the rest:
+
+| Request | Why the TypeScript engine answers it |
+|---|---|
+| Archive, restore and delete of an After-Action Report | The files are in `<workspace>/.omp/loops`, which `center` writes. |
+| `GET /api/compliance/report` | It describes the vault, the crypto module and the audit of the engine that writes them. |
+
+What this program asks the engine it started, over its socket file:
+
+| What | How, and without an answer |
+|---|---|
+| The names of the saved keys, which git never sees | `GET /api/vault/list` with the UI token; no git runs, and while the engine is down the brief and the picker answer as a request to an engine that is starting |
+| The speech of the podcast | `POST /api/tts/speak`, one per turn, with the mark of a lent route |
+| A clone | `/internal/workspace/clone` |
+| The audit record of a fetch or a PR list | `/internal/security/event`, once more when it did not reach the engine; the log says when it is lost |
+| `reportRepos` | the settings link (`src/settings_link.rs`), confirmed before the answer |
+
+The last brief's update is kept in memory, as the engine does, for the two exports and the audio. Until the
+TypeScript engine has come up once in this run, a route that reads the settings or the workspace answers 503
+(`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group.
+A change of owners waits until no report runs, and until it is settled a route that runs git or writes a file answers
+503.
+
+Differences from the TypeScript engine, beside those of `lucid-workspace`, `lucid-features` and `lucid-media`:
+
+- The audio comes from `/api/tts/speak`, not from a backend of this route. ElevenLabs answers MP3 there, so its podcast
+  is the MP3 parts one after the other (`audio/mpeg`), not a WAV. An engine that cannot speak answers with that route's
+  reason: a speech server that is not running is named so, not `TTS unavailable`. A turn over 8000 UTF-16 units is cut.
+- The speech server's address in the note is read from this program's environment.
+- A move of a brief with a body over 64 KiB is refused with 413. A body of unknown length is read up to that.
+- Settings that are damaged and have no copy answer `internal error`; the TypeScript engine goes on with defaults.
+- A setting the owner does not confirm is said in `data.error` of `/api/report/repos/add`, beside the list.
+- A `PROGRESS.md` or `DECISIONS.md` that is not a regular file is not read.
+- A relative path of a picked repository is read from two folders: its logs from the TypeScript engine's, its git from
+  this program's. The picker gives full paths.
+
+Tests: `tests/reports_door.rs` (each route before a stand-in, the three tests of `desktop/report_copy.test.ts` that are
+about the brief among them: one branch's log, the settings that are not read, the line totals) and
+`tests/reports_live.rs` (all 14 routes beside the real `desktop/dev.ts`, answers and files; by hand).
+
 ## Differences
 
 - There is no file watcher. The session folder is walked at most every 15 seconds, and between walks the files written
@@ -117,7 +161,7 @@ Differences from the TypeScript engine, beside those in the `PORTING.md` of `luc
 - Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The workspace is read without repairing. At the first read a damaged settings file counts as its `.bak`, and without
-  one is refused (`reports` passes the request on). After a good read the copy read last counts while the file is
+  one is refused (`reports` answers `internal error`). After a good read the copy read last counts while the file is
   damaged, where the TypeScript engine takes `.bak`, or without one the default workspace. The file is not copied out of
   `~/.omp` here; the app and the TypeScript engine do that at start.
 - The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
