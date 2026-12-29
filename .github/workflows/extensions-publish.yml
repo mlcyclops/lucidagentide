@@ -12,6 +12,19 @@
 #
 # Release: bump the version in extensions/{vscode/package.json,jetbrains/build.gradle.kts}, then
 #   git tag ext-v0.1.0 && git push origin ext-v0.1.0
+#
+# THE BUILD MACHINE (self-hosted, label release-linux). It holds the marketplace tokens while a job runs,
+# so it is not a machine that runs pull request jobs. Register it with the labels `self-hosted` and
+# `release-linux` only, without the default OS and arch labels. A run queues until it is online.
+# It needs:
+#   - Linux x64 (Ubuntu 24.04), GitHub Actions runner 2.327.1 or newer (the actions here run on node24).
+#   - git, bash, curl, tar, unzip.
+#   - Node.js 22 or newer as `node` (vsce and ovsx run on it).
+#   - Bun, the JDK (Temurin 17) and Gradle (8.10) are installed by the steps below.
+#   - Outbound HTTPS to github.com and its release downloads, registry.npmjs.org, services.gradle.org,
+#     plugins.gradle.org, repo.maven.apache.org, the JetBrains download and Marketplace hosts,
+#     marketplace.visualstudio.com and open-vsx.org.
+#   - About 15 GB free disk for the IntelliJ platform and Gradle caches (estimate).
 
 name: Publish extensions
 
@@ -26,12 +39,14 @@ permissions:
 jobs:
   vscode:
     name: VS Code → Marketplace + OpenVSX
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, release-linux]
     env:
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
       - name: Build
         working-directory: extensions/vscode
@@ -52,7 +67,7 @@ jobs:
 
   jetbrains:
     name: JetBrains → Marketplace
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, release-linux]
     env:
       JETBRAINS_PUBLISH_TOKEN: ${{ secrets.JETBRAINS_PUBLISH_TOKEN }}
       JETBRAINS_CERTIFICATE_CHAIN: ${{ secrets.JETBRAINS_CERTIFICATE_CHAIN }}
@@ -60,6 +75,8 @@ jobs:
       JETBRAINS_PRIVATE_KEY_PASSWORD: ${{ secrets.JETBRAINS_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

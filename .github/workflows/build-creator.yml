@@ -10,6 +10,50 @@
 #   - Manual:  Actions -> "Build Creator installers" -> Run workflow.
 #   - On tag:  push a tag like creator-v0.1.0 and the installers are attached to that tag's Release.
 #
+# THE BUILD MACHINES (self-hosted). They hold the signing secrets while a job runs, so they are not the
+# machines that run pull request jobs. Register each with the labels `self-hosted` and its release label
+# only, without the default OS and arch labels, so no other job lands on it. A run queues until a machine
+# with its label is online. These are the machines of build-desktop.yml.
+#
+# Every machine:
+#   - GitHub Actions runner 2.327.1 or newer (the actions here run on node24).
+#   - git, bash, curl, tar.
+#   - Node.js 22.12 or newer as `node` (version stamp, electron-builder).
+#   - gh, the GitHub CLI (test build version stamp, rolling release).
+#   - Rust stable through rustup, `cargo` on PATH (lucid-holder is built from source).
+#   - Bun is NOT needed: setup-bundled-bun installs the pinned version (it unpacks with `unzip` on Linux
+#     and macOS).
+#   - Outbound HTTPS to github.com and its release downloads, registry.npmjs.org, index.crates.io,
+#     static.crates.io, huggingface.co, and GitHub's artifact storage.
+#   - About 30 GB free disk (estimate).
+#
+# release-linux (also runs the rolling release job):
+#   - Ubuntu 24.04 x64. Not 26.04: its tmpfs /tmp fails rpm packaging (ADR-0459).
+#   - build-essential (compiler, linker, binutils), xz-utils, unzip, dpkg.
+#   - Passwordless sudo for apt-get (the job installs `rpm`, which brings rpmbuild).
+#   - fpm, the AppImage tools and Electron are downloaded by electron-builder; nothing to install.
+#
+# release-macos:
+#   - Apple silicon, macOS 26 (what the hosted image was) with Xcode 26 selected (swiftc, codesign, lipo,
+#     notarytool), and Rosetta 2.
+#   - cmake (whisper.cpp is built from source).
+#   - rustup targets aarch64-apple-darwin and x86_64-apple-darwin (the job adds them if missing).
+#   - No sudo.
+#
+# release-windows:
+#   - Windows Server 2025 x64 (what the hosted image was).
+#   - The runner runs as an administrator, elevated: the Program Files boot gate writes under
+#     C:\Program Files, and electron-builder unpacks tools that contain symlinks.
+#   - Git for Windows (its bash first on PATH), PowerShell 7 as `pwsh`, Windows PowerShell 5.1.
+#   - Visual Studio Build Tools (2022 or newer) with the C++ workload and a Windows SDK; the
+#     x86_64-pc-windows-msvc Rust toolchain.
+#   - Long paths enabled (Windows policy and `git config --system core.longpaths true`).
+#   - .NET 8 runtime (the Azure signing library).
+#   - For signing, outbound HTTPS also to powershellgallery.com (the TrustedSigning module), api.nuget.org,
+#     login.microsoftonline.com, eus.codesigning.azure.net and timestamp.acs.microsoft.com.
+#   - NSIS and signtool are downloaded during the build; nothing to install. The TrustedSigning module and
+#     tools stay in the runner account's profile between runs.
+#
 # WHY Creator releases are never marked "latest"
 #   electron-updater's GitHub provider resolves its tag from GET /<owner>/<repo>/releases/latest, the
 #   single latest-release POINTER for the whole repo (see the comment block in
@@ -45,21 +89,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: [self-hosted, release-macos]
             label: Creator macOS (.zip, arm64+x64)
             script: dist:mac:creator
-          - os: windows-latest
+          - os: [self-hosted, release-windows]
             label: Creator Windows (NSIS + portable, x64)
             script: dist:win:creator
-          # ADR-0459: pinned. ubuntu-latest moved to ubuntu-26.04 (October 2026), where /tmp is a 7.9 GB tmpfs
-          # (fpm: "Disk quota exceeded" staging the rpm) and, with TMPDIR moved to disk, rpmbuild still
-          # failed. creator-v0.1.1 and every Agent release so far were built on ubuntu-24.04.
-          - os: ubuntu-24.04
+          # ADR-0459: Ubuntu 24.04. On 26.04 /tmp is a 7.9 GB tmpfs (fpm: "Disk quota exceeded" staging the
+          # rpm) and, with TMPDIR moved to disk, rpmbuild still failed.
+          - os: [self-hosted, release-linux]
             label: Creator Linux (AppImage + deb + rpm, x64)
             script: dist:linux:creator
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The machine stays between runs: keep temporary files (the whisper.cpp source build among them) in the
+      # runner's own temp folder, which it empties for every job.
+      - name: Temporary files in the runner's temp folder (macOS)
+        if: runner.os == 'macOS'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: ./.github/actions/setup-bundled-bun
 
@@ -103,17 +154,17 @@ jobs:
           node -e "const fs=require('fs'),p=require('./package.json');p.version=process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')" "$V"
           echo "Creator build version = $V"
 
-      # electron-builder's deb/rpm targets shell out to fpm; building an .rpm on the Ubuntu runner
+      # electron-builder's deb/rpm targets shell out to fpm; building an .rpm on Ubuntu
       # needs the `rpm` toolchain (rpmbuild), which isn't installed by default. No-op elsewhere.
       - name: Install rpm tooling (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y rpm
 
       # macOS builds whisper.cpp from source (upstream publishes no prebuilt server binary), so the
-      # runner needs cmake. Creator bundles the same offline-STT binary as Agent.
+      # machine needs cmake. Creator bundles the same offline-STT binary as Agent.
       - name: Ensure cmake (macOS, for the whisper.cpp source build)
         if: runner.os == 'macOS'
-        run: cmake --version || brew install cmake
+        run: cmake --version
 
       # #614 (ADR-0569): dist:mac:creator's stage-mac step builds lucid-holder once per mac arch on this
       # arm64 runner (`cargo build --target <arch>-apple-darwin`), exactly as build-desktop.yml does.
@@ -272,10 +323,15 @@ jobs:
     # A plain manual dispatch publishes NOTHING. The branch pin assumes Creator ships from trunk; if
     # Creator ever moves to a long-lived release branch, this is the one line that changes.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_latest && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, release-linux]
     permissions:
       contents: write
     steps:
+      # This job checks nothing out, so on a machine that stays `dist` still holds the last run's files,
+      # and every file in it is published.
+      - name: Empty the download folder
+        run: rm -rf dist
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v8 # must match upload-artifact's major (artifact format)
         with:
