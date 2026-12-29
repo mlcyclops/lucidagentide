@@ -25,7 +25,7 @@ fn origin(dir: &Path, globals: &[PathBuf]) -> Value {
 }
 
 fn tips(common: &Path) -> Value {
-    let mut tips = branch_tips(common);
+    let mut tips = branch_tips(common).expect("read");
     tips.sort();
     json!(tips)
 }
@@ -161,7 +161,8 @@ fn git_config_text(repo: &Path, text: &str) {
     fs::write(config, all).expect("written");
 }
 
-/// A difference: a ref folder outside the git dir is read by the TypeScript and not by the port.
+/// A difference: a ref folder outside the git dir is read by the TypeScript; the port gives no tips
+/// and says the branches could not be read.
 #[cfg(unix)]
 #[test]
 fn diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference() {
@@ -176,10 +177,11 @@ fn diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference() {
     let common = d.join(".git");
     let cases = [json!({"kind": "tips", "dir": common})];
     let theirs = typescript(&engine_env(&base), &base.join("cases.json"), &cases);
-    let mine = tips(&common);
-    let mut with_outside: Vec<Value> = mine.as_array().expect("a list").clone();
-    with_outside.insert(0, json!(id));
-    assert_eq!(theirs, [Value::Array(with_outside)]);
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    let mut both = [id, head.as_str()];
+    both.sort_unstable();
+    assert_eq!(theirs, [json!(both)]);
+    assert_eq!(branch_tips(&common), Err(UnreadRefs));
 }
 
 #[test]

@@ -375,6 +375,20 @@ impl HostGit {
                 Some("core.worktree".into()),
             );
         }
+        // git writes no `commondir` into a work tree's own `.git` folder.
+        let dot_git = found.top.join(".git");
+        let redirect = dot_git.join("commondir");
+        if dot_git.is_dir()
+            && !matches!(redirect.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            return HostGitResult::refusal(
+                format!(
+                    "This repository takes its files from another folder ({}), so LUCID does not run git on it. Remove that file or use your own git tool.",
+                    redirect.display()
+                ),
+                None,
+            );
+        }
         let config = found.common_dir.join("config");
         let tree_config = found.git_dir.join("config.worktree");
         let configs = if tree_config.exists() {
@@ -410,14 +424,9 @@ impl HostGit {
                 return refusal;
             }
         }
-        if let Some(list) = borrows_outside(&found) {
-            return HostGitResult::refusal(
-                format!(
-                    "This repository borrows objects from outside itself ({}), so LUCID does not run git on it. Use your own git tool.",
-                    list.display()
-                ),
-                None,
-            );
+        let own = [found.top.as_path(), repository_folder(&found.common_dir)];
+        if let Some(list) = borrows_outside(&found.common_dir.join("objects"), &own) {
+            return borrowing(&list);
         }
         let hooks = match o.hooks {
             Hooks::Repository => found.common_dir.join("hooks"),
@@ -530,6 +539,13 @@ impl HostGit {
             Ok(names) => names,
             Err(why) => return HostGitResult::refusal(why, None),
         };
+        // Another repository's objects folder may borrow only from that repository.
+        if let Some(objects) = o.objects {
+            let folder = repository_folder(objects.parent().unwrap_or(objects));
+            if let Some(list) = borrows_outside(objects, &[folder]) {
+                return borrowing(&list);
+            }
+        }
         let hooks = match empty_hooks_dir(self.data_root.as_deref()) {
             Ok(hooks) => hooks,
             Err(e) => return HostGitResult::stopped(e.to_string()),
@@ -649,20 +665,40 @@ fn alternates_list(objects: &Path) -> PathBuf {
     objects.join("info").join("alternates")
 }
 
-/// The first list of borrowed objects that names a folder outside the repository (its work tree and
-/// its own folder), one that cannot be resolved, or cannot be read. A borrowed folder's own list
-/// counts too.
-fn borrows_outside(found: &HostRepoPaths) -> Option<PathBuf> {
-    let own = match (found.common_dir.file_name(), found.common_dir.parent()) {
+/// The folder a common git dir belongs to: the one that holds it when it is a `.git`, else itself.
+fn repository_folder(common_dir: &Path) -> &Path {
+    match (common_dir.file_name(), common_dir.parent()) {
         (Some(name), Some(folder)) if key_of(&name.to_string_lossy()) == ".git" => folder,
-        _ => &found.common_dir,
-    };
-    let roots: Vec<PathBuf> = [found.top.as_path(), own]
+        _ => common_dir,
+    }
+}
+
+/// The refusal for a list of borrowed objects that leads out of its repository.
+fn borrowing(list: &Path) -> HostGitResult {
+    HostGitResult::refusal(
+        format!(
+            "This repository borrows objects from outside itself ({}), so LUCID does not run git on it. Use your own git tool.",
+            list.display()
+        ),
+        None,
+    )
+}
+
+/// Whether a path's text names another machine or a device (`\\server\share`, `//?/C:`).
+fn names_a_share(path: &str) -> bool {
+    let mut start = path.chars();
+    matches!(start.next(), Some('\\' | '/')) && matches!(start.next(), Some('\\' | '/'))
+}
+
+/// The first list of borrowed objects, from the one in `objects` on, that names a folder outside
+/// `inside`, one that cannot be resolved, or cannot be read. A borrowed folder's own list counts too.
+fn borrows_outside(objects: &Path, inside: &[&Path]) -> Option<PathBuf> {
+    let roots: Vec<PathBuf> = inside
         .iter()
         .filter_map(|p| fs::canonicalize(p).ok())
         .collect();
     let most = u64::try_from(MAX_CHECKED).unwrap_or(u64::MAX);
-    let mut folders = vec![found.common_dir.join("objects")];
+    let mut folders = vec![objects.to_path_buf()];
     let mut seen = BTreeSet::new();
     while let Some(objects) = folders.pop() {
         let list = alternates_list(&objects);
@@ -676,9 +712,10 @@ fn borrows_outside(found: &HostRepoPaths) -> Option<PathBuf> {
             if line.is_empty() || line.starts_with(b"#") {
                 continue;
             }
+            // On Windows, resolving a share's name would already connect to it.
             let Some(path) = std::str::from_utf8(line)
                 .ok()
-                .filter(|p| !p.starts_with('"'))
+                .filter(|p| !(p.starts_with('"') || cfg!(windows) && names_a_share(p)))
             else {
                 return Some(list);
             };
@@ -1203,6 +1240,21 @@ mod tests {
         assert_ne!(second, first);
         assert!(second.starts_with(&root) && is_empty_dir(&second).expect("listed"));
         fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn char_host_git_a_share_or_device_path_is_known_by_its_text() {
+        for path in [
+            r"\\server\share\objects",
+            "//server/share",
+            r"\\?\C:\x",
+            r"/\host\x",
+        ] {
+            assert!(names_a_share(path), "{path}");
+        }
+        for path in ["../objects", r"C:\repo\objects", "/repo/objects", "", r"\"] {
+            assert!(!names_a_share(path), "{path}");
+        }
     }
 
     #[cfg(windows)]
