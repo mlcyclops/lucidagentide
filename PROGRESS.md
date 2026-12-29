@@ -7302,6 +7302,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
 - **stubbed:** nothing.
 - **next:** verify the signed installers, update feed, sites and Tahiti package.
+
+## Fix: long commands at the checkout gate
+- **shipped:** the checkout gate hook POSTs the command in the request body, so a long command that names git gets the same verdict as a short one. Over 1 MB is refused as too long, over 500 paths or sweeping git calls as too many to check, and an older running engine is asked by GET when the command fits a URL (`bun test desktop/checkout_gate_route.test.ts harness/omp/commit_gate_extension.test.ts`).
+- **stubbed:** nothing.
+- **next:** the Rust engine's gate route needs the POST form too when this reaches staging.
 - **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
 - **stubbed:** no runtime layout change; this increment is a standalone design preview.
 - **next:** choose a layout before changing the desktop window floor and rail behavior.

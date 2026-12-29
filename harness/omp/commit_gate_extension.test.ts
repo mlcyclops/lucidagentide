@@ -44,10 +44,11 @@ function install(): Handler | null {
   return handler;
 }
 
-/** Stub fetch with one canned envelope; records the URLs the gate asked. */
-function stubFetch(envelope: unknown): string[] {
+/** Stub fetch with one canned envelope; records the URLs the gate asked, and what it sent in `inits`. */
+function stubFetch(envelope: unknown, inits: (RequestInit | undefined)[] = []): string[] {
   const urls: string[] = [];
-  globalThis.fetch = ((input: string | URL | Request) => {
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    inits.push(init);
     urls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
     return Promise.resolve(new Response(JSON.stringify(envelope), { headers: { "content-type": "application/json" } }));
   }) as typeof globalThis.fetch;
@@ -106,21 +107,18 @@ describe("tool_call handler", () => {
   test("asks the engine with target, the session cwd and the command; a block carries the reason behind the prefix", async () => {
     liveEnv();
     const reason = "lane-2 (Lane 2) owns uncommitted edits: src/a.ts\nStage explicit paths you own instead: git add src/b.ts";
-    const urls = stubFetch({ ok: true, data: { block: true, reason } });
+    const inits: (RequestInit | undefined)[] = [];
+    const urls = stubFetch({ ok: true, data: { block: true, reason } }, inits);
     const r = await install()!(bash("git add -A && git commit -m x"));
-    expect(urls.length).toBe(1);
-    expect(urls[0]).toBe(
-      `http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=${encodeURIComponent(process.cwd())}&command=git%20add%20-A%20%26%26%20git%20commit%20-m%20x`,
-    );
+    expect(urls).toEqual([`http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=${encodeURIComponent(process.cwd())}`]);
+    expect(inits[0]).toMatchObject({ method: "POST", body: JSON.stringify({ command: "git add -A && git commit -m x" }) });
     expect(r).toEqual({ block: true, reason: `${REFUSAL_PREFIX}${reason}` });
   });
 
   test("an allow is undefined", async () => {
     liveEnv();
-    const urls = stubFetch({ ok: true, data: { block: false } });
-    const r = await install()!(bash("git status"));
-    expect(r).toBeUndefined();
-    expect(urls[0]).toContain(`&cwd=${encodeURIComponent(process.cwd())}&command=git%20status`);
+    stubFetch({ ok: true, data: { block: false } });
+    expect(await install()!(bash("git status"))).toBeUndefined();
   });
 
   test("P-WAIT.1: a write/edit asks the WRITE url with its file(s) and the wait bound; a hold blocks with the reason", async () => {
@@ -162,6 +160,79 @@ describe("tool_call handler", () => {
     expect(lines[1]).toContain("responded 503");
     expect(lines[2]).toContain("malformed gate response");
   });
+});
+
+// The real route is asked in desktop/checkout_gate_route.test.ts. Here: what the hook makes of the answers of engines
+// that cannot be run from this tree (an older one, one with a smaller limit), on a lane with a key and without.
+describe("an engine that does not weigh the call, over a real server", () => {
+  const cleanup: (() => void)[] = [];
+  afterEach(() => { while (cleanup.length) cleanup.pop()!(); });
+
+  /** A loopback engine that holds lane-1 under `key` (null: a lane without one) and answers with `answer`. */
+  function engine(key: string | null, answer: (req: Request, url: URL) => Response, maxRequestBodySize?: number): Request[] {
+    const channels = new LaneChannels();
+    if (key) channels.register("lane-1", key);
+    const seen: Request[] = [];
+    const srv = Bun.serve({
+      port: 0, hostname: "127.0.0.1", ...(maxRequestBodySize ? { maxRequestBodySize } : {}),
+      async fetch(req) {
+        const url = new URL(req.url);
+        const ch = await channels.authenticate(req, url);
+        seen.push(req);
+        if (ch ? !channelAdmits(ch, url, () => null) : url.searchParams.get("t") !== "tok") return new Response("forbidden", { status: 403 });
+        return ch ? answerChannel(ch, answer(req, url)) : answer(req, url);
+      },
+    });
+    cleanup.push(() => srv.stop(true));
+    process.env.LUCID_INTERJECT_TARGET = "lane-1";
+    process.env.LUCID_CHECKOUT_GATE_URL = `http://127.0.0.1:${srv.port}/api/checkout/gate?t=tok`;
+    process.env.LUCID_CHECKOUT_WRITE_URL = `http://127.0.0.1:${srv.port}/api/checkout/write?t=tok`;
+    if (key) process.env[CHANNEL_ENV] = key;
+    return seen;
+  }
+  const reasonOf = (r: unknown): string => (r && typeof r === "object" && "reason" in r ? String(r.reason) : "allowed");
+  /** An engine from before the POST route: it weighs a GET and knows no POST. */
+  const older = (req: Request, url: URL): Response => req.method === "GET"
+    ? Response.json({ ok: true, data: { block: url.searchParams.get("command")!.includes("add -A"), reason: url.searchParams.get("command") } })
+    : new Response("not found", { status: 404 });
+
+  for (const key of [mintChannelKey(), null]) {
+    const who = key ? "a lane key" : "no lane key";
+
+    test(`an older engine is asked again by GET, and gets the command as written (${who})`, async () => {
+      const seen = engine(key, older);
+      const command = "git add -A && git commit -m 'a + b & c % d # e \u00e9' ~!*()";
+      expect(reasonOf(await install()!(bash(command)))).toBe(`${REFUSAL_PREFIX}${command}`);
+      expect(await install()!(bash("git status"))).toBeUndefined();
+      expect(seen.map((r) => r.method)).toEqual(["POST", "GET", "POST", "GET"]);
+    });
+
+    test(`an older engine and a command too long for a URL: refused, and it says why (${who})`, async () => {
+      const lines = captureStderr();
+      const seen = engine(key, older);
+      for (const command of [`git status # ${"a".repeat(17_000)}`, `git status # ${"(".repeat(6_000)}`]) {
+        expect(reasonOf(await install()!(bash(command)))).toContain("older than this session and cannot check a git command this long (404)");
+      }
+      expect(seen.map((r) => r.method)).toEqual(["POST", "POST"]);
+      expect(lines).toEqual([]);
+    });
+
+    test(`an engine that knows neither form refuses the command (${who})`, async () => {
+      engine(key, () => new Response("not found", { status: 404 }));
+      expect(reasonOf(await install()!(bash("git status")))).toContain("older than this session");
+    });
+
+    test(`a request the engine or its server turns away for its size is refused as too long (${who})`, async () => {
+      const lines = captureStderr();
+      engine(key, () => Response.json({ ok: false }, { status: 413 }));
+      expect(reasonOf(await install()!(bash("git status")))).toContain("this command is too long for the LUCID engine to check (413)");
+      engine(key, () => Response.json({ ok: true }), 4096); // Bun answers this one, before any route and without a proof
+      expect(reasonOf(await install()!(bash(`git status # ${"a".repeat(8192)}`)))).toContain("this command is too long for the LUCID engine to check (413)");
+      const paths = Array.from({ length: 400 }, (_, i) => `${"d".repeat(60)}/${i}.ts`);
+      expect(reasonOf(await install()!({ type: "tool_call", toolCallId: "1", toolName: "edit", input: { paths } }))).toContain("this write is too long for the LUCID engine to check (431)");
+      expect(lines).toEqual([]);
+    });
+  }
 });
 
 describe("LH-03: an answer the gate cannot trust fails CLOSED", () => {
