@@ -16,9 +16,9 @@ import { type WebTarget, webTargets } from "./web_targets.ts";
 
 /** The engine's route. Blank or absent: no engine runs, or it cannot answer while this agent runs. */
 export const WEB_READ_ENV = "LUCID_WEB_READ_URL";
-/** P-TUI.1 Addendum 2 (ADR-0868): "1" in an unattended session (`lucid tui` by default). There the gate never waits
+/** P-TUI.1 Addendum 2 (ADR-0868): "1" in an unattended session (the lucid CLI's default). There the gate never waits
  *  for a person: what LUCID's rules leave to a person is denied at once, with an audit event, and the reason names the
- *  host and how the owner allows it. Any other value (the desktop, `lucid tui --attended`) keeps the wait. */
+ *  host and how the owner allows it. Any other value (the desktop, `lucid --attended`) keeps the wait. */
 export const UNATTENDED_ENV = "LUCID_WEB_UNATTENDED";
 /** Longer than the engine leaves a card open (5 minutes), shorter than omp waits for a hook (acp_config.yml). */
 const ANSWER_MS = 320_000;
@@ -71,7 +71,7 @@ export function unattendedReason(url: string): string {
   let host = url.slice(0, 200);
   try { host = new URL(url).hostname || host; } catch { /* the address itself, cut */ }
   return `${host} is not on the user's list of allowed sites, and this terminal session asks nobody (unattended). ` +
-    `The owner can allow it by adding "${host}" to "allowHosts" in ~/.omp/lucid-egress.json, or start \`lucid tui --attended\` to be asked. ` +
+    `The owner can allow it by adding "${host}" to "allowHosts" in ~/.omp/lucid-egress.json, or start \`lucid --attended\` to be asked. ` +
     `Do not retry or look for another way to reach it; tell the user`;
 }
 

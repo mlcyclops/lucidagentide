@@ -7,9 +7,9 @@ is not ported runs the TypeScript launcher on Bun (`src/delegate.rs`), so the pr
 
 | TypeScript source | blob | as of |
 |---|---|---|
-| `harness/launcher/lucid_acp.ts` (`main`: which mode an argv is, the help text, `hub`, the usage line of `agent-firewall`, the `stats` branch; `assets`, `resolveOmp`, `launcherBun`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `2aa3af25`, then the two renames of the arguments slice |
+| `harness/launcher/lucid_acp.ts` (`main`: which mode an argv is, the help text, `hub`, the usage line of `agent-firewall`, the `stats` branch; `assets`, `resolveOmp`, `launcherBun`) | `fcbd63d53eedec29d0dbbce0e95beb230bb72ebf` | `2aa3af25`, then the two renames of the arguments slice |
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
-| `harness/launcher/lucid_acp.ts` (`APPENDED_POLICY`, `buildAcpArgs`, `buildRpcArgs`, `buildTuiArgs`, the refusal of an extension option, `tuiAttended`: `src/argv.rs`, `src/policy.rs`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `fd19459c`, with the two renames |
+| `harness/launcher/lucid_acp.ts` (`APPENDED_POLICY`, `buildAcpArgs`, `buildRpcArgs`, `buildTuiArgs`, the refusal of an extension option, `tuiAttended`: `src/argv.rs`, `src/policy.rs`) | `fcbd63d53eedec29d0dbbce0e95beb230bb72ebf` | `fd19459c`, with the two renames |
 | `harness/launcher/omp_start.ts` (`sessionArgs` and the five session kinds: `src/session_args.rs`) | `626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0` | `fd19459c` |
 | `harness/launcher/tui_attach.ts` (`takeLauncherFlag`, `tuiEngineWanted`: `src/argv.rs`) | `11545444f613ba426b95ceb2f922b7d1e8b9265b` | `fd19459c`, with the rename |
 | `desktop/master_extensions.ts` (`MASTER_APPENDED_POLICY`, `MASTER_ENGINE_ENV`, `cliMasterSession` and its three lists: `src/policy.rs`) | `6e3c06b7271f80f7fdbda157e75a14c815d28a87` | `fd19459c`, with the rename |
@@ -55,10 +55,8 @@ The help text, and what `stats` prints for one session, are compared with files 
 
 ## Deviations from the TypeScript
 
-- The session in a terminal is `lucid` or `lucid session`. The TypeScript launcher's word for the explicit spelling
-  is still accepted and is what the launcher is handed, but the help text does not show it: four lines of the help
-  (the usage line, `(default)`, `session`, `Fail-closed`) differ from the TypeScript's, and a test holds the rest
-  equal.
+- The session in a terminal is `lucid` or `lucid session`. The older word `tui` is still accepted, with a one-line
+  notice on stderr in both programs; the help text does not show it, and a test holds the two help texts equal.
 - An install is expected to be a whole checkout or package in a folder of its own, outside the folders that sessions
   work in.
 - Bun: `LUCID_BUN_BIN`, else the file `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
@@ -606,7 +604,7 @@ Tests:
 
 | TypeScript source | blob | as of |
 |---|---|---|
-| `harness/launcher/lucid_acp.ts` (`liveSandboxResolution`, `liveProxyStart`, `execGated`, `runAcp`, `runTui`, `runRpc`, and of `main` the branches that call them, `check` and `job`) | `7e72cde79fb33372efc7a622e15dc04a3100df96` | `3091e43f`, with the renames of the arguments slice |
+| `harness/launcher/lucid_acp.ts` (`liveSandboxResolution`, `liveProxyStart`, `execGated`, `runAcp`, `runTui`, `runRpc`, and of `main` the branches that call them, `check` and `job`) | `fcbd63d53eedec29d0dbbce0e95beb230bb72ebf` | `3091e43f`, with the renames of the arguments slice |
 | `desktop/egress_audit.ts` (`egressAuditSink`: the audit event; the row of the Security panel has no reader in this program) | `5a6b0b92f60ce4a1e308e91976382dc097c10d56` | `3091e43f` |
 | `desktop/audit_export.ts` (`toOcsf`, `defaultAuditPath`, `FileSink`, and of `AuditDispatcher.emit` and `sinksFor` what one `egress` event needs) | `37807d0cb3f5e8529aae91444b52b224f6b3da2e` | `3091e43f` |
 

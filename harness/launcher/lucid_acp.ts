@@ -565,11 +565,16 @@ export async function runRelayHost(o: { scannerProbe?: () => Promise<PreflightRe
   return 0;
 }
 
-/** CLI entry. Bare `lucid` (no subcommand — optionally with omp passthru args like an initial prompt,
- *  `--model`, `-p`) starts the gated TUI, exactly like `lucid tui`; `lucid acp [--isolate]` starts the
- *  gated ACP session; `lucid check` runs the fail-closed preflight and exits (a diagnostic the IDE /
- *  installer can use); `-h`/`--help`/`help` prints usage. `deps` is an injection seam for tests. */
-export async function main(argv: string[], env: Env = process.env, deps?: { tui?: typeof runTui; acp?: typeof runAcp; rpc?: typeof runRpc; relayHost?: typeof runRelayHost }): Promise<number> {
+/** What `lucid tui` writes to stderr before it starts. The Rust program writes the same bytes
+ *  (native/fixtures/lucid-cli/run/session_old_word.json). */
+const OLD_WORD_NOTICE = 'lucid: the word "tui" is going away; run lucid without it.\n';
+
+/** CLI entry. Bare `lucid` (no subcommand, optionally with omp passthru args like an initial prompt,
+ *  `--model`, `-p`) starts the gated session in a terminal, exactly like `lucid session`; `lucid tui` does the same after a
+ *  one-line notice; `lucid acp [--isolate]` starts the gated ACP session; `lucid check` runs the fail-closed
+ *  preflight and exits (a diagnostic the IDE / installer can use); `-h`/`--help`/`help` prints usage.
+ *  `deps` is an injection seam for tests. */
+export async function main(argv: string[], env: Env = process.env, deps?: { tui?: typeof runTui; acp?: typeof runAcp; rpc?: typeof runRpc; relayHost?: typeof runRelayHost; stderr?: (s: string) => void }): Promise<number> {
   const tui = deps?.tui ?? runTui;
   const acp = deps?.acp ?? runAcp;
   const [sub, ...rest] = argv;
@@ -637,7 +642,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
     const { runHerd } = await import("./herd_cli.ts");
     return runHerd(rest, env, repoRoot());
   }
-  if (sub === "tui") return tui({ passthru: rest, env });
+  if (sub === "tui") (deps?.stderr ?? ((s) => void process.stderr.write(s)))(OLD_WORD_NOTICE);
+  if (sub === "tui" || sub === "session") return tui({ passthru: rest, env });
   if (sub === "acp") return acp({ isolate: rest.includes("--isolate"), env });
   // ADR-0724: the browser relay's native host, and the gated RPC session it starts for omp's Chrome side panel.
   if (sub === "browser-relay" && rest[0] === "native-host") return (deps?.relayHost ?? runRelayHost)();
@@ -645,10 +651,10 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
 
   if (sub === "-h" || sub === "--help" || sub === "help") {
     process.stderr.write(
-      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
-        "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
+      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid session [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
+        "  (default)       Bare `lucid` starts the gated session in a terminal — same as `lucid session`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
-        "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
+        "  session         Start the gated Lucid agent in omp's native terminal UI (explicit spelling of the default).\n" +
         "                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;\n" +
         "                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.\n" +
         "                  Unattended by default: a website not on the allowed list is refused at once, never asked about;\n" +
@@ -659,12 +665,12 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +
         "  check           Run the fail-closed preflight (gate + scanner) and exit 0 (ready) / 1 (unavailable).\n" +
         "  agent-firewall  Serve the stdio MCP firewall proxy to a remote ACP agent (hermes/openclaw) — ADR-0147.\n" +
-        "  Fail-closed: the TUI and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
+        "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
     );
     return 0;
   }
 
-  // Default subcommand (ADR-0161): everything else IS the gated TUI — `lucid` == `lucid tui`,
+  // Default subcommand (ADR-0161): everything else IS the gated session, so `lucid` == `lucid session`,
   // and any args are omp passthru (`lucid "explain src/auth.ts"`, `lucid --model haiku -p hi`).
   return tui({ passthru: argv, env });
 }
