@@ -778,7 +778,7 @@ fn evidence_studio_light_narrow() {
 #[test]
 fn a_verdict_that_does_not_count_asks_for_a_new_scan() {
     const LISTED: &str = r#"{"ok":true,"data":[{"name":"release-notes","description":"Write release notes from merged PRs; use when cutting a release.","source":"native:project","root":"project","trust":"untrusted","invocation":"/skill:release-notes","removable":true,"enableable":true,"scanned":null,"scanAgain":true}]}"#;
-    const SEEN: &str = r###"{"ok":true,"data":{"ok":true,"name":"release-notes","root":"project","trust":"untrusted","body":"# Release notes","resources":[],"scanAgain":true}}"###;
+    const SEEN: &str = r##"{"ok":true,"data":{"ok":true,"name":"release-notes","root":"project","trust":"untrusted","body":"# Release notes","resources":[],"scanAgain":true}}"##;
     let e = FakeEngine::standard();
     e.inner
         .lock()
