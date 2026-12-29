@@ -283,6 +283,32 @@ mod tests {
     }
 
     #[test]
+    fn no_loop_starts_over_a_running_one_or_while_send_is_paused() {
+        let (engine, requests) = (Paths::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let mut chat = ChatArea::default();
+        let launch = Launch {
+            path: "/api/goal",
+            body: Json::Null,
+            line: "/goal: g".to_owned(),
+        };
+        let mut part = Part::default();
+        let titles = || -> Vec<String> {
+            let toasts = requests.take_toasts().into_iter();
+            toasts.map(|t| t.title).collect()
+        };
+        chat.composer.pause();
+        part.start(&mut chat, &launch, &ctx);
+        assert_eq!(titles(), ["Loop not started"]);
+        assert!(part.live.is_none());
+        chat.composer.resume();
+        part.start(&mut chat, &launch, &ctx);
+        part.start(&mut chat, &launch, &ctx);
+        assert_eq!(titles(), ["A turn is running"]);
+        assert_eq!(chat.transcript.entries().len(), 2, "one loop in the thread");
+    }
+
+    #[test]
     fn a_guests_stop_cancels_the_loop_and_holds_staged_prompts() {
         let (engine, requests) = (Paths::default(), Requests::default());
         let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);

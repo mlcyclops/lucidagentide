@@ -209,6 +209,7 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
     assert_eq!(body["condition"], "make test");
     assert_eq!(body["maxIters"], 6);
     assert!(h.query_by_label("Run loop").is_none(), "the form closed");
+    assert!(has(&h, "/goal: fix the tests"));
     assert!(has(&h, "up to 6 iterations"));
 
     line(
@@ -222,9 +223,15 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
     );
     line(
         &sink,
+        &json!({"type":"tool","name":"bash","detail":"make test"}),
+    );
+    line(&sink, &json!({"type":"subagent","agent":"reviewer"}));
+    line(
+        &sink,
         &json!({"type":"goal-check","n":1,"done":false,"reason":"2 tests fail"}),
     );
     settle(&mut h);
+    assert!(has(&h, "Running tests\u{2026}") && has(&h, "Delegated to reviewer"));
     assert!(has(&h, "loop memory: .omp/loops/1-fix.md"));
     assert!(has(&h, "Iteration 1 of 6"));
     assert!(has(&h, "Looking at the failure."));
@@ -236,6 +243,10 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
 
     line(
         &sink,
+        &json!({"type":"goal-check","n":1,"done":true,"reason":"all pass"}),
+    );
+    line(
+        &sink,
         &json!({"type":"goal-done","iters":1,"reason":"exit 0"}),
     );
     line(
@@ -244,6 +255,7 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
     );
     sink.finish(Ok(()));
     settle(&mut h);
+    assert!(has(&h, "checker: condition met \u{b7} all pass"));
     assert!(has(&h, "Goal met in 1 iteration. exit 0"));
     assert!(has(&h, "After-Action Report \u{b7} 1 iter \u{b7} r.md"));
     assert!(has(&h, "Scoreboard text"));
@@ -329,6 +341,7 @@ fn a_stop_answered_late_leaves_the_next_loop_running() {
     line(&first, &json!({"type":"goal-stop","reason":"cancelled"}));
     first.finish(Ok(()));
     settle(&mut h);
+    assert!(has(&h, "cancelled"), "the loop says why it stopped");
     open_form(&mut h);
     type_in(&mut h, Role::MultilineTextInput, "Goal", "second");
     press(&mut h, "Run loop");
@@ -432,6 +445,7 @@ fn goal_sent_or_picked_opens_the_form_and_turns_no_skill_on() {
         settle(&mut h);
         assert!(has(&h, "STEP 1 OF 5"), "{typed}");
         press(&mut h, "Cancel");
+        assert!(!has(&h, "STEP 1 OF 5"), "Cancel closes the form");
     }
     let paths = engine.paths();
     assert!(!paths.iter().any(|p| p == "/api/skill"), "{paths:?}");
@@ -460,6 +474,7 @@ fn run_now_streams_the_automation_and_save_reports_a_refusal() {
     let (path, body, _) = engine.stream_at(0);
     assert_eq!(path, "/api/automations/run");
     assert_eq!(body["id"], "a1");
+    assert!(!has(&h, "STEP 1 OF 5"), "the form closed");
     assert!(has(&h, "automation: nightly lint"));
     assert!(has(&h, "up to 3 iterations"));
 }
