@@ -324,6 +324,33 @@ fn a_rescan_without_a_scanner_or_a_readable_file_quarantines() {
 }
 
 #[test]
+fn a_rescan_records_a_skill_md_it_cannot_read_whole() {
+    let large = Engine::new();
+    let base = large.skill("ws/.omp/skills/mine", "mine", "clean");
+    std::fs::write(base.join("SKILL.md"), vec![b'a'; 16 * 1024 * 1024 + 1]).expect("large");
+    let outside = Engine::new();
+    outside.skill("ws/.omp/skills/mine", "mine", "clean");
+    let other = outside.dir.0.join("elsewhere.md");
+    std::fs::write(&other, "clean").expect("written");
+    locked(&outside.host.skills)[0].file_path = other;
+    for e in [large, outside] {
+        let r = e.call(skills_rescan, &json!({ "name": "mine" }));
+        assert_eq!(
+            (r["trust"].as_str(), r["blocked"].as_bool()),
+            (Some("quarantined"), Some(true))
+        );
+        assert_eq!(e.call(skills_list, &Value::Null)[0]["trust"], "quarantined");
+        let blocks = locked(&e.host.blocks);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(
+            (blocks[0].tool, blocks[0].findings.as_str()),
+            ("skill_rescan", "unreadable")
+        );
+        assert!(locked(&e.host.scanned).is_empty(), "no scan ran");
+    }
+}
+
+#[test]
 fn inspect_gives_the_start_of_the_skill_its_files_and_its_origin() {
     let e = Engine::new();
     let base = e.skill("ws/.omp/skills/big", "big", &"x".repeat(30_000));
