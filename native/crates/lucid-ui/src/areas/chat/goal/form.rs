@@ -21,7 +21,7 @@ use lucid_ui_kit::widgets::{ToastOpts, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::brief::Brief;
-use super::history::History;
+use super::history::{History, open_links};
 use super::preflight::Preflight;
 use super::wire::{self, Checker, Choice, Control};
 use super::{Launch, user_line, warn};
@@ -171,10 +171,21 @@ pub(super) enum Outcome {
     Run(Launch),
 }
 
+/// What a step of "Run with" asks the engine to use.
+#[derive(Debug)]
+enum Want {
+    /// The session control and its value.
+    Config(&'static str, String),
+    /// The skill's name; empty clears it.
+    Skill(String),
+    /// The persona's id; empty clears it.
+    Persona(String),
+}
+
 /// Settings still to apply before the run (`applyRunWith`).
 #[derive(Debug)]
 struct Apply {
-    steps: VecDeque<(&'static str, EngineCall)>,
+    steps: VecDeque<(&'static str, Want, EngineCall)>,
     launch: Launch,
     ready: bool,
 }
@@ -189,8 +200,10 @@ struct RunWith {
     /// The picks; `None` keeps the session's.
     model: Option<String>,
     thinking: Option<String>,
-    skill: String,
     persona: Option<String>,
+    /// The skill's name, empty for none, and the one the engine holds now.
+    skill: String,
+    skill_on: String,
 }
 
 #[derive(Debug)]
@@ -224,6 +237,8 @@ pub(super) struct Form {
     preflight: Option<Preflight>,
     brief: Brief,
     apply: Option<Apply>,
+    /// The skill the engine took for the run, to show under the prompt; empty is none.
+    pub(super) skill_taken: Option<String>,
     focus: bool,
     closing: bool,
 }
@@ -242,13 +257,20 @@ pub(super) fn title(ui: &mut Ui, icon: &str, text: &str) {
     TITLE.line_label(ui, text, l.txt);
 }
 
+/// The number typed in a field, `None` when it is empty. An error for other text: the original's
+/// `type="number"` fields cannot hold it.
+fn number(text: &str) -> Result<Option<f64>, ()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let n = text.parse::<f64>().ok().filter(|n| n.is_finite());
+    n.map(Some).ok_or(())
+}
+
 /// The iteration cap of the field (`Math.min(20, Math.max(1, Number(v) || 6))`).
 fn iterations(text: &str) -> u64 {
-    let n = text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|n| *n != 0.0 && n.is_finite());
+    let n = number(text).ok().flatten().filter(|n| *n != 0.0);
     #[expect(
         clippy::as_conversions,
         clippy::cast_possible_truncation,
@@ -261,8 +283,26 @@ fn iterations(text: &str) -> u64 {
 
 /// The budget cap; 0 is none.
 fn budget(text: &str) -> f64 {
-    let n = text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
-    n.unwrap_or(0.0).max(0.0)
+    number(text).ok().flatten().unwrap_or(0.0).max(0.0)
+}
+
+/// Whether the iteration field holds a number or nothing; says so when not.
+fn iterations_read(text: &str, ctx: &AreaCtx<'_>) -> bool {
+    let read = number(text).is_ok();
+    if !read {
+        warn(
+            ctx,
+            "Max iterations is not a number",
+            "Type a number from 1 to 20, or leave it empty for 6.",
+        );
+    }
+    read
+}
+
+/// The model and thinking controls of a `/api/config` or `/api/setConfig` reply's `data`.
+fn controls(v: &Json) -> Option<(Control, Control)> {
+    v.is_array()
+        .then(|| (wire::control(v, "model"), wire::control(v, "thinking")))
 }
 
 fn section(ui: &mut Ui, text: &str) {
@@ -309,7 +349,17 @@ pub(super) fn select(
 }
 
 impl Form {
-    pub(super) fn open(ctx: &AreaCtx<'_>) -> Self {
+    /// A new form; `skill` is the name of the skill the session runs with.
+    pub(super) fn open(skill: Option<&str>, ctx: &AreaCtx<'_>) -> Self {
+        let on = skill.unwrap_or_default().to_owned();
+        // A skill a loop is not offered is cleared by the run, as in the original.
+        let denied = installed_skills(Flavor::Agent)
+            .any(|s| s.name == on && SKILL_DENY.contains(&s.command));
+        let with = RunWith {
+            skill: if denied { String::new() } else { on.clone() },
+            skill_on: on,
+            ..RunWith::default()
+        };
         let dial = ctx
             .prefs()
             .get(DIAL_KEY)
@@ -327,7 +377,7 @@ impl Form {
             max: "6".into(),
             budget: String::new(),
             dial,
-            with: RunWith::default(),
+            with,
             policy: PolicyReads::default(),
             checker: Fetch::Loading,
             ledger: None,
@@ -338,6 +388,7 @@ impl Form {
             preflight: None,
             brief: Brief::open(ctx),
             apply: None,
+            skill_taken: None,
             focus: true,
             closing: false,
         };
@@ -379,11 +430,54 @@ impl Form {
     fn read_config(&mut self, ctx: &AreaCtx<'_>) {
         self.ask
             .data(ctx, EngineCall::get("/api/config"), |f, d, _| {
-                f.with.config = Fetch::of(d, |v| {
-                    v.is_array()
-                        .then(|| (wire::control(v, "model"), wire::control(v, "thinking")))
-                });
+                f.with.config = Fetch::of(d, controls);
             });
+    }
+
+    /// Checks the engine's answer to a step of "Run with" against what was asked for.
+    fn applied(&mut self, want: Want, data: &Json) -> Result<(), String> {
+        match want {
+            Want::Config(id, value) => {
+                self.with.config = Fetch::of(Ok(data.clone()), controls);
+                let now = wire::control(data, id).current;
+                if now == value {
+                    return Ok(());
+                }
+                let now = if id == "model" {
+                    wire::model_name(&now, "")
+                } else {
+                    pretty_level(&now)
+                };
+                Err(format!("The engine still uses {now}."))
+            }
+            Want::Skill(name) => {
+                if data["active"] != name.as_str() {
+                    return Err("The engine did not take the skill.".into());
+                }
+                self.with.skill_on.clone_from(&name);
+                self.skill_taken = Some(name);
+                Ok(())
+            }
+            Want::Persona(id) => {
+                if data["applied"] == false {
+                    self.with.persona_now.clear();
+                    return Err("The persona did not pass the scan, so none is on.".into());
+                }
+                self.with.persona_now = id;
+                Ok(())
+            }
+        }
+    }
+
+    /// A step of "Run with" failed: no loop starts, and the form shows what the engine uses.
+    fn not_applied(&mut self, why: String, ctx: &AreaCtx<'_>) {
+        self.apply = None;
+        self.with.model = None;
+        self.with.thinking = None;
+        self.with.persona = None;
+        self.with.skill.clone_from(&self.with.skill_on);
+        self.read_config(ctx);
+        warn(ctx, "Loop not started", why);
     }
 
     /// The model the maker runs on: the pick, else the session's.
@@ -437,40 +531,46 @@ impl Form {
         if let Some(a) = &mut self.apply
             && a.ready
         {
-            if let Some((what, call)) = a.steps.pop_front() {
+            if let Some((what, want, call)) = a.steps.pop_front() {
                 a.ready = false;
-                self.ask.data(ctx, call, move |f, d, ctx| match d {
-                    Ok(_) => {
-                        let _ = ctx;
-                        if let Some(a) = &mut f.apply {
-                            a.ready = true;
+                self.ask.data(ctx, call, move |f, d, ctx| {
+                    let applied = d
+                        .map_err(|why| format!("Could not set the {what}: {why}"))
+                        .and_then(|data| f.applied(want, &data));
+                    match applied {
+                        Ok(()) => {
+                            if let Some(a) = &mut f.apply {
+                                a.ready = true;
+                            }
                         }
-                    }
-                    Err(why) => {
-                        f.apply = None;
-                        warn(
-                            ctx,
-                            "Loop not started",
-                            format!("Could not set the {what}: {why}"),
-                        );
+                        Err(why) => f.not_applied(why, ctx),
                     }
                 });
             } else if let Some(a) = self.apply.take() {
                 return Outcome::Run(a.launch);
             }
         }
-        let egui = ui.ctx().clone();
+        // The links of every dialog of the form go through the shell's checked opener, as the
+        // thread's do.
+        let before = ui.ctx().output(|o| o.commands.len());
+        let outcome = self.dialogs(ui.ctx(), ctx);
+        open_links(ui, ctx, before);
+        outcome
+    }
+
+    /// The form, and over it the Pre-Flight Audit or a past report.
+    fn dialogs(&mut self, egui: &egui::Context, ctx: &AreaCtx<'_>) -> Outcome {
         let mut open = true;
         let mut run = None;
         Dialog::new(Id::unique("goal-form"), "Run a goal loop")
             .width(560.0)
-            .show(&egui, &mut open, |ui| run = self.body(ui, ctx));
+            .show(egui, &mut open, |ui| run = self.body(ui, ctx));
         if let Some(launch) = run {
             return Outcome::Run(launch);
         }
         if let Some(p) = &mut self.preflight {
             let limits = (iterations(&self.max), budget(&self.budget));
-            match p.show(&egui, limits, &self.ask, ctx) {
+            match p.show(egui, limits, &self.ask, ctx) {
                 super::preflight::Step::Open => {}
                 super::preflight::Step::Closed => self.preflight = None,
                 super::preflight::Step::Adopt {
@@ -494,7 +594,7 @@ impl Form {
                 }
             }
         }
-        self.history.viewer(&egui, ctx);
+        self.history.viewer(egui);
         if !open && self.preflight.is_none() && !self.history.viewing() || self.closing {
             Outcome::Closed
         } else {
@@ -535,26 +635,31 @@ impl Form {
         let mut run = self
             .history
             .ui(ui, &self.ask, ctx, folded, &mut self.closing);
-        for step in 1..=STEPS {
-            if self.guided && step != self.step {
-                continue;
+        // The run takes what stood at the press, so the fields rest while its choices are applied.
+        ui.add_enabled_ui(self.apply.is_none(), |ui| {
+            for step in 1..=STEPS {
+                if self.guided && step != self.step {
+                    continue;
+                }
+                ui.push_id(step, |ui| {
+                    if self.guided {
+                        CAPTION.upper().line_label(
+                            ui,
+                            &format!("Step {step} of {STEPS}"),
+                            l.accent_2,
+                        );
+                    }
+                    match step {
+                        1 => self.step_goal(ui, ctx),
+                        2 => self.step_command(ui),
+                        3 => self.step_with(ui),
+                        4 => self.step_effort(ui, ctx),
+                        _ => self.step_schedule(ui, ctx),
+                    }
+                });
+                self.focus = false;
             }
-            ui.push_id(step, |ui| {
-                if self.guided {
-                    CAPTION
-                        .upper()
-                        .line_label(ui, &format!("Step {step} of {STEPS}"), l.accent_2);
-                }
-                match step {
-                    1 => self.step_goal(ui, ctx),
-                    2 => self.step_command(ui),
-                    3 => self.step_with(ui),
-                    4 => self.step_effort(ui, ctx),
-                    _ => self.step_schedule(ui, ctx),
-                }
-            });
-            self.focus = false;
-        }
+        });
         ui.add_space(7.0);
         run = run.or(self.actions(ui, ctx));
         run
@@ -740,14 +845,7 @@ impl Form {
                 }
             });
         }
-        let mut skills = vec![Choice {
-            value: String::new(),
-            label: "None".into(),
-        }];
-        skills.extend(skill_list().map(|s| Choice {
-            value: s.command.into(),
-            label: s.name.into(),
-        }));
+        let skills = self.skill_choices();
         row(ui, "Skill", &mut |ui| {
             select(ui, "Skill", &mut self.with.skill, &skills, width);
         });
@@ -768,6 +866,21 @@ impl Form {
                 }
             });
         }
+    }
+
+    /// None, the skills a loop may run with, and one of the user's own that is on.
+    fn skill_choices(&self) -> Vec<Choice> {
+        let choice = |value: &str, label: &str| Choice {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        };
+        let mut skills = vec![choice("", "None")];
+        skills.extend(skill_list().map(|s| choice(s.name, s.name)));
+        let on = &self.with.skill_on;
+        if !on.is_empty() && installed_skills(Flavor::Agent).all(|s| s.name != *on) {
+            skills.push(choice(on, on));
+        }
+        skills
     }
 
     fn step_effort(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -1073,6 +1186,17 @@ impl Form {
             );
             return None;
         }
+        if !iterations_read(&self.max, ctx) {
+            return None;
+        }
+        if number(&self.budget).is_err() {
+            warn(
+                ctx,
+                "Budget cap is not a number",
+                "Type an amount such as 2.50, or leave it empty for no cap.",
+            );
+            return None;
+        }
         let command = self.command.trim();
         let max = iterations(&self.max);
         let mut body = json!({
@@ -1092,6 +1216,7 @@ impl Form {
             path: "/api/goal",
             body,
             line: user_line("/goal", false, goal, command, max),
+            goal: goal.to_owned(),
         };
         let steps = self.changes();
         if steps.is_empty() {
@@ -1106,12 +1231,13 @@ impl Form {
     }
 
     /// What differs from the session and must be set before the run.
-    fn changes(&self) -> VecDeque<(&'static str, EngineCall)> {
+    fn changes(&self) -> VecDeque<(&'static str, Want, EngineCall)> {
         let mut out = VecDeque::new();
-        let mut config = |what, id: &str, pick: &Option<String>, now: &str| {
+        let mut config = |what, id: &'static str, pick: &Option<String>, now: &str| {
             if let Some(v) = pick.as_deref().filter(|v| !v.is_empty() && *v != now) {
                 let body = json!({ "configId": id, "value": v }).to_string();
-                out.push_back((what, EngineCall::post("/api/setConfig", body)));
+                let call = EngineCall::post("/api/setConfig", body);
+                out.push_back((what, Want::Config(id, v.to_owned()), call));
             }
         };
         if let Some((model, think)) = self.with.config.ready() {
@@ -1123,9 +1249,14 @@ impl Form {
                 &think.current,
             );
         }
-        if let Some(s) = skill_list().find(|s| s.command == self.with.skill) {
-            let body = json!({ "name": s.name, "prompt": s.system_prompt }).to_string();
-            out.push_back(("skill", EngineCall::post("/api/skill", body)));
+        let pick = &self.with.skill;
+        if *pick != self.with.skill_on {
+            let body = skill_list().find(|s| s.name == *pick).map_or_else(
+                || json!({ "clear": true }),
+                |s| json!({ "name": s.name, "prompt": s.system_prompt }),
+            );
+            let call = EngineCall::post("/api/skill", body.to_string());
+            out.push_back(("skill", Want::Skill(pick.clone()), call));
         }
         if let Some(p) = self
             .with
@@ -1138,10 +1269,8 @@ impl Form {
             } else {
                 json!({ "id": p })
             };
-            out.push_back((
-                "persona",
-                EngineCall::post("/api/asksage/persona", body.to_string()),
-            ));
+            let call = EngineCall::post("/api/asksage/persona", body.to_string());
+            out.push_back(("persona", Want::Persona(p.to_owned()), call));
         }
         out
     }
@@ -1150,6 +1279,9 @@ impl Form {
         let goal = self.goal.trim();
         if goal.is_empty() {
             warn(ctx, "Add a goal", "An automation needs a goal to pursue.");
+            return;
+        }
+        if !iterations_read(&self.max, ctx) {
             return;
         }
         let command = self.command.trim();
@@ -1239,6 +1371,11 @@ mod tests {
 
     #[test]
     fn iteration_and_budget_fields_read_as_the_original() {
+        for text in ["$5", "5$", "2,50", "5 usd", "3 rounds", "inf", "NaN"] {
+            assert_eq!(number(text), Err(()), "{text}");
+        }
+        assert_eq!(number(" "), Ok(None));
+        assert_eq!(number(" 2.50 "), Ok(Some(2.5)));
         for (text, n) in [("", 6), ("0", 6), ("-3", 1), ("99", 20), ("4", 4), ("x", 6)] {
             assert_eq!(iterations(text), n, "{text}");
         }

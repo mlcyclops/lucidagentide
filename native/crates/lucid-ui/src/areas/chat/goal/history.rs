@@ -6,7 +6,7 @@
 
 use egui::{Align, Context, Id, Layout, Ui};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::markdown::{self, Doc, prose::Ends};
+use lucid_ui_kit::markdown::{Doc, prose::Ends};
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, IconButton, ListRow};
 use lucid_ui_kit::type_scale::{CAPTION, ROW_TITLE, SMALL};
@@ -18,6 +18,7 @@ use super::form::{Asker, Fetch, title};
 use super::wire::{self, ReportRow, Resumable, Stats};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::shots::automations::{Automation, list_label, parse_list};
+use crate::areas::reports::{Outcome, outcome, split_outcome};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// The saved automations, with what Run now needs of each.
@@ -31,6 +32,7 @@ struct Saved {
 #[derive(Debug)]
 struct Viewer {
     rel: String,
+    badge: Option<(Outcome, String)>,
     body: Doc,
 }
 
@@ -248,10 +250,8 @@ impl History {
                                 .and_then(|v| v["markdown"].as_str().map(str::to_owned))
                             {
                                 Some(md) => {
-                                    f.history.viewer = Some(Viewer {
-                                        rel,
-                                        body: markdown::parse(&md),
-                                    });
+                                    let (badge, body) = split_outcome(&md);
+                                    f.history.viewer = Some(Viewer { rel, badge, body });
                                 }
                                 None => {
                                     warn(ctx, "Could not open", "The report file wasn't found.");
@@ -298,6 +298,7 @@ impl History {
                     path: "/api/goal",
                     body,
                     line: user_line("/goal", true, &r.goal, &r.command, 6),
+                    goal: r.goal.clone(),
                 });
             }
         }
@@ -361,7 +362,7 @@ impl History {
     }
 
     /// The After-Action Report viewer over the form.
-    pub(super) fn viewer(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
+    pub(super) fn viewer(&mut self, egui: &Context) {
         let Some(v) = &self.viewer else { return };
         let mut open = true;
         let mut close = false;
@@ -376,9 +377,10 @@ impl History {
                     });
                 });
                 CAPTION.mono().line_label(ui, &v.rel, l.txt_4);
-                let before = ui.ctx().output(|o| o.commands.len());
+                if let Some((o, text)) = &v.badge {
+                    outcome(ui, l, *o, text);
+                }
                 prose(ui, &v.body, Ends::Trim);
-                open_links(ui, ctx, before);
             });
         if !open || close {
             self.viewer = None;
@@ -386,8 +388,8 @@ impl History {
     }
 }
 
-/// Hands the links the report asked to open to the shell's checked opener.
-fn open_links(ui: &Ui, ctx: &AreaCtx<'_>, before: usize) {
+/// Hands the links drawn since `before` asked to open to the shell's checked opener.
+pub(super) fn open_links(ui: &Ui, ctx: &AreaCtx<'_>, before: usize) {
     let urls = ui.ctx().output_mut(|o| {
         let tail = o.commands.split_off(before.min(o.commands.len()));
         let mut urls = Vec::new();
@@ -416,6 +418,7 @@ fn run_now(a: &Automation, run: &[(String, String, u64)]) -> Launch {
         path: "/api/automations/run",
         body: json!({ "id": a.id }),
         line: user_line("automation", false, &a.goal, command, max),
+        goal: a.goal.clone(),
     }
 }
 

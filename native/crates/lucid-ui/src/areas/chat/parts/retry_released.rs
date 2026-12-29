@@ -11,6 +11,7 @@ use lucid_ui_kit::widgets::ToastOpts;
 
 use super::{ChatArea, ChatPart};
 use crate::areas::chat::events::ChatEvent;
+use crate::areas::chat::goal::LoopStarted;
 use crate::areas::{AreaCtx, ShellEvent};
 
 /// The engine confirmed the release of one block of `tool`. The Security panel raises it.
@@ -43,6 +44,11 @@ impl ChatPart for Part {
     }
 
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        // A goal loop ran here too: its goal is the last prompt.
+        if event.get::<LoopStarted>().is_some() {
+            self.ran_here = true;
+            return;
+        }
         if event.get::<ReleaseAsked>().is_some() {
             self.asked_in = Some(chat.seq);
             return;
@@ -54,7 +60,7 @@ impl ChatPart for Part {
         let idle = self.ran_here
             && same_turn
             && ctx.engine().is_running()
-            && !chat.transcript.is_running()
+            && !chat.busy()
             && !chat.composer.is_paused()
             && !chat.last_prompt.trim().is_empty();
         let drafting = chat.composer.has_draft();

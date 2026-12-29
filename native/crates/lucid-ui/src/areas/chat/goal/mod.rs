@@ -19,10 +19,10 @@ use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value as Json;
 
-use super::ChatArea;
 use super::events::ChatEvent;
 use super::parts::ChatPart;
 use super::parts::guest::GuestStop;
+use super::{ChatArea, snapshot_fields, tell_quarantined};
 use crate::areas::{
     AreaCtx, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall, StreamItem,
 };
@@ -31,6 +31,10 @@ use crate::areas::{
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct OpenGoal;
 
+/// A loop started in the thread: its goal is the last prompt, and it belongs here.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LoopStarted;
+
 /// A loop to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Launch {
@@ -38,6 +42,7 @@ struct Launch {
     body: Json,
     /// The line the thread shows as the user's message.
     line: String,
+    goal: String,
 }
 
 /// The user's message of a loop (`addMessage("user", ...)` in `runGoalLoop`).
@@ -83,14 +88,14 @@ pub(super) struct Part {
 }
 
 impl Part {
-    fn open(&mut self, ctx: &AreaCtx<'_>) {
+    fn open(&mut self, skill: Option<&str>, ctx: &AreaCtx<'_>) {
         if self.form.is_none() {
-            self.form = Some(Box::new(form::Form::open(ctx)));
+            self.form = Some(Box::new(form::Form::open(skill, ctx)));
         }
     }
 
     fn start(&mut self, chat: &mut ChatArea, launch: &Launch, ctx: &AreaCtx<'_>) {
-        if chat.transcript.is_running() {
+        if chat.busy() {
             warn(
                 ctx,
                 "A turn is running",
@@ -106,11 +111,15 @@ impl Part {
             );
             return;
         }
-        // As for a sent prompt: the thread is in use, and no earlier read may end this turn.
+        // As for a sent prompt: the thread is in use, no earlier read may end this turn, and
+        // Approve & retry sends this goal (app.ts `runGoalLoop`).
         ctx.recovery_moved_on();
         chat.recovering = false;
         chat.stream = None;
         chat.turn_done = false;
+        chat.seq += 1;
+        chat.last_prompt.clone_from(&launch.goal);
+        ctx.raise(ShellEvent::of(LoopStarted));
         let entry = chat.transcript.push_goal(launch.line.clone());
         let stream = ctx.engine().stream(StreamCall::Lines {
             path: launch.path.to_owned(),
@@ -124,12 +133,11 @@ impl Part {
         });
     }
 
-    /// Asks the engine to end the loop on screen; false when there is none. It halts its
-    /// iterations, not one turn, and then says so on the stream.
-    fn cancel(&self, ctx: &AreaCtx<'_>) -> bool {
-        let Some(live) = self.live.as_ref().filter(|l| l.entry.is_some()) else {
-            return false;
-        };
+    /// Asks the engine to end the loop whose stream is still read, on screen or not: it halts its
+    /// iterations, not one turn, and then says so on the stream. `None` with no loop, else whether
+    /// its turn is in the thread.
+    fn cancel(&self, ctx: &AreaCtx<'_>) -> Option<bool> {
+        let live = self.live.as_ref()?;
         let refused = Arc::clone(&self.stop_refused);
         let stopped = Arc::clone(&live.stopped);
         ctx.engine().call(
@@ -139,7 +147,7 @@ impl Part {
                 Err(why) => *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why),
             }),
         );
-        true
+        Some(live.entry.is_some())
     }
 
     /// Lands what the loop's stream delivered.
@@ -177,7 +185,17 @@ impl Part {
             };
             match item {
                 StreamItem::Line(text) => match ChatEvent::parse(&text) {
-                    Ok(e) => view.apply(e),
+                    // The loop's rounds run in a session: with its id, opening that session again
+                    // keeps this turn.
+                    Ok(ChatEvent::TurnSnapshot(raw)) => {
+                        if let Some((_, _, Some(session), _)) = snapshot_fields(&raw) {
+                            chat.opened.id = Some(session);
+                        }
+                    }
+                    Ok(e) => {
+                        tell_quarantined(&e, ctx);
+                        view.apply(e);
+                    }
                     // A refusal answers with `{ ok: false, error }` instead of events.
                     Err(_) => {
                         if let Some(why) = serde_json::from_str::<Json>(&text)
@@ -222,30 +240,37 @@ impl Part {
 impl ChatPart for Part {
     fn background(&mut self, chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
         self.drain(chat, ctx);
+        chat.loop_unshown = self.live.as_ref().is_some_and(|l| l.entry.is_none());
     }
 
     fn on_stop(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) -> bool {
-        self.cancel(ctx)
+        // With its turn gone from the thread, the turn on screen is stopped as well.
+        self.cancel(ctx) == Some(true)
     }
 
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<OpenGoal>().is_some() {
-            self.open(ctx);
-        } else if event.get::<GuestStop>().is_some() && self.cancel(ctx) {
+            self.open(chat.composer.active_skill(), ctx);
+        } else if event.get::<GuestStop>().is_some() && self.cancel(ctx).is_some() {
             // As after a guest stops a turn, the user's staged prompts wait.
             chat.stop_holds = true;
         }
     }
 
-    fn on_reset(&mut self, _chat: &mut ChatArea) {
+    fn on_reset(&mut self, chat: &mut ChatArea) {
         if let Some(l) = &mut self.live {
             l.entry = None;
         }
+        chat.loop_unshown = self.live.is_some();
     }
 
     fn thread_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(form) = &mut self.form else { return };
-        match form.show(ui, ctx) {
+        let outcome = form.show(ui, ctx);
+        if let Some(skill) = form.skill_taken.take() {
+            chat.composer.skill_is(&skill);
+        }
+        match outcome {
             form::Outcome::Open => {}
             form::Outcome::Closed => self.form = None,
             form::Outcome::Run(launch) => {
@@ -262,11 +287,17 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
-    use crate::areas::{Engine, EngineReply, EngineStream, Requests};
+    use crate::areas::chat::parts::retry_released::{BlockReleased, ReleaseAsked};
+    use crate::areas::{Area, Engine, EngineReply, EngineStream, Requests, StreamSink};
 
-    /// Keeps the paths asked for; every stream stays open.
+    /// Keeps the paths asked for and the prompts sent. A loop's stream stays open in `.2`; a
+    /// sent turn ends at once.
     #[derive(Debug, Default)]
-    struct Paths(RefCell<Vec<String>>);
+    struct Paths(
+        RefCell<Vec<String>>,
+        RefCell<Vec<String>>,
+        RefCell<Vec<StreamSink>>,
+    );
 
     impl Engine for Paths {
         fn call(&self, call: EngineCall, _: EngineReply) {
@@ -277,8 +308,60 @@ mod tests {
             true
         }
 
-        fn stream(&self, _: StreamCall) -> EngineStream {
-            EngineStream::new().0
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            let (stream, sink) = EngineStream::new();
+            if matches!(call, StreamCall::Lines { .. }) {
+                self.2.borrow_mut().push(sink);
+            } else {
+                self.1.borrow_mut().push(format!("{call:?}"));
+                sink.push(lucid_api::ChatEvent::Token("hi".into()));
+                sink.push(lucid_api::ChatEvent::Done {
+                    text: None,
+                    model: None,
+                    usage_limit: None,
+                });
+                sink.finish(Ok(()));
+            }
+            stream
+        }
+    }
+
+    #[test]
+    fn approve_and_retry_after_a_loop_sends_the_loops_goal() {
+        let (engine, requests) = (Paths::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let released = || {
+            ShellEvent::of(BlockReleased {
+                tool: "bash".into(),
+            })
+        };
+        // A thread with a chat prompt before the loop, then one with the loop alone.
+        for before in [Some("delete the old branch"), None] {
+            let mut chat = ChatArea::default();
+            if let Some(text) = before {
+                chat.send(text.to_owned(), &ctx, 0.0);
+                chat.background(&ctx);
+                chat.background(&ctx);
+            }
+            let mut part = Part::default();
+            let launch = Launch {
+                path: "/api/goal",
+                body: Json::Null,
+                line: "/goal: tidy the tests".to_owned(),
+                goal: "tidy the tests".to_owned(),
+            };
+            part.start(&mut chat, &launch, &ctx);
+            for event in requests.take_events() {
+                Area::on_event(&mut chat, &event, &ctx);
+            }
+            engine.2.borrow().last().expect("the loop").finish(Ok(()));
+            part.drain(&mut chat, &ctx);
+            let sent = engine.1.borrow().len();
+            Area::on_event(&mut chat, &ShellEvent::of(ReleaseAsked), &ctx);
+            Area::on_event(&mut chat, &released(), &ctx);
+            let prompts = engine.1.borrow();
+            assert_eq!(prompts.len(), sent + 1, "{before:?}: sent again");
+            assert!(prompts[sent].contains("tidy the tests"), "{prompts:?}");
         }
     }
 
@@ -291,6 +374,7 @@ mod tests {
             path: "/api/goal",
             body: Json::Null,
             line: "/goal: g".to_owned(),
+            goal: "g".to_owned(),
         };
         let mut part = Part::default();
         let titles = || -> Vec<String> {
@@ -317,6 +401,7 @@ mod tests {
             path: "/api/goal",
             body: Json::Null,
             line: "/goal: g".to_owned(),
+            goal: "g".to_owned(),
         };
         chat.each_part(|p, chat| {
             p.on_shell_event(chat, &ShellEvent::of(GuestStop), &ctx);

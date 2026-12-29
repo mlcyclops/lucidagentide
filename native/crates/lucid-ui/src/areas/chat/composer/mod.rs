@@ -511,6 +511,18 @@ impl Composer {
         }
     }
 
+    /// The skill the engine holds, by its name.
+    pub(in super::super) fn active_skill(&self) -> Option<&str> {
+        self.slash.as_ref()?.active_skill()
+    }
+
+    /// The engine holds another skill now; empty is none.
+    pub(in super::super) fn skill_is(&self, name: &str) {
+        if let Some(s) = &self.slash {
+            s.skill_is(name);
+        }
+    }
+
     /// Runs the "/" commands of a prompt about to be sent.
     pub(in super::super) fn prepare(&mut self, text: &str, ctx: &AreaCtx<'_>) -> Prepared {
         let atts = self.draft_atts();

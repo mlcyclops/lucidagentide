@@ -209,6 +209,25 @@ impl Slash {
         self.active.as_deref()
     }
 
+    /// The engine confirmed another skill, asked for outside the prompt bar; empty is none. It is
+    /// said and shown as a skill turned on here.
+    pub(super) fn skill_is(&self, name: &str) {
+        let reply = if name.is_empty() {
+            Reply::Cleared(true)
+        } else {
+            let Some(s) = installed_skills(Flavor::Agent).find(|s| s.name == name) else {
+                return;
+            };
+            Reply::Activated {
+                command: s.command.to_owned(),
+                name: name.to_owned(),
+                source: "bundled",
+                ok: true,
+            }
+        };
+        push(&self.inbox, reply);
+    }
+
     /// Whether the prompt that waited in the field can go now. One the user changed waits no more.
     pub(super) fn ready(&mut self, text: &str, ctx: &AreaCtx<'_>) -> bool {
         self.waiting.take_if(|w| w.text != text);

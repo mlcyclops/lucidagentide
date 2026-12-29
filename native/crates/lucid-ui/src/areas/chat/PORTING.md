@@ -437,6 +437,16 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - Leaving a turn's view drops its stream and cancels nothing (`leaveTurnView`). Staged prompts stay with the composer.
 - When `/api/chat/status` names the opened session as running, the area attaches to that turn.
 
+## The goal loop (port/ui-goal)
+
+Stricter than `app.ts`, or different from it:
+
+- A choice of "Run with" that the engine's answer does not confirm starts no loop (`applyRunWith` goes on).
+- `/goal` with words after it sends nothing and points at the form (app.ts sends the text).
+- A skill of the user's own that is on stays a choice of the form (app.ts shows none and clears it).
+- While a loop's stream is read without its turn in the thread, nothing staged or typed is sent and Stop
+  stays.
+
 ## The look of the conversation (port/visual-chat)
 
 Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.

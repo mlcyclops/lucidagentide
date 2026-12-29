@@ -228,6 +228,8 @@ pub struct ChatArea {
     under_queue: f32,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
+    /// The engine's goal loop is still read, and its turn is not in the thread.
+    loop_unshown: bool,
     /// Prompts staged before the session changed: only Send now runs them.
     from_before: Vec<QueueEntry>,
     /// Prompts the old window handed over: they were staged for the session Main is on, which this
@@ -303,6 +305,7 @@ impl Default for ChatArea {
             queue: egui::Vec2::ZERO,
             under_queue: 0.0,
             stop_holds: false,
+            loop_unshown: false,
             from_before: Vec::new(),
             came_along: Vec::new(),
             moves: 0,
@@ -370,6 +373,31 @@ fn can_adopt(body: &str, turn_id: &str) -> bool {
         .ok()
         .and_then(|v| v["data"]["turnId"].as_str().map(|t| t == turn_id))
         .unwrap_or(false)
+}
+
+/// The toast of a quarantined call (app.ts `onBlock`); a tool that only failed raises none.
+fn tell_quarantined(e: &ChatEvent, ctx: &AreaCtx<'_>) {
+    let ChatEvent::Block {
+        tool,
+        reason,
+        severity,
+        findings,
+        quarantined,
+        ..
+    } = e
+    else {
+        return;
+    };
+    if *quarantined == Some(false) {
+        return;
+    }
+    let mut meta = format!("tool={tool} \u{b7} severity={severity}");
+    if !findings.is_empty() {
+        let _ = write!(meta, " \u{b7} {findings}");
+    }
+    let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
+    t.meta = Some(meta);
+    ctx.toast(t);
 }
 
 /// A snapshot's fields the HUD reads: `startedAt`, `running`, `sessionId`, `pending`.
@@ -692,23 +720,7 @@ impl ChatArea {
                     v.reasoning.finish(Some(ms));
                 }
             }
-            ChatEvent::Block {
-                tool,
-                reason,
-                severity,
-                findings,
-                quarantined,
-                ..
-            } if *quarantined != Some(false) => {
-                // app.ts onBlock: the inline line plus this toast.
-                let mut meta = format!("tool={tool} \u{b7} severity={severity}");
-                if !findings.is_empty() {
-                    let _ = write!(meta, " \u{b7} {findings}");
-                }
-                let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
-                t.meta = Some(meta);
-                ctx.toast(t);
-            }
+            ChatEvent::Block { .. } => tell_quarantined(e, ctx),
             ChatEvent::Slow { waited_ms, pending } if !self.slow_toasted => {
                 // stall_notice.ts: the once-per-turn toast; Stop is the way out.
                 self.slow_toasted = true;
@@ -1396,7 +1408,7 @@ impl Area for ChatArea {
     /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.drain(ctx, ctx.time());
-        ctx.turn_runs(self.transcript.is_running());
+        ctx.turn_runs(self.busy());
         self.each_part(|p, chat| p.background(chat, ctx));
     }
 
@@ -1434,7 +1446,7 @@ impl Area for ChatArea {
         if ui.input(|i| i.pointer.any_pressed()) {
             self.pressed_at = Some(now_ms);
         }
-        let running = self.transcript.is_running();
+        let running = self.busy();
         if running && !self.was_running {
             self.stop_shown_at = now_ms;
         }
@@ -1509,6 +1521,12 @@ impl Area for ChatArea {
 }
 
 impl ChatArea {
+    /// Whether a turn runs here, or a goal loop whose turn is not in the thread: nothing else is
+    /// sent meanwhile, and Stop is offered.
+    pub(super) fn busy(&self) -> bool {
+        self.transcript.is_running() || self.loop_unshown
+    }
+
     /// Where image Download saves (default: the user's Downloads folder).
     pub fn set_downloads_dir(&mut self, dir: PathBuf) {
         self.downloads = Some(dir);
@@ -1533,11 +1551,11 @@ impl ChatArea {
     /// waited for the engine, a prompt that waited for its skills.
     fn send_due(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
         // Only a real end of the turn releases a staged prompt (app.ts `if (terminal)`).
-        if !self.transcript.is_running() && self.was_running && self.turn_done {
+        if !self.busy() && self.was_running && self.turn_done {
             self.release_held(ctx, now);
         }
         self.send_waiting(ui, ctx, now);
-        self.was_running = self.transcript.is_running();
+        self.was_running = self.busy();
         crate::shell::signals::set_turn(ui.ctx(), self.was_running);
         self.send_ready(ctx, now);
     }
@@ -1577,7 +1595,7 @@ impl ChatArea {
     /// Sends what [`Self::wait_for_engine`] holds, when it can go.
     fn send_waiting(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
         if !self.waits_for_engine.is_empty()
-            && !self.transcript.is_running()
+            && !self.busy()
             && ctx.engine().is_running()
             && self.composer.draft_atts() == 0
             // The previous session may come back first ([`Self::unstage_waiting`]).
@@ -1629,7 +1647,7 @@ impl ChatArea {
 
     /// Sends the prompt that waited for its skills or the saved commands, unless a turn began meanwhile.
     fn send_ready(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        if !self.transcript.is_running()
+        if !self.busy()
             && let Some(text) = self.composer.take_ready(ctx)
         {
             self.restage_before = None;
@@ -1648,7 +1666,7 @@ impl ChatArea {
         }
         // The pills stand as near to the message box as to each other.
         ui.spacing_mut().item_spacing.y = 4.0;
-        let running = self.transcript.is_running();
+        let running = self.busy();
         let (items, stop_holds, before) = (&self.staged, self.stop_holds, &self.from_before);
         let room = room.max(LEAST);
         let top = ui.cursor().top();
@@ -1807,7 +1825,7 @@ impl ChatArea {
             reason,
             PushCtx {
                 draft,
-                own_turn_open: self.transcript.is_running(),
+                own_turn_open: self.busy(),
             },
         );
         match plan.keep {

@@ -14,8 +14,11 @@ use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, ROW, TypeStyle};
 use super::super::answer::phase_icon;
 use super::super::events::ChatEvent;
 use super::super::hud::phase_for_tool;
+use super::super::toolfail::ToolFailEntry;
 use super::super::transcript::prose;
 use super::super::views::common::block_row;
+use super::super::views::toolfail::toolfail_ui;
+use crate::areas::reports::{Outcome as Mark, outcome, split_outcome};
 
 /// Markdown that is parsed again only after it grew.
 #[derive(Debug, Default)]
@@ -25,10 +28,6 @@ struct Markdown {
 }
 
 impl Markdown {
-    fn of(text: String) -> Self {
-        Self { text, doc: None }
-    }
-
     fn push(&mut self, more: &str) {
         self.text.push_str(more);
         self.doc = None;
@@ -50,6 +49,8 @@ enum Line {
     /// Icon and text of a tool call or delegation.
     Act(&'static str, String),
     Blocked(String, String),
+    /// Calls that failed or did not run, one after the other: not a security block.
+    Failed(Vec<ToolFailEntry>),
     Verdict(bool, String),
 }
 
@@ -82,6 +83,7 @@ pub(super) enum Outcome {
 #[derive(Debug)]
 struct Report {
     head: String,
+    badge: Option<(Mark, String)>,
     body: Markdown,
 }
 
@@ -121,6 +123,10 @@ impl RunView {
             out.extend(i.lines.iter().map(|line| match line {
                 Line::Act(_, text) => text.clone(),
                 Line::Blocked(tool, why) => format!("{tool}: {why}"),
+                Line::Failed(calls) => {
+                    let calls = calls.iter().map(|c| format!("{}: {}", c.tool, c.reason));
+                    calls.collect::<Vec<_>>().join("\n")
+                }
                 Line::Verdict(done, reason) => verdict(*done, reason),
             }));
         }
@@ -160,6 +166,25 @@ impl RunView {
             ChatEvent::Subagent { agent, .. } => {
                 self.line(Line::Act("bolt", format!("Delegated to {agent}")));
             }
+            ChatEvent::Block {
+                tool,
+                reason,
+                quarantined: Some(false),
+                command,
+                detail,
+                ..
+            } => {
+                let call = ToolFailEntry {
+                    tool,
+                    reason,
+                    command,
+                    detail,
+                };
+                match self.iterations.last_mut().and_then(|i| i.lines.last_mut()) {
+                    Some(Line::Failed(calls)) => calls.push(call),
+                    _ => self.line(Line::Failed(vec![call])),
+                }
+            }
             ChatEvent::Block { tool, reason, .. } => self.line(Line::Blocked(tool, reason)),
             ChatEvent::GoalCheck { done, reason, .. } => self.line(Line::Verdict(done, reason)),
             ChatEvent::GoalDone { iters, reason } => {
@@ -184,10 +209,12 @@ impl RunView {
                     head.push_str(" \u{b7} ");
                     head.push_str(&path);
                 }
-                self.report = Some(Report {
-                    head,
-                    body: Markdown::of(markdown),
-                });
+                let (badge, doc) = split_outcome(&markdown);
+                let body = Markdown {
+                    text: markdown,
+                    doc: Some(doc),
+                };
+                self.report = Some(Report { head, badge, body });
             }
             ChatEvent::Error(message) => self.stop(message),
             _ => {}
@@ -207,7 +234,7 @@ impl RunView {
                     l.txt_4,
                 );
             }
-            for i in &mut self.iterations {
+            for (n, i) in self.iterations.iter_mut().enumerate() {
                 egui::Frame::new()
                     .fill(l.bg_1)
                     .stroke(egui::Stroke::new(1.0, l.line_soft))
@@ -224,8 +251,8 @@ impl RunView {
                             l.accent_2,
                         );
                         i.text.ui(ui);
-                        for line in &i.lines {
-                            line_ui(ui, line);
+                        for (at, line) in i.lines.iter().enumerate() {
+                            line_ui(ui, line, id.with((n, at)));
                         }
                     });
             }
@@ -238,7 +265,12 @@ impl RunView {
                 egui::CollapsingHeader::new(&r.head)
                     .id_salt(id.with("aar"))
                     .default_open(true)
-                    .show(ui, |ui| r.body.ui(ui));
+                    .show(ui, |ui| {
+                        if let Some((o, text)) = &r.badge {
+                            outcome(ui, l, *o, text);
+                        }
+                        r.body.ui(ui);
+                    });
             }
         });
     }
@@ -271,11 +303,12 @@ fn boxed(ui: &mut Ui, fill: egui::Color32, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn line_ui(ui: &mut Ui, line: &Line) {
+fn line_ui(ui: &mut Ui, line: &Line, id: Id) {
     let l = look(ui.ctx());
     match line {
         Line::Act(icon, text) => icon_line(ui, icon, text, LABEL.mono(), l.txt_3),
         Line::Blocked(tool, why) => block_row(ui, tool, why, why),
+        Line::Failed(calls) => toolfail_ui(ui, id, calls),
         Line::Verdict(done, reason) => {
             let (icon, color) = if *done {
                 ("check", l.green)

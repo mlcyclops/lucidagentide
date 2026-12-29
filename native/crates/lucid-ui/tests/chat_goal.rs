@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::{
-    Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
+    ShellEvent, StreamCall, StreamSink,
 };
 use lucid_ui::shell::Shell;
 use serde_json::json;
@@ -31,6 +33,8 @@ struct Fake {
     held: Arc<Mutex<Vec<(String, EngineReply)>>>,
     /// Chat turns sent.
     sends: Arc<Mutex<usize>>,
+    /// The turns the window attached to.
+    attached: Arc<Mutex<Vec<StreamSink>>>,
 }
 
 impl fmt::Debug for Fake {
@@ -121,6 +125,7 @@ impl Engine for Fake {
                 *self.sends.lock().expect("lock") += 1;
                 sink.finish(Err(EngineError::NotStarted));
             }
+            StreamCall::Attach { .. } => self.attached.lock().expect("lock").push(sink),
             _ => sink.finish(Err(EngineError::NotStarted)),
         }
         stream
@@ -138,46 +143,418 @@ fn harness(engine: &Fake) -> Harness<'static, Shell> {
     h
 }
 
+/// The conversation alone, with what it raises handed back to it, so that a test can open a
+/// session under it.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: Fake,
+}
+
+impl Direct {
+    fn raise(&mut self, event: &ShellEvent) {
+        let theme = lucid_ui_kit::theme::lucid_dark();
+        let ctx = AreaCtx::new(theme, &self.requests, &self.engine);
+        Area::on_event(&mut self.area, event, &ctx);
+    }
+}
+
+fn direct(engine: &Fake) -> Harness<'static, Direct> {
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: engine.clone(),
+    };
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_step_dt(1.0 / 30.0)
+        .build_ui_state(
+            |ui, s: &mut Direct| {
+                for event in s.requests.take_events() {
+                    s.raise(&event);
+                }
+                let theme = lucid_ui_kit::theme::lucid_dark();
+                let ctx =
+                    AreaCtx::new(theme, &s.requests, &s.engine).with_time(ui.input(|i| i.time));
+                s.area.composer_ui(ui, &ctx);
+                s.area.ui(ui, &ctx);
+                s.area.background(&ctx);
+            },
+            state,
+        );
+    settle(&mut h);
+    h
+}
+
 /// A second of frames: toasts and the caret keep asking for more, so there is no quiet frame.
-fn settle(h: &mut Harness<'static, Shell>) {
+fn settle<S>(h: &mut Harness<'static, S>) {
     h.run_steps(30);
 }
 
-fn press(h: &mut Harness<'static, Shell>, label: &str) {
+fn press<S>(h: &mut Harness<'static, S>, label: &str) {
     h.get_by_role_and_label(Role::Button, label)
         .click_accesskit();
     settle(h);
 }
 
-fn type_in(h: &mut Harness<'static, Shell>, role: Role, label: &str, text: &str) {
+fn type_in<S>(h: &mut Harness<'static, S>, role: Role, label: &str, text: &str) {
     h.get_by_role_and_label(role, label).focus();
     settle(h);
     h.get_by_role_and_label(role, label).type_text(text);
     settle(h);
 }
 
-fn has(h: &Harness<'static, Shell>, text: &str) -> bool {
+fn has<S>(h: &Harness<'static, S>, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
 }
 
+/// Presses into the message box, as a user does to type there, and types `text`.
+fn type_message<S>(h: &mut Harness<'static, S>, text: &str) {
+    h.get_by_role(Role::MultilineTextInput).click();
+    settle(h);
+    h.get_by_role(Role::MultilineTextInput).type_text(text);
+    settle(h);
+}
+
 /// Types `/goal` in the message box and presses Enter.
-fn open_form(h: &mut Harness<'static, Shell>) {
-    h.get_by_role(Role::MultilineTextInput).focus();
-    settle(h);
-    h.get_by_role(Role::MultilineTextInput).type_text("/goal");
-    settle(h);
+fn open_form<S>(h: &mut Harness<'static, S>) {
+    type_message(h, "/goal");
     h.key_press(Key::Enter);
     settle(h);
 }
 
 /// Opens the form and shows every step.
-fn open_advanced(h: &mut Harness<'static, Shell>) {
+fn open_advanced<S>(h: &mut Harness<'static, S>) {
     open_form(h);
     press(h, "Advanced");
 }
 
 fn line(sink: &StreamSink, value: &serde_json::Value) {
     sink.line(value.to_string());
+}
+
+/// Presses Stop with the pointer, whose last press the double-press guard reads.
+fn stop<S>(h: &mut Harness<'static, S>) {
+    h.get_by_role_and_label(Role::Button, "Stop").click();
+    settle(h);
+}
+
+/// Opens the form and starts a loop for `goal`.
+fn run_loop<S>(h: &mut Harness<'static, S>, goal: &str) {
+    open_advanced(h);
+    type_in(h, Role::MultilineTextInput, "Goal", goal);
+    press(h, "Run loop");
+}
+
+/// Picks `option` in the form's select `name`.
+fn choose<S>(h: &mut Harness<'static, S>, name: &str, option: &str) {
+    h.get_by_role_and_label(Role::ComboBox, name)
+        .click_accesskit();
+    settle(h);
+    h.get_by_label(option).click_accesskit();
+    settle(h);
+}
+
+fn chosen<S>(h: &Harness<'static, S>, name: &str) -> String {
+    let select = h.get_by_role_and_label(Role::ComboBox, name);
+    select.value().unwrap_or_default()
+}
+
+/// The answers of an engine on the model `model`, with two models and two thinking levels.
+fn run_with(engine: Fake, model: &str) -> Fake {
+    engine
+        .answer(
+            "/api/asksage",
+            r#"{"ok":true,"data":{"only":false,"persona":""}}"#,
+        )
+        .answer(
+            "/api/managed",
+            r#"{"ok":true,"data":{"asksageOnly":false}}"#,
+        )
+        .answer(
+            "/api/local-providers",
+            r#"{"ok":true,"data":{"providers":[]}}"#,
+        )
+        .answer("/api/auth", r#"{"ok":true,"data":{"majors":[]}}"#)
+        .answer("/api/config", &config(model))
+}
+
+/// The reply of `/api/config` and `/api/setConfig` for a session on `model`.
+fn config(model: &str) -> String {
+    json!({"ok": true, "data": [
+        {"id": "model", "currentValue": model, "options": [
+            {"value": "p/one", "name": "One"}, {"value": "p/two", "name": "Two"}]},
+        {"id": "thinking", "currentValue": "low", "options": [
+            {"value": "low", "name": "low"}, {"value": "high", "name": "high"}]},
+    ]})
+    .to_string()
+}
+
+#[test]
+fn a_field_that_is_not_a_number_refuses_the_run() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    type_in(&mut h, Role::TextInput, "Budget cap", "$5");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0, "no loop without its spending cap");
+    assert!(has(&h, "Budget cap is not a number"));
+    type_in(&mut h, Role::TextInput, "Max iterations", " rounds");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0);
+    assert!(has(&h, "Max iterations is not a number"));
+}
+
+#[test]
+fn a_loop_keeps_its_turn_when_its_own_session_opens_again() {
+    let engine = Fake::default();
+    let mut h = direct(&engine);
+    run_loop(&mut h, "tidy");
+    let sink = engine.stream_at(0).2;
+    line(
+        &sink,
+        &json!({"type":"turn-snapshot","snapshot":{"turnId":"t1","sessionId":"s1","startedAt":1,"running":true,"pending":[]}}),
+    );
+    line(&sink, &json!({"type":"goal-iter","n":1,"max":6}));
+    settle(&mut h);
+    h.state_mut()
+        .raise(&ShellEvent::SessionOpened { id: "s1".into() });
+    settle(&mut h);
+    assert!(has(&h, "Iteration 1 of 6"), "the loop's turn stays");
+    stop(&mut h);
+    assert_eq!(engine.count("/api/goal/cancel"), 1);
+    let paths = engine.paths();
+    assert!(
+        !paths.iter().any(|p| p.starts_with("/api/session?")),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn a_loop_out_of_the_thread_can_be_stopped_and_gets_no_staged_prompt() {
+    let engine = Fake::default()
+        .answer(
+            "/api/session?id=s2&limit=400",
+            r#"{"ok":true,"data":{"messages":[],"total":0}}"#,
+        )
+        .answer(
+            "/api/chat/status",
+            r#"{"data":{"turnId":"t2","running":true,"sessionId":"s2"}}"#,
+        );
+    let mut h = direct(&engine);
+    run_loop(&mut h, "tidy");
+    // The window does not know the loop's session yet: opening one drops its turn.
+    h.state_mut()
+        .raise(&ShellEvent::SessionOpened { id: "s2".into() });
+    settle(&mut h);
+    type_message(&mut h, "next");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    press(&mut h, "Queue for next turn");
+    let round = engine.attached.lock().expect("lock")[0].clone();
+    round.push(lucid_api::ChatEvent::Done {
+        text: None,
+        model: None,
+        usage_limit: None,
+    });
+    round.finish(Ok(()));
+    settle(&mut h);
+    assert_eq!(engine.sends(), 0, "the staged prompt waits for the loop");
+    stop(&mut h);
+    assert_eq!(engine.count("/api/goal/cancel"), 1);
+}
+
+#[test]
+fn links_in_the_goal_form_go_through_the_checked_opener() {
+    let engine = Fake::default()
+        .answer(
+            "/api/goal/reports",
+            r#"{"ok":true,"data":[{"rel":".omp/loops/a.report.md","goal":"old goal","outcome":"met","updatedAt":0}]}"#,
+        )
+        .answer(
+            "/api/goal/reports?rel=.omp%2Floops%2Fa.report.md",
+            r#"{"ok":true,"data":{"markdown":"[open the report](/etc/hostname)"}}"#,
+        )
+        .answer(
+            "/api/brief",
+            r#"{"ok":true,"data":{"brief":"[open the brief](/etc/hostname)","counts":{}}}"#,
+        )
+        .answer(
+            "/api/goal/preflight",
+            r#"{"ok":true,"data":{"maturedGoal":"m","criteria":"c","reportMd":"[open the design](/etc/hostname)","reportPath":"p.md","readiness":{"level":"L1","summary":"L1"},"prior":{"total":0,"relevant":0}}}"#,
+        );
+    let mut h = harness(&engine);
+    // Presses the link: nothing asks the window to open it, and the refusal is said.
+    let follow = |h: &mut Harness<'static, Shell>, label: &str| {
+        h.get_by_role_and_label(Role::Link, label).click_accesskit();
+        for _ in 0..10 {
+            h.step();
+            let commands = &h.output().platform_output.commands;
+            assert!(
+                !commands
+                    .iter()
+                    .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))),
+                "{label}: {commands:?}"
+            );
+        }
+        assert!(has(h, "Link not opened"), "{label}");
+        h.run_steps(150);
+    };
+    open_advanced(&mut h);
+    h.get_by_label_contains("old goal").click_accesskit();
+    settle(&mut h);
+    follow(&mut h, "open the report");
+    press(&mut h, "Close");
+    h.get_by_label_contains("Engineering Update")
+        .click_accesskit();
+    settle(&mut h);
+    press(&mut h, "Generate update now");
+    follow(&mut h, "open the brief");
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    h.get_by_label_contains("Pre-Flight Audit \u{b7} optional")
+        .click_accesskit();
+    settle(&mut h);
+    press(&mut h, "Run Pre-Flight Audit");
+    follow(&mut h, "open the design");
+}
+
+#[test]
+fn a_choice_the_engine_did_not_apply_starts_no_loop() {
+    let engine = run_with(Fake::default(), "p/one").answer("/api/setConfig", &config("p/one"));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Base model", "Two \u{b7} p");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0);
+    assert!(has(&h, "The engine still uses one."));
+    assert_eq!(chosen(&h, "Base model"), "One \u{b7} p", "the real model");
+}
+
+#[test]
+fn a_partly_applied_choice_shows_what_the_engine_uses() {
+    let engine = run_with(Fake::default(), "p/one").hold("/api/setConfig");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Base model", "Two \u{b7} p");
+    choose(&mut h, "Thinking", "High");
+    press(&mut h, "Run loop");
+    let goal = h.get_by_role_and_label(Role::MultilineTextInput, "Goal");
+    assert!(
+        goal.accesskit_node().is_disabled(),
+        "the run takes the fields as they stood"
+    );
+    let engine = engine.answer("/api/setConfig", &config("p/two"));
+    engine.release();
+    settle(&mut h);
+    let engine = engine
+        .answer("/api/setConfig", r#"{"ok":false,"error":"no"}"#)
+        .answer("/api/config", &config("p/two"));
+    engine.release();
+    settle(&mut h);
+    assert!(has(&h, "Could not set the thinking level: no"));
+    assert_eq!(chosen(&h, "Base model"), "Two \u{b7} p");
+    choose(&mut h, "Base model", "One \u{b7} p");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.body_of("/api/setConfig")["value"], "p/one");
+    assert_eq!(engine.stream_count(), 0, "not before the engine says so");
+}
+
+#[test]
+fn the_form_shows_the_active_skill_and_none_clears_it() {
+    let engine = Fake::default().answer("/api/skill", r#"{"ok":true,"data":{"active":"Debug"}}"#);
+    let mut h = harness(&engine);
+    type_message(&mut h, "/debug");
+    h.key_press(Key::Tab);
+    settle(&mut h);
+    open_advanced(&mut h);
+    assert_eq!(chosen(&h, "Skill"), "Debug", "the skill that is on");
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Skill", "None");
+    let engine = engine.answer("/api/skill", r#"{"ok":true,"data":{"active":""}}"#);
+    press(&mut h, "Run loop");
+    assert_eq!(engine.body_of("/api/skill"), json!({"clear": true}));
+    assert_eq!(engine.stream_count(), 1);
+    assert!(h.query_by_label_contains("Skill: Debug").is_none());
+    engine.stream_at(0).2.finish(Ok(()));
+    settle(&mut h);
+    let engine = engine.answer("/api/skill", r#"{"ok":true,"data":{"active":"Debug"}}"#);
+    open_form(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "h");
+    choose(&mut h, "Skill", "Debug");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 2);
+    assert_eq!(engine.body_of("/api/skill")["name"], "Debug");
+    assert!(
+        h.query_by_label_contains("Skill: Debug").is_some(),
+        "its chip"
+    );
+}
+
+#[test]
+fn a_failed_tool_is_not_drawn_as_a_block_and_a_quarantine_is_told() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    run_loop(&mut h, "g");
+    let sink = engine.stream_at(0).2;
+    line(&sink, &json!({"type":"goal-iter","n":1,"max":6}));
+    line(
+        &sink,
+        &json!({"type":"block","tool":"execute","reason":"exit code 1","severity":"","findings":"","quarantined":false}),
+    );
+    settle(&mut h);
+    assert!(h.query_by_label("Tool Call Actions").is_some());
+    assert!(!has(&h, "exit code 1"), "no block row, no toast");
+    line(
+        &sink,
+        &json!({"type":"block","tool":"bash","reason":"pipe to shell","severity":"high","findings":"","quarantined":true}),
+    );
+    settle(&mut h);
+    assert!(has(&h, "pipe to shell"));
+    assert!(has(&h, "Tool call quarantined"));
+}
+
+#[test]
+fn a_reports_outcome_marks_are_drawn_as_the_badge() {
+    // The marks of `renderLoopReport`, which the app's fonts lack; a missing glyph ends the test.
+    let report = "# After-Action Report: g\n\n**\u{23f9}\u{fe0f} Stopped** - budget\n\n| Iter | Checker |\n|---|---|\n| 1 | \u{2705} met - ok |\n\n_No errors recorded. \u{1f389}_\n\n_Nothing blocked. \u{2705}_\n";
+    let engine = Fake::default()
+        .answer(
+            "/api/goal/reports",
+            r#"{"ok":true,"data":[{"rel":".omp/loops/a.report.md","goal":"old goal","outcome":"cancelled","updatedAt":0}]}"#,
+        )
+        .answer(
+            "/api/goal/reports?rel=.omp%2Floops%2Fa.report.md",
+            &json!({"ok":true,"data":{"markdown":"**\u{1f6d1} Cancelled** - by you"}})
+                .to_string(),
+        );
+    let mut h = harness(&engine);
+    run_loop(&mut h, "g");
+    let sink = engine.stream_at(0).2;
+    line(
+        &sink,
+        &json!({"type":"goal-report","path":"r.md","summary":"1 iter","markdown":report}),
+    );
+    sink.finish(Ok(()));
+    settle(&mut h);
+    assert!(has(&h, "Stopped") && has(&h, "met - ok"));
+    open_form(&mut h);
+    h.get_by_label_contains("old goal").click_accesskit();
+    settle(&mut h);
+    assert!(has(&h, "Cancelled"));
+}
+
+#[test]
+fn a_refused_save_says_why() {
+    let engine = Fake::default().answer("/api/automations", r#"{"ok":false,"error":"no room"}"#);
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Could not save") && has(&h, "no room"));
 }
 
 #[test]
@@ -288,10 +665,7 @@ fn a_lost_stream_keeps_the_loop_running_until_stop_and_holds_staged_prompts() {
     open_advanced(&mut h);
     type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
     press(&mut h, "Run loop");
-    h.get_by_role(Role::MultilineTextInput).focus();
-    settle(&mut h);
-    h.get_by_role(Role::MultilineTextInput).type_text("next");
-    settle(&mut h);
+    type_message(&mut h, "next");
     h.key_press(Key::Enter);
     settle(&mut h);
     engine
@@ -306,7 +680,7 @@ fn a_lost_stream_keeps_the_loop_running_until_stop_and_holds_staged_prompts() {
     );
     assert_eq!(engine.sends(), 0, "the staged prompt waits");
     assert!(has(&h, "next"), "the prompt is staged");
-    press(&mut h, "Stop");
+    stop(&mut h);
     assert_eq!(engine.count("/api/goal/cancel"), 1);
     assert!(
         h.query_by_label("Stop").is_some(),
@@ -335,7 +709,7 @@ fn a_stop_answered_late_leaves_the_next_loop_running() {
     open_advanced(&mut h);
     type_in(&mut h, Role::MultilineTextInput, "Goal", "first");
     press(&mut h, "Run loop");
-    press(&mut h, "Stop");
+    stop(&mut h);
     // The first loop ends on its stream before the Stop is answered.
     let first = engine.stream_at(0).2;
     line(&first, &json!({"type":"goal-stop","reason":"cancelled"}));
@@ -410,7 +784,7 @@ fn stop_cancels_the_loop_and_says_when_it_was_not_confirmed() {
     open_advanced(&mut h);
     type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
     press(&mut h, "Run loop");
-    press(&mut h, "Stop");
+    stop(&mut h);
     let paths = engine.paths();
     assert!(paths.iter().any(|p| p == "/api/goal/cancel"), "{paths:?}");
     assert!(!paths.iter().any(|p| p == "/api/chat/cancel"), "{paths:?}");
@@ -432,10 +806,7 @@ fn goal_sent_or_picked_opens_the_form_and_turns_no_skill_on() {
     let engine = Fake::default();
     let mut h = harness(&engine);
     for (typed, pick) in [("/goal", None), ("/go", Some(Key::Tab))] {
-        h.get_by_role(Role::MultilineTextInput).focus();
-        settle(&mut h);
-        h.get_by_role(Role::MultilineTextInput).type_text(typed);
-        settle(&mut h);
+        type_message(&mut h, typed);
         match pick {
             Some(key) => h.key_press(key),
             None => h
@@ -462,7 +833,7 @@ fn an_unanswered_read_says_so_instead_of_looking_empty() {
 }
 
 #[test]
-fn run_now_streams_the_automation_and_save_reports_a_refusal() {
+fn run_now_streams_the_automation() {
     let engine = Fake::default().answer(
         "/api/automations",
         r#"{"ok":true,"data":[{"id":"a1","goal":"nightly lint","command":"make lint","maxIters":3,"cadence":{"kind":"daily","hhmm":"02:00"},"enabled":false}]}"#,
