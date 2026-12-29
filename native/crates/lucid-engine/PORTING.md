@@ -67,6 +67,27 @@ engine's folder, its working folder. Downloads use the system `curl` (HTTPS only
 comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
 413 and one that stands still with 408, as for requests that are passed on.
 
+## The group `incidents`
+
+The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
+`/api/incidents/seen` and `/api/incidents/update` over the records in `<data folder>/incidents`, and deletes what lies
+beyond the newest `INCIDENT_KEEP` ("Differences"). Every front door on a data folder may own the group at once. One that
+starts while a TypeScript engine of somebody else runs leaves it to its own engine for that run.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- Every route of the group gets 409 `not_owner`.
+- It records each new incident, such as that of an agent that died, and deletes none.
+- `/api/recovery/state`, a route of the group `center`, reads the unseen incidents and writes nothing.
+
+Way back: `--owners` with `{"incidents": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything.
+
+`bun native/crates/lucid-engine/tests/real_incidents.ts` (its first lines say how) shows an agent's death recorded, the
+four routes and the way back with the real engine.
+
 ## Differences
 
 - There is no file watcher. The session folder is walked at most every 15 seconds, and between walks the files written

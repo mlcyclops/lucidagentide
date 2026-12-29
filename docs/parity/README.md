@@ -114,9 +114,10 @@ a user can observe it do is listed in `engine-behaviors.md`. Those rows are open
 of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
 reads only `inventory.md` today, so its totals leave them out.
 
-Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
-HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
-are still open, and their status is corrected in a later change.
+Until the cutover ships, the TypeScript engine keeps running behind `lucid-engine-rs` ("Engine owners" below), and
+the Rust app talks to that program over the same loopback HTTP API as the Electron renderer. It answers the groups the
+table gives to it and passes every other request on. The TypeScript engine is not a Rust equivalent: rows marked
+`parity` on its proof alone are still open, and their status is corrected in a later change.
 
 ## Engine owners
 

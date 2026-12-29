@@ -373,16 +373,21 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
 
 /// With nothing switched a second LUCID on the folder runs beside the first. While both run nothing moves, and the first
 /// goes on as before. Once a group has moved, no engine that would own it starts.
+///
+/// Both front doors are in this process, which can hold a shared lock once only, so they leave `incidents` to their
+/// engines.
 #[tokio::test]
 async fn two_on_one_folder_share_it_until_a_group_moves() {
+    const NOTHING: &str = r#"{ "incidents": "typescript" }"#;
+    const SKILLS_IN_RUST: &str = r#"{ "incidents": "typescript", "skills": "rust" }"#;
     let data = Folder::new();
-    let first = Running::start(&data, "{}").await;
+    let first = Running::start(&data, NOTHING).await;
     first.up().await;
-    let second = Running::start(&data, "{}").await;
+    let second = Running::start(&data, NOTHING).await;
     second.up().await;
     let starts = data.0.join("starts");
     assert_eq!(lines(&starts).len(), 2);
-    first.wish(r#"{ "skills": "rust" }"#);
+    first.wish(SKILLS_IN_RUST);
     // Both tries fail before an engine is started.
     soon("the way back", async {
         while lines(&starts).len() < 3 {
@@ -394,9 +399,9 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
     second.up().await;
     second.stop().await;
 
-    first.wish(r#"{ "skills": "rust" }"#);
+    first.wish(SKILLS_IN_RUST);
     first.owned_by(Owner::Rust).await;
-    let second = Running::start(&data, "{}").await;
+    let second = Running::start(&data, NOTHING).await;
     let mut state = second.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
     drop(soon("a reason", down).await.expect("supervised"));
@@ -410,6 +415,8 @@ const ENDS: &str = "starts again, because a group changes its owner";
 /// The page's token in the start line of a [`Front`].
 const MAIN: &str = "ui-token-ui-token-ui-token-ui-to";
 const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
+/// The way back for the group `incidents`, which the built-in table gives to this program.
+const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -979,7 +986,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         under_way.push((path, client, last.to_owned()));
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", "{}").await;
+    front.give("a", INCIDENTS_BACK).await;
     front.up(2).await;
     for (path, mut client, last) in under_way {
         let (code, _, body) = client.ask(last).await;
@@ -1008,7 +1015,7 @@ async fn a_write_under_way_ends_before_its_group_goes() {
             .send(post(&front, "/api/incidents/seen", &seen))
             .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        front.give("a", "{}").await;
+        front.give("a", INCIDENTS_BACK).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
         assert!(!front.log().contains(ENDS), "and so does the engine");
@@ -1125,7 +1132,7 @@ async fn the_deletion_of_old_incidents_ends_before_the_group_goes() {
     let owners = r#"{ "incidents": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
-    front.give("a", "{}").await;
+    front.give("a", INCIDENTS_BACK).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
     drop(writing);
@@ -1144,7 +1151,7 @@ async fn the_old_incidents_are_deleted_once_a_change_has_brought_the_group() {
         RECORD_WITHOUT_THE_GROUP,
         &json!({ "dir": dir, "count": count }),
     );
-    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    let mut front = Front::start(&data.0, "a", free_port(), INCIDENTS_BACK).await;
     front.up(1).await;
     front.give("a", r#"{ "incidents": "rust" }"#).await;
     front.up(2).await;
@@ -1172,7 +1179,7 @@ async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
         .send(post(&front, "/api/incidents/seen", &seen))
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    front.give("a", "{}").await;
+    front.give("a", INCIDENTS_BACK).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!front.log().contains(ENDS), "{}", front.log());
     let told = std::time::Instant::now();
