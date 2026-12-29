@@ -41,6 +41,7 @@ pub mod parent;
 pub mod proof;
 pub mod proxy;
 pub mod reports;
+pub mod settings_link;
 pub mod skills;
 pub mod start_line;
 pub mod usage;
