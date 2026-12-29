@@ -596,22 +596,11 @@ async fn a_registry_install_needs_a_signed_artifact() {
     assert!(!place.ws.join(".omp/skills/a").exists());
 }
 
-/// Signs `input.text` with the Ed25519 test key of `desktop/fixtures/skill_manifest_v1.json` and gives the signature
-/// and that key as a list of trusted keys.
-const SIGN: &str = r#"
-const { createPrivateKey, sign } = require("node:crypto");
-const { text } = await Bun.stdin.json();
-const [key] = (await Bun.file("desktop/fixtures/skill_manifest_v1.json").json()).examples;
-const secret = createPrivateKey({ key: Buffer.from(key.privateKeyPkcs8, "base64"), type: "pkcs8", format: "der" });
-console.log(JSON.stringify({ signature: sign(null, Buffer.from(text), secret).toString("base64"),
-  keys: JSON.stringify([{ id: key.keyId, spki: key.publicKeySpki }]) }));
-"#;
-
 #[tokio::test]
 async fn a_signed_artifact_is_installed_under_a_trusted_key_only() {
     let place = Place::new();
     let content = "---\nname: notes\n---\nWrite the notes.\n";
-    let made = common::bun(SIGN, &json!({ "text": content }));
+    let made = common::bun(common::SIGN, &json!({ "text": content }));
     let keys = made["keys"].as_str().expect("keys").to_owned();
     let artifact = json!({ "artifact": {
         "name": "notes", "version": "1.0.0", "content": content, "signature": made["signature"],
@@ -879,7 +868,10 @@ async fn the_group_is_passed_on_while_typescript_owns_it() {
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (_state, watched) = watch::channel(common::up(engine.addr));
-    let (_, owners) = watch::channel(OwnerTable::embedded());
+    let owners = OwnerTable::embedded()
+        .with_owners(r#"{ "skills": "typescript" }"#)
+        .expect("a group");
+    let (_, owners) = watch::channel(owners);
     let calls = InternalCalls::new(watched.clone(), addr.port(), INTERNAL);
     let skills = Skills::new(place.config(place.env()), calls);
     let door = FrontDoor::new(addr.port(), watched, owners, Limits::default())
