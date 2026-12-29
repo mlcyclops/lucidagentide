@@ -204,14 +204,15 @@ mod tests {
 
     #[test]
     fn nothing_is_started_without_bun_or_without_lucids_files() {
-        assert_eq!(
-            command(&Env::new(), repo_root().expect("repo root")),
-            Err(NoBun::NotFound.to_string())
-        );
+        // A folder that is not there, with no Bun of an install beside it. The checkout may have one.
         let nowhere = std::env::temp_dir()
-            .join("lucid-cli-no-repo")
+            .join("lucid-cli-no-repo/repo")
             .to_string_lossy()
             .into_owned();
+        assert_eq!(
+            command(&Env::new(), &nowhere),
+            Err(NoBun::NotFound.to_string())
+        );
         let why = command(&env(&[("LUCID_BUN_BIN", "/opt/lucid/bun")]), &nowhere)
             .expect_err("a folder without LUCID's files");
         assert!(

@@ -187,6 +187,8 @@ pub struct ToastStack {
     toasts: Vec<Toast>,
     next_id: u64,
     last_time: Option<f64>,
+    /// The pointer was on it in the last frame.
+    held: bool,
 }
 
 impl ToastStack {
@@ -265,6 +267,9 @@ impl ToastStack {
             .toasts
             .iter()
             .any(|t| t.life.phase != Phase::Closing && over(t.rect));
+        // While it is held nothing moves and nothing is drawn; that time is not part of a life either.
+        let was_held = std::mem::replace(&mut self.held, held);
+        let dt = if was_held { first_dt } else { dt };
         for t in &mut self.toasts {
             if over(t.rect) {
                 t.life = t.life.touch();
@@ -351,13 +356,20 @@ impl ToastStack {
         for id in dismissed {
             self.dismiss(id);
         }
-        if self
-            .toasts
-            .iter()
-            .any(|t| t.life.ticking() || t.life.phase == Phase::Closing)
-        {
+        if self.moves(held && was_held) {
             ctx.request_repaint();
         }
+    }
+
+    /// Whether the next frame looks different; `still` when the stack is held open.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "one fact about this frame"
+    )]
+    fn moves(&self, still: bool) -> bool {
+        self.toasts
+            .iter()
+            .any(|t| (t.life.ticking() && !still) || t.life.phase == Phase::Closing)
     }
 }
 
@@ -480,14 +492,48 @@ mod tests {
 
     /// Draws `s` once at `time` seconds.
     fn frame(ctx: &Context, s: &mut ToastStack, time: f64) {
+        frame_with(ctx, s, time, Vec::new());
+    }
+
+    /// The same with `events`; returns how long the window may rest after it.
+    fn frame_with(
+        ctx: &Context,
+        s: &mut ToastStack,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> std::time::Duration {
         let palette = crate::theme::palette("lucid-dark").expect("theme");
         let input = egui::RawInput {
             time: Some(time),
+            events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| s.show(ui.ctx(), palette))
-            .textures_delta
-            .clear();
+        let mut out = ctx.run_ui(input, |ui| s.show(ui.ctx(), palette));
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    /// The pointer on a toast holds it open; the window need not draw it again and again for that.
+    #[test]
+    fn a_held_toast_lets_the_window_rest_and_goes_on_after_it() {
+        let ctx = Context::default();
+        let mut s = ToastStack::default();
+        s.push(ToastOpts::new("Saved", "").timeout(3000.0));
+        for t in 0..10 {
+            frame(&ctx, &mut s, f64::from(t) * 0.02);
+        }
+        let on = egui::Event::PointerMoved(s.toasts[0].rect.center());
+        frame_with(&ctx, &mut s, 0.2, vec![on]);
+        let mut rest = std::time::Duration::ZERO;
+        for t in 0..40 {
+            rest = frame_with(&ctx, &mut s, 0.22 + f64::from(t) * 0.02, Vec::new());
+        }
+        assert!(rest.as_secs() > 60, "{rest:?}");
+        // A minute later the pointer leaves: the toast still has the time it had.
+        frame_with(&ctx, &mut s, 61.0, vec![egui::Event::PointerGone]);
+        assert!(s.toasts[0].life.left > 2500.0, "{:?}", s.toasts[0].life);
+        let rest = frame_with(&ctx, &mut s, 61.02, Vec::new());
+        assert!(rest.is_zero(), "it counts down again: {rest:?}");
     }
 
     #[test]

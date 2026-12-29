@@ -10,17 +10,20 @@ use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
 use super::memory::figures::pretty_model;
-use crate::areas::context_meter::LiveUsage;
+use crate::areas::context_meter::{GateBlocked, LiveUsage};
+use crate::areas::fleet::MainMoved;
 use crate::areas::providers::model_info::model_ctx;
 use crate::areas::providers::picker::{
     CONFIG_CACHE_KEY, ModelConfig, clean_model_name, fallback_models, parse_cached,
 };
+use crate::areas::seen::Seen;
 use crate::areas::settings::fetch::{Fetch, Load};
-use crate::areas::settings::security::net_monitor::{NetMonitor, Probe};
+use crate::areas::settings::security::net_monitor::{Landed, NetMonitor, Probe, ReadyKey};
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
 use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
+use crate::old_window::Returned;
 
 const SIDEBAR_KEY: &str = "lucid.sidebar-collapsed";
 const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
@@ -37,10 +40,13 @@ const ZOOM_BASE: f32 = 1.08;
 const ZOOM_RANGE: (f32, f32) = (0.7, 1.8);
 pub(super) const ZOOM_STEP: f32 = 0.1;
 
-/// How often the chips read the engine again: `adaptivePoll(4000, refresh)`.
+/// How often the dashboards are read while the inspector shows one: `adaptivePoll(4000, refresh)`.
 const POLL_S: f64 = 4.0;
-/// How much slower it reads while the window is minimized or not in front (`adaptivePoll`).
-const AWAY: f64 = 4.0;
+/// The same while only the counts of the rail show (`refreshNeeded`, `refreshBeat`).
+const BEAT_S: f64 = 32.0;
+/// How often the model list is asked for until one is there, and how many times (`config_warm.ts`).
+const WARM_S: f64 = 1.5;
+const WARM_TRIES: u32 = 6;
 
 /// A tab of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,11 +95,20 @@ pub(super) struct Frame {
     chip: (String, String),
     pub(super) awaiting: Awaiting,
     net: NetMonitor,
-    last_poll: f64,
+    /// When the dashboards were last read; `None` reads them now.
+    last_poll: Option<f64>,
+    /// Reads that are due: each goes out once none of its kind is under way, so that one asked for
+    /// while an older read was out is not lost.
+    owed: Owed,
+    /// The same for the model, which changes only with what [`Self::on_event`] sees.
+    model_poll: Option<f64>,
+    /// How often no model list came yet.
+    warm: u32,
     /// The running session's last `usage` sample.
     live: Option<LiveUsage>,
-    /// The window was minimized or not in front last frame.
-    away: bool,
+    seen: Seen,
+    /// The engine ran last frame.
+    up: bool,
 }
 
 /// The sessions sidebar.
@@ -117,7 +132,7 @@ impl Default for Frame {
             zoom: 1.0,
             zoom_pinned: false,
             search: CommandPalette::default(),
-            model: Fetch::new("/api/config"),
+            model: Fetch::omp_list(),
             kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
@@ -125,9 +140,13 @@ impl Default for Frame {
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
-            last_poll: f64::NEG_INFINITY,
+            last_poll: None,
+            owed: Owed::default(),
+            model_poll: None,
+            warm: 0,
             live: None,
-            away: false,
+            seen: Seen::Front,
+            up: false,
         }
     }
 }
@@ -140,6 +159,14 @@ fn width(prefs: &dyn UiPrefs, key: &str, (default, min, max): (f32, f32, f32)) -
 fn number(prefs: &dyn UiPrefs, key: &str) -> Option<f32> {
     let n: f32 = prefs.get(key)?.parse().ok()?;
     (n.is_finite() && n > 0.0).then_some(n)
+}
+
+/// Which reads [`Frame::poll`] still has to send.
+#[derive(Debug, Default, Clone, Copy)]
+struct Owed {
+    memory: bool,
+    security: bool,
+    model: bool,
 }
 
 /// The model the app starts with until the engine names one.
@@ -205,70 +232,89 @@ impl Frame {
 
     /// The next poll reads now ("Refresh dashboards now").
     pub(super) fn refresh_now(&mut self) {
-        self.last_poll = f64::NEG_INFINITY;
+        self.last_poll = None;
+        self.ask_model();
     }
 
-    /// Reads what the chips show, on the renderer's refresh beat.
+    fn ask_model(&mut self) {
+        self.model_poll = None;
+        self.warm = 0;
+    }
+
+    /// Reads what the chips show: the model when it can have changed, the dashboards on the renderer's
+    /// refresh beat.
     pub(super) fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
-        let away = ui.input(|i| {
-            let v = i.viewport();
-            v.minimized == Some(true) || v.focused == Some(false)
-        });
-        let came_back = std::mem::replace(&mut self.away, away) && !away;
-        let up = ctx.engine().is_running();
+        let seen = Seen::of(ui);
         // Back in front, everything reads at once.
-        if came_back {
-            self.last_poll = f64::NEG_INFINITY;
+        let came_back =
+            std::mem::replace(&mut self.seen, seen) != Seen::Front && seen == Seen::Front;
+        let up = ctx.engine().is_running();
+        if came_back || (up && !std::mem::replace(&mut self.up, up)) {
+            self.refresh_now();
         }
+        self.up = up;
         if up {
-            let every = if away { POLL_S * AWAY } else { POLL_S };
-            let due = now - self.last_poll >= every;
-            let read = |read: &mut Fetch| {
-                // A failed first read asks again; a read in flight is never replaced.
-                if due && !read.pending() && *read.state() != Load::Idle {
-                    read.reload(ctx);
-                }
-                let waiting = read.pending() || *read.state() == Load::Idle;
-                read.poll(ctx);
-                waiting && !read.pending()
+            let every = match self.inspector {
+                Inspector::Open(_) => POLL_S,
+                Inspector::Rail(_) => BEAT_S,
             };
-            let (model, _, security) = (
-                read(&mut self.model),
-                read(&mut self.memory),
-                read(&mut self.security),
-            );
-            if model {
-                self.keep_model(ctx.prefs());
-                self.chip = model_of(&self.model, self.kept_model.as_ref());
-            }
-            if security {
-                self.awaiting = awaiting(&self.security);
-            }
-            if due {
-                self.last_poll = now;
+            if seen.due(ui, self.last_poll, every) {
+                self.last_poll = Some(now);
+                self.owed.memory = true;
+                self.owed.security = true;
                 self.beat += 1;
             }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(every));
+            send_owed(&mut self.owed.memory, &mut self.memory, ctx);
+            send_owed(&mut self.owed.security, &mut self.security, ctx);
+            let ask = match self.model_poll {
+                None => seen != Seen::Hidden,
+                Some(_) if self.warm == 0 || self.warm > WARM_TRIES => false,
+                at => seen.due(ui, at, WARM_S),
+            };
+            if ask {
+                self.model_poll = Some(now);
+                self.owed.model = true;
+            }
+            send_owed(&mut self.owed.model, &mut self.model, ctx);
+            self.memory.land(ctx);
+            if self.security.land(ctx) {
+                self.awaiting = awaiting(&self.security);
+            }
+            if self.model.land(ctx) {
+                self.keep_model(ctx.prefs());
+                self.chip = model_of(&self.model, self.kept_model.as_ref());
+                let listed = data(&self.model)
+                    .is_some_and(|d| !ModelConfig::from_json(d).options.is_empty());
+                self.warm = if listed { 0 } else { self.warm + 1 };
+                if listed {
+                    self.net
+                        .set_ready(ReadyKey::Models, Landed::Yes, OsNet::Online, now * 1000.0);
+                }
+                ui.ctx().request_repaint();
+            }
         }
         // ponytail: egui does not report the OS connection; the probe itself notices a dead link.
-        self.net.poll(
-            ctx,
-            &self.chip.0,
-            now * 1000.0,
-            if away {
-                Visibility::Hidden
-            } else {
-                Visibility::Visible
-            },
-            OsNet::Online,
-            if came_back {
-                Probe::Now
-            } else {
-                Probe::WhenDue
-            },
-        );
+        let vis = if seen == Seen::Front {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        let probe = if came_back {
+            Probe::Now
+        } else {
+            Probe::WhenDue
+        };
+        self.net
+            .poll(ctx, &self.chip.0, now * 1000.0, vis, OsNet::Online, probe);
+        ui.ctx()
+            .request_repaint_after(self.net.next_in(now * 1000.0));
+    }
+
+    /// Settings answered: the network segment waits for them (`setNetReady("settings")`).
+    pub(super) fn settings_ready(&mut self, now: f64) {
+        self.net
+            .set_ready(ReadyKey::Settings, Landed::Yes, OsNet::Online, now * 1000.0);
     }
 
     /// Keeps the engine's model config for the next launch, when it changed.
@@ -343,7 +389,9 @@ impl Frame {
     pub(super) fn tiles(&self) -> Vec<Tile> {
         let session = data(&self.memory).and_then(|d| d.get("session"));
         let n = |k: &str| session.and_then(|s| s.get(k)).and_then(Value::as_f64);
-        let (current, turns) = (n("current").unwrap_or(0.0), n("turns").unwrap_or(0.0));
+        // While a turn runs, its own figure, as the status bar.
+        let current = self.live.map_or(n("current"), |l| Some(l.used()));
+        let (current, turns) = (current.unwrap_or(0.0), n("turns").unwrap_or(0.0));
         let hit = session
             .and_then(|s| s["cache"]["hit"].as_f64())
             .unwrap_or(0.0);
@@ -400,6 +448,13 @@ impl Frame {
             self.live = Some(*live);
             return;
         }
+        if event.get::<GateBlocked>().is_some() {
+            self.last_poll = None;
+        }
+        // The old window, or a move of the Agents rail, can leave Main on another model.
+        if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
+            self.refresh_now();
+        }
         match event {
             // Another session's figures, or a finished turn: read again now.
             ShellEvent::SessionOpened { .. }
@@ -407,9 +462,10 @@ impl Frame {
             | ShellEvent::WorkspaceOpened(_) => {
                 self.live = None;
                 self.memory = Fetch::new("/api/memory");
-                self.last_poll = f64::NEG_INFINITY;
+                self.refresh_now();
             }
-            ShellEvent::TurnEnded => self.last_poll = f64::NEG_INFINITY,
+            // omp may have moved to another model by itself.
+            ShellEvent::TurnEnded => self.refresh_now(),
             _ => {}
         }
     }
@@ -432,6 +488,17 @@ impl Frame {
     /// Whether the figure comes from the running turn.
     pub(super) fn context_is_live(&self) -> bool {
         self.live.is_some()
+    }
+}
+
+/// Sends the read that is owed once none of its own is under way: one in flight is never replaced, and
+/// another read that never answers does not hold it back. The first read is [`Fetch::land`]'s.
+fn send_owed(owed: &mut bool, read: &mut Fetch, ctx: &AreaCtx<'_>) {
+    if *owed && !read.pending() {
+        *owed = false;
+        if *read.state() != Load::Idle {
+            read.reload(ctx);
+        }
     }
 }
 
