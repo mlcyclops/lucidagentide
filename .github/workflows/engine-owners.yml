@@ -1,6 +1,6 @@
 # Groups that the TypeScript engine gives up to the Rust engine, the calls between the two and the start line, with the
-# real engine, on Linux and Windows. ci.yml runs the desktop suite for master only, so pull requests to the staging branch
-# run these files here. No key store of the machine is used and nothing leaves it.
+# real engine, on Windows. On Linux engine-tests.yml runs these files with all others. No key store of the machine is
+# used and nothing leaves it.
 
 name: Engine owners
 
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
