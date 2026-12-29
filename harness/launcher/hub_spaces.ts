@@ -670,7 +670,7 @@ export class Spaces {
   }
 }
 
-/** Where the layout persists: beside the discovery files (LUCID_DATA_ROOT or ~/.omp). */
+/** Where the layout persists: in the engine's data folder (LUCID_DATA_ROOT or ~/.omp). */
 export function spacesPath(dir: string): string {
   return join(dir, "hub-spaces.json");
 }

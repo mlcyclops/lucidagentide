@@ -72,6 +72,14 @@ test("refuseGrantPath refuses the data root, a folder holding it and a folder in
   expect(refuseGrantPath("C:\\Users\\User\\AppData", home, null)).toBeNull(); // no data root: nothing to protect
 });
 
+test("refuseGrantPath refuses the engine folder of the home folder and a folder inside it; a sibling is fine", () => {
+  const home = "C:\\Users\\User";
+  const refusal = "this folder is LUCID's engine folder, which the sandbox is never given; pick another folder";
+  expect(refuseGrantPath("c:/users/user/.LUCID-engine/", home, null)).toBe(refusal);
+  expect(refuseGrantPath("C:\\Users\\User\\.lucid-engine\\0123456789abcdef", `${home}\\`, null)).toBe(refusal);
+  expect(refuseGrantPath("C:\\Users\\User\\.lucid-engine-2", home, null)).toBeNull();
+});
+
 test("a contained start is refused when its workspace or another granted folder would reach the data root", () => {
   const data = "C:\\Users\\User\\AppData\\Roaming\\LUCID";
   expect(dataRootRefusal("C:\\Users\\User\\AppData\\Roaming\\LUCID", [], [], data)).toContain("the workspace");

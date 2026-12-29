@@ -119,7 +119,7 @@ export class LeftOutMemory {
   async told(items: readonly LeftOut[]): Promise<void> {
     const before = strings((await parsed(this.file)).told).filter((k) => k !== this.key(items));
     try {
-      mustOwn("skills");
+      mustOwn("center");
       await mkdir(this.dir, { recursive: true });
       await writeFile(this.file, JSON.stringify({ told: [...before.slice(-199), this.key(items)] }));
     } catch { /* told again next time */ }
