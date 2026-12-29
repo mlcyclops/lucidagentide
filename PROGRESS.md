@@ -7182,6 +7182,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the boot import of the old `~/.omp` grant list no longer drops rows `refuseGrantPath` refuses (for example a folder that holds the data root, which an older build allowed); they are imported unconfirmed and `revokeOnly`, never launched, with their own panel sentence and Revoke. At most 256 rows are imported (the rest logged by path). Revoke checks the folder first (`--check-acl`) and rewrites no DACL when the folder is gone or carries no ACE.
 - **stubbed:** not run on an installed build; the demo (`demo_p_sandbox_22.mjs`) is updated for three imported rows.
 - **next:** verify an upgrade over a real old list with a granted `%APPDATA%` row on a packaged build, and revoke it.
+## P-AGENT.FOLDER1 fix round 2 (ADR-0806): the folder-change journal is the engine's own
+- **shipped (2026-12-21):** the journal moved from agent-writable `~/.omp` to `<engine data root>/folder-change.json` (none without a data root), names the engine that wrote it so a second engine on the same data root leaves a live change alone, and only one folder change runs at a time engine-wide; `git worktree repair` after a move runs through `hostGit` (ADR-0804).
+- **stubbed:** not run on a packaged build; no engine kill mid-change was run outside the unit tests.
+- **next:** a real Windows move of Main's own folder, and one killed mid-copy, on a packaged build.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
