@@ -29,6 +29,8 @@ struct World {
     reads: usize,
     /// A chat turn runs in the engine.
     turn: bool,
+    /// The model picked in the window.
+    picked: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -81,6 +83,14 @@ impl Engine for Fake {
                     ok(&config(w.connected))
                 }
             }
+            "/api/model/chosen" => ok(&Value::Null),
+            "/api/setConfig" => {
+                let body: Value = serde_json::from_str(call.body.as_deref().unwrap_or_default())
+                    .expect("a JSON body");
+                w.picked = body["value"].as_str().map(str::to_owned);
+                ok(&two_models(w.picked.as_deref()))
+            }
+            "/api/config" if w.picked.is_some() => ok(&two_models(w.picked.as_deref())),
             "/api/config" => {
                 w.reads += 1;
                 if w.hold_refresh && w.connected {
@@ -113,6 +123,12 @@ impl Engine for Fake {
     fn is_running(&self) -> bool {
         true
     }
+}
+
+fn two_models(current: Option<&str>) -> Value {
+    json!([{ "id": "model", "currentValue": current, "options": [
+        { "value": "openai/gpt-6-sol", "name": "Fresh Sol" },
+        { "value": "openai/gpt-6-terra", "name": "Fresh Terra" }] }])
 }
 
 fn providers(fake: &Fake) -> Harness<'static, Shell> {
@@ -174,13 +190,47 @@ fn providers_saved_key_rereads_the_models_and_the_badge_without_a_press() {
     assert!(!has(&h, "No models yet"));
     assert!(has(&h, "updating"));
     let held = std::mem::take(&mut fake.0.lock().expect("lock").held);
-    fake.0.lock().expect("lock").refreshed = true;
+    {
+        let mut w = fake.0.lock().expect("lock");
+        w.refreshed = true;
+        // The engine is through with it: what is asked from here on is answered.
+        w.hold_refresh = false;
+    }
     for reply in held {
         reply(ok(&config(true)));
     }
     h.run_steps(6);
     assert!(has(&h, "Fresh Sol"), "the list filled itself");
     assert!(has(&h, "Model: Fresh Sol"), "and the badge follows");
+}
+
+#[test]
+fn providers_a_picked_model_is_on_the_badge_at_once() {
+    let fake = Fake::default();
+    {
+        let mut w = fake.0.lock().expect("lock");
+        w.connected = true;
+        w.picked = Some("openai/gpt-6-sol".to_owned());
+    }
+    let mut h = providers(&fake);
+    assert!(has(&h, "Model: Fresh Sol"));
+    press(&mut h, "Models");
+    let row = h
+        .query_all_by_label_contains("Fresh Terra")
+        .next()
+        .expect("the other model");
+    row.scroll_to_me();
+    h.run_steps(30);
+    h.query_all_by_label_contains("Fresh Terra")
+        .next()
+        .expect("the other model")
+        .click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    // The toast says the new name too; only the badge could still say the old one.
+    assert!(has(&h, "Model: Fresh Terra"));
+    assert!(!has(&h, "Model: Fresh Sol"));
 }
 
 #[test]
