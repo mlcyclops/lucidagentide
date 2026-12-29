@@ -78,8 +78,10 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- Git for the code activity is given only `PATH`, `HOME` and `XDG_CONFIG_HOME` of this program's environment, and on
-  Windows what git needs beside them. The TypeScript engine gives it its environment without the tokens and keys.
+- Git for the code activity is given only `PATH`, `HOME`, `XDG_CONFIG_HOME` and `LD_LIBRARY_PATH` of this program's
+  environment, `DEVELOPER_DIR` on macOS, and on Windows what git needs beside them. The TypeScript engine gives it its
+  environment without the tokens and keys. A `git` on the `PATH` that is a shim needing a variable of its own (a
+  version manager's, for example) fails here: its repositories are left out and the log says so.
 - A repository that borrows the objects of another one (`git clone --shared`, `--reference`) is left out of the code
   activity; the TypeScript engine counts it.
 - omp is not asked for the compaction settings, and the view shows none, when LUCID's start folder cannot be trusted:

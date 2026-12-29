@@ -635,7 +635,6 @@ pub(crate) struct EngineRun {
     omp_helpers: Vec<PathBuf>,
 }
 
-/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
 /// Makes the data folder for the user alone, when it is not there. LUCID starts no omp from a data folder that others
 /// may write, which a new folder would be under a wide umask. One that is there stays as it is.
 fn make_data_folder(folder: &Path) -> io::Result<()> {
@@ -649,6 +648,7 @@ fn make_data_folder(folder: &Path) -> io::Result<()> {
     builder.create(folder)
 }
 
+/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
 fn engine_port(l: &Launch) -> u16 {
     if !l.port_explicit && port_accepting(l.port) {
         pick_free_loopback_port().unwrap_or(l.port)

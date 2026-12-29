@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 
 use super::sessions::{Transcript, head};
 use super::{git_exe, js, store};
+use crate::log::log;
 
 /// Transcripts whose folder is looked at, newest first.
 const MOST_SESSIONS: usize = 500;
@@ -32,11 +33,15 @@ const MAX_REPO_FILE: u64 = 64 * 1024 * 1024;
 const RETRY_MS: i64 = 10 * 60_000;
 
 /// What git is given of this program's environment: what it needs to run and to find the user's settings.
-const GIT_ENV: [&str; 3] = ["PATH", "HOME", "XDG_CONFIG_HOME"];
+const GIT_ENV: [&str; 4] = ["PATH", "HOME", "XDG_CONFIG_HOME", "LD_LIBRARY_PATH"];
+/// What it needs beside them on macOS: where Apple's `git` finds its developer tools.
+const GIT_ENV_MACOS: &str = "DEVELOPER_DIR";
 /// What it needs beside them on Windows.
-const GIT_ENV_WINDOWS: [&str; 9] = [
+const GIT_ENV_WINDOWS: [&str; 11] = [
     "SystemRoot",
     "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
     "APPDATA",
     "LOCALAPPDATA",
     "ProgramData",
@@ -250,6 +255,7 @@ fn git_env(env: &HashMap<String, String>) -> BTreeMap<String, String> {
                 needed.any(|n| n.eq_ignore_ascii_case(name))
             } else {
                 GIT_ENV.contains(&name.as_str())
+                    || cfg!(target_os = "macos") && name.as_str() == GIT_ENV_MACOS
             }
         })
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -283,7 +289,16 @@ fn numstat(git: &HostGit, repo: &str, since: &str) -> Option<String> {
         ..HostGitOptions::default()
     };
     let done = git.run(Path::new(repo), &args, &options);
-    (done.ok && !done.capped).then_some(done.out)
+    let counted = done.ok && !done.capped;
+    if !counted {
+        // Not what git says: that names folders.
+        let why = done.refused_key.map_or_else(
+            || format!("code {}", done.code),
+            |key| format!("it does not read the setting {key}"),
+        );
+        log(format_args!("usage: git did not count a repository: {why}"));
+    }
+    counted.then_some(done.out)
 }
 
 /// `discoverWorkspaces`: the git folders the newest sessions ran in, newest first.
@@ -599,8 +614,15 @@ mod tests {
 
     #[test]
     fn git_is_given_only_what_it_needs() {
-        let env = ["PATH", "HOME", "MY_OWN", "ANTHROPIC_API_KEY", "GIT_DIR"]
-            .map(|name| (name.to_owned(), "x".to_owned()));
+        let env = [
+            "PATH",
+            "HOME",
+            "LD_LIBRARY_PATH",
+            "MY_OWN",
+            "ANTHROPIC_API_KEY",
+            "GIT_DIR",
+        ]
+        .map(|name| (name.to_owned(), "x".to_owned()));
         let home = Folder::new();
         let activity = Activity::new(
             home.0.clone(),
@@ -608,7 +630,7 @@ mod tests {
             Arc::new(env.into()),
         );
         let given: Vec<String> = activity.host_git().env.into_keys().collect();
-        assert_eq!(given, ["HOME", "PATH"]);
+        assert_eq!(given, ["HOME", "LD_LIBRARY_PATH", "PATH"]);
     }
 
     #[test]
