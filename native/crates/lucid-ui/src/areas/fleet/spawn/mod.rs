@@ -131,6 +131,8 @@ enum Focus {
     Cwd,
     /// The header's "+ Agent".
     Add,
+    /// The same, unless the user has gone on to work elsewhere: only from this widget of the form.
+    AddFrom(Option<Id>),
 }
 
 /// Every model of `/api/config` and the master's model; `Err` when the read failed.
@@ -203,6 +205,8 @@ pub(crate) struct SpawnForm {
     pending: Option<Pending>,
     /// Where focus moves on the next frame.
     focus: Option<Focus>,
+    /// The widget of the form that had the focus when it was last drawn.
+    focused: Option<Id>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -254,8 +258,15 @@ impl SpawnForm {
     /// The header's "+ Agent" button (`data-fleet-add`): toggles the form.
     pub(crate) fn add_button(&mut self, ui: &mut Ui) {
         let resp = mini(ui, "Agent", ADD_ICON, ButtonKind::Default, "+ Agent");
-        if self.focus == Some(Focus::Add) {
+        let back = match self.focus {
+            Some(Focus::Add) => true,
+            Some(Focus::AddFrom(id)) => ui.memory(egui::Memory::focused) == id,
+            _ => false,
+        };
+        if self.focus != Some(Focus::Cwd) {
             self.focus = None;
+        }
+        if back {
             resp.request_focus();
         }
         if tooltip(resp, ADD_TIP).clicked() {
@@ -409,6 +420,8 @@ impl SpawnForm {
             Ok(()) => {
                 self.remembered.clone_from(&self.model);
                 self.close();
+                // The answer can take a minute; by then the user may be writing to the new agent.
+                self.focus = Some(Focus::AddFrom(self.focused));
                 true
             }
             Err(reason) => {
@@ -599,6 +612,12 @@ impl SpawnForm {
             }
         });
         lucid_ui_kit::parts::set_face(ui, slot, out.response.rect, &l.lane.rest);
+        let ctx = ui.ctx();
+        self.focused = ctx.memory(egui::Memory::focused).filter(|id| {
+            // Not `read_response`: that takes the focus from a field the pointer was not pressed on.
+            let at = ctx.viewport(|v| v.this_pass.widgets.get(*id).map(|w| w.rect));
+            at.is_some_and(|r| out.response.rect.contains_rect(r))
+        });
     }
 
     /// The form's head: a card's, with its title and Close.
@@ -765,11 +784,12 @@ impl SpawnForm {
         } else {
             &self.picked_name
         };
-        ui.add(
+        let r = ui.add(
             TextInput::new(&mut self.name, "A name for this agent")
                 .part(&l.spawn_input)
                 .hint(hint),
         );
+        submit_on(&r, ui);
         ui.add_space(GAP);
         line(ui, LABEL, "Model", l.txt_4, "");
         ui.add_space(GAP);
