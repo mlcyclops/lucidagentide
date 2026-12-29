@@ -478,6 +478,10 @@ function modelLabel(value: string): string {
 }
 const OPEN = new Set<string>(["sec.quarantine", "sec.approvals", "mem.context", "mem.cache"]);
 let lastInspHash = "";
+type CompactRail = "left" | "right";
+let compactMain = false;
+let compactRail: CompactRail | null = null;
+let compactInspectorRail = false;
 let autoCollapsedSessions = false; // collapse the sessions panel once, on the first chat message
 // ADR-0216: a freshly-entered git PAT kept in renderer session memory ONLY (never persisted here) so a private
 // clone works THIS session without waiting for the next-launch vault→env injection. Cleared on app restart.
@@ -503,7 +507,7 @@ function buildShell(): void {
       <!-- ADR-0219: AskSage RAG Datasets picker, AskSage users only (ADR-0620). Short name shown; full name on hover. -->
       <button class="ctool tb-chip" id="ctDataset" data-tip="Datasets|AskSage RAG datasets that ground answers. Short name shown; full name on hover." hidden>${icon("folder", 14)}<span id="ctDatasetName">Datasets</span>${icon("chevron", 11)}</button>
       <!-- P-TITLEBAR.1 (ADR-0603): when the window is too narrow, Persona / Datasets / the active skill fold in here. -->
-      <button class="ctool tb-chip" id="tbMore" type="button" hidden aria-haspopup="menu" aria-expanded="false" data-tip="More|Persona, Datasets and the active skill, folded here while the window is narrow">${icon("more", 14)}<span>More</span>${icon("chevron", 11)}</button>
+      <button class="ctool tb-chip" id="tbMore" type="button" hidden aria-label="More titlebar controls" aria-haspopup="menu" aria-expanded="false" data-tip="More|Persona, Datasets and the active skill, folded here while the window is narrow">${icon("more", 14)}<span>More</span>${icon("chevron", 11)}</button>
       <!-- ADR-0219: per-session CUI vs Search mode (only shown under AskSage lockdown). -->
       <div class="mode-toggle" id="modeToggle" role="group" aria-label="Session mode" hidden data-tip="CUI vs Search mode|In CUI mode there is NO web search (spillage risk). To search the web, open another chat session and switch it to Search - never run search in a CUI thread." data-tip-side="bottom">
         <button class="mode-seg" data-mode="cui" type="button">${icon("shield", 12)} CUI</button>
@@ -526,8 +530,10 @@ function buildShell(): void {
       <label class="agent-tier-control" id="agentTierControl" hidden data-tip="Regular: Opus/Luna class. Max: the strongest available model for this provider; API billing may apply."><span>Agent</span><select id="agentTier" aria-label="LUCID Agent model tier"><option value="regular">Regular</option><option value="max">Max</option></select></label>
       <!-- P-ATTN.1 (ADR-0781): the "Needs you" bell: agents waiting on you, asking approval, likely stuck or finished. -->
       <button class="ctool tb-chip tb-attn" id="tbAttn" type="button" hidden data-attn-bell aria-haspopup="menu" aria-expanded="false" aria-label="Needs you: nothing open" data-tip="Needs you|Agents waiting on you, asking for approval, likely stuck, or finished. Choose one to open it.">${icon("bell", 14)}<span class="attn-count" hidden>0</span></button>
-      <button class="ctool tb-chip tb-ask" id="tbAskLucid" type="button" data-tip="Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.">${icon("spark", 14)}<span>Ask Lucid</span></button>
-      <button class="ctool tb-chip" id="tbStage" hidden data-tip="Enter the stage|Rails away, immersive LUCID Agent view. Esc steps back out.">${icon("spark", 14)}<span>Stage</span></button>
+      <button class="ctool tb-chip tb-ask" id="tbAskLucid" type="button" aria-label="Ask Lucid" data-tip="Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.">${icon("spark", 14)}<span>Ask Lucid</span></button>
+      <button class="ctool tb-chip" id="tbStage" hidden aria-label="Enter the stage" data-tip="Enter the stage|Rails away, immersive LUCID Agent view. Esc steps back out.">${icon("spark", 14)}<span>Stage</span></button>
+      <button class="ctool tb-chip compact-rail-toggle" id="compactLeft" type="button" hidden aria-label="Sessions and navigation" aria-controls="activityRail sidebar" aria-expanded="false" data-tip="Open or close Sessions and navigation"><span class="compact-rail-icon">${icon("sidebar", 15)}</span><span class="compact-rail-label">Sessions</span></button>
+      <button class="ctool tb-chip compact-rail-toggle" id="compactRight" type="button" hidden aria-label="Inspector" aria-controls="inspector" aria-expanded="false" data-tip="Open or close Inspector"><span class="compact-rail-icon">${icon("sidebar", 15)}</span><span class="compact-rail-label">Inspector</span></button>
       <div class="win-ctrls">
         <button id="winMin" data-tip="Minimize">${icon("minus", 15)}</button>
         <button id="winMax" data-tip="Maximize">${icon("square", 13)}</button>
@@ -536,7 +542,7 @@ function buildShell(): void {
     </div>
 
     <div class="body">
-      <nav class="rail">
+      <nav class="rail" id="activityRail" aria-label="Activity">
         <button class="rail-btn" id="sideToggle" data-tip="Sessions panel|Show / hide" data-tip-side="right">${icon("sidebar", 20)}</button>
         <button class="rail-btn active" data-rail="chat" data-tip="Conversation" data-tip-icon="chat">${icon("chat", 20)}</button>
         <button class="rail-btn" data-rail="security" data-tip="Security|Findings, quarantine & approvals" data-tip-icon="shield">${icon("shield", 20)}<span class="badge" id="railBadge" hidden>0</span></button>
@@ -561,7 +567,7 @@ function buildShell(): void {
         <button class="rail-btn" data-rail="settings" data-tip="Settings" data-tip-icon="sliders">${icon("sliders", 20)}</button>
       </nav>
 
-      <aside class="sidebar" id="sidebar">
+      <aside class="sidebar" id="sidebar" aria-label="Sessions">
         <button class="ws-bar" id="wsBar" data-tip="Workspace · click to change" data-tip-side="right" hidden></button>
         <div class="side-head"><span>Sessions</span>
           <div class="side-actions">
@@ -650,7 +656,7 @@ function buildShell(): void {
         <div id="agentArcadeHost" hidden></div>
       </main>
 
-      <aside class="inspector" id="inspector">
+      <aside class="inspector" id="inspector" aria-label="Inspector">
         <div class="resizer resizer-l" data-resize="inspector" data-tip="Drag to resize" data-tip-side="left"></div>
         <div class="insp-tabs">
           <button class="insp-tab sec" data-insp="security">${icon("shield", 15)} Security</button>
@@ -4700,7 +4706,8 @@ function focusInspector(tab: Tab): void {
   // Do NOT route through setInspectorRail() here - its ADR-0021 active-blocks override would hijack the
   // chosen tab (e.g. clicking Logs/Memory while blocks exist would snap to Security). The passive expand
   // gesture (#railExpand) still calls setInspectorRail(false), so that override is preserved there.
-  if (state.inspectorRail) { state.inspectorRail = false; $("#inspector")?.classList.remove("rail"); }
+  if (inspectorIsMetrics()) setInspectorMetrics(false);
+  if (compactMain) setCompactRail("right");
   $$(".insp-tab").forEach((t) => t.classList.toggle("active", (t as HTMLElement).dataset.insp === tab));
   $$(".rail-btn").forEach((b) => b.classList.toggle("active", (b as HTMLElement).dataset.rail === tab));
   lastInspHash = ""; renderInspector();
@@ -4726,7 +4733,7 @@ async function refreshCreatorResources(fresh = false): Promise<void> {
   if (!state.buildInfo?.creatorBuild) return;
   const v = await bridge.creatorResources(fresh).catch(() => null);
   state.creatorRes = v;
-  if (state.inspectorTab === "resources" && !state.inspectorRail) { lastInspHash = ""; renderInspector(); }
+  if (state.inspectorTab === "resources" && inspectorDetailsVisible()) { lastInspHash = ""; renderInspector(); }
 }
 function renderInspector(): void {
   // CREATOR-0: the Resources tab paints from the telemetry poll (its own hash, so an unchanged reading
@@ -5069,9 +5076,19 @@ async function runBuddyIdea(folder: string, idea: BuddyIdea, name: string): Prom
   const why = r.code === "no-repo" ? "This folder is not a git repository, so there is no worktree to give a parallel agent." : r.reason;
   showToast({ tone: "warn", title: `${name}: the worktree agent did not start`, desc: why, timeout: 9000 });
 }
-function setInspectorRail(rail: boolean): void {
-  state.inspectorRail = rail;
+function inspectorIsMetrics(): boolean {
+  return compactMain ? compactInspectorRail : state.inspectorRail;
+}
+function inspectorDetailsVisible(): boolean {
+  return !inspectorIsMetrics() && (!compactMain || compactRail === "right");
+}
+function setInspectorMetrics(rail: boolean): void {
+  if (compactMain) compactInspectorRail = rail;
+  else state.inspectorRail = rail;
   $("#inspector")!.classList.toggle("rail", rail);
+}
+function setInspectorRail(rail: boolean): void {
+  setInspectorMetrics(rail);
   if (rail) { renderMetricsRail(); agentsRail?.sync(); return; }
   // ADR-0021: expanding from rail → if active blocks exist, override to Security tab
   if (hasActiveBlocks() && state.inspectorTab !== "security") {
@@ -5701,6 +5718,7 @@ function composerMascotInputs(): MascotInputs {
   return runnerInputs;
 }
 function immersiveRailPeek(ev: MouseEvent): void {
+  if (compactMain) return;
   const inner = $("#app-inner");
   if (!inner) return;
   if (ev.clientX <= 20) { inner.classList.add("rail-peek"); return; }
@@ -6398,7 +6416,7 @@ function applyRoleDefault(role: UserRole): void {
   refreshTriviaGame(); // P-TRIV.2 (ADR-0175): the Trivia Wire bank follows the role (idempotent) - BEFORE the surfacing guard
   if (hasActiveBlocks()) return; // never override a live security surface
   const tab = roleDefaultTab(role);
-  if (state.inspectorRail) { state.inspectorTab = tab; return; }
+  if (!inspectorDetailsVisible()) { state.inspectorTab = tab; return; }
   if (state.inspectorTab !== tab) focusInspector(tab);
 }
 
@@ -15475,7 +15493,7 @@ async function refreshBudget(manual = false): Promise<void> {
   const rl = await bridge.rateLimits(manual);
   state.probedLimits = rl?.limits ?? []; state.probeEnabled = rl?.enabled ?? false;
   if (state.asksage?.configured) state.asksageTokens = await bridge.asksageTokens(); // gov usage on the same cadence
-  if (state.inspectorTab === "memory" && !state.inspectorRail) renderInspector();
+  if (state.inspectorTab === "memory" && inspectorDetailsVisible()) renderInspector();
   renderStatus();
   const providers = [...(state.auth?.majors ?? []), ...(state.auth?.others ?? []), ...(state.auth?.gateway ?? [])];
   for (const target of $$('[data-provider-quota]')) {
@@ -15660,6 +15678,78 @@ async function openDatasetDropdown(anchor: HTMLElement): Promise<void> {
 }
 
 // ───────────────────────── interactions ─────────────────────────
+// P-COMPOSER.COMPACT: drawers are transient. Docked sidebar/metrics preferences are not.
+function paintCompactRails(): void {
+  const left = compactRail === "left", right = compactRail === "right";
+  $("#app-inner")!.classList.toggle("compact-left-open", left);
+  $("#app-inner")!.classList.toggle("compact-right-open", right);
+  $("#activityRail")!.inert = $("#sidebar")!.inert = compactMain && !left;
+  $("#inspector")!.inert = compactMain && !right;
+  $("#compactLeft")!.setAttribute("aria-expanded", String(left));
+  $("#compactRight")!.setAttribute("aria-expanded", String(right));
+}
+function setCompactRail(rail: CompactRail | null): void {
+  if (!compactMain || compactRail === rail) return;
+  const old = compactRail;
+  compactRail = rail;
+  paintCompactRails();
+  if (old === "right" || rail === "right") agentsRail?.sync();
+}
+function toggleCompactRail(rail: CompactRail): void {
+  if (compactRail === rail) {
+    setCompactRail(null);
+    $(rail === "left" ? "#compactLeft" : "#compactRight")?.focus({ preventScroll: true });
+    return;
+  }
+  if (rail === "right" && !compactInspectorRail) focusInspector(hasActiveBlocks() ? "security" : state.inspectorTab);
+  else setCompactRail(rail);
+  $(rail === "left" ? "#sideToggle" : compactInspectorRail ? "#railExpand" : ".insp-tab.active")?.focus({ preventScroll: true });
+}
+function toggleSessionsRail(): void {
+  if (compactMain) toggleCompactRail("left");
+  else toggleSidebar();
+}
+function initCompactRails(): void {
+  const left = $<HTMLButtonElement>("#compactLeft")!, right = $<HTMLButtonElement>("#compactRight")!;
+  const resize = (): void => {
+    // Electron outer dimensions use native logical pixels, independent of the renderer's text zoom.
+    const native = !!window.lucid?.setZoom;
+    const narrow = (native ? window.outerWidth : window.innerWidth) < 940
+      || (native ? window.outerHeight : window.innerHeight) < 600;
+    if (narrow === compactMain) return;
+    compactMain = narrow;
+    compactRail = null;
+    compactInspectorRail = false;
+    const inner = $("#app-inner")!;
+    inner.classList.toggle("compact-main", narrow);
+    inner.classList.remove("rail-peek");
+    left.hidden = right.hidden = !narrow;
+    $("#inspector")!.classList.toggle("rail", inspectorIsMetrics());
+    paintCompactRails();
+    agentsRail?.sync();
+  };
+  left.addEventListener("click", () => toggleCompactRail("left"));
+  right.addEventListener("click", () => toggleCompactRail("right"));
+  const withinRail = (target: Element | null): Element | null | undefined => target?.closest(
+    compactRail === "left" ? "#activityRail,#sidebar" : "#inspector",
+  );
+  document.addEventListener("pointerdown", e => {
+    if (!compactRail || !(e.target instanceof Element)) return;
+    if (withinRail(e.target) || e.target.closest("#compactLeft,#compactRight,.popover,.modal-ov")) return;
+    setCompactRail(null);
+  });
+  document.addEventListener("keydown", e => {
+    if (!compactRail || e.key !== "Escape" || e.defaultPrevented || state.settingsOpen
+      || document.querySelector(".popover.show,.modal-ov,.coach-card,.palette.show")) return;
+    const button = compactRail === "left" ? left : right;
+    const restoreFocus = !!withinRail(document.activeElement);
+    e.preventDefault();
+    setCompactRail(null);
+    if (restoreFocus) button.focus({ preventScroll: true });
+  });
+  window.addEventListener("resize", resize);
+  resize();
+}
 function toggleSidebar(force?: boolean): void {
   state.sidebarCollapsed = force ?? !state.sidebarCollapsed;
   $("#sidebar")!.classList.toggle("collapsed", state.sidebarCollapsed);
@@ -19480,6 +19570,7 @@ async function getPackFlow(pack: KgPack): Promise<void> {
 /** Close every docked view (Skills, Trainer, Knowledge and the rest) except `keep` (a rail id). The rail handler and the palette's
  *  inspector commands share it, so a command never lights a rail button under a view still covering it (#803). */
 function closeDockedViews(keep?: string): void {
+  setCompactRail(null);
   if (keep !== "knowledge") closeKnowledge();
   if (keep !== "meetings") closeMeetings(); // P-MEET.1
   if (keep !== "remote") closeRemoteView(); // P-RS-VIEW.1
@@ -21639,8 +21730,8 @@ function wire(): void {
   });
 
   // sidebar collapse (rail toggle + header collapse), mirroring the right panel
-  $("#sideToggle")!.addEventListener("click", () => toggleSidebar());
-  $("#sideCollapse")!.addEventListener("click", () => toggleSidebar(true));
+  $("#sideToggle")!.addEventListener("click", toggleSessionsRail);
+  $("#sideCollapse")!.addEventListener("click", () => compactMain ? toggleCompactRail("left") : toggleSidebar(true));
   $("#wsBar")!.addEventListener("click", () => openSettingsTo("workspace")); // P-SETUX.1: the workspace pill lands on its card
   $("#sessList")!.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
@@ -21660,7 +21751,7 @@ function wire(): void {
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
     // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
-    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => void openSession(id), showToast);
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
@@ -21679,7 +21770,7 @@ function wire(): void {
     void renderSessions();
   });
   paintSpokesToggle(undefined);
-  $(".brand")!.addEventListener("click", () => toggleSidebar());
+  $(".brand")!.addEventListener("click", toggleSessionsRail);
 
   // status bar: click the budget / gov chips to re-check usage now
   $("#statusbar")!.addEventListener("click", (e) => {
@@ -21814,8 +21905,8 @@ const palette = createPalette(() => {
     { id: "zout", title: "Zoom out", icon: "minus", hint: modSymbol("−"), run: () => nudgeZoom(-0.1) },
     { id: "zreset", title: "Reset text zoom to 100%", icon: "refresh", hint: modSymbol("0"), run: () => resetZoom() },
     { id: "new", title: "New session", icon: "plus", run: () => void confirmNewSession() },
-    { id: "side", title: "Toggle sidebar", icon: "layout", run: () => toggleSidebar() },
-    { id: "insp", title: "Collapse / expand inspector (metrics rail)", icon: "collapse", run: () => setInspectorRail(!state.inspectorRail) },
+    { id: "side", title: "Toggle sidebar", icon: "layout", run: toggleSessionsRail },
+    { id: "insp", title: compactMain ? "Toggle inspector" : "Collapse / expand inspector (metrics rail)", icon: "collapse", run: () => compactMain ? toggleCompactRail("right") : setInspectorRail(!state.inspectorRail) },
     { id: "refresh", title: "Refresh dashboards now", icon: "refresh", run: () => refresh() },
     // Mis-click safety: the titlebar buttons are 30px wide and two pixels apart, so every window
     // action also has a keyboard route here. Close still runs the unsaved-work guard.
@@ -23494,6 +23585,7 @@ mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request s
 // a double-click). Collapse it once and it stays collapsed.
 toggleSidebar((() => { try { return localStorage.getItem("lucid.sidebar-collapsed") === "1"; } catch { return false; } })());
 setInspectorRail(true); // start with the right inspector slid into the metrics rail
+initCompactRails();
 renderStatus();
 loadCachedConfig(); renderStatus(); // P-IDE.1d: paint the cached model immediately, then refresh live
 void loadConfig().then(renderStatus);
@@ -23585,7 +23677,7 @@ void bridge.buildInfo().then((info) => {
   // The odometers poll on their own slow clock while the Resources tab (or the Studio) is on screen.
   window.setInterval(() => {
     if (document.hidden) return;
-    if (state.inspectorTab === "resources" && !state.inspectorRail) void refreshCreatorResources();
+    if (state.inspectorTab === "resources" && inspectorDetailsVisible()) void refreshCreatorResources();
   }, 3000);
 });
 void loadWorkspace();
@@ -23668,7 +23760,7 @@ let refreshBeat = 0;
 // slowing the model's reply. Live gate blocks still refresh instantly via onEvent; the turn's finally() does
 // one catch-up refresh at the end. Only an OPEN data panel keeps polling live during a turn.
 const refreshNeeded = (): boolean =>
-  !state.inspectorRail && (state.inspectorTab === "security" || state.inspectorTab === "memory" || state.inspectorTab === "dev");
+  inspectorDetailsVisible() && (state.inspectorTab === "security" || state.inspectorTab === "memory" || state.inspectorTab === "dev");
 adaptivePoll(4000, () => { if (refreshNeeded() || refreshBeat++ % 8 === 0) void refresh(); });
 adaptivePoll(1000, renderStatus);
 adaptivePoll(15000, () => void renderSessions());
