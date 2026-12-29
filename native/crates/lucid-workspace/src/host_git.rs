@@ -378,8 +378,10 @@ impl HostGit {
         // git writes no `commondir` into a work tree's own `.git` folder.
         let dot_git = found.top.join(".git");
         let redirect = dot_git.join("commondir");
+        // The common dir git named is checked too: the file may be gone again by now.
         if dot_git.is_dir()
-            && !matches!(redirect.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            && (!same_folder(&found.common_dir, &found.git_dir)
+                || !matches!(redirect.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound))
         {
             return HostGitResult::refusal(
                 format!(

@@ -106,15 +106,13 @@ fn char_repo_fs_branch_tips_are_the_loose_and_packed_branches_each_once() {
 
 #[cfg(unix)]
 #[test]
-fn char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file() {
+fn char_repo_fs_branch_tips_follow_a_linked_folder_once() {
     use std::os::unix::fs::symlink;
     let t = Tmp::new("fs-tips-link");
     t.write("g/shared/b", &format!("{A}\n"));
-    t.write("file", &format!("{B}\n"));
     t.mkdir("g/refs/heads");
     let heads = t.path().join("g/refs/heads");
     symlink(t.path().join("g/shared"), heads.join("dir")).expect("linked");
-    symlink(t.path().join("file"), heads.join("file")).expect("linked");
     // Links back to the folder itself: a walk that followed each would not end.
     symlink(&heads, heads.join("loop1")).expect("linked");
     symlink(&heads, heads.join("loop2")).expect("linked");
@@ -147,4 +145,16 @@ fn char_repo_fs_branch_tips_are_not_given_when_a_ref_folder_lies_outside_the_git
     )
     .expect("linked");
     assert_eq!(branch_tips(&t.path().join("own")), Err(UnreadRefs));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_fs_branch_tips_are_not_given_for_a_linked_branch_file() {
+    let t = Tmp::new("fs-tips-file");
+    t.write("file", &format!("{B}\n"));
+    t.mkdir("g/refs/heads");
+    // The only branch, not packed: git reads it, so "no branches" would be wrong.
+    std::os::unix::fs::symlink(t.path().join("file"), t.path().join("g/refs/heads/main"))
+        .expect("linked");
+    assert_eq!(branch_tips(&t.path().join("g")), Err(UnreadRefs));
 }
