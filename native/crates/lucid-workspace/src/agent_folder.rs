@@ -3181,8 +3181,10 @@ impl<H: FolderHost> Change<'_, H> {
             Some(&DiskChange::Renamed(target)) => {
                 if self.host.rename(Path::new(to), Path::new(from)).is_err() {
                     // The journal stays: the next start writes the state for where the folder is.
+                    // Named as the user named it, as below in `apply`.
                     return Fail::Said(format!(
-                        "LUCID could not save the Agent's new folder ({why}) and could not put the folder back. It is at {to}: choose Point at to use it there."
+                        "LUCID could not save the Agent's new folder ({why}) and could not put the folder back. It is at {}: choose Point at to use it there.",
+                        self.typed[1]
                     ));
                 }
                 give_back(to, target);
@@ -3891,6 +3893,15 @@ pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
     resume(host, &j, &host.places()?)
 }
 
+/// The new folder of `j` as the user named it, while that name still leads there; else its real
+/// path. On macOS `/tmp/app` is the user's, and `/private/tmp/app` written out is not.
+fn named_to(j: &FolderJournal) -> &str {
+    j.typed_to
+        .as_deref()
+        .filter(|typed| resolved_key(typed).ok() == resolved_key(&j.to).ok())
+        .unwrap_or(&j.to)
+}
+
 /// Finishes or undoes the change of `j`, whose maker is gone.
 fn resume<H: FolderHost>(host: &H, j: &FolderJournal, places: &Places) -> Option<Recovered> {
     let (from, to) = (&j.from, &j.to);
@@ -3899,13 +3910,8 @@ fn resume<H: FolderHost>(host: &H, j: &FolderJournal, places: &Places) -> Option
     let there = by_copy && look(&stage).ok()? != There::Nothing;
     // A path that cannot be resolved is refused below too, but that is "cannot tell".
     resolved_key(to).ok()?;
-    // The new folder is judged as the user named it while that name still leads there, as it was when
-    // the change began: on macOS `/tmp/app` is the user's, and `/private/tmp/app` written out is not.
-    let named = j
-        .typed_to
-        .as_deref()
-        .filter(|typed| resolved_key(typed).ok() == resolved_key(to).ok());
-    let bad = unsafe_folder(named.unwrap_or(to), places);
+    // The new folder is judged as it was when the change began.
+    let bad = unsafe_folder(named_to(j), places);
     let there = if !there {
         Stage::Nothing
     } else if bad.is_some() || !is_ours(&stage, j.id.as_deref()).ok()? {
@@ -3963,6 +3969,7 @@ impl<H: FolderHost> Interrupted<'_, H> {
         let old_there = look(from).ok()? != There::Nothing;
         if j.phase == JournalPhase::Renaming && old_there {
             if look(to).ok()? == There::Folder && !is_empty_dir(to).ok()? {
+                let to = named_to(j);
                 return Some(self.end(
                 Err("an interrupted move was stopped at start"),
                 format!(
