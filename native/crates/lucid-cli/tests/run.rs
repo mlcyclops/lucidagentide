@@ -139,6 +139,13 @@ fn own_lines(out: &Output) -> Vec<String> {
 fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_arguments_last() {
     let world = World::new("session");
     let (repo, project) = (repo(), world.dir("project"));
+    // The bytes the TypeScript launcher wrote for `lucid tui`, as the exporter recorded them.
+    let golden: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/lucid-cli/run/session_old_word.json"
+    ))
+    .expect("golden file");
+    let notice = golden["stderr"][0].as_str().expect("the notice");
+    let mut bare_args = None;
     for word in [&[][..], &["session"], &["tui"]] {
         let out = world
             .lucid()
@@ -149,8 +156,14 @@ fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_
             .output()
             .expect("run lucid");
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-        assert_eq!(own_lines(&out), Vec::<String>::new());
+        let said = if word == ["tui"] { &[notice][..] } else { &[] };
+        assert_eq!(own_lines(&out), said);
+        if word == ["tui"] {
+            let line = format!("{notice}\n");
+            assert!(out.stderr.starts_with(line.as_bytes()), "before the start");
+        }
         let seen = Seen::of(&out);
+        assert_eq!(&seen.args, bare_args.get_or_insert(seen.args.clone()));
         assert_eq!(
             seen.args[..4],
             [
