@@ -2468,6 +2468,10 @@ demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LU
 	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
+.PHONY: demo-P-BROWSER.APPROVAL
+demo-P-BROWSER.APPROVAL: ## P-BROWSER.APPROVAL: headless browser egress, standing approvals and one-time operation approvals with pinned omp
+	$(BUN) test $(TEST_IGNORES) desktop/ask_mode_live.test.ts desktop/tool_approval.test.ts desktop/fleet_lanes.test.ts desktop/egress_policy.test.ts
+
 .PHONY: demo-P-EGRESS.3
 demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes through the website rules. The installed omp with an offline model: a page read by the agent, by grep or by a sub-agent waits for the user and is never asked for after a no. Real-UI proof (website card, wide and narrow, both themes, spacing audited, a lane, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	$(BUN) test $(TEST_IGNORES) harness/omp/web_read_gate.test.ts desktop/web_read_policy.test.ts desktop/web_read_live.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts desktop/tool_approval.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts
