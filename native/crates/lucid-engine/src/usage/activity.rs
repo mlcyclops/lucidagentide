@@ -5,16 +5,17 @@
 //! each count remembered in `lucid-code-activity.json`, which the TypeScript engine reads and writes too.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Zoned;
-use lucid_base::child::run_bounded;
 use lucid_base::json;
 use lucid_base::path_guard::path_within;
+use lucid_policy::env_names::provider_config_envs;
 use lucid_session::util::{js_string, js_trim, truthy};
+use lucid_workspace::host_git::{HostGit, HostGitOptions};
 use serde_json::{Map, Value, json};
 
 use super::sessions::{Transcript, head};
@@ -26,8 +27,8 @@ const MOST_SESSIONS: usize = 500;
 const HEAD: u64 = 64 * 1024;
 /// How long one repository may take to count.
 const COUNT_WAIT: Duration = Duration::from_secs(60);
-/// The most git may print.
-const MOST_OUTPUT: u64 = 64 * 1024 * 1024;
+/// The largest file of a repository that is read (`MAX_REPO_FILE` in `desktop/repo_fs.ts`).
+const MAX_REPO_FILE: u64 = 64 * 1024 * 1024;
 /// How long a repository without a reflog, or one whose count failed, is left alone.
 const RETRY_MS: i64 = 10 * 60_000;
 
@@ -172,17 +173,8 @@ impl Activity {
                 rows.extend(known.stat.map(|stat| (safe, stat)));
                 continue;
             }
-            // Without a git no workspace can be counted.
-            let Some(git) = git
-                .get_or_insert_with(|| git_exe::find(&self.env))
-                .as_deref()
-            else {
-                break;
-            };
-            let Ok(output) = self.numstat(git, &safe, &month.start) else {
-                break;
-            };
-            let Some(output) = output else {
+            let git = git.get_or_insert_with(|| self.host_git());
+            let Some(output) = numstat(git, &safe, &month.start) else {
                 let retry_at = Some(now_ms + RETRY_MS);
                 self.memo().set(
                     &safe,
@@ -215,48 +207,68 @@ impl Activity {
         data
     }
 
-    /// What `git log --numstat` prints; `Ok(None)` when it fails or takes too long.
-    ///
-    /// # Errors
-    /// Git cannot be started.
-    fn numstat(&self, git: &str, repo: &str, since: &str) -> std::io::Result<Option<String>> {
-        let mut command = Command::new(git);
-        command
-            .args(git_args(since))
-            .current_dir(repo)
-            .env_clear()
-            .envs(self.env.iter());
-        match run_bounded(command, COUNT_WAIT, MOST_OUTPUT) {
-            Ok(done) => {
-                Ok((done.code == Some(0))
-                    .then(|| String::from_utf8_lossy(&done.stdout).into_owned()))
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::FileTooLarge
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+    /// `hostGit`: it looks at a repository's settings before it runs git there, and keeps the keys out of git's
+    /// environment.
+    fn host_git(&self) -> HostGit {
+        HostGit {
+            // Without a git every repository fails, as there.
+            git: git_exe::find(&self.env)
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            env: self
+                .env
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            provider_names: provider_names(&self.home, &self.env),
+            data_root: self
+                .env
+                .get("LUCID_DATA_ROOT")
+                .map(PathBuf::from)
+                .filter(|root| root.is_absolute()),
         }
     }
 }
 
-/// The arguments of the count. Generated and vendored files are left out.
-fn git_args(since: &str) -> Vec<String> {
-    [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "log.showSignature=false",
+/// `liveProviderNames`: the variables Settings > Providers configures and those of the keys in the settings file. A key
+/// that only the vault names is not known here.
+fn provider_names(home: &Path, env: &HashMap<String, String>) -> Result<Vec<String>, String> {
+    let files = match env.get("LUCID_GUI_SETTINGS_FILE").filter(|f| !f.is_empty()) {
+        Some(file) => vec![PathBuf::from(file)],
+        // In the data root, or where it was before.
+        None => env
+            .get("LUCID_DATA_ROOT")
+            .filter(|root| !root.is_empty())
+            .map(|root| Path::new(root).join("lucid-gui.json"))
+            .into_iter()
+            .chain([home.join(".omp").join("lucid-gui.json")])
+            .collect(),
+    };
+    let mut names: Vec<String> = provider_config_envs().map(str::to_owned).collect();
+    for file in files {
+        let bytes = match std::fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let settings = json::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?;
+        let keys = settings.get("keys").and_then(Value::as_object);
+        names.extend(keys.into_iter().flat_map(|keys| keys.keys().cloned()));
+    }
+    Ok(names)
+}
+
+/// What `git log --numstat` prints; `None` when it fails, takes too long or git is not run on this repository.
+/// Generated and vendored files are left out.
+fn numstat(git: &HostGit, repo: &str, since: &str) -> Option<String> {
+    let since = format!("--since={since}");
+    let args = [
         "log",
+        &since,
+        "--numstat",
         "--no-show-signature",
         "--no-ext-diff",
         "--no-textconv",
-        &format!("--since={since}"),
-        "--numstat",
         "--no-color",
         "--format=",
         "--",
@@ -266,9 +278,33 @@ fn git_args(since: &str) -> Vec<String> {
         ":(exclude)dist",
         ":(exclude)*.lock",
         ":(exclude)*.min.*",
-    ]
-    .map(str::to_owned)
-    .into()
+    ];
+    let options = HostGitOptions {
+        timeout: COUNT_WAIT,
+        top: true,
+        ..HostGitOptions::default()
+    };
+    let done = git.run(Path::new(repo), &args, &options);
+    (done.ok && !done.capped).then_some(done.out)
+}
+
+/// `readRepoFile`: what a regular file of a repository holds. Never waits for a pipe or a device.
+fn read_repo_file(path: &Path) -> Option<Vec<u8>> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_REPO_FILE {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REPO_FILE).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// `discoverWorkspaces`: the git folders the newest sessions ran in, newest first.
@@ -296,7 +332,7 @@ fn session_cwd(path: &str) -> Option<String> {
 fn activity_key(workspace: &Path, month_start: &str) -> Option<String> {
     let mut git_dir = workspace.join(".git");
     // A folder cannot be read as a file; a linked worktree has a file that names its git folder.
-    if let Ok(text) = std::fs::read(&git_dir) {
+    if let Some(text) = read_repo_file(&git_dir) {
         let text = String::from_utf8_lossy(&text);
         let named = text.split(['\n', '\r']).find_map(|line| {
             line.strip_prefix("gitdir:")
@@ -573,13 +609,28 @@ mod tests {
     }
 
     #[test]
-    fn the_arguments_of_the_count() {
-        assert_eq!(
-            git_args("2026-12-01T00:00:00.000Z").join(" "),
-            "-c core.fsmonitor=false -c log.showSignature=false log --no-show-signature --no-ext-diff --no-textconv \
-             --since=2026-12-01T00:00:00.000Z --numstat --no-color --format= -- . :(exclude)node_modules \
-             :(exclude)vendor :(exclude)dist :(exclude)*.lock :(exclude)*.min.*"
-        );
+    fn a_repository_with_a_setting_host_git_refuses_is_left_out() {
+        let home = Folder::new();
+        let repo = repo(&home, "r", 3);
+        git(&repo, &["config", "alias.st", "status"]);
+        let got = activity(&home).count(&[session(&home, "s", &repo)]);
+        assert_eq!(got["workspaces"], json!([]));
+    }
+
+    #[test]
+    fn the_names_of_saved_keys_are_read_and_a_damaged_file_is_said() {
+        let home = Folder::new();
+        let file = home.0.join("gui.json");
+        let env = HashMap::from([(
+            "LUCID_GUI_SETTINGS_FILE".to_owned(),
+            file.to_string_lossy().into_owned(),
+        )]);
+        fs::write(&file, r#"{ "keys": { "MY_OWN": "x" } }"#).expect("written");
+        let names = provider_names(&home.0, &env).expect("read");
+        assert!(names.contains(&"MY_OWN".to_owned()), "{names:?}");
+        assert!(names.contains(&"ANTHROPIC_API_KEY".to_owned()), "{names:?}");
+        fs::write(&file, "{").expect("written");
+        assert!(provider_names(&home.0, &env).is_err());
     }
 
     #[test]

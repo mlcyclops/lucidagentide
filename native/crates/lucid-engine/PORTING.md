@@ -10,7 +10,7 @@ with `lucid_media`'s `whisper_*` modules.
 |---|---|---|
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
-| `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `7631a99da3b08e3710e516b43d9d8ccc9e5abfba` | `e9cd8d82` |
+| `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `694478da8b353300d9d201061fa3f228c515138b` | `a5f9f4d6` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -23,12 +23,13 @@ Sources that a module header or a file name points to and that this crate does n
 | `desktop/controller/store.ts` | not ported: `src/usage/store.rs` is new code that shares the name |
 
 Three more sources lie under `tools/`, which `tools/port_drift.ts` does not read: `memory_data.ts` at
-`9cb9e2bef8657b6d9f174c7177304c101456b61f`, `session_metrics.ts` at `c13b1736ac98a712aa473f5c89b64622c3de4a76` and
+`3c36e49987a6786ed3b06eb3af116500c2a541f2`, `session_metrics.ts` at `c13b1736ac98a712aa473f5c89b64622c3de4a76` and
 `session_files.ts` at `3d41abd25613566ecf220c241df948f61a5773b3`. A change to one of them on `master` has to be
 carried here by hand.
 
 The routes come from `desktop/dev.ts`. The meter's parsing and view are `lucid_models::usage_meter`, the AI-written
-lines `lucid_session::ailoc_read`.
+lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start_folder.ts`, ported in
+`lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
 
 ## What stays with the TypeScript engine when this program owns the group
 
@@ -77,6 +78,8 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
+- The keys that keep their value out of git's environment are those of Settings > Providers and those the settings
+  file names. A key of another name that only the vault holds is not known here.
 - Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before

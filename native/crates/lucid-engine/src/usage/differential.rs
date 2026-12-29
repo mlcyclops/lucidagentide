@@ -301,7 +301,82 @@ fn repositories(rng: &mut Rng, home: &Path) -> PathBuf {
             100 + u64::try_from(r).expect("small"),
         );
     }
+    // Work in a repository whose settings host git does not read.
+    let repo = home.join("repos").join("refused");
+    fs::create_dir_all(&repo).expect("made");
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "one\ntwo\n").expect("written");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "c"]);
+    git(&repo, &["config", "alias.st", "status"]);
+    write_dated(&root.join("x/x.jsonl"), &transcript(rng, &repo), 200);
     root
+}
+
+const COMPACTION_SCRIPT: &str = r#"
+Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({ exports: { DuckDBInstance: {} }, loader: "object" })); } });
+const { writeFileSync } = await import("node:fs");
+const { join } = await import("node:path");
+const md = await import(join(process.env.REPO, "tools/memory_data.ts"));
+writeFileSync(process.env.OUTPUT, JSON.stringify((await md.compactionPolicy()) ?? null));
+process.exit(0);
+"#;
+
+/// Which omp is asked for the compaction settings, and how it is started.
+#[cfg(unix)]
+#[test]
+fn the_compaction_settings_come_from_the_same_omp_started_the_same_way() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Folder::new();
+    let home = dir.0.join("home");
+    for folder in [&home.join(".bun/bin"), &dir.0.join("engine")] {
+        fs::create_dir_all(folder).expect("made");
+    }
+    let seen = dir.0.join("seen");
+    let omp = |at: &Path, value: &str| {
+        let script = format!(
+            "#!/bin/sh\necho \"$(pwd) ${{BUN_OPTIONS-unset}}\" >> '{}'\nprintf '{{\"compaction.strategy\":{{\"value\":\"{value}\"}}}}'\n",
+            seen.display()
+        );
+        fs::write(at, script).expect("written");
+        fs::set_permissions(at, PermissionsExt::from_mode(0o755)).expect("executable");
+    };
+    let mut env: HashMap<String, String> =
+        [("HOME", &home), ("LUCID_DATA_ROOT", &dir.0.join("data"))]
+            .map(|(name, value)| (name.to_owned(), value.to_string_lossy().into_owned()))
+            .into();
+    env.insert(
+        "PATH".to_owned(),
+        path_without_omp(&dir.0).to_string_lossy().into_owned(),
+    );
+    env.insert("BUN_OPTIONS".to_owned(), "--smol".to_owned());
+    let both = |env: &HashMap<String, String>| {
+        let ts = run_bun(&dir.0, COMPACTION_SCRIPT, env, &Value::Null);
+        let memory =
+            super::memory::Memory::new(home.clone(), dir.0.join("engine"), Arc::new(env.clone()));
+        (ts, memory.compaction())
+    };
+
+    // No omp of the user's and none of the app's.
+    let (ts, rs) = both(&env);
+    assert_eq!((&ts, &rs), (&Value::Null, &Value::Null));
+
+    let only = dir.0.join("packaged-omp");
+    omp(&only, "packaged");
+    omp(&home.join(".bun/bin/omp"), "the user's");
+    env.insert(
+        "LUCID_OMP_ONLY".to_owned(),
+        only.to_string_lossy().into_owned(),
+    );
+    let (ts, rs) = both(&env);
+    assert_eq!(ts["strategy"], "packaged");
+    assert_eq!(rs, ts);
+    let seen = fs::read_to_string(&seen).expect("started");
+    let lines: Vec<&str> = seen.lines().collect();
+    assert_eq!(lines.len(), 2, "{seen}");
+    assert_eq!(lines[0], lines[1], "both start it in one place");
+    assert!(lines[0].ends_with("/omp-start unset"), "{seen}");
 }
 
 /// A PATH with git and bun and no omp, so that neither side starts one.
@@ -331,13 +406,13 @@ fn path_without_omp(dir: &Path) -> std::ffi::OsString {
     std::env::join_paths(kept).expect("a PATH")
 }
 
-fn run_bun(dir: &Path, env: &HashMap<String, String>, input: &Value) -> Value {
+fn run_bun(dir: &Path, code: &str, env: &HashMap<String, String>, input: &Value) -> Value {
     let (script, asked, answered) = (
         dir.join("run.mjs"),
         dir.join("in.json"),
         dir.join("out.json"),
     );
-    fs::write(&script, SCRIPT).expect("written");
+    fs::write(&script, code).expect("written");
     fs::write(&asked, input.to_string()).expect("written");
     // Not `canonicalize`: on Windows that gives a form that bun does not take.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -472,6 +547,7 @@ fn equal_answers_and_files_on_generated_cases() {
 
     let ts = run_bun(
         &dir.0,
+        SCRIPT,
         &env,
         &json!({
             "phase": 1,
@@ -529,6 +605,11 @@ fn equal_answers_and_files_on_generated_cases() {
         "something was counted: {}",
         ts["activity"]
     );
+    assert!(
+        !text(&ts["activity"]).contains("\"refused\""),
+        "host git leaves it out: {}",
+        ts["activity"]
+    );
     let stored = |path: &Path| {
         let mut v: Value = serde_json::from_slice(&fs::read(path).expect("stored")).expect("JSON");
         v["countedAt"] = json!("");
@@ -561,6 +642,7 @@ fn equal_answers_and_files_on_generated_cases() {
     }
     let ts_second = run_bun(
         &dir.0,
+        SCRIPT,
         &env,
         &json!({
             "phase": 2,
