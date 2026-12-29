@@ -19,6 +19,9 @@
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
+//! The TypeScript engine owns the settings file (`docs/parity/settings-path.md`). This program sends it its changes with
+//! the settings token of the app's line, or with one it makes for the run.
+//!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
 //! no folder and no UI token, so it answers the routes this program owns with 501.
 
@@ -300,9 +303,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
 }
 
 /// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
-/// start is tried again.
+/// start is tried again. A settings token it was not told is made for the run.
 fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>> {
-    Ok(match told {
+    let (first, mut told) = match told {
         Some(told) => (FirstStart::GiveUp, told),
         None => (
             FirstStart::Repeat,
@@ -311,7 +314,11 @@ fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>>
                 ..Told::default()
             },
         ),
-    })
+    };
+    if told.settings_token.is_none() {
+        told.settings_token = Some(random_hex::<32>()?);
+    }
+    Ok((first, told))
 }
 
 /// Reads `file` again for each line `owners` on standard input.
