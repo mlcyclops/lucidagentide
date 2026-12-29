@@ -56,6 +56,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
+  RUSTUP_TOOLCHAIN: "1.100"
   # No debug info: about 90 test binaries with it are tens of GB per run, and several runs at once
   # stalled the runner host on disk (load 200, 45-minute timeouts). Panics still name file and line.
   CARGO_PROFILE_DEV_DEBUG: "0"

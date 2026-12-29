@@ -30,6 +30,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
+  RUSTUP_TOOLCHAIN: "1.100"
+
 jobs:
   measure:
     name: Old window (${{ inputs.system || 'macos-arm64' }})
