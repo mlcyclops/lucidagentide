@@ -81,7 +81,9 @@ The built-in table gives it to this program. It answers `/api/whisper/status`, `
 `~/.omp/whistle`. `/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write
 `lucid-gui.json`.
 
-Every front door on a data folder may own the group at once, each with a server and a port of its own. They share the
+Every front door on a data folder may own the group at once, each with a server and a port of its own. Those on one
+data folder share the setting `sttUrl`: it names the server of the last start, until a clip of another one's points it
+at that one's. They also share the
 two folders: the pinned server is staged into `~/.omp/whisper` under the lock `whisper-server` of that folder and a
 model is downloaded under `whisper-model`, so of two that want one file the second waits and then finds it whole. A
 Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
@@ -123,7 +125,7 @@ door passes its routes on.
 
 A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
 already, and answers with the reason when their owner does not confirm. The server is then up all the same, until it is
-idle, and a clip asks for the change again. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
+idle. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
 is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
 the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
 `GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for
@@ -152,10 +154,13 @@ with a message and does not start: its engine finds a group in use that this pro
 Where this differs from `desktop/dev.ts`:
 
 - One install or start runs at a time, so two never write one part file. A later one waits, also for the download or
-  staging of another front door, and gives the wait up when the group goes to the other engine.
+  staging of another front door, for 10 minutes at most, and gives the wait up when the group goes to the other engine.
 - A TypeScript engine on another data folder, such as the Electron app's, fetches into `~/.omp` without these locks, as
   two such engines do among themselves.
-- After a change of the settings that was not confirmed, the next clip that finds the server asks for it again.
+- A clip that finds the server up points the STT at it, and so does the look once a minute at a share that guests may
+  drive; `dev.ts` points it at a start only. So a clip reaches this program's server after another LUCID on the data
+  folder has moved the setting, after a change that was not confirmed, and when a server somebody else started is on the
+  port.
 - While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
   changing.
 - The server is this program's, so it stays when the TypeScript engine alone starts again.

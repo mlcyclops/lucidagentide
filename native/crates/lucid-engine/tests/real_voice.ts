@@ -118,8 +118,9 @@ await L.run(async () => {
   check("and pointed the STT at, through the owner of the settings", settings.by === "typescript" && settings.data.sttUrl === "http://127.0.0.1:9111", settings);
   const up = await status();
   check("status says it runs", up.data.running && up.data.port === 9111, up);
-  const loaded = await engine("POST", "/api/whisper/remove", { tier: "tiny" }).catch(() => null);
-  check("the loaded model is not removed, and the front door says so", loaded === null && whole());
+  const loaded = await ask("POST", "/api/whisper/remove", { tier: "tiny" });
+  const why = await loaded.json() as Answer; // the front door's own answer; the check reads it
+  check("the loaded model is not removed, and the front door says so", !loaded.headers.has("date") && !why.ok && why.error === "The tiny model is loaded by the running server - stop it first." && whole(), why);
   const stopped = await action("stop");
   check("stop is the front door's own", stopped.by === "rust" && stopped.data.ok, stopped);
   await gone(server!.pid);

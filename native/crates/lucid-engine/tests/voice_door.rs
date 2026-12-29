@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{AGAIN, Conn, Folder, SmallEngine, prove, repo, soon, up, who};
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{Engine, EngineState};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
@@ -1169,6 +1170,156 @@ async fn a_refused_change_of_the_settings_is_asked_for_again_by_the_next_clip() 
     owner.got.try_recv().expect("sent");
     front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
     owner.got.try_recv().expect_err("nothing differs");
+}
+
+/// What the settings of `owner` name as the STT.
+fn stt_url(owner: &Owner) -> Value {
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(&owner.file).expect("read")).expect("JSON");
+    settings["sttUrl"].clone()
+}
+
+/// Two LUCIDs on one data folder share the setting of the STT: the clip of each points it at its own server, so it
+/// does not stay at the server of one that has ended.
+#[tokio::test]
+async fn a_clip_points_the_stt_back_from_the_server_of_another_lucid() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let owner = owner(&home.0, &json!({}));
+    let (engine, _got) = engine().await;
+    let lucid = |fake: &Arc<Fake>| {
+        let voice = Arc::into_inner(voice(&home.0, Bin::Given, fake)).expect("its own");
+        Arc::new(voice.with_settings(owner.link.clone()))
+    };
+    let (first, second) = (Fake::new(200, 0), Fake::new(200, 0));
+    let (one, other) = (lucid(&first), lucid(&second));
+    let front = Front::start(&engine, "rust", Arc::clone(&one)).await;
+    let beside = Front::start(&engine, "rust", Arc::clone(&other)).await;
+    engine_starts(&one, "rust", None).await;
+    engine_starts(&other, "rust", Some(9200)).await;
+
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    assert_eq!(stt_url(&owner), json!("http://127.0.0.1:9111"));
+    beside.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    assert_eq!(stt_url(&owner), json!("http://127.0.0.1:9200"));
+    other.stop_whisper();
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    assert_eq!(stt_url(&owner), json!("http://127.0.0.1:9111"));
+    assert_eq!((first.spawns(), second.spawns()), (1, 1));
+}
+
+/// A share is on already when another LUCID moves the setting: the look once a minute points it back.
+#[tokio::test]
+async fn a_share_that_is_on_points_the_stt_back_at_its_look_once_a_minute() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let owner = owner(&home.0, &json!({}));
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let voice = Arc::into_inner(voice(&home.0, Bin::Given, &fake)).expect("its own");
+    let voice = Arc::new(voice.with_settings(owner.link.clone()));
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    engine
+        .change(&front, "/api/collab/start", r#"{"allowEdit":true}"#)
+        .await;
+    until("the server", || {
+        stt_url(&owner) == json!("http://127.0.0.1:9111")
+    })
+    .await;
+
+    let elsewhere = json!({ "sttUrl": "http://127.0.0.1:9200" });
+    std::fs::write(&owner.file, elsewhere.to_string()).expect("written");
+    engine.a_minute().await;
+    until("the change", || {
+        stt_url(&owner) == json!("http://127.0.0.1:9111")
+    })
+    .await;
+    assert_eq!(fake.spawns(), 1);
+}
+
+/// Holds a lock of the whisper folder of `home`, as another front door does.
+fn hold_folder(home: &Path, name: &str) -> FileLock {
+    group_lock(&home.join(".omp/whisper"), name, Duration::ZERO)
+        .expect("usable")
+        .expect("free")
+}
+
+/// The server below the whisper folder, as a staging leaves it.
+fn stage(home: &Path) {
+    let bin = home.join(".omp/whisper/bin");
+    std::fs::create_dir_all(&bin).expect("made");
+    std::fs::write(bin.join("whisper-server"), "").expect("written");
+}
+
+/// Another front door stages the server: a start from the settings waits for it and then stages nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_from_the_settings_waits_for_the_staging_of_another() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Missing, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+
+    let staging = hold_folder(&home.0, "whisper-server");
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!start.is_finished(), "it waits");
+    stage(&home.0);
+    drop(staging);
+    let answer = soon("the start", start).await.expect("answered");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert!(fake.fetched.lock().expect("lock").is_empty());
+}
+
+/// Half of the server can be there while another front door copies it in: a clip starts it only afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clip_waits_for_the_staging_of_another_before_it_starts_the_server() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Missing, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+
+    let staging = hold_folder(&home.0, "whisper-server");
+    stage(&home.0);
+    let clip = send_clip(&front);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fake.spawns(), 0, "it waits");
+    drop(staging);
+    assert_eq!(soon("the clip", clip).await.expect("answered"), 200);
+    assert_eq!(fake.spawns(), 1);
+}
+
+/// A server from elsewhere needs nothing written below the whisper folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_from_elsewhere_starts_beside_a_whisper_folder_that_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let folder = home.0.join(".omp/whisper");
+    let mode = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    mode(0o555);
+    // As root the folder can be written all the same, and the test says nothing.
+    for target in ["/api/whisper/install", "/api/whisper/start"] {
+        let answer = front.ask("POST", target, "{}").await;
+        assert_eq!(answer["ok"], json!(true), "{target} {answer}");
+    }
+    mode(0o755);
+    assert_eq!(fake.spawns(), 1);
 }
 
 const CLIP: &str = r#"{"audioB64":"UklGRg==","mime":"audio/wav"}"#;

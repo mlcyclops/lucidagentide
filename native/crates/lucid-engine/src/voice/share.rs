@@ -42,7 +42,8 @@ impl Voice {
     /// A share was started or stopped. `look` asks the engine whether guests may drive one ([`guests_drive`]), now and
     /// then once a minute while they may. Meanwhile what a clip needs is brought, and the server is kept up while the
     /// settings ask for it. A start or a fetch is tried once for a share, not at each look: after one that failed, the
-    /// next clip through the front door tries again. A later call takes over from this one. Needs the tokio runtime.
+    /// next clip through the front door tries again. A later look only points the STT at the server that is up, which
+    /// another LUCID can have moved. A later call takes over from this one. Needs the tokio runtime.
     pub(crate) fn follow_share<F>(self: &Arc<Self>, mut look: impl FnMut() -> F + Send + 'static)
     where
         F: Future<Output = Option<bool>> + Send,
@@ -75,6 +76,8 @@ impl Voice {
                             Needed::Whistle => voice.fetch_whistle().await,
                             Needed::Nothing => {}
                         }
+                    } else if needed == Needed::Server {
+                        Arc::clone(&voice.core).find_server().await;
                     }
                 }
                 sleep(LOOK_AGAIN).await;
