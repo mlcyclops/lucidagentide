@@ -144,6 +144,8 @@ generated files and compares answers and files byte for byte.
 `src/voice/on_demand.rs` has two inputs that `WhisperOnDemand` in the TypeScript does not: `keep_up(true)` holds off
 the idle stop while a share that may edit is active, and `released()`, for the group going to the other engine, ends a
 start under way, lets no new one begin and disarms the idle stop, for good. A group that comes back gets a new one.
+A server that comes up after every clip is gone and the idle wait has ended is stopped after the idle time; the
+TypeScript leaves it running until the next clip.
 
 Its test compares every call with the TypeScript's and the time of it. Clips that one start lets go on at the same
 moment are compared without regard to their order, which the two runtimes do not share.
