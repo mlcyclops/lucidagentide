@@ -36,6 +36,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # A real Node: the demo runs the vault under Node too. Without one, `bun run` puts itself on PATH as `node`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Install
         env:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
@@ -46,8 +50,9 @@ jobs:
       - name: Throwaway keychain
         run: |
           set -euo pipefail
-          security default-keychain -d user > "$RUNNER_TEMP/default-keychain.before"
-          security list-keychains -d user > "$RUNNER_TEMP/keychains.before"
+          # `security` fails when the user has no keychain yet, as in a runner's own HOME. Then nothing is put back.
+          security default-keychain -d user > "$RUNNER_TEMP/default-keychain.before" || true
+          security list-keychains -d user > "$RUNNER_TEMP/keychains.before" || true
           export HOME="$RUNNER_TEMP/keychain-home"
           mkdir -p "$HOME/Library/Preferences"
           keychain="$RUNNER_TEMP/lucid-ci.keychain-db"
@@ -62,12 +67,15 @@ jobs:
           HOME: ${{ runner.temp }}/keychain-home
           LUCID_REQUIRE_OS_VAULT: "1"
         run: bun run desktop/scripts/demo_p_vault_keys_1.ts
+      # Without a keychain, or with a locked one, macOS answers some of these with a window that nobody closes.
       - name: Keychain diagnostics (on failure)
         if: failure()
+        timeout-minutes: 2
         env:
           HOME: ${{ runner.temp }}/keychain-home
         run: |
           set +e -x
+          [ -f "$RUNNER_TEMP/lucid-ci.keychain-db" ] || exit 0
           security list-keychains -d user
           security default-keychain -d user
           security show-keychain-info "$(security default-keychain -d user | tr -d ' "')"
@@ -105,6 +113,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # A real Node: the demo runs the vault under Node too. Without one, `bun run` puts itself on PATH as `node`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Install
         run: |
           sudo apt-get update
