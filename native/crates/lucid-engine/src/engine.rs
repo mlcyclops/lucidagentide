@@ -244,7 +244,7 @@ pub enum FirstStart {
 /// that doubles from 0.5 s to 10 s. It never starts one while `old` says that another is in the way. `state` always
 /// says where the engine is, or why it is not there. When `owners` wants other owners the engine is ended and started
 /// again with them, once it says that it is not busy. When it does not come up with them, it goes on with the last ones
-/// it ran with.
+/// it ran with. `old` and `owners` stay the caller's, so that their locks outlast what it still has to end.
 ///
 /// # Errors
 /// The engine did not come up at the first try, and `first` says to give up then. This is the reason.
@@ -257,8 +257,8 @@ pub async fn supervise(
     first: FirstStart,
     what: HandOver,
     sockets: SocketFolder,
-    mut old: impl OldEngine,
-    mut owners: OwnerSwitch,
+    old: &mut impl OldEngine,
+    owners: &mut OwnerSwitch,
     state: watch::Sender<EngineState>,
     stop: impl Future<Output = ()>,
 ) -> Result<(), String> {
@@ -276,7 +276,7 @@ pub async fn supervise(
         let began = Instant::now();
         state.send_replace(EngineState::Down("it is starting".to_owned()));
         let waited = tokio::select! {
-            waited = wait_for_old(&mut old, &state) => waited,
+            waited = wait_for_old(old, &state) => waited,
             () = &mut stop => return Ok(()),
         };
         // What stands in the way of every start says nothing about the owners.
@@ -309,8 +309,8 @@ pub async fn supervise(
                     &who,
                     &table,
                     &socket,
-                    &mut old,
-                    &mut owners,
+                    old,
+                    owners,
                     &mut hold,
                     calls.as_ref(),
                     &state,
@@ -607,10 +607,10 @@ fn same_release(table: &OwnerTable, owns: &[String]) -> Result<(), String> {
 const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and the TypeScript engine are \
      from different releases, install LUCID again";
 
-/// Requests in this time are refused and not kept.
 /// Why the engine is down once its start is overdue ([`LONG_START`]): who waits for it gives up then.
 pub(crate) const OVERDUE: &str = "it does not answer yet";
 
+/// Requests in this time are refused and not kept.
 const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.
@@ -685,7 +685,7 @@ mod tests {
     }
 
     /// The reasons `supervise` gives, up to the first one that `last` accepts.
-    async fn reasons(old: Old, last: impl Fn(&str) -> bool) -> Vec<String> {
+    async fn reasons(mut old: Old, last: impl Fn(&str) -> bool) -> Vec<String> {
         let first = FirstStart::Repeat;
         let command = EngineCommand {
             program: "lucid-no-such-program".into(),
@@ -702,7 +702,7 @@ mod tests {
         let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
         let (_, wanted) = watch::channel(OwnerTable::embedded());
-        let (owners, _) = OwnerSwitch::new(&std::env::temp_dir(), wanted);
+        let (mut owners, _) = OwnerSwitch::new(&std::env::temp_dir(), wanted);
         let all = async {
             let mut all = Vec::new();
             loop {
@@ -718,7 +718,7 @@ mod tests {
         let watched = async {
             tokio::select! {
                 all = all => all,
-                _ = supervise(command, first, what, sockets, old, owners, state, std::future::pending()) => unreachable!(),
+                _ = supervise(command, first, what, sockets, &mut old, &mut owners, state, std::future::pending()) => unreachable!(),
             }
         };
         tokio::time::timeout(Duration::from_secs(300), watched)
