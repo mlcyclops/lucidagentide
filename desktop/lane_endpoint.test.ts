@@ -151,7 +151,9 @@ describe("the endpoint file", () => {
     cleanup.push(() => srv.stop(true));
     const ended = Bun.spawn([process.execPath, "-e", ""]);
     await ended.exited;
-    const other = process.ppid; // alive, and not this process
+    const running = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
+    cleanup.push(() => running.kill());
+    const other = running.pid;
     const named = async (port: number, pid: number): Promise<boolean> => {
       writeEngineEndpoint(path, port, pid);
       return namesAnotherEngine(path, pidAlive);

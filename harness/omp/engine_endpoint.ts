@@ -63,7 +63,7 @@ export function readEnginePort(path: string | undefined): number | null {
 }
 
 /** Whether the file names another engine that runs: its pid lives and is not this process's, and its port accepts a
- *  connection within a second. Both, since the pid can be another program's by now, and nobody answers the lanes on a
+ *  connection within 5 s (a refused one says so at once). Both, since the pid can be another program's by now, and nobody answers the lanes on a
  *  dead port. A busy engine still accepts. `alive` is pidAlive of desktop/engine_discovery.ts, handed in because the
  *  lanes' omp extensions load this module. */
 export async function namesAnotherEngine(path: string, alive: (pid: number) => boolean): Promise<boolean> {
@@ -73,7 +73,7 @@ export async function namesAnotherEngine(path: string, alive: (pid: number) => b
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const socket = connect({ host: "127.0.0.1", port: e.port });
   const end = (accepted: boolean): void => { socket.destroy(); resolve(accepted); };
-  socket.setTimeout(1000, () => end(false));
+  socket.setTimeout(5000, () => end(false));
   socket.once("connect", () => end(true));
   socket.once("error", () => end(false));
   return promise;
