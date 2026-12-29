@@ -50,3 +50,8 @@ jobs:
       - name: Rust and TypeScript, each as the owner of the other
         working-directory: native
         run: cargo test -p lucid-settings --locked --test two_languages -- --include-ignored --test-threads=1
+      # The tests use socket files and `env`, so they exist on Unix only.
+      - name: The real engine as owner behind lucid-engine-rs
+        if: runner.os == 'Linux'
+        working-directory: native
+        run: cargo test -p lucid-engine --locked --test settings_link -- --ignored --test-threads=1
