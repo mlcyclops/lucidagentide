@@ -8,6 +8,9 @@
 //! why and pass, except with `LUCID_BOTH_PROGRAMS` set, where they fail.
 #![cfg(unix)]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -782,10 +785,8 @@ fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engin
 
 /// An executable script of `world`.
 fn script(world: &World, name: &str, text: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let file = world.root.join(name);
-    std::fs::write(&file, text).expect("script");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    exec_file::executable(&file, text);
     file
 }
 
@@ -896,24 +897,19 @@ echo planted 2>/dev/null > '{in_engine}'
 #[cfg(target_os = "linux")]
 #[test]
 fn the_folder_of_a_program_outside_the_home_folder_and_the_workspace_is_not_shown_to_omp() {
-    use std::os::unix::fs::PermissionsExt;
     let world = World::new("beside");
     // Under `/tmp`, which a sandbox has one of its own of: it is seen inside only when it is mounted.
     let elsewhere = PathBuf::from(format!("/tmp/lucid-run-beside-{}", std::process::id()));
     std::fs::create_dir_all(&elsewhere).expect("folder");
     let (python, beside) = (elsewhere.join("python"), elsewhere.join("beside"));
-    std::fs::copy(FAKE_SIDECAR, &python).expect("copy");
+    exec_file::executable(&python, std::fs::read(FAKE_SIDECAR).expect("sidecar"));
     std::fs::write(&beside, "not for omp").expect("file");
     let omp = world.root.join("omp-that-looks");
     let script = format!(
         "#!/bin/sh\nif [ -r '{}' ]; then echo beside=read; else echo beside=absent; fi\n",
         beside.display()
     );
-    std::fs::write(&omp, script).expect("omp");
-    for file in [&python, &omp] {
-        let mode = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(file, mode).expect("mode");
-    }
+    exec_file::executable(&omp, script);
     let out = world
         .lucid()
         .args(["-p", "hi"])

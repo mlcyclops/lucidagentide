@@ -6,6 +6,9 @@
 //! the built `lucid` in its place with a block of its own.
 #![cfg(target_os = "linux")]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::ffi::CString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -145,7 +148,10 @@ fn an_environment_that_can_be_read_two_ways_starts_nothing() {
     }
     // A program that may be run and not read cannot open its own files of `/proc`.
     let copy = world.root.join("lucid-run-only");
-    std::fs::copy(env!("CARGO_BIN_EXE_lucid"), &copy).expect("copy");
+    exec_file::executable(
+        &copy,
+        std::fs::read(env!("CARGO_BIN_EXE_lucid")).expect("lucid"),
+    );
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o111)).expect("mode");
     world.program = copy.display().to_string();
     for args in starts {

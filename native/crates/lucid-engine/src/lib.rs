@@ -28,6 +28,9 @@
 pub mod bundled;
 pub mod compare;
 pub mod engine;
+#[cfg(all(test, unix))]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 mod health;
 pub mod incidents;
 pub mod internal;

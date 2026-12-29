@@ -8,6 +8,9 @@
 //! there.
 #![cfg(unix)]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -130,12 +133,17 @@ impl Bench {
     /// A program that leaves a mark and runs its arguments.
     fn wrapper(&self, file: &str) {
         let marks = text(&self.root.join("marks"));
-        self.write(
+        self.program(
             file,
             &format!("#!/bin/sh\necho {file} >> '{marks}'\nexec \"$@\"\n"),
         );
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(self.root.join(file), mode).expect("chmod");
+    }
+
+    /// An executable file at `file`.
+    fn program(&self, file: &str, content: &str) {
+        let path = self.root.join(file);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        exec_file::executable(path, content);
     }
 
     fn write(&self, file: &str, content: &str) {
@@ -181,12 +189,10 @@ impl Bench {
         for name in ["bun", "omp", "python3"] {
             let program = format!("ws/node_modules/.bin/{name}");
             let marks = text(&self.root.join("marks"));
-            self.write(
+            self.program(
                 &program,
                 &format!("#!/bin/sh\necho bin/{name} >> '{marks}'\n"),
             );
-            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-            fs::set_permissions(self.root.join(program), mode).expect("chmod");
         }
         for place in ["ws/.omp", "home/.omp/agent"] {
             for file in [

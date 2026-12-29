@@ -3,7 +3,7 @@
 
 // The other process of settings_path.test.ts. One command per line on stdin, one answer per line on stdout.
 //   owner    prints its port, then serves the route. "save <key> <value>", "hold", "release <key> <value>", "effects",
-//            "write <name> <n>", "slow <ms>" (the write of the .bak file takes that long)
+//            "write <name> <n>", "lapse" (the next write of the .bak file moves the clock past every open change)
 //   writer   a sender. "write <n>", "error"
 //   env      prints what a child of a taking-part engine can do, and what one gets that is started without `env`
 
@@ -33,6 +33,7 @@ const mode = process.argv[2];
 const commands: Record<string, (args: string[]) => string | Promise<string>> = {};
 if (mode === "owner") {
   const effects: string[] = [];
+  const clock = Date.now;
   let held: GuiSettings | null = null;
   configureSettingsPath({ role: "owner", token });
   onSettingsChanged((e) => { effects.push([...e].sort().join("+")); });
@@ -42,9 +43,10 @@ if (mode === "owner") {
     hold: () => { held = load(); return "held"; },
     release: ([k, v]: string[]) => { put(held!, k!, v); return "saved"; },
     effects: () => effects.splice(0).join(" "),
-    slow: ([ms]: string[]) => {
-      _setSettingsIoForTest({ renameSync: (from, to) => { if (String(to).endsWith(".bak")) Bun.sleepSync(Number(ms)); renameSync(from, to); } });
-      return "slow";
+    lapse: () => {
+      Date.now = clock;
+      _setSettingsIoForTest({ renameSync: (from, to) => { if (String(to).endsWith(".bak")) Date.now = () => clock() + 3_600_000; renameSync(from, to); } });
+      return "lapse";
     },
     // Loaded before it gives way to the requests, saved after: what arrives in between must survive.
     write: async ([name, n]: string[]) => {

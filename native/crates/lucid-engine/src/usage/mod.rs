@@ -542,18 +542,14 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_child_gets_no_token_of_this_program() {
-        use std::os::unix::fs::PermissionsExt as _;
         let home = Folder::new();
         let bin = home.0.join(".bun").join("bin");
         fs::create_dir_all(&bin).expect("made");
         let seen = home.0.join("env");
-        fs::write(
+        crate::exec_file::executable(
             bin.join("omp"),
             format!("#!/bin/sh\nenv > '{}'\n", seen.display()),
-        )
-        .expect("written");
-        fs::set_permissions(bin.join("omp"), fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        );
         let env = [
             ("PATH", "/bin:/usr/bin"),
             ("LUCID_MAIN_TOKEN", "a"),

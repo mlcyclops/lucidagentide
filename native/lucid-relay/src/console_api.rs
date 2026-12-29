@@ -1414,6 +1414,10 @@ impl ConsoleApi {
     /// reported), which the relay accepts only when it holds that much: until then it stays in failover (12.2). False
     /// when a request failed; `sync_tick` tries again.
     pub fn sync(&self, link: &dyn FleetLink, relay: &str, now: i64) -> bool {
+        // one delivery per relay at a time, held until the outcome is recorded: the next one starts from what this one
+        // forgot
+        let gate = self.sending.lock().entry(relay.to_string()).or_default().clone();
+        let _one = gate.lock();
         let done = self.sync_once(link, relay, now);
         // a relay that left is synced again by its next `welcome`
         let settled = done || !link.connected(relay);
@@ -1431,8 +1435,6 @@ impl ConsoleApi {
     }
 
     fn sync_once(&self, link: &dyn FleetLink, relay: &str, now: i64) -> bool {
-        let gate = self.sending.lock().entry(relay.to_string()).or_default().clone();
-        let _one = gate.lock();
         let unknown = matches!(self.inner.lock().relays.get(relay), Some(RelayApi::Unknown));
         // API-1d 2.4 (R6-10): a spokes relay takes its bound orgs right after `welcome`, before `api-heads`, so an org
         // unbound while it was away is dropped before any other request; a failure leaves the catch-up incomplete
@@ -1472,6 +1474,8 @@ impl ConsoleApi {
             match inner.relays.get(relay) {
                 // API-1d 5.1: a spokes relay waits for a map that lists it; until then nothing of that org is sent
                 Some(RelayApi::Heads(h)) => h.keys().filter(|org| !spokes || Self::spokes_listed(&inner, relay, org)).cloned().collect(),
+                // a new welcome or binding forgot the heads meanwhile: nothing to report, the next sync asks again
+                Some(RelayApi::Unknown) => return false,
                 _ => Vec::new(),
             }
         };
@@ -2940,18 +2944,47 @@ mod tests {
         fn close(&self, _relay: &str, _code: u16) {}
     }
 
+    /// A channel with something happening on the console meanwhile: the closure hears each op before it is answered,
+    /// and `connected` when the console asks whether the relay is still there.
+    struct Meanwhile(Arc<dyn FleetLink>, Box<dyn Fn(&str) + Send + Sync>);
+
+    impl FleetLink for Meanwhile {
+        fn request(&self, relay: &str, op: &str, body: Value, timeout_ms: u64) -> Result<Value, LinkError> {
+            (self.1)(op);
+            self.0.request(relay, op, body, timeout_ms)
+        }
+        fn event(&self, relay: &str, op: &str, body: Value) -> bool {
+            self.0.event(relay, op, body)
+        }
+        fn connected(&self, relay: &str) -> bool {
+            (self.1)("connected");
+            self.0.connected(relay)
+        }
+        fn close(&self, relay: &str, code: u16) {
+            self.0.close(relay, code);
+        }
+    }
+
     fn vault() -> Arc<dyn VaultLock> {
         Arc::new(Mutex::new(MemVault::default()))
     }
 
+    /// Waits for what a delivery thread does. The condition is the verdict; the minute only ends a hung test, so a busy
+    /// machine is not a failure.
     fn wait_for(f: impl Fn() -> bool) -> bool {
-        for _ in 0..300 {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < end {
             if f() {
                 return true;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         f()
+    }
+
+    /// Waits until no delivery thread of `api` is left: each holds a clone of it while it runs.
+    fn settled(api: &Arc<ConsoleApi>) -> bool {
+        wait_for(|| Arc::strong_count(api) == 1)
     }
 
     fn one(d: &Path, log: &Arc<Logger>) -> (Arc<FakeRelay>, Arc<dyn FleetLink>) {
@@ -3359,6 +3392,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The next sync of a relay may not start while a failed one has not yet recorded what it forgot.
+    #[test]
+    fn a_failed_catch_up_is_recorded_before_the_relays_next_sync() {
+        let d = temp("sync-recorded");
+        let (log, _) = logger();
+        let (relay, link) = one(&d, &log);
+        let api = Arc::new(ConsoleApi::open(Some(&d.join("console")), log, vault()));
+        api.on_welcomed(RELAY);
+        assert!(api.sync(&*link, RELAY, NOW));
+        api.append(None, "acme", "client_suspend", json!(CLIENT), None, NOW).unwrap();
+        *relay.lose_answer.lock() = true;
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let (seen, console) = (held.clone(), api.clone());
+        let watched = Meanwhile(link, Box::new(move |op| {
+            if op == "connected" {
+                let gate = console.sending.lock().get(RELAY).unwrap().clone();
+                seen.lock().push(gate.try_lock().is_none());
+            }
+        }));
+        assert!(!api.sync(&watched, RELAY, NOW));
+        assert_eq!(*held.lock(), [true], "the relay's delivery gate is still held");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A `welcome` that arrives while a catch-up runs forgets the heads: that catch-up cannot say what the relay holds,
+    /// so it sends no `api-synced` and the next sync starts over.
+    #[test]
+    fn a_welcome_during_a_catch_up_ends_it_without_api_synced() {
+        let d = temp("sync-welcome");
+        let (log, _) = logger();
+        let (relay, link) = one(&d, &log);
+        let api = Arc::new(ConsoleApi::open(Some(&d.join("console")), log, vault()));
+        api.on_welcomed(RELAY);
+        api.append(None, "acme", "client_suspend", json!(CLIENT), None, NOW).unwrap();
+        let console = api.clone();
+        let welcomed = Meanwhile(link.clone(), Box::new(move |op| {
+            if op == "api-features" {
+                console.on_welcomed(RELAY);
+            }
+        }));
+        assert!(!api.sync(&welcomed, RELAY, NOW));
+        assert!(!relay.sent.lock().iter().any(|(op, _)| op == "api-synced"));
+        assert!(api.needs_sync(RELAY));
+        assert!(api.sync(&*link, RELAY, NOW));
+        assert_eq!(relay.store.lock().head("acme").1, 1);
+        assert!(relay.caught_up());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Revision 4 2.3 item 3: a relay that answers `api-features` with version 2 opens the gate; its rollback to an
     /// older build closes it at once (`api.relay-outdated`), and the relay gets no version 2 map after that.
     #[test]
@@ -3440,7 +3522,7 @@ mod tests {
         assert_eq!(old.ops(), ["api-heads"]);
         assert!(!api.needs_sync(RELAY));
         api.append(Some(link.clone()), "acme", "scrape_deny", json!("c".repeat(64)), None, NOW).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(settled(&api));
         assert_eq!(old.ops(), ["api-heads"], "no api op until it reconnects");
         api.on_welcomed(RELAY);
         assert!(api.needs_sync(RELAY), "a reconnect asks again");
@@ -3659,7 +3741,7 @@ mod tests {
         };
         assert!(wait_for(|| mine.store.lock().head(org).0 == vm.seq), "the relay of the org pinned it");
         assert!(wait_for(|| theirs.ops().contains(&"api-heads".to_string())));
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(settled(&api));
         assert!(!theirs.ops().iter().any(|o| o == "api-map" || o == "api-pseudonym-key"), "{:?}", theirs.ops());
         assert_eq!(mine.ops().iter().filter(|o| *o == "api-map").count(), 1);
         let _ = std::fs::remove_dir_all(&d);
@@ -4145,7 +4227,7 @@ mod tests {
         // nothing left: the next minute asks nothing
         relay.sent.lock().clear();
         api.audit_tick(link.clone(), now_s());
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(settled(&api));
         assert!(relay.ops().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -4261,8 +4343,8 @@ mod tests {
         assert!(!again.spokes_bind(Some(link.clone()), RELAY, "acme", false, NOW).unwrap());
         assert_eq!(ConsoleApi::open(Some(&d.join("console")), log, vault()).spokes_bound(RELAY), ["beta"]);
         *relay.up.lock() = true;
-        // let the bind threads of `api` settle, then watch the reconnect alone
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        // let the bind threads of `api` end, then watch the reconnect alone
+        assert!(settled(&api));
         relay.sent.lock().clear();
         again.on_welcomed(RELAY);
         assert!(again.needs_sync(RELAY), "a spokes relay with nothing else to send still gets api-orgs");

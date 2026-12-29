@@ -17,6 +17,9 @@
 mod boot;
 mod calls;
 mod dialogs;
+#[cfg(all(test, unix))]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 mod frameless;
 mod packaged;
 mod prefs;

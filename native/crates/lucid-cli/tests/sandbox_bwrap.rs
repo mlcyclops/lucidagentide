@@ -7,6 +7,9 @@
 //! sandbox, except with `CI` set, where they fail.
 #![cfg(target_os = "linux")]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -262,7 +265,6 @@ fn a_running_program_reaches_nothing_in_the_engine_folder() {
 // one the caller asks to keep read-only or one a link in the home folder leads to.
 #[test]
 fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
-    use std::os::unix::fs::PermissionsExt;
     let Some(resolution) = bwrap() else { return };
     let root = PathBuf::from(format!("/tmp/lucid-cli-bwrap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -271,13 +273,10 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
     }
     let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
     // The program builds the path itself: a path among the arguments is mounted, on both sides.
-    std::fs::write(
+    exec_file::executable(
         at("home/bin/omp"),
         "#!/bin/sh\nexec cat \"${0%/home/bin/omp}/$1\"\n",
-    )
-    .expect("write");
-    std::fs::set_permissions(at("home/bin/omp"), std::fs::Permissions::from_mode(0o755))
-        .expect("executable");
+    );
     std::fs::write(at("sibling/secret"), "secret").expect("write");
     std::fs::write(at("kept/secret"), "secret").expect("write");
     std::os::unix::fs::symlink(at("sibling"), at("home/link")).expect("link");
@@ -315,16 +314,14 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
 // that third one is shown, as in the TypeScript, so the program is not found by its name.
 #[test]
 fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let Some(resolution) = bwrap() else { return };
     let root = scratch("linked-out");
     for dir in ["home", "disk/bin", "other", "ws"] {
         std::fs::create_dir_all(root.join(dir)).expect("folder");
     }
     let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
-    std::fs::write(at("other/omp"), "#!/bin/sh\nexit 0\n").expect("write");
-    std::fs::set_permissions(at("other/omp"), std::fs::Permissions::from_mode(0o755))
-        .expect("executable");
+    exec_file::executable(at("other/omp"), "#!/bin/sh\nexit 0\n");
     symlink(at("other/omp"), at("disk/bin/omp")).expect("link");
     symlink(at("disk/bin"), at("home/bin")).expect("link");
     let ctx = SandboxCtx {

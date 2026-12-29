@@ -6,6 +6,10 @@
 #![allow(dead_code, reason = "shared helpers: each test crate uses a subset")]
 #![expect(clippy::unwrap_used, unreachable_pub, reason = "test helpers")]
 
+#[cfg(unix)]
+#[path = "../../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -113,12 +117,11 @@ pub fn commit_file(repo: &Path) -> String {
 /// An executable shell script.
 pub fn script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    let text = format!("#!/bin/sh\n{body}\n");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    exec_file::executable(path, text);
+    #[cfg(not(unix))]
+    fs::write(path, text).unwrap();
 }
 
 /// `p` as a shell and a git config take it.
