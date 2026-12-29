@@ -1530,7 +1530,8 @@ fn a_start_given_up_while_the_host_is_in_launch_goes_no_further() {
 fn cancel_and_the_total_limit_hold_while_the_process_starts() {
     let bench = Bench::new(&json!({ "initialize": "hang" }), &json!({}));
     let limits = Limits {
-        handshake: Duration::from_secs(8),
+        // Longer than the limit below: a question that waits for the start to end is too late.
+        handshake: Duration::from_secs(60),
         total: Duration::from_millis(1500),
         ..Limits::default()
     };
