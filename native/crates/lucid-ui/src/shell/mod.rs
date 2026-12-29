@@ -521,6 +521,7 @@ impl Shell {
         }
         let covered = self.nav.overlay().is_some()
             || self.floating.is_some()
+            || self.old.is_some()
             || self.prompt.is_some()
             || self.frame.search.is_open()
             || form(self.nav.main()) == Form::Full

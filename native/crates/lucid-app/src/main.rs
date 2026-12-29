@@ -449,9 +449,11 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
 fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
     while !ending.load(Ordering::SeqCst) {
         std::thread::sleep(LIVENESS_EVERY);
-        let news = run
-            .try_lock()
-            .is_ok_and(|mut r| r.is_down() == engine.is_running() || r.has_notice());
+        let news = run.try_lock().is_ok_and(|mut r| {
+            let up = engine.is_running();
+            // Only the running shell takes what there is to tell: any other screen stays at rest.
+            r.is_down() == up || up && r.has_news()
+        });
         if news {
             engine.wake();
         }

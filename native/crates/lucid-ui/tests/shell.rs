@@ -293,6 +293,7 @@ impl Engine for Busy {
             "/api/settings" => r#"{"ok":true,"data":{"whatsNewSeen":"1.0.0","role":"developer"}}"#,
             "/api/build-info" => r#"{"ok":true,"data":{"version":"1.0.0"}}"#,
             "/api/auth" => r#"{"ok":true,"data":{}}"#,
+            "/api/left-out" => r#"{"ok":true,"data":{"items":[]}}"#,
             "/api/workspace" => {
                 r#"{"ok":true,"data":{"current":"/w","name":"w","isGit":true,"recent":[]}}"#
             }

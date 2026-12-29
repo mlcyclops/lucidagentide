@@ -7,7 +7,8 @@
 //!
 //! Data: lanes come from the Fleet area's own status poll; Main's folder and the recents from
 //! `GET /api/workspace`, Main's busy flag from `GET /api/session/busy`, both every 2.5 s while
-//! the rail shows Agents. The list lives in egui memory under the TS storage key.
+//! the rail shows Agents, every 15 s while no turn runs. The list lives in egui memory under the
+//! TS storage key.
 
 mod art;
 mod geom;

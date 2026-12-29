@@ -813,9 +813,9 @@ impl EngineRun {
         self.exited() || self.is_between_engines()
     }
 
-    /// [`Self::take_notice`] has something.
-    pub(crate) fn has_notice(&self) -> bool {
-        self.notice.is_some()
+    /// [`Self::take_notice`] or [`Self::take_message`] has something.
+    pub(crate) fn has_news(&self) -> bool {
+        self.notice.is_some() || new_message(&mut self.heard.clone(), &self.sup.door()).is_some()
     }
 
     /// What the user should be told, once.

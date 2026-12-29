@@ -162,8 +162,8 @@ fn number(prefs: &dyn UiPrefs, key: &str) -> Option<f32> {
 /// Which reads [`Frame::poll`] still has to send.
 #[derive(Debug, Default, Clone, Copy)]
 struct Owed {
-    /// `/api/memory` and `/api/security`.
-    dashboards: bool,
+    memory: bool,
+    security: bool,
     model: bool,
 }
 
@@ -259,14 +259,12 @@ impl Frame {
             };
             if seen.due(ui, self.last_poll, every) {
                 self.last_poll = Some(now);
-                self.owed.dashboards = true;
+                self.owed.memory = true;
+                self.owed.security = true;
                 self.beat += 1;
             }
-            if self.owed.dashboards && !self.memory.pending() && !self.security.pending() {
-                self.owed.dashboards = false;
-                again(&mut self.memory, ctx);
-                again(&mut self.security, ctx);
-            }
+            send_owed(&mut self.owed.memory, &mut self.memory, ctx);
+            send_owed(&mut self.owed.security, &mut self.security, ctx);
             let ask = match self.model_poll {
                 None => seen != Seen::Hidden,
                 Some(_) if self.warm == 0 || self.warm > WARM_TRIES => false,
@@ -276,10 +274,7 @@ impl Frame {
                 self.model_poll = Some(now);
                 self.owed.model = true;
             }
-            if self.owed.model && !self.model.pending() {
-                self.owed.model = false;
-                again(&mut self.model, ctx);
-            }
+            send_owed(&mut self.owed.model, &mut self.model, ctx);
             self.memory.land(ctx);
             if self.security.land(ctx) {
                 self.awaiting = awaiting(&self.security);
@@ -490,10 +485,14 @@ impl Frame {
     }
 }
 
-/// Asks again; the first read is [`Fetch::land`]'s, and one in flight is never replaced.
-fn again(read: &mut Fetch, ctx: &AreaCtx<'_>) {
-    if !read.pending() && *read.state() != Load::Idle {
-        read.reload(ctx);
+/// Sends the read that is owed once none of its own is under way: one in flight is never replaced, and
+/// another read that never answers does not hold it back. The first read is [`Fetch::land`]'s.
+fn send_owed(owed: &mut bool, read: &mut Fetch, ctx: &AreaCtx<'_>) {
+    if *owed && !read.pending() {
+        *owed = false;
+        if *read.state() != Load::Idle {
+            read.reload(ctx);
+        }
     }
 }
 
