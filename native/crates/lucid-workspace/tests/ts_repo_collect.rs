@@ -20,6 +20,7 @@ use lucid_workspace::repo_activity::{
     AnnexOptions, PrStatus, RemoteRef, parse_remote_url, remote_address, render_repo_activity_annex,
 };
 use lucid_workspace::repo_collect::*;
+#[cfg(unix)]
 use lucid_workspace::report_copy::ReportCopies;
 use report::*;
 
@@ -775,6 +776,7 @@ fn char_repo_collect_no_git_fetches_missing_objects_on_its_own() {
 }
 
 /// The repositories in the copies' folder `folder`, sorted: the copies and the empty one.
+#[cfg(unix)]
 fn repositories_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder)
         .unwrap()

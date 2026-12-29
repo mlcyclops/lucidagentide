@@ -1,12 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The collector beside the original desktop/repo_collect.ts (`bun` live with
-// native/fixtures/lucid-workspace/repo_collect_ts.ts) over one set of generated repositories, with a
-// fake `ssh` as their remote and a stand-in `gh`: the same activities, audit events and picker. Each
-// side keeps its report copies in a folder of its own.
+//! The collector beside the original `desktop/repo_collect.ts` (`bun` live with
+//! `native/fixtures/lucid-workspace/repo_collect_ts.ts`) over one set of generated repositories, with
+//! a fake `ssh` as their remote and a stand-in `gh`: the same activities, audit events and picker.
+//! Each side keeps its report copies in a folder of its own.
 #![cfg(unix)]
-#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 #![expect(clippy::unwrap_used, reason = "test helpers")]
 mod common;
 #[path = "common/report.rs"]
