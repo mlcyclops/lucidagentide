@@ -70,7 +70,7 @@ pub fn overrides(state: &Path) -> io::Result<Overrides> {
 /// The stored file cannot be read, or the new one cannot be written.
 pub fn set_overrides(state: &Path, off: &Overrides) -> io::Result<bool> {
     fs::create_dir_all(state)?;
-    let _lock = lock::writer(state, "skills", LOCK_WAIT)?;
+    let _lock = lock::writer(state, lock::SKILLS_WRITE, LOCK_WAIT)?;
     if *off == overrides(state)? {
         return Ok(false);
     }
