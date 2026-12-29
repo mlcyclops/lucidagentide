@@ -7178,6 +7178,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
 - **stubbed:** not run on a packaged build with a really locked keyring.
 - **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
+## P-SANDBOX.22 follow-up (ADR-0827 amendment 1): old grant rows LUCID no longer allows stay revocable
+- **shipped (2026-12-21):** the boot import of the old `~/.omp` grant list no longer drops rows `refuseGrantPath` refuses (for example a folder that holds the data root, which an older build allowed); they are imported unconfirmed and `revokeOnly`, never launched, with their own panel sentence and Revoke. At most 256 rows are imported (the rest logged by path). Revoke checks the folder first (`--check-acl`) and rewrites no DACL when the folder is gone or carries no ACE.
+- **stubbed:** not run on an installed build; the demo (`demo_p_sandbox_22.mjs`) is updated for three imported rows.
+- **next:** verify an upgrade over a real old list with a granted `%APPDATA%` row on a packaged build, and revoke it.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
