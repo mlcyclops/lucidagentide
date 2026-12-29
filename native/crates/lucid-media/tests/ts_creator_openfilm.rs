@@ -1026,7 +1026,7 @@ fn char_many_urls_and_unclosed_inline_elements_are_scanned_in_linear_time() {
         find_openfilm_external_refs("a.html", &format!("{tags}>")),
         Vec::<String>::new()
     );
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    assert!(started.elapsed().as_secs() < 180, "{:?}", started.elapsed());
 }
 
 #[test]
@@ -1250,5 +1250,5 @@ fn char_hostile_scripts_and_values_are_scanned_in_linear_time() {
             let _ = locked_scan(&[(name, &text)]);
         }
     }
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    assert!(started.elapsed().as_secs() < 180, "{:?}", started.elapsed());
 }

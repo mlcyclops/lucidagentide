@@ -14,9 +14,11 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use lucid_models::engine_discovery::{
-    EngineDiscovery, EngineNonceRecord, discovery_path, write_discovery,
+    EngineDiscovery, EngineNonceRecord, discovery_dir, discovery_path, engine_files_dir,
+    prepare_discovery_dir, write_discovery,
 };
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -137,6 +139,13 @@ fn own_lines(out: &Output) -> Vec<String> {
 fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_arguments_last() {
     let world = World::new("session");
     let (repo, project) = (repo(), world.dir("project"));
+    // The bytes the TypeScript launcher wrote for `lucid tui`, as the exporter recorded them.
+    let golden: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/lucid-cli/run/session_old_word.json"
+    ))
+    .expect("golden file");
+    let notice = golden["stderr"][0].as_str().expect("the notice");
+    let mut bare_args = None;
     for word in [&[][..], &["session"], &["tui"]] {
         let out = world
             .lucid()
@@ -147,8 +156,14 @@ fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_
             .output()
             .expect("run lucid");
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-        assert_eq!(own_lines(&out), Vec::<String>::new());
+        let said = if word == ["tui"] { &[notice][..] } else { &[] };
+        assert_eq!(own_lines(&out), said);
+        if word == ["tui"] {
+            let line = format!("{notice}\n");
+            assert!(out.stderr.starts_with(line.as_bytes()), "before the start");
+        }
         let seen = Seen::of(&out);
+        assert_eq!(&seen.args, bare_args.get_or_insert(seen.args.clone()));
         assert_eq!(
             seen.args[..4],
             [
@@ -728,8 +743,10 @@ fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engin
         },
         token: "secret".to_owned(),
     };
-    let data = world.root.join("data");
-    write_discovery(&discovery_path(&data, port), &found).expect("discovery file");
+    let data = world.dir("data");
+    let folder =
+        prepare_discovery_dir(Some(&data), &world.root.join("home")).expect("token folder");
+    write_discovery(&discovery_path(&folder, port), &found).expect("discovery file");
     let run = |args: &[&str]| {
         world
             .lucid()
@@ -759,6 +776,118 @@ fn an_engine_with_an_unseen_process_ends_the_session_with_exit_1_unless_no_engin
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(Seen::of(&out).last(2), ["-p", "hi"]);
     assert_eq!(own_lines(&out), Vec::<String>::new());
+}
+
+// ---- The folder of the engines' token files. ----
+
+/// An executable script of `world`.
+fn script(world: &World, name: &str, text: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let file = world.root.join(name);
+    std::fs::write(&file, text).expect("script");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    file
+}
+
+// A session that runs while an engine publishes does not read the token file, and what it writes into the folder
+// is neither on the disk nor there for the next session.
+#[test]
+fn a_token_file_published_while_a_session_runs_is_not_there_for_it() {
+    let world = World::new("engine-folder");
+    let (data, home) = (world.dir("data"), world.root.join("home"));
+    let engine = engine_files_dir(&home);
+    let key = discovery_dir(Some(&data), &home);
+    let port = 1;
+    let token = discovery_path(&key, port);
+    let (started, published) = (
+        world.root.join("project/started"),
+        world.root.join("project/published"),
+    );
+    let planted = [key.join("planted"), engine.join("planted")];
+    let [in_key, in_engine] = planted.each_ref().map(|p| p.display());
+    let there = format!(
+        "if [ -e '{in_key}' ] || [ -e '{in_engine}' ]; then echo planted=there; else echo planted=absent; fi"
+    );
+    let first = script(
+        &world,
+        "omp-that-reads-and-plants",
+        &format!(
+            r"#!/bin/sh
+: > '{started}'
+n=0
+until [ -e '{published}' ]; do n=$((n+1)); [ $n -gt 2000 ] && exit 3; sleep 0.01; done
+if cat '{token}' >/dev/null 2>&1; then echo token=read; else echo token=absent; fi
+mkdir -p '{key}' 2>/dev/null
+echo planted 2>/dev/null > '{in_key}'
+echo planted 2>/dev/null > '{in_engine}'
+{there}
+",
+            started = started.display(),
+            published = published.display(),
+            token = token.display(),
+            key = key.display(),
+        ),
+    );
+    let second = script(&world, "omp-that-looks", &format!("#!/bin/sh\n{there}\n"));
+    let lucid = |omp: &PathBuf| {
+        let mut cmd = world.lucid();
+        cmd.args(["-p", "hi"])
+            .env("LUCID_OMP_ONLY", omp)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    };
+
+    let mut session = lucid(&first).spawn().expect("run lucid");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !started.exists() {
+        if session.try_wait().expect("wait").is_some() || Instant::now() > end {
+            let _ = session.kill();
+            let out = session.wait_with_output().expect("output");
+            panic!("omp did not start: {}", text(&out.stderr));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let found = EngineDiscovery {
+        record: EngineNonceRecord {
+            pid: std::process::id(),
+            port,
+            nonce: NONCE.to_owned(),
+            version: "test".to_owned(),
+            flavor: "lucid".to_owned(),
+            started_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        },
+        token: "secret".to_owned(),
+    };
+    prepare_discovery_dir(Some(&data), &home).expect("token folder");
+    write_discovery(&token, &found).expect("discovery file");
+    std::fs::write(&published, "").expect("marker");
+    let out = session.wait_with_output().expect("wait");
+    let stderr = text(&out.stderr);
+    if stderr.contains("exec is NOT runtime-isolated") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no sandbox on a CI machine: {stderr}"
+        );
+        println!("skipped: {stderr}");
+        return;
+    }
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        text(&out.stdout),
+        "token=absent\nplanted=absent\n",
+        "{stderr}"
+    );
+    assert_eq!(planted.each_ref().map(|p| p.exists()), [false, false]);
+
+    let out = lucid(&second).output().expect("run lucid");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "planted=absent\n",
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 // ---- What the sandbox shows of the folders of the programs a start trusted. ----

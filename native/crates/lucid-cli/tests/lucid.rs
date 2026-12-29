@@ -27,6 +27,34 @@ fn repo() -> String {
     root.to_string_lossy().into_owned()
 }
 
+/// `lucid` with no Bun beside its repo, where an install ships one (`<repo>/../runtimes/bun`). A dev build takes
+/// its checkout for its repo, so a Bun the checkout has there is hidden from this one program by an empty folder
+/// mounted over `runtimes`. `None`, outside CI only, when there is one and nothing here can mount for one program.
+fn lucid_without_a_bun_beside() -> Option<Command> {
+    let runtimes = PathBuf::from(repo()).join("../runtimes");
+    if !runtimes.join("bun").is_file() {
+        return Some(lucid());
+    }
+    let bwrap_works = cfg!(target_os = "linux")
+        && Command::new("/usr/bin/bwrap")
+            .args(["--ro-bind", "/", "/", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|s| s.success());
+    if !bwrap_works {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "a Bun lies beside the checkout of a CI machine and cannot be hidden from lucid"
+        );
+        return None;
+    }
+    let mut cmd = Command::new("/usr/bin/bwrap");
+    cmd.args(["--dev-bind", "/", "/", "--tmpfs"])
+        .arg(runtimes.canonicalize().expect("runtimes folder"))
+        .arg(env!("CARGO_BIN_EXE_lucid"))
+        .env_remove("LUCID_BUN_BIN");
+    Some(cmd)
+}
+
 /// A fresh empty folder, with its links resolved as `pwd -P` prints it.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lucid-cli-{name}-{}", std::process::id()));
@@ -82,8 +110,14 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
 
 #[test]
 fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
+    let Some(mut cmd) = lucid_without_a_bun_beside() else {
+        eprintln!(
+            "skipped: a Bun lies beside the checkout, and only bubblewrap can hide it from lucid"
+        );
+        return;
+    };
     let empty = scratch("no-bun");
-    let out = lucid()
+    let out = cmd
         .arg("herd")
         .env("PATH", &empty)
         .output()

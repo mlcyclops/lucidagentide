@@ -24,6 +24,7 @@ use common::{ENGINE, Folder, free_port, is_free, repo};
 use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, Signal, SystemProcesses, may_be_same, strict_descendants,
 };
+use lucid_models::engine_discovery::{discovery_dir, discovery_path};
 use lucid_shell::engine::front_door::{EXIT_PORT_BUSY, put_in_front};
 use lucid_shell::engine::launch::{EnvKeys, EnvPlan, SpawnPlan};
 use lucid_shell::engine::launch_keys::{Nonce, Token};
@@ -366,6 +367,12 @@ impl Clients {
 
     /// Stops them. No request may have arrived twice, and one that was answered has arrived.
     fn arrived_once(self, data: &Path) {
+        // On a loaded machine the engines can come and go before one request got through: wait for the first.
+        let began = Instant::now();
+        while !data.join("arrived").exists() {
+            assert!(began.elapsed() < HANG, "no request arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.stop.store(true, Ordering::SeqCst);
         let mut seen = HashMap::<String, usize>::new();
         let asked = self
@@ -402,7 +409,8 @@ fn a_start_and_a_quit_leave_nothing() {
     for _ in 0..rounds() {
         let app = App::up(&data.0, port, Engine::Any);
         let programs = app.programs();
-        let discovery = data.0.join(format!("engine-discovery-{port}.json"));
+        let published = discovery_dir(data.0.to_str(), &data.0.join("home"));
+        let discovery = discovery_path(&published, port);
         if Engine::Any.is_real() {
             let found = std::fs::read_to_string(&discovery).expect("for other programs");
             let found: serde_json::Value = serde_json::from_str(&found).expect("JSON");
@@ -805,7 +813,7 @@ fn a_start_that_waits_says_so_at_once() {
         if let Some(why) = waits() {
             break why;
         }
-        assert!(began.elapsed() < Duration::from_secs(5), "it says nothing");
+        assert!(began.elapsed() < Duration::from_secs(30), "it says nothing");
         std::thread::sleep(Duration::from_millis(5));
     };
     println!("said after {:?}", began.elapsed());

@@ -67,6 +67,33 @@ engine's folder, its working folder. Downloads use the system `curl` (HTTPS only
 comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
 413 and one that stands still with 408, as for requests that are passed on.
 
+## The group `incidents`
+
+The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
+`/api/incidents/seen` and `/api/incidents/update` over the records in `<data folder>/incidents`, and deletes what lies
+beyond the newest `INCIDENT_KEEP` ("Differences"). Every front door on a data folder may own the group at once. One that
+starts while a TypeScript engine of somebody else runs leaves it to its own engine for that run. In the other order, a
+TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on the folder does not
+start: its message says to quit every LUCID that uses the folder.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- Every route of the group gets 409 `not_owner`.
+- It records each new incident, such as that of an agent that died, and deletes none.
+- `/api/recovery/state`, a route of the group `center`, reads the unseen incidents and writes nothing.
+
+Way back: `--owners` with `{"incidents": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start, one without a start
+line falls back to the built-in table after two tries, and one with a start line ends with the reason.
+
+`bun native/crates/lucid-engine/tests/real_incidents.ts` (its first lines say how) shows an agent's death recorded, the
+four routes and the way back with the real engine.
+
 ## Differences
 
 - There is no file watcher. The session folder is walked at most every 15 seconds, and between walks the files written
@@ -77,8 +104,13 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
+- Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
+- The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
+  `GET /api/incidents` answers. The TypeScript engine deletes only when it records one, which this program never does.
+- `seen`, `update` and that deleting run under the lock `incidents-write` in the incident folder, since several front
+  doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
+  deleted.
 
 ## Comparing before a switch
 
