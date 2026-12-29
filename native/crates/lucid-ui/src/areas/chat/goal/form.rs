@@ -20,6 +20,7 @@ use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, PANEL_TITLE, ROW_TITLE, SMA
 use lucid_ui_kit::widgets::{ToastOpts, tooltip};
 use serde_json::{Value as Json, json};
 
+use super::super::composer::slash::SkillChip;
 use super::brief::Brief;
 use super::history::{History, open_links};
 use super::preflight::Preflight;
@@ -206,6 +207,17 @@ struct RunWith {
     skill_on: String,
 }
 
+impl RunWith {
+    /// Whether the session already has the level a step asks for, or has no level to set.
+    fn holds(&self, want: &Want) -> bool {
+        let (Want::Config("thinking", level), Some((_, think))) = (want, self.config.ready())
+        else {
+            return false;
+        };
+        think.options.is_empty() || think.current == *level
+    }
+}
+
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -237,8 +249,8 @@ pub(super) struct Form {
     preflight: Option<Preflight>,
     brief: Brief,
     apply: Option<Apply>,
-    /// The skill the engine took for the run, to show under the prompt; empty is none.
-    pub(super) skill_taken: Option<String>,
+    /// The chip under the prompt, told the skill the engine took.
+    chip: SkillChip,
     focus: bool,
     closing: bool,
 }
@@ -286,18 +298,17 @@ fn budget(text: &str) -> f64 {
     number(text).ok().flatten().unwrap_or(0.0).max(0.0)
 }
 
-/// Whether the iteration field holds a number or nothing; says so when not.
-fn iterations_read(text: &str, ctx: &AreaCtx<'_>) -> bool {
-    let read = number(text).is_ok();
-    if !read {
-        warn(
-            ctx,
-            "Max iterations is not a number",
-            "Type a number from 1 to 20, or leave it empty for 6.",
-        );
-    }
-    read
-}
+/// Why a field cannot be read: the title and the words of the toast.
+pub(super) type Unread = (&'static str, &'static str);
+
+const MAX_UNREAD: Unread = (
+    "Max iterations is not a number",
+    "Type a number from 1 to 20, or leave it empty for 6.",
+);
+const BUDGET_UNREAD: Unread = (
+    "Budget cap is not a number",
+    "Type an amount such as 2.50, or leave it empty for no cap.",
+);
 
 /// The model and thinking controls of a `/api/config` or `/api/setConfig` reply's `data`.
 fn controls(v: &Json) -> Option<(Control, Control)> {
@@ -350,7 +361,7 @@ pub(super) fn select(
 
 impl Form {
     /// A new form; `skill` is the name of the skill the session runs with.
-    pub(super) fn open(skill: Option<&str>, ctx: &AreaCtx<'_>) -> Self {
+    pub(super) fn open(skill: Option<&str>, chip: SkillChip, ctx: &AreaCtx<'_>) -> Self {
         let on = skill.unwrap_or_default().to_owned();
         // A skill a loop is not offered is cleared by the run, as in the original.
         let denied = installed_skills(Flavor::Agent)
@@ -388,7 +399,7 @@ impl Form {
             preflight: None,
             brief: Brief::open(ctx),
             apply: None,
-            skill_taken: None,
+            chip,
             focus: true,
             closing: false,
         };
@@ -454,8 +465,7 @@ impl Form {
                 if data["active"] != name.as_str() {
                     return Err("The engine did not take the skill.".into());
                 }
-                self.with.skill_on.clone_from(&name);
-                self.skill_taken = Some(name);
+                self.with.skill_on = name;
                 Ok(())
             }
             Want::Persona(id) => {
@@ -528,27 +538,8 @@ impl Form {
             land(self, ctx);
         }
         self.policy.pump(ctx.time(), ctx);
-        if let Some(a) = &mut self.apply
-            && a.ready
-        {
-            if let Some((what, want, call)) = a.steps.pop_front() {
-                a.ready = false;
-                self.ask.data(ctx, call, move |f, d, ctx| {
-                    let applied = d
-                        .map_err(|why| format!("Could not set the {what}: {why}"))
-                        .and_then(|data| f.applied(want, &data));
-                    match applied {
-                        Ok(()) => {
-                            if let Some(a) = &mut f.apply {
-                                a.ready = true;
-                            }
-                        }
-                        Err(why) => f.not_applied(why, ctx),
-                    }
-                });
-            } else if let Some(a) = self.apply.take() {
-                return Outcome::Run(a.launch);
-            }
+        if let Some(launch) = self.apply_next(ctx) {
+            return Outcome::Run(launch);
         }
         // The links of every dialog of the form go through the shell's checked opener, as the
         // thread's do.
@@ -556,6 +547,47 @@ impl Form {
         let outcome = self.dialogs(ui.ctx(), ctx);
         open_links(ui, ctx, before);
         outcome
+    }
+
+    /// Sends the next setting of "Run with" once the one before is confirmed; the loop to start
+    /// after the last.
+    fn apply_next(&mut self, ctx: &AreaCtx<'_>) -> Option<Launch> {
+        let a = self.apply.as_mut().filter(|a| a.ready)?;
+        // A model can bring the shown level with it, or have none: then there is nothing to send.
+        while a.steps.front().is_some_and(|(_, w, _)| self.with.holds(w)) {
+            a.steps.pop_front();
+        }
+        let Some((what, want, call)) = a.steps.pop_front() else {
+            return self.apply.take().map(|a| a.launch);
+        };
+        a.ready = false;
+        let chip = match &want {
+            Want::Skill(name) => Some((self.chip.clone(), name.clone())),
+            _ => None,
+        };
+        self.ask.send(ctx, call, move |r| {
+            let data = wire::data(r);
+            // The chip follows the engine, also when the form was closed meanwhile.
+            if let (Some((chip, name)), Ok(data)) = (chip, &data)
+                && data["active"] == name.as_str()
+            {
+                chip.tell(&name);
+            }
+            Box::new(move |f, ctx| {
+                let applied = data
+                    .map_err(|why| format!("Could not set the {what}: {why}"))
+                    .and_then(|data| f.applied(want, &data));
+                match applied {
+                    Ok(()) => {
+                        if let Some(a) = &mut f.apply {
+                            a.ready = true;
+                        }
+                    }
+                    Err(why) => f.not_applied(why, ctx),
+                }
+            })
+        });
+        None
     }
 
     /// The form, and over it the Pre-Flight Audit or a past report.
@@ -568,8 +600,8 @@ impl Form {
         if let Some(launch) = run {
             return Outcome::Run(launch);
         }
+        let limits = self.limits();
         if let Some(p) = &mut self.preflight {
-            let limits = (iterations(&self.max), budget(&self.budget));
             match p.show(egui, limits, &self.ask, ctx) {
                 super::preflight::Step::Open => {}
                 super::preflight::Step::Closed => self.preflight = None,
@@ -1176,6 +1208,17 @@ impl Form {
         );
     }
 
+    /// The iteration cap and the budget of the fields.
+    fn limits(&self) -> Result<(u64, f64), Unread> {
+        if number(&self.max).is_err() {
+            return Err(MAX_UNREAD);
+        }
+        if number(&self.budget).is_err() {
+            return Err(BUDGET_UNREAD);
+        }
+        Ok((iterations(&self.max), budget(&self.budget)))
+    }
+
     fn press_run(&mut self, ctx: &AreaCtx<'_>) -> Option<Launch> {
         let goal = self.goal.trim();
         if goal.is_empty() {
@@ -1186,24 +1229,19 @@ impl Form {
             );
             return None;
         }
-        if !iterations_read(&self.max, ctx) {
-            return None;
-        }
-        if number(&self.budget).is_err() {
-            warn(
-                ctx,
-                "Budget cap is not a number",
-                "Type an amount such as 2.50, or leave it empty for no cap.",
-            );
-            return None;
-        }
+        let (max, cap) = match self.limits() {
+            Ok(limits) => limits,
+            Err((title, words)) => {
+                warn(ctx, title, words);
+                return None;
+            }
+        };
         let command = self.command.trim();
-        let max = iterations(&self.max);
         let mut body = json!({
             "goal": goal,
             "condition": if command.is_empty() { goal } else { command },
             "maxIters": max,
-            "budgetUsd": budget(&self.budget),
+            "budgetUsd": cap,
             "dial": self.dial,
         });
         if !command.is_empty() {
@@ -1233,21 +1271,26 @@ impl Form {
     /// What differs from the session and must be set before the run.
     fn changes(&self) -> VecDeque<(&'static str, Want, EngineCall)> {
         let mut out = VecDeque::new();
-        let mut config = |what, id: &'static str, pick: &Option<String>, now: &str| {
-            if let Some(v) = pick.as_deref().filter(|v| !v.is_empty() && *v != now) {
-                let body = json!({ "configId": id, "value": v }).to_string();
-                let call = EngineCall::post("/api/setConfig", body);
-                out.push_back((what, Want::Config(id, v.to_owned()), call));
-            }
+        let mut config = |what, id: &'static str, v: &str| {
+            let body = json!({ "configId": id, "value": v }).to_string();
+            let call = EngineCall::post("/api/setConfig", body);
+            out.push_back((what, Want::Config(id, v.to_owned()), call));
         };
         if let Some((model, think)) = self.with.config.ready() {
-            config("model", "model", &self.with.model, &model.current);
-            config(
-                "thinking level",
-                "thinking",
-                &self.with.thinking,
-                &think.current,
-            );
+            let pick = self.with.model.as_deref();
+            let pick = pick.filter(|v| !v.is_empty() && *v != model.current);
+            if let Some(v) = pick {
+                config("model", "model", v);
+            }
+            // The level the form shows is the one that runs, whatever a new model brings with it:
+            // app.ts reads the config again after the model and sends the shown level if it differs.
+            let level = self.with.thinking.as_deref().unwrap_or(&think.current);
+            if !think.options.is_empty()
+                && !level.is_empty()
+                && (pick.is_some() || level != think.current)
+            {
+                config("thinking level", "thinking", level);
+            }
         }
         let pick = &self.with.skill;
         if *pick != self.with.skill_on {
@@ -1281,7 +1324,8 @@ impl Form {
             warn(ctx, "Add a goal", "An automation needs a goal to pursue.");
             return;
         }
-        if !iterations_read(&self.max, ctx) {
+        if number(&self.max).is_err() {
+            warn(ctx, MAX_UNREAD.0, MAX_UNREAD.1);
             return;
         }
         let command = self.command.trim();

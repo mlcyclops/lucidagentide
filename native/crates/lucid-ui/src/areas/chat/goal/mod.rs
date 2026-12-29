@@ -19,6 +19,7 @@ use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value as Json;
 
+use super::composer::Composer;
 use super::events::ChatEvent;
 use super::parts::ChatPart;
 use super::parts::guest::GuestStop;
@@ -88,9 +89,10 @@ pub(super) struct Part {
 }
 
 impl Part {
-    fn open(&mut self, skill: Option<&str>, ctx: &AreaCtx<'_>) {
+    fn open(&mut self, composer: &Composer, ctx: &AreaCtx<'_>) {
         if self.form.is_none() {
-            self.form = Some(Box::new(form::Form::open(skill, ctx)));
+            let (skill, chip) = (composer.active_skill(), composer.skill_chip());
+            self.form = Some(Box::new(form::Form::open(skill, chip, ctx)));
         }
     }
 
@@ -162,14 +164,12 @@ impl Part {
         }
         let Some(live) = &mut self.live else { return };
         if live.lost {
-            // A thread that started over no longer shows the loop: nothing is left to stop here.
-            let Some(entry) = live.entry else {
-                self.live = None;
-                return;
-            };
+            // In the thread or not, the loop may still run until a Stop is confirmed.
             if live.stopped.load(Ordering::Relaxed) {
-                chat.transcript.settle_at(entry);
-                chat.turn_done = true;
+                if let Some(entry) = live.entry {
+                    chat.transcript.settle_at(entry);
+                    chat.turn_done = true;
+                }
                 self.live = None;
                 ctx.raise(ShellEvent::TurnEnded);
             }
@@ -211,11 +211,11 @@ impl Part {
             }
         }
         let Some(end) = ended else { return };
+        let lost = matches!(end, Err(EngineError::Failed(_)));
         if let Some(entry) = live.entry {
             if let Some(view) = chat.transcript.goal_mut(entry)
                 && !view.closed()
             {
-                let lost = matches!(end, Err(EngineError::Failed(_)));
                 view.stop(match end {
                     Err(e @ EngineError::NotStarted) => format!("Could not reach the engine: {e}."),
                     Err(e) => format!(
@@ -231,6 +231,10 @@ impl Part {
             }
             chat.transcript.settle_at(entry);
             chat.turn_done = true;
+        } else if lost {
+            // Out of the thread, how it ended is not read.
+            live.lost = true;
+            return;
         }
         self.live = None;
         ctx.raise(ShellEvent::TurnEnded);
@@ -250,7 +254,7 @@ impl ChatPart for Part {
 
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<OpenGoal>().is_some() {
-            self.open(chat.composer.active_skill(), ctx);
+            self.open(&chat.composer, ctx);
         } else if event.get::<GuestStop>().is_some() && self.cancel(ctx).is_some() {
             // As after a guest stops a turn, the user's staged prompts wait.
             chat.stop_holds = true;
@@ -266,11 +270,7 @@ impl ChatPart for Part {
 
     fn thread_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(form) = &mut self.form else { return };
-        let outcome = form.show(ui, ctx);
-        if let Some(skill) = form.skill_taken.take() {
-            chat.composer.skill_is(&skill);
-        }
-        match outcome {
+        match form.show(ui, ctx) {
             form::Outcome::Open => {}
             form::Outcome::Closed => self.form = None,
             form::Outcome::Run(launch) => {

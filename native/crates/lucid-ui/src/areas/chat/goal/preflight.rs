@@ -13,7 +13,7 @@ use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW_TITLE};
 use serde_json::json;
 
 use super::super::transcript::prose;
-use super::form::{Asker, Fetch, select, title};
+use super::form::{Asker, Fetch, Unread, select, title};
 use super::warn;
 use super::wire::{self, Audit, Choice};
 use crate::areas::{AreaCtx, EngineCall};
@@ -135,7 +135,7 @@ impl Preflight {
     pub(super) fn show(
         &mut self,
         egui: &Context,
-        max_budget: (u64, f64),
+        max_budget: Result<(u64, f64), Unread>,
         ask: &Asker,
         ctx: &AreaCtx<'_>,
     ) -> Step {
@@ -152,7 +152,7 @@ impl Preflight {
     fn body(
         &mut self,
         ui: &mut Ui,
-        max_budget: (u64, f64),
+        max_budget: Result<(u64, f64), Unread>,
         ask: &Asker,
         ctx: &AreaCtx<'_>,
     ) -> Step {
@@ -249,7 +249,10 @@ impl Preflight {
             .add(Button::new(label).icon("bolt").kind(ButtonKind::Ok))
             .clicked()
         {
-            self.run(max_budget.0, max_budget.1, ask, ctx);
+            match max_budget {
+                Ok((max, budget)) => self.run(max, budget, ask, ctx),
+                Err((title, words)) => warn(ctx, title, words),
+            }
         }
         step
     }

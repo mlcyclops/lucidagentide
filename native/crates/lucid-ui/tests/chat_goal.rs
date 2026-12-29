@@ -281,10 +281,15 @@ fn run_with(engine: Fake, model: &str) -> Fake {
 
 /// The reply of `/api/config` and `/api/setConfig` for a session on `model`.
 fn config(model: &str) -> String {
+    config_at(model, "low")
+}
+
+/// [`config`] with the thinking level `level`.
+fn config_at(model: &str, level: &str) -> String {
     json!({"ok": true, "data": [
         {"id": "model", "currentValue": model, "options": [
             {"value": "p/one", "name": "One"}, {"value": "p/two", "name": "Two"}]},
-        {"id": "thinking", "currentValue": "low", "options": [
+        {"id": "thinking", "currentValue": level, "options": [
             {"value": "low", "name": "low"}, {"value": "high", "name": "high"}]},
     ]})
     .to_string()
@@ -460,6 +465,105 @@ fn a_partly_applied_choice_shows_what_the_engine_uses() {
     press(&mut h, "Run loop");
     assert_eq!(engine.body_of("/api/setConfig")["value"], "p/one");
     assert_eq!(engine.stream_count(), 0, "not before the engine says so");
+}
+
+#[test]
+fn the_shown_thinking_level_runs_when_a_model_brings_another() {
+    let engine = run_with(Fake::default(), "p/one").hold("/api/setConfig");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Base model", "Two \u{b7} p");
+    press(&mut h, "Run loop");
+    let engine = engine.answer("/api/setConfig", &config_at("p/two", "high"));
+    engine.release();
+    settle(&mut h);
+    assert_eq!(engine.stream_count(), 0, "not on the model's own level");
+    assert_eq!(
+        engine.body_of("/api/setConfig"),
+        json!({"configId": "thinking", "value": "low"})
+    );
+    let engine = engine.answer("/api/setConfig", &config_at("p/two", "low"));
+    engine.release();
+    settle(&mut h);
+    assert_eq!(engine.stream_count(), 1);
+}
+
+#[test]
+fn a_skill_the_engine_took_after_cancel_still_gets_its_chip() {
+    let engine = Fake::default()
+        .answer("/api/skill", r#"{"ok":true,"data":{"active":"Debug"}}"#)
+        .hold("/api/skill");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Skill", "Debug");
+    press(&mut h, "Run loop");
+    press(&mut h, "Cancel");
+    engine.release();
+    settle(&mut h);
+    assert_eq!(engine.stream_count(), 0, "cancelled");
+    assert!(h.query_by_label_contains("Skill: Debug").is_some());
+}
+
+#[test]
+fn a_pre_flight_reads_the_budget_as_the_run_does() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    type_in(&mut h, Role::TextInput, "Budget cap", "$5");
+    h.get_by_label_contains("Pre-Flight Audit \u{b7} optional")
+        .click_accesskit();
+    settle(&mut h);
+    press(&mut h, "Run Pre-Flight Audit");
+    assert!(has(&h, "Budget cap is not a number"));
+    let paths = engine.paths();
+    assert!(
+        !paths.iter().any(|p| p == "/api/goal/preflight"),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn a_lost_stream_of_a_loop_out_of_the_thread_waits_for_a_stop() {
+    // The stream breaks before the turn leaves the thread, and after.
+    for lost_first in [true, false] {
+        let engine = Fake::default()
+            .answer(
+                "/api/session?id=s2&limit=400",
+                r#"{"ok":true,"data":{"messages":[],"total":0}}"#,
+            )
+            .answer("/api/chat/status", r#"{"data":{"running":false}}"#)
+            .answer(
+                "/api/goal/cancel",
+                r#"{"ok":true,"data":{"cancelled":true}}"#,
+            );
+        let mut h = direct(&engine);
+        run_loop(&mut h, "tidy");
+        let sink = engine.stream_at(0).2;
+        let lose = || sink.finish(Err(EngineError::Failed("reset".to_owned())));
+        if lost_first {
+            lose();
+            settle(&mut h);
+        }
+        h.state_mut()
+            .raise(&ShellEvent::SessionOpened { id: "s2".into() });
+        settle(&mut h);
+        if !lost_first {
+            lose();
+            settle(&mut h);
+        }
+        type_message(&mut h, "next");
+        h.key_press(Key::Enter);
+        settle(&mut h);
+        assert_eq!(engine.sends(), 0, "lost first: {lost_first}");
+        press(&mut h, "Queue for next turn");
+        stop(&mut h);
+        assert_eq!(engine.count("/api/goal/cancel"), 1);
+        assert!(h.query_by_label("Stop").is_none(), "the Stop was confirmed");
+        assert_eq!(engine.sends(), 0, "a Stop holds the staged prompt");
+    }
 }
 
 #[test]

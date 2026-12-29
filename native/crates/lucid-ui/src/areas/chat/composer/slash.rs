@@ -129,6 +129,31 @@ enum Reply {
 
 type Inbox = Arc<Mutex<Vec<Reply>>>;
 
+/// Tells the prompt bar which skill the engine holds now, from wherever it was asked.
+#[derive(Debug, Clone, Default)]
+pub(in crate::areas) struct SkillChip(Inbox);
+
+impl SkillChip {
+    /// The engine confirmed `name`; empty is none. It is said and shown as a skill turned on at
+    /// the bar.
+    pub(in crate::areas) fn tell(&self, name: &str) {
+        let reply = if name.is_empty() {
+            Reply::Cleared(true)
+        } else {
+            let Some(s) = installed_skills(Flavor::Agent).find(|s| s.name == name) else {
+                return;
+            };
+            Reply::Activated {
+                command: s.command.to_owned(),
+                name: name.to_owned(),
+                source: "bundled",
+                ok: true,
+            }
+        };
+        push(&self.0, reply);
+    }
+}
+
 fn push(inbox: &Inbox, r: Reply) {
     inbox.lock().unwrap_or_else(PoisonError::into_inner).push(r);
 }
@@ -209,23 +234,8 @@ impl Slash {
         self.active.as_deref()
     }
 
-    /// The engine confirmed another skill, asked for outside the prompt bar; empty is none. It is
-    /// said and shown as a skill turned on here.
-    pub(super) fn skill_is(&self, name: &str) {
-        let reply = if name.is_empty() {
-            Reply::Cleared(true)
-        } else {
-            let Some(s) = installed_skills(Flavor::Agent).find(|s| s.name == name) else {
-                return;
-            };
-            Reply::Activated {
-                command: s.command.to_owned(),
-                name: name.to_owned(),
-                source: "bundled",
-                ok: true,
-            }
-        };
-        push(&self.inbox, reply);
+    pub(super) fn skill_chip(&self) -> SkillChip {
+        SkillChip(Arc::clone(&self.inbox))
     }
 
     /// Whether the prompt that waited in the field can go now. One the user changed waits no more.
