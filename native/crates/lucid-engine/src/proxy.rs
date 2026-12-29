@@ -653,7 +653,7 @@ impl FrontDoor {
         request: Request<Incoming>,
     ) -> Own {
         let limit = self.limits.body;
-        let guard = job.holds_the_group().then(|| self.guard("reports"));
+        let guard = self.guard("reports");
         let upload = job.reads_body().then(|| {
             let body = request.into_body();
             Upload {
@@ -673,10 +673,7 @@ impl FrontDoor {
                 None => Bytes::new(),
             };
             // This task is not given up, so the guard is held to the end of the work.
-            let _at_work = match guard {
-                Some(guard) => Some(guard.await?),
-                None => None,
-            };
+            let _at_work = guard.await?;
             match reports.run(job, body).await {
                 Ok(reports::Answer::Json(body)) => Ok(data_reply(body)),
                 Ok(reports::Answer::Refused(refusal)) => Err(refusal),
@@ -1105,12 +1102,11 @@ fn app_request(public_port: u16, path: &'static str, headers: &HeaderMap) -> Req
 
 /// A body of at most `max` bytes, read whole, to see what it asks for.
 async fn read_small(body: Incoming, max: u64, wait: Duration) -> Result<Bytes, Refusal> {
-    let max = usize::try_from(max).unwrap_or(usize::MAX);
-    let read = timeout(wait, Limited::new(body, max).collect())
+    let limited = Limited::new(body, usize::try_from(max).unwrap_or(usize::MAX));
+    let read = timeout(wait, limited.collect())
         .await
         .map_err(|_| Refusal::Stalled)?;
-    let limit = u64::try_from(max).unwrap_or(u64::MAX);
-    Ok(read.map_err(|e| upload_refusal(&*e, limit))?.to_bytes())
+    Ok(read.map_err(|e| upload_refusal(&*e, max))?.to_bytes())
 }
 
 /// Sends a request on to the engine with its body as read, and gives the reply.

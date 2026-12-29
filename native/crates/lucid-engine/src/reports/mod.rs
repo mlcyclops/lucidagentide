@@ -37,7 +37,6 @@ use lucid_policy::incident_store::engine_data_root;
 use lucid_session::util::{js_num as number, js_string};
 use lucid_settings::FileError;
 use lucid_settings::change::Object;
-use lucid_settings::sender::Reader;
 use lucid_workspace::repo_collect::ReportCollector;
 use lucid_workspace::report_copy::ReportCopies;
 use serde::Serialize;
@@ -49,7 +48,7 @@ use crate::log::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Owner, OwnerTable};
 use crate::proxy::Refusal;
-use crate::settings_link::{NoVault, SettingsLink};
+use crate::settings_link::SettingsLink;
 use crate::workspace::{Workspace, settings_file};
 
 /// The largest body of a brief's archive, restore or delete. A larger one is refused.
@@ -188,14 +187,6 @@ impl Job {
             _ => true,
         }
     }
-
-    /// Whether it runs git or writes a file of the group, which has to end before the group changes its owner.
-    pub(crate) fn holds_the_group(&self) -> bool {
-        matches!(
-            self,
-            Self::Brief(_) | Self::EvalReport | Self::Rollup | Self::Repos | Self::AddRepo
-        )
-    }
 }
 
 /// A change of a brief.
@@ -248,8 +239,6 @@ pub struct Reports {
     config: Config,
     briefs: BriefStore,
     workspace: Workspace,
-    /// Opened at the first read, and again after one that failed.
-    settings: Mutex<Option<Reader>>,
     copies: ReportCopies,
     collector: ReportCollector,
     /// The last generated brief's update and role: the podcast and the Security exports describe that report.
@@ -278,7 +267,6 @@ impl Reports {
                 config.folder.clone(),
                 config.settings.clone(),
             ),
-            settings: Mutex::default(),
             copies: config.copies(),
             collector: ReportCollector::default(),
             last: Mutex::default(),
@@ -289,8 +277,9 @@ impl Reports {
         }
     }
 
-    /// With `calls` a repository is cloned and each reach-out of a report goes into the audit, and `settings` stores
-    /// the list of report repositories. Without them nothing is cloned or added, and no reach-out is recorded.
+    /// With `calls` a repository is cloned and each reach-out of a report goes into the audit, and `settings` reads the
+    /// settings and stores the list of report repositories. Without them nothing is cloned or added, no reach-out is
+    /// recorded, and the settings count as empty.
     #[must_use]
     pub fn with_engine(mut self, calls: InternalCalls, settings: SettingsLink) -> Self {
         self.engine = Some(EngineLink { calls, settings });
@@ -326,9 +315,21 @@ impl Reports {
     /// [`CLEAN_BUSY`]: lucid_workspace::report_copy::CLEAN_BUSY
     pub async fn clean_when_owned(
         self: Arc<Self>,
+        served: watch::Receiver<OwnerTable>,
+        guards: Guards,
+        busy: Duration,
+    ) {
+        let look = move |copies: &ReportCopies| copies.clean_copies(busy);
+        self.look_when_owned(served, guards, busy, look).await;
+    }
+
+    /// [`Self::clean_when_owned`] with `look` as the clean-up of the young copies, which says whether one is left.
+    async fn look_when_owned(
+        self: Arc<Self>,
         mut served: watch::Receiver<OwnerTable>,
         guards: Guards,
         busy: Duration,
+        look: impl Fn(&ReportCopies) -> bool + Clone + Send + 'static,
     ) {
         let mut owned = false;
         // As for the incidents: the owners are sent anew at every start of the engine, once the group's lock is taken.
@@ -344,7 +345,8 @@ impl Reports {
                 && let Some(at_work) = guards.take(&served, "reports", Duration::MAX).await
             {
                 let reports = Arc::clone(&self);
-                tokio::spawn(reports.clean(served.clone(), guards.clone(), at_work, busy));
+                let look = look.clone();
+                tokio::spawn(reports.clean(served.clone(), guards.clone(), at_work, busy, look));
             }
             owned = owns;
         }
@@ -357,11 +359,12 @@ impl Reports {
         guards: Guards,
         at_work: Guard,
         busy: Duration,
+        look: impl Fn(&ReportCopies) -> bool + Clone + Send + 'static,
     ) {
-        let reports = Arc::clone(&self);
+        let (reports, first_look) = (Arc::clone(&self), look.clone());
         let first = tokio::task::spawn_blocking(move || {
             let _at_work = at_work;
-            let young = reports.copies.clean_copies(busy);
+            let young = first_look(&reports.copies);
             reports.copies.remove_old_copies();
             young
         });
@@ -372,12 +375,12 @@ impl Reports {
             let Some(at_work) = guards.take(&served, "reports", Duration::MAX).await else {
                 return;
             };
-            let reports = Arc::clone(&self);
-            let look = tokio::task::spawn_blocking(move || {
+            let (reports, look) = (Arc::clone(&self), look.clone());
+            let next = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
-                reports.copies.clean_copies(busy)
+                look(&reports.copies)
             });
-            young = look.await.unwrap_or(false);
+            young = next.await.unwrap_or(false);
         }
     }
 
@@ -479,22 +482,11 @@ impl Reports {
         }
     }
 
-    /// The settings as the file has them now.
+    /// The settings as the file has them now, none without a link to their owner.
     fn settings(&self) -> Result<Object, FileError> {
-        let mut slot = self.settings.lock().expect("lock poisoned");
-        let reader = match &mut *slot {
-            Some(reader) => reader,
-            empty => {
-                let note =
-                    Arc::new(|line: &str| log(format_args!("reports: the settings: {line}")));
-                empty.insert(Reader::open(
-                    &self.config.settings,
-                    Arc::new(NoVault),
-                    note,
-                )?)
-            }
-        };
-        Ok(reader.load()?.values)
+        self.engine
+            .as_ref()
+            .map_or_else(|| Ok(Object::new()), |engine| engine.settings.values())
     }
 
     /// `currentWorkspace()`, or the answer when the settings cannot be read.
@@ -654,6 +646,9 @@ fn sorted(env: &HashMap<String, String>) -> BTreeMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::runtime::Handle;
+    use tokio::sync::mpsc;
+
     use super::*;
 
     fn reports() -> Reports {
@@ -672,6 +667,30 @@ mod tests {
             query: None,
             token,
         })
+    }
+
+    /// Each look, the first one and a later one, keeps the group here until it is over.
+    #[tokio::test]
+    async fn a_look_at_the_copies_holds_the_group() {
+        let guards = Guards::default();
+        let table = |owners| OwnerTable::embedded().with_owners(owners).expect("a table");
+        let (owners, served) = watch::channel(table(r#"{ "reports": "typescript" }"#));
+        let (seen, mut looks) = mpsc::unbounded_channel();
+        let (runtime, change) = (Handle::current(), guards.clone());
+        let look = move |_: &ReportCopies| {
+            // Whether a change of owner could be made while this look is under way.
+            let free = runtime.block_on(change.hold(Duration::ZERO)).is_some();
+            let _ = seen.send(free);
+            // A young copy is left.
+            true
+        };
+        let busy = Duration::from_millis(1);
+        tokio::spawn(Arc::new(reports()).look_when_owned(served, guards, busy, look));
+        owners.send_replace(table(r#"{ "reports": "rust" }"#));
+        for nth in ["first", "later"] {
+            assert_eq!(looks.recv().await, Some(false), "the {nth} look");
+        }
+        owners.send_replace(table(r#"{ "reports": "typescript" }"#));
     }
 
     #[test]

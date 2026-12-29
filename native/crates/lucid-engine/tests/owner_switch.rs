@@ -98,11 +98,13 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   }
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
-  // The names of the saved keys, which a report asks for first: not given while the file `hold` is there.
-  if (path === "/api/vault/list") {
+  // What a report asks for, the names of the saved keys and the speech of its podcast: not given while the file
+  // `hold` is there.
+  if (path === "/api/vault/list" || path === "/api/tts/speak") {
     note("asked", path);
     while (existsSync(data + "/hold")) await Bun.sleep(10);
-    return Response.json({ ok: true, data: { entries: [] } });
+    const spoken = { audioB64: "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAABAA==", mime: "audio/wav", note: "" };
+    return Response.json({ ok: true, data: path === "/api/tts/speak" ? spoken : { entries: [] } });
   }
   // A lent request, which can take its time.
   if (path === "/api/usage/limits/report") {
@@ -1305,8 +1307,8 @@ async fn the_group_stays_until_answered(
 }
 
 #[tokio::test]
-async fn a_brief_and_the_picker_end_before_their_group_goes() {
-    for target in ["/api/brief", "/api/report/repos"] {
+async fn a_brief_the_picker_and_the_podcast_end_before_their_group_goes() {
+    for target in ["/api/brief", "/api/report/repos", "/api/brief/audio"] {
         let data = Folder::new();
         workspace(&data.0);
         let hold = data.0.join("hold");
@@ -1315,8 +1317,12 @@ async fn a_brief_and_the_picker_end_before_their_group_goes() {
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
         let mut client = connect_when_up(front.addr).await;
-        client.send(read(&front, target)).await;
-        soon("the question for the saved keys", async {
+        let request = match target {
+            "/api/brief/audio" => post(&front, target, "{}"),
+            _ => read(&front, target),
+        };
+        client.send(request).await;
+        soon("the question to the engine", async {
             while !data.0.join("asked").exists() {
                 tokio::time::sleep(AGAIN).await;
             }

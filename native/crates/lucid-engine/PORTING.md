@@ -261,10 +261,10 @@ TypeScript engine has come up once in this run, a route that reads the settings 
 (`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group, and a young one again 60 s later if it still has
 it.
 
-A route that runs git or writes a file takes a guard (`owner_switch::Guards`) once its body is in and holds it to the end
-of its work, and so does each look at the copies. A change of owner is made only when no guard is out, with the
-TypeScript engine running until then. The collector's git runs are not ended for it, so a change waits for a long
-collection to end.
+Every route answered here takes a guard (`owner_switch::Guards`) once its body is in and holds it to the end of its
+work, the podcast over all its turns, and so does each look at the copies. A change of owner is made only when no guard
+is out, with the TypeScript engine running until then. Neither the collector's git runs nor the speech of a podcast are
+ended for it, so a change waits for them.
 
 Differences from the TypeScript engine, beside those of `lucid-workspace`, `lucid-features` and `lucid-media`:
 

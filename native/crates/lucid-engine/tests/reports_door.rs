@@ -1344,6 +1344,7 @@ async fn a_route_that_writes_does_nothing_when_its_group_has_gone_before_the_bod
         ("/api/brief", repos.as_str()),
         ("/api/eval/report", r#"{"model":"m"}"#),
         ("/api/report/repos/add", add.as_str()),
+        ("/api/brief/audio", "{}"),
     ] {
         let request = front.request("POST", target, UI, body);
         let (first, last) = request.split_at(request.len() - 1);
