@@ -18,7 +18,9 @@ use std::time::Duration;
 use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, up};
 use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
-use lucid_engine::internal::{Block, CallError, InternalCalls};
+use lucid_engine::internal::{
+    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
+};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
 use lucid_engine::owner_switch::OwnerSwitch;
@@ -41,6 +43,8 @@ const owners = await import(desktop + "/engine_owners.ts");
 const { handleInternal } = await import(desktop + "/internal_routes.ts");
 const note = (file, text) => appendFileSync(data + "/" + file, text + "\n");
 const line = await takeHandoff();
+// The group that no part of the front door serves.
+const unserved = "knowledge";
 note("starts", "start");
 // It ends with the program that started it, as the engine does.
 const { parentAlive, parentWatchConfig } = await import(desktop + "/parent_watch.ts");
@@ -49,10 +53,10 @@ setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) 
 // As an engine that crashes, when a test says so.
 setInterval(() => { if (existsSync(data + "/die")) { require("node:fs").rmSync(data + "/die"); process.exit(7); } }, 20);
 // As an engine that hangs at its start.
-if (line.owners.skills === "rust" && existsSync(data + "/hang")) await new Promise(() => {});
+if (line.owners[unserved] === "rust" && existsSync(data + "/hang")) await new Promise(() => {});
 try {
   if (line.owners.usage === "rust" && existsSync(data + "/refuse-usage")) throw new Error("not with usage in Rust");
-  if (line.owners.skills === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
+  if (line.owners[unserved] === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
   owners.takeOwners(line.owners, owners.readOwnerTable(desktop + "/.."));
   await owners.takeGroups(data, line.publicPort, 0);
 } catch (e) { console.error(e.message); process.exit(1); }
@@ -62,11 +66,21 @@ const calls = {
   restartAgent: () => { note("calls", "restart"); session = null; },
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
+  securityEvent: (e) => note("calls", JSON.stringify(e)),
+  commandEvent: (event, fields) => note("calls", JSON.stringify({ event, ...fields })),
+  // The folder asked for decides how long the list is.
+  discoverSkills: async (workspace) => {
+    const one = { name: "one", description: "", source: "native:project", filePath: workspace + "/SKILL.md", baseDir: workspace };
+    if (workspace.endsWith("large")) return Array(1000).fill({ ...one, description: "x".repeat(1000) });
+    if (workspace.endsWith("huge")) return Array(5000).fill({ ...one, description: "x".repeat(1000) });
+    return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
+  },
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
     if (how === "refuse") throw new Error("this test refuses the answer");
     while (how === "hang") Bun.sleepSync(1000);
+    if (how === "long") return "x".repeat(65536);
     return how === null ? null : "a test is running";
   },
   cloneRepo: async (url) => {
@@ -77,6 +91,11 @@ const calls = {
 Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   const path = new URL(req.url).pathname;
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  // A record that takes its time.
+  if (path === "/internal/security/event" && existsSync(data + "/slow")) {
+    note("slow", "got");
+    await Bun.sleep(1500);
+  }
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
   // A lent request, which can take its time.
@@ -90,7 +109,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (req.method === "GET") return Response.json({ ok: true, by: "typescript" });
   const id = await req.text();
   await Bun.sleep(id === "slow" ? 1000 : 25); // as a write that takes its time
-  owners.mustOwn("skills");
+  owners.mustOwn(unserved);
   note("written", id);
   return Response.json({ ok: true });
 } });
@@ -114,13 +133,24 @@ fn free(data: &Path, group: &str) -> bool {
     lock.is_some()
 }
 
-const SKILLS: &str = "/api/usercommand";
+/// The group that no part of this program serves. It has state files.
+const KNOWLEDGE: &str = "knowledge";
+/// A write of it.
+const WRITE: &str = "/api/kb/create";
+const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
+/// It in Rust and the two shared groups in TypeScript.
+const KNOWLEDGE_ALONE: &str =
+    r#"{ "incidents": "typescript", "usage": "typescript", "knowledge": "rust" }"#;
+const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
+const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
+const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
+    r#"{ "incidents": "rust", "usage": "rust", "knowledge": "rust" }"#;
 const ROUNDS: usize = 15;
 
 async fn write(addr: SocketAddr, id: usize) -> (u16, String) {
     let id = format!("\"{id}\"");
     let request = format!(
-        "POST {SKILLS} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{id}",
+        "POST {WRITE} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{id}",
         id.len()
     );
     let (code, _, body) = connect_when_up(addr).await.ask(request).await;
@@ -184,11 +214,11 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
         })
         .collect();
     for round in 0..ROUNDS {
-        for (owners, code) in [(r#"{ "skills": "rust" }"#, 501), ("{}", 200)] {
+        for (owners, code) in [(KNOWLEDGE_IN_RUST, 501), ("{}", 200)] {
             std::fs::write(&file, owners).expect("written");
             input.write_all(b"owners\n").await.expect("it reads");
             reaches(code).await;
-            assert_eq!(free(&data.0, "skills"), code == 200, "{round}");
+            assert_eq!(free(&data.0, KNOWLEDGE), code == 200, "{round}");
             // The other groups stay where they are.
             let other = format!("GET /api/usage HTTP/1.1\r\nHost: {addr}\r\n\r\n");
             let mut client = connect_when_up(addr).await;
@@ -233,7 +263,7 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
     assert!(counts[&(501, "route_not_served")] > 10, "{counts:?}");
     program.kill().await.expect("it can be killed");
     soon("the group to be free", async {
-        while !free(&data.0, "skills") {
+        while !free(&data.0, KNOWLEDGE) {
             tokio::time::sleep(AGAIN).await;
         }
     })
@@ -274,9 +304,9 @@ async fn owners_that_cannot_be_used_stop_the_start() {
 
 #[tokio::test]
 async fn an_engine_is_not_started_while_somebody_else_holds_its_group_or_ours() {
-    for ours in ["{}", r#"{ "skills": "rust" }"#] {
+    for ours in ["{}", KNOWLEDGE_IN_RUST] {
         let data = Folder::new();
-        let held = group_lock(&data.0, "skills", Duration::ZERO).expect("a lock");
+        let held = group_lock(&data.0, KNOWLEDGE, Duration::ZERO).expect("a lock");
         let running = Running::start(&data, ours).await;
         let mut state = running.engine.clone();
         let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
@@ -294,7 +324,7 @@ async fn owners_the_engine_does_not_start_with_give_way_to_the_last_ones() {
     std::fs::write(&refuse, "").expect("written");
     let running = Running::start(&data, "{}").await;
     running.up().await;
-    running.wish(r#"{ "skills": "rust" }"#);
+    running.wish(KNOWLEDGE_IN_RUST);
     let starts = data.0.join("starts");
     soon("two tries and the way back", async {
         while lines(&starts).len() < 4 {
@@ -307,7 +337,7 @@ async fn owners_the_engine_does_not_start_with_give_way_to_the_last_ones() {
     assert_eq!(write(addr, 1).await.0, 200, "it writes again");
     // The next wish counts, also when it is the same one.
     std::fs::remove_file(&refuse).expect("it is ours");
-    running.wish(r#"{ "skills": "rust" }"#);
+    running.wish(KNOWLEDGE_IN_RUST);
     running.owned_by(Owner::Rust).await;
     assert_eq!(write(addr, 2).await.0, 501, "it has moved");
     assert_eq!(lines(&starts).len(), 5);
@@ -324,7 +354,7 @@ async fn a_group_waits_for_a_busy_engine_and_a_wish_taken_back_ends_nothing() {
     let addr = (Ipv4Addr::LOCALHOST, running.port).into();
     let said = running.calls(TOKEN).busy().await;
     assert_eq!(said, Ok(Some("a test is running".to_owned())));
-    running.wish(r#"{ "skills": "rust" }"#);
+    running.wish(KNOWLEDGE_IN_RUST);
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(write(addr, 1).await.0, 200, "it goes on");
     running.wish("{}");
@@ -335,12 +365,12 @@ async fn a_group_waits_for_a_busy_engine_and_a_wish_taken_back_ends_nothing() {
     // Taken back while the engine still answers a request.
     let slow = tokio::spawn(async move {
         let request = format!(
-            "POST {SKILLS} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: 4\r\n\r\nslow"
+            "POST {WRITE} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: 4\r\n\r\nslow"
         );
         connect_when_up(addr).await.ask(request).await.0
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
-    running.wish(r#"{ "skills": "rust" }"#);
+    running.wish(KNOWLEDGE_IN_RUST);
     let mut state = running.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(_)));
     drop(soon("the change", down).await.expect("supervised"));
@@ -350,7 +380,7 @@ async fn a_group_waits_for_a_busy_engine_and_a_wish_taken_back_ends_nothing() {
     assert_eq!(write(addr, 2).await.0, 200, "the same engine goes on");
     assert_eq!(lines(&starts).len(), 1, "it was not ended");
 
-    running.wish(r#"{ "skills": "rust" }"#);
+    running.wish(KNOWLEDGE_IN_RUST);
     running.owned_by(Owner::Rust).await;
     assert_eq!(lines(&starts).len(), 2);
     running.stop().await;
@@ -364,7 +394,7 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
         std::fs::write(&busy, how).expect("written");
         let running = Running::start(&data, "{}").await;
         running.up().await;
-        running.wish(r#"{ "skills": "rust" }"#);
+        running.wish(KNOWLEDGE_IN_RUST);
         if !moves {
             // Longer than a silent one gets.
             tokio::time::sleep(Duration::from_secs(6)).await;
@@ -380,20 +410,18 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
 /// With nothing switched a second LUCID on the folder runs beside the first. While both run nothing moves, and the first
 /// goes on as before. Once a group has moved, no engine that would own it starts.
 ///
-/// Both front doors are in this process, which can hold a shared lock once only, so they leave `incidents` to their
+/// Both front doors are in this process, which can hold a shared lock once only, so they leave the shared groups to their
 /// engines.
 #[tokio::test]
 async fn two_on_one_folder_share_it_until_a_group_moves() {
-    const NOTHING: &str = r#"{ "incidents": "typescript" }"#;
-    const SKILLS_IN_RUST: &str = r#"{ "incidents": "typescript", "skills": "rust" }"#;
     let data = Folder::new();
-    let first = Running::start(&data, NOTHING).await;
+    let first = Running::start(&data, BOTH_BACK).await;
     first.up().await;
-    let second = Running::start(&data, NOTHING).await;
+    let second = Running::start(&data, BOTH_BACK).await;
     second.up().await;
     let starts = data.0.join("starts");
     assert_eq!(lines(&starts).len(), 2);
-    first.wish(SKILLS_IN_RUST);
+    first.wish(KNOWLEDGE_ALONE);
     // Both tries fail before an engine is started.
     soon("the way back", async {
         while lines(&starts).len() < 3 {
@@ -405,9 +433,9 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
     second.up().await;
     second.stop().await;
 
-    first.wish(SKILLS_IN_RUST);
+    first.wish(KNOWLEDGE_ALONE);
     first.owned_by(Owner::Rust).await;
-    let second = Running::start(&data, NOTHING).await;
+    let second = Running::start(&data, BOTH_BACK).await;
     let mut state = second.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
     drop(soon("a reason", down).await.expect("supervised"));
@@ -423,6 +451,10 @@ const MAIN: &str = "ui-token-ui-token-ui-token-ui-to";
 const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
 /// The way back for the group `incidents`, which the built-in table gives to this program.
 const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
+/// The way back for the group `usage`.
+const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
+/// Both of them.
+const BOTH_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -464,6 +496,8 @@ impl Front {
             "LUCID_ENGINE_NONCE",
             "LUCID_WHISPER_PORT",
             "LUCID_LANE_HOLDERS",
+            "LUCID_SCANNER_DIR",
+            "SCANNER_PYTHON",
         ] {
             command.env_remove(name);
         }
@@ -812,20 +846,20 @@ async fn a_typescript_engine_and_a_front_door_never_own_usage_together() {
     println!("(the engine owns, the front door's usage): {outcomes:?}");
 }
 
-/// A group that another front door has does not take the shared one with it: the second comes up with `skills` in
+/// A group that another front door has does not take the shared one with it: the second comes up with `knowledge` in
 /// TypeScript and shares `usage`.
 #[tokio::test]
 async fn a_front_door_that_cannot_take_another_group_still_shares_usage() {
     let data = Folder::new();
     let mut a = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     a.up(1).await;
-    let owners = r#"{ "usage": "rust", "skills": "rust" }"#;
+    let owners = USAGE_AND_KNOWLEDGE_IN_RUST;
     let mut b = Front::start(&data.0, "b", free_port(), owners).await;
     let log = b.up(1).await;
     let kept = "for this run the TypeScript engine has the groups with state files";
     assert!(log.contains(kept), "{log}");
     assert_eq!(b.usage_by().await, Owner::Rust);
-    assert!(free(&data.0, "skills"), "it holds nothing of it");
+    assert!(free(&data.0, KNOWLEDGE), "it holds nothing of it");
     a.stop().await;
     b.stop().await;
 }
@@ -981,13 +1015,75 @@ fn incident(data: &Path) -> (String, PathBuf) {
     (id, file)
 }
 
+/// An import of one clean file.
+const IMPORT: &str = r##"{"files":[{"name":"a.md","content":"# A\n"}]}"##;
+
+/// A workspace in the data folder, named by the settings a front door on that folder reads.
+fn workspace(data: &Path) -> PathBuf {
+    let ws = data.join("ws");
+    std::fs::create_dir_all(&ws).expect("made");
+    let settings = json!({ "workspace": ws }).to_string();
+    std::fs::write(data.join("lucid-gui.json"), settings).expect("settings");
+    ws
+}
+
+/// A scanner that says it was asked and answers, with nothing found, once it may. It stands where the front door
+/// looks for one, below the engine's folder.
+const SLOW_SCANNER: &str = r#"
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+for raw in sys.stdin:
+    open(os.path.join(here, "asked"), "w").close()
+    while not os.path.exists(os.path.join(here, "go")):
+        time.sleep(0.01)
+    answer = {"id": json.loads(raw)["id"], "findings": [], "scanner_version": "slow"}
+    print(json.dumps(answer), flush=True)
+"#;
+
+/// An import whose scan runs when its group is wanted elsewhere ends first, the write included.
+#[tokio::test]
+async fn an_import_under_way_ends_before_its_group_goes() {
+    let data = Folder::new();
+    let ws = workspace(&data.0);
+    let scanner = data.0.join("scanner-sidecar");
+    std::fs::create_dir_all(&scanner).expect("made");
+    std::fs::write(scanner.join("server.py"), SLOW_SCANNER).expect("written");
+    let mut front = Front::start(&data.0, "a", free_port(), r#"{ "skills": "rust" }"#).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(post(&front, "/api/skills/import", IMPORT))
+        .await;
+    soon("the scan", async {
+        while !scanner.join("asked").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    front.give("a", "{}").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!free(&data.0, "skills"), "the group stays meanwhile");
+    assert!(!front.log().contains(ENDS), "and so does the engine");
+    assert!(!ws.join(".omp").exists(), "not written before the scan");
+    std::fs::write(scanner.join("go"), "").expect("written");
+    let head = soon("the answer", client.head()).await.expect("answered");
+    let body = client.body(&head).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(body["data"]["results"][0]["ok"], true, "{head}{body}");
+    assert!(ws.join(".omp/skills/a/SKILL.md").is_file());
+    front.up(2).await;
+    assert!(free(&data.0, "skills"), "and goes then");
+    front.stop().await;
+}
+
 /// Whatever its body had still to bring when the group went away is not done, in any group this program answers.
 #[tokio::test]
 async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
     let data = Folder::new();
     let (id, record) = incident(&data.0);
     let before = std::fs::read(&record).expect("there");
-    let owners = r#"{ "incidents": "rust", "usage": "rust", "reports": "rust" }"#;
+    let ws = workspace(&data.0);
+    let owners = r#"{ "incidents": "rust", "usage": "rust", "reports": "rust", "skills": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
     let update = format!(r#"{{"id":"{id}","outcome":"recovered","note":"late"}}"#);
@@ -1000,6 +1096,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
             "/api/usage/limits/report",
             r#"{"provider":"p","headers":{}}"#,
         ),
+        ("/api/skills/import", IMPORT),
     ];
     let mut under_way = Vec::new();
     for (path, body) in requests {
@@ -1010,7 +1107,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         under_way.push((path, client, last.to_owned()));
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", INCIDENTS_BACK).await;
+    front.give("a", BOTH_BACK).await;
     front.up(2).await;
     for (path, mut client, last) in under_way {
         let (code, _, body) = client.ask(last).await;
@@ -1019,10 +1116,43 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         assert!(body.contains("a group changes its owner"), "{path}: {body}");
     }
     assert_eq!(std::fs::read(&record).expect("there"), before, "unchanged");
+    assert!(!ws.join(".omp").exists(), "nothing was imported");
     front.stop().await;
 }
 
+/// A record of an incident that is a pipe for now: whoever reads it waits, for as long as the test wants, so that a
+/// request that changes it is under way.
+#[cfg(unix)]
+struct Stalled {
+    record: PathBuf,
+    text: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Stalled {
+    /// Once the front door has looked at the incidents at its start.
+    async fn new(record: &Path) -> Self {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let text = std::fs::read(record).expect("there");
+        std::fs::remove_file(record).expect("it is ours");
+        let made = std::process::Command::new("mkfifo").arg(record).status();
+        assert!(made.expect("mkfifo").success(), "no pipe");
+        Self {
+            record: record.to_owned(),
+            text,
+        }
+    }
+
+    /// Gives whoever waits for it the record.
+    async fn go_on(self) {
+        let written = tokio::task::spawn_blocking(move || std::fs::write(self.record, self.text));
+        let written = soon("a reader", written).await.expect("runs");
+        written.expect("written");
+    }
+}
+
 /// A write that runs when the group is wanted elsewhere ends first, also when its client has gone.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_write_under_way_ends_before_its_group_goes() {
     for client_stays in [true, false] {
@@ -1031,8 +1161,7 @@ async fn a_write_under_way_ends_before_its_group_goes() {
         let owners = r#"{ "incidents": "rust" }"#;
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
-        // The lock of one write, which the request waits for.
-        let writing = held(&data.0.join("incidents"), "incidents-write");
+        let writing = Stalled::new(&record).await;
         let mut client = connect_when_up(front.addr).await;
         let seen = format!(r#"{{"id":"{id}"}}"#);
         client
@@ -1044,7 +1173,7 @@ async fn a_write_under_way_ends_before_its_group_goes() {
         assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
         assert!(!front.log().contains(ENDS), "and so does the engine");
         let client = client_stays.then_some(client);
-        drop(writing);
+        writing.go_on().await;
         if let Some(mut client) = client {
             let head = soon("the answer", client.head()).await.expect("answered");
             let body = client.body(&head).await;
@@ -1074,7 +1203,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
         .send(post(&front, "/api/usage/limits/report", report))
         .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", "{}").await;
+    front.give("a", USAGE_BACK).await;
     let mut answered = 0;
     let head = {
         let done = client.head();
@@ -1083,7 +1212,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
             tokio::select! {
                 head = &mut done => break head.expect("answered"),
                 () = tokio::time::sleep(Duration::from_millis(500)) => {
-                    let request = format!("GET {SKILLS} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
+                    let request = format!("GET {WRITE} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
                     let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
                     let body = String::from_utf8_lossy(&body);
                     assert_eq!(code, 200, "{answered}: {body}");
@@ -1103,14 +1232,15 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
 
 /// A request can have something to record in the TypeScript engine, so that one is not ended under it, also when the
 /// request's own group stays.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     let data = Folder::new();
-    let (id, _) = incident(&data.0);
+    let (id, record) = incident(&data.0);
     let owners = r#"{ "incidents": "rust", "usage": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
-    let writing = held(&data.0.join("incidents"), "incidents-write");
+    let writing = Stalled::new(&record).await;
     let mut client = connect_when_up(front.addr).await;
     let seen = format!(r#"{{"id":"{id}"}}"#);
     client
@@ -1118,10 +1248,12 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     // Only `usage` goes.
-    front.give("a", r#"{ "incidents": "rust" }"#).await;
+    front
+        .give("a", r#"{ "incidents": "rust", "usage": "typescript" }"#)
+        .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!front.log().contains(ENDS), "{}", front.log());
-    drop(writing);
+    writing.go_on().await;
     let head = soon("the answer", client.head()).await.expect("answered");
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(2).await;
@@ -1192,11 +1324,10 @@ async fn the_old_incidents_are_deleted_once_a_change_has_brought_the_group() {
 #[tokio::test]
 async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
     let data = Folder::new();
-    let (id, _) = incident(&data.0);
+    let (id, record) = incident(&data.0);
     let mut front = Front::start(&data.0, "a", free_port(), r#"{ "incidents": "rust" }"#).await;
     front.up(1).await;
-    // The request waits for it, for 2 s.
-    let _writing = held(&data.0.join("incidents"), "incidents-write");
+    let _writing = Stalled::new(&record).await;
     let mut client = connect_when_up(front.addr).await;
     let seen = format!(r#"{{"id":"{id}"}}"#);
     client
@@ -1261,21 +1392,29 @@ async fn three_front_doors_at_once_outlast_a_group_that_is_held_for_a_while() {
     );
     tokio::time::sleep(Duration::from_secs(8)).await;
     drop(held_usage);
-    let mut fronts = [a, b, c];
     let mut in_rust = 0;
-    for front in &fronts {
-        let log = front.up(1).await;
+    for mut front in [a, b, c] {
+        // One that waited for the group for too long ends: the table gives it to this program, so no other owners are left.
+        let log = soon("up or ended", async {
+            loop {
+                let log = front.log();
+                if log.contains("cannot start: ") || log.contains("the TypeScript engine is up") {
+                    return log;
+                }
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
         assert!(!log.contains("still holds the lock owner-switch"), "{log}");
-        if front.usage_by().await == Owner::Rust {
-            in_rust += 1;
-        } else {
+        if log.contains("cannot start: ") {
             assert!(log.contains("still holds the group usage"), "{log}");
+        } else {
+            assert_eq!(front.usage_by().await, Owner::Rust, "{log}");
+            in_rust += 1;
+            front.stop().await;
         }
     }
     assert!(in_rust >= 2, "{in_rust}");
-    for front in &mut fronts {
-        front.stop().await;
-    }
 }
 
 /// Only a regular file can be the lock of an engine.
@@ -1328,9 +1467,7 @@ async fn a_change_taken_back_while_the_new_engine_hangs_is_undone() {
     let owners = r#"{ "incidents": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
-    front
-        .give("a", r#"{ "incidents": "rust", "skills": "rust" }"#)
-        .await;
+    front.give("a", INCIDENTS_AND_KNOWLEDGE_IN_RUST).await;
     front
         .until("the engine's end", |log| log.contains(ENDS))
         .await;
@@ -1354,7 +1491,7 @@ async fn a_change_taken_back_while_the_new_engine_hangs_is_undone() {
 async fn a_long_request_between_the_tries_of_a_start_holds_nothing_up() {
     let data = Folder::new();
     let git = slow_git(&data.0, 8);
-    let mut front = Front::start_with(&data.0, "a", free_port(), "{}", Some(&git)).await;
+    let mut front = Front::start_with(&data.0, "a", free_port(), USAGE_BACK, Some(&git)).await;
     front.up(1).await;
     std::fs::write(data.0.join("refuse-usage"), "").expect("written");
     front.give("a", USAGE_IN_RUST).await;
@@ -1402,12 +1539,7 @@ async fn a_change_waits_for_a_long_request_without_refusing_others() {
         ))
         .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    front
-        .give(
-            "a",
-            r#"{ "incidents": "rust", "usage": "rust", "skills": "rust" }"#,
-        )
-        .await;
+    front.give("a", INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST).await;
     // Well before the count's end.
     let began = std::time::Instant::now();
     while began.elapsed() < Duration::from_secs(3) {
@@ -1435,9 +1567,7 @@ async fn an_engine_that_hangs_is_ended_while_a_report_waits_for_it() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     std::fs::write(data.0.join("busy"), "hang").expect("written");
     let began = std::time::Instant::now();
-    front
-        .give("a", r#"{ "usage": "rust", "skills": "rust" }"#)
-        .await;
+    front.give("a", USAGE_AND_KNOWLEDGE_IN_RUST).await;
     soon(
         "the engine's end",
         front.until("its end", |log| log.contains(ENDS)),
@@ -1457,7 +1587,7 @@ async fn an_engine_that_hangs_is_ended_while_a_report_waits_for_it() {
 #[tokio::test]
 async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
     let data = Folder::new();
-    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_BACK).await;
     front.up(1).await;
     let _stuck = held(&data.0, &format!("engine-{}", free_port()));
     let began = std::time::Instant::now();
@@ -1489,7 +1619,7 @@ async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change(
         ))
         .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    front.give("a", "{}").await;
+    front.give("a", USAGE_BACK).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let began = std::time::Instant::now();
     std::fs::write(data.0.join("die"), "").expect("written");
@@ -1524,9 +1654,7 @@ async fn a_report_that_ends_after_a_change_reaches_the_new_engine() {
     client.send(first).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let began = std::time::Instant::now();
-    front
-        .give("a", r#"{ "usage": "rust", "skills": "rust" }"#)
-        .await;
+    front.give("a", USAGE_AND_KNOWLEDGE_IN_RUST).await;
     front.up(2).await;
     assert!(
         began.elapsed() < Duration::from_secs(3),
@@ -1543,7 +1671,7 @@ async fn a_report_that_ends_after_a_change_reaches_the_new_engine() {
 async fn owners_that_never_worked_give_way_to_the_table_and_the_user_is_told() {
     let data = Folder::new();
     let file = data.0.join("owners.json");
-    std::fs::write(&file, r#"{ "skills": "rust" }"#).expect("written");
+    std::fs::write(&file, KNOWLEDGE_IN_RUST).expect("written");
     std::fs::write(data.0.join("refuse"), "").expect("written");
     let port = common::free_port();
     let log = std::fs::File::create(data.0.join("log")).expect("a file");
@@ -1674,7 +1802,7 @@ impl Running {
     /// Until this program or the engine owns the group, and the engine is up.
     async fn owned_by(&self, owner: Owner) {
         let mut served = self.served.clone();
-        let there = served.wait_for(|t| t.owner_of("POST", SKILLS) == owner);
+        let there = served.wait_for(|t| t.owner_of("POST", WRITE) == owner);
         drop(soon("the owner", there).await.expect("supervised"));
         self.up().await;
     }
@@ -1708,6 +1836,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         session_id: Some("s1"),
     };
 
+    let project = data.0.join("project");
+
     // The page's token and any other are refused, and nothing is done.
     for wrong in ["", &"m".repeat(32), "another-token-of-this-start-01234"] {
         let calls = running.calls(wrong);
@@ -1721,6 +1851,10 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
             Err(CallError::Refused("status 403".to_owned()))
         );
         assert!(calls.clone_repository("good").await.is_err());
+        let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+        assert_eq!(fetch.await, refused);
+        assert_eq!(calls.command_event(CREATED).await, refused);
+        assert!(calls.discover_skills(&project).await.is_err());
     }
     // Neither does the public port pass them on, whatever the token.
     let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
@@ -1731,6 +1865,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/session",
         "/internal/busy",
         "/internal/workspace/clone",
+        "/internal/security/event",
+        "/internal/command/event",
+        "/internal/skills/discover",
         "/x/../internal/session",
         "/%2e/internal/session",
     ] {
@@ -1749,7 +1886,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.restart_agent().await, Ok(()));
     assert_eq!(calls.current_session().await, Ok(None));
     assert_eq!(calls.reload_credentials().await, Ok(()));
-    assert_eq!(calls.record_block(&block).await, Ok("b1".to_owned()));
+    assert_eq!(calls.record_block(&block).await, Ok(()));
     let seen = lines(&done);
     assert_eq!(seen[..2], ["restart", "reload"]);
     let seen: Value = serde_json::from_str(&seen[2]).expect("JSON");
@@ -1760,6 +1897,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("good").await, Ok(data.0.clone()));
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
+
+    events_are_noted(&calls, &done).await;
+    skills_are_found(&calls, &data.0).await;
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
@@ -1782,7 +1922,112 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 3, "nothing was asked twice");
+    assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+}
+
+/// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of
+/// it.
+#[tokio::test]
+async fn a_change_of_owner_waits_for_a_record_on_its_way() {
+    let data = Folder::new();
+    let running = Running::start(&data, "{}").await;
+    running.up().await;
+    let seen = data.0.join("slow");
+    std::fs::write(&seen, "").expect("written");
+    let calls = running.calls(TOKEN);
+    let record = tokio::spawn(async move {
+        calls
+            .record_reachout(ReachoutKind::ReportFetch, FETCHED)
+            .await
+    });
+    soon("the record", async {
+        while lines(&seen).is_empty() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    running.wish(r#"{ "knowledge": "rust" }"#);
+    running.owned_by(Owner::Rust).await;
+    assert_eq!(record.await.expect("it ran"), Ok(()), "it was answered");
+    let done = lines(&data.0.join("calls"));
+    assert_eq!(done.len(), 1, "the engine wrote it down: {done:?}");
+    running.stop().await;
+}
+
+const FETCHED: &str = "report: git fetch host.invalid (ok)";
+const CREATED: CommandEvent<'static> = CommandEvent::Created {
+    name: "fix",
+    mode: CommandMode::Send,
+};
+
+/// The calls that only write something down, each as the engine's functions get it.
+async fn events_are_noted(calls: &InternalCalls, done: &Path) {
+    let before = lines(done).len();
+    let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+    assert_eq!(fetch.await, Ok(()), "a fetch");
+    let long = "x".repeat(301);
+    let listed = calls.record_reachout(ReachoutKind::ReportPrList, &long);
+    let refused = Err(CallError::Refused("not a security event".to_owned()));
+    assert_eq!(listed.await, refused, "too long");
+    assert_eq!(calls.command_event(CREATED).await, Ok(()), "created");
+    let rejected = CommandEvent::Rejected {
+        name: "",
+        reason: "invalid",
+    };
+    assert_eq!(calls.command_event(rejected).await, Ok(()), "rejected");
+    let noted: Vec<Value> = lines(done)[before..]
+        .iter()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    assert_eq!(
+        noted,
+        [
+            json!({ "category": "egress", "decision": "allow", "severity": "info", "type": "report_fetch", "tool": "git", "reason": "report: git fetch host.invalid (ok)" }),
+            json!({ "event": "command_created", "name": "fix", "mode": "send" }),
+            json!({ "event": "command_rejected", "name": "", "reason": "invalid" }),
+        ],
+        "the refused one is not among them"
+    );
+}
+
+async fn skills_are_found(calls: &InternalCalls, data: &Path) {
+    let project = data.join("project");
+    let found = calls.discover_skills(&project).await.expect("found");
+    let [first, second] = &found[..] else {
+        panic!("two skills: {found:?}");
+    };
+    assert_eq!(
+        (&*first.name, &*first.source),
+        ("one", "native:project"),
+        "the texts"
+    );
+    assert_eq!(
+        (&first.base_dir, &first.file_path),
+        (&project, &project.join("SKILL.md")),
+        "the paths"
+    );
+    let invoked = [&first.native_invocation, &second.native_invocation];
+    assert_eq!(
+        invoked.map(Option::as_deref),
+        [Some("/skill:one"), None],
+        "one has a name of its own"
+    );
+    // More than any other answer may have, and more than this one may.
+    let large = calls.discover_skills(&data.join("large")).await;
+    assert_eq!(large.map(|s| s.len()), Ok(1000), "about 1 MiB");
+    let huge = calls.discover_skills(&data.join("huge")).await;
+    assert!(matches!(huge, Err(CallError::NoAnswer(_))), "{huge:?}");
+    // The larger limit is for this list alone.
+    std::fs::write(data.join("busy"), "long").expect("written");
+    let busy = calls.busy().await;
+    assert!(matches!(busy, Err(CallError::NoAnswer(_))), "{busy:?}");
+    std::fs::remove_file(data.join("busy")).expect("removed");
+    let relative = calls.discover_skills(Path::new("project")).await;
+    assert_eq!(
+        relative,
+        Err(CallError::Refused("no full path".to_owned())),
+        "a relative path"
+    );
 }
 
 /// The token goes only to the engine this program has started.

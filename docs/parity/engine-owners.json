@@ -15,7 +15,7 @@
     {
       "name": "usage",
       "step": 1,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/budget",
         "ANY /api/code-activity",
@@ -675,9 +675,12 @@
         "ANY /api/worlds/update-notices",
         "ANY /internal/agent/restart",
         "ANY /internal/busy",
+        "ANY /internal/command/event",
         "ANY /internal/credentials/reload",
         "ANY /internal/security/block",
+        "ANY /internal/security/event",
         "ANY /internal/session",
+        "ANY /internal/skills/discover",
         "ANY /internal/workspace/clone",
         "GET /worlds/**",
         "HEAD /worlds/**"
