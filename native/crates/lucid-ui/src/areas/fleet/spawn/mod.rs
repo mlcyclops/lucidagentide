@@ -22,7 +22,7 @@ use serde_json::{Map, Value as Json};
 use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
 use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
-use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
+use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select};
 use lucid_api::workspace::GithubVia;
 use lucid_base::git_url::{
     GitRemote, GitScheme, git_auth_hint, parse_git_remote, provider_label, token_host, web_host,
@@ -41,8 +41,6 @@ const NOTE: TypeStyle = CAPTION.line(1.45);
 const CHECK: TypeStyle = CAPTION.line(1.4);
 /// `.fleet-spawn { gap }`.
 const GAP: f32 = 5.0;
-/// The browser's own width of a text field.
-const URL_W: f32 = 194.0;
 /// P-FLEET.L16: after this long the button says it is still spawning and the `OneDrive` note shows.
 const SLOW_S: f64 = 20.0;
 const ADD_TIP: &str = "New agent|Start another headless LUCID engine on a folder or a repo URL.";
@@ -54,6 +52,11 @@ const SLOW_NOTE: &str = "Taking longer than usual. If this folder lives under On
 const REFUSED: &str = "The engine refused the agent.";
 /// Under the token field: the window stores no git token.
 const TOKEN_NOTE: &str = "Used for this clone only, not saved.";
+
+/// The host of an http (not https) address: no token goes there (ADR-0846).
+fn plain_http_host(address: &str) -> Option<String> {
+    web_host(address).and_then(|(host, https)| (!https).then_some(host))
+}
 
 /// A spawn asked for: its body.
 #[derive(Default)]
@@ -449,7 +452,15 @@ impl SpawnForm {
             self.pat_host = web_host(&self.repo).map_or_else(String::new, |(host, _)| host);
         }
         ui.add_space(GAP);
-        line(ui, NOTE, TOKEN_NOTE, l.txt_3, "");
+        match plain_http_host(&self.repo) {
+            Some(host) => {
+                let text = format!("Tokens are sent only over https, so none goes to {host}.");
+                NOTE.label(ui, &text, l.amber);
+            }
+            None => {
+                line(ui, NOTE, TOKEN_NOTE, l.txt_3, "");
+            }
+        }
         ui.add_space(GAP);
         r
     }
@@ -815,25 +826,21 @@ impl SpawnForm {
             }
             // The summary's margin and the gap of the fold.
             ui.add_space(4.0 + GAP);
-            ui.horizontal(|ui| {
-                let words =
-                    text_width(ui, LABEL, "Repo URL ") + text_width(ui, OPTIONAL, "optional");
-                optional_in(ui, "Repo URL", vec2(words + 1.0, l.spawn_input.height()));
-                ui.add_space(4.0);
-                let w = URL_W.min(ui.available_width());
-                Some(
-                    ui.add(
-                        TextInput::new(
-                            &mut self.repo,
-                            "A GitHub, GitLab or Azure DevOps repository URL to clone",
-                        )
-                        .part(&l.spawn_input)
-                        .hint("https://github.com/org/repo.git or git@github.com:org/repo.git")
-                        .width(w),
-                    ),
-                )
-            })
-            .inner
+            // `.fleet-spawn-more` is a column: the label, then the field over its whole width.
+            optional(ui, "Repo URL");
+            ui.add_space(GAP);
+            let w = ui.available_width();
+            Some(
+                ui.add(
+                    TextInput::new(
+                        &mut self.repo,
+                        "A GitHub, GitLab or Azure DevOps repository URL to clone",
+                    )
+                    .part(&l.spawn_input)
+                    .hint("https://github.com/org/repo.git or git@github.com:org/repo.git")
+                    .width(w),
+                ),
+            )
         })
         .inner
     }
@@ -892,6 +899,15 @@ impl SpawnForm {
         }
         if repo.is_empty() && cwd.is_empty() {
             self.err = Some(NO_FOLDER_ERR.to_owned());
+            return;
+        }
+        // TS `tokenForSubmit`: over http this Spawn drops the token and says so; the next one goes
+        // without it.
+        if let Some(host) = plain_http_host(repo).filter(|_| !self.pat.is_empty()) {
+            self.pat.clear();
+            self.err = Some(format!(
+                "Tokens are sent only over https, so it was not sent to {host}."
+            ));
             return;
         }
         self.err = None;

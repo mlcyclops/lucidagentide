@@ -755,12 +755,69 @@ fn spawn_token_host_keeps_the_port() {
 
 #[test]
 fn spawn_token_is_sent_over_https_only() {
-    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
-    type_url(&mut h, "http://git.example.org/team/app.git");
-    type_into(&mut h, TOKEN_FIELD, PAT);
-    click_spawn(&mut h);
-    let body = &spawn_bodies(&h)[0];
-    assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
+    const PLAIN: &str = "http://git.example.org/team/app.git";
+    // Typed beside the http address, and typed for https before the address lost its s.
+    for typed_at in [PLAIN, "https://git.example.org/team/app.git"] {
+        let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+        type_url(&mut h, typed_at);
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        if typed_at != PLAIN {
+            retype_url(&mut h, PLAIN);
+        }
+        h.get_by_label("Tokens are sent only over https, so none goes to git.example.org.");
+        assert!(
+            h.query_by_label("Used for this clone only, not saved.")
+                .is_none()
+        );
+        click_spawn(&mut h);
+        assert_eq!(spawn_bodies(&h), Vec::<Value>::new(), "{typed_at}");
+        h.get_by_label("Tokens are sent only over https, so it was not sent to git.example.org.");
+        assert_eq!(h.get_by_label(TOKEN_FIELD).value().as_deref(), Some(""));
+        click_spawn(&mut h);
+        let body = &spawn_bodies(&h)[0];
+        assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
+    }
+}
+
+/// An http address with a typed token, after the first Spawn: both lines say no token goes there.
+#[test]
+fn spawn_http_token_stills() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        let name = format!("WORKSPACE-314-after-{theme_id}-wide");
+        let mut h = harness(theme_id, WIDE, WORKSPACE, None);
+        type_url(&mut h, "http://git.example.org/team/app.git");
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        click_spawn(&mut h);
+        h.get_by_label("LUCID Fleet").hover();
+        h.run();
+        let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+        h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{name}: {report:?}");
+        results.extend_harness(&mut h);
+    }
+}
+
+#[test]
+fn spawn_repo_field_is_as_wide_as_the_form() {
+    for size in [WIDE, NARROW] {
+        let mut h = harness("lucid-dark", size, WORKSPACE, None);
+        type_url(&mut h, URL);
+        let left = h
+            .get_by_label("The folder this agent works in")
+            .rect()
+            .left();
+        let right = h.get_by_label("Browse").rect().right();
+        let field = h.get_by_label(REPO_FIELD).rect();
+        // `.fleet-spawn-more` insets its fields by 1 px of border and 8 of padding.
+        for inset in [field.left() - left, right - field.right()] {
+            assert!(
+                (inset - 9.0).abs() <= 1.0,
+                "{size}: {field} {left}..{right}"
+            );
+        }
+    }
 }
 
 /// The first fleet status arrives while the pointer is down on "+ Agent": the meters come into the
