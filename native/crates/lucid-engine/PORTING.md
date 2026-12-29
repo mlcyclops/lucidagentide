@@ -63,13 +63,19 @@ Before each start of the TypeScript engine `Voice` is told whose the group is (`
 
 - **The group comes to this program:** the servers that ended engines left are ended, and the model a clip will need is
   fetched, as `desktop/dev.ts` does when its start line has an idle time.
-- **It goes to the other engine, or this program ends:** the server this program started is stopped, and starts and
-  downloads under way are ended, before that engine starts. A server that was found on the port is left alone.
+- **It goes to the other engine, or this program ends:** the servers this program started are stopped, and starts and
+  downloads under way are ended. The release waits for each server to end, kills one that takes 2 seconds (Windows: the
+  ask already ends it), and only then does that engine start and are the group's locks let go (`OwnerSwitch::left`; at
+  the end of the program `main` holds them until then). A server that was found on the port is left alone.
+
+Only the owner of the group starts a server or writes its files. Until this program holds the group's lock the front
+door passes its routes on.
 - The port is the one the TypeScript engine is given: `LUCID_WHISPER_PORT` of this program, or a free one while another
   LUCID has that port.
 
 A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
-already, and answers with the reason when their owner does not confirm. Without `LUCID_RESOURCES` the bundled Whisper
+already, and answers with the reason when their owner does not confirm. The server is then up all the same, until it is
+idle. A change of owner does not wait for that confirmation. Without `LUCID_RESOURCES` the bundled Whisper
 is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
 the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
 `GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for

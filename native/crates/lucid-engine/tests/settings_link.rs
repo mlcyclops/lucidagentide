@@ -438,6 +438,7 @@ mod real {
     }
 
     impl Real {
+        #[expect(clippy::too_many_lines, reason = "one setup, read from top to bottom")]
         async fn start() -> Self {
             common::limit_run();
             let folder = Folder::new();
@@ -500,21 +501,25 @@ mod real {
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
             let (wanted, owners) = watch::channel(OwnerTable::embedded());
-            let (switch, _served) = OwnerSwitch::new(&data, owners);
+            let (mut switch, _served) = OwnerSwitch::new(&data, owners);
             let (state, seen) = watch::channel(EngineState::Down("it is starting".to_owned()));
             let (stop, stopped) = oneshot::channel();
-            let run = tokio::spawn(supervise(
-                command,
-                FirstStart::GiveUp,
-                what,
-                sockets,
-                Alone,
-                switch,
-                state,
-                async {
+            let run = tokio::spawn(async move {
+                let stop = async {
                     let _ = stopped.await;
-                },
-            ));
+                };
+                supervise(
+                    command,
+                    FirstStart::GiveUp,
+                    what,
+                    sockets,
+                    &mut Alone,
+                    &mut switch,
+                    state,
+                    stop,
+                )
+                .await
+            });
             let path = settings_file(&home, &repo(), |name| {
                 let value = &vars.iter().find(|(n, _)| *n == name)?.1;
                 Some(value.clone())

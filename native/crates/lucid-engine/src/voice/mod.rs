@@ -41,6 +41,8 @@ use lucid_media::whisper_runtime::{
 use lucid_settings::change::Object;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 use self::on_demand::{Effects, WhisperOnDemand};
 use crate::log::log;
@@ -55,6 +57,10 @@ pub use system::Machine;
 const CHANGING: &str = "LUCID is changing the engine of voice, try again";
 /// Between two times the downloads are ended while the starts and installs under way come to their end.
 const CANCEL_AGAIN: Duration = Duration::from_millis(50);
+/// How long a server may take to end when asked, before the release of the group kills it.
+const SERVER_END: Duration = Duration::from_secs(2);
+/// Between two looks at whether it has ended.
+const SERVER_AGAIN: Duration = Duration::from_millis(20);
 
 /// What the group needs from the machine; [`Machine`] is the real one.
 pub trait System: Send + Sync + fmt::Debug {
@@ -75,6 +81,8 @@ pub trait System: Send + Sync + fmt::Debug {
     fn reap_left_servers(&self);
     /// Ends the fetches under way: the read of each body fails.
     fn cancel_downloads(&self);
+    /// Ends the server process `pid` by force: it did not end when asked.
+    fn kill_server(&self, pid: u32);
     /// A program on `PATH`.
     fn which(&self, name: &str) -> Option<String>;
     /// Waits.
@@ -163,7 +171,7 @@ pub(crate) fn owned(owners: &OwnerTable) -> bool {
 #[derive(Debug)]
 pub struct Voice {
     core: Arc<Core>,
-    /// The server while it is needed; `None` once the group is the other engine's.
+    /// The server while it is needed; `None` while the group is not this program's.
     on_demand: Mutex<Option<Arc<WhisperOnDemand<Managed>>>>,
 }
 
@@ -181,55 +189,67 @@ struct Core {
     working: Arc<tokio::sync::Mutex<()>>,
     /// Held while a server is spawned, so that who ends it waits for the spawn.
     life: Mutex<Life>,
+    /// Told each time the group is given up.
+    given_up: watch::Sender<()>,
 }
 
-/// Who may start a server, and the way to end the one spawned last.
+/// Who may start a server, and the servers that may still run.
 #[derive(Debug, Default)]
 struct Life {
     tenure: Tenure,
-    /// How often the server on demand was stopped: a start of it that began before spawns nothing.
-    stops: u64,
-    last: Option<Arc<KillOnce>>,
+    /// Those this program spawned and has not seen to have ended.
+    servers: Vec<Arc<Server>>,
 }
 
 /// Whose the group is.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Tenure {
-    /// Nobody has said it: a front door without a supervisor answers the group as its own.
+    /// Also before anybody has said it: only its owner starts servers and writes the group's files.
     #[default]
-    Untold,
-    Ours,
     Theirs,
+    Ours,
     /// This program ends.
     Over,
 }
 
-impl Tenure {
-    /// Whether this program may start servers and write the group's files.
-    fn open(self) -> bool {
-        matches!(self, Self::Untold | Self::Ours)
-    }
-}
+/// [`WhisperProc::failure`].
+type Failure = Box<dyn Fn() -> Option<String> + Send>;
 
-/// Ends one server, once, whoever asks first: the runtime on a stop, or whoever ends the last one.
-struct KillOnce {
-    done: AtomicBool,
+/// A server this program spawned.
+struct Server {
+    pid: u32,
+    asked: AtomicBool,
     kill: Mutex<Box<dyn Fn() + Send>>,
+    failure: Mutex<Option<Failure>>,
 }
 
-impl fmt::Debug for KillOnce {
+impl fmt::Debug for Server {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KillOnce")
-            .field("done", &self.done)
+        f.debug_struct("Server")
+            .field("pid", &self.pid)
+            .field("asked", &self.asked)
             .finish_non_exhaustive()
     }
 }
 
-impl KillOnce {
-    fn run(&self) {
-        if !self.done.swap(true, Ordering::SeqCst) {
+impl Server {
+    /// Asks it to end, once, whoever asks first: the runtime on a stop, or whoever ends them all.
+    fn end(&self) {
+        if !self.asked.swap(true, Ordering::SeqCst) {
             (lock(&self.kill))();
         }
+    }
+
+    /// Why it has ended; `None` while it runs.
+    fn exit(&self) -> Option<String> {
+        lock(&self.failure).as_ref().and_then(|why| why())
+    }
+
+    /// Whether it may still run. One that cannot say counts as gone.
+    fn runs(&self) -> bool {
+        lock(&self.failure)
+            .as_ref()
+            .is_some_and(|why| why().is_none())
     }
 }
 
@@ -256,10 +276,11 @@ impl Voice {
             tier: Mutex::default(),
             working: Arc::default(),
             life: Mutex::default(),
+            given_up: watch::Sender::new(()),
         });
         Self {
-            on_demand: Mutex::new(Some(on_demand(&core))),
             core,
+            on_demand: Mutex::default(),
         }
     }
 
@@ -275,7 +296,7 @@ impl Voice {
     /// Before an engine of the TypeScript starts with the owners in `owners`: `port` is the port it is given for the
     /// dictation server in place of the one of this program's environment. The engine starts when this has returned: by
     /// then a group that is not this program's has no server and no download here.
-    pub async fn engine_starts(&self, owners: &OwnerTable, port: Option<&str>) {
+    pub async fn engine_starts(&self, owners: &OwnerTable, port: Option<u16>) {
         if !owned(owners) {
             return self.release().await;
         }
@@ -283,13 +304,9 @@ impl Voice {
         if matches!(core.tenure(), Tenure::Ours | Tenure::Over) {
             return;
         }
-        let own = core
-            .config
-            .env
-            .get("LUCID_WHISPER_PORT")
-            .map(String::as_str);
-        core.runtime
-            .set_default_port(default_port_from_env(port.or(own)));
+        let own = core.config.env.get("LUCID_WHISPER_PORT");
+        let own = || default_port_from_env(own.map(String::as_str));
+        core.runtime.set_default_port(port.unwrap_or_else(own));
         lock(&self.on_demand).get_or_insert_with(|| on_demand(core));
         {
             let mut life = lock(&core.life);
@@ -315,8 +332,9 @@ impl Voice {
         });
     }
 
-    /// The group goes to the other engine: nothing new starts, and when this returns the server this program started is
-    /// stopped, and its starts and downloads have ended. [`Self::engine_starts`] can give the group back.
+    /// The group goes to the other engine: nothing new starts, and when this returns the servers this program started
+    /// have ended, and so have its starts and downloads. A server that does not end when asked is killed after two
+    /// seconds, on Windows it is only asked. [`Self::engine_starts`] can give the group back.
     pub async fn release(&self) {
         {
             let mut life = lock(&self.core.life);
@@ -324,6 +342,8 @@ impl Voice {
                 life.tenure = Tenure::Theirs;
             }
         }
+        // A start that waits for the owner of the settings stops waiting.
+        self.core.given_up.send_replace(());
         let on_demand = lock(&self.on_demand).take();
         if let Some(on_demand) = on_demand {
             on_demand.released().await;
@@ -340,6 +360,7 @@ impl Voice {
         }
         // What a start stored after the server was ended.
         self.core.end_server();
+        self.core.servers_ended().await;
     }
 
     /// Runs `transcribe`, the clip's transcription, with the server up, if the group is this program's and the settings
@@ -420,11 +441,11 @@ impl Voice {
         let core = &self.core;
         // These write the group's files or start a server.
         let writes = matches!(action, Action::Install | Action::Start | Action::Remove);
-        if writes && !core.tenure().open() {
+        if writes && core.tenure() != Tenure::Ours {
             return Bytes::from(result(&fail(CHANGING)).to_string());
         }
         let refused = OnceCell::new();
-        let deps = core.deps(&refused, None);
+        let deps = core.deps(&refused);
         let reply = match action {
             Action::Status => json!({ "ok": true, "data": core.runtime.whisper_status(&deps) }),
             Action::Install => core.staged(&deps).unwrap_or_else(|| {
@@ -446,17 +467,15 @@ impl Voice {
                     Err(_) if (deps.resolve_bin)().is_none() => fail(BIN_HINT),
                     Err(tier) => Core::unoffered(&deps, tier),
                 };
-                // `setSttUrl` threw.
-                if let Some(why) = refused.get() {
-                    return result(&fail(why.clone()));
-                }
+                // Also when the settings were not changed: the idle stop is then what ends the server.
                 if r.ok {
                     *lock(&core.tier) = r.tier;
                     if let Some(on_demand) = self.on_demand() {
                         on_demand.switched(true);
                     }
                 }
-                result(&r)
+                // `setSttUrl` threw.
+                result(&refused.get().map_or(r, |why| fail(why.clone())))
             }),
             Action::Stop => {
                 if let Some(on_demand) = self.on_demand() {
@@ -500,7 +519,7 @@ struct Managed(Arc<Core>);
 impl Effects for Managed {
     fn wanted(&self) -> bool {
         let refused = OnceCell::new();
-        let deps = self.0.deps(&refused, None);
+        let deps = self.0.deps(&refused);
         let mut status = self.0.runtime.whisper_status(&deps);
         status.running = false;
         self.0.autostarts(&status)
@@ -513,13 +532,11 @@ impl Effects for Managed {
     }
 
     async fn start(&self) {
-        // Read before the first await, so that a `stop` from then on ends this start too.
-        let stops = lock(&self.0.life).stops;
         let core = Arc::clone(&self.0);
         let working = Arc::clone(&core.working).lock_owned().await;
         let started = tokio::task::spawn_blocking(move || {
             let _working = working;
-            core.start(stops);
+            core.start();
         });
         if let Err(e) = started.await {
             log(format_args!("voice: {e}"));
@@ -531,7 +548,6 @@ impl Effects for Managed {
     }
 
     fn stop(&self) {
-        lock(&self.0.life).stops += 1;
         self.0.end_server();
     }
 }
@@ -541,56 +557,86 @@ impl Core {
         lock(&self.life).tenure
     }
 
-    /// Ends the server this program started, also one that is just being spawned.
+    /// Ends the servers this program started, also one that is just being spawned.
     fn end_server(&self) {
-        let last = lock(&self.life).last.take();
-        if let Some(last) = last {
-            last.run();
+        for server in &lock(&self.life).servers {
+            server.end();
         }
         self.runtime.stop_whisper(None);
     }
 
-    /// Spawns a server if the group is open and, for a start on demand, none was stopped since it began (`stops`). The
-    /// lock is held, so that who ends the server waits for the spawn.
-    fn spawn(&self, bin: &str, args: &[String], stops: Option<u64>) -> Result<WhisperProc, String> {
+    /// Waits until the servers that were asked to end are gone, and kills one that takes [`SERVER_END`].
+    async fn servers_ended(&self) {
+        let mut until = Instant::now() + SERVER_END;
+        let mut killed = false;
+        loop {
+            let running: Vec<u32> = {
+                let mut life = lock(&self.life);
+                life.servers.retain(|server| server.runs());
+                life.servers.iter().map(|server| server.pid).collect()
+            };
+            if running.is_empty() {
+                return;
+            }
+            if Instant::now() >= until {
+                if killed {
+                    log(format_args!("voice: the server does not end"));
+                    return;
+                }
+                for pid in running {
+                    self.system.kill_server(pid);
+                }
+                killed = true;
+                until += SERVER_END;
+            }
+            tokio::time::sleep(SERVER_AGAIN).await;
+        }
+    }
+
+    /// Spawns a server for the owner of the group. The lock is held, so that who ends the servers waits for the spawn.
+    fn spawn(&self, bin: &str, args: &[String]) -> Result<WhisperProc, String> {
         let mut life = lock(&self.life);
         match life.tenure {
             Tenure::Over => return Err("LUCID is ending".to_owned()),
             Tenure::Theirs => return Err(CHANGING.to_owned()),
-            Tenure::Untold | Tenure::Ours => {}
-        }
-        if stops.is_some_and(|began| began != life.stops) {
-            return Err("the start was stopped".to_owned());
+            Tenure::Ours => {}
         }
         let proc = self.system.spawn(bin, args);
-        let once = Arc::new(KillOnce {
-            done: AtomicBool::new(false),
-            kill: Mutex::new(proc.kill),
-        });
-        life.last = Some(Arc::clone(&once));
-        Ok(WhisperProc {
+        let says = proc.failure.is_some();
+        let server = Arc::new(Server {
             pid: proc.pid,
-            kill: Box::new(move || once.run()),
-            failure: proc.failure,
+            asked: AtomicBool::new(false),
+            kill: Mutex::new(proc.kill),
+            failure: Mutex::new(proc.failure),
+        });
+        life.servers.retain(|server| server.runs());
+        life.servers.push(Arc::clone(&server));
+        let ended = Arc::clone(&server);
+        Ok(WhisperProc {
+            pid: server.pid,
+            kill: Box::new(move || server.end()),
+            failure: says.then(|| {
+                let failure: Failure = Box::new(move || ended.exit());
+                failure
+            }),
         })
     }
 
     /// Whether a server answers on the managed port, no matter who started it.
     fn answers(&self) -> bool {
         let refused = OnceCell::new();
-        let deps = self.deps(&refused, None);
+        let deps = self.deps(&refused);
         (deps.health)(self.runtime.whisper_status(&deps).port)
     }
 
-    /// A start on demand, which began when the server had been stopped `stops` times. A clip that finds it failed says
-    /// so itself; the reason goes to the log.
-    fn start(&self, stops: u64) {
+    /// A start on demand. A clip that finds it failed says so itself; the reason goes to the log.
+    fn start(&self) {
         // A start from the settings may have run while this one waited.
-        if !self.tenure().open() || self.answers() {
+        if self.tenure() != Tenure::Ours || self.answers() {
             return;
         }
         let refused = OnceCell::new();
-        let deps = self.deps(&refused, Some(stops));
+        let deps = self.deps(&refused);
         let tier = *lock(&self.tier);
         let r = self.runtime.start_whisper(
             &deps,
@@ -606,11 +652,11 @@ impl Core {
 
     /// What `desktop/dev.ts` does when it starts with an idle time: the model the first clip needs is fetched.
     fn fetch_model(&self) {
-        if !self.tenure().open() {
+        if self.tenure() != Tenure::Ours {
             return;
         }
         let refused = OnceCell::new();
-        let deps = self.deps(&refused, None);
+        let deps = self.deps(&refused);
         if !self.autostarts(&self.runtime.whisper_status(&deps)) {
             return;
         }
@@ -657,7 +703,9 @@ impl Core {
         let Some(settings) = self.settings.get() else {
             return Ok(());
         };
-        if !self.tenure().open() {
+        // Before the look at the tenure, so that no release is missed.
+        let mut given_up = self.given_up.subscribe();
+        if self.tenure() != Tenure::Ours {
             return Err(CHANGING.to_owned());
         }
         let url = url.to_owned();
@@ -665,9 +713,12 @@ impl Core {
             values.insert("sttProvider".to_owned(), "whisper".into());
             values.insert("sttUrl".to_owned(), url.into());
         });
-        Handle::current()
-            .block_on(change)
-            .map_err(|e| e.to_string())
+        Handle::current().block_on(async {
+            tokio::select! {
+                changed = change => changed.map_err(|e| e.to_string()),
+                _ = given_up.changed() => Err(CHANGING.to_owned()),
+            }
+        })
     }
 
     /// TS `ensureWhisperBinary`: when no whisper-server resolves, the pinned one is staged in `~/.omp/whisper/bin`.
@@ -715,14 +766,10 @@ impl Core {
     }
 
     /// TS `whisperDeps()`.
-    fn deps<'a>(
-        &'a self,
-        refused: &'a OnceCell<String>,
-        stops: Option<u64>,
-    ) -> WhisperRuntimeDeps<'a> {
+    fn deps<'a>(&'a self, refused: &'a OnceCell<String>) -> WhisperRuntimeDeps<'a> {
         let dir = &self.model_dir;
         // Best effort, as in the TypeScript engine, and only for the owner of the group.
-        if self.tenure().open() {
+        if self.tenure() == Tenure::Ours {
             let _ = std::fs::create_dir_all(dir);
         }
         let system = &self.system;
@@ -752,7 +799,7 @@ impl Core {
                 };
                 download_whisper_model(model, dest, &io, Some(progress))
             }),
-            spawn: Box::new(move |bin, args| self.spawn(bin, args, stops)),
+            spawn: Box::new(|bin, args| self.spawn(bin, args)),
             health: Box::new(|port| system.health(port)),
             set_stt_url: Box::new(move |url| {
                 if let Err(why) = self.point_stt(url) {

@@ -243,7 +243,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = owner_switch(&folder, &target, wanted);
+    let (mut switch, served) = owner_switch(&folder, &target, wanted);
     let mut door = FrontDoor::new(port, engine, served.clone(), limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
@@ -315,10 +315,20 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
-            let ended = supervise(command, first, what, sockets, old, switch, state, stop).await;
-            // Waits for the downloads under way to take their part files with them, as long as that goes quickly.
+            let ended = supervise(
+                command,
+                first,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await;
+            // The server and the downloads end while `old` and `switch` still hold their locks.
             if let Some(StopWhisper(voice)) = &whisper {
-                let _ = tokio::time::timeout(LAST_DOWNLOADS, voice.release()).await;
+                let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
             }
             ended?;
         }
@@ -405,8 +415,8 @@ fn environment() -> HashMap<String, String> {
         .collect()
 }
 
-/// How long the end of this program waits for the downloads of the group `voice`.
-const LAST_DOWNLOADS: Duration = Duration::from_secs(5);
+/// How long the end of this program waits for the server and the downloads of the group `voice` to end.
+const LAST_VOICE: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

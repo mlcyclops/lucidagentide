@@ -968,7 +968,7 @@ impl Running {
         let port = listener.local_addr().expect("bound").port();
         let table = OwnerTable::embedded().with_owners(owners).expect("owners");
         let (want, wanted) = watch::channel(table);
-        let (switch, served) = OwnerSwitch::new(&data.0, wanted);
+        let (mut switch, served) = OwnerSwitch::new(&data.0, wanted);
         let (state, engine) = watch::channel(EngineState::Down("not yet".to_owned()));
         let front = FrontDoor::new(port, engine.clone(), served.clone(), Limits::default());
         tokio::spawn(front.serve(listener));
@@ -989,20 +989,24 @@ impl Running {
             folder: data.0.clone(),
         };
         let sockets = SocketFolder::new(&data.0, port).expect("a name");
-        let old = DataFolder::new(&data.0, port, "nonce");
+        let mut old = DataFolder::new(&data.0, port, "nonce");
         let (stop, stopped) = oneshot::channel::<()>();
-        let supervisor = tokio::spawn(supervise(
-            command,
-            FirstStart::Repeat,
-            what,
-            sockets,
-            old,
-            switch,
-            state,
-            async {
+        let supervisor = tokio::spawn(async move {
+            let stop = async {
                 let _ = stopped.await;
-            },
-        ));
+            };
+            supervise(
+                command,
+                FirstStart::Repeat,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await
+        });
         Self {
             want,
             served,

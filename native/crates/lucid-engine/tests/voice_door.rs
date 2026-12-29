@@ -66,6 +66,21 @@ struct Fake {
     stall: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// What lets go of the bodies that stand still.
     stalled: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
+    /// When set, a health check says it began and waits for a go.
+    probe: Mutex<Option<Gate>>,
+    /// Whether the servers spawned from now on stay when asked to end.
+    stubborn: AtomicBool,
+    /// What ends each of those by force.
+    forced: Mutex<Vec<End>>,
+}
+
+/// Ends one stand-in server.
+struct End(Box<dyn Fn() + Send>);
+
+impl std::fmt::Debug for End {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("End")
+    }
 }
 
 /// A body that gives some bytes and then nothing until the downloads are ended.
@@ -104,6 +119,9 @@ impl Fake {
             gate: Mutex::default(),
             stall: Mutex::default(),
             stalled: Mutex::default(),
+            probe: Mutex::default(),
+            stubborn: AtomicBool::new(false),
+            forced: Mutex::default(),
         })
     }
 
@@ -120,6 +138,14 @@ impl Fake {
         let (began, began_rx) = std::sync::mpsc::channel();
         let (go, go_rx) = std::sync::mpsc::channel();
         *self.gate.lock().expect("lock") = Some((began, go_rx));
+        (began_rx, go)
+    }
+
+    /// The next health check waits: gives what says it began, and what lets it go.
+    fn hold_probe(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (began, began_rx) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        *self.probe.lock().expect("lock") = Some((began, go_rx));
         (began_rx, go)
     }
 
@@ -183,20 +209,44 @@ impl System for Fake {
         self.serving.store(true, Ordering::SeqCst);
         let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(now, Ordering::SeqCst);
-        let (serving, kills) = (Arc::clone(&self.serving), Arc::clone(&self.kills));
-        let live = Arc::clone(&self.live);
+        let (serving, live) = (Arc::clone(&self.serving), Arc::clone(&self.live));
+        let gone = Arc::new(AtomicBool::new(false));
+        let end = {
+            let gone = Arc::clone(&gone);
+            move || {
+                if !gone.swap(true, Ordering::SeqCst) {
+                    serving.store(false, Ordering::SeqCst);
+                    live.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+        };
+        let stubborn = self.stubborn.load(Ordering::SeqCst);
+        if stubborn {
+            self.forced
+                .lock()
+                .expect("lock")
+                .push(End(Box::new(end.clone())));
+        }
+        let kills = Arc::clone(&self.kills);
         WhisperProc {
             pid: 4242,
             kill: Box::new(move || {
-                serving.store(false, Ordering::SeqCst);
                 kills.fetch_add(1, Ordering::SeqCst);
-                live.fetch_sub(1, Ordering::SeqCst);
+                if !stubborn {
+                    end();
+                }
             }),
-            failure: None,
+            failure: Some(Box::new(move || {
+                gone.load(Ordering::SeqCst).then(|| "ended".to_owned())
+            })),
         }
     }
 
     fn health(&self, _port: u16) -> bool {
+        if let Some((began, go)) = self.probe.lock().expect("lock").take() {
+            began.send(()).expect("told");
+            go.recv().expect("a go");
+        }
         self.serving.load(Ordering::SeqCst)
     }
 
@@ -208,6 +258,13 @@ impl System for Fake {
 
     fn cancel_downloads(&self) {
         self.stalled.lock().expect("lock").clear();
+    }
+
+    fn kill_server(&self, pid: u32) {
+        assert_eq!(pid, 4242, "the one it spawned");
+        for End(end) in self.forced.lock().expect("lock").drain(..) {
+            end();
+        }
     }
 
     fn which(&self, _name: &str) -> Option<String> {
@@ -394,7 +451,9 @@ async fn install_stages_a_missing_server_first_and_says_why_it_could_not() {
     let home = Folder::new();
     let fake = Fake::new(503, 10);
     let (engine, _got) = engine().await;
-    let front = Front::start(&engine, "rust", voice(&home.0, Bin::Missing, &fake)).await;
+    let voice = voice(&home.0, Bin::Missing, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
     let reason = "whisper-server download failed (HTTP 503)";
     for target in ["/api/whisper/install", "/api/whisper/start"] {
         assert_eq!(
@@ -415,7 +474,9 @@ async fn install_downloads_the_default_model_into_the_whisper_folder() {
     // Half of the expected size passes the gate.
     let fake = Fake::new(200, 41 * 1024 * 1024);
     let (engine, _got) = engine().await;
-    let front = Front::start(&engine, "rust", voice(&home.0, Bin::Given, &fake)).await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
     assert_eq!(
         front.ask("POST", "/api/whisper/install", "{}").await,
         json!({ "ok": true, "data": { "ok": true, "tier": "tiny" } })
@@ -455,7 +516,10 @@ async fn a_tier_the_catalog_does_not_know_and_a_body_that_is_no_json() {
     let home = Folder::new();
     let fake = Fake::new(200, 0);
     let (engine, _got) = engine().await;
-    let front = Front::start(&engine, "rust", voice(&home.0, Bin::Given, &fake)).await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    with_model(&home.0);
+    engine_starts(&voice, "rust", None).await;
     let unoffered = "The huge model is no longer offered (slow and unstable through the local whisper server) - use \
                      tiny, base, or small.";
     for target in ["/api/whisper/install", "/api/whisper/start"] {
@@ -505,6 +569,7 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
     let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
     std::fs::create_dir_all(home.0.join(".omp/whisper")).expect("made");
     std::fs::write(home.0.join(".omp/whisper").join(TINY), "w").expect("written");
+    engine_starts(&voice, "rust", None).await;
 
     assert_eq!(
         front.ask("POST", "/api/whisper/start", "{}").await,
@@ -560,6 +625,7 @@ async fn the_server_ends_when_this_program_does() {
     let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
     std::fs::create_dir_all(home.0.join(".omp/whisper")).expect("made");
     std::fs::write(home.0.join(".omp/whisper").join(TINY), "w").expect("written");
+    engine_starts(&voice, "rust", None).await;
     assert_eq!(
         front.ask("POST", "/api/whisper/start", "{}").await["ok"],
         json!(true)
@@ -584,6 +650,7 @@ async fn a_start_under_way_when_this_program_ends_is_ended_and_no_new_one_begins
     let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
     std::fs::create_dir_all(home.0.join(".omp/whisper")).expect("made");
     std::fs::write(home.0.join(".omp/whisper").join(TINY), "w").expect("written");
+    engine_starts(&voice, "rust", None).await;
 
     let asking = Arc::clone(&front);
     let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
@@ -669,7 +736,8 @@ async fn a_relative_whisper_bin_is_the_engines_folder_s() {
     let system: Arc<dyn System> = Arc::<Fake>::clone(&fake);
     let voice = Arc::new(Voice::with_system(config, system));
     let (engine, _got) = engine().await;
-    let front = Front::start(&engine, "rust", voice).await;
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
     assert_eq!(
         front.ask("GET", "/api/whisper/status", "").await["data"]["binHint"],
         json!("whisper-server (env)")
@@ -689,7 +757,7 @@ fn with_model(home: &Path) {
 }
 
 /// Tells `voice` that an engine of the TypeScript starts, with the group owned by `owner`.
-async fn engine_starts(voice: &Voice, owner: &str, port: Option<&str>) {
+async fn engine_starts(voice: &Voice, owner: &str, port: Option<u16>) {
     soon(owner, voice.engine_starts(&table(owner), port)).await;
 }
 
@@ -743,7 +811,7 @@ async fn the_port_the_engine_is_given_is_the_server_s() {
     let (engine, _got) = engine().await;
     let voice = voice(&home.0, Bin::Given, &fake);
     let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
-    engine_starts(&voice, "rust", Some("9200")).await;
+    engine_starts(&voice, "rust", Some(9200)).await;
     let status = front.ask("GET", "/api/whisper/status", "").await;
     assert_eq!(status["data"]["port"], json!(9200));
     front.ask("POST", "/api/whisper/start", "{}").await;
@@ -786,30 +854,16 @@ async fn a_download_under_way_ends_with_the_change_of_owner() {
     let model = home.0.join(".omp/whisper").join(TINY);
     let part = home.0.join(".omp/whisper").join(format!("{TINY}.part"));
 
-    // A start from the settings, and a clip that comes meanwhile.
+    // The model a gain fetches.
     let began = fake.hold_download();
-    let asking = Arc::clone(&front);
-    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
-    told("the download", began).await;
+    engine_starts(&voice, "rust", None).await;
+    told("the fetch of the gain", began).await;
     assert!(part.exists());
-    let clips = Arc::clone(&voice);
-    let clip = tokio::spawn(async move { clips.with_server(async {}).await });
     engine_starts(&voice, "typescript", None).await;
     assert!(
         !part.exists() && !model.exists(),
         "nothing is left to write"
     );
-    let answer = soon("the start", start).await.expect("answered");
-    assert_eq!(answer["ok"], json!(false), "{answer}");
-    soon("the clip", clip).await.expect("the clip ran");
-    assert_eq!(fake.spawns(), 0);
-
-    // The model a gain fetches.
-    let began = fake.hold_download();
-    engine_starts(&voice, "rust", None).await;
-    told("the fetch of the gain", began).await;
-    engine_starts(&voice, "typescript", None).await;
-    assert!(!part.exists() && !model.exists());
 
     // The group that comes back fetches it again.
     engine_starts(&voice, "rust", None).await;
@@ -819,8 +873,25 @@ async fn a_download_under_way_ends_with_the_change_of_owner() {
         }
     })
     .await;
-    assert_eq!(fake.fetched.lock().expect("lock").len(), 3);
     assert_eq!(fake.spawns(), 0, "a gain starts no server");
+
+    // A start from the settings, and a clip that comes meanwhile.
+    std::fs::remove_file(&model).expect("removed");
+    let began = fake.hold_download();
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    told("the download", began).await;
+    let clips = Arc::clone(&voice);
+    let clip = tokio::spawn(async move { clips.with_server(async {}).await });
+    engine_starts(&voice, "typescript", None).await;
+    assert!(!part.exists() && !model.exists());
+    let answer = soon("the start", start).await.expect("answered");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    soon("the clip", clip).await.expect("the clip ran");
+    assert_eq!(
+        (fake.spawns(), fake.fetched.lock().expect("lock").len()),
+        (0, 3)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -946,6 +1017,7 @@ async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says
     let voice = Arc::new(voice.with_settings(owner.link.clone()));
     let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
     let start = || front.ask("POST", "/api/whisper/start", "{}");
+    engine_starts(&voice, "rust", None).await;
 
     assert_eq!(start().await["ok"], json!(true));
     let changes = owner.got.try_recv().expect("sent");
@@ -960,7 +1032,8 @@ async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says
     owner.got.try_recv().expect_err("nothing differs");
 
     owner.refuses.store(true, Ordering::SeqCst);
-    engine_starts(&voice, "rust", Some("9200")).await;
+    engine_starts(&voice, "typescript", None).await;
+    engine_starts(&voice, "rust", Some(9200)).await;
     let refused = "The setting was not saved: LUCID refused the change.";
     assert_eq!(
         start().await,
@@ -987,4 +1060,126 @@ async fn settings_that_ask_for_another_stt_fetch_and_start_nothing() {
         assert_eq!(fake.spawns(), 0, "{settings}");
         assert!(fake.fetched.lock().expect("lock").is_empty(), "{settings}");
     }
+}
+
+/// Before anybody has said that the group is this program's, nothing starts a server or writes a file of the group.
+#[tokio::test]
+async fn only_the_owner_of_the_group_starts_anything() {
+    let home = Folder::new();
+    let fake = Fake::new(200, 41 * 1024 * 1024);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    for target in [
+        "/api/whisper/start",
+        "/api/whisper/install",
+        "/api/whisper/remove",
+    ] {
+        let answer = front.ask("POST", target, "{}").await;
+        assert_eq!(answer["error"], json!(CHANGING), "{target}");
+    }
+    soon("a clip", voice.with_server(async {})).await;
+    assert_eq!(fake.spawns(), 0);
+    assert!(fake.fetched.lock().expect("lock").is_empty());
+    assert!(!home.0.join(".omp/whisper").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_that_has_not_spawned_yet_spawns_nothing_after_the_change() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+
+    let (began, go) = fake.hold_probe();
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    told("the look at the port", began).await;
+    let leaving = Arc::clone(&voice);
+    let release = tokio::spawn(async move { engine_starts(&leaving, "typescript", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    go.send(()).expect("sent");
+    soon("the release", release).await.expect("released");
+    assert_eq!(fake.spawns(), 0);
+    let answer = soon("the start", start).await.expect("answered");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_end_when_asked_is_killed_before_the_group_goes() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    fake.stubborn.store(true, Ordering::SeqCst);
+    let voice = voice(&home.0, Bin::Given, &fake);
+    engine_starts(&voice, "rust", None).await;
+    soon("a clip", voice.with_server(async {})).await;
+    assert_eq!(fake.live(), 1);
+    let began = std::time::Instant::now();
+    engine_starts(&voice, "typescript", None).await;
+    assert_eq!((fake.live(), fake.kills.load(Ordering::SeqCst)), (0, 1));
+    assert!(
+        began.elapsed() >= Duration::from_secs(2),
+        "it had its time: {:?}",
+        began.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_owner_does_not_wait_for_the_owner_of_the_settings() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let file = home.0.join("gui.json");
+    // No engine is up: the change is tried for some seconds.
+    let (_state, down) = watch::channel(EngineState::Down("it is starting".to_owned()));
+    let link = SettingsLink::new(down, "settings-token-of-this-test-0123456789", file);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = Arc::into_inner(voice(&home.0, Bin::Given, &fake)).expect("its own");
+    let voice = Arc::new(voice.with_settings(link));
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    soon("the server", async {
+        while fake.spawns() == 0 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let began = std::time::Instant::now();
+    engine_starts(&voice, "typescript", None).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+    let answer = soon("the start", start).await.expect("answered");
+    assert_eq!(answer["error"], json!(CHANGING), "{answer}");
+    assert_eq!(fake.live(), 0);
+}
+
+#[tokio::test]
+async fn a_server_whose_setting_was_refused_is_still_stopped_when_idle() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let owner = owner(&home.0, &json!({}));
+    owner.refuses.store(true, Ordering::SeqCst);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = Arc::into_inner(voice(&home.0, Bin::Given, &fake)).expect("its own");
+    let voice = Arc::new(voice.with_settings(owner.link.clone()));
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let answer = front.ask("POST", "/api/whisper/start", "{}").await;
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    assert_eq!(fake.live(), 1);
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_mins(11)).await;
+    assert_eq!(fake.live(), 0);
 }

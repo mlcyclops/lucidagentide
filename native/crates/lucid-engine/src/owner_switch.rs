@@ -115,6 +115,8 @@ pub struct OwnerSwitch {
     news: Option<String>,
     folder: PathBuf,
     held: BTreeMap<String, FileLock>,
+    /// The locks of the groups the last settle gave up, until this program is [done](Self::left) with their files.
+    leaving: Vec<FileLock>,
 }
 
 impl OwnerSwitch {
@@ -136,6 +138,7 @@ impl OwnerSwitch {
             serving,
             folder: folder.to_owned(),
             held: BTreeMap::new(),
+            leaving: Vec::new(),
         };
         (switch, served)
     }
@@ -226,8 +229,14 @@ impl OwnerSwitch {
         }
     }
 
+    /// Nothing of this program writes a file of a group it gave up any more: their locks are let go.
+    pub(crate) fn left(&mut self) {
+        self.leaving.clear();
+    }
+
     /// Makes the wanted owners the real ones. Only while no TypeScript engine of this program runs. When it fails,
-    /// nothing has changed. Given up, it has taken nothing: the only wait is the one for another front door.
+    /// nothing has changed. Given up, it has taken nothing: the only wait is the one for another front door. The locks
+    /// of groups it gives up stay until [`Self::left`].
     ///
     /// A TypeScript engine of somebody else that owns groups keeps every other group from coming to this program. Until
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
@@ -290,7 +299,11 @@ impl OwnerSwitch {
         }
         self.serving.send_replace(table.clone());
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
-        self.held.retain(|name, _| mine(name));
+        let held = std::mem::take(&mut self.held);
+        let (kept, given): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            held.into_iter().partition(|(name, _)| mine(name));
+        self.held = kept;
+        self.leaving.extend(given.into_values());
         taken.retain(|name, _| mine(name));
         self.held.append(&mut taken);
         Ok(table)
@@ -448,6 +461,8 @@ mod tests {
 
         drop(other);
         switch.settle().await.expect("free now");
+        assert!(!free(&folder, "a"), "not before its files are let go of");
+        switch.left();
         assert!(free(&folder, "a"), "given back");
         assert!(!free(&folder, "b"), "taken");
         drop(switch);

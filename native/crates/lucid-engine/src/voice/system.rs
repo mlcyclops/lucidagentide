@@ -134,6 +134,10 @@ impl System for Machine {
         }
     }
 
+    fn kill_server(&self, pid: u32) {
+        force(pid);
+    }
+
     fn which(&self, name: &str) -> Option<String> {
         program_path(name, &self.env, &self.platform, is_executable)
     }
@@ -199,15 +203,29 @@ fn windows_listeners(netstat: &str, port: u16) -> Vec<u32> {
 
 #[cfg(unix)]
 fn terminate(pid: u32) {
-    use rustix::process::{Pid, Signal, kill_process};
-    if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-        // It may be gone already.
-        let _ = kill_process(pid, Signal::TERM);
-    }
+    signal(pid, rustix::process::Signal::TERM);
 }
 
 #[cfg(windows)]
 fn terminate(_pid: u32) {}
+
+#[cfg(unix)]
+fn force(pid: u32) {
+    signal(pid, rustix::process::Signal::KILL);
+}
+
+/// What asks a server to end on Windows already ends it.
+#[cfg(windows)]
+fn force(_pid: u32) {}
+
+#[cfg(unix)]
+fn signal(pid: u32, signal: rustix::process::Signal) {
+    use rustix::process::{Pid, kill_process};
+    if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+        // It may be gone already.
+        let _ = kill_process(pid, signal);
+    }
+}
 
 fn output(command: &mut Command) -> Result<String, String> {
     let out = command
