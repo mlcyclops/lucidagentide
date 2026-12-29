@@ -131,7 +131,7 @@ describe("JobScheduler", () => {
       expect(f.calls.audit).toEqual([]);
       expect(f.jobs()[0]!.lastOutcome).toBe("waiting");
       expect(f.jobs()[0]!.lastFireAt).toBeUndefined();
-      expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId])).toEqual([["waiting", "lane-old"]]);
+      expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId, h.note])).toEqual([["waiting", "lane-old", "another engine's holder runs the agent; the run starts when that has ended"]]);
       holder.kill("SIGKILL");
       await holder.exited;
       f.advance(30_000);

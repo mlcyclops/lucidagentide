@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { ACPClient, type HeldIO } from "./acp.ts";
 import { FleetLaneManager } from "./fleet_lanes.ts";
-import { endHolderProcess, HolderLink, HolderPool, holderBinary, holderProcessAlive, holderProof, MAX_FRAME, processStartId, socketFolderProblem } from "./lane_holder.ts";
+import { endHolderProcess, heldLaneAlive, HolderLink, HolderPool, holderBinary, holderProcessAlive, holderProof, MAX_FRAME, processStartId, socketFolderProblem } from "./lane_holder.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 
 const FAKE = join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_acp_agent.ts");
@@ -462,6 +462,17 @@ describe("LH-07: the last-resort kill signals only the processes the holder repo
     await p.exited;
     expect(processStartId(p.pid)).toBeNull();
   });
+});
+
+// Windows records no start time for the agent, and the holder's job object ends it with the holder.
+test.each([["linux", true], ["win32", false]] as const)("on %s, a record of an ended holder whose agent pid some process has is alive: %p", async (platform, alive) => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-held-alive-"));
+  const ended = Bun.spawn([process.execPath, "-e", ""]);
+  await ended.exited;
+  try {
+    writeFileSync(join(dir, "lane-a.lane.json"), JSON.stringify({ pid: ended.pid, start: null, childPid: process.pid, childStart: null }));
+    expect(heldLaneAlive(dir, "lane-a", platform)).toBe(alive);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 describe("handshake v2: whoever answers on the endpoint must prove it holds the token", () => {

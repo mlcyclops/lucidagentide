@@ -192,10 +192,10 @@ export class JobScheduler {
     // Live lane first: by id, then by the durable name + folder pair.
     const live = await this.deps.lanes();
     let lane = live.find((l) => l.status !== "stopped" && ((target.laneId && l.id === target.laneId) || (l.name === target.name && samePath(l.cwd, target.cwd))));
-    if (lane && this.deps.laneBusy(lane.id)) return this.#waiting(job, lane.id, now, manual);
+    if (lane && this.deps.laneBusy(lane.id)) return this.#waiting(job, lane.id, "the agent is busy; the run starts when it is idle", now, manual);
     if (!lane) {
       const hit = this.deps.ledgerLookup({ laneId: target.laneId, name: target.name, cwd: target.cwd }) ?? { laneId: "", name: target.name, cwd: target.cwd, model: target.model };
-      if (this.deps.heldElsewhere?.(hit.laneId)) return this.#waiting(job, hit.laneId, now, manual);
+      if (this.deps.heldElsewhere?.(hit.laneId)) return this.#waiting(job, hit.laneId, "another engine's holder runs the agent; the run starts when that has ended", now, manual);
       const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
@@ -262,9 +262,9 @@ export class JobScheduler {
 
   /** Never preempt: leave the fire owed and try again next tick. Recorded once per fire so the sheet shows
    *  "waiting for the lane", without consuming the fire (lastFireAt is not advanced). */
-  #waiting(job: ScheduledJob, laneId: string, now: number, manual: boolean): void {
+  #waiting(job: ScheduledJob, laneId: string, note: string, now: number, manual: boolean): void {
     if (job.lastOutcome !== "waiting" || manual) {
-      this.#patch(job.id, (j) => ({ ...j, lastOutcome: "waiting", history: [{ startedAt: now, endedAt: now, outcome: "waiting" as const, laneId, note: "the agent is busy; the run starts when it is idle" }, ...j.history].slice(0, 50) }));
+      this.#patch(job.id, (j) => ({ ...j, lastOutcome: "waiting", history: [{ startedAt: now, endedAt: now, outcome: "waiting" as const, laneId, note }, ...j.history].slice(0, 50) }));
     }
   }
 

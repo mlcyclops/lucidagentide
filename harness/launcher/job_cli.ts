@@ -16,14 +16,17 @@
 // flavor's) and on ~/.omp, each through that data folder's key in ~/.lucid-engine. What it starts when none answers: bin/lucid-engine in a packaged install (resolveEngineSpawn, as the
 // desktop app does), `bun desktop/dev.ts` only in a source checkout, always with the app's data root as its
 // LUCID_DATA_ROOT, so it is the app's engine to every client and reads the app's settings (wakeDataRoot). No app
-// data root on the machine: no engine is started. A started engine takes a free port and publishes its token files
-// in ~/.lucid-engine (ADR-R014), which is made before the start.
+// data root on the machine: no engine is started. It publishes its token files in ~/.lucid-engine (ADR-R014), which
+// is made before the start. The first try takes the usual port. When the engine finds it held (or another wake's
+// engine on the data folder), the holder is joined once it publishes; else a second try takes a free port, without
+// lane holders.
 //
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ENGINE_EXIT_PORT_BUSY } from "../../desktop/engine_boot.ts";
 import { discoveryDir, engineDataDir, makeEngineFilesDir } from "../../desktop/engine_discovery.ts";
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
 import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
@@ -68,16 +71,35 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
   const nonce = (deps.nonce ?? ((id: string) => loadJobs().find((j) => j.id === id)?.wakeNonce))(args.id);
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
-  let attached: JobCliAttached | null;
-  try { attached = await deps.attach(env); }
-  catch (e) { out(JSON.stringify({ ok: false, error: `no engine: ${e instanceof Error ? e.message : String(e)}` })); return 1; }
-  if (!attached) { out(JSON.stringify({ ok: false, error: "no engine: none running and starting one failed" })); return 1; }
-  const base = `http://127.0.0.1:${attached.engine.port}`;
+  const attach = async (): Promise<JobCliAttached | null> => {
+    let why = "none running and starting one failed";
+    try {
+      const found = await deps.attach(env);
+      if (found) return found;
+    } catch (e) { why = e instanceof Error ? e.message : String(e); }
+    out(JSON.stringify({ ok: false, error: `no engine: ${why}` }));
+    return null;
+  };
   // The client header keeps these token-bearing calls from counting as an attached window (isUiHeartbeat).
-  const headers = { "x-lucid-token": attached.engine.token, "content-type": "application/json", [CLI_CLIENT_HEADER]: "job-wake" };
+  const calls = ({ engine }: JobCliAttached) => ({ base: `http://127.0.0.1:${engine.port}`, headers: { "x-lucid-token": engine.token, "content-type": "application/json", [CLI_CLIENT_HEADER]: "job-wake" } });
+  let attached = await attach();
+  if (!attached) return 1;
+  let { base, headers } = calls(attached);
   let leave = false;
   try {
-    const res = await f(`${base}/api/jobs/${encodeURIComponent(args.id)}/wake`, { method: "POST", headers, body: JSON.stringify({ trigger: args.trigger, nonce }) });
+    const wake = () => f(`${base}/api/jobs/${encodeURIComponent(args.id)}/wake`, { method: "POST", headers, body: JSON.stringify({ trigger: args.trigger, nonce }) });
+    let res: Response;
+    try { res = await wake(); }
+    catch (e) {
+      if (attached.stop) throw e;
+      // A joined engine may have ended meanwhile (another wake stops the one it started): attach once more. The claim
+      // on a job keeps a wake that did arrive from running it twice.
+      const next = await attach();
+      if (!next) return 1;
+      attached = next;
+      ({ base, headers } = calls(next));
+      res = await wake();
+    }
     const body = (await res.json().catch(() => ({}))) as { ok?: boolean; refused?: string; data?: { fireAt?: number } };
     out(JSON.stringify(body));
     if (!body.ok) return 3;
@@ -158,21 +180,31 @@ export function wakeEngineSpawn(o: { execPath: string; importMetaDir: string; ex
 }
 
 /** The env of an engine a wake spawns: marked, so its /api/engine/shutdown accepts the wake (and no other engine's
- *  does) and it never serves its token in a page; rooted at the desktop app's data root (wakeDataRoot), so its
- *  discovery folder and its settings are the app's, never those of ~/.omp; and on a free port (PORT=0, ADR-0538),
- *  whatever holds the default one. */
-export function wakeSpawnEnv(env: Env, dataRoot: string): Env {
-  return { ...env, LUCID_DATA_ROOT: dataRoot, LUCID_ENGINE_WAKE_SPAWNED: "1", PORT: "0" };
+ *  does) and it never serves its token in a page; and rooted at the desktop app's data root (wakeDataRoot), so its
+ *  discovery folder and its settings are the app's, never those of ~/.omp. The first try keeps the caller's port.
+ *  `ownPort`, the second: a free one (PORT=0, ADR-0538), and no lane holders, the lanes stay with the engine that
+ *  has them. */
+export function wakeSpawnEnv(env: Env, dataRoot: string, ownPort = false): Env {
+  return { ...env, ...(ownPort ? { PORT: "0", LUCID_LANE_HOLDERS: "0" } : {}), LUCID_DATA_ROOT: dataRoot, LUCID_ENGINE_WAKE_SPAWNED: "1" };
 }
 
 /** Make the folder an engine with `env` publishes in, before it is started: an engine a command started ends when it
  *  cannot publish (ADR-R014). The data folder comes first, its real path names the folder; one that cannot be made is
- *  the engine's own error. Throws, naming the folder, when the home folder or the token folder cannot be made. */
+ *  the engine's own error. Throws, naming the folder, when the home folder or the token folder cannot be made or no
+ *  file can be made in it. */
 function makePublishDir(env: Env): void {
   try { mkdirSync(engineDataDir(env), { recursive: true }); } catch { /* the engine says why */ }
   mkdirSync(homedir(), { recursive: true });
   makeEngineFilesDir();
-  mkdirSync(discoveryDir(env), { recursive: true, mode: 0o700 });
+  const dir = discoveryDir(env);
+  const probe = join(dir, `.probe-${crypto.randomUUID()}`);
+  const make = () => { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(probe, "", { flag: "wx" }); };
+  // An engine that ends removes its empty folder, so one that went meanwhile is made once more.
+  try { make(); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    make();
+  }
+  rmSync(probe, { force: true });
 }
 
 type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void };
@@ -193,22 +225,51 @@ export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: {
   return "shutdown";
 }
 
+/** A wake waits this long for an engine in all; the holder of a held port gets the shorter time to publish. */
+const WHOLE_WAIT_MS = 45_000, PUBLISH_WAIT_MS = 3000;
+
 /** The real attach: a verified engine in any discovery root, else a spawned headless one (hub_tui's handshake).
- *  Throws when the folder a started engine publishes in cannot be made. */
+ *  Throws when the folder a started engine publishes in cannot be made or written. */
 export async function attachEngine(env: Env): Promise<JobCliAttached | null> {
   // Lazy, as lucid_acp.ts does for `lucid hub`: pi-tui stays out of every other launcher subcommand.
   const { attachOrSpawnEngine, findEngine } = await import("./hub_tui.ts");
-  for (const root of wakeDiscoveryDirs(env)) {
-    const engine = await findEngine({ ...env, LUCID_DATA_ROOT: root });
-    if (engine) return { engine, stop: null };
-  }
+  const running = async (): Promise<JobCliAttached | null> => {
+    for (const root of wakeDiscoveryDirs(env)) {
+      const engine = await findEngine({ ...env, LUCID_DATA_ROOT: root });
+      if (engine) return { engine, stop: null };
+    }
+    return null;
+  };
+  const runningBy = async (until: number): Promise<JobCliAttached | null> => {
+    for (;;) {
+      const found = await running();
+      if (found || Date.now() >= until) return found;
+      await Bun.sleep(250); // polling the discovery files: there is no event to await
+    }
+  };
+  const found = await running();
+  if (found) return found;
   const root = wakeDataRoot(env);
   if (!root) return null; // no desktop app data: never start an unattended engine on ~/.omp
   const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
-  const spawnEnv = wakeSpawnEnv(env, root);
-  makePublishDir(spawnEnv);
-  const a = await attachOrSpawnEngine(spawnEnv, spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
-  if (!a) return null;
-  const child = a.child;
-  return { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };
+  makePublishDir(wakeSpawnEnv(env, root));
+  const deadline = Date.now() + WHOLE_WAIT_MS;
+  /** One start. "held": the engine found its port, or the wake engine of the data folder, taken. */
+  const start = async (ownPort: boolean): Promise<JobCliAttached | "held" | null> => {
+    let code: number | undefined;
+    // A spawn that fails is no engine, as one that ends is.
+    const a = await attachOrSpawnEngine(wakeSpawnEnv(env, root, ownPort), spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd, exited: (c) => { code = c; } }).catch(() => null);
+    if (!a) return code === ENGINE_EXIT_PORT_BUSY ? "held" : null;
+    const { engine, child } = a;
+    if (child && engine.pid === child.pid) return { engine, stop: async () => { await shutdownEngine(engine, child); } };
+    // Not the engine this command started: joined, never stopped, and its own start ends.
+    if (child) { child.kill(); await child.exited; }
+    return { engine, stop: null };
+  };
+  const first = await start(false);
+  if (first !== "held") return first;
+  const holder = await runningBy(Date.now() + PUBLISH_WAIT_MS);
+  if (holder) return holder;
+  const second = await start(true);
+  return second === "held" ? runningBy(deadline) : second;
 }

@@ -1877,6 +1877,106 @@ fn a_started_engine_whose_health_reply_is_refused_is_ended_and_nothing_starts() 
     assert!(gone(), "the started engine was not ended");
 }
 
+/// [`startable`] with `script` as the engine's source and `PORT=5400`. Each start writes a line into
+/// `repo/tries`: the port and `LUCID_LANE_HOLDERS` it was given. In `script`, `publish` moves the discovery
+/// file of `engine` (the process of this test) into the app's token folder and `publish_own` puts it there
+/// under the number of the script's own process.
+fn stand_in(script: &str, engine: &Fake) -> (Scratch, Env, String) {
+    let (root, mut env, repo) = startable();
+    env.insert("PORT".to_owned(), "5400".to_owned());
+    let folder = token_folder(&app_folder(&root), &root.path("home"));
+    write_discovery(&root.0.join("engine.json"), &engine.discovery(UI)).expect("write");
+    let file = discovery_path(&folder, engine.port);
+    let file = file.display();
+    let script = format!(
+        r#"echo "$PORT ${{LUCID_LANE_HOLDERS-unset}}" >> tries
+publish() {{ mv ../engine.json '{file}'; }}
+publish_own() {{ sed "s/\"pid\": *[0-9]*/\"pid\":$$/" ../engine.json > ../own && mv ../own '{file}'; }}
+{script}
+"#
+    );
+    std::fs::write(root.0.join("repo/run"), script).expect("run");
+    (root, env, repo)
+}
+
+/// The engine a wake gets in the world of [`stand_in`], and the lines of the starts.
+fn wake_engine(world: &(Scratch, Env, String)) -> (Option<job::WakeEngine<'static>>, String) {
+    let (root, env, repo) = world;
+    let got = job::attach_here(env, &root.path("home"), repo).expect("an engine may be started");
+    let tries = std::fs::read_to_string(root.0.join("repo/tries")).expect("tries");
+    (got, tries)
+}
+
+#[test]
+fn a_wake_that_finds_the_port_held_joins_the_engine_that_appears_and_leaves_it_running() {
+    let engine = running_engine();
+    let world = stand_in("(sleep 0.5; publish) &\nexit 48", &engine);
+    let (got, tries) = wake_engine(&world);
+    let got = got.expect("joined");
+    assert_eq!(got.engine.port, engine.port);
+    assert!(got.stop.is_none(), "a joined engine is stopped");
+    assert_eq!(tries, "5400 unset\n");
+}
+
+#[test]
+fn an_engine_that_appears_while_the_wakes_own_starts_is_joined_and_left_running() {
+    let engine = running_engine();
+    let world = stand_in("publish\nexec sleep 10", &engine);
+    let (got, tries) = wake_engine(&world);
+    let got = got.expect("joined");
+    assert_eq!(got.engine.port, engine.port);
+    assert!(got.stop.is_none(), "a joined engine is stopped");
+    assert_eq!(tries, "5400 unset\n");
+}
+
+#[test]
+fn where_the_port_is_held_by_no_engine_the_second_try_takes_a_free_port_without_lane_holders() {
+    let engine = running_engine();
+    let world = stand_in(
+        "[ \"$PORT\" = 5400 ] && exit 48\npublish_own\nwhile [ ! -e ../stop ]; do sleep 0.05; done",
+        &engine,
+    );
+    let (got, tries) = wake_engine(&world);
+    let got = got.expect("started");
+    assert_eq!(got.engine.port, engine.port);
+    assert_eq!(tries, "5400 unset\n0 0\n");
+    std::fs::write(world.0.path("stop"), "").expect("the stand-in ends");
+    got.stop.expect("its own engine is stopped")();
+    let posts: Vec<String> = engine.calls("POST").into_iter().map(|s| s.path).collect();
+    assert_eq!(posts, ["/api/engine/shutdown"]);
+}
+
+#[test]
+fn a_second_try_that_finds_the_data_folder_taken_waits_for_the_engine_that_has_it() {
+    let engine = running_engine();
+    // Later than the first try is looked for.
+    let world = stand_in(
+        "[ \"$PORT\" = 5400 ] && exit 48\n(sleep 3.5; publish) &\nexit 48",
+        &engine,
+    );
+    let (got, tries) = wake_engine(&world);
+    let got = got.expect("joined");
+    assert_eq!(got.engine.port, engine.port);
+    assert!(got.stop.is_none(), "a joined engine is stopped");
+    assert_eq!(tries, "5400 unset\n0 0\n");
+}
+
+#[test]
+fn a_wakes_engine_that_ends_any_other_way_gets_no_second_try() {
+    let engine = running_engine();
+    let (root, env, repo) = stand_in("exit 1", &engine);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let home = root.path("home");
+    let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
+    assert_eq!(code, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        "{\"ok\":false,\"error\":\"no engine: none running and starting one failed\"}\n"
+    );
+    let tries = std::fs::read_to_string(root.0.join("repo/tries")).expect("tries");
+    assert_eq!(tries, "5400 unset\n");
+}
+
 // ---- job wake: harness/launcher/job_cli.test.ts and job_cli_accept.test.ts ----
 
 /// What one `job wake` did.
@@ -2231,6 +2331,44 @@ fn an_engine_that_does_not_answer_the_wake_is_exit_code_1_and_is_stopped() {
         out[0].starts_with(r#"{"ok":false,"error":"the engine did not answer: "#),
         "{out:?}"
     );
+}
+
+#[test]
+fn a_joined_engine_that_ended_before_the_wake_reached_it_is_replaced_once() {
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let gone = closed.local_addr().expect("address").port();
+    drop(closed);
+    let engine = Fake::fixed(200, &json!({ "ok": false, "refused": "unknown" }));
+    let unanswered = r#"{"ok":false,"error":"the engine did not answer: "#;
+    // The second engine that is attached to: one that answers, then none that does.
+    for (second, code, begins) in [
+        (engine.port, 3, r#"{"ok":false,"refused":"unknown"}"#),
+        (gone, 1, unanswered),
+    ] {
+        let attached = Cell::new(0);
+        let attach = |_: &Env| {
+            attached.set(attached.get() + 1);
+            let port = if attached.get() == 1 { gone } else { second };
+            Ok(Some(WakeEngine {
+                engine: Engine::new(port, "t"),
+                stop: None,
+            }))
+        };
+        let mut out = Vec::new();
+        let mut deps = Deps {
+            attach: &attach,
+            nonce: &|_| Some(json!("N")),
+            sleep: &|_| {},
+            now: &|| 0.0,
+            out: &mut |line| out.push(line.to_owned()),
+        };
+        let got = job::run(&["wake", "job_a"], &Env::new(), &mut deps, &mut Vec::new());
+        assert_eq!((got, attached.get()), (code, 2), "{out:?}");
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].starts_with(begins), "{out:?}");
+    }
+    let sent: Value = serde_json::from_str(&engine.calls("POST")[0].body).expect("a body");
+    assert_eq!(sent, json!({ "trigger": "manual", "nonce": "N" }));
 }
 
 #[test]

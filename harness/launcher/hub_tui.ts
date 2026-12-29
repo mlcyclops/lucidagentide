@@ -2038,8 +2038,9 @@ export interface AttachedEngine { engine: EngineDiscovery; spawned: boolean; chi
  *  child belongs to the hub: quit the hub, the engine goes with it (and removes its own file).
  *  `repo` is the checkout whose desktop/dev.ts is spawned; null attaches only (the Herd add-on when
  *  the IDE's plugin runtime started it, ADR-0541, where the IDE's engine is the one to find). `spawn` overrides
- *  the command (`lucid job wake` passes bin/lucid-engine in a packaged install, ADR-0483). */
-export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", ".."), spawn?: { cmd: string[]; cwd: string }): Promise<AttachedEngine | null> {
+ *  the command (`lucid job wake` passes bin/lucid-engine in a packaged install, ADR-0483); `spawn.exited` gets the
+ *  exit code of a spawned engine that ended before any engine published. */
+export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", ".."), spawn?: { cmd: string[]; cwd: string; exited?: (code: number) => void }): Promise<AttachedEngine | null> {
   const running = await findEngine(env);
   if (running) return { engine: running, spawned: false, child: null };
   if (repo === null) return null;
@@ -2053,7 +2054,10 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   while (Date.now() < deadline) {
     const engine = await findEngine(env);
     if (engine) return { engine, spawned: true, child };
-    if (child.exitCode !== null) break; // engine died (port busy, missing deps) - fail honestly
+    if (child.exitCode !== null) { // engine died (port busy, missing deps) - fail honestly
+      spawn?.exited?.(child.exitCode);
+      break;
+    }
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 250);
     await promise;

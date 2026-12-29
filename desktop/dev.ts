@@ -756,6 +756,16 @@ const HANDOFF = await takeHandoff().then(async (h) => {
 const PUBLIC_PORT = HANDOFF?.publicPort ?? null;
 const SOCKET = HANDOFF?.engineSocket ?? null;
 const OWN_PORT = PUBLIC_PORT === null ? null : takeOwnPort(process.env, PUBLIC_PORT, SOCKET !== null);
+// P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
+// the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
+const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
+delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
+// ADR-R014: a data folder has one engine of a wake at a time, so two wakes at once never run two. Taken before this
+// engine listens or changes anything, and held until it ends.
+if (WAKE_SPAWNED && !(await groupLock(engineDataDir(process.env), "wake-engine", 250))) {
+  console.error("[engine] not started: a `lucid job wake` engine already runs on this data folder");
+  process.exit(ENGINE_EXIT_PORT_BUSY);
+}
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 // What the routes below do after the same change, for one that another program made (settings-path.md, "The settings").
 onSettingsChanged((effects) => {
@@ -1928,12 +1938,8 @@ const TOKEN = HANDOFF?.mainToken || process.env.LUCID_MAIN_TOKEN || randomBytes(
 // so the served HTML must not carry it). Captured, then the variable is REMOVED from process.env so no omp
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!(HANDOFF || process.env.LUCID_MAIN_TOKEN);
-// P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
-// the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
 /** ADR-R010: set only by the Rust app, which can show the old window beside its own. */
 const frameTickets = process.env.LUCID_COMPANION === "1" ? new FrameTickets() : null;
-const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
-delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
 delete process.env.LUCID_MAIN_TOKEN;
 // P-CAPS.1 (ADR-0829): this engine's build capabilities, fixed once at startup (a gate that asks before
 // this line reads none). A packaged engine (the compiled binary, LUCID_RESOURCES set, or a desktop folder that
@@ -2044,8 +2050,9 @@ try {
 backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carry as the lanes
 // P-HOLDER.1 (ADR-0534): lanes run under lucid-holder when it is built or shipped, so a restart, an update or a
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
-// An engine a lucid command started for itself has none either: the held lanes of the data folder, and the endpoint
-// file they find their engine by, stay with the engine that runs them (ADR-R014).
+// An engine the lucid CLI started for itself has none either: the held lanes of the data folder, and the endpoint
+// file they find their engine by, stay with the engine that runs them (ADR-R014). The engine of `lucid job wake` has
+// them unless the wake turns them off.
 // An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
 // one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
 // stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
@@ -2054,7 +2061,7 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
 delete process.env.LUCID_CLI_SPAWNED;
 delete process.env.LUCID_TUI_SPAWNED;
-const holdersOff = CLI_SPAWNED || WAKE_SPAWNED ? "a lucid command started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0" : null;
+const holdersOff = CLI_SPAWNED ? "the lucid CLI started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0" : null;
 const laneHolders = holdersOff ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
 // Holders off: a lane whose agent another engine's holder still runs is left to it, not started or resumed again.
@@ -2451,7 +2458,8 @@ function scheduleAutoArchive(): void {
  *  lane manager itself, through masterSessionId above). */
 function spokeHolding(id: string): SessionLiveSpoke | null {
   // Holders off: the lane whose agent another engine's holder still runs on this session, which `fleet` does not list.
-  const held = heldElsewhere && readLaneLedger().findLast((l) => l.sessionId === id && heldElsewhere(l.laneId));
+  // A lane is on the session of its newest ledger line.
+  const held = heldElsewhere && [...new Map(readLaneLedger().map((l) => [l.laneId, l])).values()].find((l) => l.sessionId === id && heldElsewhere(l.laneId));
   const live = sessionLive(id, { sessionId: null, busy: false }, held ? [...fleet.owners(), { id: held.laneId, name: held.name, sessionId: id, status: "working" }] : fleet.owners());
   return live?.where === "spoke" ? live : null;
 }
@@ -8013,6 +8021,9 @@ return Bun.serve({
         // `pat` is the freshly-typed token: used only to spawn git, redacted out of any error, never logged,
         // never persisted here (the vault copy is written by the renderer through main's safeStorage) and
         // never forwarded to the agent.
+        const sessionId = typeof b.sessionId === "string" ? b.sessionId.trim() : "";
+        const holder = sessionId ? spokeHolding(sessionId) : null; // one session, one owner: before anything is made
+        if (holder) return json({ ok: true, data: { ok: false, reason: `its session is already running in agent "${holder.name}".` } });
         const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
         let cwd = String(b.cwd ?? "");
         if (repoUrl) {
@@ -8033,9 +8044,6 @@ return Bun.serve({
         if (lane?.ok) cwd = lane.laneCwd;
         // P-FLEET.L17: recovering a historical spoke brings its RECORDED session back (omp loads it
         // natively; the on-disk transcript seeds the composer and is the fallback memory).
-        const sessionId = typeof b.sessionId === "string" ? b.sessionId.trim() : "";
-        const holder = sessionId ? spokeHolding(sessionId) : null; // one session, one owner
-        if (holder) return json({ ok: true, data: { ok: false, reason: `its session is already running in agent "${holder.name}".` } });
         let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
         if (sessionId) {
           // P-SESS-ARCHIVE.1: a ghost spoke whose session was archived comes back with its file.

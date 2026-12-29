@@ -437,16 +437,30 @@ An engine that a lucid command started ends when it cannot publish its file. So 
 the program makes the data folder and the key folder and a file in it (`engine_discovery::prepare_discovery_dir`),
 where the TypeScript starts its engine and sees it end. Where that fails nothing is started: a session starts without
 the engine's tools after one line that names the folder, and `job wake` answers `no engine: <the error>` and exits 1.
-The TypeScript `job wake` makes the folders first too. Something else under the folder's name reads the same in both.
-The error text of a folder that cannot be made is Rust's (`cannot make <folder>: ...`, or `cannot write in
-<folder>: ...`) where the TypeScript prints Bun's (`EACCES: permission denied, mkdir '<folder>'`); both name the
+The TypeScript `job wake` makes the folders first too, and makes a file in the key folder as this program does.
+Something else under the folder's name reads the same in both. The text for a folder that cannot be made
+(`cannot make <folder>: ...`), or for a key folder that is there and cannot be written (`cannot write in
+<folder>: ...`), is this program's where the TypeScript prints Bun's (`EACCES: permission denied, ...`); both name the
 folder, neither starts an engine.
 
-An engine that `job wake` starts gets `PORT=0`, as a session's own engine does, and is found by its file.
+The engine of `job wake` (ADR-R014 point 4), with the same steps in both languages:
+
+- The first one keeps the caller's `PORT` (the engine's default without one) and has the lane holders.
+- It ends with exit code 48 when the port is taken, or when another wake's engine has the data folder. Then the
+  engines of the searched data folders are looked for for 3 s; one that appears is joined and not stopped.
+- With none, a second and last one is started with `PORT=0` and `LUCID_LANE_HOLDERS=0`. When it ends with 48 too,
+  an engine is looked for until 45 s after the first start.
+- Any other exit, and an engine that does not come up in time, give `no engine: none running and starting one failed`.
+- An engine that appears while the command's own is still starting is joined, the own one ended. Only the command's
+  own engine is stopped at the end.
+- When the wake request gets no answer from a joined engine (another wake stopped its own meanwhile), the command
+  attaches once more and asks again.
 
 The lines a session says about its engine (`engine unavailable (...)`, the notices, the secret notice) are held until
 the start is decided and then said in their order, just before the disclosure line or the start of omp. A refused
-start says none of them. The sentence of an attach after which the session does not start is said at once.
+start says none of them. The sentence of an attach after which the session does not start is said at once. A signal
+that arrives while the proxy or the sandbox is set up: this program says the lines and exits with the signal's code
+(143 for `SIGTERM`) without starting omp; the TypeScript ends in its handler and says none of them.
 
 Names (ADR-R012 point 10), both ends in the same change:
 
