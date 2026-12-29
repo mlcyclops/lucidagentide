@@ -26,7 +26,7 @@ use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::Told;
 use lucid_policy::incident_report::{IncidentInput, IncidentKind, IncidentOutcome};
-use lucid_policy::incident_store::record_incident;
+use lucid_policy::incident_store::{INCIDENT_KEEP, list_incidents, record_incident};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpListener;
@@ -74,6 +74,11 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
+  // A lent request, which can take its time.
+  if (path === "/api/usage/limits/report") {
+    if ((await req.text()).includes("slow")) await Bun.sleep(5000);
+    return Response.json({ ok: true, data: { recorded: true } });
+  }
   const refused = owners.refusedRequest(req.method, path);
   if (refused) return owners.notOwnerReply(refused);
   if (req.method === "GET") return Response.json({ ok: true, by: "typescript" });
@@ -400,6 +405,8 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
     second.stop().await;
 }
 
+/// What the log says when the engine is ended for a change of owner.
+const ENDS: &str = "starts again, because a group changes its owner";
 /// The page's token in the start line of a [`Front`].
 const MAIN: &str = "ui-token-ui-token-ui-token-ui-to";
 const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
@@ -949,7 +956,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
     let data = Folder::new();
     let (id, record) = incident(&data.0);
     let before = std::fs::read(&record).expect("there");
-    let owners = r#"{ "incidents": "rust", "usage": "rust", "voice": "rust", "reports": "rust" }"#;
+    let owners = r#"{ "incidents": "rust", "usage": "rust", "reports": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
     let update = format!(r#"{{"id":"{id}","outcome":"recovered","note":"late"}}"#);
@@ -957,7 +964,6 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
     let requests = [
         ("/api/incidents/update", update.as_str()),
         ("/api/incidents/seen", seen.as_str()),
-        ("/api/whisper/remove", r#"{"tier":"tiny.en"}"#),
         ("/api/report/archive", r#"{"kind":"brief","rel":"a.md"}"#),
         (
             "/api/usage/limits/report",
@@ -1003,10 +1009,9 @@ async fn a_write_under_way_ends_before_its_group_goes() {
             .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         front.give("a", "{}").await;
-        let ended = |log: &str| log.contains("starts again, because a group changes its owner");
-        front.until("the engine's end", ended).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
+        assert!(!front.log().contains(ENDS), "and so does the engine");
         let client = client_stays.then_some(client);
         drop(writing);
         if let Some(mut client) = client {
@@ -1025,6 +1030,82 @@ async fn a_write_under_way_ends_before_its_group_goes() {
     }
 }
 
+/// The TypeScript engine is told to end only once no request of a group that goes is at work: its routes go on.
+#[tokio::test]
+async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
+    let data = Folder::new();
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    front.up(1).await;
+    // A write that takes 5 s.
+    let mut client = connect_when_up(front.addr).await;
+    let report = r#"{"provider":"slow","headers":{}}"#;
+    client
+        .send(post(&front, "/api/usage/limits/report", report))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    front.give("a", "{}").await;
+    let mut answered = 0;
+    let head = {
+        let done = client.head();
+        tokio::pin!(done);
+        loop {
+            tokio::select! {
+                head = &mut done => break head.expect("answered"),
+                () = tokio::time::sleep(Duration::from_millis(500)) => {
+                    let request = format!("GET {SKILLS} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
+                    let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
+                    let body = String::from_utf8_lossy(&body);
+                    assert_eq!(code, 200, "{answered}: {body}");
+                    answered += 1;
+                }
+            }
+        }
+    };
+    let body = client.body(&head).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(common::status(&head), 200, "{body}");
+    assert!(answered >= 5, "{answered}");
+    front.up(2).await;
+    assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
+/// Records incidents as a TypeScript engine that does not own the group and so deletes none.
+const RECORD_WITHOUT_THE_GROUP: &str = r#"
+const { takeOwners } = await import("./desktop/engine_owners.ts");
+const { recordIncident } = await import("./desktop/incident_store.ts");
+const { dir, count } = await Bun.stdin.json();
+const table = await Bun.file("docs/parity/engine-owners.json").text();
+takeOwners(Object.fromEntries(JSON.parse(table).groups.map((g) => [g.name, g.name === "incidents" ? "rust" : "typescript"])), table);
+const input = { kind: "unclean-shutdown", outcome: "pending", product: "LucidAgent", version: "2.3.0", platform: "linux", arch: "x64", summary: "The previous run exited without a clean shutdown.", events: [] };
+console.log(JSON.stringify(Array.from({ length: count }, (_, n) => recordIncident(input, dir, 1790000000000 + n * 1000).id)));
+"#;
+
+/// The front door deletes the old incidents when it gets the group: a change of owner waits for that.
+#[tokio::test]
+async fn the_deletion_of_old_incidents_ends_before_the_group_goes() {
+    let data = Folder::new();
+    let dir = data.0.join("incidents");
+    let count = INCIDENT_KEEP + 1;
+    common::bun(
+        RECORD_WITHOUT_THE_GROUP,
+        &json!({ "dir": dir, "count": count }),
+    );
+    assert_eq!(list_incidents(Some(&dir)).len(), count);
+    // The deletion waits for it, for 2 s.
+    let writing = held(&dir, "incidents-write");
+    let owners = r#"{ "incidents": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    front.give("a", "{}").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
+    drop(writing);
+    front.up(2).await;
+    assert_eq!(list_incidents(Some(&dir)).len(), INCIDENT_KEEP);
+    front.stop().await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
@@ -1041,9 +1122,8 @@ async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     front.give("a", "{}").await;
-    let ended = |log: &str| log.contains("starts again, because a group changes its owner");
-    front.until("the engine's end", ended).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!front.log().contains(ENDS), "{}", front.log());
     let told = std::time::Instant::now();
     front.stop().await;
     assert!(

@@ -492,7 +492,11 @@ async fn run(
                 end(child).await;
                 return Ended::Stopped;
             }
-            () = &mut due => {
+            change = &mut due => {
+                if !owners.take_change(change) {
+                    due.set(owners.due(&busy, say));
+                    continue;
+                }
                 state.send_replace(EngineState::Down(SWITCHING.to_owned()));
                 if let Some(line) = &mut lifeline {
                     line.finish(SWITCH_WAIT).await;

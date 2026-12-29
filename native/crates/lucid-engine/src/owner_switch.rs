@@ -67,7 +67,41 @@ pub struct Guards(Arc<Mutex<BTreeMap<String, Arc<RwLock<()>>>>>);
 pub struct Guard(#[expect(dead_code, reason = "held, not read")] OwnedRwLockReadGuard<()>);
 
 /// The groups that a switch is giving away: no guard of one is given out while its lock is here.
-type Closed = BTreeMap<String, OwnedRwLockWriteGuard<()>>;
+pub(crate) type Closed = BTreeMap<String, OwnedRwLockWriteGuard<()>>;
+
+/// Refuses new guards of those of the groups `held` that `table` does not leave to this program, and waits until `until`
+/// for those given out. They stay refused while `closed` lives.
+async fn close<'a>(
+    guards: &Guards,
+    held: impl Iterator<Item = &'a String>,
+    table: &OwnerTable,
+    until: Instant,
+    closed: &mut Closed,
+) -> Result<(), String> {
+    let stays = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
+    for name in held.filter(|name| !stays(name)) {
+        if closed.contains_key(name) {
+            continue;
+        }
+        let lock = timeout_at(until, guards.group(name).write_owned()).await;
+        let lock = lock.map_err(|_| {
+            format!(
+                "the group {name} is still at work on a request after {} s",
+                GUARD_WAIT.as_secs()
+            )
+        })?;
+        closed.insert(name.clone(), lock);
+    }
+    Ok(())
+}
+
+/// A wish that is not made, because a group it takes from this program stayed at work.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    why: String,
+    /// The receiver that has seen that wish.
+    wanted: watch::Receiver<OwnerTable>,
+}
 
 impl Guards {
     /// The lock of a group: read by its requests, written by the switch that gives it away.
@@ -155,9 +189,11 @@ pub struct OwnerSwitch {
     failed: u8,
     /// What the user is told once the engine is up.
     news: Option<String>,
+    guards: Guards,
+    /// What [`Self::due`] closed for the next [`Self::settle`].
+    closed: Closed,
     folder: PathBuf,
     held: BTreeMap<String, FileLock>,
-    guards: Guards,
 }
 
 impl OwnerSwitch {
@@ -177,9 +213,10 @@ impl OwnerSwitch {
             news: None,
             wanted,
             serving,
+            guards: Guards::default(),
+            closed: Closed::new(),
             folder: folder.to_owned(),
             held: BTreeMap::new(),
-            guards: Guards::default(),
         };
         (switch, served)
     }
@@ -189,15 +226,22 @@ impl OwnerSwitch {
         self.guards.clone()
     }
 
-    /// Resolves when a new wish names other owners than the real ones and the engine is not `busy`. The user gets to know
-    /// what a change waits for when that takes long.
-    pub(crate) fn due<B, F, T>(&self, busy: B, tell: T) -> impl Future<Output = ()> + use<B, F, T>
+    /// Resolves when a new wish names other owners than the real ones, the engine is not `busy` and no request is at
+    /// work on a group that goes, for [`Self::take_change`]. The engine goes on until then. The user gets to know what a
+    /// change waits for when the engine is busy long. The error is a wish whose groups stayed at work for too long.
+    pub(crate) fn due<B, F, T>(
+        &self,
+        busy: B,
+        tell: T,
+    ) -> impl Future<Output = Result<Closed, Refused>> + use<B, F, T>
     where
         B: Fn() -> F,
         F: Future<Output = Option<String>>,
         T: Fn(String),
     {
         let (mut wanted, serving) = (self.wanted.clone(), self.serving.subscribe());
+        let guards = self.guards.clone();
+        let held: Vec<String> = self.held.keys().cloned().collect();
         async move {
             while wanted.changed().await.is_ok() {
                 let began = Instant::now();
@@ -207,7 +251,21 @@ impl OwnerSwitch {
                     if same {
                         break;
                     }
-                    let Some(why) = busy().await else { return };
+                    let Some(why) = busy().await else {
+                        let wish = wanted.borrow().clone();
+                        let mut closed = Closed::new();
+                        let until = Instant::now() + GUARD_WAIT;
+                        let shut = close(&guards, held.iter(), &wish, until, &mut closed).await;
+                        // Another wish counts, and the engine may have taken up work meanwhile.
+                        let changed = wanted.has_changed().unwrap_or(false);
+                        match shut {
+                            Ok(()) if !changed && (closed.is_empty() || busy().await.is_none()) => {
+                                return Ok(closed);
+                            }
+                            Err(why) if !changed => return Err(Refused { why, wanted }),
+                            _ => continue,
+                        }
+                    };
                     if !logged {
                         logged = true;
                         log(format_args!("a group waits for its new owner: {why}"));
@@ -223,13 +281,38 @@ impl OwnerSwitch {
                 }
             }
             // Nobody can want anything else any more.
-            std::future::pending::<()>().await;
+            std::future::pending().await
         }
     }
 
-    /// Whether the wish of this moment names other owners than the real ones.
-    pub(crate) fn wants_others(&self) -> bool {
-        !self.wanted.borrow().same_owners(&self.serving.borrow())
+    /// Takes what [`Self::due`] resolved with. True when the change is to be made: what was closed for it stays closed
+    /// until the next [`Self::settle`] has served its owners. Else the wish is not made and not asked for again, the
+    /// user is told why, and the engine goes on with the owners it has.
+    pub(crate) fn take_change(&mut self, change: Result<Closed, Refused>) -> bool {
+        match change {
+            Ok(closed) => {
+                self.closed = closed;
+                true
+            }
+            Err(refused) => {
+                self.wanted = refused.wanted;
+                tell(&format!(
+                    "The change to the engine was not made, so LUCID goes on without it. The reason: {}",
+                    refused.why
+                ));
+                false
+            }
+        }
+    }
+
+    /// Whether the wish of this moment names other owners than the real ones. When not, what was closed for one that
+    /// did opens again.
+    pub(crate) fn wants_others(&mut self) -> bool {
+        let others = !self.wanted.borrow().same_owners(&self.serving.borrow());
+        if !others {
+            self.closed.clear();
+        }
+        others
     }
 
     /// The engine has come up with the owners that were settled last, which can give this program less than was wished
@@ -294,10 +377,11 @@ impl OwnerSwitch {
         let mut table = self.goal.clone();
         // The groups that go are closed to new requests until the new owners are served, so this is dropped last. Their
         // requests are waited for before the switch lock is taken, which other front doors need.
-        let mut closed = Closed::new();
+        let mut closed = std::mem::take(&mut self.closed);
         let until = Instant::now() + GUARD_WAIT;
-        // With the engine away meanwhile, one refusal is enough: the last owners count at once.
-        let shut = self.close(&table, until, &mut closed).await;
+        // What [`Self::due`] did not close: a wish that changed since, or an engine that ended by itself. With the engine
+        // away meanwhile, one refusal is enough: the last owners count at once.
+        let shut = close(&self.guards, self.held.keys(), &table, until, &mut closed).await;
         shut.inspect_err(|_| self.failed = TRIES - 1)?;
         let place = self.folder.display();
         // Dropped after the locks taken here, when this fails.
@@ -346,7 +430,7 @@ impl OwnerSwitch {
             });
         }
         // The first start can give the TypeScript engine more than was wished for.
-        let shut = self.close(&table, until, &mut closed).await;
+        let shut = close(&self.guards, self.held.keys(), &table, until, &mut closed).await;
         shut.inspect_err(|_| self.failed = TRIES - 1)?;
         self.serving.send_replace(table.clone());
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
@@ -354,31 +438,6 @@ impl OwnerSwitch {
         taken.retain(|name, _| mine(name));
         self.held.append(&mut taken);
         Ok(table)
-    }
-
-    /// Refuses new guards of the groups that this program holds and `table` does not leave it, and waits until `until`
-    /// for those given out. They stay refused while `closed` lives.
-    async fn close(
-        &self,
-        table: &OwnerTable,
-        until: Instant,
-        closed: &mut Closed,
-    ) -> Result<(), String> {
-        let stays = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
-        for name in self.held.keys().filter(|name| !stays(name)) {
-            if closed.contains_key(name) {
-                continue;
-            }
-            let lock = self.guards.group(name).write_owned();
-            let lock = timeout_at(until, lock).await.map_err(|_| {
-                format!(
-                    "the group {name} is still at work on a request after {} s",
-                    GUARD_WAIT.as_secs()
-                )
-            })?;
-            closed.insert(name.clone(), lock);
-        }
-        Ok(())
     }
 
     /// The lock under which one front door at a time takes and gives the locks of groups.
@@ -491,7 +550,7 @@ mod tests {
             heard.borrow_mut().push((began.elapsed().as_secs(), text));
         });
         want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
-        due.await;
+        assert!(due.await.is_ok());
         let heard = heard.into_inner();
         assert_eq!(heard.len(), 1, "{heard:?}");
         assert_eq!(heard[0].0, LONG_WAIT.as_secs());
@@ -718,6 +777,50 @@ mod tests {
         switch.settle().await.expect("nobody is at work");
         assert!(free(&folder, "a"), "given back");
         assert!(guards.take(&served, "a").is_none(), "not ours");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    /// While the engine runs, a wish whose group stays at work is refused: nothing ends and nothing is settled.
+    #[tokio::test(start_paused = true)]
+    async fn a_change_that_a_request_holds_up_too_long_is_refused_while_the_engine_runs() {
+        let folder = std::env::temp_dir().join(format!("lrf-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let (want, wanted) =
+            watch::channel(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle().await.expect("free");
+        switch.worked();
+        let guards = switch.guards();
+        let at_work = guards.take(&served, "a").expect("ours");
+        let idle = || std::future::ready(None);
+        let due = switch.due(idle, |_| {});
+        want.send_replace(table.clone());
+        let began = Instant::now();
+        let refused = due.await.expect_err("at work");
+        assert!(began.elapsed() >= GUARD_WAIT, "{:?}", began.elapsed());
+        assert!(
+            refused.why.contains("the group a is still at work"),
+            "{}",
+            refused.why
+        );
+        assert!(!switch.take_change(Err(refused)));
+        assert!(guards.take(&served, "a").is_some(), "open again");
+        let again = tokio::time::timeout(GUARD_WAIT * 3, switch.due(idle, |_| {}));
+        assert!(again.await.is_err(), "the same wish is not asked for again");
+        // An engine that starts again for another reason has the same owners.
+        switch.settle().await.expect("nothing goes");
+        assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Rust);
+        assert!(!free(&folder, "a"), "kept");
+
+        // The next wish counts. What was closed for it stays closed until it is settled.
+        drop(at_work);
+        let due = switch.due(idle, |_| {});
+        want.send_replace(table.clone());
+        let closed = due.await.expect("nobody is at work");
+        assert!(guards.take(&served, "a").is_none(), "closed");
+        assert!(switch.take_change(Ok(closed)));
+        switch.settle().await.expect("free");
+        assert!(free(&folder, "a"), "given back");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 

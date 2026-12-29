@@ -210,10 +210,12 @@ grooming of a knowledge graph or a render. While it is, the change waits, the lo
 everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
 that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
 
-A group that `lucid-engine-rs` answers goes only when no request of it is at work. Such a request takes a guard of its
-group once its body is in, before it does anything, and keeps it to the end of its work, also when the client has gone.
-A request that comes to that point when its group is on its way gets 503 and nothing is done. The switch waits up to
-30 s for the guards it gave out; then the change is refused, the group stays and the user is told.
+A group that `lucid-engine-rs` answers goes only when no request of it is at work, nor the deletion of old incidents.
+Such work takes a guard of its group (a request once its body is in, before it does anything) and keeps it to its end,
+also when the client has gone. A request that comes to that point when its group is on its way gets 503 and nothing is
+done. `lucid-engine-rs` waits for the guards before it tells the TypeScript engine to end, so that one goes on meanwhile.
+After 30 s the change is refused: the group stays, the engine is not restarted, and the user is told. `voice` takes no
+guard: a model download would hold it past that.
 
 Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
 and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long
