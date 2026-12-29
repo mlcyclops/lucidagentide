@@ -46,7 +46,10 @@ note("starts", "start");
 const { parentAlive, parentWatchConfig } = await import(desktop + "/parent_watch.ts");
 const watch = parentWatchConfig(process.env, process.pid);
 setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) process.exit(0); }, watch.intervalMs);
+// As an engine that hangs at its start.
+if (line.owners.skills === "rust" && existsSync(data + "/hang")) await new Promise(() => {});
 try {
+  if (line.owners.usage === "rust" && existsSync(data + "/refuse-usage")) throw new Error("not with usage in Rust");
   if (line.owners.skills === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
   owners.takeOwners(line.owners, owners.readOwnerTable(desktop + "/.."));
   await owners.takeGroups(data, line.publicPort, 0);
@@ -76,7 +79,8 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (internal) return internal;
   // A lent request, which can take its time.
   if (path === "/api/usage/limits/report") {
-    if ((await req.text()).includes("slow")) await Bun.sleep(5000);
+    const report = await req.text();
+    if (report.includes("slow")) await Bun.sleep(report.includes("forever") ? 60_000 : 5000);
     return Response.json({ ok: true, data: { recorded: true } });
   }
   const refused = owners.refusedRequest(req.method, path);
@@ -422,7 +426,24 @@ struct Front {
 impl Front {
     /// Starts it on `data` and `port` with the owners file `<name>.json`, which holds `owners`.
     async fn start(data: &Path, name: &str, port: u16, owners: &str) -> Self {
+        Self::start_with(data, name, port, owners, None).await
+    }
+
+    /// [`Self::start`] with the programs in `first` found before all others.
+    async fn start_with(
+        data: &Path,
+        name: &str,
+        port: u16,
+        owners: &str,
+        first: Option<&Path>,
+    ) -> Self {
         common::limit_run();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = first
+            .into_iter()
+            .map(Path::to_owned)
+            .chain(std::env::split_paths(&path));
+        let path = std::env::join_paths(path).expect("a path");
         let file = data.join(format!("{name}.json"));
         std::fs::write(&file, owners).expect("written");
         let home = data.join("home");
@@ -446,6 +467,7 @@ impl Front {
             .args(engine())
             .env("LUCID_DATA_ROOT", data)
             .env("LUCID_ENGINE_HANDOFF", "stdin")
+            .env("PATH", path)
             // Never the files or the helper of whoever runs the tests.
             .env("HOME", &home)
             .env("USERPROFILE", &home)
@@ -1192,6 +1214,12 @@ async fn an_engine_left_by_a_front_door_on_another_port_is_waited_for() {
     let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     drop(connect_when_up(front.addr).await);
     tokio::time::sleep(Duration::from_secs(1)).await;
+    // Nothing that another front door waits for is held meanwhile.
+    assert!(
+        free(&data.0, "owner-switch") && free(&data.0, "usage"),
+        "{}",
+        front.log()
+    );
     drop(ending);
     front.up(1).await;
     assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
@@ -1249,6 +1277,189 @@ async fn what_is_no_file_in_the_place_of_an_engine_s_lock_is_nobody() {
     let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     front.up(1).await;
     assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
+    front.stop().await;
+}
+
+/// The status of a GET as the page sends it.
+async fn get(front: &Front, target: &str) -> u16 {
+    let request = format!(
+        "GET {target} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+        front.addr
+    );
+    let (code, ..) = connect_when_up(front.addr).await.ask(request).await;
+    code
+}
+
+const COUNT: &str = "/api/code-activity?count=1";
+
+/// A `git` that takes `seconds`, and a session in a repository, so that a count of the code activity takes that long.
+/// Gives the folder of that `git`.
+#[cfg(unix)]
+fn slow_git(data: &Path, seconds: u32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Only a repository under the home folder is counted.
+    let (repo, bin) = (data.join("home/repo"), data.join("bin"));
+    let sessions = data.join("home/.omp/agent/sessions/w");
+    for folder in [&repo.join(".git"), &bin, &sessions] {
+        std::fs::create_dir_all(folder).expect("made");
+    }
+    let session = json!({ "type": "session", "cwd": repo });
+    std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
+    let git = bin.join("git");
+    std::fs::write(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n")).expect("written");
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+/// A change taken back while the engine it started hangs ends that engine and goes back.
+#[tokio::test]
+async fn a_change_taken_back_while_the_new_engine_hangs_is_undone() {
+    let data = Folder::new();
+    std::fs::write(data.0.join("hang"), "").expect("written");
+    let owners = r#"{ "incidents": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    front
+        .give("a", r#"{ "incidents": "rust", "skills": "rust" }"#)
+        .await;
+    front
+        .until("the engine's end", |log| log.contains(ENDS))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let began = std::time::Instant::now();
+    front.give("a", owners).await;
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(get(&front, "/api/incidents").await, 200, "{}", front.log());
+    front.stop().await;
+}
+
+/// A change brings `usage`, the engine does not start with it, and a long count begins between the tries: the way back
+/// does not wait for it, and the program goes on.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_long_request_between_the_tries_of_a_start_holds_nothing_up() {
+    let data = Folder::new();
+    let git = slow_git(&data.0, 8);
+    let mut front = Front::start_with(&data.0, "a", free_port(), "{}", Some(&git)).await;
+    front.up(1).await;
+    std::fs::write(data.0.join("refuse-usage"), "").expect("written");
+    front.give("a", USAGE_IN_RUST).await;
+    let failed = |log: &str| log.contains("next try within");
+    front.until("a failed start", failed).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(format!(
+            "GET {COUNT} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+            front.addr
+        ))
+        .await;
+    let began = std::time::Instant::now();
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    soon("the count's answer", client.head())
+        .await
+        .expect("answered");
+    assert!(
+        front.child.try_wait().expect("asked").is_none(),
+        "{}",
+        front.log()
+    );
+    front.stop().await;
+}
+
+/// While a long request of a group that stays is at work, a change waits and everything goes on as before.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_change_waits_for_a_long_request_without_refusing_others() {
+    let data = Folder::new();
+    let git = slow_git(&data.0, 6);
+    let owners = r#"{ "incidents": "rust", "usage": "rust" }"#;
+    let mut front = Front::start_with(&data.0, "a", free_port(), owners, Some(&git)).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(format!(
+            "GET {COUNT} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+            front.addr
+        ))
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    front
+        .give(
+            "a",
+            r#"{ "incidents": "rust", "usage": "rust", "skills": "rust" }"#,
+        )
+        .await;
+    // Well before the count's end.
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(3) {
+        assert_eq!(get(&front, "/api/incidents").await, 200, "{}", front.log());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!front.log().contains(ENDS), "{}", front.log());
+    let head = soon("the count", client.head()).await.expect("answered");
+    assert_eq!(common::status(&head), 200, "{head}");
+    front.up(2).await;
+    front.stop().await;
+}
+
+/// An engine that hangs is ended for a change although a report waits for it.
+#[tokio::test]
+async fn an_engine_that_hangs_is_ended_while_a_report_waits_for_it() {
+    let data = Folder::new();
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    let report = r#"{"provider":"slow-forever","headers":{}}"#;
+    client
+        .send(post(&front, "/api/usage/limits/report", report))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(data.0.join("busy"), "hang").expect("written");
+    let began = std::time::Instant::now();
+    front
+        .give("a", r#"{ "usage": "rust", "skills": "rust" }"#)
+        .await;
+    soon(
+        "the engine's end",
+        front.until("its end", |log| log.contains(ENDS)),
+    )
+    .await;
+    std::fs::remove_file(data.0.join("busy")).expect("it is ours");
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        began.elapsed()
+    );
+    front.stop().await;
+}
+
+/// An orphaned engine that stands still is waited for once, not at every try of a change.
+#[tokio::test]
+async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
+    let data = Folder::new();
+    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    front.up(1).await;
+    let _stuck = held(&data.0, &format!("engine-{}", free_port()));
+    let began = std::time::Instant::now();
+    front.give("a", USAGE_IN_RUST).await;
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(front.usage_by().await, Owner::Typescript);
     front.stop().await;
 }
 

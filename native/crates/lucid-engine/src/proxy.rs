@@ -30,7 +30,7 @@ use tokio::time::{Sleep, sleep, timeout};
 
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
-use crate::engine::{Engine, EngineState, NOT_IT, SWITCHING};
+use crate::engine::{Engine, EngineState, NOT_IT};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
@@ -488,19 +488,23 @@ impl FrontDoor {
         }
     }
 
-    /// The guard for a request of `group`, which this program answers: to call once the body of the request is in and
-    /// before anything is done. What it gives is held until the work is done, inside `spawn_blocking` as well, also when
-    /// the client has gone: meanwhile the group does not go, and the TypeScript engine is not ended for a change of
-    /// owner, so that what the request has to record there gets there. When the group is no longer this program's, or a
-    /// change is under way, it gives the refusal of a request during a change of owner.
+    /// The guard for a request of `group`, which this program answers: to await once the body of the request is in and
+    /// before anything is done, and to hold until the work is done, inside `spawn_blocking` as well, also when the client
+    /// has gone. Meanwhile no change of owner is made: the group does not go, and what the request records in the
+    /// TypeScript engine gets there. While a change is being made it waits, as long as a request waits for an engine that
+    /// is starting. When that is over, or the group is no longer this program's, it gives the refusal of a change.
     ///
     /// The group `voice` takes none: a download or a start of its server can take longer than a change waits, so it
     /// needs an end of its own that stops them.
-    fn guard(&self, group: &'static str) -> impl FnOnce() -> Result<Guard, Refusal> + Send + use<> {
+    fn guard(
+        &self,
+        group: &'static str,
+    ) -> impl Future<Output = Result<Guard, Refusal>> + Send + use<> {
         let (guards, served) = (self.guards.clone(), self.owners.clone());
-        move || {
-            let guard = guards.take(&served, group);
-            guard.ok_or_else(|| Refusal::EngineDown(SWITCHING.to_owned()))
+        let wait = self.limits.proof_wait;
+        async move {
+            let guard = guards.take(&served, group, wait).await;
+            guard.ok_or(Refusal::Changing)
         }
     }
 
@@ -556,7 +560,7 @@ impl FrontDoor {
                 Some((delivery, question)) => delivery.session_id(question).await?,
                 None => None,
             };
-            let _at_work = guard()?;
+            let _at_work = guard.await?;
             Ok(data_reply(usage.answer(read, id).await))
         }))
     }
@@ -600,7 +604,7 @@ impl FrontDoor {
                 .await
                 .map_err(|e| upload_refusal(&*e, limit))?
                 .to_bytes();
-            let at_work = guard()?;
+            let at_work = guard.await?;
             let answer = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 incidents.answer(plan, &body)
@@ -680,7 +684,10 @@ impl FrontDoor {
                 .await
                 .map_err(|_| Refusal::ClientLeft)?
                 .to_bytes();
-            let _at_work = guard.map(|guard| guard()).transpose()?;
+            let _at_work = match guard {
+                Some(guard) => Some(guard.await?),
+                None => None,
+            };
             let request = Request::from_parts(parts, Full::new(body.clone()));
             let (mut parts, reply) = delivery.ask_whole(request).await?.into_parts();
             if parts.status == StatusCode::OK && recorded(&reply) {
@@ -714,7 +721,7 @@ impl FrontDoor {
                 .map_err(|_| Refusal::Stalled)?
                 .map_err(|_| Refusal::ClientLeft)?
                 .to_bytes();
-            let at_work = guard()?;
+            let at_work = guard.await?;
             let held = body.clone();
             let answer = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
@@ -789,10 +796,10 @@ type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 fn answer_report(
     reports: Arc<Reports>,
     read: reports::Read,
-    guard: impl FnOnce() -> Result<Guard, Refusal> + Send + 'static,
+    guard: impl Future<Output = Result<Guard, Refusal>> + Send + 'static,
 ) -> Own {
     tokio::spawn(async move {
-        let at_work = guard()?;
+        let at_work = guard.await?;
         tokio::task::spawn_blocking(move || {
             let _at_work = at_work;
             reports.answer(read)
@@ -931,6 +938,8 @@ enum Refusal {
     NotServed,
     #[error("the TypeScript engine is not running: {0}")]
     EngineDown(String),
+    #[error("a group changes its owner, so nothing was done; try again in a moment")]
+    Changing,
     #[error("the TypeScript engine cannot be reached: {0}")]
     Unreachable(String),
     #[error(
@@ -949,7 +958,11 @@ impl Refusal {
     fn log(&self, label: &str) {
         if !matches!(
             self,
-            Self::Forbidden | Self::Unauthorized | Self::EngineDown(_) | Self::ClientLeft
+            Self::Forbidden
+                | Self::Unauthorized
+                | Self::EngineDown(_)
+                | Self::Changing
+                | Self::ClientLeft
         ) {
             log(format_args!("{label}: {self}"));
         }
@@ -978,7 +991,10 @@ impl Refusal {
             Self::Target => (StatusCode::BAD_REQUEST, "bad_target"),
             Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
             Self::NotServed => (StatusCode::NOT_IMPLEMENTED, "route_not_served"),
-            Self::EngineDown(_) => (StatusCode::SERVICE_UNAVAILABLE, "engine_down"),
+            // A client does what it does while the engine is away.
+            Self::EngineDown(_) | Self::Changing => {
+                (StatusCode::SERVICE_UNAVAILABLE, "engine_down")
+            }
             Self::Unreachable(_) => (StatusCode::SERVICE_UNAVAILABLE, "engine_unreachable"),
             // Nobody reads this one.
             Self::ClientLeft => (StatusCode::BAD_REQUEST, "upload_broken_off"),
