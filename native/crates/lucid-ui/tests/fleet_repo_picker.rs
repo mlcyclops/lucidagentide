@@ -83,10 +83,8 @@ struct Fake {
     github: String,
     local: Value,
     workspace: &'static str,
-    put: &'static str,
     /// `None` leaves the spawn in flight.
     spawn: Option<&'static str>,
-    vault: &'static str,
     /// Paths whose replies wait for [`release`].
     hold: Vec<&'static str>,
     held: Mutex<Vec<(String, EngineReply)>>,
@@ -106,8 +104,6 @@ impl Fake {
             "/api/fleet/status" => EMPTY.to_owned(),
             "/api/fleet/boards" => BOARDS_NONE.to_owned(),
             "/api/workspace" => ok(json!({"current": self.workspace})),
-            "/api/vault/put" => self.put.to_owned(),
-            "/api/vault/list" => ok(json!({"status": {"state": self.vault}, "entries": []})),
             "/api/config" => CONFIG.to_owned(),
             "/api/asksage" => ok(json!({"configured": false, "only": false})),
             "/api/managed" => ok(json!({"managed": false, "asksageOnly": false})),
@@ -153,9 +149,7 @@ fn form(theme_id: &str, size: Vec2, tune: impl FnOnce(&mut Fake)) -> Harness<'st
         github: github_list("gh", None),
         local: local_list(),
         workspace: WS,
-        put: r#"{"ok":true,"data":{}}"#,
         spawn: None,
-        vault: "ok",
         hold: Vec::new(),
         held: Mutex::default(),
         asked: Arc::default(),
@@ -347,7 +341,7 @@ fn a_github_pick_fills_the_url_and_needs_no_token() {
     click(&mut h, "Spawn");
     h.get_by_label("Cloning\u{2026}");
     let calls = h.state().engine.asked.lock().expect("lock").clone();
-    assert!(!calls.iter().any(|(p, _)| p == "/api/vault/put"));
+    assert!(!calls.iter().any(|(p, _)| p.starts_with("/api/vault")));
     let body = calls
         .iter()
         .find(|(p, _)| p == "/api/fleet/spawn")
@@ -419,18 +413,12 @@ fn github_states_sign_in_error_and_refresh() {
 }
 
 #[test]
-fn without_a_vault_the_remember_box_is_off_and_says_why() {
-    let mut h = form("lucid-dark", WIDE, |e| {
-        e.vault = "locked";
-    });
+fn the_token_row_says_the_token_is_not_saved() {
+    let mut h = form("lucid-dark", WIDE, |_| {});
     click(&mut h, "Clone from a URL");
     type_into(&mut h, REPO_URL, URL);
-    h.get_by_label("This build cannot store tokens - it will be used for this clone only");
-    assert!(
-        h.get_by_label("Remember this token")
-            .accesskit_node()
-            .is_disabled()
-    );
+    h.get_by_label("Used for this clone only, not saved.");
+    assert!(!has(&h, "Remember this token"));
 }
 
 /// Answers every held call of `h` with what the fake says now.
@@ -636,14 +624,12 @@ fn still_github_pick() {
     );
 }
 
-/// The whole repo hint, the Clone into label, the token and the Remember box.
+/// The whole repo hint, the Clone into label, the token and its note.
 #[test]
 fn still_url_hint_wraps() {
     stills(
         "310",
-        |e| {
-            e.vault = "locked";
-        },
+        |_| {},
         |h| {
             click(h, "Clone from a URL");
             type_into(h, REPO_URL, URL);
@@ -733,26 +719,6 @@ fn still_cloning() {
             click(h, GADGET_ROW);
             click(h, "Spawn");
             show(h, "Cloning\u{2026}");
-        },
-    );
-}
-
-#[test]
-fn still_token_not_saved() {
-    stills(
-        "316",
-        |e| {
-            e.put = r#"{"ok":false,"error":"the secret was not stored: disk full"}"#;
-            e.spawn = Some(
-                r#"{"ok":true,"data":{"ok":false,"reason":"git clone failed: authentication failed"}}"#,
-            );
-        },
-        |h| {
-            click(h, "Clone from a URL");
-            type_into(h, REPO_URL, URL);
-            type_into(h, TOKEN, "ghp_not_real");
-            click(h, "Spawn");
-            show(h, "Model");
         },
     );
 }
