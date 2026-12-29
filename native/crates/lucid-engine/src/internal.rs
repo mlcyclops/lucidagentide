@@ -6,9 +6,14 @@
 //!
 //! A call goes over the engine's socket file to the engine this program started, with a token that only the two of them
 //! have. Like every request it is sent at most once: after [`CallError::NoAnswer`] nobody knows whether it was done.
+//! The records (a block, a report's reach-out, a command event) go one after the other through a queue. One that the
+//! engine did not get waits there, and is sent once an engine is up.
 
+use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
@@ -19,12 +24,13 @@ use hyper_util::rt::TokioIo;
 use lucid_base::port_guard::HealthVerdict;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
-use crate::engine::{EngineState, Identity, NOT_IT};
+use crate::engine::{Engine, EngineState, Identity, NOT_IT};
 use crate::health;
 use crate::link::{self, Stream};
+use crate::log::log;
 
 const HEADER: &str = "x-lucid-internal";
 /// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
@@ -36,6 +42,10 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
 /// For the list of skills, which grows with what is installed.
 const SKILLS_MAX: usize = 4 * 1024 * 1024;
+/// How many records are kept. The oldest goes first.
+const KEPT_MAX: usize = 200;
+/// Before a kept record goes again to an engine that stayed up and did not get it.
+const SEND_AGAIN: Duration = Duration::from_secs(1);
 
 /// Why a call has no result.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -133,12 +143,90 @@ pub struct DiscoveredSkill {
     pub native_invocation: Option<String>,
 }
 
+/// What stands in the way of an end of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EndNow {
+    /// Nothing.
+    Free,
+    /// What would be cut off, for the user.
+    Busy(String),
+    /// It cannot say: it is not up, or it is silent.
+    NoAnswer,
+}
+
 /// The way to the engine's internal calls.
 #[derive(Clone)]
 pub struct InternalCalls {
     engine: watch::Receiver<EngineState>,
     public_port: u16,
     token: Arc<str>,
+    /// One for all copies.
+    kept: Arc<Mutex<Kept>>,
+}
+
+/// A record as it goes out.
+struct Record {
+    path: &'static str,
+    body: Bytes,
+    /// What the log calls it.
+    what: Cow<'static, str>,
+    /// The caller, when it waits to hear what became of this one. Dropping it says that the record waits.
+    reply: Option<oneshot::Sender<Result<(), CallError>>>,
+}
+
+impl Record {
+    /// Says in the log that this one did not go out right away, so that it leaves a trace if it never does.
+    fn say_waits(&self) {
+        log(format_args!(
+            "internal: {} waits for the TypeScript engine",
+            self.what
+        ));
+    }
+
+    /// Nobody waits for an answer to it any more.
+    fn let_go(&mut self) {
+        if self.reply.take().is_some() {
+            self.say_waits();
+        }
+    }
+}
+
+/// The records that are not sent yet.
+#[derive(Default)]
+struct Kept {
+    /// The oldest first. Only that one can have a caller that waits: it came when nothing was before it.
+    waiting: VecDeque<Record>,
+    /// Those that had to make room since the log said how many.
+    dropped: usize,
+    /// A task sends them.
+    sending: bool,
+    /// It has taken one out and does not know yet what became of it.
+    on_its_way: bool,
+}
+
+impl Kept {
+    fn make_room(&mut self) {
+        while self.waiting.len() > KEPT_MAX {
+            self.waiting.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    /// The one on its way did not arrive: it is the oldest again.
+    fn put_back(&mut self, record: Record) {
+        self.on_its_way = false;
+        self.waiting.push_front(record);
+        self.make_room();
+    }
+
+    fn say_dropped(&mut self) {
+        let dropped = std::mem::take(&mut self.dropped);
+        if dropped > 0 {
+            log(format_args!(
+                "internal: {dropped} older records for the TypeScript engine were dropped: more than {KEPT_MAX} waited"
+            ));
+        }
+    }
 }
 
 /// The token is never printed.
@@ -168,8 +256,8 @@ struct Discovered {
 }
 
 #[derive(Deserialize)]
-struct Recorded {
-    id: String,
+struct Names {
+    names: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +282,7 @@ impl InternalCalls {
             engine,
             public_port,
             token: token.into(),
+            kept: Arc::default(),
         }
     }
 
@@ -214,22 +303,23 @@ impl InternalCalls {
         self.done("/internal/credentials/reload", &Nothing {}).await
     }
 
-    /// Records a block where the Security panel shows it, and gives its id.
+    /// Records a block where the Security panel shows it. `Ok` says that the engine has it, or that it waits: behind
+    /// others, or for an engine. Dropping the future does not lose it, and the same holds for the other two records.
     ///
     /// # Errors
-    /// See [`CallError`].
-    pub async fn record_block(&self, block: &Block<'_>) -> Result<String, CallError> {
-        let recorded: Option<Recorded> = self
-            .data("/internal/security/block", block, ANSWER_MAX)
-            .await?;
-        recorded.map(|r| r.id).ok_or_else(no_data)
+    /// The engine refused it or gave no answer; it is not sent again. Only a record that had nothing before it says so,
+    /// for the others the log does. Never [`CallError::NotSent`].
+    pub async fn record_block(&self, block: &Block<'_>) -> Result<(), CallError> {
+        let what = format!("a block of {}", block.tool);
+        self.record("/internal/security/block", what.into(), block)
+            .await
     }
 
     /// Puts a report's reach-out to the network into the audit. `reason` says where to and how it went, in 1 to 300
-    /// characters (UTF-16 units); anything else is refused.
+    /// characters (UTF-16 units); anything else is refused. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
-    /// See [`CallError`].
+    /// See [`Self::record_block`].
     pub async fn record_reachout(&self, kind: ReachoutKind, reason: &str) -> Result<(), CallError> {
         #[derive(Serialize)]
         struct Reachout<'a> {
@@ -243,15 +333,29 @@ impl InternalCalls {
             ReachoutKind::ReportPrList => "gh",
         };
         let body = Reachout { kind, tool, reason };
-        self.done("/internal/security/event", &body).await
+        let what = "a report's reach-out".into();
+        self.record("/internal/security/event", what, &body).await
     }
 
-    /// Writes down what became of a drafted `/` command.
+    /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
-    /// See [`CallError`].
+    /// See [`Self::record_block`].
     pub async fn command_event(&self, event: CommandEvent<'_>) -> Result<(), CallError> {
-        self.done("/internal/command/event", &event).await
+        let what = "a command event".into();
+        self.record("/internal/command/event", what, &event).await
+    }
+
+    /// Says in the log how many records the TypeScript engine never got. For the end of the program.
+    pub fn report_unsent(&self) {
+        let mut kept = self.kept();
+        kept.say_dropped();
+        let unsent = kept.waiting.len() + usize::from(kept.on_its_way);
+        if unsent > 0 {
+            log(format_args!(
+                "internal: {unsent} records for the TypeScript engine were not sent"
+            ));
+        }
     }
 
     /// The skills omp would load for the workspace, which is a full path. The list is empty when the engine cannot find
@@ -277,6 +381,26 @@ impl InternalCalls {
         Ok(found.ok_or_else(no_data)?.skills)
     }
 
+    /// Every name a skill of the workspace has, hidden ones included. The workspace is a full path.
+    ///
+    /// # Errors
+    /// See [`CallError`]. The engine refuses when omp cannot find them out.
+    pub async fn skill_names(&self, workspace: &Path) -> Result<Vec<String>, CallError> {
+        #[derive(Serialize)]
+        struct Ask<'a> {
+            workspace: &'a Path,
+            names: bool,
+        }
+        let ask = Ask {
+            workspace,
+            names: true,
+        };
+        let found: Option<Names> = self
+            .data("/internal/skills/discover", &ask, SKILLS_MAX)
+            .await?;
+        Ok(found.ok_or_else(no_data)?.names)
+    }
+
     /// The session of the main chat, if it has one.
     ///
     /// # Errors
@@ -297,14 +421,20 @@ impl InternalCalls {
         Ok(busy.ok_or_else(no_data)?.busy)
     }
 
-    /// Why the engine should not be ended now. One that is not up has nothing to lose, and one that is silent hangs. One
-    /// that gives another answer than a yes or a no works, and may work on something.
-    pub(crate) async fn why_not_end(&self) -> Option<String> {
-        let asked = timeout(BUSY_WAIT, self.busy()).await.ok()?;
+    /// Whether the engine should be ended now. One that is not up cannot say, and one that is silent hangs. One that
+    /// gives another answer than a yes or a no works, and may work on something.
+    pub(crate) async fn why_not_end(&self) -> EndNow {
+        let Ok(asked) = timeout(BUSY_WAIT, self.busy()).await else {
+            return EndNow::NoAnswer;
+        };
         if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
-            return None;
+            return EndNow::NoAnswer;
         }
-        asked.unwrap_or_else(|e| Some(format!("nobody knows whether it is busy: {e}")))
+        match asked {
+            Ok(None) => EndNow::Free,
+            Ok(Some(why)) => EndNow::Busy(why),
+            Err(e) => EndNow::Busy(format!("nobody knows whether it is busy: {e}")),
+        }
     }
 
     /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as
@@ -361,19 +491,121 @@ impl InternalCalls {
         body: &impl Serialize,
         max: usize,
     ) -> Result<Option<T>, CallError> {
-        let answer: Answer<T> = self.ask(path, body, Some(ANSWER_WAIT), max).await?;
-        if answer.ok {
-            Ok(answer.data)
-        } else {
-            let why = answer.error;
-            Err(CallError::Refused(
-                why.unwrap_or_else(|| "no reason given".to_owned()),
-            ))
+        taken(self.ask(path, body, Some(ANSWER_WAIT), max).await?)
+    }
+
+    /// The lock is never held while anything can fail.
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().expect("lock poisoned")
+    }
+
+    /// Puts a record in the queue, which every one goes through so that their order holds. With nothing before it, it
+    /// says what became of it; `Ok` for one that waits.
+    async fn record(
+        &self,
+        path: &'static str,
+        what: Cow<'static, str>,
+        body: &impl Serialize,
+    ) -> Result<(), CallError> {
+        let body = encoded(body)?;
+        let outcome = {
+            let mut kept = self.kept();
+            let first = kept.waiting.is_empty() && !kept.on_its_way;
+            let (reply, outcome) = first.then(oneshot::channel).unzip();
+            let record = Record {
+                path,
+                body,
+                what,
+                reply,
+            };
+            if !first {
+                record.say_waits();
+            }
+            kept.waiting.push_back(record);
+            kept.make_room();
+            // A task of its own: a caller that stops waiting must not lose the record.
+            if !kept.sending {
+                kept.sending = true;
+                tokio::spawn(self.clone().send_kept());
+            }
+            outcome
+        };
+        match outcome {
+            Some(outcome) => outcome.await.unwrap_or(Ok(())),
+            None => Ok(()),
         }
     }
 
-    /// A connection to the engine this program started, and who has to answer there before it is asked.
-    async fn connect(&self) -> Result<(Stream, Arc<Identity>), String> {
+    async fn send(&self, record: &Record) -> Result<(), CallError> {
+        let body = record.body.clone();
+        let answer = self.exchange(record.path, body, Some(ANSWER_WAIT), ANSWER_MAX);
+        let _: Option<serde_json::Value> = taken(answer.await?)?;
+        Ok(())
+    }
+
+    /// Sends the records of the queue, one after the other, while an engine is up, and ends when none is left.
+    async fn send_kept(self) {
+        let mut engine = self.engine.clone();
+        loop {
+            let up = matches!(&*engine.borrow_and_update(), EngineState::Up(_));
+            {
+                let mut kept = self.kept();
+                if kept.waiting.is_empty() {
+                    kept.sending = false;
+                    return;
+                }
+                if !up && let Some(first) = kept.waiting.front_mut() {
+                    first.let_go();
+                }
+            }
+            // Fails when nobody looks after an engine any more: the program ends.
+            if !up
+                && engine
+                    .wait_for(|s| matches!(s, EngineState::Up(_)))
+                    .await
+                    .is_err()
+            {
+                return;
+            }
+            let mut record = {
+                let mut kept = self.kept();
+                kept.say_dropped();
+                // Nobody else takes one out, and the queue was not empty.
+                let Some(record) = kept.waiting.pop_front() else {
+                    continue;
+                };
+                kept.on_its_way = true;
+                record
+            };
+            match self.send(&record).await {
+                Err(CallError::NotSent(_)) => {
+                    record.let_go();
+                    self.kept().put_back(record);
+                    // Until the engine's state changes, or a moment when it stays up.
+                    if let Ok(Err(_)) = timeout(SEND_AGAIN, engine.changed()).await {
+                        return;
+                    }
+                }
+                sent => {
+                    self.kept().on_its_way = false;
+                    let unheard = match record.reply {
+                        // The caller may have stopped waiting.
+                        Some(reply) => reply.send(sent).err().and_then(Result::err),
+                        None => sent.err(),
+                    };
+                    // It may have arrived, or the engine does not take it.
+                    if let Some(e) = unheard {
+                        let what = record.what;
+                        log(format_args!("internal: {what} is not sent again: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A connection to the engine this program started, who has to answer there before it is asked, and the engine,
+    /// which whoever asks holds until it has its answer: a change of owner does not end an engine that is still asked.
+    async fn connect(&self) -> Result<(Stream, Arc<Identity>, Engine), String> {
         let engine = match &*self.engine.borrow() {
             EngineState::Up(engine) => engine.clone(),
             EngineState::Down(reason) => return Err(reason.clone()),
@@ -392,7 +624,7 @@ impl InternalCalls {
         if !engine.is(listener) {
             return Err(NOT_IT.to_owned());
         }
-        Ok((stream, who))
+        Ok((stream, who, engine))
     }
 
     async fn ask<T: DeserializeOwned>(
@@ -402,17 +634,28 @@ impl InternalCalls {
         wait: Option<Duration>,
         max: usize,
     ) -> Result<T, CallError> {
+        self.exchange(path, encoded(body)?, wait, max).await
+    }
+
+    async fn exchange<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Bytes,
+        wait: Option<Duration>,
+        max: usize,
+    ) -> Result<T, CallError> {
         let not_sent = |e: String| CallError::NotSent(e);
-        let body = serde_json::to_vec(body).map_err(|e| not_sent(e.to_string()))?;
         let request = Request::post(path)
             .header(header::HOST, format!("127.0.0.1:{}", self.public_port))
             .header(header::CONTENT_TYPE, "application/json")
             .header(HEADER, &*self.token)
-            .body(Full::new(Bytes::from(body)))
+            .body(Full::new(body))
             .map_err(|e| not_sent(e.to_string()))?;
-        let (stream, who) = self.connect().await.map_err(not_sent)?;
+        let (stream, who, _engine) = self.connect().await.map_err(not_sent)?;
         let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
         let (mut sender, connection) = handshake.map_err(|e| not_sent(e.to_string()))?;
+        // Set when the request goes out: a limit that runs out before says that the engine did not get it.
+        let out = AtomicBool::new(false);
         let exchange = async {
             let answer = async {
                 // As on every connection: nothing before the engine has proven itself.
@@ -421,6 +664,7 @@ impl InternalCalls {
                     return Err(not_sent(NOT_IT.to_owned()));
                 }
                 let failed = |e: hyper::Error| CallError::NoAnswer(e.to_string());
+                out.store(true, Ordering::Relaxed);
                 let response = sender.send_request(request).await.map_err(failed)?;
                 let status = response.status();
                 let body = Limited::new(response.into_body(), max);
@@ -436,9 +680,14 @@ impl InternalCalls {
             }
         };
         let (status, body) = match wait {
-            Some(wait) => timeout(wait, exchange)
-                .await
-                .map_err(|_| CallError::NoAnswer("it took too long".to_owned()))?,
+            Some(wait) => timeout(wait, exchange).await.map_err(|_| {
+                let why = "it took too long".to_owned();
+                if out.load(Ordering::Relaxed) {
+                    CallError::NoAnswer(why)
+                } else {
+                    CallError::NotSent(why)
+                }
+            })?,
             None => exchange.await,
         }?;
         serde_json::from_slice(&body).map_err(|_| {
@@ -453,4 +702,21 @@ impl InternalCalls {
 
 fn no_data() -> CallError {
     CallError::NoAnswer("its answer cannot be read".to_owned())
+}
+
+fn encoded(body: &impl Serialize) -> Result<Bytes, CallError> {
+    let body = serde_json::to_vec(body).map_err(|e| CallError::NotSent(e.to_string()))?;
+    Ok(body.into())
+}
+
+/// The data of an answer that says yes.
+fn taken<T>(answer: Answer<T>) -> Result<Option<T>, CallError> {
+    if answer.ok {
+        Ok(answer.data)
+    } else {
+        let why = answer.error;
+        Err(CallError::Refused(
+            why.unwrap_or_else(|| "no reason given".to_owned()),
+        ))
+    }
 }

@@ -8,7 +8,7 @@
 //! `bundled` are read from `DIR/desktop`. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
-//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
+//! `--owners FILE` names a JSON object from group to owner (`{"usage": "typescript"}`) that counts before the table this
 //! program was built with. It is read at the start and again for each line `owners` on standard input. A file that
 //! cannot be used stops the start; later, it is reported and nothing changes. A group changes its owner once the engine
 //! is not busy. When the engine does not start then, the last owners that worked count again. With
@@ -214,6 +214,10 @@ fn owner_switch(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one place that puts the program together"
+)]
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
@@ -242,11 +246,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = owner_switch(&folder, &target, wanted);
+    let (mut switch, served) = owner_switch(&folder, &target, wanted);
     let mut door =
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
+    // And the log says what the TypeScript engine never got.
+    let mut _unsent = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
@@ -260,14 +266,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
-            let guards = switch.guards();
-            let incidents = incidents(&group, told.main_token.clone(), served.clone(), guards);
-            let voice = Arc::new(Voice::new(voice::Config::new(
-                group.home.clone(),
-                &command.folder,
-                group.env.clone(),
+            let incidents = incidents(
+                &group,
                 told.main_token.clone(),
-            )));
+                served.clone(),
+                switch.guards(),
+            );
+            let voice = voice_group(&group, &command.folder, &told.main_token);
             _whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
@@ -282,6 +287,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let reports = reports_group(&group, &command.folder, &told, &state, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
+            _unsent = Some(ReportUnsent(calls.clone()));
             door = door
                 .with_internal(calls)
                 .with_skills(skills)
@@ -304,7 +310,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(file) = owners_file {
                 tokio::spawn(watch_owners(file, want));
             }
-            let old = DataFolder::new(&folder, port, &nonce);
+            let mut old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -312,7 +318,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
-            supervise(command, first, what, sockets, old, switch, state, stop).await?;
+            let ended = supervise(
+                command,
+                first,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await;
+            // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
+            // end of the process, which is when the system lets go of them.
+            std::mem::forget((old, switch));
+            ended?;
         }
     }
     if let Some(helpers) = helpers.take() {
@@ -401,6 +421,15 @@ async fn watch_owners(file: PathBuf, want: watch::Sender<OwnerTable>) {
     want.closed().await;
 }
 
+/// Says in the log how many records were left, when dropped.
+struct ReportUnsent(InternalCalls);
+
+impl Drop for ReportUnsent {
+    fn drop(&mut self) {
+        self.0.report_unsent();
+    }
+}
+
 /// Ends the whisper-server of the group `voice` when dropped.
 struct StopWhisper(Arc<Voice>);
 
@@ -408,6 +437,17 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// The group `voice`, for the engine installed in `folder`.
+fn voice_group(group: &Config, folder: &Path, ui_token: &str) -> Arc<Voice> {
+    let config = voice::Config::new(
+        group.home.clone(),
+        folder,
+        group.env.clone(),
+        ui_token.to_owned(),
+    );
+    Arc::new(Voice::new(config))
 }
 
 /// The group `skills`, for the engine installed in `folder`.

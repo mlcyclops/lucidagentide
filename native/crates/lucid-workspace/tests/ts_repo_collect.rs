@@ -775,6 +775,45 @@ fn char_repo_collect_no_git_fetches_missing_objects_on_its_own() {
     assert!(reads > 3, "{all}");
 }
 
+/// A partial clone lacks objects itself, so the reads of LUCID's copy borrow none of its.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_partial_clone_lends_its_copy_no_objects() {
+    let t = Tmp::new("partial");
+    let work = with_origin(&t);
+    let seen = s(&t.path().join("seen"));
+    let path = s(&t.path().join("git-wrapper"));
+    script(
+        &path,
+        &format!(
+            "echo \"$GIT_DIR|$GIT_ALTERNATE_OBJECT_DIRECTORIES|$*\" >> {seen}\nexec git \"$@\""
+        ),
+    );
+    let host = Fake {
+        git: Some(PathBuf::from(path)),
+        ..Fake::default()
+    };
+    for partial in [false, true] {
+        if partial {
+            git(&work, &["config", "remote.origin.promisor", "true"]);
+        }
+        let _ = std::fs::remove_file(&seen);
+        let activity = collect(&host, &work, Want::Fetch);
+        assert!(activity.fetch.ok, "{:?}", activity.fetch);
+        let all = std::fs::read_to_string(&seen).unwrap();
+        let reads: Vec<bool> = all
+            .lines()
+            .filter(|l| l.contains("/report-copies/") && l.contains(" for-each-ref "))
+            .map(|l| l.split('|').nth(1) == Some(""))
+            .collect();
+        assert!(!reads.is_empty(), "{all}");
+        assert!(
+            reads.iter().all(|&none| none == partial),
+            "{partial}: {all}"
+        );
+    }
+}
+
 /// The repositories in the copies' folder `folder`, sorted: the copies and the empty one.
 #[cfg(unix)]
 fn repositories_in(folder: &Path) -> Vec<String> {

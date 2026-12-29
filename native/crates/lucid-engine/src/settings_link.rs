@@ -19,7 +19,6 @@ use hyper::client::conn::http1;
 use hyper::{Request, header};
 use hyper_util::rt::TokioIo;
 use lucid_base::port_guard::HealthVerdict;
-use lucid_policy::incident_store::engine_data_root;
 use lucid_settings::change::Object;
 use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{ROUTE, TOKEN_HEADER};
@@ -36,20 +35,6 @@ use crate::{health, link};
 
 /// The owner's answer is a result and, at most, a short reason.
 const ANSWER_MAX: usize = 64 * 1024;
-
-/// The settings file of the engine, as `settingsFile()` in `desktop/settings_store.ts` finds it (ADR-0837):
-/// `LUCID_GUI_SETTINGS_FILE`, else `lucid-gui.json` in the engine's data root (`LUCID_DATA_ROOT`, by the rules of
-/// [`engine_data_root`]), else `~/.omp/lucid-gui.json`. `env` reads the engine's environment. A relative
-/// `LUCID_GUI_SETTINGS_FILE` starts at `folder`, the engine's process folder.
-pub fn settings_file(home: &Path, folder: &Path, env: impl Fn(&str) -> Option<String>) -> PathBuf {
-    if let Some(file) = env("LUCID_GUI_SETTINGS_FILE").filter(|f| !f.is_empty()) {
-        return folder.join(file);
-    }
-    let data_root = env("LUCID_DATA_ROOT").unwrap_or_default();
-    engine_data_root(Some(&data_root), &*home.to_string_lossy())
-        .unwrap_or_else(|| home.join(".omp"))
-        .join("lucid-gui.json")
-}
 
 /// Why a setting was not changed. The text is for the user.
 #[derive(Debug, thiserror::Error)]
@@ -87,7 +72,7 @@ impl fmt::Debug for SettingsLink {
 
 impl SettingsLink {
     /// `engine` says where the engine is that owns the settings, `token` is the `settingsToken` of its start line and
-    /// `file` its settings file ([`settings_file`]).
+    /// `file` its settings file ([`crate::workspace::settings_file`]).
     pub fn new(engine: watch::Receiver<EngineState>, token: &str, file: PathBuf) -> Self {
         Self {
             file: file.into(),

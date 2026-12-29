@@ -3,7 +3,7 @@
 
 //! The recorded scan verdicts of the skill directory (port of `desktop/skills_scan_log.ts`, P-SKILL.4): an
 //! append-only JSONL, `~/.omp/lucid-skill-scans.jsonl`, the latest verdict per skill winning. It records a
-//! verdict and never releases trust.
+//! verdict and never releases trust: a `trusted` one stands only for the content it names.
 
 use std::collections::HashMap;
 use std::fs;
@@ -16,7 +16,7 @@ use lucid_session::util::{js_number, js_trim};
 use serde::Serialize;
 
 use crate::gov::TrustLabel;
-use crate::skill_publish::{LOCK_WAIT, now_iso};
+use crate::skill_publish::{LOCK_WAIT, now_iso, sha256_hex};
 use crate::values::text;
 use crate::{lock, real_file};
 
@@ -34,6 +34,21 @@ pub struct ScanVerdict {
     pub findings: f64,
     /// ISO time.
     pub at: String,
+    /// The SHA-256 of the `SKILL.md` the gate read, hex. Kept in the ledger, not sent to the client.
+    #[serde(skip)]
+    pub sha256: Option<String>,
+}
+
+impl ScanVerdict {
+    /// Whether the verdict stands for the `SKILL.md` that `content` reads. One that restricts stays with the
+    /// name; `trusted` only holds for the bytes it was given to.
+    pub(crate) fn holds_for(&self, content: impl FnOnce() -> Option<Vec<u8>>) -> bool {
+        self.trust != TrustLabel::Trusted
+            || self
+                .sha256
+                .as_deref()
+                .is_some_and(|sha| content().is_some_and(|bytes| sha256_hex(&bytes) == sha))
+    }
 }
 
 /// The latest verdict of each skill key in the lines of a ledger; a bad line or label is skipped.
@@ -64,6 +79,7 @@ pub fn fold_verdicts(ledger: &str) -> HashMap<String, ScanVerdict> {
                 findings.max(0.0)
             },
             at: text(o.get("at")),
+            sha256: o.get("sha256").and_then(Value::as_str).map(str::to_owned),
         };
         out.insert(key.to_owned(), verdict);
     }
@@ -111,8 +127,15 @@ impl ScanLog {
         verdicts
     }
 
-    /// Records a verdict for `key`. The append is best effort; this engine holds the verdict either way.
-    pub fn record(&self, key: &str, trust: TrustLabel, findings: u64) -> ScanVerdict {
+    /// Records a verdict for `key` on the `content` the gate read. The append is best effort; this engine holds
+    /// the verdict either way.
+    pub fn record(
+        &self,
+        key: &str,
+        trust: TrustLabel,
+        findings: u64,
+        content: Option<&[u8]>,
+    ) -> ScanVerdict {
         let _recording = self
             .recording
             .lock()
@@ -126,6 +149,7 @@ impl ScanLog {
             trust,
             findings: findings as f64,
             at: now_iso(),
+            sha256: content.map(sha256_hex),
         };
         self.session
             .lock()
@@ -141,11 +165,18 @@ impl ScanLog {
             key: &'a str,
             #[serde(flatten)]
             verdict: &'a ScanVerdict,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            sha256: Option<&'a str>,
         }
         let folder = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(folder)?;
         let _lock = lock::writer(folder, lock::SKILLS_WRITE, LOCK_WAIT)?;
-        let mut line = serde_json::to_string(&Line { key, verdict })?;
+        let sha256 = verdict.sha256.as_deref();
+        let mut line = serde_json::to_string(&Line {
+            key,
+            verdict,
+            sha256,
+        })?;
         line.push('\n');
         fs::OpenOptions::new()
             .append(true)
@@ -183,9 +214,9 @@ mod tests {
             let held = lock::writer(&base, lock::SKILLS_WRITE, LOCK_WAIT).unwrap();
             std::thread::scope(|s| {
                 let log = &log;
-                s.spawn(move || log.record("k", TrustLabel::Trusted, round * 2));
+                s.spawn(move || log.record("k", TrustLabel::Trusted, round * 2, Some(b"x")));
                 pause();
-                s.spawn(move || log.record("k", TrustLabel::Quarantined, round * 2 + 1));
+                s.spawn(move || log.record("k", TrustLabel::Quarantined, round * 2 + 1, None));
                 pause();
                 drop(held);
             });

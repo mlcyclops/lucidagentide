@@ -123,12 +123,30 @@ fn write(workspace: &Path, slug: &str, content: &str, existing: Existing) -> io:
     let workspace = real_file::real_path(workspace)?;
     let skills = real_folder(&workspace, &[".omp", "skills"]).map_err(not_real)?;
     let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
-    if existing == Existing::Keep && skills.join(slug).symlink_metadata().is_ok() {
-        return Ok(false);
+    let folder = skills.join(slug);
+    if existing == Existing::Keep {
+        // Making it is the check: whatever is there, a link or a file too, and whoever made it, is kept.
+        match fs::create_dir(&folder) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+            made => made?,
+        }
     }
-    let folder = real_folder(&skills, &[slug]).map_err(not_real)?;
-    replace_file(&folder.join("SKILL.md"), content.as_bytes())?;
-    Ok(true)
+    real_folder(&skills, &[slug]).map_err(not_real)?;
+    let written = replace_file(&folder.join("SKILL.md"), content.as_bytes());
+    if written.is_err() && existing == Existing::Keep {
+        let _ = fs::remove_dir(&folder); // made above; left empty it would hold the name
+    }
+    written.map(|()| true)
+}
+
+/// The refusal of a skill name that is in use.
+pub(crate) fn taken(slug: String) -> Import {
+    let reason = format!("a skill named \"{slug}\" already exists; remove it or rename the draft");
+    Import {
+        name: slug,
+        reason: Some(reason),
+        ..Import::default()
+    }
 }
 
 /// Scans a dropped skill file and writes it when it is clean.
@@ -139,18 +157,18 @@ pub fn import_skill(
     workspace: &Path,
     host: &dyn SkillsHost,
 ) -> Import {
-    gated_import(filename, content, workspace, host, Existing::Replace)
+    let slug = slugify(&frontmatter_name(content).unwrap_or_else(|| filename.to_owned()));
+    gated_import(slug, content, workspace, host, Existing::Replace)
 }
 
-/// [`import_skill`], with the choice of what an existing skill folder means.
+/// [`import_skill`] into the folder `slug`, with the choice of what one that is there means.
 pub(crate) fn gated_import(
-    filename: &str,
+    slug: String,
     content: &str,
     workspace: &Path,
     host: &dyn SkillsHost,
     existing: Existing,
 ) -> Import {
-    let slug = slugify(&frontmatter_name(content).unwrap_or_else(|| filename.to_owned()));
     let result = Import {
         name: slug.clone(),
         ..Import::default()
@@ -198,18 +216,15 @@ pub(crate) fn gated_import(
             ..result
         };
     }
-    let refused = match write(workspace, &slug, content, existing) {
-        Ok(true) => None,
-        Ok(false) => Some(format!(
-            "a skill named \"{slug}\" already exists; remove it or rename the draft"
-        )),
-        Err(e) => Some(format!("write failed: {e}")),
-    };
-    if refused.is_some() {
-        return Import {
-            reason: refused,
-            ..result
-        };
+    match write(workspace, &slug, content, existing) {
+        Ok(true) => {}
+        Ok(false) => return taken(slug),
+        Err(e) => {
+            return Import {
+                reason: Some(format!("write failed: {e}")),
+                ..result
+            };
+        }
     }
     let path = Path::new(".omp")
         .join("skills")

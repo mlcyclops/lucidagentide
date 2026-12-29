@@ -30,7 +30,7 @@ use tokio::time::{Sleep, sleep, timeout};
 
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
-use crate::engine::{Engine, EngineState, NOT_IT, SWITCHING};
+use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
@@ -508,9 +508,8 @@ impl FrontDoor {
                     return self.answer(usage, &request, read, label).map(Started::Own);
                 }
                 Plan::Record if small(&request) => {
-                    return self
-                        .record(Arc::clone(usage), request, label, Some("usage"))
-                        .map(Started::Own);
+                    let answer = self.record(Arc::clone(usage), request, label, Some("usage"));
+                    return Ok(Started::Own(answer));
                 }
                 // Passed on. A report that is too large or of unknown length the engine refuses or takes, and no
                 // reading is kept.
@@ -520,9 +519,8 @@ impl FrontDoor {
             let second = compare.peek();
             match second.plan(asked(&request, &path)) {
                 Plan::Record if small(&request) => {
-                    return self
-                        .record(Arc::new(second), request, label, None)
-                        .map(Started::Own);
+                    let answer = self.record(Arc::new(second), request, label, None);
+                    return Ok(Started::Own(answer));
                 }
                 // Reads only, and none that starts work.
                 Plan::Answer(read) if request.method() == Method::GET && read != Read::Recount => {
@@ -562,7 +560,10 @@ impl FrontDoor {
                 None => Bytes::new(),
             };
             // This task is not given up, so the guard is held to the end of the work.
-            let _at_work = guard.map(|guard| guard()).transpose()?;
+            let _at_work = match guard {
+                Some(guard) => Some(guard.await?),
+                None => None,
+            };
             match reports.run(job, body).await {
                 Ok(reports::Answer::Json(body)) => Ok(data_reply(body)),
                 Ok(reports::Answer::Refused(refusal)) => Err(refusal),
@@ -596,19 +597,37 @@ impl FrontDoor {
         }
     }
 
-    /// The guard for a request of `group`, which this program answers: to call once the body of the request is in and
-    /// before anything is done. What it gives is held until the work is done, inside `spawn_blocking` as well, also when
-    /// the client has gone: meanwhile the group does not go, and the TypeScript engine is not ended for a change of
-    /// owner, so that what the request has to record there gets there. When the group is no longer this program's, or a
-    /// change is under way, it gives the refusal of a request during a change of owner.
+    /// The guard for a request of `group`, which this program answers: to await once the body of the request is in and
+    /// before anything is done, and to hold until the work is done, inside `spawn_blocking` as well, also when the client
+    /// has gone. Meanwhile no change of owner is made: the group does not go, and what the request records in the
+    /// TypeScript engine gets there. While a change is being made it waits, at most as long as a request waits for an
+    /// engine that does not answer, and never past the moment the engine's start is overdue. Then, or when the group is no
+    /// longer this program's, it gives the refusal of a change.
     ///
     /// The group `voice` takes none: a download or a start of its server can take longer than a change waits, so it
     /// needs an end of its own that stops them.
-    fn guard(&self, group: &'static str) -> impl FnOnce() -> Result<Guard, Refusal> + Send + use<> {
+    fn guard(
+        &self,
+        group: &'static str,
+    ) -> impl Future<Output = Result<Guard, Refusal>> + Send + use<> {
         let (guards, served) = (self.guards.clone(), self.owners.clone());
-        move || {
-            let guard = guards.take(&served, group);
-            guard.ok_or_else(|| Refusal::EngineDown(SWITCHING.to_owned()))
+        let wait = self.limits.proof_wait;
+        let mut engine = self.engine.clone();
+        async move {
+            let overdue = async {
+                let late = |s: &EngineState| matches!(s, EngineState::Down(why) if why == OVERDUE);
+                // With nobody left to say it, the wait for the guard stays as it is.
+                if engine.wait_for(late).await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            let guard = tokio::select! {
+                // A guard that is free is taken, whatever the engine does.
+                biased;
+                guard = guards.take(&served, group, wait) => guard,
+                () = overdue => None,
+            };
+            guard.ok_or(Refusal::Changing)
         }
     }
 
@@ -664,7 +683,7 @@ impl FrontDoor {
                 Some((delivery, question)) => delivery.session_id(question).await?,
                 None => None,
             };
-            let _at_work = guard()?;
+            let _at_work = guard.await?;
             Ok(data_reply(usage.answer(read, id).await))
         }))
     }
@@ -794,7 +813,7 @@ impl FrontDoor {
                 .await
                 .map_err(|e| upload_refusal(&*e, limit))?
                 .to_bytes();
-            let at_work = guard()?;
+            let at_work = guard.await?;
             tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 answer(&body)
@@ -854,30 +873,34 @@ impl FrontDoor {
         request: Request<Incoming>,
         label: &Arc<str>,
         group: Option<&'static str>,
-    ) -> Result<Own, Refusal> {
+    ) -> Own {
         let guard = group.map(|group| self.guard(group));
         let arrival = usage.arrived();
-        let delivery = self.delivery(label)?;
+        // Looked up once the guard is had: a change can have brought another engine meanwhile.
+        let delivery = self.delivery_later(label);
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
-        Ok(tokio::spawn(async move {
+        tokio::spawn(async move {
             let report_max = usize::try_from(usage::REPORT_MAX).unwrap_or(usize::MAX);
             let body = Limited::new(body, report_max)
                 .collect()
                 .await
                 .map_err(|_| Refusal::ClientLeft)?
                 .to_bytes();
-            let _at_work = guard.map(|guard| guard()).transpose()?;
+            let _at_work = match guard {
+                Some(guard) => Some(guard.await?),
+                None => None,
+            };
             let request = Request::from_parts(parts, Full::new(body.clone()));
-            let (mut parts, reply) = delivery.ask_whole(request).await?.into_parts();
+            let (mut parts, reply) = delivery()?.ask_whole(request).await?.into_parts();
             if parts.status == StatusCode::OK && recorded(&reply) {
                 usage.record(&body, arrival);
             }
             parts.version = Version::HTTP_11;
             drop_connection_headers(&mut parts.headers);
             Ok(Response::from_parts(parts, Either::Left(Full::new(reply))))
-        }))
+        })
     }
 
     /// Reads the body of a brief's archive, restore or delete and answers it, or sends it on to the engine with the
@@ -902,7 +925,7 @@ impl FrontDoor {
                 .map_err(|_| Refusal::Stalled)?
                 .map_err(|e| upload_refusal(&*e, reports::CHANGE_MAX))?
                 .to_bytes();
-            let at_work = guard()?;
+            let at_work = guard.await?;
             let held = body.clone();
             let answer = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
@@ -1165,6 +1188,8 @@ pub(crate) enum Refusal {
     NotServed,
     #[error("the TypeScript engine is not running: {0}")]
     EngineDown(String),
+    #[error("a group changes its owner, so nothing was done; try again in a moment")]
+    Changing,
     #[error("the TypeScript engine cannot be reached: {0}")]
     Unreachable(String),
     #[error(
@@ -1183,7 +1208,11 @@ impl Refusal {
     fn log(&self, label: &str) {
         if !matches!(
             self,
-            Self::Forbidden | Self::Unauthorized | Self::EngineDown(_) | Self::ClientLeft
+            Self::Forbidden
+                | Self::Unauthorized
+                | Self::EngineDown(_)
+                | Self::Changing
+                | Self::ClientLeft
         ) {
             log(format_args!("{label}: {self}"));
         }
@@ -1212,7 +1241,10 @@ impl Refusal {
             Self::Target => (StatusCode::BAD_REQUEST, "bad_target"),
             Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
             Self::NotServed => (StatusCode::NOT_IMPLEMENTED, "route_not_served"),
-            Self::EngineDown(_) => (StatusCode::SERVICE_UNAVAILABLE, "engine_down"),
+            // A client does what it does while the engine is away.
+            Self::EngineDown(_) | Self::Changing => {
+                (StatusCode::SERVICE_UNAVAILABLE, "engine_down")
+            }
             Self::Unreachable(_) => (StatusCode::SERVICE_UNAVAILABLE, "engine_unreachable"),
             // Nobody reads this one.
             Self::ClientLeft => (StatusCode::BAD_REQUEST, "upload_broken_off"),
@@ -1819,5 +1851,34 @@ impl Body for Passed {
 
     fn size_hint(&self) -> SizeHint {
         self.body.size_hint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change of owner holds the guards over a start that hangs: whoever waits for one is told once that start is
+    /// overdue, and not as long after its own arrival.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_gives_up_its_wait_when_the_engine_is_overdue() {
+        let starting = EngineState::Down("it is starting".to_owned());
+        let (state, engine) = watch::channel(starting);
+        let (_owners, served) = watch::channel(OwnerTable::embedded());
+        let guards = Guards::default();
+        let _change = guards.hold(Duration::from_secs(1)).await.expect("free");
+        let door = FrontDoor::new(1, engine, served, Limits::default()).with_guards(guards);
+        let waiting = door.guard("usage");
+        tokio::pin!(waiting);
+        let early = timeout(Duration::from_secs(5), &mut waiting).await;
+        assert!(early.is_err(), "it waits");
+        state.send_replace(EngineState::Down("it does not answer yet".to_owned()));
+        let began = tokio::time::Instant::now();
+        assert!(matches!(waiting.await, Err(Refusal::Changing)));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        // One that comes later does not wait at all.
+        let began = tokio::time::Instant::now();
+        assert!(matches!(door.guard("usage").await, Err(Refusal::Changing)));
+        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 }

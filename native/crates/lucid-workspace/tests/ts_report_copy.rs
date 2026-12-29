@@ -1,13 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The tests of desktop/report_copy.test.ts that are about the copy, with a real git against the local
-// https servers of native/fixtures/lucid-workspace/report_copy_server.ts. Where the TypeScript test
-// asks the report collector for a report, `World::report` does what the collector does with the copy
-// (prune, user settings, the user's insteadOf, fetch) and the assertions read the copy and git's
-// answer. PORTING.md names the tests that are about the collector itself.
-#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
-#![expect(clippy::unwrap_used, reason = "a test fails on what it did not expect")]
+//! The tests of `desktop/report_copy.test.ts` that are about the copy, with a real git against the local
+//! https servers of `native/fixtures/lucid-workspace/report_copy_server.ts`. Where the TypeScript test
+//! asks the report collector for a report, `World::report` does what the collector does with the copy
+//! (prune, user settings, the user's insteadOf, fetch) and the assertions read the copy and git's
+//! answer. `PORTING.md` names the tests that are about the collector itself.
+#![cfg_attr(
+    unix,
+    expect(clippy::unwrap_used, reason = "a test fails on what it did not expect")
+)]
 #![cfg(unix)]
 mod common;
 mod host_git_world;

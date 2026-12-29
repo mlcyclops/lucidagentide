@@ -20,7 +20,8 @@ use common::{
     AGAIN, ENGINE, Folder, SmallEngine, connect_when_up, free_port, header, prove, repo, soon, who,
 };
 use lucid_engine::engine::{Engine, EngineState};
-use lucid_engine::settings_link::{ChangeError, SettingsLink, settings_file};
+use lucid_engine::settings_link::{ChangeError, SettingsLink};
+use lucid_engine::workspace::settings_file;
 use lucid_settings::change::Object;
 use lucid_settings::sender::NotSaved;
 use serde_json::{Value, json};
@@ -156,7 +157,7 @@ fn the_settings_file_is_where_the_engine_has_it() {
     let at = |vars: &[(&str, &Path)]| {
         settings_file(&home, &folder, |name| {
             let value = vars.iter().find(|(n, _)| *n == name)?.1;
-            Some(value.to_str().expect("UTF-8").to_owned())
+            Some(value.as_os_str().to_owned())
         })
     };
     assert_eq!(at(&[]), legacy);
@@ -424,6 +425,25 @@ mod real {
         fn ended(&mut self) {}
     }
 
+    /// `supervise` in a task of its own, which holds what it borrows, until `stopped`.
+    fn supervised(
+        command: EngineCommand,
+        what: HandOver,
+        sockets: SocketFolder,
+        mut switch: OwnerSwitch,
+        state: watch::Sender<EngineState>,
+        stopped: oneshot::Receiver<()>,
+    ) -> JoinHandle<Result<(), String>> {
+        tokio::spawn(async move {
+            let stop = async {
+                let _ = stopped.await;
+            };
+            let first = FirstStart::GiveUp;
+            let (old, switch) = (&mut Alone, &mut switch);
+            supervise(command, first, what, sockets, old, switch, state, stop).await
+        })
+    }
+
     struct Real {
         link: SettingsLink,
         file: PathBuf,
@@ -502,21 +522,10 @@ mod real {
             let (switch, _served) = OwnerSwitch::new(&data, owners);
             let (state, seen) = watch::channel(EngineState::Down("it is starting".to_owned()));
             let (stop, stopped) = oneshot::channel();
-            let run = tokio::spawn(supervise(
-                command,
-                FirstStart::GiveUp,
-                what,
-                sockets,
-                Alone,
-                switch,
-                state,
-                async {
-                    let _ = stopped.await;
-                },
-            ));
+            let run = supervised(command, what, sockets, switch, state, stopped);
             let path = settings_file(&home, &repo(), |name| {
                 let value = &vars.iter().find(|(n, _)| *n == name)?.1;
-                value.clone().into_string().ok()
+                Some(value.clone())
             });
             assert_eq!(path, file, "the file the engine has");
             let mut up = seen.clone();

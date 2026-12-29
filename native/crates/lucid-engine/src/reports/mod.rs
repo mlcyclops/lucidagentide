@@ -333,18 +333,20 @@ impl Reports {
         let mut owned = false;
         // As for the incidents: the owners are sent anew at every start of the engine, once the group's lock is taken.
         while served.changed().await.is_ok() {
-            if !owns_the_group(&served.borrow_and_update()) {
-                owned = false;
+            let owns = owns_the_group(&served.borrow_and_update());
+            if !owns {
                 // No request of the group is at work here when it goes, so none sets the brief after this.
                 *self.last.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            } else if !owned
-                // No guard while a change of owner is under way: the next send of the owners asks again.
-                && let Some(at_work) = guards.take(&served, "reports")
+            }
+            // Waited for while a change of owner is under way.
+            if owns
+                && !owned
+                && let Some(at_work) = guards.take(&served, "reports", Duration::MAX).await
             {
-                owned = true;
                 let reports = Arc::clone(&self);
                 tokio::spawn(reports.clean(served.clone(), guards.clone(), at_work, busy));
             }
+            owned = owns;
         }
     }
 
@@ -366,18 +368,16 @@ impl Reports {
         let mut young = first.await.unwrap_or(false);
         while young {
             tokio::time::sleep(busy).await;
-            if !owns_the_group(&served.borrow()) {
+            // Waited for while a change of owner is under way; none when the group has gone.
+            let Some(at_work) = guards.take(&served, "reports", Duration::MAX).await else {
                 return;
-            }
-            // No guard while a change of owner is under way, which may leave the group here: asked again later.
-            if let Some(at_work) = guards.take(&served, "reports") {
-                let reports = Arc::clone(&self);
-                let look = tokio::task::spawn_blocking(move || {
-                    let _at_work = at_work;
-                    reports.copies.clean_copies(busy)
-                });
-                young = look.await.unwrap_or(false);
-            }
+            };
+            let reports = Arc::clone(&self);
+            let look = tokio::task::spawn_blocking(move || {
+                let _at_work = at_work;
+                reports.copies.clean_copies(busy)
+            });
+            young = look.await.unwrap_or(false);
         }
     }
 

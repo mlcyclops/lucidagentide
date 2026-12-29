@@ -23,6 +23,12 @@
 // public-IP literal under P-NETWL.5's still-prompt heuristics), an unparseable host, or a THROWN
 // decision — is DENIED and logged. There is no code path where "cannot decide" becomes "resolve".
 //
+// DENIED ADDRESSES: the organization's `deniedHosts` addresses and blocks (`deniedAddresses`) also hold for what
+// an allowed name resolves to. CONNECT and plain HTTP look the name up once, refuse the request when any address
+// is denied, and dial the checked addresses. A DNS answer keeps only the records that are not denied. With any
+// address in the list the unspecified addresses are denied too. With no address in the list nothing is looked up
+// and answers pass through as they are.
+//
 // REUSE, never re-derive (invariant): the decision function is `egressDecisionDetailed`, imported. The
 // still-prompt heuristics (`isForeignTld`/`isPrivateOrLanHost`/IP-literal) already live inside it, so
 // mapping `prompt → deny` here EXTENDS them to subprocess DNS for free.
@@ -35,12 +41,14 @@
 // here we keep an in-memory, observable event log and reuse existing block plumbing.
 
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
-import { connect as tcpConnect, createServer as createTcpServer, type Server as TcpServer, type Socket as TcpSocket } from "node:net";
-import { getServers } from "node:dns";
+import { connect as tcpConnect, createServer as createTcpServer, isIP, type Server as TcpServer, type Socket as TcpSocket, type TcpNetConnectOpts } from "node:net";
+import { getServers, type LookupAddress } from "node:dns";
+import { lookup as systemLookup } from "node:dns/promises";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { egressDecisionDetailed, type EgressContext } from "../../desktop/egress_policy.ts";
+import { deniedAddresses, egressDecisionDetailed, type EgressContext } from "../../desktop/egress_policy.ts";
+import { managedConfig, type ManagedEgressPolicy } from "../../desktop/managed_config.ts";
 
 export type EgressAction = "allow" | "deny";
 
@@ -49,7 +57,7 @@ export interface EgressProxyDecision {
   action: EgressAction;
   /** The (normalized) host we decided on. */
   host: string;
-  /** Machine-stable reason: "allowed" | "prompt-not-auto-allowed" | "unparseable-host" | "decision-error" | "unsupported-request". */
+  /** Machine-stable reason: "allowed" | "prompt-not-auto-allowed" | "unparseable-host" | "decision-error" | "unsupported-request" | "lookup-failed". */
   reason: string;
   /** How the underlying brain decided: "whitelist" | "allow-all" | "host" | "fail-closed". */
   via: string;
@@ -63,16 +71,30 @@ export interface ProxyEvent {
   decision: EgressProxyDecision;
 }
 
+/** Says whether an address an allowed name resolves to is one the organization denies. */
+export type Denies = (address: string) => boolean;
+
+/** What the brain says about one host; `denies` holds an allowed name's addresses to the denied list. */
+export interface BrainDecision { verdict: "allow" | "prompt"; via: string; denies?: Denies }
+
 /** The pluggable decision brain. Returns the RAW verdict (allow/prompt) + how it was reached. Injectable
  *  so tests are hermetic; the default reuses `egressDecisionDetailed` — the agent's own egress brain. */
-export type DecideFn = (host: string, ctx?: EgressContext) => { verdict: "allow" | "prompt"; via: string };
+export type DecideFn = (host: string, ctx?: EgressContext) => BrainDecision;
+
+/** An allow of `d` held to the organization's denied addresses. A denied list that cannot be read turns it
+ *  into a prompt. Pure. */
+export function holdDenied(d: BrainDecision, managed: ManagedEgressPolicy | undefined): BrainDecision {
+  if (d.verdict !== "allow") return d;
+  const denies = deniedAddresses(managed);
+  return denies === null ? { verdict: "prompt", via: "host" } : { ...d, denies };
+}
 
 /** Default brain: ask the exact same `egressDecisionDetailed` the browser/web tools use. IPv6 literals are
  *  bracketed so the URL parses; everything else rides through unchanged (inv: reuse, never re-derive). */
 export const defaultDecide: DecideFn = (host, ctx) => {
   const url = host.includes(":") && !host.startsWith("[") ? `https://[${host}]/` : `https://${host}/`;
   const d = egressDecisionDetailed(url, ctx);
-  return { verdict: d.verdict, via: d.via };
+  return holdDenied({ verdict: d.verdict, via: d.via }, managedConfig().config?.security?.egress);
 };
 
 /** Normalize a DNS QNAME or a CONNECT `host[:port]` target to a bare host: lowercased, port stripped,
@@ -94,17 +116,20 @@ export function normalizeHost(raw: string): string {
  * The security keystone, PURE: decide a single subprocess reach-out to `host`. Only an explicit `allow`
  * verdict passes; a `prompt` (foreign ccTLD / public-IP literal / not-yet-approved host), an unparseable
  * host, or a decision that THROWS all deny. Over-tested (this is the gate the DNS-TXT exfil hits).
+ * An address literal the organization denies is refused; an allowed name carries `denies` for the addresses it
+ * resolves to.
  */
-export function decideEgress(host: string, decide: DecideFn = defaultDecide, ctx?: EgressContext): EgressProxyDecision {
+export function decideEgress(host: string, decide: DecideFn = defaultDecide, ctx?: EgressContext): EgressProxyDecision & { denies?: Denies } {
   const h = normalizeHost(host);
   if (!h) return { action: "deny", host: String(host ?? "").trim(), reason: "unparseable-host", via: "fail-closed" };
-  let d: { verdict: "allow" | "prompt"; via: string };
+  let d: BrainDecision;
   try {
     d = decide(h, ctx);
+    if (d.verdict === "allow" && isIP(h) && d.denies?.(h)) d = { verdict: "prompt", via: "host" };
   } catch {
     return { action: "deny", host: h, reason: "decision-error", via: "fail-closed" };
   }
-  if (d.verdict === "allow") return { action: "allow", host: h, reason: "allowed", via: d.via };
+  if (d.verdict === "allow") return { action: "allow", host: h, reason: "allowed", via: d.via, denies: d.denies };
   return { action: "deny", host: h, reason: "prompt-not-auto-allowed", via: d.via };
 }
 
@@ -145,6 +170,49 @@ export function buildRefusal(query: Uint8Array): Uint8Array {
   return out;
 }
 
+/** `answer` without the records the child may not have: denied A and AAAA records, and every HTTPS and SVCB
+ *  record (they carry address hints). When a record is left out only the address records remain, each owned by
+ *  the question's name. The authority and additional sections are always dropped. Null when the answer cannot be
+ *  read. Writes into `answer`. */
+function filterAnswer(answer: Buffer, denies: Denies): Buffer | null {
+  if (answer.length < 12 || answer.readUInt16BE(4) !== 1) return null;
+  /** The offset after the name at `i`, or -1. */
+  const skipName = (i: number): number => {
+    while (i < answer.length) {
+      const len = answer[i]!;
+      if (len === 0) return i + 1;
+      if (len >= 0xc0) return i + 2 <= answer.length ? i + 2 : -1;
+      if (len >= 0x40) return -1;
+      i += 1 + len;
+    }
+    return -1;
+  };
+  let i = skipName(12);
+  if (i < 0 || i + 4 > answer.length) return null;
+  const questionEnd = (i += 4);
+  const kept: Buffer[] = [];
+  let dropped = false;
+  for (let n = answer.readUInt16BE(6); n > 0; n--) {
+    const at = skipName(i); // the record's type, class, TTL and data length follow its owner
+    if (at < 0 || at + 10 > answer.length) return null;
+    const type = answer.readUInt16BE(at);
+    const length = answer.readUInt16BE(at + 8);
+    i = at + 10 + length;
+    if (i > answer.length) return null;
+    if (type === 1 || type === 28) {
+      if (length !== (type === 1 ? 4 : 16)) return null;
+      const data = answer.subarray(at + 10, i);
+      const address = type === 1 ? data.join(".") : Array.from({ length: 8 }, (_, g) => data.readUInt16BE(g * 2).toString(16)).join(":");
+      if (denies(address)) dropped = true;
+      else kept.push(Buffer.from([0xc0, 0x0c]), answer.subarray(at, i));
+    } else if (type === 64 || type === 65) dropped = true;
+  }
+  const out = dropped ? Buffer.concat([answer.subarray(0, questionEnd), ...kept]) : answer.subarray(0, i);
+  if (dropped) out.writeUInt16BE(kept.length / 2, 6);
+  out.writeUInt32BE(0, 8); // authority and additional counts
+  return out;
+}
+
 // ── the proxy: a loopback DNS resolver + HTTP CONNECT listener, both decision-gated ────────────────────
 
 /** What a started proxy exposes to the sandbox wiring. `resolvConfPath` is a generated `resolv.conf`
@@ -163,6 +231,8 @@ export interface EgressProxyOpts {
   ctx?: EgressContext;
   /** Upstream DNS resolver for ALLOWED queries (injectable for tests). Defaults to the system resolver. */
   upstream?: { host: string; port: number };
+  /** Resolves an allowed name for CONNECT and plain HTTP while addresses are denied (injectable for tests). */
+  lookup?: (host: string) => Promise<LookupAddress[]>;
   /** Cap on the in-memory event ring (oldest dropped). */
   maxEvents?: number;
   onEvent?: (e: ProxyEvent) => void;
@@ -172,11 +242,16 @@ const LOOPBACK = "127.0.0.1";
 /** Cap on a buffered plain-HTTP request head (bodies are never buffered). Over it ⇒ 431, refused. */
 const MAX_HEAD = 64 * 1024;
 
+/** Connect options that dial the addresses already checked instead of resolving the name again. */
+const pinned = (addresses: LookupAddress[] | undefined): Pick<TcpNetConnectOpts, "lookup"> =>
+  addresses ? { lookup: (_host, _options, done) => done(null, addresses) } : {};
+
 export class EgressProxy {
   readonly events: ProxyEvent[] = [];
   private readonly decide: DecideFn;
   private readonly ctx?: EgressContext;
   private readonly upstream: { host: string; port: number };
+  private readonly lookup: (host: string) => Promise<LookupAddress[]>;
   private readonly maxEvents: number;
   private readonly onEvent?: (e: ProxyEvent) => void;
   private dns?: UdpSocket;
@@ -190,6 +265,7 @@ export class EgressProxy {
     this.ctx = opts.ctx;
     const sys = safeSystemResolver();
     this.upstream = opts.upstream ?? { host: sys, port: 53 };
+    this.lookup = opts.lookup ?? ((host) => systemLookup(host, { all: true }));
     this.maxEvents = opts.maxEvents ?? 500;
     this.onEvent = opts.onEvent;
   }
@@ -203,7 +279,25 @@ export class EgressProxy {
 
   /** PURE-ish helper (the decision is pure; the logging is the side effect): decide + record one host. */
   decideHost(host: string, channel: "dns" | "connect"): EgressProxyDecision {
-    return this.record(channel, decideEgress(host, this.decide, this.ctx));
+    const { denies: _, ...decision } = decideEgress(host, this.decide, this.ctx);
+    return this.record(channel, decision);
+  }
+
+  /** The decision for a CONNECT or plain-HTTP target, recorded once. While addresses are denied, an allowed
+   *  name is looked up: any denied address refuses it, otherwise `addresses` are the ones to dial. */
+  private async decideDial(target: string): Promise<{ decision: EgressProxyDecision; addresses?: LookupAddress[] }> {
+    const { denies, ...decision } = decideEgress(target, this.decide, this.ctx);
+    const { host } = decision;
+    if (!denies || isIP(host)) return { decision: this.record("connect", decision) };
+    let addresses: LookupAddress[] = [];
+    try {
+      addresses = await this.lookup(host);
+    } catch {
+      /* refused below */
+    }
+    if (!addresses.length) return { decision: this.record("connect", { action: "deny", host, reason: "lookup-failed", via: "fail-closed" }) };
+    if (addresses.some((a) => denies(a.address))) return { decision: this.record("connect", { action: "deny", host, reason: "prompt-not-auto-allowed", via: "host" }) };
+    return { decision: this.record("connect", decision), addresses };
   }
 
   private record(channel: "dns" | "connect", decision: EgressProxyDecision): EgressProxyDecision {
@@ -295,7 +389,8 @@ export class EgressProxy {
 
   private onDnsQuery(sock: UdpSocket, msg: Buffer, port: number, address: string): void {
     const qname = parseDnsQuestion(msg);
-    const decision = this.decideHost(qname || "", "dns");
+    const { denies, ...decision } = decideEgress(qname, this.decide, this.ctx);
+    this.record("dns", decision);
     if (decision.action === "deny") {
       try {
         sock.send(buildRefusal(msg), port, address); // REFUSED — never touches the upstream
@@ -304,7 +399,8 @@ export class EgressProxy {
       }
       return;
     }
-    // Allowed: forward the raw query to the upstream resolver and relay its answer back verbatim.
+    // Allowed: forward the raw query to the upstream resolver and relay its answer back, verbatim unless
+    // addresses are denied.
     const relay = createSocket("udp4");
     let done = false;
     const finish = () => {
@@ -337,7 +433,7 @@ export class EgressProxy {
     relay.on("message", (answer) => {
       clearTimeout(timer);
       try {
-        sock.send(answer, port, address);
+        sock.send(denies ? filterAnswer(answer, denies) ?? buildRefusal(msg) : answer, port, address);
       } catch {
         /* ignore */
       }
@@ -372,7 +468,7 @@ export class EgressProxy {
     this.sockets.add(client);
     client.once("close", () => this.sockets.delete(client));
     client.on("error", () => client.destroy());
-    client.once("data", (chunk) => {
+    client.once("data", async (chunk) => {
       const head = chunk.toString("latin1");
       const line = head.split("\r\n", 1)[0] ?? "";
       const m = /^CONNECT\s+(\S+)\s+HTTP\/1\.[01]/i.exec(line);
@@ -381,20 +477,21 @@ export class EgressProxy {
         return;
       }
       const target = m[1]!;
-      const decision = this.decideHost(target, "connect");
+      const { decision, addresses } = await this.decideDial(target);
+      if (client.destroyed || client.writableEnded) return; // the client left, or stop() ran, during the lookup
       if (decision.action === "deny") {
         client.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nLUCID egress proxy: ${decision.host} denied (${decision.reason}).\r\n`);
         return;
       }
-      this.tunnel(client, target);
+      this.tunnel(client, target, addresses);
     });
   }
 
-  private tunnel(client: TcpSocket, target: string): void {
+  private tunnel(client: TcpSocket, target: string, addresses?: LookupAddress[]): void {
     const host = normalizeHost(target);
     const portMatch = /:(\d+)$/.exec(target);
     const port = portMatch ? Number(portMatch[1]) : 443;
-    const upstream = tcpConnect({ host, port }, () => {
+    const upstream = tcpConnect({ host, port, ...pinned(addresses) }, () => {
       client.write("HTTP/1.1 200 Connection Established\r\nConnection: close\r\n\r\n");
       client.pipe(upstream);
       upstream.pipe(client);
@@ -413,7 +510,7 @@ export class EgressProxy {
 
   /** ADR-0445: forward one absolute-form plain-HTTP request (`GET http://host:port/path HTTP/1.1`), the
    *  shape local model servers (ollama, llama.cpp, vLLM) receive from a client under HTTP_PROXY. The
-   *  host goes through the SAME `decideHost` as CONNECT; deny ⇒ 403 and the target is never dialed. The
+   *  host goes through the SAME `decideDial` as CONNECT; deny ⇒ 403 and the target is never dialed. The
    *  head is buffered (capped) only to rewrite it to origin-form with `Connection: close`; bodies in both
    *  directions are piped unbuffered, so SSE/chunked streams flow for as long as the server sends. */
   private forward(client: TcpSocket, first: Buffer | string): void {
@@ -428,7 +525,7 @@ export class EgressProxy {
       buf = Buffer.concat([buf, more]);
       tryHead();
     };
-    const tryHead = () => {
+    const tryHead = async () => {
       const end = buf.indexOf("\r\n\r\n");
       if (end < 0) {
         if (buf.length > MAX_HEAD) refuse("431 Request Header Fields Too Large");
@@ -445,7 +542,8 @@ export class EgressProxy {
         /* unparseable ⇒ refused below */
       }
       if (!m || !url) return refuse("400 Bad Request");
-      const decision = this.decideHost(url.host, "connect");
+      const { decision, addresses } = await this.decideDial(url.host);
+      if (client.destroyed || client.writableEnded) return;
       if (decision.action === "deny") {
         client.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nLUCID egress proxy: ${decision.host} denied (${decision.reason}).\r\n`); // byte-identical to a denied CONNECT
         return;
@@ -453,13 +551,13 @@ export class EgressProxy {
       // Origin-form, Host from the URI (RFC 9112 3.2.2), hop-by-hop headers dropped, one request per connection.
       const kept = headers.filter((h) => !/^(host|connection|proxy-connection|keep-alive|proxy-authorization)\s*:/i.test(h));
       const head = [`${m[1]} ${url.pathname}${url.search} ${m[3]}`, `Host: ${url.host}`, ...kept, "Connection: close", "", ""].join("\r\n");
-      this.dial(client, decision.host, Number(url.port || 80), Buffer.concat([Buffer.from(head, "latin1"), buf.subarray(end + 4)]));
+      this.dial(client, decision.host, Number(url.port || 80), Buffer.concat([Buffer.from(head, "latin1"), buf.subarray(end + 4)]), addresses);
     };
     client.on("data", onData);
     tryHead();
   }
 
-  private dial(client: TcpSocket, host: string, port: number, head: Buffer): void {
+  private dial(client: TcpSocket, host: string, port: number, head: Buffer, addresses?: LookupAddress[]): void {
     let connected = false;
     const badGateway = () => {
       if (!connected) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
@@ -467,7 +565,7 @@ export class EgressProxy {
     };
     let upstream: TcpSocket;
     try {
-      upstream = tcpConnect({ host, port }, () => {
+      upstream = tcpConnect({ host, port, ...pinned(addresses) }, () => {
         connected = true;
         upstream.write(head);
         client.pipe(upstream);

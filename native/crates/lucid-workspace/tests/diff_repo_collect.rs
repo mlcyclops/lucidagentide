@@ -3,7 +3,8 @@
 
 //! The collector beside the original `desktop/repo_collect.ts` (`bun` live with
 //! `native/fixtures/lucid-workspace/repo_collect_ts.ts`) over one set of generated repositories, with
-//! a fake `ssh` as their remote and a stand-in `gh`: the same activities, audit events and picker.
+//! a fake `ssh` as their remote and a stand-in `gh`: the same activities, audit events and picker, and
+//! `gh` run in the same folder with the same arguments.
 //! Each side keeps its report copies in a folder of its own.
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "test helpers")]
@@ -126,6 +127,7 @@ fn serve(dir: &str, bare: &Path, url: &str) {
     git(dir, &["remote", "set-url", "origin", url]);
 }
 
+/// The stand-in `gh`, after the line that notes its folder and arguments.
 const GH: &str = r#"case "$*" in "auth status") exit 0 ;; esac
 case "$*" in
   *"-R github.com/acme/broken"*) echo 'not a list' ;;
@@ -171,7 +173,12 @@ fn repositories(w: &mut World, home: &Path) -> (Vec<String>, Vec<PathBuf>) {
         }
         repos.push(dir);
     }
+    // GitHub's other names for itself, and names `gh` is not asked about.
     for (name, url) in [
+        ("over-443", "git@ssh.github.com:acme/widgets.git".to_owned()),
+        ("www", "git@www.github.com:acme/widgets.git".to_owned()),
+        ("odd-repo", "git@github.com:acme/wid~gets.git".to_owned()),
+        ("odd-owner", "git@github.com:ac~me/widgets.git".to_owned()),
         ("gone", address(&s(&srv.join("missing")))),
         ("path", "../srv/small".to_owned()),
         ("login", "https://example.org/a/b.git".to_owned()),
@@ -249,7 +256,8 @@ fn theirs(host: &Fake, root: &Path, selection: &[RepoSelection], options: Collec
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/lucid-workspace/repo_collect_ts.ts");
     let mut command = Command::new("bun");
-    command.env_clear();
+    // `gh auth status` of the TypeScript runs where its process is.
+    command.env_clear().current_dir(std::env::temp_dir());
     for name in ["HOME", "GIT_SSH_COMMAND", "GIT_CONFIG_NOSYSTEM", "TMPDIR"] {
         if let Some(value) = env.get(name) {
             command.env(name, value);
@@ -323,6 +331,9 @@ fn reaches_what_is_compared(seen: &str) {
         r#""prStatus":"skipped-nonhub""#,
         "report: git fetch example.invalid (ok)",
         "report: gh pr list github.com (failed)",
+        "report: gh pr list ssh.github.com (ok)",
+        "|auth status",
+        "|pr list -R github.com/acme/widgets ",
         "origin/new/",
     ] {
         assert!(seen.contains(part), "no case shows {part}");
@@ -340,7 +351,16 @@ fn diff_repo_collect_the_same_activities_events_and_picker() {
     };
     std::fs::create_dir_all(root.join("bin")).unwrap();
     let gh = root.join("bin/gh");
-    script(&s(&gh), GH);
+    let log = root.join("gh.log");
+    script(&s(&gh), &format!("echo \"$PWD|$*\" >> '{}'\n{GH}", s(&log)));
+    // The two lists run beside each other, so the lines are compared in order.
+    let gh_runs = || {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    };
     let mut host = Fake {
         gh: Some(gh),
         extra: vec![("GIT_CONFIG_NOSYSTEM", "1".to_owned())],
@@ -362,7 +382,6 @@ fn diff_repo_collect_the_same_activities_events_and_picker() {
     )
     .unwrap();
 
-    let collector = ReportCollector::default();
     let mut seen = String::new();
     for (round, (fetch, prs, since_days)) in [
         (true, true, 7.0),
@@ -386,14 +405,19 @@ fn diff_repo_collect_the_same_activities_events_and_picker() {
             since_days,
         };
         let original = theirs(&host, &root, &selection, options);
+        let their_gh = gh_runs();
+        // A collector a round, as the TypeScript is a process a round: both ask about the login once.
+        let collector = ReportCollector::default();
         let acts = json!(collector.collect_repo_activity(&host, &selection, options));
         let events = json!(std::mem::take(&mut *host.events.lock().unwrap()));
         let listed = json!(list_report_repos(&host));
         same("activity", round, &acts, &original["acts"]);
         same("events", round, &events, &original["events"]);
         same("picker", round, &listed, &original["listed"]);
+        assert_eq!(gh_runs(), their_gh, "round {round}, gh");
         seen.push_str(&acts.to_string());
         seen.push_str(&events.to_string());
+        seen.push_str(&their_gh.join("\n"));
     }
     reaches_what_is_compared(&seen);
 }

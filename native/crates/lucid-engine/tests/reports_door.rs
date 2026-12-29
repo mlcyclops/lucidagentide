@@ -34,7 +34,7 @@ use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_workspace::report_copy::{CLEAN_BUSY, ObjectFormat, copy_name};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 const UI: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const INTERNAL: &str = "internal-token-of-this-start-0123";
@@ -284,10 +284,6 @@ struct Stand {
     clone: Mutex<Value>,
     /// The settings owner stores nothing.
     refuses: AtomicBool,
-    /// Holds the next answer to `/api/vault/list` until it is let go.
-    held: Mutex<Option<oneshot::Receiver<()>>>,
-    /// The next connection closes before it has proven itself: its request is not sent.
-    away: AtomicBool,
 }
 
 impl Stand {
@@ -309,7 +305,7 @@ impl Stand {
     }
 
     async fn serve(self: Arc<Self>, mut c: Conn, who: Identity) {
-        if self.away.swap(false, Ordering::Relaxed) || !prove(&mut c, &who).await {
+        if !prove(&mut c, &who).await {
             return;
         }
         while let Some(head) = c.head().await {
@@ -323,10 +319,6 @@ impl Stand {
                 .push((request, head.clone(), body));
             let (code, answer) = match &*path {
                 "/api/vault/list" => {
-                    let held = self.held.lock().expect("lock poisoned").take();
-                    if let Some(let_go) = held {
-                        let _ = let_go.await;
-                    }
                     let entries = json!([{ "ref": "key:SAVED_KEY" }, { "ref": "turn:credential" }]);
                     (
                         200,
@@ -420,8 +412,6 @@ impl Front {
             speak: Mutex::default(),
             clone: Mutex::new(json!({ "ok": false, "error": "no clone was expected" })),
             refuses: AtomicBool::default(),
-            held: Mutex::default(),
-            away: AtomicBool::default(),
         });
         let socket = format!("{}.sock", STARTED.fetch_add(1, Ordering::Relaxed));
         let file = home.folder.0.join(socket);
@@ -1126,37 +1116,6 @@ async fn a_setting_the_engine_does_not_confirm_is_not_said_to_be_saved() {
         "{add}"
     );
     assert!(home.read_settings().get("reportRepos").is_none());
-}
-
-#[tokio::test]
-async fn an_audit_record_the_engine_did_not_get_is_sent_once_more() {
-    let home = Home::new();
-    let repo = home.repo("fetched");
-    let origin = "https://127.0.0.1:1/nobody/there.git";
-    home.git(&repo, &["remote", "add", "origin", origin]);
-    let front = Front::start(&home).await;
-    let (let_go, held) = oneshot::channel();
-    *front.stand.held.lock().expect("lock poisoned") = Some(held);
-    let body = json!({ "repos": [{ "path": repo }] });
-    let (brief, ()) = tokio::join!(front.json("POST", "/api/brief", &body), async {
-        soon("the question for the saved keys", async {
-            while front.stand.asked().is_empty() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-        // The next connection is the one of the record.
-        front.stand.away.store(true, Ordering::Relaxed);
-        let_go.send(()).expect("held");
-    });
-    assert_eq!(brief["ok"], true, "{brief}");
-    assert!(!front.stand.away.load(Ordering::Relaxed));
-    assert_eq!(
-        front.stand.bodies("POST /internal/security/event").len(),
-        1,
-        "{:?}",
-        front.stand.asked()
-    );
 }
 
 #[tokio::test]

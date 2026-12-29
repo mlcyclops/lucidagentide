@@ -540,6 +540,7 @@ describe("internal calls", () => {
     // A skill of the project, and a workspace whose skill settings cannot be read.
     const skill = join(h.ws, ".omp", "skills", "mine", "SKILL.md");
     at(skill, "---\nname: mine\ndescription: a skill of this project\n---\nDo it.\n");
+    at(join(h.ws, ".omp", "skills", "quiet", "SKILL.md"), "---\nname: quiet\ndescription: a hidden one\nhide: true\n---\nHush.\n");
     const broken = join(h.root, "broken");
     at(join(broken, ".omp", "settings.json"), JSON.stringify({ skills: { customDirectories: [1] } }));
     const e = await boot(h, { owners: without("reports", "skills") });
@@ -610,6 +611,11 @@ describe("internal calls", () => {
     const mine = found.data.skills.find((s: { name: string }) => s.name === "mine");
     expect(mine).toEqual({ name: "mine", description: "a skill of this project", source: expect.stringContaining(":"), filePath: skill, baseDir: dirname(skill), nativeInvocation: "/skill:mine" });
     expect((await call(SKILLS_DISCOVER, { workspace: broken })).json).toEqual({ ok: true, data: { skills: [] } });
+    // A new skill must take no name that is in use: hidden ones count, and no answer is not an empty one.
+    expect(found.data.skills.map((s: { name: string }) => s.name)).not.toContain("quiet");
+    const taken = (await call(SKILLS_DISCOVER, { workspace: h.ws, names: true })).json;
+    expect(taken.data.names).toEqual(expect.arrayContaining(["mine", "quiet"]));
+    expect((await call(SKILLS_DISCOVER, { workspace: broken, names: true })).status).toBe(500);
 
     // Another program changed one stored value and removed one.
     expect(agents()[0]!.env).toMatchObject({ ASKSAGE_BASE_URL: "http://127.0.0.1:9/one", ASKSAGE_PERSONA: "7" });

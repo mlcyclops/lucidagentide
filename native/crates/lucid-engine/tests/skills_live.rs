@@ -21,8 +21,9 @@ use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use common::{Conn, Folder, header, repo, soon, status};
+use common::{AGAIN, Conn, Folder, header, repo, soon, status};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
@@ -33,6 +34,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::skills::{Config, Skills};
 use lucid_engine::start_line::Told;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
@@ -136,6 +138,8 @@ impl Root {
                 let text =
                     if path.ends_with("artifact.json") || path.ends_with(".lucid-registry.json") {
                         without_added_fields(&text)
+                    } else if path.ends_with("lucid-skill-scans.jsonl") {
+                        text.lines().map(without_added_fields).collect()
                     } else {
                         text
                     };
@@ -160,11 +164,12 @@ impl Root {
     }
 }
 
-/// A registry file without the signature and the file list that only the Rust writes.
+/// A record without what only the Rust writes into it: a signature and a file list in the registry files, the
+/// content's hash in the scan ledger.
 fn without_added_fields(text: &str) -> String {
     let mut file: Value = serde_json::from_str(text).expect("JSON");
     let fields = file.as_object_mut().expect("an object");
-    fields.retain(|key, _| !matches!(key.as_str(), "manifestSignature" | "files"));
+    fields.retain(|key, _| !matches!(key.as_str(), "manifestSignature" | "files" | "sha256"));
     file.to_string()
 }
 
@@ -505,36 +510,29 @@ impl Real {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bun, python3, `bun install` and a network of its own; see the file's head"]
-async fn the_group_answers_as_the_real_engine_does() {
-    let root = Root::new();
-    let made = common::bun(SIGN, &json!({ "text": SIGNED }));
-    let signature = made["signature"].as_str().expect("a signature");
-    let keys = made["keys"].as_str().expect("keys");
-    root.seed();
-
+/// What the real engine and the scanner of this program are given.
+fn environment(root: &Root) -> HashMap<String, String> {
     let data = root.at.join("data");
     let text = |p: &Path| p.to_str().expect("UTF-8").to_owned();
-    let env: HashMap<String, String> = [
+    [
         ("HOME", text(&root.at.join("home"))),
         ("LUCID_DATA_ROOT", text(&data)),
         ("LUCID_GUI_SETTINGS_FILE", text(&data.join("gui.json"))),
         ("LUCID_COMPANION", "1".to_owned()),
-        ("LUCID_SKILL_REGISTRY_KEYS", keys.to_owned()),
         ("PATH", std::env::var("PATH").expect("a search path")),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value))
-    .collect();
-    let Real {
-        public,
-        engine,
-        stop,
-        supervisor,
-        _want,
-    } = Real::start(&root, &env).await;
+    .collect()
+}
 
+/// A front door that answers the group itself, next to the real engine, and its address.
+async fn answering(
+    root: &Root,
+    env: HashMap<String, String>,
+    engine: watch::Receiver<EngineState>,
+    public: u16,
+) -> SocketAddr {
     let owners = OwnerTable::embedded()
         .with_owners(r#"{ "skills": "rust" }"#)
         .expect("a group");
@@ -544,7 +542,7 @@ async fn the_group_answers_as_the_real_engine_does() {
         Config {
             home: root.at.join("home"),
             folder: repo(),
-            settings: data.join("gui.json"),
+            settings: root.at.join("data/gui.json"),
             env,
             policy: PolicySources {
                 machine: root.at.join("no-policy.json"),
@@ -555,7 +553,7 @@ async fn the_group_answers_as_the_real_engine_does() {
         },
         calls.clone(),
     );
-    let answering = FrontDoor::new(public, engine.clone(), owners, Limits::default())
+    let answering = FrontDoor::new(public, engine, owners, Limits::default())
         .with_internal(calls)
         .with_skills(Arc::new(skills));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, free()))
@@ -563,6 +561,128 @@ async fn the_group_answers_as_the_real_engine_does() {
         .expect("a port");
     let to_door = listener.local_addr().expect("bound");
     tokio::spawn(answering.serve(listener));
+    to_door
+}
+
+/// The real scanner of this checkout, which holds each answer until the file `go` is there, and says with `scanning`
+/// that it was asked.
+const HELD_SCANNER: &str = r"
+import pathlib, sys, time
+
+here = pathlib.Path(__file__).parent
+sys.path.insert(0, (here / 'real').read_text())
+import server
+
+scan = server.inspect_text
+
+def held(text):
+    (here / 'scanning').touch()
+    while not (here / 'go').exists():
+        time.sleep(0.02)
+    return scan(text)
+
+server.inspect_text = held
+raise SystemExit(server.main())
+";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bun, python3, `bun install` and a network of its own; see the file's head"]
+async fn a_block_of_a_scan_during_which_the_engine_was_killed_is_recorded_after_its_restart() {
+    let root = Root::new();
+    root.seed();
+    root.write("scanner/server.py", HELD_SCANNER);
+    let real = repo().join("scanner-sidecar");
+    root.write("scanner/real", real.to_str().expect("UTF-8"));
+    let env = environment(&root);
+    let Real {
+        public,
+        mut engine,
+        stop,
+        supervisor,
+        _want,
+    } = Real::start(&root, &env).await;
+    let mut held = env;
+    let scanner = root.at.join("scanner");
+    held.insert(
+        "LUCID_SCANNER_DIR".to_owned(),
+        scanner.to_str().expect("UTF-8").to_owned(),
+    );
+    let to_door = answering(&root, held, engine.clone(), public).await;
+
+    let files = json!({ "files": [{ "name": "bad.md", "content": format!("x{HIDDEN}") }] });
+    let import = case("POST", "/api/skills/import", files);
+    let request = tokio::spawn(async move { ask(to_door, public, &import).await });
+    soon("the scan", async {
+        while !scanner.join("scanning").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    // Who it is stands in a folder of its data folder's own (`discoveryDir`, `desktop/engine_discovery.ts`).
+    let folders = std::fs::read_dir(root.at.join("home/.lucid-engine")).expect("made");
+    let name = format!("engine-discovery-{public}.json");
+    let discovery = folders
+        .flatten()
+        .find_map(|folder| std::fs::read(folder.path().join(&name)).ok())
+        .expect("the engine says who it is");
+    let discovery: Value = serde_json::from_slice(&discovery).expect("JSON");
+    let pid = discovery["pid"]
+        .as_i64()
+        .and_then(|p| i32::try_from(p).ok());
+    let pid = pid.and_then(Pid::from_raw).expect("its process");
+    kill_process(pid, Signal::KILL).expect("killed");
+    let down = engine.wait_for(|s| matches!(s, EngineState::Down(_)));
+    drop(soon("its end", down).await.expect("supervised"));
+    root.write("scanner/go", "");
+    let (answer, _) = request.await.expect("answered");
+    assert!(answer.contains(r#""blocked":true"#), "{answer}");
+    assert!(
+        matches!(*engine.borrow(), EngineState::Down(_)),
+        "the refusal came while no engine ran"
+    );
+
+    let up = engine.wait_for(|s| matches!(s, EngineState::Up(_)));
+    drop(soon("the next engine", up).await.expect("supervised"));
+    let blocks = root.at.join("home/.omp/lucid-blocks.jsonl");
+    let recorded = || {
+        let text = std::fs::read_to_string(&blocks).unwrap_or_default();
+        text.lines().filter(|l| l.contains("skill_import")).count()
+    };
+    soon("the block", async {
+        while recorded() == 0 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(recorded(), 1, "once");
+    let _ = stop.send(());
+    soon("the end", supervisor)
+        .await
+        .expect("it ends")
+        .expect("as it was told");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bun, python3, `bun install` and a network of its own; see the file's head"]
+async fn the_group_answers_as_the_real_engine_does() {
+    let root = Root::new();
+    let made = common::bun(SIGN, &json!({ "text": SIGNED }));
+    let signature = made["signature"].as_str().expect("a signature");
+    let keys = made["keys"].as_str().expect("keys");
+    root.seed();
+
+    let mut env = environment(&root);
+    env.insert("LUCID_SKILL_REGISTRY_KEYS".to_owned(), keys.to_owned());
+    let Real {
+        public,
+        engine,
+        stop,
+        supervisor,
+        _want,
+    } = Real::start(&root, &env).await;
+
+    let to_door = answering(&root, env, engine.clone(), public).await;
     let to_engine = SocketAddr::from((Ipv4Addr::LOCALHOST, public));
 
     let cases = cases(signature);

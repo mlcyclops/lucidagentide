@@ -33,8 +33,6 @@ use crate::usage::git_exe;
 
 /// How long the engine may take to name the saved keys.
 const NAMES_WAIT: Duration = Duration::from_secs(30);
-/// How long after an audit record that the engine did not get it is sent once more.
-const AGAIN_AFTER: Duration = Duration::from_secs(1);
 /// The longest reason of an audit record, in UTF-16 units (`REASON_MAX`, `desktop/internal_routes.ts`).
 const REASON_MAX: usize = 300;
 /// The list of the settings that names the repositories of reports.
@@ -201,18 +199,10 @@ impl ReportHost for Host<'_> {
         let Some(engine) = &self.reports.engine else {
             return lost(&"there is no engine");
         };
-        let record = || {
-            self.runtime
-                .block_on(engine.calls.record_reachout(kind, reason))
-        };
-        let sent = match record() {
-            // It did not get it, so it can be sent again.
-            Err(CallError::NotSent(_)) => {
-                std::thread::sleep(AGAIN_AFTER);
-                record()
-            }
-            sent => sent,
-        };
+        // One the engine did not get is kept and sent later.
+        let sent = self
+            .runtime
+            .block_on(engine.calls.record_reachout(kind, reason));
         if let Err(e) = sent {
             lost(&e);
         }

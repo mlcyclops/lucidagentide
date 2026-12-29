@@ -164,15 +164,26 @@ fn capped(path: &Path, max: u64) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// The first `max` bytes of the regular file at `path`, decoded lossily.
-fn head(path: &Path, max: u64) -> Option<String> {
+/// The `SKILL.md` of `skill` as the gate reads it, whole.
+fn scanned_content(skill: &DiscoveredSkill) -> Option<Vec<u8>> {
+    let file = within(&skill.base_dir, &skill.file_path)?;
+    capped(&real_file::real_path(&file).ok()?, MAX_SCANNED_BYTES)
+}
+
+/// The first `max` bytes of the regular file at `path`.
+fn first_bytes(path: &Path, max: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(
         &mut std::io::Read::take(real_file::open(path).ok()?, max),
         &mut bytes,
     )
     .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(bytes)
+}
+
+/// The first `max` bytes of the regular file at `path`, decoded lossily.
+fn head(path: &Path, max: u64) -> Option<String> {
+    first_bytes(path, max).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 impl Directory<'_> {
@@ -227,7 +238,10 @@ impl Directory<'_> {
             .into_iter()
             .map(|s| {
                 let root = self.root_of(&s.base_dir);
-                let scanned = verdicts.get(&root.key(&s.name)).cloned();
+                let scanned = verdicts
+                    .get(&root.key(&s.name))
+                    .filter(|v| v.holds_for(|| scanned_content(&s)))
+                    .cloned();
                 let trust = root.trust(scanned.as_ref().map(|v| v.trust));
                 SkillInfo {
                     invocation: s
@@ -262,11 +276,16 @@ impl Directory<'_> {
         let Some(file) = within(&skill.base_dir, &skill.file_path) else {
             return failed("unsafe skill path");
         };
-        // A linked `SKILL.md` is read through its link, as omp reads it.
-        let body = real_file::real_path(&file)
+        // A linked `SKILL.md` is read through its link, as omp reads it. One read: the text shown and the
+        // content the verdict is held against are the same bytes. A byte past the scanned size says that it is
+        // not all of it.
+        let read = real_file::real_path(&file)
             .ok()
-            .and_then(|f| head(&f, BODY_BYTES))
+            .and_then(|f| first_bytes(&f, MAX_SCANNED_BYTES + 1))
             .unwrap_or_default();
+        let shown = usize::try_from(BODY_BYTES).unwrap_or(usize::MAX);
+        let body = String::from_utf8_lossy(&read[..read.len().min(shown)]);
+        let body = slice_utf16(&body, BODY_CAP).to_owned();
         let resources = RES_DIRS
             .iter()
             .filter_map(|&dir| {
@@ -286,13 +305,19 @@ impl Directory<'_> {
             .verdicts
             .verdicts()
             .get(&root.key(name))
+            .filter(|v| {
+                v.holds_for(|| {
+                    let whole = u64::try_from(read.len()).is_ok_and(|n| n <= MAX_SCANNED_BYTES);
+                    whole.then_some(read)
+                })
+            })
             .map(|v| v.trust);
         Inspect {
             ok: true,
             name: name.to_owned(),
             root: Some(root),
             trust: Some(root.trust(verdict)),
-            body: Some(slice_utf16(&body, BODY_CAP).to_owned()),
+            body: Some(body),
             resources: Some(resources),
             provenance: self.provenance(root, name, &skill.base_dir),
             reason: None,
@@ -365,7 +390,7 @@ impl Directory<'_> {
             reason: Some(reason),
         };
         let quarantine = |why: &str, findings: &str| {
-            self.verdicts.record(&key, TrustLabel::Quarantined, 0);
+            self.verdicts.record(&key, TrustLabel::Quarantined, 0, None);
             host.record_block(&Block {
                 tool: "skill_rescan",
                 severity: "high",
@@ -374,9 +399,7 @@ impl Directory<'_> {
             });
         };
         // Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined.
-        let content = within(&skill.base_dir, &skill.file_path)
-            .and_then(|f| real_file::real_path(&f).ok())
-            .and_then(|f| capped(&f, MAX_SCANNED_BYTES));
+        let content = scanned_content(&skill);
         drop(reading); // the verdict goes to a ledger with a lock of its own
         let Some(content) = content else {
             quarantine("the skill could not be read", "unreadable");
@@ -396,7 +419,7 @@ impl Directory<'_> {
             }
         };
         self.verdicts
-            .record(&key, decision.trust, decision.findings);
+            .record(&key, decision.trust, decision.findings, Some(&content));
         if decision.block {
             host.record_block(&Block {
                 tool: "skill_rescan",
