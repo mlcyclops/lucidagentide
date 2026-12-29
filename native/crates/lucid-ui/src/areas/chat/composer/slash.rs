@@ -9,8 +9,9 @@
 //! typed, never polled. A list that did not load is said so, and a command is not sent as plain
 //! text while the saved commands are unknown.
 //!
-//! Not offered, because this app has no form for them yet: `/figma`, `/goal`. Typed, they are
-//! answered with a notice and nothing is sent.
+//! `/goal`, typed alone or picked from the list, opens the goal form. Not offered, because this app
+//! has no form for it yet: `/figma`. Typed, it is answered with a notice and nothing is sent; so is
+//! `/goal` with words after it.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -27,6 +28,7 @@ use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use super::super::goal::OpenGoal;
 use super::commands::{
     agent_interview_prompt, command_builder_prompt, expand_body, expand_inline, inline_tokens,
     leading_args, slash_token,
@@ -34,7 +36,7 @@ use super::commands::{
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
 use crate::areas::skills_plugins::dir::{Overrides, SkillView};
 use crate::areas::skills_plugins::gov::{SkillRoot, skill_key};
-use crate::areas::{AreaCtx, Engine, EngineCall};
+use crate::areas::{AreaCtx, Engine, EngineCall, ShellEvent};
 
 /// The popup's head line.
 const HEAD: &str = "Tab to complete \u{b7} Up/Down to move \u{b7} Esc to dismiss";
@@ -127,6 +129,31 @@ enum Reply {
 
 type Inbox = Arc<Mutex<Vec<Reply>>>;
 
+/// Tells the prompt bar which skill the engine holds now, from wherever it was asked.
+#[derive(Debug, Clone, Default)]
+pub(in crate::areas) struct SkillChip(Inbox);
+
+impl SkillChip {
+    /// The engine confirmed `name`; empty is none. It is said and shown as a skill turned on at
+    /// the bar.
+    pub(in crate::areas) fn tell(&self, name: &str) {
+        let reply = if name.is_empty() {
+            Reply::Cleared(true)
+        } else {
+            let Some(s) = installed_skills(Flavor::Agent).find(|s| s.name == name) else {
+                return;
+            };
+            Reply::Activated {
+                command: s.command.to_owned(),
+                name: name.to_owned(),
+                source: "bundled",
+                ok: true,
+            }
+        };
+        push(&self.0, reply);
+    }
+}
+
 fn push(inbox: &Inbox, r: Reply) {
     inbox.lock().unwrap_or_else(PoisonError::into_inner).push(r);
 }
@@ -205,6 +232,10 @@ pub(super) struct Slash {
 impl Slash {
     pub(super) fn active_skill(&self) -> Option<&str> {
         self.active.as_deref()
+    }
+
+    pub(super) fn skill_chip(&self) -> SkillChip {
+        SkillChip(Arc::clone(&self.inbox))
     }
 
     /// Whether the prompt that waited in the field can go now. One the user changed waits no more.
@@ -426,11 +457,15 @@ impl Slash {
             );
             return Prepared::Keep;
         }
-        if leading_args(text, "goal").is_some() {
+        if let Some(words) = leading_args(text, "goal") {
+            if words.is_empty() {
+                ctx.raise(ShellEvent::of(OpenGoal));
+                return Prepared::Done;
+            }
             ctx.toast(
                 ToastOpts::new(
-                    "The goal form comes later",
-                    "Nothing was sent. This app cannot start a goal loop yet.",
+                    "The goal goes in its form",
+                    "Nothing was sent. Send /goal alone to open the goal form.",
                 )
                 .tone(ToastTone::Warn),
             );
@@ -792,6 +827,11 @@ impl Slash {
             .map_or(text.len(), |(i, _)| i);
         let start = caret - slash_token(&text[..caret]).map_or(0, str::len);
         let put = match it.skill {
+            // `/goal` is the loop itself (P-GOAL.1): its form opens (app.ts `applySlash`).
+            Some(s) if s.command == "goal" => {
+                ctx.raise(ShellEvent::of(OpenGoal));
+                String::new()
+            }
             Some(s) => {
                 bump(s.command, ctx);
                 self.activate(

@@ -30,7 +30,7 @@ use self::attachments::{
     prompt_image_blocks, thumb_tip,
 };
 use self::kinds::StagedAttachment;
-use self::slash::{Prepared, Slash};
+use self::slash::{Prepared, SkillChip, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
 use crate::areas::settings::form::clicked_once;
@@ -509,6 +509,19 @@ impl Composer {
                 s.clear_skill(ctx.engine());
             }
         }
+    }
+
+    /// The skill the engine holds, by its name.
+    pub(in super::super) fn active_skill(&self) -> Option<&str> {
+        self.slash.as_ref()?.active_skill()
+    }
+
+    /// Where a skill asked for outside the prompt bar is told to it.
+    pub(in super::super) fn skill_chip(&self) -> SkillChip {
+        self.slash
+            .as_ref()
+            .map(Slash::skill_chip)
+            .unwrap_or_default()
     }
 
     /// Runs the "/" commands of a prompt about to be sent.

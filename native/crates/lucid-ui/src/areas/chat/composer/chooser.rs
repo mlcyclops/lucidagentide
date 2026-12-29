@@ -63,7 +63,7 @@ impl ChatArea {
         let Some(act) = chooser_ui(ui, text) else {
             return;
         };
-        let running = self.transcript.is_running();
+        let running = self.busy();
         if act == ChooserAct::Cancel {
             self.cancel_chooser();
             return;
