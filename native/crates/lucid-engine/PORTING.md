@@ -72,7 +72,9 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
 `/api/incidents/seen` and `/api/incidents/update` over the records in `<data folder>/incidents`, and deletes what lies
 beyond the newest `INCIDENT_KEEP` ("Differences"). Every front door on a data folder may own the group at once. One that
-starts while a TypeScript engine of somebody else runs leaves it to its own engine for that run.
+starts while a TypeScript engine of somebody else runs leaves it to its own engine for that run. In the other order, a
+TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on the folder does not
+start: its message says to quit every LUCID that uses the folder.
 
 What goes on in the TypeScript engine while it does not own the group:
 
@@ -84,6 +86,10 @@ Way back: `--owners` with `{"incidents": "typescript"}` gives the group to the T
 running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
 passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
 everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start, one without a start
+line falls back to the built-in table after two tries, and one with a start line ends with the reason.
 
 `bun native/crates/lucid-engine/tests/real_incidents.ts` (its first lines say how) shows an agent's death recorded, the
 four routes and the way back with the real engine.

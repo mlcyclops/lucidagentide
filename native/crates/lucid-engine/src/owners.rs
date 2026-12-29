@@ -316,6 +316,10 @@ mod tests {
                 .is_some(),
             "a route of the table"
         );
+        assert_eq!(
+            OwnerTable::embedded().owner_of("GET", "/api/incidents"),
+            Owner::Rust
+        );
     }
 
     #[test]
