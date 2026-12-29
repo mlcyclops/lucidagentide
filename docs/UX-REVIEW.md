@@ -48,6 +48,7 @@ Settings as it exists on master and say which ones the rework closes.
 | Distinct overlay types | 8 (scrim modal, side panel, floating panel, dock, full-screen view, popover/menu, toast, tooltip) | section 3 |
 | Distinct overlay z-index values | 18 (55 to 1200) | section 3 |
 | Icon-only controls in the primary shell | 35 (19 rail, 4 composer + Add, 3 window, 2 zoom, send, new session, collapse, agent toggle, inspector collapse, rail expand); 2 carry an `aria-label` (`#ctPlus`, `#sessSpokes`) | `app.ts:434-600` |
+| Compact Main titlebar drawer buttons | 0 wide, 2 compact: Sessions and Inspector must remain reachable when the rails no longer occupy composer width | `app.ts` compact rail toggles |
 | First-run gates before the first prompt | up to 4 modals (role, email, gov/CUI, provider) + a 4 to 7 step tour | `app.ts:4774-4780`, `tour.ts` |
 | Fleet dock header controls | 5 + headroom readout at baseline; 4 after ADR-0634 (Ask, Agent, More, Minimize, plus Next only when an agent needs you: Close removed, it hid the panel like Minimize but left no pill); 9 more behind "More", unchanged by the Orca parity set | `fleet_grid.ts:311-321`, `251-262` |
 | Fleet agent card header buttons | +1 after the Orca parity set: one "Changes" button (justified: review and commit an agent's work without leaving Lucid); review notes and commit live inside its dialog, not as more header buttons | `fleet_grid.ts` |
@@ -74,6 +75,7 @@ Every overlay a PR adds names its tier here. Settings currently has no tier: it 
 | Full-screen view | 92, 93 | `.orbit-view` Fleet Orbit (7005); `#vizView` Visualize (93, ADR-0622) |
 | Panel over Visualize | 94 | `#preview.over-viz`: the Preview fly-out opened while Visualize is up (an Agent Worlds preview chip, P-PREVIEW.CHIP1). Same column, resize edge and `lucid.preview-w` width; Visualize keeps running behind it and is not modal meanwhile. Its X, Esc (focus in the panel, or a first Esc anywhere in Visualize) or a press on the world slide it back to the chip. Shares 94 with the titlebar callout, which comes later in the DOM and stays on top |
 | On agent banner | 94, auto | `#spokeBanner` (P-FLEET.L17): floats at the top of `main.center` (never wider than the column less 16px, under the CUI row's measured height), above a floating Fleet dock and never over a side panel beside the chat; while the Fleet Orbit, Visualize or the Knowledge World is open it is docked (auto) in that view's `.orbit-head`, which wraps around it (P-FLEET.BANNER1, ADR-0823) |
+| Compact Main drawers | 94 | `#activityRail`, `#sidebar` and `#inspector` cover the conversation without resizing it, stay below popovers and Settings, and only overlay the app body |
 | Titlebar callout | 94 | `.relogin-notice` re-login callout under the model pill (ADR-0640); one below Popover so an opened picker covers it |
 | Popover | 95, 96 | `.popover` (2918), `.vdock` voice panel (3202) |
 | Settings | 97, 98 | `#setScrim`, `#settings` window or panel (ADR-0615); popovers opened from Settings lift to 99 |
