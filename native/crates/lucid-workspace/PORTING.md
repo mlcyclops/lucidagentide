@@ -22,6 +22,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `c7fbd4fe5` |
 | `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `c7fbd4fe5` |
 | `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | `c7fbd4fe5` |
+| `desktop/report_copy.ts` | `6a950f588968bbc7e46e3fedfc7e0eb059ca6ebf` | `c7fbd4fe5` |
 
 ## Dependencies
 
@@ -188,6 +189,15 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - Refusals beside the TS tests': paths are taken as git prints them, one a line; an answer that is not three lines of UTF-8 runs nothing (`char_host_git_a_folder_name_is_taken_as_git_prints_it`).
 - Differences: `liveProviderNames` and its 5 s cache are the caller's. `hooks: Hooks::Repository` is the TS `repoHooks`. `hold` uses `std`'s share modes, not FFI. A hooks folder made beside the data folder or in the temp folder is not removed at the engine's end (it is empty). Git's pipes are read on threads; SIGKILL follows SIGTERM as soon as git has ended, at the latest after 1 s.
 - Untested on Windows: everything under `cfg(windows)` is type-checked only until the Windows CI row runs.
+
+### report_copy (desktop/report_copy.ts)
+
+- 27 of the 45 TS tests of `report_copy.test.ts`, in `tests/ts_report_copy.rs` (unix, real git, `bun` live with `native/fixtures/lucid-workspace/report_copy_server.ts` for https; needs `openssl`). Where the TS test asks the collector for a report, the Rust test does the collector's part with the copy and reads the copy and git's answer. `char_` tests: 3 there (a fetch leaves the user's `.git` as it was, a copy in use, the copy's name), 3 in the module.
+- The other 18 are about code outside this module and wait for it: `one branch's log`, `the only branch`, `the diff`, `gh's answer`, `a repository with no commit yet`, `a file named HEAD`, `the brief and its script`, `applies the user's own insteadOf`, the two `remoteAddress` tables, `an IPv6 host`, `names a setting without its middle part`, `carries the shown address`, `is what ssh said`, `a pipe in one repository keeps neither the picker`, `an insteadOf that adds a login`, the `loginForOtherHost` table, and `host git's hooks folder on Windows` (`char_host_git_a_made_hooks_folder_is_in_the_data_folder_and_stays_empty` covers the folder on Linux).
+- Differential (`tests/diff_report_copy.rs`, unix, `bun` live with `native/fixtures/lucid-workspace/report_copy_ts.ts`, no `node_modules` needed): copy names, the user settings taken, then fetches (full, shallow, SHA-256, a second one with prune), the empty repository, cleaning, removing the old copies and pruning on two equal sets of repositories. After each step the two folder trees (paths, kinds, modes) and every file's bytes outside `objects/pack` are equal, the config, `tips` and `shallow` that git saw during a fetch included.
+- API: `ReportCopies::new(data_root, personal_base)` with `dir`, `with_copy`, `fetch_copy(&HostGit, &Fetch)`, `clean_copies(busy)`, `remove_old_copies`, `empty_repo`, `prune_copies(keep, now)`; `user_settings(&HostGit, repo, timeout)`, `copy_name(repo, ObjectFormat)`, `COPY_MAX_IDLE`, `CLEAN_BUSY`. All calls block. Clones of a `ReportCopies` share what is in use.
+- **Whoever builds a `ReportCopies`**: one per engine, and only for a `reports` group the engine owns (the TS asks `owns` and `mustOwn` in the module). `data_root` is what `engine_data_root` gives, `personal_base` is `LUCID_PERSONAL_DIR` or `~/.omp`. At the start it calls `clean_copies(CLEAN_BUSY)` and `remove_old_copies`.
+- Differences: `clean_copies` looks at young copies again on a thread of its own (TS: a timer). The copies in use are kept per `ReportCopies`, not per process. A file system error reads as Rust words it; the refusal of a link is the TS text. Users who wait for one copy are not promised their turn in the order they came.
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 
