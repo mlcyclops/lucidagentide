@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
 /// How long a clip waits for a start: above the 30 s that a start gives the server to answer.
@@ -33,7 +33,9 @@ pub(super) trait Effects: Send + Sync + 'static {
     fn wanted(&self) -> bool;
     /// Whether a server answers on the managed port, no matter who started it.
     fn healthy(&self) -> impl Future<Output = bool> + Send;
-    /// Starts the server; returns when it answers or has failed.
+    /// Starts the server; returns when it answers or has failed. Its future may be dropped at any await
+    /// ([`WhisperOnDemand::released`], which then calls [`Self::stop`]): `stop` ends what the start has set going by
+    /// then, also outside the future, and nothing of it starts a server afterwards.
     fn start(&self) -> impl Future<Output = ()> + Send;
     /// Whether this engine started the server that runs.
     fn owned(&self) -> bool;
@@ -64,6 +66,8 @@ struct State {
     starts: Starts,
     /// The last start. It is under way while its channel is open.
     starting: Option<Starting>,
+    /// Whether the last start got as far as [`Effects::start`], rather than only asking for a server that answers.
+    entered: bool,
     last_use: Instant,
     /// Whether a task waits to stop the idle server.
     watching: bool,
@@ -83,7 +87,7 @@ enum Starts {
 struct Starting {
     /// Closed when the start has ended.
     ended: watch::Receiver<()>,
-    task: AbortHandle,
+    task: JoinHandle<()>,
     /// A clip has waited for it in vain. No later clip waits for it.
     late: bool,
 }
@@ -117,6 +121,7 @@ impl<E: Effects> WhisperOnDemand<E> {
                     kept_up: false,
                     starts: Starts::Allowed,
                     starting: None,
+                    entered: false,
                     last_use: Instant::now(),
                     watching: false,
                 }),
@@ -171,11 +176,11 @@ impl<E: Effects> WhisperOnDemand<E> {
         let task = tokio::spawn(async move {
             // Dropped with the task, however it ends.
             let _end = end;
-            if !inner.effects.healthy().await && inner.lock().starts != Starts::Released {
+            if !inner.effects.healthy().await && inner.enter_start() {
                 inner.effects.start().await;
             }
-        })
-        .abort_handle();
+        });
+        state.entered = false;
         state.starting = Some(Starting {
             ended: ended.clone(),
             task,
@@ -217,16 +222,21 @@ impl<E: Effects> WhisperOnDemand<E> {
     }
 
     /// The group goes to the other engine, for good: a start under way ends, no new one begins and nothing is stopped
-    /// for being idle any more. A server that runs is the caller's to stop. A group that comes back gets a new
-    /// `WhisperOnDemand`.
-    pub(super) fn released(&self) {
+    /// for being idle any more. When this returns, the server of a start that was under way is stopped. Any other that
+    /// runs is the caller's to stop: clips may be using it. A group that comes back gets a new `WhisperOnDemand`.
+    pub(super) async fn released(&self) {
         let starting = {
             let mut state = self.inner.lock();
             state.starts = Starts::Released;
             state.starting.take().filter(Starting::under_way)
         };
-        if let Some(starting) = starting {
-            starting.task.abort();
+        let Some(starting) = starting else {
+            return;
+        };
+        starting.task.abort();
+        // A task that is being polled goes on to its next await: only when it has ended does it spawn nothing more.
+        let _ = starting.task.await;
+        if self.inner.lock().entered {
             self.inner.effects.stop();
         }
     }
@@ -235,6 +245,13 @@ impl<E: Effects> WhisperOnDemand<E> {
 impl<E: Effects> Inner<E> {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that [`Effects::start`] is called now; `false`: released meanwhile, so it must not be.
+    fn enter_start(&self) -> bool {
+        let mut state = self.lock();
+        state.entered = state.starts != Starts::Released;
+        state.entered
     }
 
     /// The server is used now. One task waits for the idle stop while a server runs, none without it.
@@ -274,8 +291,10 @@ mod tests {
     use std::io::Write as _;
     use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use serde::Serialize;
+    use tokio::sync::Notify;
     use tokio::time::sleep;
 
     use super::*;
@@ -306,6 +325,8 @@ mod tests {
         unwanted_while_starting: bool,
         /// Another program's server answers on the port.
         foreign: bool,
+        /// How long the question for a server that answers takes.
+        probe: u64,
         /// How long a start takes; `None`: it never ends.
         takes: Option<u64>,
         comes_up: bool,
@@ -328,6 +349,7 @@ mod tests {
                     wanted: true,
                     unwanted_while_starting: false,
                     foreign: false,
+                    probe: 0,
                     takes: Some(20),
                     comes_up: true,
                     spawned: false,
@@ -374,9 +396,15 @@ mod tests {
             world.wanted && !(world.unwanted_while_starting && world.starting)
         }
 
-        fn healthy(&self) -> impl Future<Output = bool> + Send {
-            let world = self.call("healthy");
-            std::future::ready(world.up || world.foreign)
+        async fn healthy(&self) -> bool {
+            let (takes, answers) = {
+                let world = self.call("healthy");
+                (world.probe, world.up || world.foreign)
+            };
+            if takes > 0 {
+                sleep(ms(takes)).await;
+            }
+            answers
         }
 
         async fn start(&self) {
@@ -555,12 +583,12 @@ mod tests {
         server.world().takes = None;
         let waiting = clip(&server, &whisper, 0);
         sleep(ms(5)).await;
-        whisper.released();
+        whisper.released().await;
         assert_eq!(done(waiting).await, (false, 5));
         assert_eq!(server.counts(), (1, 1));
         whisper.switched(true);
         assert_eq!(done(clip(&server, &whisper, 0)).await.1, 0);
-        whisper.released();
+        whisper.released().await;
         assert_eq!(server.counts(), (1, 1));
     }
 
@@ -568,10 +596,72 @@ mod tests {
     async fn released_leaves_a_server_that_runs_to_the_caller() {
         let (server, whisper) = server();
         done(clip(&server, &whisper, 0)).await;
-        whisper.released();
+        whisper.released().await;
         sleep(IDLE * 10).await;
         assert_eq!(server.counts(), (1, 0));
         assert!(server.up());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn released_while_a_clip_asks_for_the_server_leaves_it_to_the_clip_that_uses_it() {
+        let (server, whisper) = server();
+        let first = clip(&server, &whisper, 1_000);
+        sleep(ms(30)).await;
+        server.world().probe = 500;
+        let second = clip(&server, &whisper, 0);
+        sleep(ms(5)).await;
+        whisper.released().await;
+        assert_eq!(server.counts(), (1, 0));
+        assert_eq!(done(second).await, (true, 5));
+        assert!(done(first).await.0);
+    }
+
+    /// A server whose process appears a while into one poll of its start, which then waits for it to answer.
+    #[derive(Debug, Default)]
+    struct SlowSpawn {
+        spawning: Notify,
+        runs: AtomicBool,
+    }
+
+    impl Effects for Arc<SlowSpawn> {
+        fn wanted(&self) -> bool {
+            true
+        }
+
+        fn healthy(&self) -> impl Future<Output = bool> + Send {
+            std::future::ready(false)
+        }
+
+        async fn start(&self) {
+            self.spawning.notify_one();
+            std::thread::sleep(ms(2)); // the poll that an abort cannot interrupt
+            self.runs.store(true, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+
+        fn owned(&self) -> bool {
+            self.runs.load(Ordering::SeqCst)
+        }
+
+        fn stop(&self) {
+            self.runs.store(false, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn released_during_a_spawn_leaves_no_server() {
+        for run in 0..100 {
+            let server = Arc::new(SlowSpawn::default());
+            let whisper = Arc::new(WhisperOnDemand::new(Arc::clone(&server), IDLE));
+            let clip = {
+                let whisper = Arc::clone(&whisper);
+                tokio::spawn(async move { whisper.with_server(async {}).await })
+            };
+            server.spawning.notified().await;
+            whisper.released().await;
+            clip.await.expect("the clip ran"); // it goes on when the start's task has ended
+            assert!(!server.owned(), "run {run} left a server");
+        }
     }
 
     // The same scripts of events through `desktop/lean_start.ts` and this module. All times are whole seconds plus, for
@@ -697,11 +787,14 @@ mod tests {
         std::mem::take(&mut server.world().calls)
     }
 
-    /// The clips that one start lets go on do so in the order of the runtime, which the two do not share: within one
-    /// moment their lines are sorted, the calls keep their order.
+    /// The clips that one start lets go on do so in the order of the runtime, which the two do not share: neighbouring
+    /// clip lines of one moment are sorted, every other line keeps its place.
     fn ordered(mut calls: Vec<(u128, String)>) -> Vec<(u128, String)> {
-        calls
-            .sort_by_cached_key(|(at, what)| (*at, what.starts_with("clip").then(|| what.clone())));
+        for run in calls
+            .chunk_by_mut(|a, b| a.0 == b.0 && a.1.starts_with("clip") && b.1.starts_with("clip"))
+        {
+            run.sort();
+        }
         calls
     }
 
