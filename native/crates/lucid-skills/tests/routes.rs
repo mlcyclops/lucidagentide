@@ -248,6 +248,21 @@ fn no_write_locks_beside_what_it_writes() {
     assert!(e.dir.0.join("home/.omp/locks").is_dir());
 }
 
+/// The lock lies where an agent can write too; the user's way to delete a skill it planted never depends on it.
+#[cfg(unix)]
+#[test]
+fn a_skill_is_removed_though_its_lock_cannot_be_had() {
+    let e = Engine::new();
+    let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");
+    std::fs::create_dir_all(e.dir.0.join("elsewhere")).expect("folder");
+    std::fs::create_dir_all(e.dir.0.join("home/.omp")).expect("folder");
+    std::os::unix::fs::symlink(e.dir.0.join("elsewhere"), e.dir.0.join("home/.omp/locks"))
+        .expect("linked");
+    let done = e.call(skills_remove, &json!({ "name": "mine" }));
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(!dir.exists());
+}
+
 #[test]
 fn a_byte_order_mark_before_a_body_is_passed_over() {
     let e = Engine::new();

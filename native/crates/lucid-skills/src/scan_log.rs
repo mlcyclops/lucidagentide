@@ -122,14 +122,24 @@ impl ScanLog {
     }
 
     /// The recorded verdicts. One of this engine holds only until the ledger has a later one of its skill, which
-    /// another engine can write at any time.
+    /// another engine can write at any time. A later line does not lift a restriction of this engine, though,
+    /// unless it trusts other content: an agent writes where the ledger lies, and any time into a line.
     #[must_use]
     pub fn verdicts(&self) -> HashMap<String, ScanVerdict> {
         let mut verdicts = fold_verdicts(&tail(&self.path).unwrap_or_default());
         let session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         for (key, own) in session.iter() {
-            // Both times are ISO times of the same shape, which sort as text.
-            if verdicts.get(key).is_none_or(|theirs| theirs.at < own.at) {
+            let ledger_counts = verdicts.get(key).is_some_and(|theirs| {
+                // Both times are ISO times of the same shape, which sort as text.
+                let later = theirs.at >= own.at;
+                let lifts = !own.trust.enableable()
+                    && theirs.trust.enableable()
+                    && !(theirs.trust == TrustLabel::Trusted
+                        && theirs.sha256.is_some()
+                        && theirs.sha256 != own.sha256);
+                later && !lifts
+            });
+            if !ledger_counts {
                 verdicts.insert(key.clone(), own.clone());
             }
         }
@@ -255,6 +265,44 @@ mod tests {
         let unwritten = ScanLog::new(base.join("folder"), Locks::of_home(&base));
         unwritten.record("k", TrustLabel::Suspicious, 1, None);
         assert_eq!(unwritten.verdicts()["k"].trust, TrustLabel::Suspicious);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// An agent writes where the ledger lies, and any time into a line.
+    #[test]
+    fn a_line_that_trusts_the_same_content_lifts_no_restriction() {
+        let base = std::env::temp_dir().join(format!(
+            "lucid-scanlog-{}",
+            crate::skill_publish::tag().unwrap()
+        ));
+        let path = base.join("scans.jsonl");
+        let log = ScanLog::new(path.clone(), Locks::of_home(&base));
+        fs::create_dir_all(&base).unwrap();
+        log.record("k", TrustLabel::Quarantined, 1, Some(b"flagged"));
+        let flagged = sha256_hex(b"flagged");
+        let plant = |trust: &str, sha: Option<&str>| {
+            let sha = sha.map_or_else(String::new, |s| format!(",\"sha256\":\"{s}\""));
+            fs::write(
+                &path,
+                format!("{{\"key\":\"k\",\"trust\":\"{trust}\",\"at\":\"9\"{sha}}}\n"),
+            )
+            .unwrap();
+            log.verdicts()["k"].trust
+        };
+        for (trust, sha) in [
+            ("trusted", Some(flagged.as_str())),
+            ("trusted", None),
+            ("untrusted", None),
+        ] {
+            assert_eq!(
+                plant(trust, sha),
+                TrustLabel::Quarantined,
+                "{trust} {sha:?}"
+            );
+        }
+        // A scan of other content, as another engine records one.
+        let clean = sha256_hex(b"clean");
+        assert_eq!(plant("trusted", Some(&clean)), TrustLabel::Trusted);
         let _ = fs::remove_dir_all(&base);
     }
 }

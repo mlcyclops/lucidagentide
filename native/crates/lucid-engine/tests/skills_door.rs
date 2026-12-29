@@ -444,6 +444,9 @@ async fn a_switch_changes_only_while_no_turn_runs_and_restarts_the_agent() {
     *front.stand.chat.lock().expect("lock poisoned") = None;
     let (code, _, body) = front.send("POST", "/api/skills", &off.to_string()).await;
     assert_eq!((code, engine_down(&body)), (503, true));
+    // The engine runs: it is not said to be away.
+    let why = String::from_utf8_lossy(&body);
+    assert!(why.contains("runs but gave no answer"), "{why}");
     assert!(!file.exists());
 
     // A turn that runs, and an answer that says neither.
@@ -874,6 +877,8 @@ async fn once_the_engine_has_come_up_a_refusal_stands_without_it() {
             (503, true),
             "{method} {target}"
         );
+        let why = String::from_utf8_lossy(&answer);
+        assert!(why.contains("is not running"), "{method} {target}: {why}");
     }
     assert!(place.skill_file("alpha").exists());
     assert!(!place.skill_file("n").exists());
