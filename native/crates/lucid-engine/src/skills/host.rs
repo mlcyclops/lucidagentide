@@ -224,6 +224,14 @@ impl lucid_skills::host::SkillsHost for RequestHost {
         }
     }
 
+    fn skill_names(&self, workspace: &Path) -> Result<Vec<String>, String> {
+        let names = SkillsHost::wait(self.engine.calls.skill_names(workspace));
+        names.map_err(|e| {
+            log(format_args!("skills: the names in use are not known: {e}"));
+            e.to_string()
+        })
+    }
+
     fn turn_running(&self) -> bool {
         let answer = self
             .engine

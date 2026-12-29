@@ -43,6 +43,10 @@ impl SkillsHost for Recorded {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+    fn skill_names(&self, _: &Path) -> Result<Vec<String>, String> {
+        let skills = self.skills.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(skills.iter().map(|s| s.name.clone()).collect())
+    }
     fn turn_running(&self) -> bool {
         false
     }

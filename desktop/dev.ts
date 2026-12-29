@@ -3265,7 +3265,7 @@ if (BUILD.creatorBuild && owns("creator")) {
 // was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
 enforceOneActiveAccounts();
 
-import { discoverRaw } from "./skills_data.ts";
+import { discoverRaw, skillNamesInUse } from "./skills_data.ts";
 import { emitCommandEvent } from "./user_commands.ts";
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
@@ -3276,6 +3276,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   securityEvent: emitSecurityEvent,
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
+  skillNames: skillNamesInUse,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
   busy: () => backend.folderBusy()

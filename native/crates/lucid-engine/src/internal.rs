@@ -168,6 +168,11 @@ struct Discovered {
 }
 
 #[derive(Deserialize)]
+struct Names {
+    names: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Recorded {
     id: String,
 }
@@ -275,6 +280,26 @@ impl InternalCalls {
             )
             .await?;
         Ok(found.ok_or_else(no_data)?.skills)
+    }
+
+    /// Every name a skill of the workspace has, hidden ones included. The workspace is a full path.
+    ///
+    /// # Errors
+    /// See [`CallError`]. The engine refuses when omp cannot find them out.
+    pub async fn skill_names(&self, workspace: &Path) -> Result<Vec<String>, CallError> {
+        #[derive(Serialize)]
+        struct Ask<'a> {
+            workspace: &'a Path,
+            names: bool,
+        }
+        let ask = Ask {
+            workspace,
+            names: true,
+        };
+        let found: Option<Names> = self
+            .data("/internal/skills/discover", &ask, SKILLS_MAX)
+            .await?;
+        Ok(found.ok_or_else(no_data)?.names)
     }
 
     /// The session of the main chat, if it has one.

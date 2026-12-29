@@ -1131,7 +1131,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
             tokio::select! {
                 head = &mut done => break head.expect("answered"),
                 () = tokio::time::sleep(Duration::from_millis(500)) => {
-                    let request = format!("GET {SKILLS} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
+                    let request = format!("GET {WRITE} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
                     let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
                     let body = String::from_utf8_lossy(&body);
                     assert_eq!(code, 200, "{answered}: {body}");

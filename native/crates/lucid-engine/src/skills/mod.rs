@@ -71,10 +71,39 @@ impl std::fmt::Debug for Config {
     }
 }
 
+/// What the routes of every request are made of, apart from its workspace and host.
+struct Shared {
+    home: PathBuf,
+    builtin_dir: PathBuf,
+    state_dir: PathBuf,
+    verdicts: Arc<ScanLog>,
+    registry: Arc<dyn Fn() -> Option<SkillRegistryConfig> + Send + Sync>,
+    remotes: Arc<RemotePublishers>,
+    policy: PublishPolicy,
+    trusted_keys: Arc<dyn Fn() -> Vec<TrustedKey> + Send + Sync>,
+}
+
+impl Shared {
+    /// The routes of one request.
+    fn routes(&self, workspace: PathBuf, host: Arc<dyn Around>) -> SkillsRoutes {
+        SkillsRoutes {
+            workspace,
+            home: self.home.clone(),
+            builtin_dir: self.builtin_dir.clone(),
+            state_dir: self.state_dir.clone(),
+            verdicts: Arc::clone(&self.verdicts),
+            registry: Arc::clone(&self.registry),
+            remotes: Arc::clone(&self.remotes),
+            policy: Arc::clone(&self.policy),
+            trusted_keys: Arc::clone(&self.trusted_keys),
+            host,
+        }
+    }
+}
+
 /// The group's state.
 pub struct Skills {
-    /// What every request's routes share. Its workspace is empty and each request puts a host of its own in.
-    routes: SkillsRoutes,
+    shared: Shared,
     host: Arc<SkillsHost>,
     workspace: Workspace,
     companion: Companion,
@@ -186,9 +215,7 @@ impl Skills {
             _ => Companion::No,
         };
         let host = Arc::new(SkillsHost::new(env, &folder, calls));
-        let around: Arc<dyn Around> = Arc::new(RequestHost::new(Arc::clone(&host)));
-        let routes = SkillsRoutes {
-            workspace: PathBuf::new(),
+        let shared = Shared {
             home: home.clone(),
             builtin_dir: folder.join("skills").join("builtin"),
             state_dir,
@@ -197,10 +224,9 @@ impl Skills {
             remotes: Arc::new(RemotePublishers::default()),
             policy: publish_policy(policy),
             trusted_keys: keys(inline, key_file),
-            host: around,
         };
         Self {
-            routes,
+            shared,
             host,
             workspace: Workspace::new(home, folder, settings),
             companion,
@@ -266,11 +292,8 @@ impl Skills {
         } else {
             PathBuf::new()
         };
-        let routes = SkillsRoutes {
-            workspace,
-            host: Arc::new(RequestHost::new(Arc::clone(&self.host))),
-            ..self.routes.clone()
-        };
+        let around = Arc::new(RequestHost::new(Arc::clone(&self.host)));
+        let routes = self.shared.routes(workspace, around);
         let route: fn(&SkillsRoutes, &[u8]) -> lucid_skills::routes::Answer = match plan {
             Plan::Overrides => {
                 let off = skills_overrides(&routes, self.companion);

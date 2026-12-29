@@ -58,6 +58,10 @@ pub(crate) struct Host {
     pub(crate) dead: bool,
     pub(crate) running: AtomicBool,
     pub(crate) skills: Mutex<Vec<DiscoveredSkill>>,
+    /// Names omp has beside those of `skills`, as of hidden skills.
+    pub(crate) hidden: Mutex<Vec<String>>,
+    /// omp cannot be asked for the names.
+    pub(crate) blind: bool,
     pub(crate) blocks: Mutex<Vec<Block>>,
     pub(crate) events: Mutex<Vec<String>>,
     pub(crate) scanned: Mutex<Vec<String>>,
@@ -108,6 +112,14 @@ impl SkillsHost for Host {
             assert!(free.expect("a lock file").is_some(), "held over discovery");
         }
         locked(&self.skills).clone()
+    }
+    fn skill_names(&self, _: &Path) -> Result<Vec<String>, String> {
+        if self.blind {
+            return Err("discovery failed".into());
+        }
+        let listed = locked(&self.skills);
+        let listed = listed.iter().map(|s| s.name.clone());
+        Ok(listed.chain(locked(&self.hidden).iter().cloned()).collect())
     }
     fn turn_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)

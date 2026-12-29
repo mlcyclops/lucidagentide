@@ -87,6 +87,7 @@ TypeScript engine:
 | What | How, and without an answer |
 |---|---|
 | The skills omp would load | `/internal/skills/discover`; the list is empty |
+| The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; the draft is refused |
 | A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine, with `reason` and `findings` cut to 4,000 characters; one request waits 30 s for all its records; the refusal stands and the log names the tool only |
 | What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |

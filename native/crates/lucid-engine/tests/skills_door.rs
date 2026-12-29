@@ -135,6 +135,8 @@ struct Stand {
     chat: Mutex<Option<Value>>,
     /// What omp discovers.
     skills: Mutex<Vec<Value>>,
+    /// The names of skills omp hides.
+    hidden: Mutex<Vec<String>>,
     /// As many of the next connections are closed at the health question, before anything is sent on them.
     refused: AtomicUsize,
 }
@@ -165,7 +167,8 @@ impl Stand {
             let body = c.body(&head).await;
             let request = head.split(" HTTP/").next().expect("a line").to_owned();
             let path = request.split(' ').nth(1).expect("a path").to_owned();
-            let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let names = body["names"] == true;
             self.seen
                 .lock()
                 .expect("lock poisoned")
@@ -177,7 +180,14 @@ impl Stand {
                 },
                 "/internal/skills/discover" => {
                     let skills = self.skills.lock().expect("lock poisoned").clone();
-                    json!({ "ok": true, "data": { "skills": skills } })
+                    if names {
+                        let listed = skills.iter().filter_map(|s| s["name"].as_str());
+                        let mut all: Vec<String> = listed.map(str::to_owned).collect();
+                        all.extend(self.hidden.lock().expect("lock poisoned").iter().cloned());
+                        json!({ "ok": true, "data": { "names": all } })
+                    } else {
+                        json!({ "ok": true, "data": { "skills": skills } })
+                    }
                 }
                 "/internal/security/block" => json!({ "ok": true, "data": { "id": "b1" } }),
                 _ => json!({ "ok": true, "data": null }),
@@ -560,6 +570,26 @@ async fn a_draft_is_a_new_skill_of_the_current_workspace() {
     assert_eq!(made["ok"], true, "{made}");
     let file = std::fs::read_to_string(place.skill_file("standup")).expect("written");
     assert!(file.contains("Summarize."), "{file}");
+
+    // A hidden skill holds its name, and no answer about the names frees none.
+    front
+        .stand
+        .hidden
+        .lock()
+        .expect("lock poisoned")
+        .push("retro".into());
+    let taken = json!({ "candidate": { "name": "retro", "description": "d", "body": "b" } });
+    let refused = front.data("POST", "/api/skill-studio/draft", &taken).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    front.stand.refused.store(1, Ordering::SeqCst);
+    let new = json!({ "candidate": { "name": "plan", "description": "d", "body": "b" } });
+    let refused = front.data("POST", "/api/skill-studio/draft", &new).await;
+    let reason = refused["reason"].as_str().expect("why");
+    assert!(
+        reason.starts_with("cannot tell whether the name is free: "),
+        "{reason}"
+    );
+    assert!(!place.skill_file("retro").exists() && !place.skill_file("plan").exists());
 }
 
 #[tokio::test]
