@@ -46,9 +46,12 @@ pub(crate) fn open_itself(path: &Path) -> io::Result<File> {
     open_regular(path)
 }
 
-/// The bytes of a regular file of at most `max` bytes. A missing file keeps its `NotFound` kind; a
-/// larger one is `FileTooLarge`.
-pub(crate) fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+/// The bytes of a regular file of at most `max` bytes. It does not wait for a pipe or a device.
+///
+/// # Errors
+/// A missing file keeps its `NotFound` kind; a larger one is `FileTooLarge`; what is no regular file is
+/// `InvalidInput`.
+pub fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     read_open(open_regular(path)?, max)
 }
 

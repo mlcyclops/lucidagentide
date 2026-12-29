@@ -20130,7 +20130,7 @@
     },
     "out": {
      "ok": false,
-     "reason": "`rebase -ix` can make git run a program, so LUCID refuses it"
+     "reason": "`rebase -x` can make git run a program, so LUCID refuses it"
     }
    },
    {
@@ -20187,7 +20187,7 @@
     },
     "out": {
      "ok": false,
-     "reason": "`grep -Ocalc` can make git run a program, so LUCID refuses it"
+     "reason": "`grep -O` can make git run a program, so LUCID refuses it"
     }
    },
    {
@@ -26542,7 +26542,7 @@
      "stdout": [],
      "stderr": "lucid-git: refused: ü\n",
      "refused": "ü",
-     "sub": "é"
+     "sub": "(other)"
     }
    },
    {

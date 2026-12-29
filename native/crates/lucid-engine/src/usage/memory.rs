@@ -17,12 +17,14 @@ use std::time::{Duration, Instant, SystemTime};
 use lucid_base::child::run_bounded;
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_base::json;
+use lucid_cli::start_folder::lucid_start;
 use lucid_session::ailoc_read::{AiLocSummary, aggregate_ailoc, read_ailoc_samples};
-use lucid_session::util::{js_number, js_string};
+use lucid_session::util::{js_number, js_string, js_trim};
 use serde_json::{Map, Value, json};
 
 use super::js;
 use super::session::Sessions;
+use crate::log::log;
 
 const OMP_WAIT: Duration = Duration::from_secs(30);
 /// What `omp config list` may print.
@@ -154,21 +156,39 @@ impl Memory {
         value
     }
 
+    /// The omp that `ompBin` names, started as the engine starts it: in LUCID's start folder, with `startEnv`.
     fn ask_omp(&self) -> Option<Value> {
-        let own = ["omp.exe", "omp"]
-            .iter()
-            .map(|name| self.home.join(".bun/bin").join(name))
-            .find(|p| p.exists());
-        let platform = if cfg!(windows) { "win32" } else { "linux" };
-        let omp = own.or_else(|| {
+        let platform = if cfg!(windows) {
+            "win32"
+        } else if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        };
+        // The packaged app: its own omp and no other.
+        let only = self
+            .env
+            .get("LUCID_OMP_ONLY")
+            .map(|omp| js_trim(omp))
+            .filter(|omp| !omp.is_empty());
+        let own = || {
+            ["omp.exe", "omp"]
+                .iter()
+                .map(|name| self.home.join(".bun/bin").join(name))
+                .find(|p| p.exists())
+        };
+        let omp = only.map(PathBuf::from).or_else(own).or_else(|| {
             program_path("omp", &self.env, platform, is_executable).map(PathBuf::from)
         })?;
+        let start = lucid_start(&self.env, None)
+            .map_err(|e| log(format_args!("usage: {e}")))
+            .ok()?;
         let mut command = Command::new(omp);
         command
             .args(["config", "list", "--json"])
-            .current_dir(&self.folder)
+            .current_dir(start.cwd)
             .env_clear()
-            .envs(self.env.iter());
+            .envs(start.env);
         let done = run_bounded(command, OMP_WAIT, OMP_OUTPUT)
             .ok()
             .filter(|d| d.code == Some(0))?;
@@ -349,7 +369,14 @@ mod tests {
         );
         fs::write(bin.join("omp"), script).expect("written");
         fs::set_permissions(bin.join("omp"), PermissionsExt::from_mode(0o755)).expect("executable");
-        let memory = memory(&dir, &[("PATH", "/bin:/usr/bin")]);
+        let data = dir.0.join("data").to_string_lossy().into_owned();
+        let home = dir.0.to_string_lossy().into_owned();
+        let env = [
+            ("PATH", "/bin:/usr/bin"),
+            ("HOME", &home),
+            ("LUCID_DATA_ROOT", &data),
+        ];
+        let memory = memory(&dir, &env);
         let got = memory.compaction();
         assert_eq!(got["enabled"], "true");
         assert_eq!(got["strategy"], "null");
