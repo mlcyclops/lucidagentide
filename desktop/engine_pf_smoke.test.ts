@@ -7,9 +7,29 @@
 // covers the existing tree, and the restore removes exactly that deny so cleanup can delete the stage.
 
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { system32Exe } from "./exe_path.ts";
-import { SMOKE_LEAF, bootVerdict, hardenPlan, pickSmokeRoot, requiredLayout, restorePlan } from "./engine_pf_smoke.ts";
+import { SMOKE_LEAF, bootVerdict, clearStage, hardenPlan, pickSmokeRoot, requiredLayout, restorePlan } from "./engine_pf_smoke.ts";
+
+describe("clearStage", () => {
+  test("deletes a stage that still carries the write-deny of a killed run", () => {
+    const parent = mkdtempSync(join(tmpdir(), "lucid-pf-left-"));
+    const stage = join(parent, SMOKE_LEAF);
+    const user = userInfo().username;
+    try {
+      mkdirSync(join(stage, "bin"), { recursive: true });
+      writeFileSync(join(stage, "bin", "stale"), "x");
+      for (const cmd of hardenPlan(stage, user, process.platform)) expect(Bun.spawnSync(cmd).exitCode).toBe(0);
+      clearStage(stage, user, process.platform);
+      expect(existsSync(stage)).toBe(false);
+    } finally {
+      for (const cmd of restorePlan(stage, user, process.platform)) Bun.spawnSync(cmd);
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("pickSmokeRoot", () => {
   const base = { programFilesDir: "C:\\Program Files", tmpDir: "C:\\tmp" };

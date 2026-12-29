@@ -31,7 +31,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { engineExeName, resolveEngineSpawn } from "../engine_launch.ts";
-import { bootVerdict, hardenPlan, pickSmokeRoot, requiredLayout, restorePlan } from "../engine_pf_smoke.ts";
+import { bootVerdict, clearStage, hardenPlan, pickSmokeRoot, requiredLayout, restorePlan } from "../engine_pf_smoke.ts";
 import { type ArchTag, candidateResourceDirs, type Plat } from "./packaged_tree.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // desktop/build
@@ -141,7 +141,10 @@ try {
   fail((e as Error).message);
 }
 const STAGE = dest.root;
-rmSync(STAGE, { recursive: true, force: true });
+const user = PLAT === "win32"
+  ? (process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${process.env.USERNAME}` : (process.env.USERNAME ?? "")) || fail("cannot resolve the current Windows user for the deny ACE")
+  : (process.env.USER ?? "");
+clearStage(STAGE, user, PLAT);
 mkdirSync(STAGE, { recursive: true });
 console.log(`  staging root: ${STAGE}${dest.programFiles ? " (real Program Files)" : " (hardened fallback dir)"}`);
 
@@ -160,9 +163,6 @@ ok(`required layout present (${requiredLayout(PLAT).join(", ")})`);
 
 // --- 3) harden: read+execute only for THIS user, then PROVE the denial took --------------------------
 console.log("\n[3] deny ourselves write on the staged tree (the standard-user Program Files posture)");
-const user = PLAT === "win32"
-  ? (process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${process.env.USERNAME}` : (process.env.USERNAME ?? "")) || fail("cannot resolve the current Windows user for the deny ACE")
-  : (process.env.USER ?? "");
 let hardened = false;
 const restore = (): void => {
   if (!hardened) return;
