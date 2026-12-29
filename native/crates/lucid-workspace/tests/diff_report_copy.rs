@@ -193,6 +193,10 @@ impl Side {
         };
         for entry in entries {
             let entry = entry.unwrap();
+            // The lock files are the Rust engine's alone.
+            if entry.path() == self.dir.join("app/report-copies/locks") {
+                continue;
+            }
             let name = entry.file_name().into_string().unwrap();
             let meta = fs::symlink_metadata(entry.path()).unwrap();
             let mode = meta.permissions().mode() & 0o7777;
@@ -263,7 +267,7 @@ impl Side {
         let tips = self.tips(repo);
         let ran = self
             .copies
-            .with_copy(&self.copy(repo), |dir| {
+            .with_copy(&self.copy(repo), COPY_WAIT, |dir| {
                 self.copies.fetch_copy(
                     &self.host,
                     &Fetch {
@@ -276,8 +280,16 @@ impl Side {
                     },
                 )
             })
+            .expect("the copy is free")
             .expect("the copy is kept");
         json!({"ok": ran.ok, "err": self.neutral(&ran.err)})
+    }
+
+    /// The TypeScript's answer to the fetch of `repo`, in the words [`Side::fetch`] answers in.
+    fn typescript_fetch(&self, repo: &str) -> Value {
+        let case = json!({"kind": "fetch", "repo": self.repo(repo), "tips": self.tips(repo)});
+        let answered = self.typescript(&[case]).remove(0);
+        json!({"ok": answered["ok"], "err": self.neutral(answered["err"].as_str().unwrap())})
     }
 }
 
@@ -315,13 +327,8 @@ fn spoil(side: &Side) {
     }
 }
 
-#[test]
-fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_bytes() {
-    let t = Tmp::new("rc-diff");
-    let base = fs::canonicalize(t.path()).unwrap();
-    let (mine, theirs) = (side(&base, "rust"), side(&base, "node"));
-
-    // The names, of the same folders on both.
+/// Both name the copy of one folder the same, a link to it and a folder that is gone included.
+fn same_names(base: &Path, mine: &Side, theirs: &Side) {
     let link = base.join("link");
     std::os::unix::fs::symlink(mine.repo("plain"), &link).unwrap();
     let paths = [
@@ -343,7 +350,16 @@ fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_byte
                 .map(|f| json!(copy_name(p.to_str().unwrap(), f)))
         })
         .collect();
-    assert_eq!(theirs.typescript(&cases), want);
+    assert_eq!(theirs.typescript(&cases), want, "the names");
+}
+
+#[test]
+fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_bytes() {
+    let t = Tmp::new("rc-diff");
+    let base = fs::canonicalize(t.path()).unwrap();
+    let (mine, theirs) = (side(&base, "rust"), side(&base, "node"));
+
+    same_names(&base, &mine, &theirs);
 
     // The user's settings.
     let got = theirs.typescript(&[json!({"kind": "settings", "repo": theirs.repo("plain")})]);
@@ -362,10 +378,7 @@ fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_byte
     for repo in REPOS {
         let got = mine.fetch(repo);
         assert_eq!(got, json!({"ok": true, "err": ""}), "{repo}");
-        let want = theirs.typescript(&[
-            json!({"kind": "fetch", "repo": theirs.repo(repo), "tips": theirs.tips(repo)}),
-        ]);
-        assert_eq!(want, [got], "{repo}");
+        assert_eq!(theirs.typescript_fetch(repo), got, "{repo}");
         compare(&format!("the fetch of {repo}"));
     }
     let seen = mine.tree("seen");
@@ -381,12 +394,23 @@ fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_byte
             &["branch", "-q", "-D", "side"],
         );
     }
-    let got = mine.fetch("plain");
-    let want = theirs.typescript(&[
-        json!({"kind": "fetch", "repo": theirs.repo("plain"), "tips": theirs.tips("plain")}),
-    ]);
-    assert_eq!(want, [got]);
+    assert_eq!(theirs.typescript_fetch("plain"), mine.fetch("plain"));
     compare("the second fetch");
+
+    // A fetch the remote refuses: the login it was to use does not stay in the copy.
+    for side in [&mine, &theirs] {
+        let url = format!(
+            "ssh://tok-9@h.example{}",
+            side.dir.join("srv/none.git").display()
+        );
+        git(&side.repo("plain"), &["remote", "set-url", "origin", &url]);
+    }
+    let got = mine.fetch("plain");
+    assert_eq!(got["ok"], json!(false), "{got}");
+    assert_eq!(theirs.typescript_fetch("plain"), got);
+    compare("the refused fetch");
+    let kept = mine.tree("app");
+    assert!(!kept.contains("tok-9"), "{kept}");
 
     mine.copies.empty_repo().unwrap();
     theirs.typescript(&[json!({"kind": "empty"})]);
@@ -421,6 +445,7 @@ fn diff_report_copy_fetch_prune_clean_and_the_start_leave_the_same_tree_and_byte
     let mut left: Vec<String> = fs::read_dir(mine.dir.join("app/report-copies"))
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "locks")
         .collect();
     left.sort();
     let mut want = [mine.copy("plain"), "empty.git".to_owned()];
