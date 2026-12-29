@@ -8,29 +8,33 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
-commit in the last column, the one that brought the port in.
+commit in the last column, the one that brought the port in. After `checked against` it is the source that
+`staging` holds at that commit, compared with the port.
 
 | TypeScript source | blob | as of |
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
-| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | `128b049947` |
+| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | checked against `c7fbd4fe5` |
+| `desktop/git_sweep.ts` | `5e359a6f1554cbbccb03af36e8b43384ba8889a4` | checked against `c7fbd4fe5` |
+| `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | checked against `c7fbd4fe5` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
 | `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `ea7bbb97c9` |
 | `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `ea7bbb97c9` |
-| `desktop/repo_collect.ts` | `f6119b9ed90f356e856160f084f6a20565e036d0` | `ea7bbb97c9` |
+| `desktop/repo_collect.ts` | `f6119b9ed90f356e856160f084f6a20565e036d0` | checked against `c7fbd4fe5` |
+| `desktop/report_copy.ts` | `6a950f588968bbc7e46e3fedfc7e0eb059ca6ebf` | checked against `c7fbd4fe5` |
 | `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `ea7bbb97c9` |
-| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `a2fed4c396` |
-| `desktop/agent_folder.ts` | `a698f666a847bfa0b7a32c519b5f6d9be6d0d9b2` | `630ee5871f` |
+| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `c7fbd4fe5` |
+| `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `c7fbd4fe5` |
 | `desktop/real_path.ts` | `1e24ff4b8d2ce62a3959b3515714d76f54049be7` | `630ee5871f` |
 
-The three later commits are the heads of the changes for ADR-0851 (#1164), ADR-0846 (#1153) and ADR-0852
-(#1169). `repo_collect.ts` and `workspace.ts` are named as `staging` holds them, after the fixes to those
-changes, and `agent_folder` also follows the rule of `staging`'s `desktop/agent_folder.ts` for a save that is
-not confirmed.
+`ea7bbb97c9`, `a2fed4c396` and `630ee5871f` are the heads of the changes for ADR-0851 (#1164), ADR-0846
+(#1153) and ADR-0852 (#1169). `staging` does not hold ADR-0852: `agent_folder` follows it beside `staging`'s
+`desktop/agent_folder.ts`, and `desktop/real_path.ts` is not in `staging`, so `tools/port_drift.ts` names it
+as deleted.
 
 ## Dependencies
 
