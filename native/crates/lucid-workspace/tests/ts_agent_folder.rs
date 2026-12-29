@@ -186,7 +186,7 @@ impl FolderHost for Fake {
         if self.has(Fault::NoPlaces) {
             None
         } else {
-            self.places.clone().or_else(Places::host)
+            self.places.clone().or_else(host_places)
         }
     }
     fn lanes(&self) -> io::Result<Vec<FolderLane>> {
@@ -325,7 +325,19 @@ fn run(from: &str, to: &str, mode: FolderMode, host: &Fake) -> Result<FolderChan
 }
 
 fn check(from: &str, to: &str, mode: FolderMode) -> Option<String> {
-    check_folder_change(&req(from, to, mode), Places::host().as_ref())
+    check_folder_change(&req(from, to, mode), host_places().as_ref())
+}
+
+/// This host's places. On macOS the temp folder is under `/var`, a link into `/private`, and a
+/// folder named by its real path there is refused as written (as by the TypeScript). The tests name
+/// their temp folders by real path, so `/private` is left out; what it holds that is not the temp
+/// folder is still reached through `/var` and `/etc` with links resolved.
+fn host_places() -> Option<Places> {
+    let mut places = Places::host()?;
+    if cfg!(target_os = "macos") {
+        places.protect.retain(|p| p != "/private");
+    }
+    Some(places)
 }
 
 fn matches(got: Option<String>, part: &str) {
@@ -2102,6 +2114,28 @@ fn ts_agent_folder_paths_the_rest_of_private_and_private_tmp_themselves_stay_ref
         "/private",
         "/private/tmp",
         "/private/tmpx",
+    ] {
+        assert!(unsafe_folder(p, &places).is_some(), "{p}");
+    }
+}
+
+// macOS: `$TMPDIR` is `/var/folders/...`, whose real path is `/private/var/folders/...`.
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_the_temp_folder_as_the_system_spells_it_is_open_and_the_system_is_not() {
+    let places = posix_places(
+        "/var/folders/ab/T/",
+        &["/var", "/etc", "/System", "/private"],
+    );
+    assert_eq!(unsafe_folder("/var/folders/ab/T/app", &places), None);
+    for p in [
+        "/private/var/folders/ab/T/app",
+        "/private/var/folders",
+        "/var/folders",
+        "/var/folders/ab/T",
+        "/private/etc/work",
+        "/etc/work",
+        "/System/work",
     ] {
         assert!(unsafe_folder(p, &places).is_some(), "{p}");
     }
