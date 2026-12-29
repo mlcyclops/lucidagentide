@@ -250,7 +250,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut door =
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
-    let mut _whisper = None;
+    let mut whisper = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -272,8 +272,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 served.clone(),
                 switch.guards(),
             );
-            let voice = voice_group(&group, &command.folder, &told.main_token);
-            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            let link = settings_link(&group, &command.folder, &told, state.subscribe())?;
+            let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
+            whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -284,7 +285,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
-            let reports = reports_group(&group, &command.folder, &told, &state, &calls);
+            let reports = reports_group(&group, &command.folder, &told, link, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
@@ -311,6 +312,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 tokio::spawn(watch_owners(file, want));
             }
             let mut old = DataFolder::new(&folder, port, &nonce);
+            if let Some(StopWhisper(voice)) = &whisper {
+                old = old.with_voice(Arc::clone(voice));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -329,6 +333,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 stop,
             )
             .await;
+            // The server and the downloads end while `old` and `switch` still hold their locks.
+            if let Some(StopWhisper(voice)) = &whisper {
+                let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
             std::mem::forget((old, switch));
@@ -343,13 +351,24 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The group `reports`, for the engine installed in `folder` and told what `told` says. It changes its setting through
-/// a link of its own.
+/// The one link to the owner of the settings, through which every group of this program changes them.
+fn settings_link(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    engine: watch::Receiver<EngineState>,
+) -> Result<SettingsLink, &'static str> {
+    let token = told.settings_token.as_deref().ok_or("no settings token")?;
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    Ok(SettingsLink::new(engine, token, file))
+}
+
+/// The group `reports`, for the engine installed in `folder` and told what `told` says.
 fn reports_group(
     group: &Config,
     folder: &Path,
     told: &Told,
-    state: &watch::Sender<EngineState>,
+    link: SettingsLink,
     calls: &InternalCalls,
 ) -> Arc<Reports> {
     // As text, a variable that is not UTF-8 as the TypeScript reads it.
@@ -365,9 +384,7 @@ fn reports_group(
         env,
         told.main_token.clone(),
     );
-    let token = told.settings_token.as_deref().unwrap_or_default();
-    let settings = SettingsLink::new(state.subscribe(), token, config.settings.clone());
-    Arc::new(Reports::new(config).with_engine(calls.clone(), settings))
+    Arc::new(Reports::new(config).with_engine(calls.clone(), link))
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
@@ -439,15 +456,16 @@ impl Drop for StopWhisper {
     }
 }
 
-/// The group `voice`, for the engine installed in `folder`.
-fn voice_group(group: &Config, folder: &Path, ui_token: &str) -> Arc<Voice> {
+/// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine
+/// and changes them there, over `engine`, with `settings_token`.
+fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink) -> Arc<Voice> {
     let config = voice::Config::new(
         group.home.clone(),
         folder,
         group.env.clone(),
         ui_token.to_owned(),
     );
-    Arc::new(Voice::new(config))
+    Arc::new(Voice::new(config).with_settings(link))
 }
 
 /// The group `skills`, for the engine installed in `folder`.
@@ -474,6 +492,9 @@ fn environment() -> HashMap<String, String> {
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
+
+/// How long the end of this program waits for the server and the downloads of the group `voice` to end.
+const LAST_VOICE: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

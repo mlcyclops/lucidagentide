@@ -14,9 +14,9 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
 | `desktop/settings_store.ts` (`settingsFile`) | `c4ed1314673dcfa6d0ba36cad736141d93b5bd7a` | `c7fbd4fe` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `694478da8b353300d9d201061fa3f228c515138b` | `a5f9f4d6` |
-| `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `7af581236c76dbd732081426bc68ffa4b1c55a30` | `c7fbd4fe` |
+| `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `67c42ffd8e491aceccf65da40fe29ba0240f37cc` | checked against `e8f7b1684` |
 | `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
-| `desktop/lean_start.ts` (the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
+| `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -78,29 +78,98 @@ a group in use that this program holds.
 
 ## The group `voice`
 
-Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
-`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`.
-`/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
+The built-in table gives it to this program. It answers `/api/whisper/status`, `POST /api/whisper/install`, `start`,
+`stop` and `remove`, with the answers of `desktop/dev.ts`, and is the writer of the files under `~/.omp/whisper` and
+`~/.omp/whistle`. `/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write
+`lucid-gui.json`.
 
-The group cannot move yet, because of the server. The TypeScript engine starts a whisper-server for a lent
-`/api/transcribe` although it gave the group up (`whisperOnDemand` in `desktop/dev.ts`; `mustOwn` guards the download
-of a model there, not the start of the server), and `stop` here does not reach that server.
+Every front door on a data folder may own the group at once, each with a server and a port of its own. They share the
+two folders: the pinned server is staged into `~/.omp/whisper` under the lock `whisper-server` of that folder and a
+model is downloaded under `whisper-model`, so of two that want one file the second waits and then finds it whole. A
+Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
+leaves the group to its own engine for that run. In the other order, a TypeScript engine that was given no owners (the
+Electron app) and starts while a front door runs on the folder does not start: its message says to quit every LUCID
+that uses the folder.
 
 | Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|
 | `GET /api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
 
-What a start does not do here, and the TypeScript engine does:
+The TypeScript engine starts no server while this program owns `voice` (its start line has no `whisperIdleMs`), and it
+cannot fetch Whistle's files (`mustOwn`). For a request with the UI token the front door does both, whoever owns the
+route:
 
-- It does not point the STT at the server (`setSttUrl`): that is a write of `lucid-gui.json`. The log says so.
-- The server is not started at this program's start, nor for the first clip and stopped when idle
-  (`docs/parity/lean-start.md`): both belong to `/api/transcribe`.
+| Request | What the front door does |
+|---|---|
+| `POST /api/transcribe` | Before it passes the request on: the server up, when the settings ask for the managed one (`transcribeClip`), or Whistle's files for the provider `whistle`. The server counts as used until the answer is through. One that does not come up does not hold the clip back: the engine says what is wrong. |
+| `POST /api/creator/align`, `POST /api/creator/probe` | In the Creator build, before it passes the request on: Whistle's files, for a probe only when Whistle is among the probed. |
+| `POST /api/collab/start`, `stop` | After the answer it asks `GET /api/collab/status`, then once a minute while guests may drive the share. Meanwhile the server is started, or Whistle's files fetched, and the server is not stopped for being idle while the settings ask for it: a guest's clip reaches the engine over the relay and not through this program. |
 
-The server this program started ends with it, on a stop signal, the end of its parent or an error; a start under way
-then is waited for and ended, and no new one begins. A relative `LUCID_WHISPER_BIN` is read from the TypeScript
-engine's folder, its working folder. Downloads use the system `curl` (HTTPS only, `~/.curlrc` not read), and memory
-comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
-413 and one that stands still with 408, as for requests that are passed on.
+Whistle's files are fetched into `~/.omp/whistle` when none of the folders the engine looks in has them. One fetch runs
+at a time, and every request that needs the files meanwhile waits for it, 45 seconds at most, as a clip does for the
+server.
+
+Before each start of the TypeScript engine `Voice` is told whose the group is (`OldEngine::starting`):
+
+- **The group comes to this program:** the servers that ended engines left are ended, and the model a clip will need is
+  fetched, as `desktop/dev.ts` does when its start line has an idle time.
+- **It goes to the other engine, or this program ends:** the servers this program started are stopped, and starts and
+  downloads under way are ended. The release waits for each server to end, kills one that takes 2 seconds (Windows: the
+  ask already ends it), and only then does that engine start and are the group's locks let go (`OwnerSwitch::left`; at
+  the end of the program `main` holds them until then). A server that was found on the port is left alone.
+- The port is the one the TypeScript engine is given: `LUCID_WHISPER_PORT` of this program, or a free one while another
+  LUCID has that port.
+
+Only the owner of the group starts a server or writes its files. Until this program holds the group's lock the front
+door passes its routes on.
+
+A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
+already, and answers with the reason when their owner does not confirm. The server is then up all the same, until it is
+idle, and a clip asks for the change again. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
+is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
+the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
+`GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for
+requests that are passed on.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- The routes of the group that are not lent get 409 `not_owner`.
+- It answers the lent routes, and with them transcribes the microphone's clips. A phone's clip over the relay is
+  transcribed there too. Both post to the STT URL of the settings.
+- It runs Whistle from the files it finds, and fetches none (`mustOwn`).
+- It reads the voice settings and writes them, which belong to the group `settings`.
+
+Way back: `--owners` with `{"voice": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends
+with a message and does not start: its engine finds a group in use that this program holds.
+
+`bun native/crates/lucid-engine/tests/real_voice.ts` (its first lines say how) shows all of this with the real engine.
+
+Where this differs from `desktop/dev.ts`:
+
+- One install or start runs at a time, so two never write one part file. A later one waits, also for the download or
+  staging of another front door, and gives the wait up when the group goes to the other engine.
+- A TypeScript engine on another data folder, such as the Electron app's, fetches into `~/.omp` without these locks, as
+  two such engines do among themselves.
+- After a change of the settings that was not confirmed, the next clip that finds the server asks for it again.
+- While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
+  changing.
+- The server is this program's, so it stays when the TypeScript engine alone starts again.
+- A settings file that cannot be read asks for no server.
+- A share that may edit (`Voice::keep_up`) is not carried over to a group that comes back: the restart ends the share.
+- The server for a guest's clips starts with a share that guests may drive and stays up while it is on; `dev.ts`
+  starts it for the first clip. A share tries once: after a start or a fetch that failed, or a server that ended, a
+  guest's clips find none until a clip through the front door or another share brings it.
+- A fetch of Whistle's files that failed is tried again by the next request that needs them; `dev.ts` tries once per
+  engine run. Why it failed is in this program's log only: the engine, asked next, may not fetch either and answers
+  that `voice` is the Rust engine's.
+- A probe whose body is over 4 KiB or of unknown length is passed on unread, and nothing is fetched for it.
 
 ## The group `skills`
 
@@ -257,6 +326,17 @@ differ.
 Writes are compared by the tests: `src/usage/differential.rs` runs this module and the TypeScript on the same
 generated files and compares answers and files byte for byte.
 
+## Whisper on demand
+
+`src/voice/on_demand.rs` has two inputs that `WhisperOnDemand` in the TypeScript does not: `keep_up(true)` holds off
+the idle stop while a share that may edit is active, and `released()`, for the group going to the other engine, ends a
+start under way, lets no new one begin and disarms the idle stop, for good. A group that comes back gets a new one.
+A server that comes up after every clip is gone and the idle wait has ended is stopped after the idle time; the
+TypeScript leaves it running until the next clip.
+
+Its test compares every call with the TypeScript's and the time of it. Clips that one start lets go on at the same
+moment are compared without regard to their order, which the two runtimes do not share.
+
 ## Switching
 
 The table is built into the program. `--owners FILE` names a JSON object from group to owner that counts before it, so
@@ -266,5 +346,6 @@ the same owners.
 ## Tests
 
 `cargo test -p lucid-engine` needs `bun`, `git` and `python3` on the PATH and no installed packages: the tests that run
-TypeScript replace the DuckDB module with an empty one. `tests/skills_live.rs` compares the group `skills` with the real
-`desktop/dev.ts` and runs by hand (its head says how).
+TypeScript replace the DuckDB module with an empty one. The ignored tests start the real engine and need the packages:
+`tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
+the head of each says how to run it.

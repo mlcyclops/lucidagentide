@@ -614,12 +614,35 @@ fn packed_branch(line: &str) -> Option<(&str, &str)> {
         .then_some((name, id))
 }
 
+/// A part of a repository's refs could not be read, so no list of its branches can be given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "there is nothing to tell apart")]
+pub struct UnreadRefs;
+
+impl fmt::Display for UnreadRefs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the branches could not be read")
+    }
+}
+
+impl std::error::Error for UnreadRefs {}
+
 /// The commit of every local and remote-tracking branch, from the loose ref files and `packed-refs`
 /// (not for a reftable repository), each once, in the order of the branch names. Only regular files
 /// in folders that lie in `common` are read, and only object ids are returned.
-pub fn branch_tips(common: &Path) -> Vec<String> {
-    let mut tips: BTreeMap<String, String> = read(&common.join("packed-refs"))
-        .unwrap_or_default()
+///
+/// # Errors
+///
+/// [`UnreadRefs`] when a ref folder or file is left unread, a folder outside `common` included: what
+/// `packed-refs` says of its branches could be outdated.
+pub fn branch_tips(common: &Path) -> Result<Vec<String>, UnreadRefs> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let packed = match read_text(&common.join("packed-refs"), MAX_GIT_FILE) {
+        Ok(text) => text,
+        Err(e) if gone(&e) => String::new(),
+        Err(_) => return Err(UnreadRefs),
+    };
+    let mut tips: BTreeMap<String, String> = packed
         .split('\n')
         .filter_map(packed_branch)
         .map(|(name, id)| (name.to_owned(), id.to_owned()))
@@ -633,32 +656,48 @@ pub fn branch_tips(common: &Path) -> Vec<String> {
         (refs.join("remotes"), "refs/remotes".to_owned()),
     ];
     while let Some((folder, name)) = folders.pop() {
-        let Ok(real) = fs::canonicalize(&folder) else {
-            continue;
+        let real = match fs::canonicalize(&folder) {
+            Ok(real) => real,
+            Err(e) if gone(&e) => continue,
+            Err(_) => return Err(UnreadRefs),
         };
-        if !inside.as_ref().is_some_and(|dir| real.starts_with(dir)) || !listed.insert(real) {
+        if !inside.as_ref().is_some_and(|dir| real.starts_with(dir)) {
+            return Err(UnreadRefs);
+        }
+        if !listed.insert(real) {
+            // Read under another name: what is packed under this one would stay as it is.
+            let under = format!("{name}/");
+            if tips
+                .range(under.clone()..)
+                .next()
+                .is_some_and(|(packed, _)| packed.starts_with(&under))
+            {
+                return Err(UnreadRefs);
+            }
             continue;
         }
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
+        for entry in fs::read_dir(&folder).map_err(|_| UnreadRefs)? {
+            let entry = entry.map_err(|_| UnreadRefs)?;
+            let kind = entry.file_type().map_err(|_| UnreadRefs)?;
             let path = entry.path();
             let name = format!("{name}/{}", entry.file_name().to_string_lossy());
             if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
                 folders.push((path, name));
-            } else if kind.is_file()
-                && let Some(text) = read(&path)
-                && is_sha(js_trim(&text))
-            {
-                tips.insert(name, js_trim(&text).to_owned());
+            } else if kind.is_file() {
+                let text = read(&path).ok_or(UnreadRefs)?;
+                if is_sha(js_trim(&text)) {
+                    tips.insert(name, js_trim(&text).to_owned());
+                }
+            } else if path.exists() {
+                return Err(UnreadRefs);
             }
         }
     }
     let mut seen = BTreeSet::new();
-    tips.into_values()
+    Ok(tips
+        .into_values()
         .filter(|id| seen.insert(id.clone()))
-        .collect()
+        .collect())
 }
 
 /// A repo's view from its files alone. `None` when `root` is not a work tree root with a readable

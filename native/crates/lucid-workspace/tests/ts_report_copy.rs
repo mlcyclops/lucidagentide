@@ -580,6 +580,72 @@ fn char_report_copy_a_copy_another_process_fetches_into_is_left_to_it() {
 }
 
 #[test]
+fn char_report_copy_a_lock_path_that_is_a_link_is_refused_and_its_target_left_alone() {
+    for plant in ["lock file", "lock file to nothing", "locks folder"] {
+        let s = start_folder("rc-planted");
+        let copies = s.data.join("report-copies");
+        let name = copy_folder_name('a');
+        folder_with(&copies.join(&name), &format!("{FORMAT}[x]\n\ty = z\n"));
+        let (mine, absent, elsewhere) = (
+            s.top.join("mine"),
+            s.top.join("absent"),
+            s.top.join("elsewhere"),
+        );
+        fs::write(&mine, "mine\n").unwrap();
+        fs::set_permissions(&mine, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::create_dir(&elsewhere).unwrap();
+        let lock = copies.join("locks").join(name.replace(".git", ".lock"));
+        if plant == "locks folder" {
+            symlink(&elsewhere, copies.join("locks")).unwrap();
+        } else {
+            fs::create_dir(copies.join("locks")).unwrap();
+            symlink(if plant == "lock file" { &mine } else { &absent }, &lock).unwrap();
+        }
+        // The engine's start without a data folder, a report, and the start of one with its own.
+        let without = ReportCopies::new(None, &s.data);
+        without.clean_copies(Duration::ZERO);
+        without.prune_copies(&HashSet::new(), SystemTime::now());
+        let refused = without
+            .with_copy(&name, Duration::from_millis(100), |_| {})
+            .expect_err(plant);
+        assert_eq!(refused.to_string(), "the lock path is a link", "{plant}");
+        ReportCopies::new(Some(&s.app), &s.data).remove_old_copies();
+        let mode = fs::metadata(&mine).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644, "{plant}");
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "mine\n", "{plant}");
+        assert!(!absent.exists(), "{plant}");
+        assert_eq!(names(&elsewhere), Vec::<String>::new(), "{plant}");
+    }
+}
+
+#[test]
+fn char_report_copy_a_copy_a_holder_left_unclean_gets_its_second_look() {
+    let t = Tmp::new("rc-second-look");
+    let copies = ReportCopies::new(None, t.path());
+    let holder = ReportCopies::new(None, t.path());
+    let name = copy_folder_name('a');
+    let config = copies.dir().join(&name).join("config");
+    let dirty = format!("{FORMAT}[x]\n\ty = z\n");
+    holder
+        .with_copy(&name, COPY_WAIT, |dir| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(&config, &dirty).unwrap();
+            assert!(
+                copies.clean_copies(Duration::from_millis(200)),
+                "one is left"
+            );
+            assert_eq!(fs::read_to_string(&config).unwrap(), dirty, "it is held");
+        })
+        .unwrap();
+    // Let go without cleaning, as a holder that was killed leaves it.
+    let end = Instant::now() + Duration::from_secs(10);
+    while copies.clean_copies(Duration::from_millis(200)) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(fs::read_to_string(&config).unwrap(), FORMAT);
+}
+
+#[test]
 fn char_report_copy_a_pipe_under_a_copys_name_is_pruned() {
     let t = Tmp::new("rc-fifo");
     let copies = ReportCopies::new(None, t.path());
@@ -651,6 +717,7 @@ fn ts_report_copy_dates_loose_packed_remote_only_worktree_and_refused_repositori
             common.join(".git")
         };
         let stdin: String = branch_tips(&common)
+            .expect("the refs are read")
             .iter()
             .flat_map(|t| [t.clone(), "\n".to_owned()])
             .collect();

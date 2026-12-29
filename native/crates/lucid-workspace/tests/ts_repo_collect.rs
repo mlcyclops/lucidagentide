@@ -775,6 +775,72 @@ fn char_repo_collect_no_git_fetches_missing_objects_on_its_own() {
     assert!(reads > 3, "{all}");
 }
 
+/// After a fetch the origin's branches are read from LUCID's copy, so one the user's repository lost
+/// is no gap; a local one still is.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_after_a_fetch_only_local_lost_branches_are_named() {
+    let t = Tmp::new("lost-origin");
+    let work = with_origin(&t);
+    let refs = Path::new(&work).join(".git/refs");
+    let mut lost = Vec::new();
+    for name in ["heads/gone", "remotes/origin/gone"] {
+        git(&work, &["checkout", "-q", "-b", "side", "main"]);
+        commit(&work, "s.txt", lost.len() + 1, name, 0);
+        git(&work, &["update-ref", &format!("refs/{name}"), "side"]);
+        lost.push(std::fs::read_to_string(refs.join("heads/side")).unwrap());
+        git(&work, &["checkout", "-q", "main"]);
+        git(&work, &["branch", "-q", "-D", "side"]);
+    }
+    for id in lost {
+        let (folder, file) = id.trim().split_at(2);
+        std::fs::remove_file(
+            Path::new(&work)
+                .join(".git/objects")
+                .join(folder)
+                .join(file),
+        )
+        .unwrap();
+    }
+    let named = |want| {
+        let gaps = collect(&Fake::default(), &work, want).gaps;
+        gaps.into_iter().map(|g| g.text).collect::<Vec<_>>()
+    };
+    let local = "the branch gone: its newest commit is missing";
+    assert_eq!(named(Want::Fetch), [local]);
+    assert_eq!(
+        named(Want::History),
+        [
+            local,
+            "the branch origin/gone: its newest commit is missing"
+        ]
+    );
+}
+
+/// A ref the files cannot give is said, never left out as if the repository had no such branch.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_refs_that_cannot_be_read_are_said() {
+    let t = Tmp::new("unread-refs");
+    let work = repo(&t, "work");
+    commit(&work, "a", 1, "init", 0);
+    let main = Path::new(&work).join(".git/refs/heads/main");
+    let kept = t.path().join("main");
+    std::fs::rename(&main, &kept).unwrap();
+    std::os::unix::fs::symlink(&kept, &main).unwrap();
+    let host = Fake {
+        workspace: work.clone(),
+        ..Fake::default()
+    };
+    let activity = collect(&host, &work, Want::History);
+    let annex =
+        render_repo_activity_annex(std::slice::from_ref(&activity), AnnexOptions::default());
+    assert!(annex.contains("_Could not read its branches_"), "{annex}");
+    assert!(!annex.contains("No recent commits"), "{annex}");
+    // The picker has no date for it.
+    assert_eq!(list_report_repos(&host)[0].last_active, 0);
+}
+
 /// A partial clone lacks objects itself, so the reads of LUCID's copy borrow none of its.
 #[cfg(unix)]
 #[test]

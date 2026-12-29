@@ -425,25 +425,6 @@ mod real {
         fn ended(&mut self) {}
     }
 
-    /// `supervise` in a task of its own, which holds what it borrows, until `stopped`.
-    fn supervised(
-        command: EngineCommand,
-        what: HandOver,
-        sockets: SocketFolder,
-        mut switch: OwnerSwitch,
-        state: watch::Sender<EngineState>,
-        stopped: oneshot::Receiver<()>,
-    ) -> JoinHandle<Result<(), String>> {
-        tokio::spawn(async move {
-            let stop = async {
-                let _ = stopped.await;
-            };
-            let first = FirstStart::GiveUp;
-            let (old, switch) = (&mut Alone, &mut switch);
-            supervise(command, first, what, sockets, old, switch, state, stop).await
-        })
-    }
-
     struct Real {
         link: SettingsLink,
         file: PathBuf,
@@ -457,6 +438,7 @@ mod real {
     }
 
     impl Real {
+        #[expect(clippy::too_many_lines, reason = "one setup, read from top to bottom")]
         async fn start() -> Self {
             common::limit_run();
             let folder = Folder::new();
@@ -519,10 +501,25 @@ mod real {
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
             let (wanted, owners) = watch::channel(OwnerTable::embedded());
-            let (switch, _served) = OwnerSwitch::new(&data, owners);
+            let (mut switch, _served) = OwnerSwitch::new(&data, owners);
             let (state, seen) = watch::channel(EngineState::Down("it is starting".to_owned()));
             let (stop, stopped) = oneshot::channel();
-            let run = supervised(command, what, sockets, switch, state, stopped);
+            let run = tokio::spawn(async move {
+                let stop = async {
+                    let _ = stopped.await;
+                };
+                supervise(
+                    command,
+                    FirstStart::GiveUp,
+                    what,
+                    sockets,
+                    &mut Alone,
+                    &mut switch,
+                    state,
+                    stop,
+                )
+                .await
+            });
             let path = settings_file(&home, &repo(), |name| {
                 let value = &vars.iter().find(|(n, _)| *n == name)?.1;
                 Some(value.clone())

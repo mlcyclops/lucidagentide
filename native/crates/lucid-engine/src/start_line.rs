@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::engine::HandOver;
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
+use crate::voice;
 
 /// Announces the line: `stdin`.
 pub const ANNOUNCED: &str = "LUCID_ENGINE_HANDOFF";
@@ -145,7 +146,7 @@ fn credentials(all: &Map<String, Value>) -> BTreeMap<String, String> {
 
 /// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes
 /// (`docs/parity/lean-start.md`).
-const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
+pub(crate) const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,7 +163,9 @@ struct Line<'a> {
     engine_socket: &'a Path,
     engine_secret: &'a str,
     omp_idle_ms: u32,
-    whisper_idle_ms: u32,
+    /// Absent while this program owns `voice`: with it the engine would start a server for a clip it is lent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    whisper_idle_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_token: Option<&'a str>,
     owners: BTreeMap<&'a str, Owner>,
@@ -186,7 +189,7 @@ pub(crate) fn write(
         engine_socket: socket,
         engine_secret: secret.expose(),
         omp_idle_ms: IDLE_STOP_MS,
-        whisper_idle_ms: IDLE_STOP_MS,
+        whisper_idle_ms: (!voice::owned(owners)).then_some(IDLE_STOP_MS),
         internal_token: what.internal_token.as_deref(),
         owners: owners
             .groups()
@@ -278,6 +281,25 @@ mod tests {
             written += 1;
         }
         assert!(taken > 5 && refused > 10 && written > 0);
+    }
+
+    #[test]
+    fn the_engine_gets_no_time_for_whisper_while_this_program_owns_voice() {
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+            internal_token: None,
+            told: Told::default(),
+        };
+        for (owner, has) in [("typescript", true), ("rust", false)] {
+            let table = OwnerTable::embedded()
+                .with_owners(&format!(r#"{{ "voice": "{owner}" }}"#))
+                .expect("a table");
+            let line = write(&what, Path::new("s"), &Secret::given("x"), &table).expect("a line");
+            let line: Value = serde_json::from_slice(&line).expect("JSON");
+            assert_eq!(line.get("whisperIdleMs").is_some(), has, "{owner}");
+            assert_eq!(line["ompIdleMs"], IDLE_STOP_MS, "{owner}");
+        }
     }
 
     #[test]

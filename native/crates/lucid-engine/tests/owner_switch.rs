@@ -145,8 +145,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the two shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str =
-    r#"{ "incidents": "typescript", "usage": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
@@ -459,8 +458,9 @@ const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
 const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
 /// The way back for the group `usage`.
 const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
-/// Both of them.
-const BOTH_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript" }"#;
+/// All shared groups in TypeScript.
+const BOTH_BACK: &str =
+    r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {

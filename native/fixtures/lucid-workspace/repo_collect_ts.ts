@@ -12,5 +12,6 @@ const { selection, options } = JSON.parse(process.argv[2]!);
 const events: unknown[] = [];
 const acts = await collectRepoActivity(selection, options, (e) => { events.push(e); });
 const listed = await listReportRepos();
-process.stdout.write(`\nRESULT ${JSON.stringify({ acts, events, listed })}\n`);
+// Awaited: `process.exit` cuts a `process.stdout.write` that a pipe has not taken yet.
+await Bun.write(Bun.stdout, `\nRESULT ${JSON.stringify({ acts, events, listed })}\n`);
 process.exit(0);

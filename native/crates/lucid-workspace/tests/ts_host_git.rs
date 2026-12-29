@@ -727,6 +727,87 @@ fn char_host_git_objects_borrowed_from_outside_the_repository_are_refused() {
 
 #[cfg(unix)]
 #[test]
+fn char_host_git_a_git_folder_that_names_another_common_folder_is_refused() {
+    let t = Tmp::new("hg-common");
+    let other = repo(t.path(), "other");
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+    let lib = repo(t.path(), "lib");
+    let d = repo(t.path(), "r");
+    git(&d, &["submodule", "add", "-q", &slashed(&lib), "sub"]);
+    let linked = t.path().join("linked");
+    git(&d, &["worktree", "add", "-q", &slashed(&linked)]);
+    let lane = t.path().join("r.lucid-worktrees/one");
+    git(&d, &["worktree", "add", "-q", &slashed(&lane)]);
+    let h = host(t.path());
+    for dir in [&d, &d.join("sub"), &linked, &lane] {
+        let r = run(&h, dir, &["log", "--format=%s"]);
+        assert!(r.ok, "{}: {:?} {}", dir.display(), r.refused, r.err);
+    }
+    let log = |dir: &Path| run(&h, dir, &["log", "--all", "--format=%s"]);
+    let refused = |r: HostGitResult| {
+        assert!(!r.ok && !r.out.contains("theirs"), "{}", r.out);
+        assert!(
+            r.refused
+                .as_deref()
+                .is_some_and(|w| w.contains("commondir")),
+            "{:?}",
+            r.refused
+        );
+    };
+    let common = slashed(&other.join(".git"));
+    for text in [common.as_str(), "../../other/.git", "."] {
+        fs::write(d.join(".git/commondir"), format!("{text}\n")).expect("written");
+        refused(log(&d));
+    }
+    // The same folder reached through a link.
+    fs::write(d.join(".git/commondir"), format!("{common}\n")).expect("written");
+    fs::rename(d.join(".git"), d.join("kept")).expect("moved");
+    std::os::unix::fs::symlink(d.join("kept"), d.join(".git")).expect("linked");
+    refused(log(&d));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_host_git_own_git_reads_no_objects_borrowed_from_outside() {
+    let t = Tmp::new("hg-own-borrow");
+    let other = repo(t.path(), "other");
+    let id = commit_file(&other);
+    let d = repo(t.path(), "r");
+    let own = t.path().join("own");
+    fs::create_dir_all(&own).expect("folder");
+    git(&own, &["init", "-q", "--bare", "."]);
+    let h = host(t.path());
+    let read = || {
+        h.own_git(
+            &own,
+            &["cat-file", "-p", &id],
+            &OwnGitOptions {
+                objects: Some(&d.join(".git/objects")),
+                ..OwnGitOptions::default()
+            },
+        )
+    };
+    let list = d.join(".git/objects/info/alternates");
+    fs::write(&list, slashed(&other.join(".git/objects"))).expect("written");
+    let r = read();
+    assert!(!r.ok && r.out.is_empty(), "{}", r.out);
+    assert!(
+        r.refused
+            .as_deref()
+            .is_some_and(|w| w.contains("alternates")),
+        "{:?}",
+        r.refused
+    );
+    // Its own folders are read.
+    let more = d.join(".git/more/objects/info");
+    fs::create_dir_all(&more).expect("made");
+    fs::write(&list, "../more/objects\n").expect("written");
+    let r = read();
+    assert_eq!(r.refused, None);
+}
+
+#[cfg(unix)]
+#[test]
 fn char_host_git_a_lazy_fetch_asks_for_no_password() {
     let t = Tmp::new("hg-ask");
     let d = repo(t.path(), "r");
@@ -854,5 +935,37 @@ fn char_host_git_a_folder_name_is_taken_as_git_prints_it() {
             .is_some_and(|w| w.contains("line break")),
         "{:?}",
         r.refused
+    );
+}
+
+/// The `commondir` file is there while git looks for the repository and gone when the check comes.
+#[cfg(unix)]
+#[test]
+fn char_host_git_the_common_folder_git_found_must_be_the_git_folder() {
+    let t = Tmp::new("hg-common-found");
+    let other = repo(t.path(), "other");
+    commit_file(&other);
+    let d = repo(t.path(), "r");
+    let redirect = d.join(".git/commondir");
+    fs::write(&redirect, format!("{}\n", slashed(&other.join(".git")))).expect("written");
+    let wrapper = t.path().join("git-wrapper");
+    let mut h = host(t.path());
+    script(
+        &wrapper,
+        &format!(
+            "'{}' \"$@\"; code=$?\ncase \"$*\" in *--git-common-dir*) rm -f '{}' ;; esac\nexit $code",
+            h.git.display(),
+            redirect.display()
+        ),
+    );
+    h.git = wrapper;
+    let r = h.run(&d, &["log", "--all"], &HostGitOptions::default());
+    assert!(!redirect.exists(), "the wrapper took the file away");
+    assert!(
+        r.refused
+            .as_deref()
+            .is_some_and(|w| w.contains("commondir")),
+        "{r:?} {}",
+        r.out
     );
 }

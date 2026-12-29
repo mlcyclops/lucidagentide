@@ -204,4 +204,4 @@ const script = buildPodcastScript(cases[0]!.out.update, "developer");
 const scriptOnly = { in: script, out: await new ScriptOnlyBackend().synthesize(script) };
 
 // A string cut inside a surrogate pair goes out as UTF-8, where the lone half is U+FFFD.
-process.stdout.write(JSON.stringify({ docs, parsed, cases, merges, speech, git, scriptOnly }, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)));
+await Bun.write(Bun.stdout, JSON.stringify({ docs, parsed, cases, merges, speech, git, scriptOnly }, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)));

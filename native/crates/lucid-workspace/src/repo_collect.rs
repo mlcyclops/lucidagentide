@@ -36,7 +36,7 @@ use crate::repo_activity::{
     first_units, parse_remote_url, plain_reason, remote_address,
 };
 use crate::repo_fs::{
-    Alias, GitConfigEntry, RepoOrigin, alias_rule, branch_tips, global_config_paths,
+    Alias, GitConfigEntry, RepoOrigin, UnreadRefs, alias_rule, branch_tips, global_config_paths,
     read_repo_origin,
 };
 use crate::report_copy::{COPY_WAIT, Fetch, ObjectFormat, ReportCopies, copy_name, user_settings};
@@ -719,9 +719,15 @@ pub fn window_diff(git: &HostGit, repo: &str, since: &str) -> Result<(String, St
     Ok((diff("--numstat")?, diff("--name-status")?))
 }
 
-/// Unix seconds of the newest commit on any branch; 0 if unknown. The branch tips come from the ref
-/// files and one git call dates them through an empty repository of LUCID's, so the repository's own
-/// config is never read. The two storage formats that cannot be read that way go through host git.
+/// [`branch_tips`], asked again when it fails: a ref git is writing can be unreadable for a moment.
+fn tips_of(common: &Path) -> Result<Vec<String>, UnreadRefs> {
+    branch_tips(common).or_else(|UnreadRefs| branch_tips(common))
+}
+
+/// Unix seconds of the newest commit on any branch; 0 if unknown, as when the ref files cannot be
+/// read. The branch tips come from the ref files and one git call dates them through an empty
+/// repository of LUCID's, so the repository's own config is never read. The two storage formats that
+/// cannot be read that way go through host git.
 fn last_commit_epoch(git: &HostGit, copies: &ReportCopies, repo: &str, origin: &RepoOrigin) -> u64 {
     if origin.reftable || origin.sha256 {
         let read = |args: &[&str], stdin: Option<&str>| user_git(git, repo, args, stdin);
@@ -729,7 +735,9 @@ fn last_commit_epoch(git: &HostGit, copies: &ReportCopies, repo: &str, origin: &
         let newest = branches.refs.iter().map(|b| b.date).max().unwrap_or(0);
         return u64::try_from(newest).unwrap_or(0);
     }
-    let tips = branch_tips(&origin.common);
+    let Ok(tips) = tips_of(&origin.common) else {
+        return 0;
+    };
     if tips.is_empty() {
         return 0;
     }
@@ -1052,6 +1060,13 @@ impl ReportCollector {
         let (shown, address) = origin_address(&origin.raw_url, user);
         let remote = parse_remote_url(&shown);
         raw.remote_url = shown;
+        // git passes over refs it cannot read without a word, so an empty list would say "none".
+        if !origin.reftable && tips_of(&origin.common).is_err() {
+            raw.gaps.push(RepoGap {
+                what: GapKind::Branches,
+                text: "its branches".to_owned(),
+            });
+        }
 
         // The origin's branches: fetched into LUCID's copy (opt-in), else as the user last fetched
         // them.

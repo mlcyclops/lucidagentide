@@ -288,7 +288,7 @@ pub async fn supervise(
         let free = waited.is_ok();
         let settled = match waited {
             Ok(()) => tokio::select! {
-                settled = owners.settle(&mut hold) => settled,
+                settled = next_owners(owners, old, &mut hold) => settled,
                 () = &mut stop => return Ok(()),
             },
             Err(reason) => Err(reason),
@@ -369,6 +369,19 @@ pub async fn supervise(
         }
         pause = (pause * 2).min(LONGEST_PAUSE);
     }
+}
+
+/// The owners of the next start of the engine. What this program gives up with them has ended when this returns, and
+/// only then are the locks of those groups let go.
+async fn next_owners(
+    owners: &mut OwnerSwitch,
+    old: &mut impl OldEngine,
+    hold: &mut Option<Hold>,
+) -> Result<OwnerTable, String> {
+    let table = owners.settle(hold).await?;
+    old.starting(&table).await;
+    owners.left();
+    Ok(table)
 }
 
 /// Waits until no other engine is in the way, or gives the reason why it stopped waiting.

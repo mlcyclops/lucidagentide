@@ -8,6 +8,8 @@ mod common;
 
 use common::Tmp;
 use lucid_workspace::repo_fs::*;
+#[cfg(unix)]
+use std::fs;
 
 const A: &str = "1111111111111111111111111111111111111111";
 const B: &str = "2222222222222222222222222222222222222222";
@@ -98,38 +100,61 @@ fn char_repo_fs_branch_tips_are_the_loose_and_packed_branches_each_once() {
     t.write("g/refs/heads/deep/er", &format!("{C}\n"));
     t.write("g/refs/remotes/o/main", "ref: refs/heads/old\n");
     t.write("g/refs/tags/v2", &format!("{A}\n"));
-    assert_eq!(branch_tips(&t.path().join("g")), [C, B]);
-    assert_eq!(branch_tips(&t.path().join("nothing")), Vec::<String>::new());
+    assert_eq!(branch_tips(&t.path().join("g")).expect("read"), [C, B]);
+    assert_eq!(branch_tips(&t.path().join("nothing")), Ok(Vec::new()));
 }
 
 #[cfg(unix)]
 #[test]
-fn char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file() {
+fn char_repo_fs_branch_tips_follow_a_linked_folder_once() {
     use std::os::unix::fs::symlink;
     let t = Tmp::new("fs-tips-link");
     t.write("g/shared/b", &format!("{A}\n"));
-    t.write("file", &format!("{B}\n"));
     t.mkdir("g/refs/heads");
     let heads = t.path().join("g/refs/heads");
     symlink(t.path().join("g/shared"), heads.join("dir")).expect("linked");
-    symlink(t.path().join("file"), heads.join("file")).expect("linked");
     // Links back to the folder itself: a walk that followed each would not end.
     symlink(&heads, heads.join("loop1")).expect("linked");
     symlink(&heads, heads.join("loop2")).expect("linked");
-    assert_eq!(branch_tips(&t.path().join("g")), [A]);
+    assert_eq!(branch_tips(&t.path().join("g")).expect("read"), [A]);
 }
 
 #[cfg(unix)]
 #[test]
-fn char_repo_fs_branch_tips_come_only_from_folders_in_the_git_dir() {
+fn char_repo_fs_branch_tips_are_not_given_when_a_ref_folder_lies_outside_the_git_dir() {
     use std::os::unix::fs::symlink;
     let t = Tmp::new("fs-tips-out");
-    t.write("outside/b", &format!("{A}\n"));
-    t.write("g/refs/heads/main", &format!("{B}\n"));
-    symlink(t.path().join("outside"), t.path().join("g/refs/heads/dir")).expect("linked");
-    symlink(t.path().join("outside"), t.path().join("g/refs/remotes")).expect("linked");
-    assert_eq!(branch_tips(&t.path().join("g")), [B]);
+    // `main` was packed at A and has since moved to B.
+    t.write("g/packed-refs", &format!("{A} refs/heads/main\n"));
+    t.write("refs/heads/main", &format!("{B}\n"));
+    symlink(t.path().join("refs"), t.path().join("g/refs")).expect("linked");
+    assert_eq!(branch_tips(&t.path().join("g")), Err(UnreadRefs));
     // A git dir reached through a link holds its own folders.
-    symlink(t.path().join("g"), t.path().join("to-g")).expect("linked");
-    assert_eq!(branch_tips(&t.path().join("to-g")), [B]);
+    t.write("own/refs/heads/main", &format!("{B}\n"));
+    symlink(t.path().join("own"), t.path().join("to-own")).expect("linked");
+    assert_eq!(branch_tips(&t.path().join("to-own")).expect("read"), [B]);
+    // So is a ref folder below `refs`, and a linked file that stands for a packed branch.
+    symlink(t.path().join("refs"), t.path().join("own/refs/remotes")).expect("linked");
+    assert_eq!(branch_tips(&t.path().join("own")), Err(UnreadRefs));
+    fs::remove_file(t.path().join("own/refs/remotes")).expect("removed");
+    t.write("own/packed-refs", &format!("{A} refs/heads/linked\n"));
+    t.write("moved", &format!("{C}\n"));
+    symlink(
+        t.path().join("moved"),
+        t.path().join("own/refs/heads/linked"),
+    )
+    .expect("linked");
+    assert_eq!(branch_tips(&t.path().join("own")), Err(UnreadRefs));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_fs_branch_tips_are_not_given_for_a_linked_branch_file() {
+    let t = Tmp::new("fs-tips-file");
+    t.write("file", &format!("{B}\n"));
+    t.mkdir("g/refs/heads");
+    // The only branch, not packed: git reads it, so "no branches" would be wrong.
+    std::os::unix::fs::symlink(t.path().join("file"), t.path().join("g/refs/heads/main"))
+        .expect("linked");
+    assert_eq!(branch_tips(&t.path().join("g")), Err(UnreadRefs));
 }

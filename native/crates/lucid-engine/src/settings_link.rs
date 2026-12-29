@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
@@ -19,11 +19,12 @@ use hyper::client::conn::http1;
 use hyper::{Request, header};
 use hyper_util::rt::TokioIo;
 use lucid_base::port_guard::HealthVerdict;
+use lucid_settings::FileError;
 use lucid_settings::change::Object;
 use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{ROUTE, TOKEN_HEADER};
 use lucid_settings::registry::NOTES;
-use lucid_settings::sender::{Delivery, NotSaved, Sender, Transport};
+use lucid_settings::sender::{Delivery, NotSaved, Reader, Sender, Transport};
 use lucid_settings::settings::SaveError;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use tokio::runtime::Handle;
@@ -59,6 +60,8 @@ pub struct SettingsLink {
     /// Opened at the first change: the owner has started then and has repaired a damaged file. Held for the whole of a
     /// change.
     sender: Arc<Mutex<Option<Sender>>>,
+    /// For a look that does not wait for a change under way. Opened at the first one.
+    reader: Arc<std::sync::Mutex<Option<Reader>>>,
 }
 
 /// Its token is never printed.
@@ -79,9 +82,28 @@ impl SettingsLink {
             owner: Owner {
                 engine,
                 token: token.into(),
+                unwanted: Arc::default(),
             },
             sender: Arc::default(),
+            reader: Arc::default(),
         }
+    }
+
+    /// The settings as they are in the file, without their secrets. Blocks.
+    ///
+    /// # Errors
+    /// The file cannot be read.
+    pub fn values(&self) -> Result<Object, FileError> {
+        let mut reader = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
+        let reader = match &mut *reader {
+            Some(open) => open,
+            none => none.insert(Reader::open(
+                &*self.file,
+                Arc::new(NoVault),
+                Arc::new(|line: &str| log(format_args!("settings: {line}"))),
+            )?),
+        };
+        Ok(reader.load()?.values)
     }
 
     /// Makes `edit` on the settings as they are in the file, sends the owner what that changed and waits until it has
@@ -96,7 +118,23 @@ impl SettingsLink {
         &self,
         edit: impl FnOnce(&mut Object) + Send + 'static,
     ) -> Result<(), ChangeError> {
+        self.change_unless(Arc::default(), edit).await
+    }
+
+    /// [`Self::change`], of which nothing is sent any more once `unwanted` is set: a caller that stops waiting sets it,
+    /// and the change then does not land later.
+    pub(crate) async fn change_unless(
+        &self,
+        unwanted: Arc<AtomicBool>,
+        edit: impl FnOnce(&mut Object) + Send + 'static,
+    ) -> Result<(), ChangeError> {
         let mut sender = Arc::clone(&self.sender).lock_owned().await;
+        // One change runs at a time, so what the transport sends now is this one.
+        *self
+            .owner
+            .unwanted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = unwanted;
         let (file, owner) = (Arc::clone(&self.file), self.owner.clone());
         let runtime = Handle::current();
         // The sender reads the file and waits for its own threads.
@@ -140,6 +178,8 @@ impl SettingsLink {
 struct Owner {
     engine: watch::Receiver<EngineState>,
     token: Arc<str>,
+    /// Set when the change under way must not be sent any more.
+    unwanted: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
 }
 
 impl Owner {
@@ -211,6 +251,15 @@ impl Transport for OverSocket {
     fn send(&self, body: &str, timeout: Duration) -> Delivery {
         // Nothing is sent while no proven engine is up. Looked at before the runtime is used: at the end of the program
         // there may be none. The copy of the engine counts as a request on its way until this returns.
+        let unwanted = self
+            .owner
+            .unwanted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if unwanted.load(Ordering::SeqCst) {
+            return Delivery::NotReached;
+        }
+        drop(unwanted);
         let engine = match &*self.owner.engine.borrow() {
             EngineState::Up(engine) => engine.clone(),
             EngineState::Down(_) => return Delivery::NotReached,
