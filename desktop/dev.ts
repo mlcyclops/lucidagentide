@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, engineDataDir, makeEngineFilesDir, nonceDir, noncePath, pidAlive, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503, ADR-R014
 import { ownPidAlive, CliClients, cliAttachRequestOk } from "./cli_attach.ts"; // P-TUI.1: lucid in a terminal as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
@@ -27,7 +27,7 @@ import { ingestEvalMetrics, readEvalMetricsRows } from "../harness/memory/eval_m
 import { ingestLatency, readLatencyCalls } from "../harness/memory/latency_ingest.ts"; // P-EVAL.2: persisted latency
 import { renderEvalMetricsRollupMarkdown } from "../harness/brief/eval_metrics_report.ts"; // P-EVAL.3 Part B
 import { rollupLatency, renderLatencyRollupMarkdown } from "../harness/brief/evals.ts"; // P-EVAL.1 latency rollup
-import { mkdtempSync, rmSync } from "node:fs"; // P-EVAL.3 Part B: throwaway rollup DB
+import { mkdtempSync, rmdirSync, rmSync } from "node:fs"; // P-EVAL.3 Part B: throwaway rollup DB
 import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281): the append-only track ledger
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
@@ -138,7 +138,8 @@ import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, lan
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { heldLaneAlive, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { endpointPath, namesAnotherEngine } from "../harness/omp/engine_endpoint.ts";
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
@@ -165,7 +166,7 @@ import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy, managedMcpListed } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
-import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
+import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
@@ -730,7 +731,7 @@ const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
 const HANDOFF = await takeHandoff().then(async (h) => {
-  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
+  if (!h?.owners) await noGroupHeld(engineDataDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
@@ -740,7 +741,7 @@ const HANDOFF = await takeHandoff().then(async (h) => {
   if (h.owners) { // only lucid-engine-rs sends it; without it this engine owns every group
     takeOwners(h.owners, readOwnerTable(resolvedRepo().root));
     if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
-    await takeGroups(discoveryDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
+    await takeGroups(engineDataDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
   }
   return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
@@ -756,6 +757,16 @@ const HANDOFF = await takeHandoff().then(async (h) => {
 const PUBLIC_PORT = HANDOFF?.publicPort ?? null;
 const SOCKET = HANDOFF?.engineSocket ?? null;
 const OWN_PORT = PUBLIC_PORT === null ? null : takeOwnPort(process.env, PUBLIC_PORT, SOCKET !== null);
+// P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
+// the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
+const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
+delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
+// ADR-R014: a data folder has one engine of a wake at a time, so two wakes at once never run two. Taken before this
+// engine listens or changes anything, and held until it ends.
+if (WAKE_SPAWNED && !(await groupLock(engineDataDir(process.env), "wake-engine", 250))) {
+  console.error("[engine] not started: a `lucid job wake` engine already runs on this data folder");
+  process.exit(ENGINE_EXIT_PORT_BUSY);
+}
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 // What the routes below do after the same change, for one that another program made (settings-path.md, "The settings").
 onSettingsChanged((effects) => {
@@ -1928,12 +1939,8 @@ const TOKEN = HANDOFF?.mainToken || process.env.LUCID_MAIN_TOKEN || randomBytes(
 // so the served HTML must not carry it). Captured, then the variable is REMOVED from process.env so no omp
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!(HANDOFF || process.env.LUCID_MAIN_TOKEN);
-// P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
-// the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
 /** ADR-R010: set only by the Rust app, which can show the old window beside its own. */
 const frameTickets = process.env.LUCID_COMPANION === "1" ? new FrameTickets() : null;
-const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
-delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
 delete process.env.LUCID_MAIN_TOKEN;
 // P-CAPS.1 (ADR-0829): this engine's build capabilities, fixed once at startup (a gate that asks before
 // this line reads none). A packaged engine (the compiled binary, LUCID_RESOURCES set, or a desktop folder that
@@ -2044,8 +2051,25 @@ try {
 backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carry as the lanes
 // P-HOLDER.1 (ADR-0534): lanes run under lucid-holder when it is built or shipped, so a restart, an update or a
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
-const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
-console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+// An engine the lucid CLI started for itself has none either: the held lanes of the data folder, and the endpoint
+// file they find their engine by, stay with the engine that runs them (ADR-R014). The engine of `lucid job wake` has
+// them unless the wake turns them off, or another engine runs the held lanes: that file names one (a desktop app on
+// another port), or one lists the session of a held lane (an engine that writes no such file).
+// An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
+// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
+// stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, the attach route answers 503.
+// ADR-R012 point 10: LUCID_TUI_SPAWNED is the variable's earlier name, which the TypeScript launcher still sets.
+const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
+delete process.env.LUCID_CLI_SPAWNED;
+delete process.env.LUCID_TUI_SPAWNED;
+const wakeHolderDir = WAKE_SPAWNED && process.env.LUCID_DATA_ROOT ? join(process.env.LUCID_DATA_ROOT, "lane-holders") : null;
+const holdersOff = CLI_SPAWNED ? "the lucid CLI started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0"
+  : wakeHolderDir && (heldSessionIn(wakeHolderDir, otherEnginesSessions()) || await namesAnotherEngine(endpointPath(wakeHolderDir), pidAlive)) ? "another engine runs the held lanes" : null;
+const laneHolders = holdersOff ? null : HolderPool.forEngine();
+console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
+// Holders off: a lane whose agent another engine's holder still runs is left to it, not started or resumed again.
+const heldElsewhere = laneHolders || !process.env.LUCID_DATA_ROOT ? undefined : (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id);
 const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
@@ -2073,14 +2097,6 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 });
 // P-TUI.1: an attached lucid CLI is a channel client of fleet.channels (cli-<random>), alive while its pid is.
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
-// An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
-// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
-// stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
-// main ignores the variable: the window owns that engine. Once stopping, the attach route answers 503.
-// ADR-R012 point 10: LUCID_TUI_SPAWNED is the variable's earlier name, which the TypeScript launcher still sets.
-const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
-delete process.env.LUCID_CLI_SPAWNED;
-delete process.env.LUCID_TUI_SPAWNED;
 const CLI_FIRST_ATTACH_MS = 60_000;
 let cliStopping = false;
 const stopCliSpawned = (why: string): void => {
@@ -2229,6 +2245,10 @@ function armRefusal(id: string): string | null {
 const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
   laneBusy: (id) => fleet.laneRunning(id),
+  heldElsewhere,
+  sessionElsewhere: (id) => otherEnginesOpenSessions().has(id),
+  // An engine the lucid CLI started has no scheduler to run the lane again and no page to stop it with.
+  ...(CLI_SPAWNED ? { stopBroughtBack: (laneId: string) => { fleet.stop(laneId); publishOwnSessions(); } } : {}),
   prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
   recover: async (hit) => {
     let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
@@ -2244,6 +2264,7 @@ const jobScheduler = new JobScheduler({
       resume = { sessionId: hit.sessionId, transcript, turns: page.userTotal };
     }
     const r = await fleet.spawn({ cwd: hit.cwd, name: hit.name, model: hit.model, ...(resume ? { resume } : {}) });
+    if (r.ok) publishOwnSessions(); // other engines see the session is open here now, not at the next beat
     return r.ok && r.lane ? { ok: true, lane: { id: r.lane.id, name: r.lane.name, cwd: r.lane.cwd, model: r.lane.model, status: r.lane.status, autoApprove: r.lane.autoApprove } } : { ok: false, reason: r.reason };
   },
   ledgerLookup,
@@ -2308,6 +2329,15 @@ function ownSessionIds(): Set<string> {
   for (const l of fleet.owners()) if (l.sessionId) ids.add(l.sessionId);
   return ids;
 }
+/** Publish what this engine holds (live_sessions.ts). An id is `stopped` when only stopped lanes hold it. */
+function publishOwnSessions(): void {
+  const ids = ownSessionIds();
+  const stopped = new Set(ids);
+  const main = backend.currentSessionId();
+  if (main) stopped.delete(main);
+  for (const l of fleet.owners()) if (l.sessionId && l.status !== "stopped") stopped.delete(l.sessionId);
+  publishLiveSessions(ids, stopped);
+}
 /** This engine's sessions plus every session another running engine publishes (live_sessions.ts): omp does
  *  not keep a session file open, so the OS would let another engine's session be moved out from under it. */
 function liveSessionIds(): Set<string> {
@@ -2318,8 +2348,8 @@ function liveSessionIds(): Set<string> {
 let liveHeartbeat: Timer | null = null;
 /** Publish what this engine holds, now and every LIVE_HEARTBEAT_MS; withdrawn on exit. */
 function startLiveHeartbeat(): void {
-  publishLiveSessions(ownSessionIds());
-  liveHeartbeat = setInterval(() => publishLiveSessions(ownSessionIds()), LIVE_HEARTBEAT_MS);
+  publishOwnSessions();
+  liveHeartbeat = setInterval(publishOwnSessions, LIVE_HEARTBEAT_MS);
   liveHeartbeat.unref();
   process.on("exit", () => { withdrawLiveSessions(); flushSessionIndex(); });
 }
@@ -2444,7 +2474,10 @@ function scheduleAutoArchive(): void {
 /** P-SWITCH.2 (ADR-0404): the live spoke holding session `id`, if any (Main's own claim is checked by the
  *  lane manager itself, through masterSessionId above). */
 function spokeHolding(id: string): SessionLiveSpoke | null {
-  const live = sessionLive(id, { sessionId: null, busy: false }, fleet.owners());
+  // Holders off: the lane whose agent another engine's holder still runs on this session, which `fleet` does not list.
+  // A lane is on the session of its newest ledger line.
+  const held = heldElsewhere && [...new Map(readLaneLedger().map((l) => [l.laneId, l])).values()].find((l) => l.sessionId === id && heldElsewhere(l.laneId));
+  const live = sessionLive(id, { sessionId: null, busy: false }, held ? [...fleet.owners(), { id: held.laneId, name: held.name, sessionId: id, status: "working" }] : fleet.owners());
   return live?.where === "spoke" ? live : null;
 }
 // P-LEGIBLE.1 (ADR-0384): publish the metadata-only local-agent manifest into this install's userData, so
@@ -2964,9 +2997,7 @@ const controllerDeps: ControllerDeps = {
   scan: (text) => scanAndDecide(agentScanner(), text),
   sink: EVENTS_LOG_PATH,
   restoring: controllerRestore.promise,
-  // Holders off (another LUCID had them at this start): a lane whose agent an earlier engine's holder still runs is
-  // left to it, not started again.
-  ...(laneHolders || !process.env.LUCID_DATA_ROOT ? {} : { heldElsewhere: (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id) }),
+  heldElsewhere,
 };
 
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
@@ -6186,7 +6217,7 @@ return Bun.serve({
         // Not 409: that status means "busy or held" to the client. Any other non-2xx is a plain failed switch.
         if (!back.ok && back.error !== "session not found") return Response.json({ ok: false, error: `Could not restore the archived session: ${back.error}` }, { status: 422, headers: { "cache-control": "no-store" } });
         await backend.loadSession(String(id));
-        publishLiveSessions(ownSessionIds()); // other engines must not archive it from this moment
+        publishOwnSessions(); // other engines must not archive it from this moment
         return json({ ok: true });
       }
       // P-SESS-ARCHIVE.1 (ADR-0517): archive / restore one session, the Archived group, the auto-archive rule.
@@ -7566,7 +7597,7 @@ return Bun.serve({
         const busy = force === true ? null : backend.switchBlocker(); // P-SWITCH.1 (ADR-0403)
         if (busy) return switchRefused(busy, backend.currentSessionId());
         await backend.newSession(); await refreshRecall();
-        publishLiveSessions(ownSessionIds()); // P-SESS-ARCHIVE.1: other engines see the switch now, not at the next beat
+        publishOwnSessions(); // P-SESS-ARCHIVE.1: other engines see the switch now, not at the next beat
         return json({ ok: true });
       }
       // P-FLEET.L5 (ADR-0274): the reviewable timeline - every session on this machine (master chats,
@@ -8012,6 +8043,9 @@ return Bun.serve({
         // `pat` is the freshly-typed token: used only to spawn git, redacted out of any error, never logged,
         // never persisted here (the vault copy is written by the renderer through main's safeStorage) and
         // never forwarded to the agent.
+        const sessionId = typeof b.sessionId === "string" ? b.sessionId.trim() : "";
+        const holder = sessionId ? spokeHolding(sessionId) : null; // one session, one owner: before anything is made
+        if (holder) return json({ ok: true, data: { ok: false, reason: `its session is already running in agent "${holder.name}".` } });
         const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
         let cwd = String(b.cwd ?? "");
         if (repoUrl) {
@@ -8032,7 +8066,6 @@ return Bun.serve({
         if (lane?.ok) cwd = lane.laneCwd;
         // P-FLEET.L17: recovering a historical spoke brings its RECORDED session back (omp loads it
         // natively; the on-disk transcript seeds the composer and is the fallback memory).
-        const sessionId = typeof b.sessionId === "string" ? b.sessionId.trim() : "";
         let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
         if (sessionId) {
           // P-SESS-ARCHIVE.1: a ghost spoke whose session was archived comes back with its file.
@@ -8764,7 +8797,7 @@ return Bun.serve({
           // ADR-0458: the window and taskbar title is the page title, so Creator beside Agent reads "Lucid Creator".
           .replace("<title>Lucid Agent</title>", `<title>${BUILD.displayName}</title>`)
           // P-WAKE.1: nor when `lucid job wake` spawned us: that engine runs unattended with no window to serve.
-          .replace("</head>", injectTokenMeta({ hasMain: HAS_MAIN, wakeSpawned: WAKE_SPAWNED }) ? `  <meta name="lucid-token" content="${TOKEN}">\n</head>` : "</head>");
+          .replace("</head>", injectTokenMeta({ hasMain: HAS_MAIN, wakeSpawned: WAKE_SPAWNED, cliSpawned: CLI_SPAWNED }) ? `  <meta name="lucid-token" content="${TOKEN}">\n</head>` : "</head>");
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       const file = Bun.file(join(ROOT, rel));
@@ -8811,14 +8844,15 @@ return Bun.serve({
 }
 
 // P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
-// One 0600 file per given-out port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
-// pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
+// One 0600 file per given-out port in ~/.lucid-engine/<this data folder> (ADR-R014): port, per-launch nonce, UI
+// token, pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)
 // mint the nonce here - /api/health reads process.env each request, and the nonce is deliberately
 // non-secret (it proves launch identity, gates nothing else). Removed on every exit path the whisper/fleet
 // handlers already cover (SIGINT/SIGTERM re-enter process.exit, which fires "exit").
 if (!process.env.LUCID_ENGINE_NONCE) process.env.LUCID_ENGINE_NONCE = randomBytes(16).toString("hex");
 const ENGINE_PORT: number = PUBLIC_PORT ?? server.port ?? PORT; // the port given out; Bun types port as optional (unix-socket servers), a TCP bind always has one
+try { for (const dir of [homedir(), engineDataDir(process.env)]) mkdirSync(dir, { recursive: true }); } catch { /* the write below says why */ }
 const DISCOVERY_PATH = discoveryPath(discoveryDir(process.env), ENGINE_PORT);
 // ADR-0503: the nonce-only record (no UI token) for controller clients, owner-only by default; shared with
 // LUCID_DISCOVERY_NONCE_GROUP (0640) in LUCID_DISCOVERY_NONCE_DIR when the operator names them.
@@ -8827,25 +8861,35 @@ const LAUNCH: EngineNonceRecord = {
   v: 1, pid: process.pid, port: ENGINE_PORT, nonce: process.env.LUCID_ENGINE_NONCE,
   version: APP_VERSION, flavor: BUILD.flavor, startedAt: new Date().toISOString(),
 };
+let engineFolder = false; // made and restricted: a record may be written in it
 try {
-  // P-WAKE.1 (ADR-0483): a wake-spawned engine publishes its token only into the desktop app's data root.
+  if (!makeEngineFilesDir()) throw new Error("there is no home folder");
+  engineFolder = true;
+  // P-WAKE.1 (ADR-0483): a wake-spawned engine publishes its token only for the desktop app's data root.
   if (publishTokenDiscovery({ wakeSpawned: WAKE_SPAWNED, dataRoot: process.env.LUCID_DATA_ROOT, home: homedir(), platform: process.platform })) writeDiscovery(DISCOVERY_PATH, { ...LAUNCH, token: TOKEN });
   else console.error("[discovery] a wake-started engine with no desktop data root publishes no token file (never ~/.omp)");
 } catch (err) {
-  // Advisory seam: a client that finds no file falls back to spawning its own engine. Never fatal.
+  // Advisory seam: a client that finds no file falls back to spawning its own engine. Fatal only for an engine that a
+  // lucid command started for itself: that command waits for the file, and nobody else can join.
   console.error(`[discovery] could not publish ${DISCOVERY_PATH}: ${String(err)}`);
+  if (CLI_SPAWNED || WAKE_SPAWNED) process.exit(1);
 }
 // P-ENDPOINT.1 (ADR-0789): held lanes read this engine's port from the endpoint file on every call back, so lanes an
 // earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
 // (reattachHeldLanes, below). A failed write is logged; those lanes then keep calling the port they were launched with.
 try { laneHolders?.publishEndpoint(ENGINE_PORT); } catch (err) { console.error(`[fleet] could not publish the engine endpoint file: ${String(err)}`); }
-try {
+// Without the engine folder the record is written only where the operator names a folder of its own.
+if (engineFolder || process.env.LUCID_DISCOVERY_NONCE_DIR) try {
   writeNonceRecord(NONCE_PATH, LAUNCH, resolveNonceGroup(process.env.LUCID_DISCOVERY_NONCE_GROUP));
 } catch (err) {
   // Fail-closed: an unknown group or a refused chown publishes no record, never a wrongly shared one.
   console.error(`[discovery] could not publish ${NONCE_PATH}: ${String(err)}`);
 }
-process.on("exit", () => { removeOwnDiscovery(DISCOVERY_PATH); removeOwnDiscovery(NONCE_PATH); });
+process.on("exit", () => {
+  removeOwnDiscovery(DISCOVERY_PATH);
+  removeOwnDiscovery(NONCE_PATH);
+  try { rmdirSync(dirname(DISCOVERY_PATH)); } catch { /* another engine's file is in it */ }
+});
 publishLocalAgentManifest(ENGINE_PORT);
 
 // P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (the given-out port + token) for the
