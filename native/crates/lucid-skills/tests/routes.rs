@@ -194,7 +194,7 @@ fn a_rescan_waits_for_an_install_another_engine_has_under_way() {
     // Another engine is swapping the skill's folder, under its lock.
     let held = lucid_base::common_lock::group_lock(
         &e.ws().join(".omp"),
-        "skills",
+        "skills-write",
         std::time::Duration::ZERO,
     )
     .expect("lock")
@@ -488,6 +488,103 @@ fn an_activation_is_recorded_with_names_only() {
             "c".repeat(80)
         )]
     );
+}
+
+// An engine that owns the `skills` group holds `<data folder>/locks/skills.lock` for its whole run, and a folder
+// written here may be that data folder: each write has to go through beside it, without waiting.
+
+fn run_lock(folder: &Path) -> lucid_base::common_lock::FileLock {
+    lucid_base::common_lock::group_lock(folder, "skills", std::time::Duration::ZERO)
+        .expect("lock")
+        .expect("free")
+}
+
+/// What `call` gives. A call that waits for a lock takes 10 s.
+fn at_once<T>(call: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let out = call();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "it waited {:?}",
+        start.elapsed()
+    );
+    out
+}
+
+#[test]
+fn a_switch_is_stored_beside_the_run_lock() {
+    let e = Engine::new();
+    let _run = run_lock(&e.dir.0.join("home/.omp"));
+    let off = json!({ "overrides": { "builtin:lucid-sketch": false } });
+    let r = at_once(|| e.call(skills_set, &off));
+    assert_eq!(r["changed"], true);
+}
+
+#[test]
+fn an_import_is_written_beside_the_run_lock() {
+    let e = Engine::new();
+    let _run = run_lock(&e.ws().join(".omp"));
+    let files = json!({ "files": [{ "name": "mine.md", "content": "clean" }] });
+    let r = at_once(|| e.call(skills_import, &files));
+    assert_eq!(r["results"][0]["written"], true, "{r}");
+}
+
+#[test]
+fn a_command_is_saved_and_deleted_beside_the_run_lock() {
+    let e = Engine::new();
+    let _run = run_lock(&e.ws().join(".omp"));
+    let draft = json!({ "command": { "name": "pr", "body": "review" } });
+    let r = at_once(|| e.call(usercommand_create, &draft));
+    assert_eq!(r["ok"], true, "{r}");
+    let r = at_once(|| e.call(usercommand_delete, &json!({ "name": "pr" })));
+    assert_eq!(r, json!({ "deleted": true }));
+}
+
+#[test]
+fn a_registry_skill_is_installed_beside_the_run_lock() {
+    let e = Engine::new();
+    let _run = run_lock(&e.ws().join(".omp"));
+    let body = json!({ "artifact": artifact("1", &[]) });
+    let r = at_once(|| e.call(skills_registry_install, &body));
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+#[test]
+fn a_skill_is_published_and_loaded_beside_the_run_lock() {
+    let e = Engine::new();
+    e.skill("ws/.omp/skills/mine", "mine", "clean");
+    // The workspace of the skill, and the folder beside the registry.
+    let _runs = [run_lock(&e.ws().join(".omp")), run_lock(&e.dir.0)];
+    let r = at_once(|| e.call(skills_publish, &json!({ "name": "mine" })));
+    assert_eq!(r["ok"], true, "{r}");
+    let registry = e.dir.0.join("registry");
+    let loaded = at_once(|| load_from_local_registry("mine", None, &registry));
+    assert_eq!(loaded.map(|a| a.content).as_deref(), Some("clean"));
+}
+
+#[test]
+fn a_skill_is_read_rescanned_and_removed_beside_the_run_lock() {
+    let e = Engine::new();
+    let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");
+    let user = e.skill("home/.omp/agent/skills/user", "user", "clean");
+    // The workspace, and the folder of the verdict ledger and the user's skills.
+    let _runs = [
+        run_lock(&e.ws().join(".omp")),
+        run_lock(&e.dir.0.join("home/.omp")),
+    ];
+    let mine = json!({ "name": "mine" });
+    let r = at_once(|| e.call(skills_inspect, &mine));
+    assert_eq!(r["ok"], true, "{r}");
+    let r = at_once(|| e.call(skills_rescan, &mine));
+    assert_eq!(r["trust"], "trusted", "{r}");
+    let ledger = std::fs::read_to_string(e.dir.0.join("home/.omp/lucid-skill-scans.jsonl"))
+        .expect("recorded");
+    assert!(ledger.contains("mine"), "{ledger}");
+    for (name, dir) in [("mine", dir), ("user", user)] {
+        let r = at_once(|| e.call(skills_remove, &json!({ "name": name })));
+        assert_eq!(r["removed"], true, "{r}");
+        assert!(!dir.exists());
+    }
 }
 
 const RACE: &str = "LUCID_SKILL_RACE";
