@@ -164,6 +164,12 @@ fn capped(path: &Path, max: u64) -> Option<Vec<u8>> {
         .ok()
 }
 
+/// The `SKILL.md` of `skill` as the gate reads it, whole.
+fn scanned_content(skill: &DiscoveredSkill) -> Option<Vec<u8>> {
+    let file = within(&skill.base_dir, &skill.file_path)?;
+    capped(&real_file::real_path(&file).ok()?, MAX_SCANNED_BYTES)
+}
+
 /// The first `max` bytes of the regular file at `path`, decoded lossily.
 fn head(path: &Path, max: u64) -> Option<String> {
     let mut bytes = Vec::new();
@@ -227,7 +233,10 @@ impl Directory<'_> {
             .into_iter()
             .map(|s| {
                 let root = self.root_of(&s.base_dir);
-                let scanned = verdicts.get(&root.key(&s.name)).cloned();
+                let scanned = verdicts
+                    .get(&root.key(&s.name))
+                    .filter(|v| v.holds_for(|| scanned_content(&s)))
+                    .cloned();
                 let trust = root.trust(scanned.as_ref().map(|v| v.trust));
                 SkillInfo {
                     invocation: s
@@ -286,6 +295,7 @@ impl Directory<'_> {
             .verdicts
             .verdicts()
             .get(&root.key(name))
+            .filter(|v| v.holds_for(|| scanned_content(&skill)))
             .map(|v| v.trust);
         Inspect {
             ok: true,
@@ -365,7 +375,7 @@ impl Directory<'_> {
             reason: Some(reason),
         };
         let quarantine = |why: &str, findings: &str| {
-            self.verdicts.record(&key, TrustLabel::Quarantined, 0);
+            self.verdicts.record(&key, TrustLabel::Quarantined, 0, None);
             host.record_block(&Block {
                 tool: "skill_rescan",
                 severity: "high",
@@ -374,9 +384,7 @@ impl Directory<'_> {
             });
         };
         // Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined.
-        let content = within(&skill.base_dir, &skill.file_path)
-            .and_then(|f| real_file::real_path(&f).ok())
-            .and_then(|f| capped(&f, MAX_SCANNED_BYTES));
+        let content = scanned_content(&skill);
         drop(reading); // the verdict goes to a ledger with a lock of its own
         let Some(content) = content else {
             quarantine("the skill could not be read", "unreadable");
@@ -396,7 +404,7 @@ impl Directory<'_> {
             }
         };
         self.verdicts
-            .record(&key, decision.trust, decision.findings);
+            .record(&key, decision.trust, decision.findings, Some(&content));
         if decision.block {
             host.record_block(&Block {
                 tool: "skill_rescan",

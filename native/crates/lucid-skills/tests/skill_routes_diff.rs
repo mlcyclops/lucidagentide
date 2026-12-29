@@ -182,25 +182,22 @@ fn replay_engine(w: usize, routes: &SkillsRoutes, ws: &Path, calls: &Value) -> u
             continue;
         }
         let mut got: Value = serde_json::from_str(&answer.body).expect("json");
-        // A draft the port refuses: its own answer, and what is then saved under the slug.
-        if let Some(port) = c.get("port") {
-            assert_eq!((answer.status, &got["data"]), (200, &port["data"]), "{at}");
+        // A candidate: the port's own answer where it differs, and what is then saved under the slug.
+        let port = c.get("port");
+        if let Some(data) = port.and_then(|p| p.get("data")) {
+            want["data"] = data.clone();
+        }
+        settle(&mut got);
+        settle(&mut want);
+        assert_eq!((answer.status, &got), (200, &want), "{at}");
+        assert_eq!(c["status"], 200, "{at}");
+        if let Some(port) = port {
             let saved = ws
                 .join(".omp/skills")
                 .join(text(&port["slug"]))
                 .join("SKILL.md");
             let saved = std::fs::read_to_string(saved).ok().map(sha);
             assert_eq!(saved.as_deref(), port["file"].as_str(), "{at}");
-            continue;
-        }
-        settle(&mut got);
-        settle(&mut want);
-        assert_eq!((answer.status, &got), (200, &want), "{at}");
-        assert_eq!(c["status"], 200, "{at}");
-        if let Some(hash) = c["file"].as_str() {
-            let written =
-                std::fs::read_to_string(ws.join(text(&got["data"]["path"]))).expect("written");
-            assert_eq!(sha(written), hash, "{at}");
         }
     }
     calls.len()
