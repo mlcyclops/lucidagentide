@@ -54,6 +54,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `LUCID_BUILD_CAPABILITIES` | comma list | `desktop/main.ts:524`, `build_capabilities.ts:109` | `engine_env` (list resolution: not in this unit) |
 | `LUCID_APP_ID`, `LUCID_PRODUCT_NAME`, `LUCID_DISPLAY_NAME`, `LUCID_AUTH_PROTOCOL` | flavor info | `desktop/main.ts:525-528` | `engine_env`, `launch::AGENT_FLAVOR` / `CREATOR_FLAVOR` |
 | `LUCID_DATA_ROOT` | userData (port-suffixed) | `desktop/main.ts:529`, `:123` | `engine_env`, `launch::user_data_dir` |
+| `LUCID_LANE_RUNTIME` | env, else `lean`: the lane runtime copy is made by `lucid-holder stage` when the New agent form opens or at the first lane, not at the engine's start | not set by `desktop/main.ts` | `engine_env` |
 | `LUCID_CRED_VAULT_DIR` | env, else Creator `<userData>/lucid-cred-vault`, else `~/.omp/lucid-cred-vault` | `desktop/main.ts:530`, `:879` | `engine_env` |
 | `LUCID_GUI_SETTINGS_FILE` | Creator only: env or `<userData>/lucid-gui.json` | `desktop/main.ts:532` | `engine_env` |
 | `LUCID_PERSONAL_DIR` | Creator only: env or `<userData>/personal` | `desktop/main.ts:533`, `:978` | `engine_env` |

@@ -52,6 +52,10 @@ fn refused(reason: &str) -> String {
     json!({"ok": true, "data": {"ok": false, "reason": reason}}).to_string()
 }
 
+/// The call that starts the agents' runtime copy, and a failing answer to it.
+const COPY: &str = "/api/fleet/runtime/prepare";
+const COPY_FAILED: &str = r#"{"ok":false,"error":"the copy failed"}"#;
+
 /// One recorded call: path and body.
 type Asked = (String, Option<String>);
 
@@ -119,6 +123,8 @@ impl FakeEngine {
             (Method::Get, "/api/local-providers") => self.locals.to_owned(),
             (Method::Get, "/api/auth") => self.auth.to_owned(),
             (Method::Post, "/api/fleet/spawn") => self.spawn.clone()?,
+            // Always a failure: nothing of it may show in any form here.
+            (Method::Post, COPY) => COPY_FAILED.to_owned(),
             other => panic!("unexpected call {other:?}"),
         })
     }
@@ -435,6 +441,29 @@ fn spawn_esc_closes_and_x_closes() {
     h.get_by_label("Close the new-agent form").click();
     h.run();
     assert!(h.query_by_label("The folder this agent works in").is_none());
+}
+
+#[test]
+fn spawn_form_starts_the_runtime_copy_when_it_opens_and_shows_nothing_of_it() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, None);
+    let copies = |h: &Harness<'_, State>| {
+        let asked = h.state().engine.asked.lock().expect("lock");
+        asked
+            .iter()
+            .filter(|(p, _)| p == COPY)
+            .map(|(_, body)| body.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(copies(&h), [Some("{}".to_owned())], "once per opening");
+    assert!(h.query_by_label_contains("the copy failed").is_none());
+    h.get_by_label("Spawn");
+    // A cancelled form asks for nothing more; the next opening asks again.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(copies(&h).len(), 1);
+    h.get_by_label("+ Agent").click();
+    h.run();
+    assert_eq!(copies(&h).len(), 2);
 }
 
 #[test]
