@@ -1,42 +1,6 @@
 {
-  "home": "/home/alex",
-  "dirs": [
-    {
-      "env": {},
-      "discoveryDir": "/home/alex/.omp",
-      "nonceDir": "/home/alex/.omp",
-      "discoveryPath": "/d/engine-discovery-5319.json",
-      "noncePath": "/d/engine-nonce-5320.json"
-    },
-    {
-      "env": {
-        "LUCID_DATA_ROOT": "/data"
-      },
-      "discoveryDir": "/data",
-      "nonceDir": "/data",
-      "discoveryPath": "/d/engine-discovery-5319.json",
-      "noncePath": "/d/engine-nonce-5320.json"
-    },
-    {
-      "env": {
-        "LUCID_DATA_ROOT": "/data",
-        "LUCID_DISCOVERY_NONCE_DIR": "/shared"
-      },
-      "discoveryDir": "/data",
-      "nonceDir": "/shared",
-      "discoveryPath": "/d/engine-discovery-5319.json",
-      "noncePath": "/d/engine-nonce-5320.json"
-    },
-    {
-      "env": {
-        "LUCID_DISCOVERY_NONCE_DIR": "/shared"
-      },
-      "discoveryDir": "/home/alex/.omp",
-      "nonceDir": "/shared",
-      "discoveryPath": "/d/engine-discovery-5319.json",
-      "noncePath": "/d/engine-nonce-5320.json"
-    }
-  ],
+  "discoveryPath": "/d/engine-discovery-5319.json",
+  "noncePath": "/d/engine-nonce-5320.json",
   "parse": [
     {
       "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\"t1\"}",

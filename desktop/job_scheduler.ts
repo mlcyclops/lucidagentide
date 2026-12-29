@@ -8,7 +8,8 @@
 // One tick (every 30 s, like P-GOAL.5): for each armed job, dueVerdict says whether a fire is owed.
 //   - a LIVE lane that is idle gets the prompt NOW through the manager's own prompt path (the renderer's
 //     watch stream shows the turn); a live lane that is busy is left alone and the job is retried on the
-//     next tick (recorded `waiting`, the fire is not consumed), so a human's turn is never preempted;
+//     next tick (recorded `waiting`, the fire is not consumed), so a human's turn is never preempted; a lane another
+//     engine's holder runs (`heldElsewhere`) counts as busy;
 //   - a lane that is GONE is brought back exactly as the orbit's Recover does (name, folder, model and the
 //     recorded session from the ledger), then prompted;
 //   - a target whose folder no longer exists SUSPENDS the job with the reason (never retargeted);
@@ -30,6 +31,9 @@ export interface LedgerHit { laneId: string; name: string; cwd: string; model?: 
 export interface JobSchedulerDeps {
   lanes: () => Promise<SchedulerLaneView[]>;
   laneBusy: (laneId: string) => boolean | null;
+  /** An engine without lane holders: whether another engine's holder still runs the agent of this lane, which
+   *  `lanes` does not list. It counts as busy, so it is never started a second time. */
+  heldElsewhere?: (laneId: string) => boolean;
   /** Resolves when the lane's turn ends; the sink sees the lane's events. */
   prompt: (laneId: string, text: string, sink: (e: { type: string; message?: string; text?: string }) => void) => Promise<void>;
   /** Bring a recorded lane back (name, cwd, model, session). */
@@ -188,16 +192,10 @@ export class JobScheduler {
     // Live lane first: by id, then by the durable name + folder pair.
     const live = await this.deps.lanes();
     let lane = live.find((l) => l.status !== "stopped" && ((target.laneId && l.id === target.laneId) || (l.name === target.name && samePath(l.cwd, target.cwd))));
-    if (lane && this.deps.laneBusy(lane.id)) {
-      // Never preempt: leave the fire owed and try again next tick. Recorded once per fire so the sheet
-      // shows "waiting for the lane", without consuming the fire (lastFireAt is not advanced).
-      if (job.lastOutcome !== "waiting" || manual) {
-        this.#patch(job.id, (j) => ({ ...j, lastOutcome: "waiting", history: [{ startedAt: now, endedAt: now, outcome: "waiting" as const, laneId: lane!.id, note: "the agent is busy; the run starts when it is idle" }, ...j.history].slice(0, 50) }));
-      }
-      return;
-    }
+    if (lane && this.deps.laneBusy(lane.id)) return this.#waiting(job, lane.id, "the agent is busy; the run starts when it is idle", now, manual);
     if (!lane) {
       const hit = this.deps.ledgerLookup({ laneId: target.laneId, name: target.name, cwd: target.cwd }) ?? { laneId: "", name: target.name, cwd: target.cwd, model: target.model };
+      if (this.deps.heldElsewhere?.(hit.laneId)) return this.#waiting(job, hit.laneId, "another engine's holder runs the agent; the run starts when that has ended", now, manual);
       const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
@@ -260,6 +258,14 @@ export class JobScheduler {
     } catch (e) { note = `${why ? `${why}; ` : ""}the report was not written: ${e instanceof Error ? e.message : String(e)}`; }
     this.#patch(job.id, (j) => ({ ...j, lastOutcome: outcome, history: j.history.map((h, i) => (i === 0 && h.startedAt === startedAt ? { ...h, endedAt, outcome, note, ...(report ? { report } : {}) } : h)) }));
     this.deps.audit({ jobId: job.id, name: job.name, outcome, laneId, note: error ?? undefined });
+  }
+
+  /** Never preempt: leave the fire owed and try again next tick. Recorded once per fire so the sheet shows
+   *  "waiting for the lane", without consuming the fire (lastFireAt is not advanced). */
+  #waiting(job: ScheduledJob, laneId: string, note: string, now: number, manual: boolean): void {
+    if (job.lastOutcome !== "waiting" || manual) {
+      this.#patch(job.id, (j) => ({ ...j, lastOutcome: "waiting", history: [{ startedAt: now, endedAt: now, outcome: "waiting" as const, laneId, note }, ...j.history].slice(0, 50) }));
+    }
   }
 
   #now(): number { return (this.deps.now ?? Date.now)(); }
