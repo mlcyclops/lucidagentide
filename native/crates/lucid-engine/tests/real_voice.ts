@@ -118,8 +118,19 @@ await L.run(async () => {
   check("and pointed the STT at, through the owner of the settings", settings.by === "typescript" && settings.data.sttUrl === "http://127.0.0.1:9111", settings);
   const up = await status();
   check("status says it runs", up.data.running && up.data.port === 9111, up);
-  const loaded = await engine("POST", "/api/whisper/remove", { tier: "tiny" }).catch(() => null);
-  check("the loaded model is not removed, and the front door says so", loaded === null && whole());
+  const loaded = await ask("POST", "/api/whisper/remove", { tier: "tiny" });
+  const why = await loaded.json() as Answer; // the front door's own answer; the check reads it
+  check("the loaded model is not removed, and the front door says so", !loaded.headers.has("date") && !why.ok && why.error === "The tiny model is loaded by the running server - stop it first." && whole(), why);
+  // A server of the user's own on this computer: a clip leaves it named for as long as it accepts.
+  const own = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ text: "words of the user's server" }) });
+  const theirUrl = `http://127.0.0.1:${own.port}`;
+  await engine("POST", "/api/voice-settings", { sttUrl: theirUrl });
+  const kept = await reply<{ text: string }>("/api/transcribe", "POST", CLIP);
+  check("a clip leaves the user's own server named", kept.data.text === "words of the user's server" && (await reply<Settings>("/api/voice-settings")).data.sttUrl === theirUrl, kept);
+  await own.stop(true);
+  const moved = await reply<{ text: string }>("/api/transcribe", "POST", CLIP);
+  check("and points at its own once that one accepts no more", moved.data.text === WORDS && (await reply<Settings>("/api/voice-settings")).data.sttUrl === "http://127.0.0.1:9111", moved);
+  check("on the server that was up", started().length === 1, started());
   const stopped = await action("stop");
   check("stop is the front door's own", stopped.by === "rust" && stopped.data.ok, stopped);
   await gone(server!.pid);

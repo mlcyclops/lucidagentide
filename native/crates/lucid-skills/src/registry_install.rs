@@ -24,12 +24,13 @@ use serde::{Serialize, Serializer};
 
 use crate::gov::{REGISTRY_MARKER, TrustLabel};
 use crate::host::{Block, SkillsHost};
+use crate::lock::Locks;
+use crate::real_file;
 use crate::skill_publish::{
     LOCK_WAIT, SkillResource, manifest_signing_text, now_iso, resource_tree_problem,
     safe_resource_path, sha256_hex, swap_in, tag, valid_name, windows_keeps,
 };
 use crate::values::text;
-use crate::{lock, real_file};
 
 /// The largest marker read.
 const MAX_MARKER_BYTES: u64 = 1024 * 1024;
@@ -338,6 +339,7 @@ fn gate(
 pub fn install_registry_skill(
     artifact: &Value,
     workspace: &Path,
+    locks: &Locks,
     trusted: &[TrustedKey],
     host: &dyn SkillsHost,
 ) -> InstallResult {
@@ -393,7 +395,7 @@ pub fn install_registry_skill(
         files_left_out: (left_out > 0).then_some(left_out),
         replaced_folder: None,
     };
-    match write(workspace, name, content, &files, marker) {
+    match write(workspace, locks, name, content, &files, marker) {
         Ok((path, kept)) => {
             let mut notes = Vec::new();
             if left_out > 0 {
@@ -478,6 +480,7 @@ fn new_file(path: &Path, data: &[u8]) -> io::Result<()> {
 /// old folder held something a registry install did not write, where it is kept.
 fn write(
     workspace: &Path,
+    locks: &Locks,
     name: &str,
     content: &str,
     files: &[SkillResource],
@@ -490,7 +493,7 @@ fn write(
             "the workspace's .omp/skills is not a real folder, so nothing was installed",
         )
     })?;
-    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
+    let _lock = locks.writer(&workspace.join(".omp"), LOCK_WAIT)?;
     let skill = root.join(name);
     let tag = tag()?;
     let fresh = root.join(format!(".{name}.{tag}.new"));
