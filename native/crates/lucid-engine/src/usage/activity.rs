@@ -4,21 +4,22 @@
 //! Lines changed this month per workspace (`codeActivity` and `cachedCodeActivity` in `tools/memory_data.ts`), with
 //! each count remembered in `lucid-code-activity.json`, which the TypeScript engine reads and writes too.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Zoned;
-use lucid_base::child::run_bounded;
 use lucid_base::json;
 use lucid_base::path_guard::path_within;
 use lucid_session::util::{js_string, js_trim, truthy};
+use lucid_workspace::fsread::read_bytes;
+use lucid_workspace::host_git::{HostGit, HostGitOptions};
 use serde_json::{Map, Value, json};
 
 use super::sessions::{Transcript, head};
 use super::{git_exe, js, store};
+use crate::log::log;
 
 /// Transcripts whose folder is looked at, newest first.
 const MOST_SESSIONS: usize = 500;
@@ -26,10 +27,29 @@ const MOST_SESSIONS: usize = 500;
 const HEAD: u64 = 64 * 1024;
 /// How long one repository may take to count.
 const COUNT_WAIT: Duration = Duration::from_secs(60);
-/// The most git may print.
-const MOST_OUTPUT: u64 = 64 * 1024 * 1024;
+/// The largest file of a repository that is read (`MAX_REPO_FILE` in `desktop/repo_fs.ts`).
+const MAX_REPO_FILE: u64 = 64 * 1024 * 1024;
 /// How long a repository without a reflog, or one whose count failed, is left alone.
 const RETRY_MS: i64 = 10 * 60_000;
+
+/// What git is given of this program's environment: what it needs to run and to find the user's settings.
+const GIT_ENV: [&str; 4] = ["PATH", "HOME", "XDG_CONFIG_HOME", "LD_LIBRARY_PATH"];
+/// What it needs beside them on macOS: where Apple's `git` finds its developer tools.
+const GIT_ENV_MACOS: &str = "DEVELOPER_DIR";
+/// What it needs beside them on Windows.
+const GIT_ENV_WINDOWS: [&str; 11] = [
+    "SystemRoot",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "ComSpec",
+];
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -172,17 +192,8 @@ impl Activity {
                 rows.extend(known.stat.map(|stat| (safe, stat)));
                 continue;
             }
-            // Without a git no workspace can be counted.
-            let Some(git) = git
-                .get_or_insert_with(|| git_exe::find(&self.env))
-                .as_deref()
-            else {
-                break;
-            };
-            let Ok(output) = self.numstat(git, &safe, &month.start) else {
-                break;
-            };
-            let Some(output) = output else {
+            let git = git.get_or_insert_with(|| self.host_git());
+            let Some(output) = numstat(git, &safe, &month.start) else {
                 let retry_at = Some(now_ms + RETRY_MS);
                 self.memo().set(
                     &safe,
@@ -215,48 +226,53 @@ impl Activity {
         data
     }
 
-    /// What `git log --numstat` prints; `Ok(None)` when it fails or takes too long.
-    ///
-    /// # Errors
-    /// Git cannot be started.
-    fn numstat(&self, git: &str, repo: &str, since: &str) -> std::io::Result<Option<String>> {
-        let mut command = Command::new(git);
-        command
-            .args(git_args(since))
-            .current_dir(repo)
-            .env_clear()
-            .envs(self.env.iter());
-        match run_bounded(command, COUNT_WAIT, MOST_OUTPUT) {
-            Ok(done) => {
-                Ok((done.code == Some(0))
-                    .then(|| String::from_utf8_lossy(&done.stdout).into_owned()))
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::FileTooLarge
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+    /// `hostGit`: it looks at a repository's settings before it runs git there. Git is given only [`GIT_ENV`], so no
+    /// key in this program's environment reaches it.
+    fn host_git(&self) -> HostGit {
+        HostGit {
+            // Without a git every repository fails, as there.
+            git: git_exe::find(&self.env)
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            env: git_env(&self.env),
+            // There is no key left to take out by its name.
+            provider_names: Ok(Vec::new()),
+            data_root: self
+                .env
+                .get("LUCID_DATA_ROOT")
+                .map(PathBuf::from)
+                .filter(|root| root.is_absolute()),
         }
     }
 }
 
-/// The arguments of the count. Generated and vendored files are left out.
-fn git_args(since: &str) -> Vec<String> {
-    [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "log.showSignature=false",
+fn git_env(env: &HashMap<String, String>) -> BTreeMap<String, String> {
+    env.iter()
+        .filter(|(name, _)| {
+            if cfg!(windows) {
+                // Windows takes a name in any case.
+                let mut needed = GIT_ENV.iter().chain(&GIT_ENV_WINDOWS);
+                needed.any(|n| n.eq_ignore_ascii_case(name))
+            } else {
+                GIT_ENV.contains(&name.as_str())
+                    || cfg!(target_os = "macos") && name.as_str() == GIT_ENV_MACOS
+            }
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// What `git log --numstat` prints; `None` when it fails, takes too long or git is not run on this repository.
+/// Generated and vendored files are left out.
+fn numstat(git: &HostGit, repo: &str, since: &str) -> Option<String> {
+    let since = format!("--since={since}");
+    let args = [
         "log",
+        &since,
+        "--numstat",
         "--no-show-signature",
         "--no-ext-diff",
         "--no-textconv",
-        &format!("--since={since}"),
-        "--numstat",
         "--no-color",
         "--format=",
         "--",
@@ -266,9 +282,23 @@ fn git_args(since: &str) -> Vec<String> {
         ":(exclude)dist",
         ":(exclude)*.lock",
         ":(exclude)*.min.*",
-    ]
-    .map(str::to_owned)
-    .into()
+    ];
+    let options = HostGitOptions {
+        timeout: COUNT_WAIT,
+        top: true,
+        ..HostGitOptions::default()
+    };
+    let done = git.run(Path::new(repo), &args, &options);
+    let counted = done.ok && !done.capped;
+    if !counted {
+        // Not what git says: that names folders.
+        let why = done.refused_key.map_or_else(
+            || format!("code {}", done.code),
+            |key| format!("it does not read the setting {key}"),
+        );
+        log(format_args!("usage: git did not count a repository: {why}"));
+    }
+    counted.then_some(done.out)
 }
 
 /// `discoverWorkspaces`: the git folders the newest sessions ran in, newest first.
@@ -296,7 +326,8 @@ fn session_cwd(path: &str) -> Option<String> {
 fn activity_key(workspace: &Path, month_start: &str) -> Option<String> {
     let mut git_dir = workspace.join(".git");
     // A folder cannot be read as a file; a linked worktree has a file that names its git folder.
-    if let Ok(text) = std::fs::read(&git_dir) {
+    // `readRepoFile`: a regular file only, and no waiting for a pipe or a device.
+    if let Ok(text) = read_bytes(&git_dir, MAX_REPO_FILE) {
         let text = String::from_utf8_lossy(&text);
         let named = text.split(['\n', '\r']).find_map(|line| {
             line.strip_prefix("gitdir:")
@@ -573,13 +604,60 @@ mod tests {
     }
 
     #[test]
-    fn the_arguments_of_the_count() {
-        assert_eq!(
-            git_args("2026-12-01T00:00:00.000Z").join(" "),
-            "-c core.fsmonitor=false -c log.showSignature=false log --no-show-signature --no-ext-diff --no-textconv \
-             --since=2026-12-01T00:00:00.000Z --numstat --no-color --format= -- . :(exclude)node_modules \
-             :(exclude)vendor :(exclude)dist :(exclude)*.lock :(exclude)*.min.*"
+    fn a_repository_with_a_setting_host_git_refuses_is_left_out() {
+        let home = Folder::new();
+        let repo = repo(&home, "r", 3);
+        git(&repo, &["config", "alias.st", "status"]);
+        let got = activity(&home).count(&[session(&home, "s", &repo)]);
+        assert_eq!(got["workspaces"], json!([]));
+    }
+
+    #[test]
+    fn git_is_given_only_what_it_needs() {
+        let env = [
+            "PATH",
+            "HOME",
+            "LD_LIBRARY_PATH",
+            "MY_OWN",
+            "ANTHROPIC_API_KEY",
+            "GIT_DIR",
+        ]
+        .map(|name| (name.to_owned(), "x".to_owned()));
+        let home = Folder::new();
+        let activity = Activity::new(
+            home.0.clone(),
+            home.0.join("activity.json"),
+            Arc::new(env.into()),
         );
+        let given: Vec<String> = activity.host_git().env.into_keys().collect();
+        assert_eq!(given, ["HOME", "LD_LIBRARY_PATH", "PATH"]);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_the_top_of_its_repository_is_not_counted() {
+        let home = Folder::new();
+        let below = repo(&home, "r", 3).join("below");
+        // It passes for a repository by its `.git`, and git finds the one above.
+        fs::create_dir_all(below.join(".git")).expect("made");
+        fs::write(below.join("b.txt"), "x\n").expect("written");
+        git(&below, &["add", "b.txt"]);
+        git(&below, &["commit", "-qm", "below"]);
+        let got = activity(&home).count(&[session(&home, "s", &below)]);
+        assert_eq!(got["workspaces"], json!([]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_a_git_file_is_not_waited_for() {
+        let home = Folder::new();
+        let pipe = home.0.join(".git");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        let (done, waited) = std::sync::mpsc::channel();
+        let folder = home.0.clone();
+        std::thread::spawn(move || done.send(activity_key(&folder, "month")));
+        let key = waited.recv_timeout(Duration::from_secs(10));
+        assert_eq!(key.expect("it came back"), None);
     }
 
     #[test]
