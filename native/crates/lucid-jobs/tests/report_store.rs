@@ -149,6 +149,29 @@ fn char_list_is_newest_first_with_id_role_title_and_time() {
 }
 
 #[test]
+fn char_list_gives_the_time_as_node_does_before_and_after_1970() {
+    let s = Scratch::new();
+    let times = [
+        ("after.md", UNIX_EPOCH + Duration::from_millis(1001)),
+        ("before.md", UNIX_EPOCH - Duration::from_nanos(100)),
+    ];
+    for (name, at) in times {
+        s.put(name, "# t", 0);
+        fs::File::options()
+            .write(true)
+            .open(s.root().join(name))
+            .expect("open brief")
+            .set_modified(at)
+            .expect("set mtime");
+    }
+    let listed: Vec<f64> = (s.store.list(2, Shelf::Active).iter())
+        .map(|r| r.updated_at_ms)
+        .collect();
+    // `statSync(file).mtimeMs` for these two times.
+    assert_eq!(listed, [1001.0, -9.999_999_997_489_795e-5]);
+}
+
+#[test]
 fn char_list_titles_follow_the_heading_pattern_and_are_capped_at_120() {
     let s = Scratch::new();
     let rows = [
