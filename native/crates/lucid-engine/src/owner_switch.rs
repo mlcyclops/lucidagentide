@@ -321,6 +321,10 @@ impl OwnerSwitch {
     /// The engine has come up with the owners that were settled last, which can give this program less than was wished
     /// for. They are what counts from here on.
     pub(crate) fn worked(&mut self) {
+        // What a request has to record there gets there again. Who was refused a guard of its own accord hears of it.
+        if !std::mem::take(&mut self.closed).is_empty() {
+            self.serving.send_modify(|_| {});
+        }
         self.goal = self.serving.borrow().clone();
         self.worked = Some(self.goal.clone());
         if let Some(news) = self.news.take() {
@@ -448,6 +452,9 @@ impl OwnerSwitch {
             close(&self.guards, coming, until, &mut closed).await?;
         }
         self.serving.send_replace(table.clone());
+        // What is here now stays closed until the engine is back.
+        closed.retain(|name, _| stays(&table, name));
+        self.closed = closed;
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
         self.held.retain(|name, _| mine(name));
         taken.retain(|name, _| mine(name));
@@ -805,6 +812,56 @@ mod tests {
         switch.settle().await.expect("nobody is at work");
         assert!(free(&folder, "a"), "given back");
         assert!(guards.take(&served, "a").is_none(), "not ours");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    /// A request can have something to record in the TypeScript engine: the engine is ended for a change only when none
+    /// is at work, and none begins until the engine is back.
+    #[tokio::test(start_paused = true)]
+    async fn no_request_is_at_work_from_the_end_of_the_engine_until_it_is_back() {
+        let folder = std::env::temp_dir().join(format!("leb-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let both = table.with_owners(r#"{ "a": "rust", "b": "rust" }"#);
+        let (want, wanted) = watch::channel(both.expect("owners"));
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle().await.expect("free");
+        switch.worked();
+        let guards = switch.guards();
+        let taken = |group: &str| guards.take(&served, group).is_some();
+        // On a group that stays.
+        let at_work = guards.take(&served, "b").expect("ours");
+        let idle = || std::future::ready(None);
+        let due = switch.due(idle, |_| {});
+        tokio::pin!(due);
+        want.send_replace(table.with_owners(r#"{ "b": "rust" }"#).expect("owners"));
+        let early = tokio::time::timeout(Duration::from_secs(5), &mut due).await;
+        assert!(early.is_err(), "it waits for the request");
+        drop(at_work);
+        let change = due.await;
+        assert!(switch.take_change(change));
+        assert!(!taken("a") && !taken("b"), "the engine is about to end");
+        switch.settle().await.expect("free");
+        assert!(!taken("b"), "the engine is not back yet");
+        switch.worked();
+        assert!(taken("b") && !taken("a"), "back");
+        // One that comes back here waits for the engine as well.
+
+        // An engine that does not start with the change holds nothing up.
+        let due = switch.due(idle, |_| {});
+        want.send_replace(
+            table
+                .with_owners(r#"{ "a": "rust", "b": "rust" }"#)
+                .expect("owners"),
+        );
+        let change = due.await;
+        assert!(switch.take_change(change));
+        switch.settle().await.expect("free");
+        assert!(!taken("a") && !taken("b"));
+        switch.fall_back("it ended with exit status: 1");
+        assert!(
+            taken("a") && taken("b"),
+            "open while the engine is tried again"
+        );
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
