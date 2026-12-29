@@ -40,8 +40,8 @@ use crate::agent_folder::is_id;
 use crate::git_broker::w;
 use crate::js::{js_number, js_number_to_string, js_trim, parse_json_lenient};
 use crate::repo_activity::{
-    BranchLog, PrStatus, RemoteRef, RepoActivity, RepoRaw, build_repo_activity, parse_remote_url,
-    without_user_info,
+    BranchLog, GapKind, PrStatus, RemoteRef, RepoActivity, RepoGap, RepoRaw, build_repo_activity,
+    parse_remote_url, without_user_info,
 };
 
 /// The report periods the panel offers, in days.
@@ -599,14 +599,21 @@ fn branches<'a>(git: &Path, place: Place<'a>, under: &[&str]) -> Result<Vec<Bran
         .collect())
 }
 
+fn gap(what: GapKind, text: impl Into<String>) -> RepoGap {
+    RepoGap {
+        what,
+        text: text.into(),
+    }
+}
+
 /// The most recently committed branches (local heads and `origin`), a head hiding its remote twin.
-/// `origin`'s are read from `own` when it was fetched. What cannot be read is named in `unread`.
+/// `origin`'s are read from `own` when it was fetched. What cannot be read is named in `gaps`.
 fn branch_commits(
     git: &Path,
     repo: &str,
     own: Option<&OwnRepo>,
     since: &str,
-    unread: &mut Vec<String>,
+    gaps: &mut Vec<RepoGap>,
 ) -> Vec<BranchLog> {
     const HEADS: &str = "refs/heads";
     const ORIGIN: &str = "refs/remotes/origin";
@@ -619,7 +626,7 @@ fn branch_commits(
     for (place, under) in sources {
         match branches(git, *place, under) {
             Ok(some) => all.extend(some),
-            Err(Unread) => unread.push("its branches".to_owned()),
+            Err(Unread) => gaps.push(gap(GapKind::Branches, "its branches")),
         }
     }
     all.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.full.cmp(&b.full)));
@@ -675,7 +682,7 @@ fn branch_commits(
         .filter_map(|(branch, log)| {
             let (name, remote) = branch.name();
             let Ok(log) = log else {
-                unread.push(format!("branch {name}"));
+                gaps.push(gap(GapKind::Log, format!("the log of {name}")));
                 return None;
             };
             (!js_trim(&log).is_empty()).then(|| BranchLog {
@@ -862,13 +869,13 @@ impl ReportCollector {
     }
 
     /// Open PRs and every PR merged in the period. A merged list that cannot be read is named in
-    /// `unread`.
+    /// `gaps`.
     fn prs<H: ReportHost>(
         &self,
         run: &Run<'_, H>,
         selection: &RepoSelection,
         remote: &RemoteRef,
-        unread: &mut Vec<String>,
+        gaps: &mut Vec<RepoGap>,
     ) -> (Option<String>, PrStatus) {
         let repo = selection.path.as_str();
         if !selection.prs.unwrap_or(run.options.prs) {
@@ -916,7 +923,7 @@ impl ReportCollector {
         };
         match merged {
             Some(merged) => all.extend(merged),
-            None => unread.push("the merged pull requests".to_owned()),
+            None => gaps.push(gap(GapKind::Log, "the merged pull requests")),
         }
         (Some(Value::Array(all).to_string()), PrStatus::Ok)
     }
@@ -934,7 +941,8 @@ impl ReportCollector {
             name_status: String::new(),
             pr_json: None,
             pr_status: PrStatus::SkippedOff,
-            unread: Vec::new(),
+            not_read: None,
+            gaps: Vec::new(),
         };
         if !Path::new(repo).exists() || !is_git_repo(repo) {
             raw.fetch_reason = Some("not a git repository".to_owned());
@@ -944,14 +952,12 @@ impl ReportCollector {
             raw.fetch_reason = Some("git is not installed".to_owned());
             return build_repo_activity(&raw);
         };
-        let mut unread = Vec::new();
-        if let Ok(url) = remote_url(git, repo) {
-            raw.remote_url = url.unwrap_or_default();
-        } else {
-            let why = "the repository's settings could not be read";
-            raw.fetch_reason = Some(why.to_owned());
-            unread.push("its settings".to_owned());
-        }
+        let Ok(url) = remote_url(git, repo) else {
+            raw.not_read = Some("its git settings could not be read".to_owned());
+            return build_repo_activity(&raw);
+        };
+        raw.remote_url = url.unwrap_or_default();
+        let mut gaps = Vec::new();
         let remote = parse_remote_url(&raw.remote_url);
         let has_remote = !raw.remote_url.is_empty();
         let mut fetched = false;
@@ -963,17 +969,17 @@ impl ReportCollector {
             }
         } else if has_remote {
             raw.fetch_ok = true;
-        } else if raw.fetch_reason.is_none() {
+        } else {
             raw.fetch_reason = Some("no remote configured".to_owned());
         }
-        raw.branch_logs = branch_commits(git, repo, own.as_ref(), &run.since, &mut unread);
+        raw.branch_logs = branch_commits(git, repo, own.as_ref(), &run.since, &mut gaps);
         drop(own);
         match window_diff(git, repo, &run.since) {
             Ok(diff) => (raw.numstat, raw.name_status) = diff,
-            Err(Unread) => unread.push("the changed files".to_owned()),
+            Err(Unread) => gaps.push(gap(GapKind::Diff, "the changed files")),
         }
-        (raw.pr_json, raw.pr_status) = self.prs(run, selection, &remote, &mut unread);
-        raw.unread = unread;
+        (raw.pr_json, raw.pr_status) = self.prs(run, selection, &remote, &mut gaps);
+        raw.gaps = gaps;
         let outcome = ReachoutOutcome {
             fetched,
             fetch_ok: raw.fetch_ok,

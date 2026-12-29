@@ -8,17 +8,20 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
-commit in the last column, the one that brought the port in.
+commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
+date from).
 
 | TypeScript source | blob | as of |
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
 | `desktop/git_broker.ts` | `1ff346e65aca174c1acd45a59c90071d813b9940` | `128b049947` |
+| `desktop/repo_collect.ts` | `c229784402e2f9baf8b214b13c20f4d5aaa3dff6` | `6984c7b88c` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
+| `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `c7fbd4fe54` |
 
 ## Dependencies
 
@@ -299,11 +302,10 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 
 ### repo_activity (harness/brief/repo_activity.ts)
 
-- 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
-- API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
-- `RepoRaw::unread` and `RepoActivity::unread` name what could not be read; the annex says so and then makes no claim that there is no remote or no commit. Left out of the JSON when empty.
-- Tests `char_repo_activity_*`: the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
-- Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
+- 30 of 30 TS tests (the `test.each` rows are one Rust test), and the tests of `desktop/report_copy.test.ts` about `remoteAddress`, `plainReason` and unread parts, fed by hand where the TS collects from a repository. Assertions on `renderEngineeringBrief` belong to `engineering_update.ts`, which is not ported; the Rust tests check the folded records instead. `char_` tests: 6. Differential: `parseRemoteUrl`, `remoteAddress`, `plainReason`, `clean`, `cleanCode`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
+- API: `parse_remote_url`, `remote_address`, `plain_reason`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `clean_code`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
+- `RemoteAddress::address` borrows from the input, and its `Debug` does not print it.
+- Differences: `build_repo_activity` also drops user info, query and fragment from the URL it is given, where the TS leaves that to its caller (`char_repo_activity_a_remote_url_is_kept_without_user_info_or_query`). `plain_reason` puts `shown` in literally, a `$` in it included (`char_repo_activity_a_reason_takes_the_shown_address_as_it_is`). A PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
 ### repo_collect (desktop/repo_collect.ts)
 
@@ -338,6 +340,7 @@ Other differences:
 - A SHA-256 repository is reported (`a_sha256_repo_is_reported`).
 - The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
 - With no git, an entry says `git is not installed`.
+- The TS collector has moved on since the copied blob (`bun tools/port_drift.ts` lists the commits). Where the two now differ for the report: a folder that is no repository, or with no git, is a fetch reason and not `not_read`; a part that could not be read is a gap without git's reason; `remote_address` and `plain_reason` are not used; and the annex's "into a copy LUCID keeps" is the TS wording, while this collector removes its repository after each repo.
 - Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
 
 Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.
