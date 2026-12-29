@@ -231,6 +231,6 @@ An object may be older than the last change from outside. The owner therefore al
 
 ## Tests
 
-`native/crates/lucid-engine/tests/settings_link.rs` covers the owner behind `lucid-engine-rs` and its link; its ignored tests use the real engine and end it in the middle of a change.
+`native/crates/lucid-engine/tests/settings_link.rs` covers the owner behind `lucid-engine-rs` and its link; its ignored tests use the real engine and end it in the middle of a change, and `settings-path.yml` runs them on Linux.
 
 `desktop/settings_path.test.ts` runs the examples, checks the two lists above against the code, and covers the sender, the secrets and the file. Two processes make 1,000 changes each and none is lost. The owner is killed again and again while 1,000 changes come in, and once for good. `desktop/settings_path_engine.test.ts` runs the real engine in both parts. CI: `.github/workflows/settings-path.yml`, on Linux and Windows.
