@@ -293,6 +293,13 @@ pub(crate) fn start_ticks(pid: u32) -> io::Result<u64> {
     ticks.ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
+/// The start of `pid`, or of the thread with that number, as a list has it in `started_at`.
+#[cfg(target_os = "linux")]
+pub(crate) fn start_ms(pid: u32) -> io::Result<f64> {
+    linux::own_numbers()?;
+    Ok(linux::Clock::read()?.start(start_ticks(pid)?))
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fs::File;
@@ -346,13 +353,13 @@ mod linux {
     }
 
     /// What `ps` adds to the ticks of a process to get the moment it started.
-    struct Clock {
+    pub(super) struct Clock {
         boot: u64,
         per_second: u64,
     }
 
     impl Clock {
-        fn read() -> io::Result<Self> {
+        pub(super) fn read() -> io::Result<Self> {
             let stat = std::fs::read_to_string("/proc/stat")?;
             let boot = stat.lines().find_map(|l| l.strip_prefix("btime "));
             // SAFETY: the call takes no pointers.
@@ -365,7 +372,7 @@ mod linux {
         }
 
         /// Epoch ms, whole seconds as `lstart` has them.
-        fn start(&self, ticks: u64) -> f64 {
+        pub(super) fn start(&self, ticks: u64) -> f64 {
             Duration::from_secs(self.boot + ticks / self.per_second).as_secs_f64() * 1000.0
         }
     }

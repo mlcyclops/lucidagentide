@@ -5,7 +5,8 @@
 //!
 //! Starts the engine through `lucid-shell` ([`boot`]), shows the splash until it answers its
 //! health check with this launch's nonce, then the `lucid-ui` shell over a `lucid-api` client.
-//! An engine that cannot start shows its reason and never a fake success. Closing the window
+//! An engine that cannot start shows its reason and never a fake success. A lock of Electron's in
+//! the data folder is shown first, and the engine waits for it ([`leftover`]). Closing the window
 //! stops the engine tree. Everything that asks the system for processes runs off the window's thread. `--version` prints the version and exits.
 //!
 //! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
@@ -18,6 +19,7 @@ mod boot;
 mod calls;
 mod dialogs;
 mod frameless;
+mod leftover;
 mod packaged;
 mod prefs;
 mod screens;
@@ -185,6 +187,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// A lock in the data folder: nothing else shows, and the engine waits.
+    locked: Option<leftover::Gate>,
     /// The engine of the old window, once it runs.
     old: web::Engine,
     /// The engine side, on its way from the thread that starts it.
@@ -236,6 +240,14 @@ impl App {
         // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
         ctx.set_zoom_factor(self.shell.scale());
         frameless::resize_edges(&ctx);
+        if let Some(gate) = &mut self.locked {
+            match gate.show(ui, self.shell.theme_id()) {
+                Some(leftover::Choice::Start) => self.locked = None,
+                Some(leftover::Choice::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                None => {}
+            }
+            return;
+        }
         self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
@@ -430,15 +442,31 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
     }
 }
 
+/// Waits while the lock dialog is up: false when it closed without clearing the way, as it does
+/// when the window goes first.
+fn may_go(may_start: Option<Receiver<()>>) -> bool {
+    may_start.is_none_or(|open| open.recv().is_ok())
+}
+
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
-/// the engine side, its health wait under way.
+/// the engine side, its health wait under way. With a lock in the data folder the thread waits for the
+/// dialog that comes back with it.
 fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
-) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
+) -> (
+    JoinHandle<()>,
+    Receiver<Result<Wire, String>>,
+    Option<leftover::Gate>,
+) {
+    let (locked, may_start) =
+        leftover::Gate::find(&launch.user_data, launch.flavor.product_name).unzip();
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
+        if !may_go(may_start) {
+            return;
+        }
         let w = wire(&launch, &ctx, &end);
         if let Ok(w) = &w {
             w.settle(wait_ready);
@@ -451,7 +479,7 @@ fn start_engine(
             c.request_repaint();
         }
     });
-    (thread, rx)
+    (thread, rx, locked)
 }
 
 fn main() -> eframe::Result {
@@ -498,12 +526,12 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
-    let (thread, arriving, failed) = match launch {
+    let (thread, arriving, failed, locked) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
-            (Some(thread), Some(rx), None)
+            let (thread, rx, locked) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            (Some(thread), Some(rx), None, locked)
         }
-        Err(why) => (None, None, Some(why)),
+        Err(why) => (None, None, Some(why), None),
     };
     // Stop the engine however this function ends (window closed, error, panic).
     let end = EndOnDrop {
@@ -528,6 +556,7 @@ fn main() -> eframe::Result {
     let app = App {
         old,
         shell: make_shell(Box::new(NoEngine)),
+        locked,
         arriving,
         make_shell: Box::new(make_shell),
         wire: None,
@@ -689,6 +718,66 @@ mod tests {
                 std::fs::remove_dir_all(dir).expect("cleanup");
             }
         }
+    }
+
+    #[test]
+    fn the_engine_starts_only_when_the_lock_dialog_cleared_the_way() {
+        assert!(may_go(None), "no lock");
+        let (open, may_start) = mpsc::channel();
+        let waiting = std::thread::spawn(move || may_go(Some(may_start)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished(), "waits while the dialog is up");
+        open.send(()).expect("open");
+        assert!(waiting.join().expect("join"));
+        let (open, may_start) = mpsc::channel::<()>();
+        drop(open);
+        assert!(!may_go(Some(may_start)), "the window went first");
+    }
+
+    /// Text only, no picture: the dialog stands in front of the splash until its button is used.
+    #[cfg(unix)]
+    #[test]
+    fn a_left_over_lock_shows_before_the_engine_starts() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        let dir = std::env::temp_dir().join(format!("lucid-app-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let host = Command::new("uname").arg("-n").output().expect("uname");
+        let host = String::from_utf8(host.stdout).expect("host name");
+        // No system gives a process this number.
+        let target = format!("{}-2147483646", host.trim());
+        std::os::unix::fs::symlink(target, dir.join("SingletonLock")).expect("lock");
+
+        let (gate, may_start) = leftover::Gate::find(&dir, "LUCID").expect("a lock");
+        let (_engine, arriving) = mpsc::channel();
+        let app = App {
+            old: web::Engine::default(),
+            shell: Shell::new(Box::new(NoEngine)),
+            locked: Some(gate),
+            arriving: Some(arriving),
+            make_shell: Box::new(Shell::new),
+            wire: None,
+            failed: None,
+            product: "LUCID",
+            last_check: Instant::now(),
+            relaunch: RelaunchCell::default(),
+            prefs_set_aside: Rc::default(),
+            restarting: None,
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .with_step_dt(0.0)
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Starting the engine…").count(), 0);
+        assert!(may_start.try_recv().is_err(), "not before the click");
+        h.get_by_label("Clean up and start").click();
+        h.run_steps(3);
+        let _ = h.get_by_label("Starting the engine…");
+        assert_eq!(may_start.try_recv(), Ok(()));
+        std::fs::remove_dir_all(dir).expect("cleanup");
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.

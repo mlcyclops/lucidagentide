@@ -16,6 +16,7 @@ pub mod health_watch;
 pub mod image_data_url;
 mod jsnode;
 pub mod json;
+pub mod leftover_lock;
 pub mod leftover_reaper;
 mod limited;
 pub mod mcp_catalog;
