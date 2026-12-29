@@ -840,7 +840,7 @@ pwa-build: ## P-REMOTE.3 (ADR-0226/0227): bundle the phone guest PWA (tools/remo
 	$(BUN) run tools/remote-pwa/build.ts
 
 .PHONY: demo-P-BRAND.1
-demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_tui.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
+demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_cli.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
 	$(BUN) run harness/scripts/demo_pbrand1.ts
 
 
@@ -1553,15 +1553,18 @@ demo-P-SWITCH.3: demo-P-SWITCH.2 ## P-SWITCH.3 (ADR-0410/0411): a new session is
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes.test.ts desktop/renderer/orbit_layout.test.ts harness/mcp/agent_firewall.integration.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-TUI.0
-demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into LUCID_DATA_ROOT (or ~/.omp standalone) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
+demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into ~/.lucid-engine/<key of its data folder: LUCID_DATA_ROOT, or ~/.omp standalone> (ADR-R014) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-CLI.1
+demo-P-CLI.1: ## P-CLI.1 (ADR-0868, ADR-R012; was P-TUI.1): lucid in a terminal attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the session's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. LUCID_LAUNCHER_BIN=<repo>/bin/lucid runs it against that program (the Rust launcher) in place of the TypeScript one. Addendum 1: with LUCID_CLI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
+	$(BUN) run desktop/scripts/demo_p_cli_1.ts
+	$(BUN) run desktop/scripts/demo_p_cli_1_cache.ts
+	$(BUN) test $(TEST_IGNORES) desktop/cli_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/cli_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-TUI.1
-demo-P-TUI.1: ## P-TUI.1 (ADR-0868): `lucid tui` attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the TUI's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. Addendum 1: with LUCID_TUI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
-	$(BUN) run desktop/scripts/demo_p_tui_1.ts
-	$(BUN) run desktop/scripts/demo_p_tui_1_cache.ts
-	$(BUN) test $(TEST_IGNORES) desktop/tui_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/tui_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+demo-P-TUI.1: demo-P-CLI.1 ## The earlier name of demo-P-CLI.1, kept for one release (ADR-R012 point 10).
 
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.
@@ -1632,7 +1635,7 @@ demo-P-CTRL-REMOTE.2: ## P-CTRL-REMOTE.2 (ADR-0507): user presence on remote app
 	$(BUN) test $(TEST_IGNORES) desktop/controller/remote_approval.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-CTRL-NONCE
-demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
+demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), both in ~/.lucid-engine/<key of the data folder> (ADR-R014), the record 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 

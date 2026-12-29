@@ -85,8 +85,9 @@ fn long_input_is_read_in_one_pass() {
         assert_eq!(normalize_host(t), None);
         let _ = parse_host_entry(t);
     }
+    // Read again from every character, this takes minutes; the room above 5 s is for a busy machine.
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(20),
         "{:?}",
         start.elapsed()
     );

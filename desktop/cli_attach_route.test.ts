@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/tui_attach_route.test.ts - P-TUI.1 acceptance A1-A3, against a REAL booted dev.ts engine over HTTP.
-// POST /api/tui/attach opens only with the UI token in the x-lucid-token header (never `?t=`, never the agent
-// token, never from a browser), mints a channel key for a live TUI pid, and hands back an env that carries no
+// desktop/cli_attach_route.test.ts - P-TUI.1 acceptance A1-A3, against a REAL booted dev.ts engine over HTTP.
+// POST /api/cli/attach opens only with the UI token in the x-lucid-token header (never `?t=`, never the agent
+// token, never from a browser), mints a channel key for a live CLI pid, and hands back an env that carries no
 // token. A request signed with that key reaches a channel route with a valid proof; a replay, a DELETE and a dead
 // pid each end it. The agent token is read from inside the engine by a --preload probe (the engine never hands it
 // out over HTTP), so the test can prove it never leaks into the attach env.
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -26,9 +26,10 @@ import {
   engineFetch,
 } from "../harness/omp/engine_channel.ts";
 import { discoveryDir, listDiscoveries } from "./engine_discovery.ts";
+import { isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
-const ROOT = mkdtempSync(join(tmpdir(), "lucid-tui-attach-"));
+const ROOT = mkdtempSync(join(tmpdir(), "lucid-cli-attach-"));
 const TOKEN_FILE = join(ROOT, "agent-token.txt");
 const PRELOAD = join(ROOT, "probe.ts");
 // Runs inside the engine process: once dev.ts has exported its agent-token URLs, write the token out.
@@ -41,9 +42,12 @@ const t = setInterval(() => {
 }, 50);
 `);
 
-// Isolated engine: its own data root, no inherited LUCID_* (packaged_boot.test.ts explains why).
+// Isolated engine: its own home and data root, no inherited LUCID_* (packaged_boot.test.ts explains why).
 const ENV: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUCID_/i.test(k)));
 ENV.LUCID_DATA_ROOT = join(ROOT, "data");
+const HOME = join(ROOT, "home");
+Object.assign(ENV, isolatedHome(HOME));
+for (const dir of [HOME, ENV.LUCID_DATA_ROOT]) mkdirSync(dir);
 // A port the OS just handed out, so a busy random port cannot fail the boot (ENGINE_EXIT_PORT_BUSY = 48).
 const probe = Bun.serve({ port: 0, fetch: () => new Response() });
 const PORT = probe.port!;
@@ -61,9 +65,10 @@ beforeAll(async () => {
   engine = spawn(process.execPath, ["--preload", PRELOAD, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: ENV, stdio: ["ignore", "pipe", "pipe"] });
   engine.stdout?.on("data", (d) => { engineOut += String(d); });
   engine.stderr?.on("data", (d) => { engineOut += String(d); });
+  const published = discoveryDir(ENV, HOME);
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && engine.exitCode === null) {
-    const found = listDiscoveries(discoveryDir(ENV)).find((f) => f.discovery.port === PORT);
+    const found = listDiscoveries(published).find((f) => f.discovery.port === PORT);
     if (found && existsSync(TOKEN_FILE)) {
       UI = found.discovery.token;
       AGENT = readFileSync(TOKEN_FILE, "utf8").trim();
@@ -80,7 +85,7 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-/** A live process the test owns, standing in for the TUI's omp. */
+/** A live process the test owns, standing in for the CLI's omp. */
 function liveProc(): ChildProcess {
   const p = spawn("sleep", ["300"], { stdio: "ignore" });
   sleepers.push(p);
@@ -93,9 +98,11 @@ async function deadPid(): Promise<number> {
   return pid;
 }
 
-const ATTACH = "/api/tui/attach";
-function attach(pid: number, headers: Record<string, string> = { "x-lucid-token": UI }, query = ""): Promise<Response> {
-  return fetch(`${BASE}${ATTACH}${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ pid }) });
+const ATTACH = "/api/cli/attach";
+/** ADR-R012 point 10: the route's earlier path, which the TypeScript launcher still posts to. */
+const OLD_ATTACH = "/api/tui/attach";
+function attach(pid: number, headers: Record<string, string> = { "x-lucid-token": UI }, query = "", path = ATTACH): Promise<Response> {
+  return fetch(`${BASE}${path}${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ pid }) });
 }
 interface Attached { clientId: string; env: Record<string, string>; capabilities: Record<string, unknown> }
 async function attachOk(pid: number): Promise<Attached> {
@@ -118,7 +125,7 @@ async function signed(key: string, path: string, nonce = randomBytes(16).toStrin
   return { status: res.status, proofOk: proof === channelProof(key, mac, res.status, body), nonce, time };
 }
 
-describe("A1: POST /api/tui/attach admits only the UI header token from a non-browser caller", () => {
+describe("A1: POST /api/cli/attach admits only the UI header token from a non-browser caller", () => {
   test("no token -> 403", async () => {
     expect((await attach(liveProc().pid!, {})).status).toBe(403);
   });
@@ -139,7 +146,7 @@ describe("A1: POST /api/tui/attach admits only the UI header token from a non-br
   });
   test("valid -> 200: clientId, channel key, token-free engine URLs, no token anywhere", async () => {
     const a = await attachOk(liveProc().pid!);
-    expect(a.clientId).toMatch(/^tui-/);
+    expect(a.clientId).toMatch(/^cli-/);
     expect(a.env[CHANNEL_ENV]).toMatch(/^[0-9a-f]{64}$/);
     expect(a.env.LUCID_INTERJECT_TARGET).toBe(a.clientId);
     const kb = a.env.LUCID_KB_RETRIEVE_URL;
@@ -152,6 +159,18 @@ describe("A1: POST /api/tui/attach admits only the UI header token from a non-br
     }
     expect(typeof a.capabilities).toBe("object");
     await detach(a.clientId);
+  });
+  test("the earlier path /api/tui/attach is answered with the same checks", async () => {
+    const pid = liveProc().pid!;
+    expect((await attach(pid, {}, "", OLD_ATTACH)).status).toBe(403);
+    expect((await attach(pid, {}, `?t=${encodeURIComponent(UI)}`, OLD_ATTACH)).status).toBe(403);
+    expect((await attach(pid, { "x-lucid-token": UI, origin: BASE }, "", OLD_ATTACH)).status).toBe(403);
+    const res = await attach(pid, undefined, "", OLD_ATTACH);
+    expect(res.status).toBe(200);
+    const a = await res.json() as Attached;
+    expect(a.clientId).toMatch(/^cli-/);
+    const del = await fetch(`${BASE}${OLD_ATTACH}`, { method: "DELETE", headers: { "content-type": "application/json", "x-lucid-token": UI }, body: JSON.stringify({ clientId: a.clientId }) });
+    expect(await del.json()).toEqual({ ok: true, remaining: 0 });
   });
 });
 
@@ -173,7 +192,7 @@ describe("A2/A3: the minted channel key, its replay, its revocation and its pid"
     expect((await signed(key, "/api/fleet/status", first.nonce, first.time)).status).toBe(403);
     await detach(a.clientId);
   });
-  test("after DELETE /api/tui/attach -> 403", async () => {
+  test("after DELETE /api/cli/attach -> 403", async () => {
     const a = await attachOk(liveProc().pid!);
     const key = a.env[CHANNEL_ENV]!;
     expect((await signed(key, "/api/fleet/status")).status).toBe(200);
@@ -209,7 +228,7 @@ describe("A2/A3: the minted channel key, its replay, its revocation and its pid"
   // POSIX only: the uid lookup (`ps -o uid`) and the EPERM-on-kill(pid, 0) case do not exist on Windows.
   test.skipIf(process.platform === "win32")("A3: a pid that is alive but owned by another user is refused", async () => {
     // A root-owned process above pid 1 (pid 1 is refused on its own): kill(pid, 0) is EPERM for a non-root run, so
-    // it is alive, but it is not a process this user's TUI could be.
+    // it is alive, but it is not a process this user's CLI could be.
     expect(process.getuid?.()).not.toBe(0);
     const ps = Bun.spawnSync(["ps", "-axo", "pid=,uid="]).stdout.toString();
     const pid = ps.split("\n").map((l) => l.trim().split(/\s+/).map(Number)).find(([p, u]) => p! > 1 && u === 0)?.[0];

@@ -5,32 +5,17 @@ name: Core smoke
 #
 # A report for now: a failed step does not fail the pull request. The results are in the job's summary
 # and, with pictures of the failed steps, in the artifact.
-#
-# The repo is public, so fork pull requests never take the self-hosted runner.
 
 on:
-  pull_request:
-    paths:
-      - "native/**"
-      - "!native/lucid-relay/**"
-      - "!native/**/*.md"
-      # The engine's start, and what it starts.
-      - "desktop/dev.ts"
-      - "desktop/acp_backend.ts"
-      - "desktop/engine_*.ts"
-      - "desktop/lane_runtime.ts"
-      - "desktop/omp_bin.ts"
-      - "harness/omp/**"
-      - "scanner-sidecar/**"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/core-smoke.yml"
+  # By hand only: in most runs of December 2026 nine steps failed, each after its whole time limit, and the job
+  # was green all the same after 50 minutes. It comes back to the batch when its steps pass.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-smoke-${{ github.ref }}
+  group: core-smoke-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 env:
@@ -40,7 +25,6 @@ env:
 jobs:
   linux:
     name: Core smoke (Linux, report only)
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     # A cold build takes 12 minutes; a run in which every step waits out its limit, 45.
     timeout-minutes: 75

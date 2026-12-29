@@ -117,6 +117,36 @@ describe("A6: attach mode stays fail-closed", () => {
   });
 });
 
+describe("the engine lines of a session", () => {
+  const LINES = ["[lucid tui] engine unavailable (x); starting without engine-backed tools\n", "notice\n", "secret notice\n"];
+  const attach = async (o: { stderr: (s: string) => void }) => {
+    o.stderr(LINES[0]!);
+    return { env: {}, session: { protects: [], convenience: [] }, notices: [LINES[1]!], secretNotice: LINES[2]!, detach: async () => {} };
+  };
+  async function run(sandbox: BackendResolution) {
+    const said: string[] = [];
+    const spy = spawnSpy();
+    const spawnFn: SpawnFn = (c, a, o) => { said.push("start"); return spy.fn(c, a, o); };
+    const code = await runTui({ attach, scannerProbe: okProbe, spawnFn, env: {}, sandbox, stderr: (s) => said.push(s) });
+    return { code, said };
+  }
+
+  test("a refused start prints none of them", async () => {
+    const r = await run({ ok: false, reason: "no sandbox here" });
+    expect(r.code).toBe(1);
+    expect(r.said.join("")).toContain("no sandbox here");
+    for (const line of LINES) expect(r.said).not.toContain(line);
+    expect(r.said).not.toContain("start");
+  });
+
+  test("a started one prints all of them in order, before the start", async () => {
+    const r = await run(NOOP_SANDBOX);
+    expect(r.code).toBe(0);
+    expect(r.said.slice(0, 3)).toEqual(LINES);
+    expect(r.said.at(-1)).toBe("start");
+  });
+});
+
 describe("A7: a headless engine gets no browser and no secret intake, with one stderr notice", () => {
   const UI = "ui-token-0123456789abcdef0123456789abcdef";
   const KEY = "ab".repeat(32);

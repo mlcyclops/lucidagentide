@@ -39,6 +39,10 @@
     "code": 1,
     "stdout": "[lucid check] FAIL-CLOSED: scanner sidecar unreachable: scanner sidecar unavailable: exited code=null signal=SIGKILL\n"
   },
+  "bus": {
+    "code": 1,
+    "stdout": "[lucid check] FAIL-CLOSED: scanner sidecar unreachable: scanner sidecar unavailable: exited code=null signal=SIGBUS\n"
+  },
   "hang": {
     "code": 1,
     "stdout": "[lucid check] FAIL-CLOSED: scanner sidecar unreachable: scan timeout after 4000ms\n"

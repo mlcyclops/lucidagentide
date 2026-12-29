@@ -1,13 +1,16 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Which mode an argv is, and the modes answered without a child (port of `main` in
-//! `harness/launcher/lucid_acp.ts`).
+//! Which mode an argv is (port of `main` in `harness/launcher/lucid_acp.ts`). The session, `acp`,
+//! `--mode rpc`, `check`, `job`, `stats`, `hub` and the help are run here; `herd`, `kb`, `agent-firewall`
+//! and `browser-relay native-host` are passed on to the TypeScript launcher.
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 
-use crate::{delegate, stats};
+use crate::repo::{process_env, repo_root};
+use crate::{delegate, environment, preflight, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
 ///
@@ -31,6 +34,13 @@ pub const HELP: &str = concat!(
     "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
 );
 
+/// Why nothing is started with `home` as the home folder: one that is not absolute, an empty one too, would
+/// be looked up in the folder the user is in.
+pub(crate) fn home_refusal(home: &str) -> Option<String> {
+    (!Path::new(home).is_absolute())
+        .then(|| format!("the home folder ({home}) must be an absolute path"))
+}
+
 /// What `lucid hub` prints on stderr before it exits 2.
 pub const HUB_REMOVED: &str =
     "lucid: the terminal hub was removed (ADR-0803); use the desktop app or lucid herd.\n";
@@ -42,17 +52,6 @@ pub const AGENT_FIREWALL_USAGE: &str = "usage: lucid agent-firewall --conn <id>\
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Delegated {
-    /// The gated session in a terminal: `lucid [omp args]` with the whole argv passed through to omp, or
-    /// `lucid session [omp args]`.
-    Session,
-    /// `lucid acp [--isolate]`.
-    Acp,
-    /// `lucid --mode rpc [..]`.
-    Rpc,
-    /// `lucid check`.
-    Check,
-    /// `lucid job ..`.
-    Job,
     /// `lucid herd [args]`.
     Herd,
     /// `lucid kb ..`.
@@ -75,6 +74,17 @@ pub enum Mode {
     Stats,
     /// `agent-firewall` without `--conn <id>`.
     AgentFirewallUsage,
+    /// The gated session in a terminal: `lucid [omp args]` with the whole argv passed through to omp, or
+    /// `lucid session [omp args]`.
+    Session,
+    /// `lucid acp [--isolate]`.
+    Acp,
+    /// `lucid --mode rpc [..]`.
+    Rpc,
+    /// `lucid check`.
+    Check,
+    /// `lucid job ..`.
+    Job,
     /// Run by the TypeScript launcher.
     Delegate(Delegated),
 }
@@ -83,10 +93,10 @@ pub enum Mode {
 pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
     let arg = |i: usize| argv.get(i).map(AsRef::as_ref);
     let Some(sub) = arg(0) else {
-        return Mode::Delegate(Delegated::Session);
+        return Mode::Session;
     };
     let delegated = match sub {
-        "check" => Delegated::Check,
+        "check" => return Mode::Check,
         "agent-firewall" => {
             // The argument after the first `--conn`, and it must not be empty.
             let conn = argv
@@ -102,28 +112,40 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
         "stats" => return Mode::Stats,
         "kb" => Delegated::Kb,
         "hub" => return Mode::Hub,
-        "job" => Delegated::Job,
+        "job" => return Mode::Job,
         "herd" => Delegated::Herd,
         // The second is the launcher's older word for it, still accepted.
-        "session" | OLD_SESSION => Delegated::Session,
-        "acp" => Delegated::Acp,
+        "session" | OLD_SESSION => return Mode::Session,
+        "acp" => return Mode::Acp,
         "browser-relay" if arg(1) == Some("native-host") => Delegated::RelayHost,
-        "--mode" if arg(1) == Some("rpc") => Delegated::Rpc,
+        "--mode" if arg(1) == Some("rpc") => return Mode::Rpc,
         "-h" | "--help" | "help" => return Mode::Help,
-        _ => Delegated::Session,
+        _ => return Mode::Session,
     };
     Mode::Delegate(delegated)
 }
 
-/// The word the TypeScript launcher knows the explicit session by.
-const OLD_SESSION: &str = "tui";
+/// The older word for `session`: the same session, with a one-line notice on stderr first.
+pub(crate) const OLD_SESSION: &str = "tui";
 
 /// Run `lucid` with `argv` (the arguments after the program name) and return its exit code.
 ///
 /// A line that cannot be written (a closed pipe) does not change the exit code, as in the TypeScript.
 pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let text: Vec<_> = argv.iter().map(|a| a.to_string_lossy()).collect();
-    match mode(&text) {
+    let asked = mode(&text);
+    // Before anything a start does: an environment that two readers can take differently starts nothing.
+    if matches!(
+        asked,
+        Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job | Mode::Delegate(_)
+    ) && let Some(why) = environment::refusal()
+    {
+        return match asked {
+            Mode::Check => say(out, &preflight::check_answer(&Err(why)).0, 1),
+            _ => say(err, &format!("lucid: {why}.\n"), 1),
+        };
+    }
+    match asked {
         Mode::Help => say(err, HELP, 0),
         Mode::Hub => say(err, HUB_REMOVED, 2),
         Mode::AgentFirewallUsage => say(err, AGENT_FIREWALL_USAGE, 2),
@@ -136,14 +158,38 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             );
             say(out, &printed, 0)
         }
-        // The TypeScript launcher takes `session` for a prompt: it gets its own word.
-        Mode::Delegate(Delegated::Session) if text.first().is_some_and(|a| a == "session") => {
-            let mut argv = argv.to_vec();
-            argv[0] = OsString::from(OLD_SESSION);
-            delegate::run(&argv, err)
+        Mode::Session | Mode::Acp | Mode::Rpc => start(&text, argv, err),
+        Mode::Check | Mode::Job => {
+            let home = std::env::home_dir().unwrap_or_default();
+            let home = home.to_string_lossy();
+            let mut env = process_env();
+            let repo = match home_refusal(&home) {
+                Some(why) => Err(why),
+                None => repo_root(),
+            };
+            match (repo, asked) {
+                // Without LUCID's files nothing is ready, and no engine of them can be started.
+                (Err(why), Mode::Check) => say(out, &preflight::check_answer(&Err(why)).0, 1),
+                (Err(why), _) => say(err, &format!("lucid: {why}.\n"), 1),
+                (Ok(repo), Mode::Check) => preflight::check(&mut env, repo, &home, out),
+                (Ok(repo), _) => crate::job::run_here(&text[1..], &env, &home, repo, out, err),
+            }
         }
         Mode::Delegate(_) => delegate::run(argv, err),
     }
+}
+
+/// The session, `acp` or `--mode rpc` of `text`, which is `argv` as text.
+#[cfg(unix)]
+fn start<S: AsRef<str>>(text: &[S], _argv: &[OsString], err: &mut dyn Write) -> i32 {
+    let words: Vec<String> = text.iter().map(|a| a.as_ref().to_owned()).collect();
+    crate::run::start_here(&words, err)
+}
+
+/// Windows keeps the TypeScript launcher for the runs that start omp (ADR-R012 point 1).
+#[cfg(not(unix))]
+fn start<S: AsRef<str>>(_text: &[S], argv: &[OsString], err: &mut dyn Write) -> i32 {
+    delegate::run(argv, err)
 }
 
 fn say(to: &mut dyn Write, text: &str, code: i32) -> i32 {
@@ -159,37 +205,11 @@ mod tests {
     const D: fn(Delegated) -> Mode = Mode::Delegate;
 
     #[test]
-    fn help_is_the_text_of_the_typescript_launcher_but_for_the_name_of_the_session() {
+    fn help_is_the_text_of_the_typescript_launcher() {
         let theirs = include_str!("../../../fixtures/lucid-cli/help.txt");
-        let differing: Vec<(usize, &str)> = HELP
-            .lines()
-            .zip(theirs.lines())
-            .enumerate()
-            .filter(|(_, (ours, theirs))| ours != theirs)
-            .map(|(i, (ours, _))| (i, ours))
-            .collect();
-        assert_eq!(HELP.lines().count(), theirs.lines().count());
         assert_eq!(
-            differing,
-            [
-                (
-                    0,
-                    "usage: lucid [omp args\u{2026}] | lucid acp [--isolate] | lucid session [omp args\u{2026}] | lucid herd [args\u{2026}] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>"
-                ),
-                (
-                    1,
-                    "  (default)       Bare `lucid` starts the gated session in a terminal \u{2014} same as `lucid session`. Non-subcommand args pass through to omp (initial prompt, --model, -p, \u{2026})."
-                ),
-                (
-                    3,
-                    "  session         Start the gated Lucid agent in omp's native terminal UI (explicit spelling of the default)."
-                ),
-                (
-                    14,
-                    "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable."
-                ),
-            ],
-            "regenerate the other lines with native/fixtures/lucid-cli/export.ts"
+            HELP, theirs,
+            "regenerate with native/fixtures/lucid-cli/export.ts"
         );
         // The only place the older word is left is the name of a variable the launcher reads.
         assert_eq!(
@@ -213,23 +233,20 @@ mod tests {
 
     #[test]
     fn bare_lucid_and_non_subcommand_args_default_to_the_gated_session() {
-        assert_eq!(mode::<&str>(&[]), D(Delegated::Session));
-        assert_eq!(
-            mode(&["--model", "haiku", "-p", "hi"]),
-            D(Delegated::Session)
-        );
-        assert_eq!(mode(&["explain src/auth.ts"]), D(Delegated::Session));
-        assert_eq!(mode(&["session", "--continue"]), D(Delegated::Session));
-        assert_eq!(mode(&[OLD_SESSION, "--continue"]), D(Delegated::Session));
+        assert_eq!(mode::<&str>(&[]), Mode::Session);
+        assert_eq!(mode(&["--model", "haiku", "-p", "hi"]), Mode::Session);
+        assert_eq!(mode(&["explain src/auth.ts"]), Mode::Session);
+        assert_eq!(mode(&["session", "--continue"]), Mode::Session);
+        assert_eq!(mode(&[OLD_SESSION, "--continue"]), Mode::Session);
         // There is no `rpc` subcommand, and help is only the first argument.
-        assert_eq!(mode(&["rpc"]), D(Delegated::Session));
-        assert_eq!(mode(&["-p", "--help"]), D(Delegated::Session));
+        assert_eq!(mode(&["rpc"]), Mode::Session);
+        assert_eq!(mode(&["-p", "--help"]), Mode::Session);
     }
 
     #[test]
     fn acp_routes_to_the_acp_runner_never_the_session_in_a_terminal() {
-        assert_eq!(mode(&["acp"]), D(Delegated::Acp));
-        assert_eq!(mode(&["acp", "--isolate"]), D(Delegated::Acp));
+        assert_eq!(mode(&["acp"]), Mode::Acp);
+        assert_eq!(mode(&["acp", "--isolate"]), Mode::Acp);
     }
 
     #[test]
@@ -238,22 +255,19 @@ mod tests {
             mode(&["browser-relay", "native-host"]),
             D(Delegated::RelayHost)
         );
-        assert_eq!(
-            mode(&["--mode", "rpc", "--resume", "s1"]),
-            D(Delegated::Rpc)
-        );
+        assert_eq!(mode(&["--mode", "rpc", "--resume", "s1"]), Mode::Rpc);
         // Other modes stay arguments passed through to omp.
-        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), D(Delegated::Session));
-        assert_eq!(mode(&["browser-relay", "install"]), D(Delegated::Session));
-        assert_eq!(mode(&["browser-relay"]), D(Delegated::Session));
-        assert_eq!(mode(&["--mode"]), D(Delegated::Session));
+        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), Mode::Session);
+        assert_eq!(mode(&["browser-relay", "install"]), Mode::Session);
+        assert_eq!(mode(&["browser-relay"]), Mode::Session);
+        assert_eq!(mode(&["--mode"]), Mode::Session);
     }
 
     #[test]
     fn the_other_subcommands_route_to_their_handlers() {
-        assert_eq!(mode(&["check"]), D(Delegated::Check));
+        assert_eq!(mode(&["check"]), Mode::Check);
         assert_eq!(mode(&["kb", "list", "--json"]), D(Delegated::Kb));
-        assert_eq!(mode(&["job", "wake", "j1"]), D(Delegated::Job));
+        assert_eq!(mode(&["job", "wake", "j1"]), Mode::Job);
         assert_eq!(mode(&["herd"]), D(Delegated::Herd));
         assert_eq!(mode(&["stats", "--json"]), Mode::Stats);
     }
