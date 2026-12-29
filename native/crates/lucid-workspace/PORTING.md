@@ -8,15 +8,15 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
-commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
-date from).
+commit in the last column, the one that brought the port in (for `repo_activity.ts` and `repo_collect.ts`, the one
+it was brought up to date from).
 
 | TypeScript source | blob | as of |
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
 | `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | checked against `c7fbd4fe5` |
-| `desktop/repo_collect.ts` | `c229784402e2f9baf8b214b13c20f4d5aaa3dff6` | `6984c7b88c` |
+| `desktop/repo_collect.ts` | `f6119b9ed90f356e856160f084f6a20565e036d0` | `c7fbd4fe5` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
@@ -178,7 +178,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 ### repo_fs (desktop/repo_fs.ts)
 
 - 23 of 23 TS tests. `char_` tests: 6, and 7 in `tests/ts_repo_fs_origin.rs` for `gitDirOf`, `aliasRule`, `readRepoOrigin` and `branchTips`, which the TS tests do not cover. Differential: views from a fixture, and in `tests/diff_repo_fs_origin.rs` (runs `bun` live) origins and branch tips of repositories made with real git, and alias rules.
-- Added dependency: `libc` on unix, for `O_NONBLOCK`; `repo_collect` uses its `setrlimit`, `host_git` its `kill`.
+- Added dependency: `libc` on unix, for `O_NONBLOCK`; `host_git` uses its `kill`.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`, `git_dir_of(root)`, `alias_rule` / `alias_url(url, entries, Alias)`, `read_repo_origin(root, global_configs)`, `branch_tips(common)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`; `AliasRule` and `RepoOrigin` print no URL.
 - Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does. `AliasRule::len` counts bytes. `branch_tips` gives the ids in the order of the branch names (TS: the order the files were read), lists a linked folder once however many links lead to it (`char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file`), and keeps the other folders' refs when one cannot be listed.
 - Rust reads less: `branch_tips` reads only ref folders that lie in the git dir, so a `refs` folder that is a link to outside it gives its packed tips alone (`char_repo_fs_branch_tips_come_only_from_folders_in_the_git_dir`; a difference the differential test states, `diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference`).
@@ -207,7 +207,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 ### report_copy (desktop/report_copy.ts)
 
 - 27 of the 45 TS tests of `report_copy.test.ts`, in `tests/ts_report_copy.rs` (unix, real git, `bun` live with `native/fixtures/lucid-workspace/report_copy_server.ts` for https; needs `openssl`). Where the TS test asks the collector for a report, the Rust test does the collector's part with the copy and reads the copy and git's answer. `char_` tests: 10 there (the user's `.git` after a fetch, a `shallow` file that is no list, a partial clone, a failed and a late fetch, the repository's own settings, a copy in use here, in another process and in the old folder, a pipe under a copy's name, the copy's name), 3 in the module.
-- The other 18 are about code outside this module and wait for it: `one branch's log`, `the only branch`, `the diff`, `gh's answer`, `a repository with no commit yet`, `a file named HEAD`, `the brief and its script`, `applies the user's own insteadOf`, the two `remoteAddress` tables, `an IPv6 host`, `names a setting without its middle part`, `carries the shown address`, `is what ssh said`, `a pipe in one repository keeps neither the picker`, `an insteadOf that adds a login`, the `loginForOtherHost` table, and `host git's hooks folder on Windows` (`char_host_git_a_made_hooks_folder_is_in_the_data_folder_and_stays_empty` covers the folder on Linux).
+- The other 18 are about code outside this module. Those of the collector and the picker are `ts_report_copy_` tests in `tests/ts_report_git.rs` and `tests/ts_repo_collect.rs` (see repo_collect): `one branch's log`, `the only branch`, `the diff`, `gh's answer`, `a repository with no commit yet`, `a file named HEAD`, `applies the user's own insteadOf`, `names a setting without its middle part`, `carries the shown address`, `is what ssh said`, `a pipe in one repository keeps neither the picker`, `an insteadOf that adds a login` and the `loginForOtherHost` table. The two `remoteAddress` tables and `an IPv6 host` are in `tests/ts_repo_activity.rs`. `host git's hooks folder on Windows` is host git's (`char_host_git_a_made_hooks_folder_is_in_the_data_folder_and_stays_empty` covers the folder on Linux). `the brief and its script` waits for the unit of the routes: only the folded record is checked (`ts_report_copy_the_brief_names_a_repository_whose_settings_are_not_read`), since `renderEngineeringBrief`, `buildPodcastScript` and `renderScript` are not ported.
 - Differential (`tests/diff_report_copy.rs`, unix, `bun` live with `native/fixtures/lucid-workspace/report_copy_ts.ts`, no `node_modules` needed): copy names, the user settings taken, then fetches (full, shallow, SHA-256, a second one with prune), the empty repository, cleaning, removing the old copies a refused fetch and pruning on two equal sets of repositories. After each step the two folder trees (paths, kinds, modes) and every file's bytes outside `objects/pack` and the lock files are equal, the config, `tips` and `shallow` that git saw during a fetch included.
 - API: `ReportCopies::new(data_root, personal_base)` with `dir`, `with_copy(name, wait, work)`, `fetch_copy(&HostGit, &Fetch)`, `clean_copies(busy)`, `remove_old_copies`, `empty_repo`, `prune_copies(keep, now)`; `user_settings(&HostGit, repo, timeout)`, `copy_name(repo, ObjectFormat)`, `COPY_MAX_IDLE`, `CLEAN_BUSY`, `COPY_WAIT`. All calls block. Clones of a `ReportCopies` share the queue of each copy.
 - **Whoever builds a `ReportCopies`**: one per engine, and only for a `reports` group the engine owns (the TS asks `owns` and `mustOwn` in the module). `data_root` is what `engine_data_root` gives, `personal_base` is `LUCID_PERSONAL_DIR` or `~/.omp`. At the start it calls `clean_copies(CLEAN_BUSY)` and `remove_old_copies`. A fetch and everything that reads the copy after it run inside one `with_copy(name, COPY_WAIT, ...)`; its error is a fetch reason like the others (`LUCID could not keep its copy: another LUCID is using it`).
@@ -339,42 +339,30 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - 30 of 30 TS tests (the `test.each` rows are one Rust test), and the tests of `desktop/report_copy.test.ts` about `remoteAddress`, `plainReason` and unread parts, fed by hand where the TS collects from a repository. Assertions on `renderEngineeringBrief` belong to `engineering_update.ts`, which is not ported; the Rust tests check the folded records instead. `char_` tests: 6. Differential: `parseRemoteUrl`, `remoteAddress`, `plainReason`, `clean`, `cleanCode`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
 - API: `parse_remote_url`, `remote_address`, `plain_reason`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `clean_code`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
 - `RemoteAddress::address` borrows from the input, and its `Debug` does not print it.
-- Differences: `build_repo_activity` also drops user info, query and fragment from the URL it is given, where the TS leaves that to its caller (`char_repo_activity_a_remote_url_is_kept_without_user_info_or_query`). `plain_reason` puts `shown` in literally, a `$` in it included (`char_repo_activity_a_reason_takes_the_shown_address_as_it_is`). A PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
+- Differences: `build_repo_activity` also drops user info, query and fragment from the URL it is given, where the TS leaves that to its caller (`char_repo_activity_a_remote_url_is_kept_without_user_info_or_query`). `plain_reason` puts `shown` in literally, a `$` in it included (`char_repo_activity_a_reason_takes_the_shown_address_as_it_is`). A PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD. `remote_address` neither shows nor fetches an address with an `@` after its host, or an ssh one with a `?` or `#` there, so `shown` never holds any of the three (`char_repo_collect_an_address_with_a_login_after_its_host_is_not_shown_or_fetched`; `tests/diff_repo_activity.rs` states which recorded cases this changes).
 
-### repo_collect (desktop/repo_collect.ts)
+### repo_collect (desktop/repo_collect.ts; "Git in reports", ADR-0851)
 
-- 14 of 14 TS tests. `char_` tests: 24.
-- API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, `report_fetch_dir`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported), the fetch folder and the audit sink; `git` and `gh` default to a lookup on PATH.
-- **Whoever implements `ReportHost`**: `update_report_repos` must be one step against every other writer of the settings.
-- git and gh run through `lucid_base::child::run_bounded`, at most 16 MiB of output each.
-- Where a report fetches: a bare repository of LUCID's own, `~/.omp/lucid-report-fetch/fetch-<id>` (`report_fetch_dir`), folder mode 0700, no hooks, git's own settings plus the user's global ones. It is made for one repo of one report and removed once its branches are read. One that a killed engine left is removed, by its full name and age, by the first report an hour or more later. A fetch brings the branches only, 500 commits deep (what a branch's log is read to) and without files where the server supports that, in at most 25 s and 256 MiB. This repository on GitHub (637 branches) took 0.9 s and 4.9 MB.
+- 13 of 13 TS tests of `repo_collect.test.ts` (`ts_repo_collect_`, `tests/ts_repo_collect.rs`), 12 of 12 of `report_host_git.test.ts` (`ts_report_host_git_`, `tests/ts_report_git.rs`), and those of `report_copy.test.ts` about the collector and the picker (see report_copy). `char_` tests: 26. The https cases run `report_copy_server.ts` and need `bun` and `openssl`.
+- Differential (`tests/diff_repo_collect.rs`, unix, `bun` live with `native/fixtures/lucid-workspace/repo_collect_ts.ts`, no `node_modules` needed): 18 generated folders (repositories, and some that are none) and one path that is gone, with a fake `ssh` as their remote and a stand-in `gh`; four reports, new commits after the first. Each repository's `RepoActivity` JSON, the audit events and the picker are equal.
+- API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `window_diff`, `reachout_audit_events`, `login_for_other_host`, `drop_git_vars`, `report_period`, `period_start`, and the `ReportHost` trait. All calls block.
+- Git on the user's repository goes through `host_git`; the origin is fetched into the copy `report_copy` keeps, and the fetch and every read of the copy run inside one `with_copy`. A report first removes the copies of repositories that are neither listed nor picked.
+- **Whoever implements `ReportHost`**: `copies` is the engine's one `ReportCopies` (see report_copy for who builds it and what it calls at the start); `data_root` is what `engine_data_root` gives; `provider_names` is every env name Settings > Providers configures and every saved key, or the error that stopped reading them, and then no git runs; `update_report_repos` is one step against every other writer of the settings; `clone_repo` is `cloneRepo` of `desktop/workspace.ts` (not ported). The collector writes no audit record: each event goes to `emit`.
 
 Refusals:
 
 | Rust does | Tests (`char_repo_collect_`) |
 | --- | --- |
-| git runs with hooks, the file-system monitor and signature display off | `hooks_and_monitors_of_a_repo_are_not_run` |
-| nothing is fetched into the user's repository: its branches, tags, `.git` files and settings are as they were | `a_sync_keeps_every_branch_and_tag_whatever_the_settings_say`, `a_sync_writes_through_no_link_in_the_repo` |
-| the remote's URL is read once; no other setting of the repo reaches the fetch, a change during the report included | `a_repos_own_settings_do_not_reach_the_fetch`, `settings_that_change_before_the_sync_do_not_reach_it` |
-| only `https`, `http`, `ssh`, `git` and `file` are fetched from, whatever the user's settings say | `a_url_runs_no_helper_program`, `a_url_runs_no_helper_program_whatever_the_users_settings_allow` |
-| LUCID's own repository is private, bounded in size and gone afterwards | `lucids_own_repository_is_private_and_gone_after_the_report`, `a_fetch_is_bounded_in_size` |
-| inherited `GIT_*` variables reach git, and `gh`, which runs git, only when they say how to reach a remote or where the user's settings are | `inherited_git_variables_do_not_reach_git` |
-| git answers for the listed folder only, not for a parent's repository | `an_empty_git_folder_does_not_answer_for_its_parent` |
-| what cannot be read is said, and an unreadable `gh` list is an error | `what_could_not_be_read_is_said`, `a_pr_list_that_cannot_be_read_is_an_error` |
-| a branch name is never read as an option | `a_branch_named_like_an_option_is_only_a_branch` |
-| the picker gives the remote URL without user info | `the_picker_lists_each_existing_repo_once_without_user_info` |
-| only an `https://`, `http://`, `git@` or `ssh://` URL reaches `clone_repo` | `adding_a_repo_checks_it_and_keeps_20` |
-| reading history opens no transport, and no git fetches what a partial clone lacks | `no_git_fetches_missing_objects_on_its_own` |
+| an address with a login after its host is neither shown nor fetched (see repo_activity) | `an_address_with_a_login_after_its_host_is_not_shown_or_fetched` |
+| reading the user's repository opens no transport | `no_git_fetches_missing_objects_on_its_own` |
+| `gh` keeps an inherited `GIT_*` variable only when it says how to reach a remote or where the user's settings are | `inherited_git_variables_do_not_reach_git` |
 
 Other differences:
 
-- After a report the repo's own `origin/*` branches are where they were.
-- Credentials, a proxy or an ssh command that only the repo's own settings name are not used: such a fetch fails and local history is read. The user's global settings and `GIT_SSH_COMMAND` are used.
-- Every report fetches afresh, where the TS brings only what is new. A large repository on a slow line, or on a server that cannot leave files out, can reach the 25 s or 256 MiB every time; the report then reads local history and says so.
-- A SHA-256 repository is reported (`a_sha256_repo_is_reported`).
-- The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
-- With no git, an entry says `git is not installed`.
-- The TS collector has moved on since the copied blob (`bun tools/port_drift.ts` lists the commits). Where the two now differ for the report: a folder that is no repository, or with no git, is a fetch reason and not `not_read`; a part that could not be read is a gap without git's reason; `remote_address` and `plain_reason` are not used; and the annex's "into a copy LUCID keeps" is the TS wording, while this collector removes its repository after each repo.
+- With no git, an entry's `notRead` is `git is not installed` (TS: the sentence of `gitExe`).
+- Log gaps of several branches come in the order of the branches (TS: as the calls end).
+- A copy another LUCID uses for 60 s is a fetch reason (`LUCID could not keep its copy: another LUCID is using it`) and, as with any copy that cannot be kept, the fetch is audited as failed.
+- `gh` output is cut off at 16 MiB.
 - Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
 
-Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.
+Untested: every `cfg(windows)` path. The tests with a fake `gh` or `ssh` run on unix only.

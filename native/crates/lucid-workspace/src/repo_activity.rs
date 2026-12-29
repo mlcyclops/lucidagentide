@@ -301,24 +301,25 @@ impl fmt::Debug for RemoteAddress<'_> {
 }
 
 /// Splits `url` into what may be shown and what may be fetched. A path, another protocol and a
-/// `<helper>::` form are never fetched.
+/// `<helper>::` form are never fetched. An address with an `@` after its host, or an ssh one with a
+/// `?` or `#` there, is neither shown nor fetched: `shown` never holds any of the three.
 pub fn remote_address(url: &str) -> RemoteAddress<'_> {
     const HOST: &str = r"[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\]";
     // git decodes `%` in an ssh address before it looks for the host, so none may stand before the path.
     static WEB: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^((?i-u:https?))://([^{WS_CLASS}/?#\\]*@)?({HOST})(:[0-9]{{1,5}})?(/[^{WS_CLASS}?#]*)([?#][^{WS_CLASS}]*)?$"
+            r"^((?i-u:https?))://([^{WS_CLASS}/?#\\]*@)?({HOST})(:[0-9]{{1,5}})?(/[^{WS_CLASS}@?#]*)([?#][^{WS_CLASS}@]*)?$"
         ))
     });
     static SSH: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^(?i-u:ssh)://(?:[A-Za-z0-9_][A-Za-z0-9_.+-]*@)?({HOST})(:[0-9]{{1,5}})?(/[^{WS_CLASS}]+)$"
+            r"^(?i-u:ssh)://(?:[A-Za-z0-9_][A-Za-z0-9_.+-]*@)?({HOST})(:[0-9]{{1,5}})?(/[^{WS_CLASS}@?#]+)$"
         ))
     });
     // `[user@]host:path`. One letter before the colon is a Windows drive.
     static SCP: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^(?:[A-Za-z0-9_][A-Za-z0-9_.+-]*@)?([A-Za-z0-9][A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):([^{WS_CLASS}]+)$"
+            r"^(?:[A-Za-z0-9_][A-Za-z0-9_.+-]*@)?([A-Za-z0-9][A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):([^{WS_CLASS}@?#]+)$"
         ))
     });
     let raw = js_trim(url);
@@ -506,8 +507,8 @@ fn pr_number(v: Option<&Value>) -> Option<u64> {
     text.parse().ok().filter(|&n| n > 0)
 }
 
-/// The first ten UTF-16 units.
-fn first_units(s: &str, max: usize) -> String {
+/// The first `max` UTF-16 units.
+pub(crate) fn first_units(s: &str, max: usize) -> String {
     let mut units = 0;
     let mut out = String::new();
     for c in s.chars() {

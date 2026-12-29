@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Replays fixtures/diff_repo_activity.json (from diff/cases_repo_activity.ts, the original
-// harness/brief/repo_activity.ts) through the Rust port.
+// harness/brief/repo_activity.ts) through the Rust port. One rule differs, see `refused_here`.
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 mod common;
 
@@ -95,11 +95,46 @@ fn diff_repo_activity_remote_urls_and_clean() {
     });
 }
 
+/// Rust neither shows nor fetches an address with an `@` after its host, a web address's query
+/// included, or an ssh one with a `?` or `#` there. `theirs` is the recorded TypeScript answer.
+fn refused_here(input: &str, theirs: &Value) -> bool {
+    let shown = theirs["shown"].as_str().expect("shown");
+    let Some((scheme, rest)) = shown.split_once("://") else {
+        return false;
+    };
+    let path = rest.split_once('/').map_or("", |(_, path)| path);
+    match scheme {
+        "ssh" => path.contains(['@', '?', '#']),
+        "http" | "https" => {
+            path.contains('@')
+                || input
+                    .split_once(['?', '#'])
+                    .is_some_and(|(_, query)| query.contains('@'))
+        }
+        _ => false,
+    }
+}
+
 #[test]
 fn diff_repo_activity_addresses_and_reasons() {
-    replay(FIXTURE, "addresses", 1200, |i| {
-        json!(remote_address(i.as_str().expect("url")))
-    });
+    let fixture: Value = serde_json::from_str(FIXTURE).expect("fixture parses");
+    let cases = list(&fixture["addresses"]);
+    assert!(cases.len() >= 1200, "addresses: only {} cases", cases.len());
+    let hidden = json!({ "shown": "(address not shown)", "address": null });
+    let mut refused = 0;
+    for case in cases {
+        let input = case["in"].as_str().expect("url");
+        let got = json!(remote_address(input));
+        if refused_here(input, &case["out"]) {
+            refused += 1;
+            assert_eq!(got, hidden, "{input}");
+        } else {
+            assert_eq!(got, case["out"], "{input}");
+        }
+        let shown = got["shown"].as_str().expect("shown");
+        assert!(!shown.contains(['@', '?', '#']), "{input}: {shown}");
+    }
+    assert!(refused > 0, "no case reaches the Rust rule");
     replay(FIXTURE, "reasons", 800, |i| {
         json!(plain_reason(&text(&i["err"]), &text(&i["shown"])))
     });
