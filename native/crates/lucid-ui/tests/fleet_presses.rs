@@ -733,7 +733,6 @@ fn with_models(f: &Fake, names: &[&str]) {
         &json!({"gateway": [], "others": [], "majors": []}),
     );
     f.set("/api/workspace", &json!({"current": "/w/x"}));
-    f.set("/api/vault/list", &json!({"status": {"state": "ok"}}));
 }
 
 #[test]
