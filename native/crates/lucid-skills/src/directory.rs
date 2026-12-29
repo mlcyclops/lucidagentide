@@ -212,7 +212,7 @@ impl Directory<'_> {
     fn reading(&self) -> Option<lucid_base::common_lock::FileLock> {
         let omp = self.workspace.join(".omp");
         omp.is_dir()
-            .then(|| lock::writer(&omp, "skills", LOCK_WAIT).ok())
+            .then(|| lock::writer(&omp, lock::SKILLS_WRITE, LOCK_WAIT).ok())
             .flatten()
     }
 
@@ -443,7 +443,7 @@ impl Directory<'_> {
         let Some(target) = target else {
             return failed(Some(root), "unsafe skill path".into());
         };
-        let removed = lock::writer(&locked, "skills", LOCK_WAIT).and_then(|_lock| {
+        let removed = lock::writer(&locked, lock::SKILLS_WRITE, LOCK_WAIT).and_then(|_lock| {
             match fs::remove_dir_all(&target) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 removed => removed,

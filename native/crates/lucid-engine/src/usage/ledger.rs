@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Tokens and cost per model over all sessions (`usageLedger` in `tools/memory_data.ts`), with the totals per file
-//! remembered in `lucid-usage-ledger.json`, which the TypeScript engine reads and writes too.
+//! remembered in `lucid-usage-ledger.json`, which the TypeScript engine reads as well and writes when it owns the group.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

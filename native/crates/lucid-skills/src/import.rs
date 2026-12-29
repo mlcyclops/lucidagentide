@@ -122,7 +122,7 @@ fn write(workspace: &Path, slug: &str, content: &str, existing: Existing) -> io:
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
     let skills = real_folder(&workspace, &[".omp", "skills"]).map_err(not_real)?;
-    let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
+    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
     let folder = skills.join(slug);
     if existing == Existing::Keep {
         // Making it is the check: whatever is there, a link or a file too, and whoever made it, is kept.

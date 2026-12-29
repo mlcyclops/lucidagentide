@@ -7,7 +7,7 @@
 //! A call goes over the engine's socket file to the engine this program started, with a token that only the two of them
 //! have. Like every request it is sent at most once: after [`CallError::NoAnswer`] nobody knows whether it was done.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +34,8 @@ const ANSWER_WAIT: Duration = Duration::from_secs(30);
 /// For the question whether it is busy. One that is silent for longer hangs.
 const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
+/// For the list of skills, which grows with what is installed.
+const SKILLS_MAX: usize = 4 * 1024 * 1024;
 
 /// Why a call has no result.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -67,6 +69,81 @@ pub struct Block<'a> {
     pub session_id: Option<&'a str>,
 }
 
+/// What a report did on the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReachoutKind {
+    /// It fetched from a repository's remote.
+    ReportFetch,
+    /// It listed a repository's pull requests.
+    ReportPrList,
+}
+
+/// How a `/` command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CommandMode {
+    /// Its text is sent as a chat turn.
+    Send,
+    /// Its text is applied as a skill.
+    Skill,
+}
+
+/// What became of a drafted `/` command, for the telemetry. Never its text.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "event")]
+#[non_exhaustive]
+pub enum CommandEvent<'a> {
+    /// It was saved.
+    #[serde(rename = "command_created")]
+    Created {
+        /// The command's name.
+        name: &'a str,
+        /// How it runs.
+        mode: CommandMode,
+    },
+    /// It was not saved.
+    #[serde(rename = "command_rejected")]
+    Rejected {
+        /// The command's name, empty when the draft was not valid.
+        name: &'a str,
+        /// Why, 1 to 300 characters (UTF-16 units). Anything else is refused.
+        reason: &'a str,
+    },
+}
+
+/// One skill omp would load for a workspace, without the hidden and the nameless ones.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct DiscoveredSkill {
+    /// Unique across roots.
+    pub name: String,
+    /// From its frontmatter, empty when it has none.
+    pub description: String,
+    /// omp's `provider:level`.
+    pub source: String,
+    /// The `SKILL.md`.
+    pub file_path: PathBuf,
+    /// Its folder.
+    pub base_dir: PathBuf,
+    /// `/skill:<name>` as the running session knows it.
+    pub native_invocation: Option<String>,
+}
+
+/// What stands in the way of an end of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EndNow {
+    /// Nothing.
+    Free,
+    /// What would be cut off, for the user.
+    Busy(String),
+    /// It cannot say: it is not up, or it is silent.
+    NoAnswer,
+}
+
 /// The way to the engine's internal calls.
 #[derive(Clone)]
 pub struct InternalCalls {
@@ -94,6 +171,11 @@ struct Cloned {
     ok: bool,
     path: Option<PathBuf>,
     error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Discovered {
+    skills: Vec<DiscoveredSkill>,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +213,7 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`]; the same holds for the other calls.
     pub async fn restart_agent(&self) -> Result<(), CallError> {
-        self.done("/internal/agent/restart").await
+        self.done("/internal/agent/restart", &Nothing {}).await
     }
 
     /// Has the engine read the stored keys again. New ones are set and ones that are gone are removed. Agents started
@@ -140,7 +222,7 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn reload_credentials(&self) -> Result<(), CallError> {
-        self.done("/internal/credentials/reload").await
+        self.done("/internal/credentials/reload", &Nothing {}).await
     }
 
     /// Records a block where the Security panel shows it, and gives its id.
@@ -148,8 +230,62 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn record_block(&self, block: &Block<'_>) -> Result<String, CallError> {
-        let recorded: Option<Recorded> = self.data("/internal/security/block", block).await?;
+        let recorded: Option<Recorded> = self
+            .data("/internal/security/block", block, ANSWER_MAX)
+            .await?;
         recorded.map(|r| r.id).ok_or_else(no_data)
+    }
+
+    /// Puts a report's reach-out to the network into the audit. `reason` says where to and how it went, in 1 to 300
+    /// characters (UTF-16 units); anything else is refused.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn record_reachout(&self, kind: ReachoutKind, reason: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Reachout<'a> {
+            #[serde(rename = "type")]
+            kind: ReachoutKind,
+            tool: &'static str,
+            reason: &'a str,
+        }
+        let tool = match kind {
+            ReachoutKind::ReportFetch => "git",
+            ReachoutKind::ReportPrList => "gh",
+        };
+        let body = Reachout { kind, tool, reason };
+        self.done("/internal/security/event", &body).await
+    }
+
+    /// Writes down what became of a drafted `/` command.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn command_event(&self, event: CommandEvent<'_>) -> Result<(), CallError> {
+        self.done("/internal/command/event", &event).await
+    }
+
+    /// The skills omp would load for the workspace, which is a full path. The list is empty when the engine cannot find
+    /// them out.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn discover_skills(
+        &self,
+        workspace: &Path,
+    ) -> Result<Vec<DiscoveredSkill>, CallError> {
+        #[derive(Serialize)]
+        struct Discover<'a> {
+            workspace: &'a Path,
+        }
+        let found: Option<Discovered> = self
+            .data(
+                "/internal/skills/discover",
+                &Discover { workspace },
+                SKILLS_MAX,
+            )
+            .await?;
+        Ok(found.ok_or_else(no_data)?.skills)
     }
 
     /// The session of the main chat, if it has one.
@@ -157,7 +293,9 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn current_session(&self) -> Result<Option<String>, CallError> {
-        let session: Option<Session> = self.data("/internal/session", &Nothing {}).await?;
+        let session: Option<Session> = self
+            .data("/internal/session", &Nothing {}, ANSWER_MAX)
+            .await?;
         Ok(session.ok_or_else(no_data)?.session_id)
     }
 
@@ -166,18 +304,24 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn busy(&self) -> Result<Option<String>, CallError> {
-        let busy: Option<Busy> = self.data("/internal/busy", &Nothing {}).await?;
+        let busy: Option<Busy> = self.data("/internal/busy", &Nothing {}, ANSWER_MAX).await?;
         Ok(busy.ok_or_else(no_data)?.busy)
     }
 
-    /// Why the engine should not be ended now. One that is not up has nothing to lose, and one that is silent hangs. One
-    /// that gives another answer than a yes or a no works, and may work on something.
-    pub(crate) async fn why_not_end(&self) -> Option<String> {
-        let asked = timeout(BUSY_WAIT, self.busy()).await.ok()?;
+    /// Whether the engine should be ended now. One that is not up cannot say, and one that is silent hangs. One that
+    /// gives another answer than a yes or a no works, and may work on something.
+    pub(crate) async fn why_not_end(&self) -> EndNow {
+        let Ok(asked) = timeout(BUSY_WAIT, self.busy()).await else {
+            return EndNow::NoAnswer;
+        };
         if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
-            return None;
+            return EndNow::NoAnswer;
         }
-        asked.unwrap_or_else(|e| Some(format!("nobody knows whether it is busy: {e}")))
+        match asked {
+            Ok(None) => EndNow::Free,
+            Ok(Some(why)) => EndNow::Busy(why),
+            Err(e) => EndNow::Busy(format!("nobody knows whether it is busy: {e}")),
+        }
     }
 
     /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as
@@ -191,7 +335,12 @@ impl InternalCalls {
             url: &'a str,
         }
         let cloned: Cloned = self
-            .ask("/internal/workspace/clone", &Clone { url }, None)
+            .ask(
+                "/internal/workspace/clone",
+                &Clone { url },
+                None,
+                ANSWER_MAX,
+            )
             .await?;
         match cloned {
             Cloned {
@@ -218,8 +367,8 @@ impl InternalCalls {
         Ok(())
     }
 
-    async fn done(&self, path: &str) -> Result<(), CallError> {
-        let _: Option<serde_json::Value> = self.data(path, &Nothing {}).await?;
+    async fn done(&self, path: &str, body: &impl Serialize) -> Result<(), CallError> {
+        let _: Option<serde_json::Value> = self.data(path, body, ANSWER_MAX).await?;
         Ok(())
     }
 
@@ -227,8 +376,9 @@ impl InternalCalls {
         &self,
         path: &str,
         body: &impl Serialize,
+        max: usize,
     ) -> Result<Option<T>, CallError> {
-        let answer: Answer<T> = self.ask(path, body, Some(ANSWER_WAIT)).await?;
+        let answer: Answer<T> = self.ask(path, body, Some(ANSWER_WAIT), max).await?;
         if answer.ok {
             Ok(answer.data)
         } else {
@@ -267,6 +417,7 @@ impl InternalCalls {
         path: &str,
         body: &impl Serialize,
         wait: Option<Duration>,
+        max: usize,
     ) -> Result<T, CallError> {
         let not_sent = |e: String| CallError::NotSent(e);
         let body = serde_json::to_vec(body).map_err(|e| not_sent(e.to_string()))?;
@@ -289,7 +440,7 @@ impl InternalCalls {
                 let failed = |e: hyper::Error| CallError::NoAnswer(e.to_string());
                 let response = sender.send_request(request).await.map_err(failed)?;
                 let status = response.status();
-                let body = Limited::new(response.into_body(), ANSWER_MAX);
+                let body = Limited::new(response.into_body(), max);
                 let body = body.collect().await;
                 let body = body.map_err(|e| CallError::NoAnswer(e.to_string()))?;
                 Ok((status, body.to_bytes()))

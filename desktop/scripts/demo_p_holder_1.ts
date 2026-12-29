@@ -52,7 +52,7 @@ async function boot(tag: string): Promise<{ proc: Bun.Subprocess; api: (path: st
   probe.stop(true);
   const proc = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...env, PORT: String(port) }, stdout: "ignore", stderr: "ignore" });
   let engine = null;
-  for (let i = 0; i < 200 && !engine; i++) { engine = await findEngine({ LUCID_DATA_ROOT: dataRoot }); if (!engine) await sleep(200); }
+  for (let i = 0; i < 200 && !engine; i++) { engine = await findEngine({ LUCID_DATA_ROOT: dataRoot }, home); if (!engine) await sleep(200); }
   if (!engine) throw new Error(`engine ${tag} did not come up`);
   const e = engine;
   const api = async (path: string, body?: Record<string, unknown>) => {
