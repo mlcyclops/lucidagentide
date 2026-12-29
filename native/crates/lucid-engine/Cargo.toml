@@ -16,8 +16,6 @@ lucid-base.workspace = true
 lucid-jobs.workspace = true
 lucid-settings.workspace = true
 lucid-skills.workspace = true
-# The workspace (`src/workspace.rs`): a path with its links resolved, as other programs take it.
-lucid-workspace.workspace = true
 # The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
@@ -27,7 +25,7 @@ lucid-session.workspace = true
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
-# git in lucid-workspace.
+# git in lucid-workspace, which also resolves a path's links as other programs take it (`src/workspace.rs`).
 lucid-cli = { path = "../lucid-cli" }
 lucid-workspace.workspace = true
 rusqlite.workspace = true
