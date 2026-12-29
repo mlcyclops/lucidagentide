@@ -2,7 +2,7 @@
  "source": {
   "exporter": "native/fixtures/lucid-cli/export_run.ts",
   "blobs": {
-   "harness/launcher/lucid_acp.ts": "abe29c481d8dd5a901d3b8852e5e52694bff1c41",
+   "harness/launcher/lucid_acp.ts": "fcbd63d53eedec29d0dbbce0e95beb230bb72ebf",
    "harness/launcher/omp_start.ts": "626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0",
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
