@@ -20,11 +20,11 @@
         "ANY /api/budget",
         "ANY /api/code-activity",
         "ANY /api/memory",
-        "ANY /api/ratelimits",
         "ANY /api/usage",
         "ANY /api/usage/limits",
         "POST /api/usage/limits/report"
       ],
+      "lent": ["GET /api/memory", "POST /api/usage/limits/report"],
       "files": [
         { "file": "agent:lucid-usage-ledger.json", "by": ["tools/memory_data.ts"] },
         { "file": "agent:lucid-code-activity.json", "by": ["tools/memory_data.ts"] }
@@ -85,7 +85,6 @@
         { "file": "omp:skill-registry/*/*/artifact.json", "by": ["desktop/skill_publish.ts"] },
         { "file": "omp:lucid-skill-scans.jsonl", "by": ["desktop/skills_scan_log.ts"] },
         { "file": "settings:lucid-skill-enabled.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] },
         { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }
       ]
@@ -337,6 +336,7 @@
         "ANY /api/model-endpoints",
         "POST /api/model-endpoints/add",
         "ANY /api/per-call-model",
+        "ANY /api/ratelimits",
         "ANY /api/result-window",
         "ANY /api/settings",
         "ANY /internal/settings/change",
@@ -396,6 +396,7 @@
         "ANY /api/agent",
         "POST /api/agent-talk",
         "POST /api/agent/beat",
+        "ANY /api/cli/attach",
         "ANY /api/tui/attach",
         "POST /api/agent/web-read",
         "POST /api/agent/delete",
@@ -670,6 +671,12 @@
         "POST /api/worlds/import",
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
+        "ANY /internal/agent/restart",
+        "ANY /internal/busy",
+        "ANY /internal/credentials/reload",
+        "ANY /internal/security/block",
+        "ANY /internal/session",
+        "ANY /internal/workspace/clone",
         "GET /worlds/**",
         "HEAD /worlds/**"
       ],
@@ -684,6 +691,7 @@
         { "file": "settings:lucid-model-roles.yml", "by": ["desktop/model_roles.ts"] },
         { "file": "settings:lucid-per-call-model.yml", "by": ["desktop/per_call_model.ts"] },
         { "file": "settings:lucid-result-window.yml", "by": ["desktop/result_window_overlay.ts"] },
+        { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
         { "file": "omp:lucid-acp.log", "by": ["desktop/acp.ts"] },
         { "file": "omp:lucid-turns.jsonl", "by": ["desktop/turns_log.ts"] },
@@ -720,7 +728,6 @@
         { "file": "data:attention-inbox.json", "by": ["desktop/attention_center.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
-        { "file": "data:lucid-app.lock", "by": ["desktop/common_lock.ts"] },
         { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] },
         { "file": "omp:lucid-fleet-goal.json", "by": ["desktop/fleet_goal.ts"] },
         { "file": "omp:lucid-fleet-lanes.jsonl", "by": ["desktop/timeline.ts"] },

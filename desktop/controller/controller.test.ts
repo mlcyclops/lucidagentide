@@ -4,7 +4,7 @@
 // desktop/controller/controller.test.ts - P-CTRL.2 (ADR-0438): the controller token, the hashed pairing store,
 // and the /api/controller/* policy (ownership, fixed workspace, fail-closed prompt scan, events, 403s).
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ beforeEach(() => {
   ws = mkdtempSync(join(tmpdir(), "lucid-ctrl-ws-"));
 });
 afterEach(() => {
+  mock.restore();
   rmSync(dir, { recursive: true, force: true });
   rmSync(ws, { recursive: true, force: true });
 });
@@ -410,10 +411,12 @@ describe("two LUCIDs on one data folder", () => {
     expect(existsSync(join(dir, "locks", "controller-pairings.json.lock"))).toBe(true);
     writeFileSync(`${file}.lock`, JSON.stringify({ pid: 1, token: "x", ts: Date.now() }));
     writeFileSync(join(dir, "controller-lanes.json.lock"), JSON.stringify({ pid: 1, token: "x", ts: Date.now() }));
-    const at = performance.now();
+    // A change that finds its lock held sleeps before it asks again (store.ts, `asOnlyWriter`), so no sleep means
+    // nothing was waited for. A time limit would measure the token check instead: argon2id takes seconds on a busy host.
+    const slept = spyOn(Bun, "sleepSync");
     expect((await r.call("spawn", (await r.store.verify(token))!, {})).status).toBe(200);
     expect((await r.call("unpair", null, { name: "hermes" })).status).toBe(200);
-    expect(performance.now() - at).toBeLessThan(1500);
+    expect(slept).not.toHaveBeenCalled();
     expect(await r.store.verify(token)).toBeNull();
   });
 
@@ -426,6 +429,7 @@ describe("two LUCIDs on one data folder", () => {
     const other = Bun.spawn([process.execPath, "-e", holder], { stdout: "pipe", stderr: "inherit" });
     try {
       expect(new TextDecoder().decode((await other.stdout.getReader().read()).value)).toContain("held");
+      const slept = spyOn(Bun, "sleepSync");
       let ticks = 0;
       const timer = setInterval(() => { ticks++; }, 10);
       const at = performance.now();
@@ -433,6 +437,7 @@ describe("two LUCIDs on one data folder", () => {
       const took = performance.now() - at;
       clearInterval(timer);
       expect([busy.status, busy.body.error]).toEqual([503, "another LUCID is changing controller-pairings.json; retry shortly"]);
+      expect(slept).toHaveBeenCalled(); // the sleep that the test of a left-behind lock file looks for is seen
       expect(took).toBeGreaterThanOrEqual(CHANGE_WAIT_MS);
       expect(took).toBeLessThan(CHANGE_WAIT_MS + 1500);
       expect(ticks).toBeLessThan(5); // ponytail: the wait stands on the engine's loop, for CHANGE_WAIT_MS at most

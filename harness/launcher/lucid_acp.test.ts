@@ -584,7 +584,7 @@ test("buildTuiArgs with the welcome: after gate and theme, with the quiet overla
   const args = buildTuiArgs({ repo: REPO, welcome: true, passthru: ["-p", "hi"] });
   expect(trusted(args)[0]).toBe(a.gate);
   expect(convenience(args).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
-  expect(configs(args)).toEqual([a.cacheConfig, a.lucidTuiConfig, SESSION_CONFIG]);
+  expect(configs(args)).toEqual([a.cacheConfig, a.lucidCliConfig, SESSION_CONFIG]);
   expect(args).toContain("--append-system-prompt");
   expect(args.slice(-2)).toEqual(["-p", "hi"]);
 });
@@ -613,7 +613,7 @@ test("runTui takes no extension of the user, and says so; after `--` the words a
 });
 
 test("runTui welcome ON: the welcome loads after the theme, with --config for the quiet overlay", async () => {
-  expect(existsSync(assets().lucidTuiConfig)).toBe(true);
+  expect(existsSync(assets().lucidCliConfig)).toBe(true);
   const spy = spawnSpy({ exit: 0 });
   const code = await runTui({ attach: noAttach,
     scannerProbe: okProbe,
@@ -626,11 +626,11 @@ test("runTui welcome ON: the welcome loads after the theme, with --config for th
   expect(code).toBe(0);
   const spawnArgs = spy.calls[0]!.args;
   expect(convenience(spawnArgs).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
-  // a --config of lucid_tui.config.yml, after cache_config.yml (P-TUI.1)
+  // a --config of lucid_cli.config.yml, after cache_config.yml (P-TUI.1)
   const configs = spawnArgs.flatMap((x, i) => (x === "--config" ? [spawnArgs[i + 1]!] : []));
   const cacheAt = configs.findIndex((c) => /cache_config\.yml$/.test(c));
   expect(cacheAt).toBeGreaterThan(-1);
-  expect(configs.findIndex((c) => /lucid_tui\.config\.yml$/.test(c))).toBeGreaterThan(cacheAt);
+  expect(configs.findIndex((c) => /lucid_cli\.config\.yml$/.test(c))).toBeGreaterThan(cacheAt);
 });
 
 test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, gate still first", async () => {
@@ -649,7 +649,7 @@ test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, ga
   // no --config pointing at the quiet overlay
   const configIdx = spawnArgs.indexOf("--config");
   if (configIdx >= 0) {
-    expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_tui\.config\.yml$/);
+    expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_cli\.config\.yml$/);
   }
   expect(trusted(spawnArgs)[0]).toBe(assets().gate);
 });

@@ -8,16 +8,19 @@
 //! `bundled` are read from `DIR/desktop`. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
-//! With `LUCID_ENGINE_HANDOFF=stdin` it is told the tokens as one line on its standard input
+//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
+//! program was built with. It is read at the start and again for each line `owners` on standard input. A file that
+//! cannot be used stops the start; later, it is reported and nothing changes. A group changes its owner once the engine
+//! is not busy. When the engine does not start then, the last owners that worked count again. With
+//! `LUCID_ENGINE_COMPARE=1` this program answers the reads of the groups the TypeScript engine owns as well and logs
+//! where the two differ.
+//!
+//! With `LUCID_ENGINE_HANDOFF=stdin` it is told the tokens as the first line on its standard input
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
 //! no folder and no UI token, so it answers the routes this program owns with 501.
-//!
-//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
-//! program was built with. With `LUCID_ENGINE_COMPARE=1` this
-//! program answers the reads of the groups the TypeScript engine owns as well and logs where the two differ.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -34,9 +37,12 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::incidents::Incidents;
+use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
 use lucid_engine::old_engine::{DataFolder, data_folder};
+use lucid_engine::owner_switch::OwnerSwitch;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
@@ -45,6 +51,7 @@ use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
+use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -78,8 +85,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         match flag.to_str()? {
             "--port" => port = Some(number(&value)?),
             "--attach" => attach = Some(number(&value)?),
-            "--owners" => owners = Some(PathBuf::from(value)),
             "--engine-folder" => folder = Some(PathBuf::from(value)),
+            "--owners" => owners = Some(PathBuf::from(value)),
             "--" => {
                 program = Some(value);
                 break;
@@ -98,11 +105,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
             {
                 return None;
             }
-            Target::Start(EngineCommand {
+            let engine = EngineCommand {
                 program,
                 args: args.collect(),
                 folder,
-            })
+            };
+            Target::Start(engine)
         }
         _ => return None,
     };
@@ -187,10 +195,10 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
-        owners,
+        owners: owners_file,
         target,
     } = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
-    let owners = owner_table(owners.as_deref())?;
+    let (want, wanted) = watch::channel(owner_table(owners_file.as_deref())?);
     let told = take_line().await?;
     // Before the engine starts: without the public port there is nothing to start it for.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
@@ -208,29 +216,20 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Attach(engine) => {
             EngineState::Up(Engine::attached((Ipv4Addr::LOCALHOST, *engine).into()))
         }
-        Target::Start(_) => EngineState::Down("it is starting".to_owned()),
+        Target::Start(..) => EngineState::Down("it is starting".to_owned()),
     };
     let (state, engine) = watch::channel(begin);
-    let mut door = FrontDoor::new(port, engine, owners, limits);
+    let folder = data_folder().ok_or("there is no home folder")?;
+    let (switch, served) = OwnerSwitch::new(&folder, wanted);
+    let mut door = FrontDoor::new(port, engine, served, limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
         Target::Start(command) => {
-            let folder = data_folder().ok_or("there is no home folder")?;
             let nonce = nonce()?;
-            let (first, told) = match told {
-                Some(told) => (FirstStart::GiveUp, told),
-                // As an engine does that is given no token.
-                None => (
-                    FirstStart::Repeat,
-                    Told {
-                        main_token: random_hex::<32>()?,
-                        ..Told::default()
-                    },
-                ),
-            };
+            let (first, told) = first_start(told)?;
             let home = std::env::home_dir().ok_or("there is no home folder")?;
             let reports = reports::Config::new(
                 home.clone(),
@@ -245,6 +244,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
+            let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+            let incidents = Incidents::new(&group.home, data_root, told.main_token.clone());
             let voice = Arc::new(Voice::new(voice::Config::new(
                 group.home.clone(),
                 &command.folder,
@@ -254,10 +255,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             _whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
-                .with_voice(voice);
+                .with_voice(voice)
+                .with_incidents(Arc::new(incidents));
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
+            let internal = random_hex::<32>()?;
+            door = door.with_internal(InternalCalls::new(state.subscribe(), port, &internal));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -265,22 +269,26 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     Err(e) => log(format_args!("nothing is compared: {e}")),
                 }
             }
-            Some((command, folder, nonce, first, told))
+            Some((command, nonce, first, told, internal))
         }
     };
     // A task of its own: nothing the supervisor does may hold up a request.
     let door = tokio::spawn(door.serve(listener));
     match start {
         None => stop.await,
-        Some((command, folder, nonce, first, told)) => {
+        Some((command, nonce, first, told, internal)) => {
+            if let Some(file) = owners_file {
+                tokio::spawn(watch_owners(file, want));
+            }
             let old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
                 nonce,
                 told,
+                internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
-            supervise(command, first, what, sockets, old, state, stop).await?;
+            supervise(command, first, what, sockets, old, switch, state, stop).await?;
         }
     }
     if let Some(helpers) = helpers.take() {
@@ -289,6 +297,39 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
+/// start is tried again.
+fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>> {
+    Ok(match told {
+        Some(told) => (FirstStart::GiveUp, told),
+        None => (
+            FirstStart::Repeat,
+            Told {
+                main_token: random_hex::<32>()?,
+                ..Told::default()
+            },
+        ),
+    })
+}
+
+/// Reads `file` again for each line `owners` on standard input.
+async fn watch_owners(file: PathBuf, want: watch::Sender<OwnerTable>) {
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if line.trim_end() != "owners" {
+            continue;
+        }
+        match owner_table(Some(&file)) {
+            Ok(table) => {
+                want.send_replace(table);
+            }
+            Err(e) => log(format_args!("nothing changes: {e}")),
+        }
+    }
+    // Kept: without it the last wish would still count, but the switch would have nobody to wait for.
+    want.closed().await;
 }
 
 /// Ends the whisper-server of the group `voice` when dropped.

@@ -11,7 +11,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 31 | 5738 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 34 | 6109 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 22 | 5029 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
@@ -24,6 +24,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
 | `lucid-features` | 53 | 11376 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-cli` | 1 | 103 | lucid-base, lucid-features | the terminal program `lucid` (ADR-R012): which mode an argv is, help, `stats`, and the start of omp with its gate; a mode that is not ported yet runs `harness/launcher/lucid_acp.ts` on Bun |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -67,6 +68,8 @@ flowchart BT
   lucid_features --> lucid_skills
   lucid_features --> lucid_vault
   lucid_features --> lucid_workspace
+  lucid_cli --> lucid_base
+  lucid_cli --> lucid_features
 ```
 
 ## Port order
@@ -109,10 +112,13 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `common_lock.ts` | 237 | 0 | 9 in common_lock.test.ts | - | scripts/common_lock_child |
 | `crash_dumps.ts` | 126 | 0 | 31 in crash_dumps.test.ts, crash_dumps_installer.test.ts | - | dev, main |
 | `engine_handoff.ts` | 121 | 0 | 40 in engine_handoff_line.test.ts, engine_public_port.test.ts | - | dev, settings_store |
+| `engine_owners.ts` | 180 | 0 | 5 in engine_owners.test.ts | common_lock | chat_bg, dev, engine_handoff, incident_store, kb_pack, kgw_assets, personal (+12) |
 | `exe_path.ts` | 118 | 0 | 8 in exe_path.test.ts | - | acp, addon_seam, browser_relay_host, compliance_report, dev, engine_pf_smoke, headroom, kg_device_unlock (+18) |
 | `start_folder.ts` | 133 | 0 | 22 in start_folder.test.ts, start_folder_sites.test.ts | - | acp, acp_backend, agent_run, browser_relay_host, dev, main, omp_bin, runtime |
 | `git_url.ts` | 115 | 0 | 8 in git_url.test.ts | - | cred_env, env_file, repo_identity, repo_probe, workspace |
 | `health_watch.ts` | 400 | 0 | 55 in health_watch.test.ts | - | acp_backend, fleet_lanes, interject_store |
+| `internal_routes.ts` | 69 | 0 | in engine_owners.test.ts | origin_guard | dev |
+| `owned_program.ts` | 122 | 0 | in engine_owners.test.ts | engine_owners, exe_path | dev |
 | `origin_guard.ts` | 145 | 0 | 17 in origin_guard.test.ts | - | attention_routes, cred_engine_client, dev, lane_channel, lane_holder, main, market_auth_routes, secret_routes (+5) |
 | `parent_watch.ts` | 72 | 0 | 8 in parent_watch.test.ts | - | dev, scripts/demo_p_portguard_2 |
 | `path_guard.ts` | 24 | 0 | 3 in path_guard.test.ts | - | attachments, automations, dev, editor, goal_memory, kgw_assets, kgw_groom_job, lane_review (+6) |
@@ -454,6 +460,14 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `secret_routes.ts` | 201 | 10 | none | addon_seam, origin_guard, secret_fallback, secret_intake, secret_intake_view | acp_backend, dev |
 | `job_wake.ts` | 160 | 4 | 17 in job_wake.test.ts | os_schedule, scheduled_jobs | dev, job_scheduler |
 
+### lucid-cli
+
+The binary `lucid` (`native/crates/lucid-cli`, ADR-R012). Most of `harness/launcher/` is in the "Moves last" list below, so it has no row here; what the crate holds of each source is in its `PORTING.md`.
+
+| Module | Lines | Level | Tests | Imports (desktop) | Imported by |
+|---|---|---|---|---|---|
+| `harness/launcher/herd_cli.ts` | 103 | 2 | 6 in herd_cli.test.ts | exe_path, omp_bin, plugins/installed, start_folder | ../harness/launcher/job_cli, ../harness/launcher/lucid_acp |
+
 ## Kept in TypeScript (ADR-R010)
 
 These are not ported. A crate row, a folder row or a "Moves last" row for one of them records where it would belong
@@ -462,7 +476,9 @@ and is not a port target. What is already merged in Rust stays. The routes the k
 
 - Hooks and tools inside omp: `harness/omp/`, `harness/hooks/`, `harness/tools/`. The scanner and the gate decision
   move to Rust.
-- Terminal launcher and hub: `harness/launcher/`.
+- The terminal hub and what only Bun can host: `harness/launcher/hub_*.ts`, and the subcommands `browser-relay
+  native-host`, `agent-firewall`, `kb` and `herd`, which the Rust `lucid` passes on to `lucid_acp.ts` (ADR-R012).
+  The rest of `harness/launcher/` is ported to `lucid-cli`.
 - Test and maintainer code, and the 43 engine sources the port plan counts as not needed.
 - Sources that serve only the kept pages (Agent Worlds, Knowledge World, visualizations, games, trainer, Creator
   Studio, guides), for example `kgw_*`, `creator_*` (not `creator_monitor.ts` or `creator_preamble.ts`),
@@ -489,7 +505,7 @@ a row here, or `bun tools/parity_owners.ts` fails. These are targets: a row does
 | `harness/judgment/` | `lucid-features` |
 | `harness/kb/` | `lucid-skills` |
 | `harness/knowledge/` | `lucid-skills` |
-| `harness/launcher/` | `lucid-features` |
+| `harness/launcher/` | `lucid-cli` |
 | `harness/maintainer/` | `lucid-jobs` |
 | `harness/market/` | `lucid-skills` |
 | `harness/mcp/` | `lucid-features` |
@@ -527,6 +543,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `auth_status.ts` | @oh-my-pi |
 | `automations.ts` | gate decision: suspends a scheduled agent whose trust label is not trusted |
 | `checkout_owners.ts` | harness/prompt/assembler.ts |
+| `cli_attach.ts` | harness/omp/engine_channel.ts |
 | `collab/collab_audit.ts` | @oh-my-pi |
 | `collab/crypto.ts` | @oh-my-pi |
 | `collab/link.ts` | @oh-my-pi |
@@ -697,7 +714,6 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `skills_scan_log.ts` | gate decision: stores scan verdicts as trust labels |
 | `trainer_session.ts` | @oh-my-pi |
 | `trivia_seed.ts` | harness/security/gate.ts |
-| `tui_attach.ts` | harness/omp/engine_channel.ts |
 | `turn_recovery.ts` | @oh-my-pi |
 | `turns_log.ts` | @oh-my-pi |
 | `user_commands.ts` | harness/security/scanner_client.ts |

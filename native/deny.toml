@@ -1,6 +1,12 @@
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # Fixed in zbus 6.9.0 only. egui takes zbus 5 through accesskit_unix (0.24.2, the newest), for screen readers on
+    # Linux. A program of the same user can end that connection; nothing else of the app goes over D-Bus by zbus. Remove
+    # this once accesskit_unix has zbus 6.
+    { id = "RUSTSEC-2026-0724", reason = "no fixed zbus 5; accesskit_unix needs it" },
+]
 
 [licenses]
 version = 2

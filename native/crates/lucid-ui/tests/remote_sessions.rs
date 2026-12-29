@@ -245,6 +245,13 @@ fn click(h: &mut H, label: &str) {
     h.run_steps(4);
 }
 
+/// "Send to phone" in the Preview's More menu.
+fn to_phone(h: &mut H) {
+    click(h, "More preview actions");
+    h.get_by_role_and_label(Role::MenuItem, "Send to phone")
+        .click();
+}
+
 fn type_into(h: &mut H, field: &str, text: &str) {
     h.get_by_role_and_label(Role::TextInput, field).focus();
     h.run_steps(2);
@@ -849,7 +856,7 @@ fn a_preview_under_the_fleet_dock_is_not_sent() {
     h.state_mut().set_nav(nav);
     h.run_steps(4);
     assert!(has(&h, "LUCID Fleet"));
-    h.get_by_role_and_label(Role::Button, "To phone").click();
+    to_phone(&mut h);
     until(&mut h, "a word about it", |h| {
         says(h, "Something lay over the preview")
     });
@@ -863,7 +870,7 @@ fn a_dialog_that_opens_while_the_picture_is_taken_stays_drawn_and_stops_the_send
     let engine = phone_ready();
     let mut h = window(&engine);
     open_preview(&mut h);
-    h.get_by_role_and_label(Role::Button, "To phone").click();
+    to_phone(&mut h);
     h.step();
     let nav = h.state().nav().open(AreaId::Settings);
     h.state_mut().set_nav(nav);
@@ -890,7 +897,7 @@ fn the_update_card_is_left_out_of_the_picture() {
         .set_update_state(Some(UpdateState::new(UpdatePhase::Download, "2.9.0", 0.4)));
     h.run_steps(3);
     assert!(says(&h, "Updating to LUCID 2.9.0"));
-    h.get_by_role_and_label(Role::Button, "To phone").click();
+    to_phone(&mut h);
     let mut hidden = false;
     until(&mut h, "the picture", |h| {
         hidden |= !says(h, "Updating to LUCID 2.9.0");
@@ -909,7 +916,7 @@ fn a_preview_goes_to_the_phone_without_the_toasts_and_docks_over_it() {
     open_preview(&mut h);
     click(&mut h, "Share session (live)");
     assert!(has(&h, "Stop sharing"), "the share is live");
-    h.get_by_role_and_label(Role::Button, "To phone").click();
+    to_phone(&mut h);
     until(&mut h, "the picture", |_| {
         !engine.sent("/api/collab/preview").is_empty()
     });
@@ -945,21 +952,23 @@ fn every_refusal_to_send_a_preview_says_why() {
     let engine = Fake::default();
     let mut h = window(&engine);
     open_preview(&mut h);
-    click(&mut h, "To phone");
+    to_phone(&mut h);
+    h.run_steps(4);
     assert!(says(&h, "Start a share first"));
 
     // Nothing open.
     let engine = Fake::with(|w| w.live = true);
     let mut h = window(&engine);
     click(&mut h, "Preview");
-    click(&mut h, "To phone");
+    to_phone(&mut h);
+    h.run_steps(4);
     assert!(says(&h, "Nothing to send"));
 
     // The file is gone by now.
     let mut h = window(&engine);
     open_preview(&mut h);
-    click(&mut h, "To phone");
-    h.run_steps(4);
+    to_phone(&mut h);
+    h.run_steps(8);
     assert!(says(&h, "Nothing to send yet"));
 
     // No guest got it.
@@ -969,7 +978,7 @@ fn every_refusal_to_send_a_preview_says_why() {
     });
     let mut h = window(&engine);
     open_preview(&mut h);
-    h.get_by_role_and_label(Role::Button, "To phone").click();
+    to_phone(&mut h);
     until(&mut h, "a word about it", |h| says(h, "Not sent"));
 }
 
@@ -1062,6 +1071,7 @@ fn stills_of_to_phone() {
         || Fake::with(|w| w.live = true),
         |_, h| {
             click(h, "Preview");
+            click(h, "More preview actions");
         },
     );
 }

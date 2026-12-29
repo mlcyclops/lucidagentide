@@ -58,6 +58,15 @@ test("unattended: a host on allowHosts passes", async () => {
   expect(r.out).toBeNull();
 });
 
+test("unattended: the CUI lockdown set in the app holds, though nobody passed the app's folder on (ADR-0837)", async () => {
+  const h = home(["allowed.example.com"]);
+  const appData = process.platform === "win32" ? join(h, "a") : process.platform === "darwin" ? join(h, "Library", "Application Support") : join(h, ".config");
+  mkdirSync(join(appData, "lucidagentide-desktop"), { recursive: true });
+  writeFileSync(join(appData, "lucidagentide-desktop", "lucid-gui.json"), JSON.stringify({ asksageOnly: true }));
+  const r = await gate(h, { LUCID_WEB_UNATTENDED: "1", APPDATA: appData, XDG_CONFIG_HOME: appData }, `const target = "https://allowed.example.com/x"; const ctx = undefined;`);
+  expect(r.out?.reason).toContain("CUI lockdown is on");
+});
+
 test("attended (no engine): the gate waits for the person's answer and follows it", async () => {
   const r = await gate(home(), { LUCID_WEB_UNATTENDED: "0" },
     `const target = "https://unlisted.example.ru/page"; let asked = 0; const extra = { get asked() { return asked; } };\nconst ctx = { hasUI: true, ui: { confirm: () => { asked++; return new Promise((r) => setTimeout(() => r(true), 800)); } } };`);

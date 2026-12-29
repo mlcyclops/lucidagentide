@@ -411,6 +411,9 @@ What the Rust code does:
 - Files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
 - The nonce temp file is created exclusively and given to the group through its handle.
 - The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Redirects are not followed.
+- The reply is read by `parse_http_reply`, which `lucid-cli` uses too. It takes nothing Bun's `fetch` refuses and less
+  than it takes: HTTP/1.0 or 1.1 with a status from 200, CR LF lines, at most 100 headers in 16 KiB, no
+  `Transfer-Encoding`, no `Content-Encoding` but `identity`, one `Content-Length`; 204, 205 and 304 have no body.
 - `pid` must fit u32.
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 

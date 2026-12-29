@@ -50,13 +50,20 @@ describe("the window beside the Rust app", () => {
     const picture = { id: "a", dataUrl: "data:image/png;base64,AAAA", mimeType: "image/png", name: "shot.png", bytes: 3 };
     const wait = { text: "then this", mode: "hold" as const, atts: [picture] }, pushed = { text: "note", mode: "push" as const }, away = { text: "elsewhere", mode: "hold" as const };
     const file = { id: "f1", name: "a.pdf" };
-    expect(unsentPrompts([pushed, wait, away], (q) => (q === wait ? [file] : []), (q) => q === away, false)).toEqual([
+    expect(unsentPrompts([pushed, wait, away], (q) => (q === wait ? [file] : []), (q) => q === away, false, [])).toEqual([
       { text: "then this", pictures: [{ dataUrl: picture.dataUrl, name: "shot.png" }], files: [file] },
     ]);
   });
 
   test("prompts that wait for a Fleet agent's turn do not go to Main", () => {
-    expect(unsentPrompts([{ text: "for the agent", mode: "hold" as const }], () => [], () => false, true)).toEqual([]);
+    expect(unsentPrompts([{ text: "for the agent", mode: "hold" as const }], () => [], () => false, true, [])).toEqual([]);
+  });
+
+  test("with the message box on a Fleet agent, the prompts kept for Main go with the window and the agent's stay", () => {
+    const main = { text: "for Main", mode: "hold" as const }, note = { text: "pushed on Main", mode: "push" as const }, lane = { text: "for the agent", mode: "hold" as const };
+    const file = { id: "f2", name: "b.pdf" };
+    expect(unsentPrompts([lane], (q) => (q === main ? [file] : []), () => false, true, [note, main])).toEqual([{ text: "for Main", pictures: [], files: [file] }]);
+    expect(unsentPrompts([main], () => [], () => false, false, [lane])).toEqual([{ text: "for Main", pictures: [], files: [] }]);
   });
 
   test("a turn that ended before this window asked is shown once; what ended before it opened is not", () => {
