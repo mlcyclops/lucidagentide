@@ -11,6 +11,7 @@ with `lucid_media`'s `whisper_*` modules.
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `7631a99da3b08e3710e516b43d9d8ccc9e5abfba` | `e9cd8d82` |
+| `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -89,6 +90,15 @@ The log names where two answers differ and never what is there. `ALLOWED` in `sr
 
 Writes are compared by the tests: `src/usage/differential.rs` runs this module and the TypeScript on the same
 generated files and compares answers and files byte for byte.
+
+## Whisper on demand
+
+`src/voice/on_demand.rs` has two inputs that `WhisperOnDemand` in the TypeScript does not: `keep_up(true)` holds off
+the idle stop while a share that may edit is active, and `released()`, for the group going to the other engine, ends a
+start under way, lets no new one begin and disarms the idle stop, for good.
+
+Its test compares every call with the TypeScript's and the time of it. Clips that one start lets go on at the same
+moment are compared without regard to their order, which the two runtimes do not share.
 
 ## Switching
 
