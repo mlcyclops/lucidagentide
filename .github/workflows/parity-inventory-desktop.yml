@@ -13,33 +13,22 @@ name: Parity inventory desktop refs
 # here and the job checks that the head repo is this repo before it takes a runner.
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths:
-      - "desktop/**"
-      - "harness/**"
-      - "tools/**"
-      - "docs/parity/engine-owners.json"
-      - ".github/workflows/parity-inventory-desktop.yml"
-  push:
-    branches: [staging/rust-integration]
-    paths:
-      - "desktop/**"
-      - "harness/**"
-      - "tools/**"
-      - "docs/parity/engine-owners.json"
-      - ".github/workflows/parity-inventory-desktop.yml"
+    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: parity-inventory-desktop-${{ github.ref }}
+  group: parity-inventory-desktop-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   parity-inventory-desktop:
     name: Parity inventory check (desktop refs)
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:

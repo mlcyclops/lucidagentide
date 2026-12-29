@@ -6,31 +6,22 @@
 name: lucid CLI fixtures
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &fixture-paths
-      - "package.json"
-      - "bun.lock"
-      - "harness/**"
-      - "desktop/*.ts"
-      - "native/fixtures/lucid-cli/**"
-      - "native/crates/lucid-cli/**"
-      - "native/crates/lucid-policy/diff/**"
-      - "native/crates/lucid-policy/tests/fixtures/egress_branch.json"
-      - ".github/workflows/lucid-cli-fixtures.yml"
-  push:
-    branches: [staging/rust-integration]
-    paths: *fixture-paths
+    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: lucid-cli-fixtures-${{ github.ref }}
+  group: lucid-cli-fixtures-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   fixtures:
     name: lucid CLI fixtures are current (Linux)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
