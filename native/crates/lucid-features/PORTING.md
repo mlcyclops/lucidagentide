@@ -20,6 +20,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
+| `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
 | `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
@@ -28,6 +29,11 @@ commit in the last column, the one that brought the port in.
 | `harness/brief/change_graph.ts` | `8d9de9147a59fdc598ccfcbf4d45caecd26bd78b` | `c7fbd4fe54` |
 | `harness/brief/compliance.ts` | `f09db337233f078e2d1d9c91239269e00dc4be34` | `c7fbd4fe54` |
 | `harness/brief/engineering_update.ts` | `16571bbb20e2938524b7836f96220f6f1f773f04` | `c7fbd4fe54` |
+| `harness/brief/eval_metrics_report.ts` | `9e680943be3d3c51455cfc403564936e7f286564` | `c7fbd4fe54` |
+| `harness/brief/eval_report.ts` | `0edcabf6b927ec5b6e750441ff0f893fb32973ae` | `c7fbd4fe54` |
+| `harness/brief/evals.ts` | `c363123d196dc729601ca8842ca42fa4e22c006a` | `c7fbd4fe54` |
+| `harness/memory/eval_metrics_ingest.ts` | `ada064a3e22b6bdf28684838c2909268e2b11148` | `c7fbd4fe54` |
+| `harness/memory/latency_ingest.ts` | `eca35611c0c5f8948e0632ba025f52182a7b2fd9` | `c7fbd4fe54` |
 | `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 
 ## Shared
@@ -263,3 +269,19 @@ Tests: 2 `char_settings_vault_*`.
 - `lucidBinPath` is the caller's.
 
 Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.
+
+## evals (`harness/brief/evals.ts`, `eval_report.ts`, `eval_metrics_report.ts`, the two ledger readers, `desktop/eval_metrics_log.ts`)
+
+The evaluation report and its rollup, in `src/evals/`. Its tests are `tests/evals*.rs`; the differential reads `native/fixtures/lucid-features/evals.json`, written by `bun native/fixtures/lucid-features/evals.ts` (needs the repo's packages, for `DuckDB`). Nothing calls the module yet: the two routes are another unit.
+
+- The rollup loads the ledgers in memory, without `DuckDB`. A line is left out where the insert would fail: a time after the year 9999 or before the first JavaScript date, a count outside 32 bits, a whole number outside 64 bits in a number column, half a surrogate pair inside `tiers`, a `sessionId` that is a list or an object, a token count that is no 32 bit number. The first of two rows with one id wins.
+- `ORDER BY ts` leaves rows of equal time in no fixed order in `DuckDB`. Here they keep their position in the ledger.
+- A ledger line or request body that `serde_json` cannot hold (a number past a double such as `1e999`, nesting past 127) is left out, or the request refused; `JSON.parse` reads `Infinity`.
+- A lone surrogate in a request body or a model name becomes U+FFFD (the TS report file gets the same on disk). Two file paths that differ only there merge.
+- A value with its own `toString` key where text or a number is read is taken as `[object Object]`: in a request body, where the TS route throws, and in a row's `tiers`, where the TS rollup throws. In `tokensIn`, `tokensOut` and `costUsd` such an object leaves the row out in both; a list that holds one (`costUsd:[{"toString":1}]`) is stored here and left out by the TS.
+- Of a row's `tiers` only the ten stored metrics are kept, as the text the report shows. A key repeated inside `tiers` whose earlier value holds half a surrogate pair leaves the row out; `JSON.parse` keeps the later value.
+- Functions take the ledger texts, the body and the time. The route saves the report and holds the ledger paths. A ledger file is read as UTF-8 with replacement, as `readFileSync` does, by the caller.
+- `subagents` of a turn and `periodStart` of a latency rollup are not carried: nothing shows them. `rollupLatency`'s zone is always `America/New_York`; New York's offset comes from `jiff` (new dependency, already in the workspace).
+- The `latency_rollup` view and the table readers' `Db` are not ported.
+
+Tests: all 18 of `evals.test.ts`, all 8 of `eval_report.test.ts`, all 6 of `eval_metrics_report.test.ts`, all 6 of `eval_metrics_ingest.test.ts`, 8 of `latency_ingest.test.ts` (the migration test is "a new ledger holds no rows", the view test "the rollup counts successful calls only") and the 3 of `eval_metrics_log.test.ts` (the non-finite time cannot be typed), plus body coercion and row order.
