@@ -7297,3 +7297,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
 - **stubbed:** nothing.
 - **next:** verify the signed installers, update feed, sites and Tahiti package.
+- **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
+- **stubbed:** no runtime layout change; this increment is a standalone design preview.
+- **next:** choose a layout before changing the desktop window floor and rail behavior.
+- **shipped:** P-COMPOSER.COMPACT: Button drawers keep Main usable in a half-screen split, with a 420 × 340 minimum and 12px desktop / 8px compact side gutters.
+- **stubbed:** nothing.
+- **next:** include compact Main in the next desktop build.
+
+## Release cut: v2.8.3 (stable)
+- **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
+- **stubbed:** nothing in the desktop layout.
+- **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.

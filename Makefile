@@ -1962,6 +1962,10 @@ demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays wi
 	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-COMPOSER.COMPACT
+demo-P-COMPOSER.COMPACT: ## Compact Main in an isolated QA engine. Set CHROME_PATH and LUCID_DEMO_URL.
+	node desktop/scripts/demo_p_compact_main.mjs
+
 .PHONY: demo-P-CHATFLEET.1
 demo-P-CHATFLEET.1: demo-P-CHATLINK.1 ## Chat media playback (ffmpeg) and Fleet tiling. Set the same QA engine and browser URLs as P-CHATLINK.1.
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_layout.test.ts desktop/renderer/fleet_boards_view.test.ts harness/mcp/testing/fake_acp_script.test.ts

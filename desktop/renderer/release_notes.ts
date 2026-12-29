@@ -49,6 +49,21 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.8.3",
+    date: "2026-12-29",
+    title: "More room to work side by side",
+    highlights: [
+      {
+        id: "compact-main",
+        kind: "feature",
+        title: "A composer that fits a split screen",
+        body: "Snap LUCID beside another window. The main composer uses less side padding, and the Sessions and Inspector buttons slide the rails out when you need them. Widen the window to get your docked layout back.",
+        image: "assets/whatsnew/compact-main.webp",
+        alt: "Two narrow LUCID windows, with the full-width composer on the left and the Sessions drawer open on the right.",
+      },
+    ],
+  },
+  {
     version: "2.8.2",
     date: "2026-12-29",
     title: "Play media from chat and keep Fleet cards in their columns",
