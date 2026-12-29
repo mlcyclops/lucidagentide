@@ -449,13 +449,19 @@ fn may_go(may_start: Option<Receiver<()>>) -> bool {
 }
 
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
-/// the engine side, its health wait under way.
+/// the engine side, its health wait under way. With a lock in the data folder the thread waits for the
+/// dialog that comes back with it.
 fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
-    may_start: Option<Receiver<()>>,
-) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
+) -> (
+    JoinHandle<()>,
+    Receiver<Result<Wire, String>>,
+    Option<leftover::Gate>,
+) {
+    let (locked, may_start) =
+        leftover::Gate::find(&launch.user_data, launch.flavor.product_name).unzip();
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
         if !may_go(may_start) {
@@ -473,7 +479,7 @@ fn start_engine(
             c.request_repaint();
         }
     });
-    (thread, rx)
+    (thread, rx, locked)
 }
 
 fn main() -> eframe::Result {
@@ -520,17 +526,12 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
-    let (locked, may_start) = launch
-        .as_ref()
-        .ok()
-        .and_then(|l| leftover::Gate::find(&l.user_data, product))
-        .unzip();
-    let (thread, arriving, failed) = match launch {
+    let (thread, arriving, failed, locked) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone(), may_start);
-            (Some(thread), Some(rx), None)
+            let (thread, rx, locked) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            (Some(thread), Some(rx), None, locked)
         }
-        Err(why) => (None, None, Some(why)),
+        Err(why) => (None, None, Some(why), None),
     };
     // Stop the engine however this function ends (window closed, error, panic).
     let end = EndOnDrop {
