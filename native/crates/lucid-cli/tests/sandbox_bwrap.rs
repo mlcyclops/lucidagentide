@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use lucid_cli::repo::Env;
 use lucid_cli::sandbox::{
-    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, daemon,
+    Backend, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan,
+    daemon::{Cover, Daemons},
     locate_program, resolve_backend, wrap_for_profile,
 };
 
@@ -140,8 +141,7 @@ fn engine_ctx(workspace: String, home: String) -> SandboxCtx {
         read_only: Vec::new(),
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: Vec::new(),
-        daemon_elsewhere: None,
+        daemons: Daemons::default(),
         daemon_dir: None,
     }
 }
@@ -290,8 +290,7 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
         read_only: vec![at("kept"), at("home/link")],
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: Vec::new(),
-        daemon_elsewhere: None,
+        daemons: Daemons::default(),
         daemon_dir: None,
     };
     let omp = |file: &str| {
@@ -337,8 +336,7 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
         read_only: Vec::new(),
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: Vec::new(),
-        daemon_elsewhere: None,
+        daemons: Daemons::default(),
         daemon_dir: None,
     };
     for (program, starts) in [("home/bin/omp", false), ("other/omp", true)] {
@@ -468,7 +466,8 @@ fn one_folder_spelled_two_ways_has_one_cover() {
 
 /// The context of a start with the home folder `home` and the variables `env`, after the launcher's own step.
 fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
-    assert_eq!(daemon::prepare(env, home, "linux"), None, "Linux: none");
+    let daemons = Daemons::find(env, home);
+    assert_eq!(daemons.prepare(Cover::Bwrap), None, "Linux: none");
     SandboxCtx {
         workspace: workspace.to_owned(),
         start_folder: None,
@@ -478,8 +477,7 @@ fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
         read_only: Vec::new(),
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: daemon::folders(env, home),
-        daemon_elsewhere: daemon::elsewhere(env, home),
+        daemons,
         daemon_dir: None,
     }
 }
@@ -579,6 +577,43 @@ fn a_daemon_folder_elsewhere_is_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Under bubblewrap the folder of the sessions' own is on no list, so a daemon told to use one below it starts
+// nothing, whether the environment or an env file says so: the token there is not read.
+#[test]
+fn a_daemon_told_to_use_a_folder_below_the_sessions_own_is_refused() {
+    let Some(resolution) = bwrap() else { return };
+    let root = scratch("daemon-told");
+    let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+    let (home, workspace) = (at("home"), at("ws"));
+    let theirs = at("home/.omp/run/contained/x");
+    for dir in [&theirs, &workspace] {
+        std::fs::create_dir_all(dir).expect("folder");
+    }
+    let token = format!("{theirs}/token");
+    std::fs::write(&token, "host").expect("token");
+    let decide = |env: &Env| {
+        let ctx = daemons_of(&home, &workspace, env);
+        let argv = ["/bin/cat".to_owned(), token.clone()];
+        wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &resolution)
+    };
+    let refused = |env: &Env, source: &str| match decide(env) {
+        SandboxDecision::Refuse { reason } => assert!(
+            reason.starts_with(&format!(
+                "OMP_DAEMON_DIR sets omp's daemon folder to {theirs},"
+            )),
+            "{source}: {reason}"
+        ),
+        other => panic!("{source}: not a refusal: {other:?}"),
+    };
+    refused(
+        &Env::from([("OMP_DAEMON_DIR".to_owned(), theirs.clone())]),
+        "environment",
+    );
+    std::fs::write(at("home/.omp/.env"), format!("OMP_DAEMON_DIR={theirs}\n")).expect("env file");
+    refused(&Env::new(), "env file");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
     let Some(resolution) = bwrap() else { return };
@@ -597,8 +632,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         read_only: vec![path("home/tools/bin")],
         hidden: vec![format!("{}/secret", path("home"))],
         engine_files: None,
-        daemon_folders: Vec::new(),
-        daemon_elsewhere: None,
+        daemons: Daemons::default(),
         daemon_dir: None,
     };
     std::fs::write(&ctx.hidden[0], "secret").expect("write");

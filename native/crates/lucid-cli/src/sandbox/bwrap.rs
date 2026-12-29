@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use super::daemon::Cover;
 use super::folders::{
     OwnFolders, bwrap_host_binds, join, mount_names, read_only_roots, real_or, unique,
 };
@@ -101,9 +102,9 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     ];
     // LUCID's folders as the TypeScript has them, and with the folders only this program adds.
     let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace, &[]);
+    let daemon_folders = ctx.daemons.covered(Cover::Bwrap);
     // The folders on the way to a covered folder keep their place and name.
-    let covered: Vec<String> = ctx
-        .daemon_folders
+    let covered: Vec<String> = daemon_folders
         .iter()
         .chain(&ctx.engine_files)
         .cloned()
@@ -179,11 +180,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     // After every mount that could show them.
     opts.extend(hide(&opts, &ctx.hidden, ctx.engine_files.as_deref()));
     // An empty folder over each of omp's daemon folders, at every name a mount shows it under.
-    let daemons = unique(
-        ctx.daemon_folders
-            .iter()
-            .flat_map(|d| mount_names(&opts, d)),
-    );
+    let daemons = unique(daemon_folders.iter().flat_map(|d| mount_names(&opts, d)));
     opts.extend(
         daemons
             .into_iter()

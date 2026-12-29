@@ -3,9 +3,9 @@
 
 // What sandbox.json holds, built from the TypeScript sandbox (harness/runs/sandbox_exec.ts): the bwrap and Seatbelt
 // plans for fixed inputs, the cases of the differential test, the plans for a folder layout with links, the starts
-// over home folders that are on disk (the engine folder, ADR-R014), the disclosure lines, the refusals and the proxy
-// variables. export.ts writes it; sandbox_export.test.ts checks that
-// the file is what this builds today.
+// over home folders that are on disk (the engine folder, ADR-R014), the decisions for homes with env files and links,
+// the disclosure lines, the refusals and the proxy variables. export.ts writes it; sandbox_export.test.ts checks
+// that the file is what this builds today.
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -114,6 +114,35 @@ async function build(): Promise<string> {
       decisions.push({ platform, requireIsolation: false, host: "working", onPath: true, works: true, profile: "trusted-local", caps, ctx: tmpCtx, proxy: null, argv, backend: resolution.ok ? resolution.backend.name : null, decision: d });
     }
   }
+  // What the environment tells omp about its daemon, on the two backends that keep a session from the user's: each
+  // value with and without a folder of the session's own. `env` is set while the case is decided.
+  const run = `${home}/.omp/run`;
+  const envs: Record<string, string>[] = [
+    {},
+    ...["daemon", "daemon/x", "daemons/x", "contained/x", "collab-hosts"].map((n) => ({ OMP_DAEMON_DIR: `${run}/${n}` })),
+    { OMP_DAEMON_DIR: `${home}/d` },
+    { OMP_DAEMON_DIR: "relative" },
+    { PI_CONFIG_DIR: ".pi" },
+    { PI_CONFIG_DIR: "../out" },
+    { PI_DAEMON_DIR: `${home}/d` },
+  ];
+  for (const platform of ["linux", "darwin"]) {
+    const resolution = sb.resolveBackend({ platform, requireIsolation: false, which: () => true, probe: () => true, locate: () => null });
+    for (const [proxyName, proxy] of [["none", undefined], ["http", http]] as const) {
+      for (const daemonDir of [undefined, `${run}/contained/1-a`]) {
+        for (const env of envs) {
+          const caps = PROFILE_CAPS["trusted-local"], ctx = { ...folders[0], daemonDir };
+          Object.assign(process.env, env);
+          try {
+            const d = sb.wrapForProfile({ argv: bun, caps, ctx: { ...ctx, proxy }, resolution });
+            decisions.push({ platform, requireIsolation: false, host: "working", onPath: true, works: true, profile: "trusted-local", caps, ctx, proxy: proxyName === "none" ? null : proxy, env, argv: bun, backend: resolution.ok ? resolution.backend.name : null, decision: d });
+          } finally {
+            for (const n of Object.keys(env)) delete process.env[n];
+          }
+        }
+      }
+    }
+  }
   const disclosure = Object.fromEntries(["linux", "darwin", "win32"].map((p) => [p, sb.sandboxDisclosure(p)]));
   const refusals = [
     sb.wrapForProfile({ argv: ["/opt/omp"], caps: PROFILE_CAPS["read-only-audit"], ctx: { workspace: ws, home }, resolution: { ok: true, backend: new sb.NoopBackend(), disclosed: true } }),
@@ -187,8 +216,29 @@ async function build(): Promise<string> {
   cover(`${L}/disk/u`, linkedHome, undefined, ["appcontainer"]);
   cover(`${L}/HOME/`, linkedHome, undefined, ["appcontainer"]);
   for (const on of [`${L}/file-home`, `${L}/link-home`, `${L}/no-home`]) cover(`${L}/ws`, on);
-  // One case of `decisions`, of `linked` and of `covered` per line.
+  // Homes whose env files and links decide, for both backends. Made on disk like the layout above, and left in place.
+  const F = `${L}/files`;
+  const homes = ["root", "told", "state", "daemons-link", "omp-link"].map((n) => `${F}/${n}`);
+  for (const dir of ["lucid", "state/omp", "away", "root", "told/.omp", "state/.omp/profiles/work/agent", "daemons-link/.omp/run", "omp-link", "omp-there"]) mkdirSync(join(F, dir), { recursive: true });
+  for (const [at, text] of [
+    ["root/.env", "PI_CONFIG_DIR=.pi\n"],
+    ["told/.omp/.env", `OMP_DAEMON_DIR=${F}/told/.omp/run/contained/x\n`],
+    ["state/.omp/profiles/work/agent/.env", `XDG_STATE_HOME=${F}/state\n`],
+  ]) writeFileSync(join(F, at!), text!);
+  for (const [to, at] of [["../../../away", "daemons-link/.omp/run/daemons"], ["../omp-there", "omp-link/.omp"]]) {
+    try { symlinkSync(to!, join(F, at!)); } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
+  }
+  const files = [];
+  for (const h of homes) {
+    for (const platform of ["linux", "darwin"]) {
+      const resolution = sb.resolveBackend({ platform, requireIsolation: false, which: () => true, probe: () => true, locate: () => null });
+      const caps = PROFILE_CAPS["trusted-local"], ctx = { workspace: `${L}/ws`, home: h, startFolder: `${h}/start`, installRoots: [`${F}/lucid`] };
+      const argv = ["/opt/omp", "acp"];
+      files.push({ platform, caps, ctx, proxy: http, argv, decision: sb.wrapForProfile({ argv, caps, ctx: { ...ctx, proxy: http }, resolution }) });
+    }
+  }
+  // One case of `decisions`, of `linked`, of `covered` and of `files` per line.
   const lines = (name: string, items: unknown[]) => ` "${name}": [\n${items.map((d) => JSON.stringify(d)).join(",\n")}\n ]`;
   const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
-  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)},\n${lines("covered", covered)}\n}\n`;
+  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)},\n${lines("covered", covered)},\n${lines("files", files)}\n}\n`;
 }

@@ -12,9 +12,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{OwnFolders, dirname, join, read_only_roots, real_or, real_place, unique};
+use super::folders::{OwnFolders, dirname, read_only_roots, real_or, real_place, unique};
 use super::{
-    ProfileCaps, SandboxCtx, SandboxPlan, daemon, daemon_env, kept_read_only, proxy_child_env,
+    ProfileCaps, SandboxCtx, SandboxPlan, daemon::Cover, daemon_env, kept_read_only,
+    proxy_child_env,
 };
 
 /// The name `sandbox-exec` is looked for by. It is started by the absolute path the lookup gave.
@@ -65,15 +66,11 @@ fn own_daemon(ctx: &SandboxCtx) -> Option<String> {
         .map(real_place)
 }
 
-/// The rules of omp's daemon folders: none of the user's can be used, nor the folder that holds the sessions'
-/// own, then the session's own is allowed again. No folder above one of these may be renamed.
+/// The rules of omp's daemon folders: none of Seatbelt's list can be used, then the session's own is allowed
+/// again. No folder above one of these may be renamed.
 fn daemon_rules(caps: ProfileCaps, ctx: &SandboxCtx) -> Vec<String> {
-    let contained = join(&[&ctx.home, ".omp/run/contained"]);
-    let denied = unique(
-        daemon::denied(&ctx.daemon_folders)
-            .chain([&contained])
-            .flat_map(|f| [f.clone(), real_place(f)]),
-    );
+    let folders = ctx.daemons.covered(Cover::Seatbelt);
+    let denied = unique(folders.iter().flat_map(|f| [f.clone(), real_place(f)]));
     let mut lines: Vec<String> = denied
         .iter()
         .flat_map(|n| {

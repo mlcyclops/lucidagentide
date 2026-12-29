@@ -570,6 +570,38 @@ fn a_seatbelt_session_gets_a_daemon_folder_of_its_own_and_is_told_when_it_cannot
     assert_eq!(rig.calls.borrow()[1].env["OMP_DAEMON_DIR"], users);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_contained_start_whose_omp_folder_cannot_be_made_starts_nothing_and_says_which() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new("bwrap-unmade");
+    rig.sandbox = Ok(Resolved {
+        backend: Backend::Bwrap("/usr/bin/bwrap".to_owned()),
+        disclosed: false,
+    });
+    rig.proxy = Some(SandboxProxy {
+        http_proxy_url: "http://127.0.0.1:4321".to_owned(),
+        resolv_conf_path: None,
+    });
+    let omp = std::path::Path::new(&rig.home).join(".omp");
+    let mode = |mode| std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(mode));
+    std::fs::create_dir_all(&omp).expect("folder");
+    mode(0o500).expect("mode");
+    // Root writes there anyway.
+    if std::fs::create_dir(omp.join("probe")).is_err() {
+        let (code, err) = rig.acp(Isolate::No);
+        assert_eq!((code, rig.started()), (1, 0));
+        assert_eq!(
+            err,
+            format!(
+                "[lucid acp] omp's folder {}/.omp/run cannot be made, and a contained session needs it - refusing to start\n",
+                rig.home
+            )
+        );
+    }
+    mode(0o700).expect("mode");
+}
+
 // ---- what the start must keep ----
 
 #[test]

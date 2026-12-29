@@ -1,13 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! omp's daemon folders (`ompDaemonFolders` and `prepareOmpDaemon` of `harness/runs/sandbox_exec.ts`).
+//! omp's daemon folders (`ompDaemonFolders`, `ompDaemonElsewhere` and `prepareOmpDaemon` of `harness/runs/sandbox_exec.ts`).
 //!
 //! omp runs named services, language servers, tool servers and its browser in a daemon it finds through
 //! folders below its own roots, or in a folder a variable names. A contained session has a daemon of its own:
-//! the sandbox hides the folders below omp's roots ([`folders`]), refuses a start where a variable puts the
-//! daemon outside them ([`elsewhere`]), and the launcher makes what the session needs before the start
-//! ([`prepare`]).
+//! the sandbox hides the folders of its list ([`Daemons::covered`]), refuses a start where a variable puts the
+//! daemon outside them ([`Daemons::elsewhere`]), and the launcher makes what the session needs before the start
+//! ([`Daemons::prepare`]).
 
 use std::collections::hash_map::RandomState;
 use std::fs::DirBuilder;
@@ -73,15 +73,108 @@ fn values(env: &Env, files: &[Vars], names: &[&str]) -> Vec<String> {
     unique(given.chain(in_files).map(str::to_owned))
 }
 
-/// The folders omp finds a daemon through (`ompDaemonFolders`): the run folders of each of its folders in the
-/// home folder `home` and of its state folders, and those of their profiles. A variable in `env` or in one
-/// of the user's env files names a root too.
-pub fn folders(env: &Env, home: &str) -> Vec<String> {
-    let files = env_files(env, home);
-    let below_home = values(env, &files, &["PI_CONFIG_DIR", "OMP_CONFIG_DIR"]);
+/// Which backend keeps a session from the user's daemon folders. Each has one list of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two backends that cover folders"
+)]
+pub enum Cover {
+    /// Linux bubblewrap.
+    Bwrap,
+    /// macOS Seatbelt.
+    Seatbelt,
+}
+
+/// What a start knows about omp's daemons, read once from the disk, the environment and the user's env files.
+/// The default knows nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Daemons {
+    home: String,
+    /// The run folders of each of omp's roots and of their profiles.
+    folders: Vec<String>,
+    /// What `OMP_DAEMON_DIR` and `PI_DAEMON_DIR` name, in every source.
+    told: Vec<String>,
+}
+
+impl Daemons {
+    /// Reads the roots omp has in the home folder `home` and in its state folders, those of their profiles and
+    /// the folders a variable names. A variable in `env` or in one of the user's env files counts.
+    #[must_use]
+    pub fn find(env: &Env, home: &str) -> Self {
+        let files = env_files(env, home);
+        Self {
+            home: home.to_owned(),
+            folders: run_folders(env, home, &files),
+            told: values(env, &files, &["OMP_DAEMON_DIR", "PI_DAEMON_DIR"]),
+        }
+    }
+
+    /// The one list of folders the backend `by` keeps a session from (`ompDaemonFolders`): the covers, the
+    /// parents kept in place, what [`Daemons::prepare`] makes and both refusals read it. Seatbelt: the
+    /// `run/daemons` folders aside, and the folder that holds every session's own.
+    #[must_use]
+    pub fn covered(&self, by: Cover) -> Vec<String> {
+        match by {
+            Cover::Bwrap => self.folders.clone(),
+            Cover::Seatbelt if self.home.is_empty() => Vec::new(),
+            Cover::Seatbelt => self
+                .folders
+                .iter()
+                .filter(|f| !f.ends_with("/run/daemons"))
+                .cloned()
+                .chain([join(&[&self.home, ".omp/run/contained"])])
+                .collect(),
+        }
+    }
+
+    /// The first folder a variable names that `by` does not keep the session from (`ompDaemonElsewhere`): one
+    /// that is relative, or lies in no folder of [`Daemons::covered`].
+    #[must_use]
+    pub fn elsewhere(&self, by: Cover) -> Option<String> {
+        if self.told.is_empty() {
+            return None;
+        }
+        let kept: Vec<String> = self.covered(by).iter().map(|f| real_place(f)).collect();
+        let outside = |dir: &&String| {
+            let real = real_place(dir);
+            !dir.starts_with('/') || !kept.iter().any(|f| Path::new(&real).starts_with(f))
+        };
+        self.told.iter().find(outside).cloned()
+    }
+
+    /// What a contained start needs on disk (`prepareOmpDaemon`), made by the launcher before the start: every
+    /// folder of [`Daemons::covered`], so that the sandbox can mount over it or deny it.
+    ///
+    /// [`Cover::Bwrap`]: `None`. [`Cover::Seatbelt`]: a new folder for this session in
+    /// `<home>/.omp/run/contained`, by its real path, or `None` when it cannot be made; the old folders of
+    /// ended sessions go.
+    #[must_use = "the folder of the session's own daemon, where the backend has one"]
+    pub fn prepare(&self, by: Cover) -> Option<String> {
+        for folder in self.covered(by).iter().filter(|f| in_its_place(f)) {
+            // A folder that cannot be made stops the start before or at its mount.
+            let _ = private().recursive(true).create(folder);
+        }
+        match by {
+            Cover::Seatbelt if !self.home.is_empty() => {
+                let all = join(&[&self.home, ".omp/run/contained"]);
+                // Through a link nothing is made or removed: the start is refused.
+                in_its_place(&all)
+                    .then(|| session_folder(&all).ok())
+                    .flatten()
+            }
+            Cover::Seatbelt | Cover::Bwrap => None,
+        }
+    }
+}
+
+/// The run folders of each of omp's folders in the home folder `home` and of its state folders, and those of
+/// their profiles.
+fn run_folders(env: &Env, home: &str, files: &[Vars]) -> Vec<String> {
+    let below_home = values(env, files, &["PI_CONFIG_DIR", "OMP_CONFIG_DIR"]);
     let below_home = below_home.iter().map(|dir| join(&[home, dir]));
     // omp takes a state folder once its `omp` folder is there.
-    let state = values(env, &files, &["XDG_STATE_HOME"]);
+    let state = values(env, files, &["XDG_STATE_HOME"]);
     let state = state
         .iter()
         .filter(|dir| dir.starts_with('/'))
@@ -108,59 +201,8 @@ pub fn folders(env: &Env, home: &str) -> Vec<String> {
 
 /// Whether the daemon folder `folder` ends in a folder of its own name, and not through a link on another one: a
 /// cover, and a folder made, would lie there.
-pub(super) fn in_its_place(folder: &str) -> bool {
+pub(crate) fn in_its_place(folder: &str) -> bool {
     Path::new(&real_place(folder)).ends_with(Path::new("run").join(basename(folder)))
-}
-
-/// The first folder `OMP_DAEMON_DIR` or `PI_DAEMON_DIR` names that the sandbox does not keep the session from
-/// (`ompDaemonElsewhere`): one that is relative, or lies in none of [`folders`] and not in the folder of the
-/// sessions' own.
-pub fn elsewhere(env: &Env, home: &str) -> Option<String> {
-    let files = env_files(env, home);
-    let told = values(env, &files, &["OMP_DAEMON_DIR", "PI_DAEMON_DIR"]);
-    if told.is_empty() {
-        return None;
-    }
-    let kept: Vec<String> = folders(env, home)
-        .into_iter()
-        .chain([join(&[home, ".omp/run/contained"])])
-        .map(|f| real_place(&f))
-        .collect();
-    told.into_iter().find(|dir| {
-        let real = real_place(dir);
-        !dir.starts_with('/') || !kept.iter().any(|f| Path::new(&real).starts_with(f))
-    })
-}
-
-/// The folders of [`folders`] that Seatbelt denies: all but the `run/daemons` ones.
-pub(super) fn denied(folders: &[String]) -> impl Iterator<Item = &String> {
-    folders.iter().filter(|f| !f.ends_with("/run/daemons"))
-}
-
-/// What a contained start needs on disk (`prepareOmpDaemon`), made by the launcher before the start.
-///
-/// `linux`: every folder of [`folders`], so that the sandbox can mount over it; `None`. `darwin`: every folder
-/// Seatbelt denies, then a new folder for this session in `<home>/.omp/run/contained`, by its real path, or
-/// `None` when it cannot be made; the old folders of ended sessions go. Any other platform: nothing.
-pub fn prepare(env: &Env, home: &str, platform: &str) -> Option<String> {
-    // A folder that cannot be made fails a bubblewrap start at its mount.
-    let make = |folder: &String| {
-        if !in_its_place(folder) {
-            return;
-        }
-        let _ = private().recursive(true).create(folder);
-    };
-    match platform {
-        "linux" => {
-            folders(env, home).iter().for_each(make);
-            None
-        }
-        "darwin" => {
-            denied(&folders(env, home)).for_each(make);
-            session_folder(&join(&[home, ".omp/run/contained"])).ok()
-        }
-        _ => None,
-    }
 }
 
 /// Makes folders for this user only.

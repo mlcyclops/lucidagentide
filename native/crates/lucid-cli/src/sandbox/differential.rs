@@ -14,9 +14,11 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::daemon;
+use super::daemon::Daemons;
 use super::folders::dirname;
 use super::tests::{env_of, golden, list, plan_of, text};
+#[cfg(target_os = "linux")]
+use super::{Backend, Resolved};
 use super::{
     Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
     resolve_backend, wrap_for_profile,
@@ -380,8 +382,7 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         read_only: Vec::new(),
         hidden: Vec::new(),
         engine_files: None,
-        daemon_folders: daemon::folders(&env_of(case), &text(&case["ctx"]["home"])),
-        daemon_elsewhere: daemon::elsewhere(&env_of(case), &text(&case["ctx"]["home"])),
+        daemons: Daemons::find(&env_of(case), &text(&case["ctx"]["home"])),
         daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
 }
@@ -447,7 +448,14 @@ fn rust_decision(case: &Value) -> SandboxDecision {
 fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let golden = golden();
     let cases = golden["decisions"].as_array().expect("decisions");
-    assert_eq!(cases.len(), 1524);
+    assert_eq!(cases.len(), 1612);
+    let with = |key: fn(&Value) -> &Value| cases.iter().filter(|c| !key(c).is_null()).count();
+    assert_eq!(with(|c| &c["env"]), 88, "the cases with variables");
+    assert_eq!(
+        with(|c| &c["ctx"]["daemonDir"]),
+        44,
+        "the cases with a folder of the session's own"
+    );
     let mut looser = Vec::new();
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
@@ -476,7 +484,7 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
-    assert_eq!(plans, 196, "the cases where both sides start");
+    assert_eq!(plans, 252, "the cases where both sides start");
     let listed: BTreeSet<String> = [
         EMPTY,
         HELPER,
@@ -562,6 +570,76 @@ fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
         compared += 1;
     }
     assert_eq!(compared, 35);
+}
+
+/// The homes of `sandbox_export.ts` whose env files and links decide, made like [`linked_layout`].
+#[cfg(target_os = "linux")]
+fn files_layout() {
+    let files = format!("{}/files", linked_layout());
+    let at = |rel: &str| format!("{files}/{rel}");
+    for dir in [
+        "lucid",
+        "state/omp",
+        "away",
+        "root",
+        "told/.omp",
+        "state/.omp/profiles/work/agent",
+        "daemons-link/.omp/run",
+        "omp-link",
+        "omp-there",
+    ] {
+        std::fs::create_dir_all(at(dir)).expect("folder");
+    }
+    for (file, line) in [
+        ("root/.env", "PI_CONFIG_DIR=.pi\n".to_owned()),
+        (
+            "told/.omp/.env",
+            format!("OMP_DAEMON_DIR={}\n", at("told/.omp/run/contained/x")),
+        ),
+        (
+            "state/.omp/profiles/work/agent/.env",
+            format!("XDG_STATE_HOME={}\n", at("state")),
+        ),
+    ] {
+        std::fs::write(at(file), line).expect("env file");
+    }
+    for (to, link) in [
+        ("../../../away", "daemons-link/.omp/run/daemons"),
+        ("../omp-there", "omp-link/.omp"),
+    ] {
+        match std::os::unix::fs::symlink(to, at(link)) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {link}: {e}"),
+            _ => {}
+        }
+    }
+}
+
+// What the env files of a home and the links in it say: the decisions equal the TypeScript's for the same
+// folders on disk, under both backends.
+#[cfg(target_os = "linux")]
+#[test]
+fn with_env_files_and_links_on_disk_no_decision_is_looser_than_the_typescripts() {
+    files_layout();
+    let golden = golden();
+    let cases = golden["files"].as_array().expect("files");
+    assert_eq!(cases.len(), 10);
+    for case in cases {
+        let bwrap = case["platform"] == "linux";
+        let backend = if bwrap {
+            Backend::Bwrap("/usr/bin/bwrap".to_owned())
+        } else {
+            Backend::Seatbelt("/usr/bin/sandbox-exec".to_owned())
+        };
+        let resolution = Ok(Resolved {
+            backend,
+            disclosed: false,
+        });
+        let argv = list(&case["argv"]);
+        let rust = wrap_for_profile(&argv, caps_of(case), &ctx_of(case), &resolution);
+        let kind = judge(&decision_of(&case["decision"]), &rust, &[])
+            .unwrap_or_else(|why| panic!("looser, {why}: {case}\nRust: {rust:?}"));
+        assert_eq!(kind, None, "{case}");
+    }
 }
 
 // Real paths that differ from the names: the plans for a home folder that is a link, a program that is a link,

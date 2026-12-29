@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { getDaemonDir, getDaemonRuntimeDir } from "@oh-my-pi/pi-utils";
 import { ompLaunch } from "../../desktop/omp_bin.ts";
 import { inWorkspace, lucidStart } from "../../desktop/start_folder.ts";
@@ -36,14 +36,14 @@ const plan = (ctx: SandboxCtx) => new BwrapBackend(() => true, () => true).wrap(
 
 test("the daemon folders are where omp itself puts them", () => {
   // omp's own functions answer for this process's home folder and environment.
-  const mine = ompDaemonFolders(process.env.HOME ?? "/");
+  const mine = ompDaemonFolders("bwrap", process.env.HOME ?? "/");
   expect(mine).toContain(getDaemonDir());
   expect(mine).toContain(dirname(getDaemonRuntimeDir("/x")));
 });
 
 test("they lie below each root omp can have in the home folder or by XDG_STATE_HOME, whichever source names it", () => {
   const home = folder("env-home"), state = folder("env-state"), own = under(join(home, ".omp"));
-  const of = (env: Record<string, string> = {}) => ompDaemonFolders(home, { HOME: home, ...env });
+  const of = (env: Record<string, string> = {}) => ompDaemonFolders("bwrap", home, { HOME: home, ...env });
   expect(of()).toEqual(own);
   expect(of({ PI_CONFIG_DIR: ".pi", XDG_STATE_HOME: state, OMP_DAEMON_DIR: "/srv/d" })).toEqual([...own, ...under(join(home, ".pi"))]);
   for (const v of ["../x", "."]) expect(of({ PI_CONFIG_DIR: v })).toEqual([...own, ...under(join(home, v))]); // outside the home folder, and that folder
@@ -58,7 +58,7 @@ test("they lie below each root omp can have in the home folder or by XDG_STATE_H
   // The env files of another root's profiles count as well.
   mkdirSync(join(home, ".other/profiles/p/agent"), { recursive: true });
   writeFileSync(join(home, ".other/profiles/p/agent/.env"), "OMP_DAEMON_DIR=/srv/p\n");
-  expect(ompDaemonElsewhere(home, { HOME: home, PI_CONFIG_DIR: ".other" })).toBe("/srv/p");
+  expect(ompDaemonElsewhere("bwrap", home, { HOME: home, PI_CONFIG_DIR: ".other" })).toBe("/srv/p");
 });
 
 test("a daemon folder that OMP_DAEMON_DIR puts elsewhere cannot be hidden: the contained start is refused, whichever source sets it", () => {
@@ -80,6 +80,33 @@ test("a daemon folder that OMP_DAEMON_DIR puts elsewhere cannot be hidden: the c
     refused(`${home}/${f}.d`);
     rmSync(join(home, f));
   }
+});
+
+/** The plan of a start in `home`, or null when it is refused. */
+function planned(backend: SandboxBackend, home: string, daemonDir?: string): string[] | null {
+  const d = wrapForProfile({ argv: ["/usr/bin/true"], caps: CAPS, ctx: { home, workspace: folder("one-list/ws"), proxy: PROXY, daemonDir }, resolution: { ok: true, backend, disclosed: false } });
+  return d.action === "spawn" ? d.plan.args : null;
+}
+
+test.each([["bwrap", new BwrapBackend(() => true, () => true)], ["Seatbelt", new SeatbeltBackend(() => true, () => true)]] as const)("a folder a daemon is told to use is covered by the plan, or the start is refused: %s", (name, backend) => {
+  const home = folder(`one-list/${name}`), run = join(home, ".omp/run"), own = join(run, "contained/1-a");
+  for (const d of ["contained/x", "daemons/x", "session-owners"]) mkdirSync(join(run, d), { recursive: true });
+  mkdirSync(join(home, ".omp/profiles/work/run/daemons/x"), { recursive: true });
+  /** Whether the plan hides `d`: a mount over it or above it, or a deny that no later rule takes back. */
+  const hidden = (args: string[], d: string): boolean => name === "bwrap"
+    ? mounts(args).filter(([, to]) => `${d}/`.startsWith(`${to}/`)).at(-1)?.[0] === "--tmpfs"
+    : [...args[1]!.matchAll(/\((deny|allow) file\* \(subpath (".*?")\)\)/g)].filter(([, , p]) => `${d}/`.startsWith(`${JSON.parse(p!)}/`)).at(-1)?.[1] === "deny";
+  const names = ["daemon", "daemon/x", "daemons", "daemons/x", "contained", "contained/x", "contained/1-b", "collab-hosts", "session-owners", "daemon-contained", "."];
+  const told = [...names.map((n) => join(run, n)), run, join(home, ".omp"), join(home, ".omp/profiles/work/run/daemons/x"), join(home, ".pi/run/daemon"), join(home, "d")];
+  let covered = 0;
+  for (const d of told) for (const source of ["environment", ".env", ".omp/.env"]) {
+    if (source === "environment") process.env.OMP_DAEMON_DIR = d; else writeFileSync(join(home, source), `OMP_DAEMON_DIR=${d}\n`);
+    try {
+      const args = planned(backend, home, own);
+      if (args !== null) { covered++; expect(hidden(args, d), `${d} (${source}) is accepted and not covered`).toBe(true); }
+    } finally { delete process.env.OMP_DAEMON_DIR; if (source !== "environment") rmSync(join(home, source)); }
+  }
+  expect(covered).toBeGreaterThanOrEqual(6); // the usual place at least, from every source
 });
 
 test("a daemon folder that is a link to another folder refuses the start; a linked root does not", () => {
@@ -108,7 +135,7 @@ test("a daemon folder that is a link to another folder refuses the start; a link
   const fresh = folder("links/fresh"), later = join(root, "links/later/run/daemon");
   mkdirSync(join(fresh, ".omp/run"), { recursive: true });
   symlinkSync(later, join(fresh, ".omp/run/daemon"));
-  expect(ompDaemonElsewhere(fresh, { HOME: fresh, OMP_DAEMON_DIR: later })).toBeNull();
+  expect(ompDaemonElsewhere("bwrap", fresh, { HOME: fresh, OMP_DAEMON_DIR: later })).toBeNull();
 });
 
 describe.skipIf(process.platform === "win32")("the bwrap plan", () => {
@@ -183,6 +210,16 @@ describe.skipIf(process.platform === "win32")("the macOS profile", () => {
     const gone = at(`${ended}-old`, week), recent = at(`${ended}-new`), running = at(`${process.pid}-old`, week);
     prepareOmpDaemon(home, "darwin");
     expect([gone, recent, running, a].map((d) => existsSync(d))).toEqual([false, true, true, true]);
+  });
+
+  test("through a link nothing is made or removed, and the start is refused", () => {
+    const home = folder("mac-link"), there = folder("mac-link-there"), old = folder(`mac-link-there/${Bun.spawnSync(["/usr/bin/true"]).pid}-old`);
+    const week = new Date(Date.now() - 8 * 86_400_000);
+    utimesSync(old, week, week);
+    symlinkSync(there, join(folder("mac-link/.omp/run"), "contained"));
+    expect(prepareOmpDaemon(home, "darwin")).toBeUndefined();
+    expect(readdirSync(there)).toEqual([basename(old)]);
+    expect(planned(new SeatbeltBackend(() => true, () => true), home)).toBeNull();
   });
 
   test("a folder that cannot be made is no folder", () => {
@@ -294,6 +331,22 @@ describe.skipIf(!box)("a real omp", () => {
     expect(listing).not.toContain("token");
     expect(seen(ws, "inside").ns).toBe(seen(ws, "shell").ns!);
     expect(readdirSync(theirs)).toEqual(["token"]);
+  });
+
+  test("a daemon told to use a folder of another session's name is refused, or its token cannot be read", () => {
+    const home = folder("told", "home"), ws = folder("told", "ws");
+    prepareOmpDaemon(home);
+    for (const below of ["contained/x", "daemons/x", "daemon/x"]) for (const source of ["environment", "env file"]) {
+      const theirs = folder("told", "home/.omp/run", below), token = join(theirs, "token");
+      writeFileSync(token, "host");
+      if (source === "environment") process.env.OMP_DAEMON_DIR = theirs; else writeFileSync(join(home, ".omp/.env"), `OMP_DAEMON_DIR=${theirs}\n`);
+      try {
+        const d = wrapForProfile({ argv: ["/bin/sh", "-c", `echo ran; cat ${token}`], caps: CAPS, ctx: { home, workspace: ws, proxy: PROXY }, resolution: { ok: true, backend: box!, disclosed: false } });
+        if (d.action === "refuse") continue;
+        const said = Bun.spawnSync([d.plan.cmd, ...d.plan.args]).stdout.toString();
+        expect(said, `${below} (${source})`).toBe("ran\n");
+      } finally { delete process.env.OMP_DAEMON_DIR; rmSync(join(home, ".omp/.env"), { force: true }); }
+    }
   });
 
   test("the session can rename neither the folder nor its parents", () => {
