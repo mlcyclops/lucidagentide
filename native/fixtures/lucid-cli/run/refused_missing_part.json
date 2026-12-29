@@ -2,7 +2,7 @@
  "source": {
   "exporter": "native/fixtures/lucid-cli/export_run.ts",
   "blobs": {
-   "harness/launcher/lucid_acp.ts": "bdb13dccb9e73e8b7cc233378d51a0a34750677b",
+   "harness/launcher/lucid_acp.ts": "638ddfdaebd2b5138f4605495fb81aef4bef9cd3",
    "harness/launcher/omp_start.ts": "626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0",
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
@@ -44,7 +44,6 @@
  ],
  "spawn": null,
  "stderr": [
-  "[lucid tui] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools",
   "[lucid tui] FAIL-CLOSED: LUCID did not start this session: a part that protects it did not load: the start check (session_guard_extension). Reinstall LUCID to repair it: your settings and sessions stay."
  ],
  "exit": 1

@@ -1733,7 +1733,17 @@ fn where_no_engine_could_publish_its_file_none_is_started_and_one_line_names_the
         let code = job::run_here(&["wake", "j1"], &env, &home, &repo, &mut out, &mut err);
         let out = String::from_utf8_lossy(&out);
         assert_eq!(code, 1, "{blocked}: {out}");
-        assert!(out.contains("no engine"), "{blocked}: {out}");
+        let answer: Value = serde_json::from_str(&out).expect("one JSON line");
+        let error = answer["error"].as_str().expect("an error");
+        assert_eq!(answer["ok"], json!(false), "{blocked}: {out}");
+        let named = folder.display().to_string();
+        if blocked == "a file" {
+            let why = format!("no engine: {named} is not a folder; remove it");
+            assert_eq!(error, why);
+        } else {
+            assert!(error.starts_with("no engine: cannot "), "{out}");
+            assert!(error.contains(&named), "{out}");
+        }
 
         assert!(began.elapsed() < Duration::from_secs(1), "{blocked}");
         assert!(!root.0.join("repo/started").exists(), "{blocked}: started");

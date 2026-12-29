@@ -16,13 +16,15 @@
 // flavor's) and on ~/.omp, each through that data folder's key in ~/.lucid-engine. What it starts when none answers: bin/lucid-engine in a packaged install (resolveEngineSpawn, as the
 // desktop app does), `bun desktop/dev.ts` only in a source checkout, always with the app's data root as its
 // LUCID_DATA_ROOT, so it is the app's engine to every client and reads the app's settings (wakeDataRoot). No app
-// data root on the machine: no engine is started. The token files lie in ~/.lucid-engine (ADR-R014).
+// data root on the machine: no engine is started. A started engine takes a free port and publishes its token files
+// in ~/.lucid-engine (ADR-R014), which is made before the start.
 //
 // Exit codes: 0 woken (and, when this command started the engine, the run ended), 2 usage, 3 refused, 1 no engine.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { discoveryDir, engineDataDir, makeEngineFilesDir } from "../../desktop/engine_discovery.ts";
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
 import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
 import { engineDesktopDir, resolveEngineSpawn, type EngineSpawn } from "../../desktop/engine_launch.ts";
@@ -31,8 +33,10 @@ import { herdBun, herdDataRoot, IDE_USER_DATA } from "./herd_cli.ts";
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface JobCliEngine { port: number; token: string }
+/** The engine a wake talks to; `stop` when this command started it. */
+export interface JobCliAttached { engine: JobCliEngine; stop: (() => Promise<void>) | null }
 export interface JobCliDeps {
-  attach: (env: Env) => Promise<{ engine: JobCliEngine; stop: (() => Promise<void>) | null } | null>;
+  attach: (env: Env) => Promise<JobCliAttached | null>;
   /** The job's wake nonce from the same-user job store. */
   nonce?: (id: string) => string | undefined;
   fetch?: typeof fetch;
@@ -64,7 +68,9 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
   const nonce = (deps.nonce ?? ((id: string) => loadJobs().find((j) => j.id === id)?.wakeNonce))(args.id);
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
-  const attached = await deps.attach(env);
+  let attached: JobCliAttached | null;
+  try { attached = await deps.attach(env); }
+  catch (e) { out(JSON.stringify({ ok: false, error: `no engine: ${e instanceof Error ? e.message : String(e)}` })); return 1; }
   if (!attached) { out(JSON.stringify({ ok: false, error: "no engine: none running and starting one failed" })); return 1; }
   const base = `http://127.0.0.1:${attached.engine.port}`;
   // The client header keeps these token-bearing calls from counting as an attached window (isUiHeartbeat).
@@ -152,10 +158,21 @@ export function wakeEngineSpawn(o: { execPath: string; importMetaDir: string; ex
 }
 
 /** The env of an engine a wake spawns: marked, so its /api/engine/shutdown accepts the wake (and no other engine's
- *  does) and it never serves its token in a page; and rooted at the desktop app's data root (wakeDataRoot), so its
- *  discovery folder, its settings and its lane holders are the app's, never those of ~/.omp. */
+ *  does) and it never serves its token in a page; rooted at the desktop app's data root (wakeDataRoot), so its
+ *  discovery folder and its settings are the app's, never those of ~/.omp; and on a free port (PORT=0, ADR-0538),
+ *  whatever holds the default one. */
 export function wakeSpawnEnv(env: Env, dataRoot: string): Env {
-  return { ...env, LUCID_DATA_ROOT: dataRoot, LUCID_ENGINE_WAKE_SPAWNED: "1" };
+  return { ...env, LUCID_DATA_ROOT: dataRoot, LUCID_ENGINE_WAKE_SPAWNED: "1", PORT: "0" };
+}
+
+/** Make the folder an engine with `env` publishes in, before it is started: an engine a command started ends when it
+ *  cannot publish (ADR-R014). The data folder comes first, its real path names the folder; one that cannot be made is
+ *  the engine's own error. Throws, naming the folder, when the home folder or the token folder cannot be made. */
+function makePublishDir(env: Env): void {
+  try { mkdirSync(engineDataDir(env), { recursive: true }); } catch { /* the engine says why */ }
+  mkdirSync(homedir(), { recursive: true });
+  makeEngineFilesDir();
+  mkdirSync(discoveryDir(env), { recursive: true, mode: 0o700 });
 }
 
 type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void };
@@ -176,8 +193,9 @@ export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: {
   return "shutdown";
 }
 
-/** The real attach: a verified engine in any discovery root, else a spawned headless one (hub_tui's handshake). */
-export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; stop: (() => Promise<void>) | null } | null> {
+/** The real attach: a verified engine in any discovery root, else a spawned headless one (hub_tui's handshake).
+ *  Throws when the folder a started engine publishes in cannot be made. */
+export async function attachEngine(env: Env): Promise<JobCliAttached | null> {
   // Lazy, as lucid_acp.ts does for `lucid hub`: pi-tui stays out of every other launcher subcommand.
   const { attachOrSpawnEngine, findEngine } = await import("./hub_tui.ts");
   for (const root of wakeDiscoveryDirs(env)) {
@@ -187,7 +205,9 @@ export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; st
   const root = wakeDataRoot(env);
   if (!root) return null; // no desktop app data: never start an unattended engine on ~/.omp
   const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
-  const a = await attachOrSpawnEngine(wakeSpawnEnv(env, root), spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
+  const spawnEnv = wakeSpawnEnv(env, root);
+  makePublishDir(spawnEnv);
+  const a = await attachOrSpawnEngine(spawnEnv, spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
   if (!a) return null;
   const child = a.child;
   return { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };

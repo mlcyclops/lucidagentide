@@ -146,13 +146,14 @@ pub fn engine_spawn_here(env: &Env, repo: &str) -> Option<SpawnPlan> {
     Some(plan)
 }
 
-/// The environment of an engine a wake starts: marked, so its shutdown route accepts the wake, and
+/// The environment of an engine a wake starts: marked, so its shutdown route accepts the wake,
 /// rooted at the desktop app's data root, so clients find it as the app's engine and it reads the app's
-/// settings.
+/// settings, and on an OS-chosen port: it is found by its file, whatever holds the default port.
 pub fn spawn_env(env: &Env, data_root: &str) -> Env {
     let mut env = env.clone();
     env.insert("LUCID_DATA_ROOT".to_owned(), data_root.to_owned());
     env.insert("LUCID_ENGINE_WAKE_SPAWNED".to_owned(), "1".to_owned());
+    env.insert("PORT".to_owned(), "0".to_owned());
     env
 }
 
@@ -237,11 +238,12 @@ pub struct WakeEngine<'a> {
 
 /// A verified engine of any data folder ([`token_dirs`]), else a headless one started from `repo` in the
 /// desktop app's data root. `Ok(None)` when none answers and none can be started: none is started without
-/// a desktop app's data folder, while a value that names a data folder has no full path
-/// ([`crate::data_root::relative_value`]), or where it could not publish its file.
+/// a desktop app's data folder, or while a value that names a data folder has no full path
+/// ([`crate::data_root::relative_value`]).
 ///
 /// # Errors
-/// Why no engine may be started, as [`find_engine`] says it.
+/// Why no engine may be started, as [`find_engine`] says it, or why a started one could not publish its
+/// file, naming the folder ([`prepare_discovery_dir`]).
 pub fn attach_here(
     env: &Env,
     home: &str,
@@ -282,9 +284,7 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
         return Ok(None);
     };
     // The engine ends when it cannot publish its file, so none is started where it could not.
-    let Ok(dir) = prepare_discovery_dir(Some(&root), home) else {
-        return Ok(None);
-    };
+    let dir = prepare_discovery_dir(Some(&root), home).map_err(|e| e.to_string())?;
     let Ok(mut child) = Command::new(&plan.spawn.cmd)
         .args(&plan.spawn.args)
         .current_dir(&plan.cwd)
@@ -765,19 +765,21 @@ mod tests {
 
     // harness/launcher/job_cli.test.ts "P1".
     #[test]
-    fn a_started_engine_is_marked_and_rooted_at_the_apps_data_root() {
+    fn a_started_engine_is_marked_rooted_at_the_apps_data_root_and_takes_a_free_port() {
         let app = "/home/u/.config/lucidagentide-desktop";
         let given = env(&[
             ("HOME", "/h"),
             ("LUCID_ENGINE_WAKE_SPAWNED", "0"),
             ("LUCID_DATA_ROOT", "/home/u/.omp"),
+            ("PORT", "5319"),
         ]);
         assert_eq!(
             spawn_env(&given, app),
             env(&[
                 ("HOME", "/h"),
                 ("LUCID_DATA_ROOT", app),
-                ("LUCID_ENGINE_WAKE_SPAWNED", "1")
+                ("LUCID_ENGINE_WAKE_SPAWNED", "1"),
+                ("PORT", "0")
             ])
         );
     }

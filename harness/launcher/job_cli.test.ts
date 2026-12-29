@@ -4,9 +4,13 @@
 // harness/launcher/job_cli.test.ts - P-WAKE.1 (ADR-0483): where `lucid job wake` looks for an engine, what it
 // starts when none answers, how long it keeps a started engine up, and how it stops it.
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { engineFilesDir } from "../../desktop/engine_discovery.ts";
 import { publishTokenDiscovery } from "../../desktop/job_wake.ts";
+import { isolatedHome } from "../../desktop/scripts/demo_fake_omp.ts";
 import { runJobCli, shutdownEngine, wakeDataRoot, wakeDiscoveryDirs, wakeEngineSpawn, wakeSpawnEnv } from "./job_cli.ts";
 
 describe("engine spawn", () => {
@@ -89,11 +93,51 @@ describe("stopping a started engine", () => {
   });
 });
 
+describe("`lucid job wake` starting a real engine", () => {
+  const cleanup: (() => unknown)[] = [];
+  afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); });
+  /** A temporary home and data folder, and a wake of an unknown job run there as a process of its own: Bun keeps the
+   *  home folder it started with. */
+  function newHome() {
+    const root = mkdtempSync(join(tmpdir(), "lucid-wake-"));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+    const [home, data] = ["home", "data"].map((d) => { const p = join(root, d); mkdirSync(p); return p; }) as [string, string];
+    const wake = async (more: Record<string, string> = {}) => {
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
+      Object.assign(env, isolatedHome(home), { XDG_CONFIG_HOME: join(home, ".config"), APPDATA: join(home, "AppData"), LUCID_DATA_ROOT: data, LUCID_OMP_BIN: join(root, "no-omp"), LUCID_JOB_OS_TASKS: "0", ...more });
+      const proc = Bun.spawn([process.execPath, join(import.meta.dir, "lucid_acp.ts"), "job", "wake", "job_none"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      cleanup.push(async () => { proc.kill(); await proc.exited; });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, out, err };
+    };
+    return { home, data, wake };
+  }
+
+  test("with something else in the place of ~/.lucid-engine it names it and starts nothing", async () => {
+    const h = newHome();
+    writeFileSync(engineFilesDir(h.home), "");
+    const r = await h.wake();
+    expect(r.out).toBe(`${JSON.stringify({ ok: false, error: `no engine: ${engineFilesDir(h.home)} is not a folder; remove it` })}\n`);
+    expect(r.code).toBe(1);
+    expect(readdirSync(h.data).filter((n) => n !== "omp-start")).toEqual([]); // the launcher's start folder; no engine wrote here
+  }, 90_000);
+
+  test("its engine comes up while another program holds the port PORT names", async () => {
+    const h = newHome();
+    const held = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    cleanup.push(() => held.stop(true));
+    const r = await h.wake({ PORT: String(held.port) });
+    expect(JSON.parse(r.out)).toMatchObject({ ok: false, refused: "unknown" });
+    expect(r.code).toBe(3);
+  }, 90_000);
+});
+
 describe("P1: the engine a wake spawns never publishes its UI token in ~/.omp", () => {
   const home = "/home/u";
   const app = join(home, ".config", "lucidagentide-desktop");
-  test("it is marked (only it accepts the wake's shutdown) and rooted at the desktop app's data root", () => {
-    expect(wakeSpawnEnv({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "0", LUCID_DATA_ROOT: join(home, ".omp") }, app)).toEqual({ HOME: "/h", LUCID_DATA_ROOT: app, LUCID_ENGINE_WAKE_SPAWNED: "1" });
+  test("it is marked (only it accepts the wake's shutdown), rooted at the desktop app's data root and on a free port", () => {
+    expect(wakeSpawnEnv({ HOME: "/h", PORT: "5319", LUCID_ENGINE_WAKE_SPAWNED: "0", LUCID_DATA_ROOT: join(home, ".omp") }, app)).toEqual({ HOME: "/h", PORT: "0", LUCID_DATA_ROOT: app, LUCID_ENGINE_WAKE_SPAWNED: "1" });
   });
   test("the data root is the app's userData, never ~/.omp; no app data means no engine is started", () => {
     expect(wakeDataRoot({}, "linux", home, (p) => p === app)).toBe(app);

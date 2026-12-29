@@ -3,12 +3,15 @@
 
 // ADR-R014 against a REAL booted dev.ts engine: its token file and nonce record lie in ~/.lucid-engine and nowhere in
 // its data folder, both go when it ends, and an engine that cannot publish them ends only when the lucid CLI started it
-// for itself. The page at GET / of an engine the lucid CLI started holds no token. Home and data folder are temporary.
+// for itself. The page at GET / of an engine the lucid CLI started holds no token. An engine a lucid command started has
+// no lane holders: the endpoint file of the data folder stays with the engine that has them. Home and data folder are
+// temporary.
 
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endpointPath, ENDPOINT_ENV, readEnginePort } from "../harness/omp/engine_endpoint.ts";
 import { discoveryDir, discoveryPath, engineFilesDir, readDiscovery } from "./engine_discovery.ts";
 import { isolatedHome, POSIX_MODES, POSIX_SIGNALS } from "./scripts/demo_fake_omp.ts";
 
@@ -46,6 +49,9 @@ function boot(h: Home, more: Record<string, string> = {}) {
   };
   return { proc, port, up, err: async () => { if (proc.exitCode !== null) await drained; return err; } };
 }
+
+/** The UI token of the engine on `port`, from its discovery file. */
+const uiToken = (h: Home, port: number): string => readDiscovery(discoveryPath(discoveryDir({ LUCID_DATA_ROOT: h.data }, h.home), port))!.token;
 
 test("an engine writes its token files into ~/.lucid-engine alone, and removes them and their folder on SIGTERM", async () => {
   const h = newHome();
@@ -100,9 +106,67 @@ async function page(more: Record<string, string>): Promise<{ html: string; token
   await e.up();
   const res = await fetch(`http://127.0.0.1:${e.port}/`);
   expect(res.status).toBe(200);
-  const token = readDiscovery(discoveryPath(discoveryDir({ LUCID_DATA_ROOT: h.data }, h.home), e.port))!.token;
-  return { html: await res.text(), token };
+  return { html: await res.text(), token: uiToken(h, e.port) };
 }
+
+/** The env the engine on `port` gives a terminal session of this process. */
+async function attachEnv(h: Home, port: number): Promise<Record<string, string>> {
+  const res = await fetch(`http://127.0.0.1:${port}/api/cli/attach`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": uiToken(h, port) }, body: JSON.stringify({ pid: process.pid }) });
+  expect(res.status).toBe(200);
+  const reply: { env: Record<string, string> } = await res.json();
+  return reply.env;
+}
+
+test.each(["LUCID_CLI_SPAWNED", "LUCID_TUI_SPAWNED", "LUCID_ENGINE_WAKE_SPAWNED"])("an engine started with %s=1 leaves the endpoint file to the engine with the lane holders", async (mark) => {
+  const h = newHome();
+  const holders = { LUCID_HOLDER_BIN: process.execPath }; // any existing file turns lane holders on; no lane starts here
+  const a = boot(h, holders);
+  await a.up();
+  const file = endpointPath(join(h.data, "lane-holders"));
+  expect(readEnginePort(file)).toBe(a.port);
+  const b = boot(h, { ...holders, [mark]: "1" });
+  await b.up();
+  expect(readEnginePort(file)).toBe(a.port);
+  if (mark !== "LUCID_ENGINE_WAKE_SPAWNED") { // a wake attaches no terminal session
+    expect((await attachEnv(h, b.port))[ENDPOINT_ENV]).toBeUndefined();
+    expect((await attachEnv(h, a.port))[ENDPOINT_ENV]).toBe(file);
+  }
+  b.proc.kill("SIGTERM");
+  await b.proc.exited;
+  expect(readEnginePort(file)).toBe(a.port);
+}, 180_000);
+
+test("a wake engine leaves a lane another engine's holder runs alone: a job on it waits, and its session is not resumed", async () => {
+  const h = newHome();
+  const [laneId, sessionId] = ["lane-0123abcd", "0198c0de-0000-7000-8000-000000000001"];
+  mkdirSync(join(h.data, "lane-holders"));
+  // The record of a held lane whose holder is a live process: this one.
+  writeFileSync(join(h.data, "lane-holders", `${laneId}.lane.json`), JSON.stringify({ pid: process.pid, childPid: 0 }));
+  mkdirSync(join(h.home, ".omp"), { recursive: true });
+  writeFileSync(join(h.home, ".omp", "lucid-fleet-lanes.jsonl"), `${JSON.stringify({ at: Date.now(), laneId, name: "Night", cwd: h.root, sessionId, event: "spawn" })}\n`);
+  const e = boot(h, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
+  await e.up();
+  interface Data { id?: string; jobs?: { lastOutcome?: string }[]; lanes?: unknown[]; error?: string; reason?: string }
+  const call = async (path: string, body?: unknown): Promise<{ status: number; ok: boolean; data: Data }> => {
+    const res = await fetch(`http://127.0.0.1:${e.port}${path}`, { ...(body ? { method: "POST", body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json", "x-lucid-token": uiToken(h, e.port) } });
+    const reply: { ok: boolean; data?: Data } = await res.json();
+    return { status: res.status, ok: reply.ok, data: reply.data ?? {} };
+  };
+  const made = await call("/api/jobs", { name: "nightly", prompt: "run", target: { name: "Night", cwd: h.root, laneId }, cron: "0 2 * * *" });
+  expect((await call("/api/jobs/run", { id: made.data.id })).ok).toBe(true);
+  let outcome: string | undefined;
+  // The run is detached from the request, in another process: there is no event to await.
+  for (const deadline = Date.now() + 30_000; !outcome && Date.now() < deadline; await Bun.sleep(100)) {
+    outcome = (await call("/api/jobs")).data.jobs?.[0]?.lastOutcome;
+  }
+  expect(outcome).toBe("waiting");
+
+  const held = 'running in agent "Night"';
+  expect((await call("/api/recovery/resume", { sessionId })).data.error).toContain(held);
+  expect((await call("/api/session/load", { id: sessionId })).status).toBe(409);
+  expect((await call("/api/fleet/spawn", { cwd: h.root, sessionId })).data.reason).toContain(held);
+  expect((await call("/api/fleet/status")).data.lanes).toEqual([]);
+}, 90_000);
 
 test.each(["LUCID_CLI_SPAWNED", "LUCID_TUI_SPAWNED"])("the page of an engine started with %s=1 holds no UI token", async (name) => {
   const { html, token } = await page({ [name]: "1" });

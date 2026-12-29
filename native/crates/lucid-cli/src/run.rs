@@ -7,7 +7,8 @@
 //! Each one checks first and starts omp last: the check before a start, the omp to run, then for the
 //! session the refusal of an extension option, LUCID's settings files, the welcome, whether a person is
 //! there and the engine; then omp's arguments, the sandbox and the start with this program's terminal.
-//! Whatever fails on the way refuses with one line on stderr and omp is not started.
+//! Whatever fails on the way refuses with one line on stderr and omp is not started. What the session says
+//! about its engine is held until the start is decided, so a refused start says none of it.
 //!
 //! What touches the machine comes in through [`Host`], so the order and every refusal are tested without
 //! a scanner, a sandbox or an omp.
@@ -106,8 +107,8 @@ pub struct Host<'a> {
     pub data_root: Option<&'a str>,
     /// Asks the scanner once. It may name the scanner in the environment, which omp then gets.
     pub probe: &'a dyn Fn(&mut Env) -> Result<(), String>,
-    /// Attaches to an engine. `Ok(None)` after one line on stderr when it cannot; `Err` is the line of a session
-    /// that does not start.
+    /// Attaches to an engine. `Ok(None)` after one line on the writer when it cannot; `Err` is the line of a
+    /// session that does not start. What it writes reaches stderr once the start is decided.
     pub attach: &'a dyn Fn(&Env, &mut dyn Write) -> Attachment<'a>,
     /// Starts watching the signals: called once the checks passed, before anything is started.
     pub watch: &'a dyn Fn(),
@@ -238,6 +239,8 @@ struct Gated<'a> {
     /// The folder the agent works in, as given.
     cwd: &'a str,
     env: &'a Env,
+    /// The lines about the session's engine, said when the start is not refused.
+    engine_lines: &'a [u8],
 }
 
 /// The folders of the programs this start trusted, for the sandbox to keep read-only: those of omp, of
@@ -283,9 +286,9 @@ fn daemon_dir(
     dir
 }
 
-/// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
-/// the spawn): the proxy when the sandbox contains and the session may use the network, LUCID's start
-/// folder, the launch on LUCID's Bun, omp's daemon folders, then the sandbox's decision.
+/// What to start for `g`, after the lines the user reads about the sandbox and the engine were said
+/// (`execGated` up to the spawn): the proxy when the sandbox contains and the session may use the network,
+/// LUCID's start folder, the launch on LUCID's Bun, omp's daemon folders, then the sandbox's decision.
 ///
 /// # Errors
 /// The lines of the refusal.
@@ -353,6 +356,8 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         } => (plan, disclosed),
         SandboxDecision::Refuse { reason } => return Err(not_contained(&reason)),
     };
+    // Nothing refuses from here on.
+    let _ = err.write_all(g.engine_lines);
     if disclosed {
         let line = sandbox_disclosure(host_platform());
         say(err, &format!("[{label}] {line}\n"));
@@ -441,9 +446,10 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
     {
         return fail_closed(err, SESSION, &refusal);
     }
-    // Only after the check before a start passed.
+    // Only after the check before a start passed. What is said about the engine waits for the start.
+    let mut engine_lines = Vec::new();
     let attached = if wanted && !crate::attach::engine_off(&env) {
-        (host.attach)(&env, err)
+        (host.attach)(&env, &mut engine_lines)
     } else {
         Ok(None)
     };
@@ -456,7 +462,7 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
         }
     };
     for notice in engine.iter().flat_map(|e| &e.notices) {
-        say(err, notice);
+        engine_lines.extend_from_slice(notice.as_bytes());
     }
     let args = match build(engine.as_ref().map(|e| &e.session)) {
         Ok(args) => args,
@@ -485,6 +491,7 @@ pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut
         args: &args,
         cwd: &cwd,
         env: &env,
+        engine_lines: &engine_lines,
     };
     let code = exec_gated(&gated, host, err);
     if let Some(e) = engine.as_mut() {
@@ -526,6 +533,7 @@ pub fn run_acp(isolate: Isolate, mut env: Env, host: &Host<'_>, err: &mut dyn Wr
         args: &args,
         cwd: &cwd,
         env: &env,
+        engine_lines: &[],
     };
     exec_gated(&gated, host, err)
 }
@@ -547,6 +555,7 @@ pub fn run_rpc(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut dyn
         args: &args,
         cwd: host.cwd,
         env: &env,
+        engine_lines: &[],
     };
     exec_gated(&gated, host, err)
 }

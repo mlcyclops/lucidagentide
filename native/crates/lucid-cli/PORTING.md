@@ -436,7 +436,17 @@ default data folders, and the `.json.tmp-*` copies a cut-off write leaves, for a
 An engine that a lucid command started ends when it cannot publish its file. So before it starts one, and only then,
 the program makes the data folder and the key folder and a file in it (`engine_discovery::prepare_discovery_dir`),
 where the TypeScript starts its engine and sees it end. Where that fails nothing is started: a session starts without
-the engine's tools after one line that names the folder, and `job wake` exits 1.
+the engine's tools after one line that names the folder, and `job wake` answers `no engine: <the error>` and exits 1.
+The TypeScript `job wake` makes the folders first too. Something else under the folder's name reads the same in both.
+The error text of a folder that cannot be made is Rust's (`cannot make <folder>: ...`, or `cannot write in
+<folder>: ...`) where the TypeScript prints Bun's (`EACCES: permission denied, mkdir '<folder>'`); both name the
+folder, neither starts an engine.
+
+An engine that `job wake` starts gets `PORT=0`, as a session's own engine does, and is found by its file.
+
+The lines a session says about its engine (`engine unavailable (...)`, the notices, the secret notice) are held until
+the start is decided and then said in their order, just before the disclosure line or the start of omp. A refused
+start says none of them. The sentence of an attach after which the session does not start is said at once.
 
 Names (ADR-R012 point 10), both ends in the same change:
 

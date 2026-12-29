@@ -315,8 +315,9 @@ const liveProxyStart: ProxyStartFn = async () => {
 
 /** Spawn the gated omp over inherited stdio; resolve the child's exit code (127 on spawn error). The
  *  single spawn path shared by `lucid acp` (ACP passthrough) and `lucid tui` (native terminal), so both
- *  surfaces inherit the same fail-closed launch. */
-async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
+ *  surfaces inherit the same fail-closed launch. `starting` is called once the start is decided, before the
+ *  disclosure line and omp; a refused start never calls it. */
+async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string; starting?: () => void }): Promise<number> {
   // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. The interactive
   // launcher session runs trusted-local caps; wrapForProfile owns the fail-closed rules (a managed
   // require-isolation with no backend refuses here, exactly like the scanner preflight).
@@ -349,6 +350,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start${o.sandbox.ok ? "" : " — exec must be runtime-isolated under this org's policy (ADR-0157)."}\n`);
     return Promise.resolve(1);
   }
+  o.starting?.();
   if (d.disclosed) o.err(`[${o.label}] ${sandboxDisclosure()}\n`);
   const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: start.cwd, stdio: "inherit", env: { ...start.env, ...d.plan.env } });
   return new Promise<number>((resolve) => {
@@ -446,9 +448,12 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   // P-TUI.1: attach AFTER the fail-closed preflight; --no-engine / LUCID_TUI_ENGINE=0 keeps today's argv and env.
   const att = tuiAttended(env, o.passthru ?? []);
   const want = tuiEngineWanted(env, att.passthru);
-  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, stderr: err }) : null;
-  for (const n of eng?.notices ?? []) err(n);
-  if (eng?.secretNotice) err(eng.secretNotice);
+  // The lines about the engine wait until the start is decided: a refused start says only why it is refused.
+  const engineLines: string[] = [];
+  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, stderr: (s) => { engineLines.push(s); } }) : null;
+  engineLines.push(...(eng?.notices ?? []));
+  if (eng?.secretNotice) engineLines.push(eng.secretNotice);
+  const starting = () => { for (const line of engineLines) err(line); };
   const passthru = o.passthru ? want.passthru : undefined;
   let args: string[];
   try { args = buildTuiArgs({ repo: a.repo, welcome, passthru, engine: eng?.session }); } catch (e) { await eng?.detach(); return refuse(err, "lucid tui", e); }
@@ -456,7 +461,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   // P-TUI.1 Addendum 2: unattended unless asked; the gate then denies what would wait for a person (web_read_gate.ts).
   const mode = { [UNATTENDED_ENV]: att.attended ? "0" : "1" };
-  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", starting });
 
   // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
   // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
@@ -475,7 +480,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
-    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", starting });
   } finally {
     process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);

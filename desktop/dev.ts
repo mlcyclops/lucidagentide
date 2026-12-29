@@ -2044,8 +2044,21 @@ try {
 backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carry as the lanes
 // P-HOLDER.1 (ADR-0534): lanes run under lucid-holder when it is built or shipped, so a restart, an update or a
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
-const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
-console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+// An engine a lucid command started for itself has none either: the held lanes of the data folder, and the endpoint
+// file they find their engine by, stay with the engine that runs them (ADR-R014).
+// An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
+// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
+// stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, the attach route answers 503.
+// ADR-R012 point 10: LUCID_TUI_SPAWNED is the variable's earlier name, which the TypeScript launcher still sets.
+const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
+delete process.env.LUCID_CLI_SPAWNED;
+delete process.env.LUCID_TUI_SPAWNED;
+const holdersOff = CLI_SPAWNED || WAKE_SPAWNED ? "a lucid command started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0" : null;
+const laneHolders = holdersOff ? null : HolderPool.forEngine();
+console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
+// Holders off: a lane whose agent another engine's holder still runs is left to it, not started or resumed again.
+const heldElsewhere = laneHolders || !process.env.LUCID_DATA_ROOT ? undefined : (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id);
 const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
@@ -2073,14 +2086,6 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 });
 // P-TUI.1: an attached lucid CLI is a channel client of fleet.channels (cli-<random>), alive while its pid is.
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
-// An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
-// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
-// stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
-// main ignores the variable: the window owns that engine. Once stopping, the attach route answers 503.
-// ADR-R012 point 10: LUCID_TUI_SPAWNED is the variable's earlier name, which the TypeScript launcher still sets.
-const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
-delete process.env.LUCID_CLI_SPAWNED;
-delete process.env.LUCID_TUI_SPAWNED;
 const CLI_FIRST_ATTACH_MS = 60_000;
 let cliStopping = false;
 const stopCliSpawned = (why: string): void => {
@@ -2229,6 +2234,7 @@ function armRefusal(id: string): string | null {
 const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
   laneBusy: (id) => fleet.laneRunning(id),
+  heldElsewhere,
   prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
   recover: async (hit) => {
     let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
@@ -2444,7 +2450,9 @@ function scheduleAutoArchive(): void {
 /** P-SWITCH.2 (ADR-0404): the live spoke holding session `id`, if any (Main's own claim is checked by the
  *  lane manager itself, through masterSessionId above). */
 function spokeHolding(id: string): SessionLiveSpoke | null {
-  const live = sessionLive(id, { sessionId: null, busy: false }, fleet.owners());
+  // Holders off: the lane whose agent another engine's holder still runs on this session, which `fleet` does not list.
+  const held = heldElsewhere && readLaneLedger().findLast((l) => l.sessionId === id && heldElsewhere(l.laneId));
+  const live = sessionLive(id, { sessionId: null, busy: false }, held ? [...fleet.owners(), { id: held.laneId, name: held.name, sessionId: id, status: "working" }] : fleet.owners());
   return live?.where === "spoke" ? live : null;
 }
 // P-LEGIBLE.1 (ADR-0384): publish the metadata-only local-agent manifest into this install's userData, so
@@ -2964,9 +2972,7 @@ const controllerDeps: ControllerDeps = {
   scan: (text) => scanAndDecide(agentScanner(), text),
   sink: EVENTS_LOG_PATH,
   restoring: controllerRestore.promise,
-  // Holders off (another LUCID had them at this start): a lane whose agent an earlier engine's holder still runs is
-  // left to it, not started again.
-  ...(laneHolders || !process.env.LUCID_DATA_ROOT ? {} : { heldElsewhere: (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id) }),
+  heldElsewhere,
 };
 
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
@@ -8028,6 +8034,8 @@ return Bun.serve({
         // P-FLEET.L17: recovering a historical spoke brings its RECORDED session back (omp loads it
         // natively; the on-disk transcript seeds the composer and is the fallback memory).
         const sessionId = typeof b.sessionId === "string" ? b.sessionId.trim() : "";
+        const holder = sessionId ? spokeHolding(sessionId) : null; // one session, one owner
+        if (holder) return json({ ok: true, data: { ok: false, reason: `its session is already running in agent "${holder.name}".` } });
         let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
         if (sessionId) {
           // P-SESS-ARCHIVE.1: a ghost spoke whose session was archived comes back with its file.

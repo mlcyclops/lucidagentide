@@ -45,6 +45,8 @@ struct Rig {
     engine: Option<(Env, EngineKind)>,
     /// The line of an attach after which the session does not start.
     refusal: Option<&'static str>,
+    /// What the attach writes to the session's stderr.
+    said: &'static str,
     /// A token file that appears while the session attaches.
     published: Option<PathBuf>,
     ended: Result<Ended, &'static str>,
@@ -74,6 +76,7 @@ impl Rig {
             proxy: None,
             engine: None,
             refusal: None,
+            said: "",
             published: None,
             ended: Ok(Ended::Code(0)),
             calls: RefCell::new(Vec::new()),
@@ -108,11 +111,12 @@ impl Rig {
                 env.extend(self.names.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
                 self.scanner.clone()
             },
-            attach: &|_, _| {
+            attach: &|_, err| {
                 note("attach");
                 if let Some(why) = self.refusal {
                     return Err(why.to_owned());
                 }
+                err.write_all(self.said.as_bytes()).expect("stderr");
                 let Some((env, kind)) = self.engine.clone() else {
                     return Ok(None);
                 };
@@ -1080,6 +1084,56 @@ const HEADLESS: EngineKind = EngineKind {
     creator: false,
     code_graph: false,
 };
+
+#[test]
+fn the_lines_about_the_engine_are_said_only_by_a_start_that_is_decided() {
+    const SAID: &str = "[lucid] engine unavailable (x); starting without engine-backed tools\n";
+    const NOTICE: &str = "[lucid] engine is headless: browser and request_secret tools are off\n";
+    let rig = |name: &str| {
+        let mut rig = Rig::new(name);
+        rig.said = SAID;
+        rig.engine = Some((Env::new(), HEADLESS));
+        rig
+    };
+    let silent = |err: &str| {
+        assert!(!err.contains(SAID) && !err.contains(NOTICE), "{err}");
+    };
+
+    let started = rig("lines-started");
+    let (code, err) = started.session(&[], &[]);
+    let line = sandbox_disclosure(host_platform());
+    assert_eq!((code, err), (0, format!("{SAID}{NOTICE}[lucid] {line}\n")));
+    let mut contained = rig("lines-contained");
+    contained.sandbox = Ok(bwrap());
+    contained.proxy = Some(SandboxProxy {
+        http_proxy_url: "http://127.0.0.1:4321".to_owned(),
+        resolv_conf_path: None,
+    });
+    assert_eq!(contained.session(&[], &[]), (0, format!("{SAID}{NOTICE}")));
+
+    // The sandbox refuses.
+    let mut refused = rig("lines-refused");
+    refused.sandbox = Err(REFUSED.to_owned());
+    let (code, err) = refused.session(&[], &[]);
+    assert_eq!((code, refused.started()), (1, 0));
+    silent(&err);
+    // The start folder cannot be made.
+    let no_folder = rig("lines-no-folder");
+    std::fs::write(no_folder.scratch.join("data"), "").expect("a file where the folder goes");
+    let (code, err) = no_folder.session(&[], &[]);
+    assert_eq!((code, no_folder.started()), (1, 0));
+    silent(&err);
+    // A protecting part is missing.
+    let part = rig("lines-part").with_repo(&[
+        "security_extension.ts",
+        "cache_config.yml",
+        "browser_approval.yml",
+        "session_config.yml",
+    ]);
+    let (code, err) = part.session(&[], &[]);
+    assert_eq!((code, part.started()), (1, 0));
+    silent(&err);
+}
 
 #[test]
 fn no_engine_keeps_the_argv_and_the_environment() {

@@ -220,7 +220,7 @@ echo end`;
   });
 
   // The whole launcher, in a process of its own with a home folder of its own, and a shell script as omp.
-  test("a session of `lucid acp` cannot read a token file published after its start, and plants nothing", async () => {
+  test("a session of `lucid acp` has an empty, read-only engine folder while an engine publishes", async () => {
     const home = folder("acp", "home"), ws = folder("acp", "ws"), omp = join(ws, "omp");
     mkdirSync(join(home, ".omp"));
     writeFileSync(omp, `#!/bin/sh
