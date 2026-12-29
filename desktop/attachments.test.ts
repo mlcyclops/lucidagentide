@@ -191,6 +191,29 @@ describe("sanitation before the scan (P-ATTACH.2)", () => {
     expect(readFileSync(join(root, DAY, "att-1", "text.txt"), "utf8")).toBe("Shalom \u05E9\u05DC\u05D5\u05DD done");
   });
 
+  test("the copy an agent can open never brings the removed characters back", async () => {
+    // A text file: its copy is rewritten with the sanitized text, and the header still offers it.
+    const a = await stageText("run.py", "print('ok')\u200B # \u202Eevil", { scan: scannerLike });
+    expect(a.hiddenRemoved).toBe(2);
+    expect(readFileSync(a.stagedPath, "utf8")).toBe("print('ok') # evil");
+    const txt = await attachmentsPromptBlock([a.id], { root, scan: scannerLike });
+    expect(txt.ok && txt.text).toContain(`Copy: ${a.stagedPath}.`);
+    // A Word file: the original still holds them, so the header names only text.txt.
+    const docx = zipEntries([{ name: "word/document.xml", data: enc(`<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Plan\u200Bnow</w:t></w:r></w:p></w:body></w:document>`) }]);
+    const r = await stageAttachment({ name: "plan.docx", data: new Uint8Array(docx) }, deps({ scan: scannerLike, newId: () => "att-2" }));
+    if (!r.ok) throw new Error(r.error);
+    const block = await attachmentsPromptBlock(["att-2"], { root, scan: scannerLike });
+    if (!block.ok) throw new Error(block.error);
+    expect(block.text).not.toContain(r.attachment.stagedPath);
+    expect(block.text).toContain(`No copy of the original: hidden characters were removed from its text; the text is in ${join(root, DAY, "att-2", "text.txt")}.`);
+    // A clean Word file is still offered as a copy.
+    const clean = zipEntries([{ name: "word/document.xml", data: enc(`<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Plan now</w:t></w:r></w:p></w:body></w:document>`) }]);
+    const c = await stageAttachment({ name: "clean.docx", data: new Uint8Array(clean) }, deps({ scan: scannerLike, newId: () => "att-3" }));
+    if (!c.ok) throw new Error(c.error);
+    const cb = await attachmentsPromptBlock(["att-3"], { root, scan: scannerLike });
+    expect(cb.ok && cb.text).toContain(`Copy: ${c.attachment.stagedPath}.`);
+  });
+
   test("a clean file stages unchanged and carries no count", async () => {
     const a = await stageText("clean.txt", "Plain \u201Cquoted\u201D text \u2013 fine.", { scan: scannerLike });
     expect(a.hiddenRemoved).toBeUndefined();
