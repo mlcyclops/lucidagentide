@@ -9,7 +9,7 @@ mod chat_fake;
 use std::sync::{Arc, Mutex};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use lucid_ui::areas::{
     AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, NoEngine, StreamCall,
 };
@@ -492,4 +492,98 @@ fn the_whole_shell_hears_that_the_session_opened_again() {
         mode() > before,
         "the CUI or Search mode of the opened session is read again"
     );
+}
+
+/// An engine whose first reads answer only when the test says so.
+#[derive(Clone, Default)]
+struct HeldBoot(Arc<Mutex<Vec<(String, EngineReply)>>>);
+
+impl std::fmt::Debug for HeldBoot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldBoot")
+    }
+}
+
+impl Engine for HeldBoot {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        match call.path.as_str() {
+            "/api/build-info" | "/api/settings" | "/api/auth" => {
+                self.0.lock().expect("held").push((call.path, reply));
+            }
+            _ => reply(Err(EngineError::NotStarted)),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// The settings answer while the old window lies over the message box: what was typed before the window showed
+/// waits for the box.
+#[test]
+fn what_waits_for_the_message_box_is_still_there_after_the_old_window() {
+    let engine = HeldBoot::default();
+    let mut w = window_with(Box::new(engine.clone()));
+    w.h.state_mut()
+        .type_ahead(vec![egui::Event::Text("typed early".to_owned())]);
+    w.h.run_steps(3);
+    let id = w.trainer();
+    for (path, reply) in engine.0.lock().expect("held").drain(..) {
+        let data = match path.as_str() {
+            "/api/build-info" => json!({ "version": "1.0.0" }),
+            "/api/settings" => json!({ "whatsNewSeen": "1.0.0", "role": "developer" }),
+            _ => json!({}),
+        };
+        reply(Ok(json!({ "ok": true, "data": data }).to_string()));
+    }
+    w.h.run_steps(8);
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    let value =
+        w.h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+            .accesskit_node()
+            .value();
+    assert_eq!(value.as_deref(), Some("typed early"));
+}
+
+/// An engine that has a folder and a model, and names no session.
+#[derive(Debug, Clone, Default)]
+struct Folder(Arc<Mutex<Vec<String>>>);
+
+impl Engine for Folder {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.0.lock().expect("calls").push(call.path.clone());
+        let body = match call.path.as_str() {
+            "/api/workspace" => r#"{"ok":true,"data":{"current":"/w","name":"w","isGit":true}}"#,
+            "/api/session/busy" => r#"{"ok":true,"data":{"busy":null,"sessionId":null}}"#,
+            "/api/config" => {
+                r#"{"ok":true,"data":[{"id":"model","currentValue":"p/one","options":[{"value":"p/one","name":"One"}]}]}"#
+            }
+            _ => return reply(Err(EngineError::NotStarted)),
+        };
+        reply(Ok(body.to_owned()));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// The old window can open another folder or pick another model, and no event of this window says so.
+#[test]
+fn the_folder_the_session_and_the_model_are_read_again_after_the_old_window() {
+    let engine = Folder::default();
+    let mut w = window_with(Box::new(engine.clone()));
+    w.h.run_steps(8);
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    engine.0.lock().expect("calls").clear();
+    w.says(id, &leave("", ""));
+    w.h.run_steps(4);
+    let calls = engine.0.lock().expect("calls").clone();
+    for path in ["/api/workspace", "/api/session/busy", "/api/config"] {
+        assert!(calls.iter().any(|c| c == path), "{path}: {calls:?}");
+    }
 }

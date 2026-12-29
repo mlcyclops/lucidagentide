@@ -7,11 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 lucid-base.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 regex = "1"
 sha2 = "0.10"
+url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
