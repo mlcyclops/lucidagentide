@@ -95,6 +95,15 @@ pub(crate) struct InspectView {
 }
 
 impl InspectView {
+    /// What the card's trust label means.
+    fn tip(&self) -> &'static str {
+        if self.scan_again {
+            gov::SCAN_AGAIN_TIP
+        } else {
+            gov::trust_tip(self.trust.unwrap_or(Trust::Untrusted))
+        }
+    }
+
     fn failed(name: &str, reason: &str) -> Self {
         Self {
             ok: false,

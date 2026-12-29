@@ -296,9 +296,8 @@ impl Skills {
             PathBuf::new()
         };
         let around = Arc::new(RequestHost::new(Arc::clone(&self.host)));
-        let routes = self
-            .shared
-            .routes(workspace, Arc::clone(&around) as Arc<dyn Around>);
+        let host: Arc<dyn Around> = Arc::<RequestHost>::clone(&around);
+        let routes = self.shared.routes(workspace, host);
         let route: fn(&SkillsRoutes, &[u8]) -> lucid_skills::routes::Answer = match plan {
             Plan::Overrides => {
                 let off = skills_overrides(&routes, self.companion);

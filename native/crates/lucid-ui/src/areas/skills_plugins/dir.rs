@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::bundled::{Flavor, installed_skills};
-use super::gov::{ROOT_ORDER, SkillRoot, Trust, skill_key};
+use super::gov::{ROOT_ORDER, SCAN_AGAIN_TIP, SkillRoot, Trust, skill_key, trust_tip};
 use super::json::{Value, str_or_empty};
 use crate::areas::{PrefsWriteError, UiPrefs};
 use serde_json::json;
@@ -109,6 +109,17 @@ pub struct SkillDirRow {
     pub findings: Option<u32>,
     /// As [`SkillView::scan_again`].
     pub scan_again: bool,
+}
+
+impl SkillDirRow {
+    /// What the row's trust label means.
+    pub(crate) fn tip(&self) -> &'static str {
+        if self.scan_again {
+            SCAN_AGAIN_TIP
+        } else {
+            trust_tip(self.trust)
+        }
+    }
 }
 
 /// Where the switches are kept, for the Skills directory and the "/" list.

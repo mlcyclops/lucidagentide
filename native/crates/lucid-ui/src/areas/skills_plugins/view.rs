@@ -12,7 +12,7 @@ use egui::{
 use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
-use super::gov::{SCAN_AGAIN_TIP, Trust, readiness_checklist, trust_tip};
+use super::gov::{Trust, readiness_checklist};
 use super::left_out;
 use super::{Candidate, Inspect, InspectView, Load, Studio, StudioBody, Window};
 use crate::areas::AreaCtx;
@@ -207,17 +207,8 @@ fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32, radius: u8) -> egui::
     resp
 }
 
-/// What the trust label of a skill means; `scan_again` as the engine's answer has it.
-fn tip(trust: Trust, scan_again: bool) -> &'static str {
-    if scan_again {
-        SCAN_AGAIN_TIP
-    } else {
-        trust_tip(trust)
-    }
-}
-
-/// The trust pill (`.skdir-trust`).
-fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust, scan_again: bool) {
+/// The trust pill (`.skdir-trust`), with `tip` as what its label means.
+fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust, tip: &str) {
     let (fg, token) = match trust {
         Trust::Trusted => (tok(ctx, "green", Color32::GREEN), "green-dim"),
         Trust::Untrusted => (muted(ctx), "bg-3"),
@@ -229,7 +220,7 @@ fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust, scan_again: bool) {
         .color(token)
         .unwrap_or_else(|| fg.gamma_multiply(0.18));
     let r = pill(ui, trust.as_str(), fg, bg, 255);
-    tooltip(r, tip(trust, scan_again));
+    tooltip(r, tip);
 }
 
 fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: &mut Vec<Act>) {
@@ -254,7 +245,7 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: &mut Vec
                             ui.set_max_width(ui.available_width() * 0.45);
                             ui.add(Label::new(RichText::new(&r.name).strong()).truncate());
                         });
-                        trust_pill(ui, ctx, r.trust, r.scan_again);
+                        trust_pill(ui, ctx, r.trust, r.tip());
                         ui.scope(|ui| {
                             ui.set_max_width(ui.available_width() * 0.4);
                             ui.add(
@@ -366,10 +357,7 @@ fn row_actions(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: 
         let r2 = pill(ui, "locked", red, bg, 4);
         tooltip(
             r2,
-            &format!(
-                "The engine does not allow enabling this skill. {}",
-                tip(r.trust, r.scan_again)
-            ),
+            &format!("The engine does not allow enabling this skill. {}", r.tip()),
         );
     }
 }
@@ -427,7 +415,7 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
             ui.set_max_width(ui.available_width() * 0.5);
             ui.add(Label::new(RichText::new(&v.name).strong()).truncate());
         });
-        trust_pill(ui, ctx, trust, v.scan_again);
+        trust_pill(ui, ctx, trust, v.tip());
         one_line_label(ui, v.root.map_or("", |r| r.label()));
     });
     if let Some(p) = &v.provenance {
@@ -435,11 +423,7 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
     }
     // What the engine's label means, shown for every label: this crate does not decide which
     // labels lock enabling (ADR-R001 amendment 1).
-    ui.label(
-        RichText::new(tip(trust, v.scan_again))
-            .small()
-            .color(muted(ctx)),
-    );
+    ui.label(RichText::new(v.tip()).small().color(muted(ctx)));
     // The description is passed empty here, so the description check always fails.
     for item in readiness_checklist(&v.name, "", trust, v.body.as_deref()) {
         let (mark, color) = if item.ok {
