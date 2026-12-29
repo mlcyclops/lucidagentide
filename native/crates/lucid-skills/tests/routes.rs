@@ -15,8 +15,7 @@ use lucid_skills::registry_install::{install_registry_skill, trusted_keys};
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
 use lucid_skills::skill_publish::{
-    RemotePublishers, SkillRegistryConfig, SkillResource, load_from_local_registry,
-    manifest_signing_text,
+    SkillRegistryConfig, SkillResource, load_from_local_registry, manifest_signing_text,
 };
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};
@@ -41,20 +40,20 @@ impl Engine {
         std::fs::create_dir_all(&ws).expect("ws");
         let registry = dir.0.join("registry").to_string_lossy().into_owned();
         let routes = SkillsRoutes {
-            workspace: Box::new(move || ws.clone()),
+            workspace: ws,
             home: home.clone(),
             builtin_dir: dir.0.join("app/skills/builtin"),
             state_dir: home.join(".omp"),
-            verdicts: ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl")),
-            registry: Box::new(move || {
+            verdicts: Arc::new(ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl"))),
+            registry: Arc::new(move || {
                 Some(SkillRegistryConfig {
                     local_root: Some(registry.clone()),
                     ..SkillRegistryConfig::default()
                 })
             }),
-            remotes: RemotePublishers::default(),
+            remotes: Arc::default(),
             policy: Arc::new(|| None),
-            trusted_keys: Box::new(|| trusted_keys(&format!("[{}]", key().1))),
+            trusted_keys: Arc::new(|| trusted_keys(&format!("[{}]", key().1))),
             host: shared,
         };
         Self { dir, host, routes }

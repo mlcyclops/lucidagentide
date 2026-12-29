@@ -11,7 +11,6 @@
 
 mod host;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,17 +33,12 @@ use lucid_skills::skill_publish::{
 };
 use lucid_workspace::agent_folder::real_path;
 
-use self::host::SkillsHost;
+use self::host::{RequestHost, SkillsHost};
 use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::workspace::Workspace;
 
 pub(crate) use host::ChatStatus;
-
-thread_local! {
-    /// The current workspace of the request on this thread, which its route reads. A route runs on one thread.
-    static WORKSPACE: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
-}
 
 /// What the group is given at the start.
 #[derive(Clone)]
@@ -79,6 +73,7 @@ impl std::fmt::Debug for Config {
 
 /// The group's state.
 pub struct Skills {
+    /// What every request's routes share. Its workspace is empty and each request puts a host of its own in.
     routes: SkillsRoutes,
     host: Arc<SkillsHost>,
     workspace: Workspace,
@@ -191,15 +186,15 @@ impl Skills {
             _ => Companion::No,
         };
         let host = Arc::new(SkillsHost::new(env, &folder, calls));
-        let around: Arc<dyn Around> = Arc::<SkillsHost>::clone(&host);
+        let around: Arc<dyn Around> = Arc::new(RequestHost::new(Arc::clone(&host)));
         let routes = SkillsRoutes {
-            workspace: Box::new(|| WORKSPACE.with_borrow(Clone::clone)),
+            workspace: PathBuf::new(),
             home: home.clone(),
             builtin_dir: folder.join("skills").join("builtin"),
             state_dir,
-            verdicts: ScanLog::new(scans),
+            verdicts: Arc::new(ScanLog::new(scans)),
             registry: registry(policy.clone(), omp.join("skill-registry"), folder.clone()),
-            remotes: RemotePublishers::default(),
+            remotes: Arc::new(RemotePublishers::default()),
             policy: publish_policy(policy),
             trusted_keys: keys(inline, key_file),
             host: around,
@@ -260,19 +255,25 @@ impl Skills {
 
     /// The answer to `plan`, with the request's `body`. Blocks: call it on a thread of the runtime that may.
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
-        SkillsHost::request_begins();
-        if plan.needs_workspace() {
+        let workspace = if plan.needs_workspace() {
             match self.workspace.current() {
-                Ok(now) => WORKSPACE.set(now),
+                Ok(now) => now,
                 Err(e) => {
                     log(format_args!("skills: the settings cannot be read: {e}"));
                     return Answer::internal_error();
                 }
             }
-        }
+        } else {
+            PathBuf::new()
+        };
+        let routes = SkillsRoutes {
+            workspace,
+            host: Arc::new(RequestHost::new(Arc::clone(&self.host))),
+            ..self.routes.clone()
+        };
         let route: fn(&SkillsRoutes, &[u8]) -> lucid_skills::routes::Answer = match plan {
             Plan::Overrides => {
-                let off = skills_overrides(&self.routes, self.companion);
+                let off = skills_overrides(&routes, self.companion);
                 return off.map_or(Answer::NotFound, Answer::from);
             }
             Plan::List => skills_list,
@@ -288,7 +289,7 @@ impl Skills {
             Plan::Create => usercommand_create,
             Plan::Delete => usercommand_delete,
         };
-        route(&self.routes, body).into()
+        route(&routes, body).into()
     }
 }
 
@@ -298,8 +299,8 @@ fn registry(
     sources: PolicySources,
     store: PathBuf,
     folder: PathBuf,
-) -> Box<dyn Fn() -> Option<SkillRegistryConfig> + Send + Sync> {
-    Box::new(move || {
+) -> Arc<dyn Fn() -> Option<SkillRegistryConfig> + Send + Sync> {
+    Arc::new(move || {
         let loaded = load_policy(&sources);
         let policy = loaded.policy.config();
         let settings = policy.and_then(|c| c.get(&["skillRegistry"]));
@@ -340,8 +341,8 @@ fn publish_policy(sources: PolicySources) -> PublishPolicy {
 }
 
 /// The trusted registry keys: `inline`, the variable that holds them, else the keys in `file`.
-fn keys(inline: Option<String>, file: PathBuf) -> Box<dyn Fn() -> Vec<TrustedKey> + Send + Sync> {
-    Box::new(move || match &inline {
+fn keys(inline: Option<String>, file: PathBuf) -> Arc<dyn Fn() -> Vec<TrustedKey> + Send + Sync> {
+    Arc::new(move || match &inline {
         Some(json) => trusted_keys(json),
         None => {
             std::fs::read_to_string(&file).map_or_else(|_| Vec::new(), |json| trusted_keys(&json))

@@ -8,11 +8,10 @@
 //! Each call blocks and may wait for the engine: make it on a thread of the runtime that may block
 //! (`spawn_blocking`), as the routes run.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyper::StatusCode;
@@ -37,11 +36,6 @@ const RECORD_WAIT: Duration = Duration::from_secs(30);
 /// The longest `reason` and `findings` of a block, in UTF-16 units. The engine refuses a call over 64 KiB, and one
 /// unit takes at most six bytes there.
 const BLOCK_TEXT_MAX: usize = 4000;
-
-thread_local! {
-    /// How long the request on this thread has waited for block records. A route runs on one thread.
-    static RECORDING: Cell<Duration> = const { Cell::new(Duration::ZERO) };
-}
 
 /// Asks `GET /api/chat/status` with the UI token: the status and body of the answer, `None` without one.
 pub(crate) type ChatStatus = Box<
@@ -78,14 +72,26 @@ impl SkillsHost {
         let _ = self.chat_status.set(chat_status);
     }
 
-    /// A new request runs on this thread from here on.
-    pub(crate) fn request_begins() {
-        RECORDING.set(Duration::ZERO);
-    }
-
     /// Waits for `call` on this thread.
     fn wait<T>(call: impl Future<Output = T>) -> T {
         Handle::current().block_on(call)
+    }
+}
+
+/// The engine around the routes of one request.
+#[derive(Debug)]
+pub(crate) struct RequestHost {
+    engine: Arc<SkillsHost>,
+    /// How long this request has waited for block records.
+    recording: Mutex<Duration>,
+}
+
+impl RequestHost {
+    pub(crate) fn new(engine: Arc<SkillsHost>) -> Self {
+        Self {
+            engine,
+            recording: Mutex::default(),
+        }
     }
 }
 
@@ -136,10 +142,10 @@ fn command_event<'a>(event: &str, fields: &[(&str, &'a str)]) -> Option<CommandE
     }
 }
 
-impl lucid_skills::host::SkillsHost for SkillsHost {
+impl lucid_skills::host::SkillsHost for RequestHost {
     fn scan(&self, text: &str) -> Result<GateDecision, String> {
         // A scan that cannot be had is a decision too, one that blocks.
-        let decision = scan_and_decide(&self.scanner, text, &GatePolicy::default());
+        let decision = scan_and_decide(&self.engine.scanner, text, &GatePolicy::default());
         Ok(GateDecision {
             block: decision.block(),
             reason: decision.reason().to_owned(),
@@ -161,17 +167,21 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
             session_id: None,
         };
         let record = async {
-            match self.calls.record_block(&told).await {
+            match self.engine.calls.record_block(&told).await {
                 // The engine did not get it.
                 Err(CallError::NotSent(_)) => {
                     sleep(RETRY).await;
-                    self.calls.record_block(&told).await
+                    self.engine.calls.record_block(&told).await
                 }
                 done => done,
             }
         };
-        let (sent, waited) = Self::wait(within(RECORDING.get(), RECORD_WAIT, record));
-        RECORDING.set(waited);
+        let mut recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (sent, waited) = SkillsHost::wait(within(*recording, RECORD_WAIT, record));
+        *recording = waited;
         let why = match sent {
             Some(Ok(_)) => return,
             Some(Err(e)) => e.to_string(),
@@ -187,13 +197,13 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
         let Some(told) = command_event(event, fields) else {
             return;
         };
-        if let Err(e) = Self::wait(self.calls.command_event(told)) {
+        if let Err(e) = SkillsHost::wait(self.engine.calls.command_event(told)) {
             log(format_args!("skills: {event} was not written down: {e}"));
         }
     }
 
     fn discover(&self, workspace: &Path) -> Vec<DiscoveredSkill> {
-        match Self::wait(self.calls.discover_skills(workspace)) {
+        match SkillsHost::wait(self.engine.calls.discover_skills(workspace)) {
             Ok(found) => found
                 .into_iter()
                 .map(|s| DiscoveredSkill {
@@ -215,7 +225,11 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
     }
 
     fn turn_running(&self) -> bool {
-        let answer = self.chat_status.get().and_then(|ask| Self::wait(ask()));
+        let answer = self
+            .engine
+            .chat_status
+            .get()
+            .and_then(|ask| SkillsHost::wait(ask()));
         // No answer counts as a turn that runs.
         answer
             .filter(|(status, _)| *status == StatusCode::OK)
@@ -224,7 +238,7 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
     }
 
     fn restart_backend(&self) {
-        if let Err(e) = Self::wait(self.calls.restart_agent()) {
+        if let Err(e) = SkillsHost::wait(self.engine.calls.restart_agent()) {
             log(format_args!("skills: the agent was not restarted: {e}"));
         }
     }

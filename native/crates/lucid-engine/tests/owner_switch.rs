@@ -440,6 +440,8 @@ impl Front {
             "LUCID_ENGINE_NONCE",
             "LUCID_WHISPER_PORT",
             "LUCID_LANE_HOLDERS",
+            "LUCID_SCANNER_DIR",
+            "SCANNER_PYTHON",
         ] {
             command.env_remove(name);
         }
@@ -956,13 +958,76 @@ fn incident(data: &Path) -> (String, PathBuf) {
     (id, file)
 }
 
+/// An import of one clean file.
+const IMPORT: &str = r##"{"files":[{"name":"a.md","content":"# A\n"}]}"##;
+
+/// A workspace in the data folder, named by the settings a front door on that folder reads.
+fn workspace(data: &Path) -> PathBuf {
+    let ws = data.join("ws");
+    std::fs::create_dir_all(&ws).expect("made");
+    let settings = json!({ "workspace": ws }).to_string();
+    std::fs::write(data.join("lucid-gui.json"), settings).expect("settings");
+    ws
+}
+
+/// A scanner that says it was asked and answers, with nothing found, once it may. It stands where the front door
+/// looks for one, below the engine's folder.
+const SLOW_SCANNER: &str = r#"
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+for raw in sys.stdin:
+    open(os.path.join(here, "asked"), "w").close()
+    while not os.path.exists(os.path.join(here, "go")):
+        time.sleep(0.01)
+    answer = {"id": json.loads(raw)["id"], "findings": [], "scanner_version": "slow"}
+    print(json.dumps(answer), flush=True)
+"#;
+
+/// An import whose scan runs when its group is wanted elsewhere ends first, the write included.
+#[tokio::test]
+async fn an_import_under_way_ends_before_its_group_goes() {
+    let data = Folder::new();
+    let ws = workspace(&data.0);
+    let scanner = data.0.join("scanner-sidecar");
+    std::fs::create_dir_all(&scanner).expect("made");
+    std::fs::write(scanner.join("server.py"), SLOW_SCANNER).expect("written");
+    let mut front = Front::start(&data.0, "a", free_port(), r#"{ "skills": "rust" }"#).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(post(&front, "/api/skills/import", IMPORT))
+        .await;
+    soon("the scan", async {
+        while !scanner.join("asked").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    front.give("a", "{}").await;
+    let ended = |log: &str| log.contains("starts again, because a group changes its owner");
+    front.until("the engine's end", ended).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!free(&data.0, "skills"), "the group stays meanwhile");
+    assert!(!ws.join(".omp").exists(), "not written before the scan");
+    std::fs::write(scanner.join("go"), "").expect("written");
+    let head = soon("the answer", client.head()).await.expect("answered");
+    let body = client.body(&head).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(body["data"]["results"][0]["ok"], true, "{head}{body}");
+    assert!(ws.join(".omp/skills/a/SKILL.md").is_file());
+    front.up(2).await;
+    assert!(free(&data.0, "skills"), "and goes then");
+    front.stop().await;
+}
+
 /// Whatever its body had still to bring when the group went away is not done, in any group this program answers.
 #[tokio::test]
 async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
     let data = Folder::new();
     let (id, record) = incident(&data.0);
     let before = std::fs::read(&record).expect("there");
-    let owners = r#"{ "incidents": "rust", "usage": "rust", "voice": "rust", "reports": "rust" }"#;
+    let ws = workspace(&data.0);
+    let owners = r#"{ "incidents": "rust", "usage": "rust", "voice": "rust", "reports": "rust", "skills": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
     front.up(1).await;
     let update = format!(r#"{{"id":"{id}","outcome":"recovered","note":"late"}}"#);
@@ -976,6 +1041,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
             "/api/usage/limits/report",
             r#"{"provider":"p","headers":{}}"#,
         ),
+        ("/api/skills/import", IMPORT),
     ];
     let mut under_way = Vec::new();
     for (path, body) in requests {
@@ -995,6 +1061,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         assert!(body.contains("a group changes its owner"), "{path}: {body}");
     }
     assert_eq!(std::fs::read(&record).expect("there"), before, "unchanged");
+    assert!(!ws.join(".omp").exists(), "nothing was imported");
     front.stop().await;
 }
 

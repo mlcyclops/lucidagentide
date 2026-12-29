@@ -78,6 +78,9 @@ the answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/ski
 The UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
 `center` and stay with the TypeScript engine.
 
+A request takes the group's guard once its body is in and holds it until its work is done, so a change of owner waits
+for it, and one whose body ends after the group has gone is refused.
+
 The gate is asked here: the same Python scanner, through `lucid_base::scanner_sidecar`. The rest is asked of the
 TypeScript engine:
 
