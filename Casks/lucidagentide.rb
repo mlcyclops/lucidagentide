@@ -3,9 +3,9 @@
 cask "lucidagentide" do
   arch arm: "arm64", intel: "x64"
 
-  version "2.8.2"
-  sha256 arm:   "d1d4c3aca08444a1932c24a7bb16259ec9f8a90de66dcf832dfa4468755e7b44",
-         intel: "1b038fdd7a4aaff4752ad159bfe53902cb259a777a0328ab881c924c3fa12cfa"
+  version "2.8.3"
+  sha256 arm:   "775f92787ae1ea863247055ca038a0b76f1fc9f4f7939ef128fec1b589dea736",
+         intel: "065fbf4c9c4821bf94b7ed4cb7fa7111ca7dffa063658cdb406083688056081f"
 
   url "https://github.com/mlcyclops/lucidagentide/releases/download/v#{version}/LucidAgent-mac-#{arch}.zip"
   name "LucidAgentIDE"
