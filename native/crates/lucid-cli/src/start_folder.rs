@@ -263,6 +263,7 @@ fn users_alone(root: &str) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "on Unix it can refuse")]
 fn users_alone(_root: &str) -> io::Result<()> {
     Ok(())
 }

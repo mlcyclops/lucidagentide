@@ -582,8 +582,9 @@ pub fn wrap_for_profile(
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
+// bubblewrap and Seatbelt take the paths of Linux and macOS.
+#[cfg(all(test, unix))]
 mod differential;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod differential_selftest;

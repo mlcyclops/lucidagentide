@@ -513,9 +513,16 @@ fn the_session_kinds_are_those_of_omp_start() {
         &|_| true,
     )
     .expect("starts");
-    let files: Vec<&str> = args
+    let files: Vec<String> = args
         .iter()
-        .filter_map(|a| a.strip_prefix("/r/harness/omp/")?.strip_suffix(".ts"))
+        .map(|a| a.replace('\\', "/"))
+        .filter_map(|a| {
+            Some(
+                a.strip_prefix("/r/harness/omp/")?
+                    .strip_suffix(".ts")?
+                    .to_owned(),
+            )
+        })
         .collect();
     assert_eq!(files, order);
 }
