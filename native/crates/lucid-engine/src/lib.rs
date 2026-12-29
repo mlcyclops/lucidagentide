@@ -3,7 +3,6 @@
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It passes every request on except those of a group the owner table gives to
-//! it.
 //! it. The built-in table gives it `bundled`, `usage`, `incidents` and `skills`.
 //!
 //! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`]
@@ -13,9 +12,6 @@
 //! port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
 //! the group `reports`, and [`compare`] runs a group beside its owner before it changes hands.
-//! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, and
-//! [`compare`] runs a group beside its owner before it changes hands. [`reports`] is the part of the group `reports`
-//! that it can answer.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
