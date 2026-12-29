@@ -781,8 +781,9 @@ impl Client {
             .await
     }
 
-    /// `POST /api/workspace/clone`: clone a repo and switch to it on success. `pat` is an optional token
-    /// for this clone only; an empty one is omitted from the body (ADR-0216).
+    /// `POST /api/workspace/clone`: clone a repo and switch to it on success. `pat` is the general
+    /// Settings git token (ADR-0216), sent as `patSaved` so the engine uses it on the public hosts
+    /// only (ADR-0846); an empty one is omitted from the body.
     ///
     /// # Errors
     ///
@@ -795,6 +796,7 @@ impl Client {
         let mut body = json!({ "url": url });
         if let Some(pat) = pat.filter(|p| !p.is_empty()) {
             body["pat"] = Value::from(pat);
+            body["patSaved"] = Value::from(true);
         }
         self.post_data("/api/workspace/clone", &body).await
     }
