@@ -46,6 +46,8 @@ note("starts", "start");
 const { parentAlive, parentWatchConfig } = await import(desktop + "/parent_watch.ts");
 const watch = parentWatchConfig(process.env, process.pid);
 setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) process.exit(0); }, watch.intervalMs);
+// As an engine that crashes, when a test says so.
+setInterval(() => { if (existsSync(data + "/die")) { require("node:fs").rmSync(data + "/die"); process.exit(7); } }, 20);
 // As an engine that hangs at its start.
 if (line.owners.skills === "rust" && existsSync(data + "/hang")) await new Promise(() => {});
 try {
@@ -1460,6 +1462,72 @@ async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
         began.elapsed()
     );
     assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
+/// The engine dies while a change waits for a long request on a group that is to go: it is up again at once with the
+/// owners it had, and the change comes after the request.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change() {
+    let data = Folder::new();
+    let git = slow_git(&data.0, 8);
+    let mut front = Front::start_with(&data.0, "a", free_port(), USAGE_IN_RUST, Some(&git)).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(format!(
+            "GET {COUNT} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+            front.addr
+        ))
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    front.give("a", "{}").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let began = std::time::Instant::now();
+    std::fs::write(data.0.join("die"), "").expect("written");
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!free(&data.0, "usage"), "with the owners it had");
+    let head = soon("the count", client.head()).await.expect("answered");
+    assert_eq!(common::status(&head), 200, "{head}");
+    front.up(3).await;
+    assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
+/// A report whose body ends after a change that leaves `usage` here goes to the engine that runs then, and the change
+/// did not wait for it.
+#[tokio::test]
+async fn a_report_that_ends_after_a_change_reaches_the_new_engine() {
+    let data = Folder::new();
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    front.up(1).await;
+    let whole = post(
+        &front,
+        "/api/usage/limits/report",
+        r#"{"provider":"p","headers":{}}"#,
+    );
+    let (first, last) = whole.split_at(whole.len() - 1);
+    let mut client = connect_when_up(front.addr).await;
+    client.send(first).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let began = std::time::Instant::now();
+    front
+        .give("a", r#"{ "usage": "rust", "skills": "rust" }"#)
+        .await;
+    front.up(2).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    let (code, _, body) = client.ask(last).await;
+    assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
     front.stop().await;
 }
 

@@ -531,6 +531,8 @@ async fn run(
                     log(format_args!("the TypeScript engine is up"));
                     owners.worked();
                     *hold = None;
+                    // A wish that was put off for this engine counts now.
+                    due.set(owners.due(&busy, say));
                     continue;
                 }
                 Err(reason) => reason,
@@ -542,6 +544,7 @@ async fn run(
                     "the TypeScript engine runs for {} s and does not answer yet",
                     LONG_START.as_secs()
                 ));
+                state.send_replace(EngineState::Down(OVERDUE.to_owned()));
                 continue;
             }
             Some(yes) = asked => {
@@ -605,6 +608,9 @@ const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and th
      from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.
+/// Why the engine is down once its start is overdue ([`LONG_START`]): who waits for it gives up then.
+pub(crate) const OVERDUE: &str = "it does not answer yet";
+
 const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.

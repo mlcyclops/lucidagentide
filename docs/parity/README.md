@@ -219,11 +219,12 @@ anything, and keeps it to the end of its work, also when the client has gone; so
 `voice` takes none: a model download would hold a change for as long as it takes. A change is made only while no guard
 is out, of any group: a request can have something to record in the TypeScript engine. Until then the change waits as
 for a busy engine, and everything goes on; after a minute the user is told. It is found out by holding the guards back
-for up to 1 s; a request that comes meanwhile waits for it. From then until an engine is up again, over the tries to
-start one and the way back to the last owners too, a request that comes to take a guard waits for up to 30 s and then
-gets 503, and nothing is done. That ends earlier when the change is taken back, or no other owners are left to try. An
-engine that does not answer is ended without all this. A group goes only while no guard is out: else the start of the
-engine is tried again later.
+for up to 1 s, at later tries for 100 ms; a request that comes meanwhile waits for it. From then until an engine is up
+again, over the tries to start one and the way back to the last owners too, a request that comes to take a guard waits for
+up to 30 s, and not past the moment at which that start has taken 30 s, and then gets 503, and nothing is done. That ends
+earlier when the change is taken back, or no other owners are left to try. An engine that does not answer is ended without
+all this. A group goes only while no guard is out. An engine that ended by itself or by that, while a request is at work
+on a group that is to go, starts with the owners it had; once it is up the change waits for the request as any change does.
 
 Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
 and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long

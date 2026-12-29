@@ -61,8 +61,11 @@ const SWITCH_WAIT: Duration = Duration::from_secs(12);
 /// Between two tries to get [`SWITCH`].
 const SWITCH_AGAIN: Duration = Duration::from_millis(20);
 
-/// How long a change holds the guards back to see that none is out. Without that it goes on as before.
+/// How long a change holds the guards back at its first try to see that none is out. Without that everything goes on.
 const HOLD_WAIT: Duration = Duration::from_secs(1);
+
+/// The same at each later try: whoever comes meanwhile is held back for less.
+const HOLD_AGAIN: Duration = Duration::from_millis(100);
 
 /// What the requests of this program take while they work on the files of its groups, and what a change of owner holds
 /// so that none does.
@@ -95,7 +98,7 @@ impl Guards {
     }
 
     /// The hold, when every guard is back within `wait`. Until then, and while it is held, no further one is given out.
-    async fn hold(&self, wait: Duration) -> Option<Hold> {
+    pub(crate) async fn hold(&self, wait: Duration) -> Option<Hold> {
         timeout(wait, Arc::clone(&self.0).write_owned()).await.ok()
     }
 }
@@ -165,6 +168,8 @@ pub struct OwnerSwitch {
     guards: Guards,
     /// The last [`Self::settle`] failed because a request was at work.
     at_work: bool,
+    /// [`Self::settle`] has put a wish off, which counts again once the engine is up.
+    later: bool,
     /// An engine left behind by a killed front door did not end in time: it is not waited for again.
     orphan_stays: bool,
     folder: PathBuf,
@@ -190,6 +195,7 @@ impl OwnerSwitch {
             serving,
             guards: Guards::default(),
             at_work: false,
+            later: false,
             orphan_stays: false,
             folder: folder.to_owned(),
             held: BTreeMap::new(),
@@ -222,6 +228,7 @@ impl OwnerSwitch {
             while wanted.changed().await.is_ok() {
                 let began = Instant::now();
                 let (mut logged, mut told) = (false, false);
+                let mut wait = HOLD_WAIT;
                 loop {
                     let same = wanted.borrow_and_update().same_owners(&serving.borrow());
                     if same {
@@ -230,11 +237,14 @@ impl OwnerSwitch {
                     let why = match busy().await {
                         EndNow::NoAnswer => return None,
                         EndNow::Busy(why) => why,
-                        EndNow::Free => match guards.hold(HOLD_WAIT).await {
+                        EndNow::Free => match guards.hold(wait).await {
                             // Another wish may count by now.
                             Some(_) if wanted.has_changed().unwrap_or(false) => continue,
                             Some(hold) => return Some(hold),
-                            None => "a request to LUCID is still at work".to_owned(),
+                            None => {
+                                wait = HOLD_AGAIN;
+                                "a request to LUCID is still at work".to_owned()
+                            }
                         },
                     };
                     if !logged {
@@ -264,6 +274,9 @@ impl OwnerSwitch {
     /// The engine has come up with the owners that were settled last, which can give this program less than was wished
     /// for. They are what counts from here on.
     pub(crate) fn worked(&mut self) {
+        if std::mem::take(&mut self.later) {
+            self.wanted.mark_changed();
+        }
         self.goal = self.serving.borrow().clone();
         self.worked = Some(self.goal.clone());
         if let Some(news) = self.news.take() {
@@ -316,10 +329,22 @@ impl OwnerSwitch {
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
     /// engine starts.
     pub(crate) async fn settle(&mut self, hold: &mut Option<Hold>) -> Result<OwnerTable, String> {
-        {
+        let wish = {
             let wish = self.wanted.borrow_and_update();
-            if wish.has_changed() {
-                self.goal = wish.clone();
+            wish.has_changed().then(|| wish.clone())
+        };
+        if let Some(wish) = wish {
+            // A request can be at work on a group the wish takes, for as long as it takes, and the engine does not stay
+            // away for that: it starts with the owners it had. The wish counts again once that engine is up, for
+            // [`Self::due`]: before, it would end the engine that does not answer yet.
+            let held_up = self.hold_for(&wish, hold).await;
+            self.later = held_up.is_err();
+            if let Err(why) = held_up {
+                log(format_args!(
+                    "{why}, so the engine starts without the change for now"
+                ));
+            } else {
+                self.goal = wish;
                 self.failed = 0;
                 self.news = None;
                 self.orphan_stays = false;
@@ -747,9 +772,11 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
+    /// The engine ended by itself while a change waited: it starts with the owners it had, and the change is made once
+    /// it is up and nothing is at work.
     #[tokio::test(start_paused = true)]
-    async fn a_group_does_not_go_while_a_request_is_at_work() {
-        let folder = std::env::temp_dir().join(format!("lgk-{}", std::process::id()));
+    async fn a_change_is_put_off_for_an_engine_that_has_to_start() {
+        let folder = std::env::temp_dir().join(format!("lpo-{}", std::process::id()));
         let table = OwnerTable::from_json(TABLE).expect("a table");
         let a = table.with_owners(r#"{ "a": "rust" }"#).expect("owners");
         let (want, wanted) = watch::channel(a);
@@ -759,11 +786,48 @@ mod tests {
         let guards = switch.guards();
         let at_work = guards.take(&served, "a", Duration::ZERO).await;
         assert!(at_work.is_some(), "ours");
-        // The engine ended by itself, so nobody has made sure of the requests yet.
         want.send_replace(table.clone());
         let mut hold = None;
+        for _start in 0..3 {
+            let settled = switch.settle(&mut hold).await.expect("as before");
+            assert_eq!(settled.owner_of("GET", "/a"), Owner::Rust);
+        }
+        assert!(!free(&folder, "a"), "kept");
+        // While it starts the wish does not count, which would end it.
+        let idle = || std::future::ready(EndNow::Free);
+        let early = tokio::time::timeout(LONG_WAIT, switch.due(idle, |_| {})).await;
+        assert!(early.is_err());
+        switch.worked();
+        let due = switch.due(idle, |_| {});
+        tokio::pin!(due);
+        let early = tokio::time::timeout(LONG_WAIT, &mut due).await;
+        assert!(early.is_err(), "it waits for the request");
+        drop(at_work);
+        hold = due.await;
+        switch.settle(&mut hold).await.expect("nobody is at work");
+        assert!(free(&folder, "a"), "given back");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    /// The way back from a change takes the group it brought: not while a request is at work on it.
+    #[tokio::test(start_paused = true)]
+    async fn a_group_does_not_go_back_while_a_request_is_at_work() {
+        let folder = std::env::temp_dir().join(format!("lgk-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let (want, wanted) = watch::channel(table.clone());
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle(&mut None).await.expect("nothing to lock");
+        switch.worked();
+        want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
+        switch.settle(&mut None).await.expect("free");
+        let guards = switch.guards();
+        let at_work = guards.take(&served, "a", Duration::ZERO).await;
+        assert!(at_work.is_some(), "ours");
+        // Two starts that fail bring the last owners.
+        assert_eq!(switch.fall_back("it ended"), NextStart::Again);
+        assert_eq!(switch.fall_back("it ended"), NextStart::Others);
         for start in 0..3 {
-            let why = switch.settle(&mut hold).await.expect_err("at work");
+            let why = switch.settle(&mut None).await.expect_err("at work");
             assert!(
                 why.contains("still at work on a group that is to go"),
                 "{why}"
@@ -771,9 +835,9 @@ mod tests {
             // It says nothing about the owners, however often.
             assert_eq!(switch.fall_back(&why), NextStart::Again, "{start}");
         }
-        assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Rust);
         assert!(!free(&folder, "a"), "kept");
         drop(at_work);
+        let mut hold = None;
         switch.settle(&mut hold).await.expect("nobody is at work");
         assert!(hold.is_some(), "until the engine is up");
         assert!(free(&folder, "a"), "given back");
@@ -817,6 +881,18 @@ mod tests {
             heard.borrow()[0].contains("a request to LUCID is still at work"),
             "{heard:?}"
         );
+        // After the first try, one that comes is held back for less.
+        tokio::select! {
+            _ = &mut due => panic!("it waits for the request"),
+            () = async {
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(130)).await;
+                    let began = Instant::now();
+                    assert!(guards.take(&served, "b", HOLD_WAIT * 2).await.is_some());
+                    assert!(began.elapsed() <= HOLD_WAIT / 10, "{:?}", began.elapsed());
+                }
+            } => {}
+        }
         drop(at_work);
         let hold = due.await;
         assert!(hold.is_some());
