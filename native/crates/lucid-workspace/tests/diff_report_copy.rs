@@ -1,13 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The original desktop/report_copy.ts and the Rust port on the same generated repositories with a
-// real git: one set of repositories for each side, the same steps on both, and after each the folder
-// tree of the copies and the bytes of their files must be the same. The fetches go over ssh to a
-// stand-in that runs git-upload-pack here and keeps the config, `tips` and `shallow` the copy has
-// while git runs.
-#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
-#![expect(clippy::unwrap_used, reason = "a test fails on what it did not expect")]
+//! The original `desktop/report_copy.ts` and the Rust port on the same generated repositories with a
+//! real git: one set of repositories for each side, the same steps on both, and after each the folder
+//! tree of the copies and the bytes of their files must be the same. The fetches go over ssh to a
+//! stand-in that runs git-upload-pack here and keeps the config, `tips` and `shallow` the copy has
+//! while git runs.
+#![cfg_attr(
+    unix,
+    expect(clippy::unwrap_used, reason = "a test fails on what it did not expect")
+)]
 #![cfg(unix)]
 mod common;
 mod host_git_world;
