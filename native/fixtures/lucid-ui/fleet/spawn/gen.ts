@@ -13,6 +13,8 @@ const urls = [
   "https://dev.azure.com/o/p/_git/r", "https://foo.visualstudio.com/p/_git/r", "https://code.example/t/a", "https://mygithub.com/a/b",
   "https://a.github.io/x/y", "https://gitlab/x/y", "C:\\src\\repo", "D:/work/repo", "/home/me/r", "localhost:repo.git", "", "words here",
   "https://github.com/", "https://github.com/a?b/c", "ssh://git@ssh.dev.azure.com/v3/org/project/repo", "git@a.b:12", "git@a.b:12:",
+  "https://evil.example\\@github.com/a/b", "https://evil.example?@github.com/a/b", "https://evil.example#@github.com/a/b",
+  "https://github.com./a/b", "https://127.1/a/b", "https://github.com/a/b?tab=readme#x",
 ];
 const out = urls.map((u) => {
   const r = parseGitRemote(u);

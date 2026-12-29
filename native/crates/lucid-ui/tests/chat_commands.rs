@@ -337,14 +337,14 @@ fn unknown_commands_are_said_and_not_sent_blind() {
 }
 
 #[test]
-fn goal_is_answered_with_a_notice() {
+fn goal_with_words_points_at_the_form() {
     let engine = Eng::new();
     let mut h = direct(&engine);
     type_in(&mut h, "/goal ship it");
     press(&mut h, Key::Enter);
     assert_eq!(engine.calls_to("/api/chat").len(), 0, "nothing sent");
     assert_eq!(field(&h), "/goal ship it");
-    assert_eq!(titles(&h), ["The goal form comes later"]);
+    assert_eq!(titles(&h), ["The goal goes in its form"]);
 }
 
 /// APPA-382, APPC-320.

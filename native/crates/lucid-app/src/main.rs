@@ -114,6 +114,7 @@ impl Wire {
             );
             // Nobody listens for the first health wait or a Retry.
             let _ = tx.send(r.unwrap_or_else(|o| o));
+            engine.wake();
         });
         rx
     }
@@ -194,6 +195,8 @@ struct App {
     wire: Option<Wire>,
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
+    /// Typed before there was an engine to make the shell over.
+    typed: Vec<egui::Event>,
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
@@ -213,6 +216,16 @@ impl App {
         }
     }
 
+    /// What is typed under the splash is kept for the message box. An Enter among it sends nothing.
+    fn keep_typed(&mut self, ui: &egui::Ui) {
+        let typed = Shell::typed(ui);
+        if self.wire.is_some() {
+            self.shell.type_ahead(typed);
+        } else {
+            self.typed.extend(typed);
+        }
+    }
+
     /// Takes the engine, or why there is none, once the thread that starts it has said so.
     fn take_arrival(&mut self) {
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
@@ -222,6 +235,7 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    self.shell.type_ahead(mem::take(&mut self.typed));
                     *lock(&self.old) = lock(&w.run).take_old();
                     self.wire = Some(w);
                 }
@@ -245,6 +259,7 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
+                self.keep_typed(ui);
                 self.shell.bare_titlebar(ui);
                 let product = self.product;
                 let door = self.wire.as_ref().map(|w| w.output.door());
@@ -282,7 +297,7 @@ impl App {
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
                         if let Ok(mut run) = w.run.try_lock() {
-                            let down = run.exited() || run.is_between_engines();
+                            let down = run.is_down();
                             // A restart from the window marks it itself.
                             if down == w.engine.is_running() && self.restarting.is_none() {
                                 if down {
@@ -299,7 +314,6 @@ impl App {
                             }
                         }
                     }
-                    ctx.request_repaint_after(LIVENESS_EVERY);
                 }
                 if let Some((what, mut tickets)) = self.shell.take_relaunch() {
                     let refused = match (what, &self.wire) {
@@ -430,6 +444,22 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
     }
 }
 
+/// Looks after the engine and wakes the window when there is something to see, so that a window at
+/// rest is not drawn for it.
+fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
+    while !ending.load(Ordering::SeqCst) {
+        std::thread::sleep(LIVENESS_EVERY);
+        let news = run.try_lock().is_ok_and(|mut r| {
+            let up = engine.is_running();
+            // Only the running shell takes what there is to tell: any other screen stays at rest.
+            r.is_down() == up || up && r.has_news()
+        });
+        if news {
+            engine.wake();
+        }
+    }
+}
+
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
 /// the engine side, its health wait under way.
 fn start_engine(
@@ -444,6 +474,9 @@ fn start_engine(
             w.settle(wait_ready);
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             std::thread::spawn(move || observe(&run, &ending));
+            let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
+            let engine = w.engine.clone();
+            std::thread::spawn(move || watch(&run, &engine, &ending));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -532,6 +565,7 @@ fn main() -> eframe::Result {
         make_shell: Box::new(make_shell),
         wire: None,
         failed,
+        typed: Vec::new(),
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
