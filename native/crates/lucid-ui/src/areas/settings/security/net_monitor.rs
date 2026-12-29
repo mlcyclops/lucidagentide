@@ -221,6 +221,16 @@ impl NetMonitor {
         );
     }
 
+    /// How long until the next probe goes out; a probe in flight wakes the window itself.
+    pub(crate) fn next_in(&self, now: f64) -> std::time::Duration {
+        let ms = if self.inflight.is_some() {
+            HIDDEN_POLL_MS
+        } else {
+            (self.next_at - now).max(0.0)
+        };
+        std::time::Duration::from_secs_f64(ms / 1000.0)
+    }
+
     /// Offers a toast to the hold: `true` when it was held (do not show it).
     pub fn hold_toast(&mut self, t: &ToastOpts, os: OsNet) -> bool {
         let tone = match t.tone {

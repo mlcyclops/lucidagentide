@@ -770,7 +770,7 @@ impl ChatPart for Part {
                 // Conversation mode: the agent stopped talking by itself, so the mic opens.
                 if !manual
                     && self.conversation()
-                    && !chat.transcript.is_running()
+                    && !chat.busy()
                     && self.mic.session.is_none()
                     && self.egui.as_ref().is_none_or(|c| c.input(|i| i.focused))
                 {
@@ -782,7 +782,7 @@ impl ChatPart for Part {
         // Conversation mode: a session that ended on silence sends once its words have landed.
         if self.mic.send_after && self.mic.pending == 0 {
             self.mic.send_after = false;
-            if self.conversation() && !chat.transcript.is_running() {
+            if self.conversation() && !chat.busy() {
                 chat.send_composer(ctx, ctx.time());
             }
         }
