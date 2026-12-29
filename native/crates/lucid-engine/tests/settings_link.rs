@@ -193,8 +193,14 @@ enum Does {
     Confirms,
     /// Reads it and closes.
     SaysNothing,
+    /// Reads it and stays silent.
+    Hangs,
     /// Answers the question at the start with a secret that is not the engine's.
     NotTheEngine,
+    /// The socket's listener is not the engine that was started. Whatever reaches it is noted.
+    IsAnotherProcess,
+    /// Its supervisor says it does not run. Whatever reaches it is noted.
+    HasEnded,
 }
 
 /// An engine on a socket file, proven as one that was started, and the link to it.
@@ -218,6 +224,12 @@ fn stand_in(does: Does) -> StandIn {
         move |mut c| {
             let (identity, taken) = (identity.clone(), taken.clone());
             async move {
+                if matches!(does, Does::IsAnotherProcess | Does::HasEnded) {
+                    if c.more().await {
+                        let _ = taken.send((String::new(), Value::Null));
+                    }
+                    return;
+                }
                 let secret_of = if does == Does::NotTheEngine {
                     who()
                 } else {
@@ -231,6 +243,9 @@ fn stand_in(does: Does) -> StandIn {
                 };
                 let body = serde_json::from_slice(&c.body(&head).await).expect("JSON");
                 let _ = taken.send((head, body));
+                if does == Does::Hangs {
+                    std::future::pending::<()>().await;
+                }
                 if does == Does::Confirms {
                     let answer = r#"{"v":1,"result":"done"}"#;
                     let length = answer.len();
@@ -242,10 +257,14 @@ fn stand_in(does: Does) -> StandIn {
             }
         }
     });
-    let (engine, mut lifeline) = Engine::started(&socket, std::process::id(), identity);
+    let other = u32::from(does == Does::IsAnotherProcess);
+    let (engine, mut lifeline) = Engine::started(&socket, std::process::id() + other, identity);
     tokio::spawn(async move {
         while let Some(yes) = lifeline.asked().await {
-            let _ = yes.send(());
+            // Dropping it says no.
+            if does != Does::HasEnded {
+                let _ = yes.send(());
+            }
         }
     });
     let (engine, state) = watch::channel(EngineState::Up(engine));
@@ -282,6 +301,14 @@ async fn a_change_goes_to_the_proven_engine_as_the_protocol_says() {
         .await
         .expect("nothing to save");
     engine.got.try_recv().expect_err("no second request");
+    // A note is confirmed to nobody: the whole edit is refused, and nothing of it is sent.
+    let change = engine.link.change(|settings| {
+        set("sttUrl", "http://127.0.0.1:1")(settings);
+        set("lastModel", "a-model")(settings);
+    });
+    let why = soon("the refusal", change).await.expect_err("a note");
+    assert!(matches!(why, ChangeError::Note("lastModel")), "{why:?}");
+    engine.got.try_recv().expect_err("nothing was sent");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -304,20 +331,39 @@ async fn a_change_without_an_answer_is_unconfirmed() {
     assert_eq!(second["id"], first["id"], "the same message");
 }
 
+/// The time of a try ends it, after the message has gone out: it may have been written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_an_engine_reads_and_never_answers_is_unconfirmed() {
+    let mut engine = stand_in(Does::Hangs);
+    let change = engine.link.change(set("sttUrl", "http://127.0.0.1:9111"));
+    let why = soon("the end of the try", change)
+        .await
+        .expect_err("no answer");
+    assert!(
+        matches!(why, ChangeError::NotSaved(NotSaved::Unconfirmed)),
+        "{why:?}"
+    );
+    engine.got.try_recv().expect("it went out");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_sent_while_no_proven_engine_is_up() {
-    let mut other = stand_in(Does::NotTheEngine);
-    let down = stand_in(Does::Confirms);
+    let mut imposter = stand_in(Does::NotTheEngine);
+    let mut down = stand_in(Does::Confirms);
     down.engine
         .send_replace(EngineState::Down("it is starting".to_owned()));
-    let (at_another, at_none) = soon("the end of the tries", async {
+    let mut another_process = stand_in(Does::IsAnotherProcess);
+    let mut ended = stand_in(Does::HasEnded);
+    let (at_imposter, at_none, at_another, at_ended) = soon("the end of the tries", async {
         tokio::join!(
-            other.link.change(set("sttUrl", "a")),
+            imposter.link.change(set("sttUrl", "a")),
             down.link.change(set("sttUrl", "a")),
+            another_process.link.change(set("sttUrl", "a")),
+            ended.link.change(set("sttUrl", "a")),
         )
     })
     .await;
-    for why in [at_another, at_none] {
+    for why in [at_imposter, at_none, at_another, at_ended] {
         let why = why.expect_err("not sent");
         assert!(
             matches!(why, ChangeError::NotSaved(NotSaved::NotSaved)),
@@ -325,10 +371,20 @@ async fn nothing_is_sent_while_no_proven_engine_is_up() {
         );
         assert_eq!(why.to_string(), "The setting was not saved. Try again.");
     }
-    other
+    imposter
         .got
         .try_recv()
         .expect_err("it got the question and no more");
+    down.got.try_recv().expect_err("nothing reached it");
+    // Not even the question.
+    another_process
+        .got
+        .try_recv()
+        .expect_err("another process than the engine");
+    ended
+        .got
+        .try_recv()
+        .expect_err("its supervisor says it has ended");
 }
 
 /// The real engine, started by the supervisor on a home and a data folder of its own.
@@ -382,6 +438,7 @@ mod real {
     }
 
     impl Real {
+        #[expect(clippy::too_many_lines, reason = "one setup, read from top to bottom")]
         async fn start() -> Self {
             common::limit_run();
             let folder = Folder::new();
@@ -444,21 +501,25 @@ mod real {
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
             let (wanted, owners) = watch::channel(OwnerTable::embedded());
-            let (switch, _served) = OwnerSwitch::new(&data, owners);
+            let (mut switch, _served) = OwnerSwitch::new(&data, owners);
             let (state, seen) = watch::channel(EngineState::Down("it is starting".to_owned()));
             let (stop, stopped) = oneshot::channel();
-            let run = tokio::spawn(supervise(
-                command,
-                FirstStart::GiveUp,
-                what,
-                sockets,
-                Alone,
-                switch,
-                state,
-                async {
+            let run = tokio::spawn(async move {
+                let stop = async {
                     let _ = stopped.await;
-                },
-            ));
+                };
+                supervise(
+                    command,
+                    FirstStart::GiveUp,
+                    what,
+                    sockets,
+                    &mut Alone,
+                    &mut switch,
+                    state,
+                    stop,
+                )
+                .await
+            });
             let path = settings_file(&home, &repo(), |name| {
                 let value = &vars.iter().find(|(n, _)| *n == name)?.1;
                 Some(value.clone())

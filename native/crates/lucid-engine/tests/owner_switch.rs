@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, up};
-use lucid_base::common_lock::group_lock;
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{Block, CallError, InternalCalls};
 use lucid_engine::link::SocketFolder;
@@ -483,20 +483,31 @@ impl Front {
         self.until("the engine", up).await
     }
 
-    /// Who answers for the group `usage`.
-    async fn usage_by(&self) -> Owner {
+    /// Who answers for the group `usage`, from the moment the port listens: nobody while this program has not settled the
+    /// group or the engine that would answer is away.
+    async fn usage_answer(&self) -> Option<Owner> {
         let request = format!(
             "GET /api/usage HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
             self.addr
         );
         let (code, _, body) = connect_when_up(self.addr).await.ask(request).await;
-        assert_eq!(code, 200, "{}", self.log());
         let body: Value = serde_json::from_slice(&body).expect("JSON");
+        if code == 503 {
+            assert_eq!(body["code"], "engine_down", "{body}");
+            return None;
+        }
+        assert_eq!(code, 200, "{body} {}", self.log());
         if body["by"] == "typescript" {
-            return Owner::Typescript;
+            return Some(Owner::Typescript);
         }
         assert!(body["data"]["totals"].is_object(), "{body}");
-        Owner::Rust
+        Some(Owner::Rust)
+    }
+
+    /// Who answers for the group `usage`, once the engine is up.
+    async fn usage_by(&self) -> Owner {
+        let by = self.usage_answer().await;
+        by.unwrap_or_else(|| panic!("nobody answers: {}", self.log()))
     }
 
     /// Has it read its owners file again.
@@ -538,17 +549,45 @@ catch (e) { console.log(e.message); process.exit(1); }
 console.log("owns");
 "#;
 
-struct Alone {
+/// A TypeScript engine that has found `usage` free, at the moment in which it still holds the lock of its try, as one
+/// that stands still there does: it says `holding`, and `released` once a line has told it to go on. It owns the group
+/// from then on.
+const STALLED: &str = r#"
+const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
+const { groupLock } = await import(desktop + "/common_lock.ts");
+setTimeout(() => process.exit(0), 120_000); // for a test program that was killed
+const own = await groupLock(data, "alone-0", 0);
+const found = await groupLock(data, "usage", 0);
+console.log(own && found ? "holding" : "failed");
+process.stdin.once("data", () => { found.release(); console.log("released"); });
+"#;
+
+/// A TypeScript engine behind another front door, which owns every group and waits for them: it says `owns` once it has
+/// them.
+const WAITING: &str = r#"
+const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
+const owners = await import(desktop + "/engine_owners.ts");
+setTimeout(() => process.exit(0), 120_000); // for a test program that was killed
+const table = owners.readOwnerTable(desktop + "/..");
+owners.takeOwners(Object.fromEntries(JSON.parse(table).groups.map((g) => [g.name, "typescript"])), table);
+await owners.takeGroups(data, 9, 60_000);
+console.log("owns");
+"#;
+
+/// A bun script on the data folder that stands for a TypeScript engine, until it is killed.
+struct Script {
     child: Child,
     out: Lines<BufReader<ChildStdout>>,
 }
 
-impl Alone {
-    fn start(data: &Path) -> Self {
+impl Script {
+    fn start(data: &Path, script: &str) -> Self {
         let [_, _, _, desktop] = engine();
+        let script = format!("{script}\nsetInterval(() => {{}}, 1000);");
         let mut child = Command::new("bun")
-            .args(["-e", ALONE, &desktop])
+            .args(["-e", &script, &desktop])
             .env("LUCID_DATA_ROOT", data)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
@@ -557,15 +596,26 @@ impl Alone {
         Self { child, out }
     }
 
-    /// Its one line.
+    /// Its next line.
     async fn said(&mut self) -> String {
         let line = soon("the engine", self.out.next_line()).await;
         line.expect("it is read").expect("it says something")
     }
 
+    async fn go_on(&mut self) {
+        let input = self.child.stdin.as_mut().expect("piped");
+        input.write_all(b"go on\n").await.expect("it reads");
+    }
+
     async fn kill(&mut self) {
         self.child.kill().await.expect("it can be killed");
     }
+}
+
+/// A lock that this test holds, as another program would.
+fn held(data: &Path, group: &str) -> FileLock {
+    let lock = group_lock(data, group, Duration::ZERO).expect("a lock file");
+    lock.expect("it is free")
 }
 
 /// Until no engine behind a front door on one of `ports` runs.
@@ -649,7 +699,7 @@ async fn two_front_doors_started_at_once_both_own_usage() {
 #[tokio::test]
 async fn a_typescript_engine_that_runs_first_keeps_usage() {
     let data = Folder::new();
-    let mut alone = Alone::start(&data.0);
+    let mut alone = Script::start(&data.0, ALONE);
     assert_eq!(alone.said().await, "owns");
     let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     let log = front.up(1).await;
@@ -678,7 +728,7 @@ async fn a_typescript_engine_that_comes_second_does_not_start() {
     let data = Folder::new();
     let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     front.up(1).await;
-    let said = Alone::start(&data.0).said().await;
+    let said = Script::start(&data.0, ALONE).said().await;
     assert!(said.starts_with("another LUCID runs on "), "{said}");
     assert_eq!(front.usage_by().await, Owner::Rust);
     front.stop().await;
@@ -691,15 +741,21 @@ async fn a_typescript_engine_and_a_front_door_never_own_usage_together() {
     let port = free_port();
     let mut outcomes = std::collections::BTreeMap::new();
     for round in 0..16_u64 {
-        let mut alone = Alone::start(&data.0);
+        let mut alone = Script::start(&data.0, ALONE);
         // From beside the engine's look to long after it.
         tokio::time::sleep(Duration::from_millis(round * 8)).await;
         let mut front = Front::start(&data.0, "a", port, USAGE_IN_RUST).await;
+        // From the moment the port listens.
+        let mut answers = BTreeSet::new();
+        while !front.log().contains("the TypeScript engine is up") {
+            answers.insert(format!("{:?}", front.usage_answer().await));
+            tokio::time::sleep(AGAIN * 2).await;
+        }
         let owns = alone.said().await == "owns";
-        front.up(1).await;
         let by = front.usage_by().await;
+        answers.insert(format!("{:?}", Some(by)));
         if owns {
-            assert_eq!(by, Owner::Typescript, "{round}: {}", front.log());
+            assert!(!answers.contains("Some(Rust)"), "{round}: {}", front.log());
             assert!(free(&data.0, "usage"), "{round}");
         }
         *outcomes.entry((owns, format!("{by:?}"))).or_insert(0) += 1;
@@ -726,6 +782,122 @@ async fn a_front_door_that_cannot_take_another_group_still_shares_usage() {
     assert!(free(&data.0, "skills"), "it holds nothing of it");
     a.stop().await;
     b.stop().await;
+}
+
+/// The port listens before the groups are settled: what has state files is nobody's here until then.
+#[tokio::test]
+async fn nothing_of_a_group_is_answered_before_its_lock_is_held() {
+    let data = Folder::new();
+    let switching = held(&data.0, "owner-switch");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    assert_eq!(front.usage_answer().await, None, "{}", front.log());
+    drop(switching);
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Rust);
+    front.stop().await;
+}
+
+/// The other one holds a lock that looks like that of a front door for as long as it stands still.
+#[tokio::test]
+async fn a_typescript_probe_that_stands_still_is_not_taken_for_a_front_door() {
+    let data = Folder::new();
+    let mut engine = Script::start(&data.0, STALLED);
+    assert_eq!(engine.said().await, "holding");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    soon("the switch", async {
+        while free(&data.0, "owner-switch") {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    // Longer than the front door waits for one that only looks.
+    tokio::time::sleep(Duration::from_millis(330)).await;
+    engine.go_on().await;
+    assert_eq!(engine.said().await, "released");
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Typescript, "{}", front.log());
+    assert!(free(&data.0, "usage"));
+    front.stop().await;
+}
+
+/// A front door that stands still at any point of its start while the one that shares the group dies, and a TypeScript
+/// engine that waits for the group: the two never own it together.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sharer_that_dies_while_the_next_one_stands_still_leaves_one_owner() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let data = Folder::new();
+    let ports = [free_port(), free_port()];
+    let mut outcomes = std::collections::BTreeMap::new();
+    for round in 0..12_u64 {
+        let mut first = Front::start(&data.0, "a", ports[0], USAGE_IN_RUST).await;
+        first.up(1).await;
+        let mut engine = Script::start(&data.0, WAITING);
+        soon("the waiting engine", async {
+            while free(&data.0, "engine-9") {
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
+        let mut second = Front::start(&data.0, "b", ports[1], USAGE_IN_RUST).await;
+        tokio::time::sleep(Duration::from_millis(round * 10)).await;
+        let pid = second.child.id().map(u32::cast_signed);
+        let pid = pid.and_then(Pid::from_raw).expect("runs");
+        kill_process(pid, Signal::STOP).expect("our own child");
+        first.crash().await;
+        // Longer than its engine outlives it, and than the waiting one needs to see the group free.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        kill_process(pid, Signal::CONT).expect("our own child");
+        second.up(1).await;
+        let by = second.usage_by().await;
+        let owns = tokio::time::timeout(Duration::from_millis(200), engine.out.next_line());
+        let owns = owns.await.is_ok();
+        assert!(
+            !(owns && by == Owner::Rust),
+            "{round}: both own usage: {}",
+            second.log()
+        );
+        *outcomes.entry((owns, format!("{by:?}"))).or_insert(0) += 1;
+        second.stop().await;
+        engine.kill().await;
+        engines_gone(&data.0, &ports).await;
+    }
+    println!("(the waiting engine owns, the second front door's usage): {outcomes:?}");
+}
+
+/// The engine of a front door that was killed ends a moment after it, and holds its lock until then.
+#[tokio::test]
+async fn an_engine_of_this_port_that_still_ends_is_waited_for() {
+    let data = Folder::new();
+    let port = free_port();
+    let ending = held(&data.0, &format!("engine-{port}"));
+    let mut front = Front::start(&data.0, "a", port, USAGE_IN_RUST).await;
+    let waits = |log: &str| log.contains("waiting: ") || log.contains("is up");
+    let log = front.until("the wait", waits).await;
+    let named = "waiting: an earlier LUCID engine still uses the data folder";
+    assert!(log.contains(named), "{log}");
+    drop(ending);
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Rust);
+    front.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signal_to_end_is_heard_while_another_lucid_switches() {
+    let data = Folder::new();
+    let _switching = held(&data.0, "owner-switch");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    drop(connect_when_up(front.addr).await);
+    // It listens, and waits for the lock.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let told = std::time::Instant::now();
+    front.stop().await;
+    assert!(
+        told.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        told.elapsed()
+    );
 }
 
 /// As the app starts the program: it gives up when the engine does not come up, but not because of the owners.
@@ -796,7 +968,7 @@ impl Running {
         let port = listener.local_addr().expect("bound").port();
         let table = OwnerTable::embedded().with_owners(owners).expect("owners");
         let (want, wanted) = watch::channel(table);
-        let (switch, served) = OwnerSwitch::new(&data.0, wanted);
+        let (mut switch, served) = OwnerSwitch::new(&data.0, wanted);
         let (state, engine) = watch::channel(EngineState::Down("not yet".to_owned()));
         let front = FrontDoor::new(port, engine.clone(), served.clone(), Limits::default());
         tokio::spawn(front.serve(listener));
@@ -817,20 +989,24 @@ impl Running {
             folder: data.0.clone(),
         };
         let sockets = SocketFolder::new(&data.0, port).expect("a name");
-        let old = DataFolder::new(&data.0, port, "nonce");
+        let mut old = DataFolder::new(&data.0, port, "nonce");
         let (stop, stopped) = oneshot::channel::<()>();
-        let supervisor = tokio::spawn(supervise(
-            command,
-            FirstStart::Repeat,
-            what,
-            sockets,
-            old,
-            switch,
-            state,
-            async {
+        let supervisor = tokio::spawn(async move {
+            let stop = async {
                 let _ = stopped.await;
-            },
-        ));
+            };
+            supervise(
+                command,
+                FirstStart::Repeat,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await
+        });
         Self {
             want,
             served,

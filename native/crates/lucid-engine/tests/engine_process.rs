@@ -19,7 +19,7 @@ use common::{
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
 type Text = Arc<Mutex<Vec<u8>>>;
@@ -39,6 +39,8 @@ fn collect(mut from: impl AsyncRead + Unpin + Send + 'static) -> Text {
 struct Program {
     child: Child,
     addr: SocketAddr,
+    /// Standard input, once the start line is written.
+    input: Arc<Mutex<Option<ChildStdin>>>,
     out: Text,
     log: Text,
 }
@@ -137,16 +139,30 @@ impl Program {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = child.spawn().expect("starts");
-        if let (Some(line), Some(mut input)) = (line, child.stdin.take()) {
-            let line = format!("{line}\n");
-            tokio::spawn(async move { input.write_all(line.as_bytes()).await });
+        let input = Arc::<Mutex<Option<ChildStdin>>>::default();
+        if let (Some(line), Some(mut pipe)) = (line, child.stdin.take()) {
+            let (line, kept) = (format!("{line}\n"), Arc::clone(&input));
+            tokio::spawn(async move {
+                let _ = pipe.write_all(line.as_bytes()).await;
+                *kept.lock().await = Some(pipe);
+            });
         }
         Self {
             child,
             addr,
+            input,
             out: Text::default(),
             log: Text::default(),
         }
+    }
+
+    /// One more line on its standard input.
+    async fn tell(&self, line: &str) {
+        let mut input = self.input.lock().await;
+        let pipe = input.as_mut().expect("the start line is written");
+        pipe.write_all(format!("{line}\n").as_bytes())
+            .await
+            .expect("it reads");
     }
 
     /// Tells it to end, and waits for that.
@@ -1033,23 +1049,26 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
     }
 }
 
-/// A whisper-server it started ends with it. The server is a stand-in on a free port, so nothing that runs here is reaped.
+/// A stand-in whisper-server in `data`, which needs `ends` to end when asked and writes its process id into
+/// `data/server.pid`; its model in the home folder that [`Program`] gives it.
 #[cfg(unix)]
-#[tokio::test]
-async fn the_whisper_server_it_started_ends_with_it() {
+fn stand_in_server(data: &Path, ends: Duration) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
-    let data = Folder::new();
-    let whisper = data.0.join("home/.omp/whisper");
+    let whisper = data.join("home/.omp/whisper");
     std::fs::create_dir_all(&whisper).expect("made");
     std::fs::write(whisper.join("ggml-tiny.en.bin"), "w").expect("written");
-    let (script, pid_file) = (data.0.join("server.ts"), data.0.join("server.pid"));
+    let (script, pid_file) = (data.join("server.ts"), data.join("server.pid"));
+    let ends = ends.as_millis();
     std::fs::write(
         &script,
-        r#"const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-           Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json({ status: "ok" }) });"#,
+        format!(
+            r#"const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+               process.on("SIGTERM", () => setTimeout(() => process.exit(0), {ends}));
+               Bun.serve({{ hostname: "127.0.0.1", port, fetch: () => Response.json({{ status: "ok" }}) }});"#
+        ),
     )
     .expect("written");
-    let server = data.0.join("whisper-server");
+    let server = data.join("whisper-server");
     std::fs::write(
         &server,
         format!(
@@ -1061,6 +1080,42 @@ async fn the_whisper_server_it_started_ends_with_it() {
     .expect("written");
     std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755))
         .expect("made runnable");
+    server
+}
+
+/// `POST /api/whisper/start` with the token of [`LINE`]: the status and the body.
+async fn start_whisper(program: &Program) -> (u16, Vec<u8>) {
+    let mut client = connect_when_up(program.addr).await;
+    let (code, _, body) = soon(
+        "the start",
+        client.ask(format!(
+            "POST /api/whisper/start HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\
+             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+            program.addr
+        )),
+    )
+    .await;
+    (code, body)
+}
+
+/// The process id the stand-in server in `data` wrote.
+#[cfg(unix)]
+fn server_pid(data: &Path) -> rustix::process::Pid {
+    let pid = std::fs::read_to_string(data.join("server.pid")).expect("its process id");
+    rustix::process::Pid::from_raw(pid.trim().parse().expect("a number")).expect("a process id")
+}
+
+#[cfg(unix)]
+fn alive(pid: rustix::process::Pid) -> bool {
+    rustix::process::test_kill_process(pid).is_ok()
+}
+
+/// A whisper-server it started ends with it. The server is a stand-in on a free port, so nothing that runs here is reaped.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_whisper_server_it_started_ends_with_it() {
+    let data = Folder::new();
+    let server = stand_in_server(&data.0, Duration::ZERO);
     let owners = data.0.join("owners.json");
     std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
     let port = free_port().to_string();
@@ -1076,16 +1131,7 @@ async fn the_whisper_server_it_started_ends_with_it() {
     );
     program.until_up().await;
     let start = || async {
-        let mut client = connect_when_up(program.addr).await;
-        let (code, _, body) = soon(
-            "the start",
-            client.ask(format!(
-                "POST /api/whisper/start HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\
-                 Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-                program.addr
-            )),
-        )
-        .await;
+        let (code, body) = start_whisper(&program).await;
         assert_eq!(code, 200);
         serde_json::from_slice::<Value>(&body).expect("JSON")
     };
@@ -1103,25 +1149,148 @@ async fn the_whisper_server_it_started_ends_with_it() {
     std::fs::write(data.0.join("lucid-gui.json"), settings.to_string()).expect("written");
     let answer = start().await;
     assert_eq!(answer["ok"], Value::Bool(true), "{answer}");
-    let pid: i32 = std::fs::read_to_string(&pid_file)
-        .expect("the server says its process id")
-        .trim()
-        .parse()
-        .expect("a number");
-    let alive = || {
-        rustix::process::test_kill_process(
-            rustix::process::Pid::from_raw(pid).expect("a process id"),
-        )
-        .is_ok()
-    };
-    assert!(alive(), "the server runs");
+    let pid = server_pid(&data.0);
+    assert!(alive(pid), "the server runs");
     program.stop().await;
     soon("the end of the server", async {
-        while alive() {
+        while alive(pid) {
             tokio::time::sleep(AGAIN).await;
         }
     })
     .await;
+}
+
+/// Before the stand-in engine: it answers whether it is busy, so that a group can change its owner, and writes down
+/// whether the whisper-server of the last start still runs.
+const AT_START: &str = r#"
+{
+  const fs = require("node:fs");
+  const serve = Bun.serve;
+  Bun.serve = (o) => serve({ ...o, fetch: (req, server) => new URL(req.url).pathname === "/internal/busy"
+    ? Response.json({ ok: true, data: { busy: null } }) : o.fetch(req, server) });
+  const file = process.env.LUCID_DATA_ROOT + "/server.pid";
+  if (fs.existsSync(file)) {
+    let runs = true;
+    try { process.kill(Number(fs.readFileSync(file, "utf8")), 0); } catch { runs = false; }
+    fs.appendFileSync(process.env.LUCID_DATA_ROOT + "/at-start", runs ? "runs\n" : "gone\n");
+  }
+}
+"#;
+
+/// Waits for the end of the server, and fails when the lock of `voice` in `data` is free before that.
+#[cfg(unix)]
+async fn ends_with_the_group_locked(data: &Path, pid: rustix::process::Pid) {
+    soon("the end of the server", async {
+        loop {
+            let free = lucid_base::common_lock::group_lock(data, "voice", Duration::ZERO)
+                .expect("a lock")
+                .is_some();
+            // Looked at after the lock: a server that runs now ran when the lock was free.
+            if !alive(pid) {
+                return;
+            }
+            assert!(!free, "the group was let go of while its server ran");
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+}
+
+/// A server that needs a second to end is waited for, at a change of owner and at the end of the program: it is gone
+/// before the next engine starts, and until it is the group stays locked.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_ends_slowly_is_gone_before_the_group_is() {
+    let data = Folder::new();
+    let server = stand_in_server(&data.0, Duration::from_secs(1));
+    let port = free_port().to_string();
+    let settings = serde_json::json!({
+        "sttProvider": "whisper",
+        "sttUrl": format!("http://127.0.0.1:{port}"),
+    });
+    std::fs::write(data.0.join("lucid-gui.json"), settings.to_string()).expect("written");
+    let owners = data.0.join("owners.json");
+    let own = |owner: &str| {
+        std::fs::write(&owners, format!(r#"{{"voice":"{owner}"}}"#)).expect("written");
+    };
+    own("rust");
+    let env = [
+        ("LUCID_WHISPER_BIN", server.to_str().expect("UTF-8")),
+        ("LUCID_WHISPER_PORT", port.as_str()),
+    ];
+    let (watch, script) = (repo().join("desktop"), format!("{AT_START}{ENGINE}"));
+    let engine = ["bun", "-e", &script, watch.to_str().expect("UTF-8")];
+    let args = ["--owners", owners.to_str().expect("UTF-8")];
+    let mut program = Program::spawn(
+        free_port(),
+        &data.0,
+        &data.0,
+        &engine,
+        &env,
+        Some(LINE),
+        &args,
+    )
+    .read();
+    let with_owner = |owner: &'static str| {
+        let program = &program;
+        async move {
+            soon("the engine with the new owner", async {
+                while program.until_up().await.0["line"]["owners"]["voice"] != owner {
+                    tokio::time::sleep(AGAIN).await;
+                }
+            })
+            .await;
+        }
+    };
+    let start = || async {
+        let (code, body) = start_whisper(&program).await;
+        let answer: Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!((code, &answer["ok"]), (200, &Value::Bool(true)), "{answer}");
+        server_pid(&data.0)
+    };
+
+    with_owner("rust").await;
+    let pid = start().await;
+    own("typescript");
+    program.tell("owners").await;
+    ends_with_the_group_locked(&data.0, pid).await;
+    with_owner("typescript").await;
+    let seen = std::fs::read_to_string(data.0.join("at-start")).expect("written");
+    assert_eq!(seen, "gone\n", "what the next engine found");
+
+    own("rust");
+    program.tell("owners").await;
+    with_owner("rust").await;
+    let again = start().await;
+    assert_ne!(again, pid);
+    tokio::join!(program.stop(), ends_with_the_group_locked(&data.0, again));
+}
+
+/// Another LUCID holds this port and the group: a start reaches no server of this program.
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_starts_a_server_before_the_group_is_held() {
+    let data = Folder::new();
+    let server = stand_in_server(&data.0, Duration::ZERO);
+    let owners = data.0.join("owners.json");
+    std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
+    let port = free_port();
+    let _door = hold(&data.0, port);
+    let _voice = lucid_base::common_lock::group_lock(&data.0, "voice", Duration::ZERO)
+        .expect("a lock")
+        .expect("free");
+    let whisper_port = free_port().to_string();
+    let env = [
+        ("LUCID_WHISPER_BIN", server.to_str().expect("UTF-8")),
+        ("LUCID_WHISPER_PORT", whisper_port.as_str()),
+    ];
+    let watch = repo().join("desktop");
+    let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
+    let args = ["--owners", owners.to_str().expect("UTF-8")];
+    let program = Program::spawn(port, &data.0, &data.0, &engine, &env, Some(LINE), &args).read();
+    let (code, body) = start_whisper(&program).await;
+    assert_eq!(code, 503, "{}", String::from_utf8_lossy(&body));
+    assert!(!data.0.join("server.pid").exists(), "nothing was spawned");
 }
 
 /// The dictation port another LUCID has: the server of this program's `voice` is on the port its engine was given, and

@@ -51,14 +51,9 @@ pub trait OldEngine: Send {
         Vec::new()
     }
 
-    /// An engine is about to start with the owners in `owners` and the variables of [`Self::not_shared`] in `apart`. It
-    /// starts when this has returned.
-    fn starting(
-        &mut self,
-        owners: &OwnerTable,
-        apart: &[(&'static str, String)],
-    ) -> impl Future<Output = ()> + Send {
-        let _ = (owners, apart);
+    /// An engine is about to start with the owners in `owners`. It starts when this has returned.
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let _ = owners;
         std::future::ready(())
     }
 
@@ -140,6 +135,21 @@ impl DataFolder {
         self
     }
 
+    /// The port for the dictation server when another LUCID has the usual one. Asked for once.
+    fn dictation_port(&mut self) -> Option<u16> {
+        if self.whisper.is_none() && self.whisper_port.is_none() {
+            let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
+            let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
+            // One for each user, whatever the data folder is.
+            let user = std::env::home_dir().map(|home| home.join(".omp"));
+            self.whisper = user.and_then(|user| take(&user, &format!("whisper-{port}")));
+            if self.whisper.is_none() {
+                self.whisper_port = free_port().ok();
+            }
+        }
+        self.whisper_port
+    }
+
     fn reason(&self, why: &str) -> String {
         format!("{why} the data folder {}", self.folder.display())
     }
@@ -189,6 +199,18 @@ impl OldEngine for DataFolder {
             }
         }
         let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
+        // The engine of a front door that was killed ends a moment after it, and holds the lock of its port until then
+        // (`takeGroups`). With the front door's lock here, such an engine is nobody's.
+        let engine = format!("engine-{}", self.public_port);
+        match group_lock(&self.folder, &engine, Duration::ZERO) {
+            Ok(Some(_free)) => {}
+            Ok(None) => return old("an earlier LUCID engine still uses"),
+            Err(e) => {
+                let folder = self.folder.display();
+                let why = format!("the data folder {folder} cannot be locked ({e})");
+                return Some(InTheWay::Unusable(why));
+            }
+        }
         let note = match std::fs::read(self.note()) {
             Ok(note) => note,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
@@ -221,35 +243,18 @@ impl OldEngine for DataFolder {
             // The engine's own switch: its agents then end with it.
             env.push(("LUCID_LANE_HOLDERS", "0".to_owned()));
         }
-        let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
-        let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
-        // One for each user, whatever the data folder is.
-        let user = std::env::home_dir().map(|home| home.join(".omp"));
-        let group = format!("whisper-{port}");
-        if self.whisper.is_none() && self.whisper_port.is_none() {
-            self.whisper = user.and_then(|user| take(&user, &group));
-            if self.whisper.is_none() {
-                self.whisper_port = free_port().ok();
-            }
-        }
-        if let Some(port) = self.whisper_port {
+        if let Some(port) = self.dictation_port() {
             env.push((PORT, port.to_string()));
         }
         env
     }
 
-    fn starting(
-        &mut self,
-        owners: &OwnerTable,
-        apart: &[(&'static str, String)],
-    ) -> impl Future<Output = ()> + Send {
-        let voice = self.voice.clone();
-        let owners = owners.clone();
-        let port = apart.iter().find(|(name, _)| *name == PORT);
-        let port = port.map(|(_, port)| port.clone());
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let port = self.dictation_port();
+        let (voice, owners) = (self.voice.clone(), owners.clone());
         async move {
             if let Some(voice) = voice {
-                voice.engine_starts(&owners, port.as_deref()).await;
+                voice.engine_starts(&owners, port).await;
             }
         }
     }
