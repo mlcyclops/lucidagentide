@@ -3,7 +3,7 @@
 
 //! Lane preview snapshots on a lane card and the Goal panel's scheduled automations.
 
-pub(super) mod automations;
+pub(crate) mod automations;
 pub mod lane_shots;
 mod strip;
 
