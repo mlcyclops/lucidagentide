@@ -8,79 +8,24 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 300 bun native/crates/lucid-engine/tests/real_usage.ts BINARY'
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
-import { handoffLine } from "../../../../desktop/engine_handoff.ts";
-import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { check, lucid, REPO, until, type Door } from "./real_common.ts";
 
-const REPO = join(import.meta.dir, "..", "..", "..", "..");
-const BINARY = process.argv[2];
-if (!BINARY) throw new Error("usage: bun real_usage.ts <lucid-engine-rs>");
 const DATABASE = join(REPO, "agent_obs.duckdb");
 if (existsSync(DATABASE)) throw new Error(`run it from a checkout without ${DATABASE}`);
-const UI = "ui".padEnd(64, "0");
-const check = (what: string, ok: unknown, detail: unknown = ""): void => {
-  if (!ok) throw new Error(`FAIL: ${what} ${JSON.stringify(detail)}`);
-  console.log(`  ok  ${what}`);
-};
-const until = async <T>(what: string, probe: () => Promise<T>): Promise<NonNullable<T>> => {
-  for (const end = Date.now() + 60_000; Date.now() < end; await Bun.sleep(100)) {
-    const v = await probe().catch(() => null);
-    if (v) return v;
-  }
-  throw new Error(`timed out waiting for ${what}`);
-};
-
-const root = mkdtempSync(join(tmpdir(), "lucid-usage-"));
-const [data, home, ws, bin] = ["data", "home", join("home", "ws"), "bin"].map((d) => { const p = join(root, d); mkdirSync(p, { recursive: true }); return p; }) as [string, string, string, string];
-const settings = join(data, "gui.json");
-writeFileSync(settings, JSON.stringify({ workspace: ws }));
+/** Every start of the agent writes its environment down, which has the address it reports to. */
+const L = await lucid((root) => `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify(process.env));`);
+const { root, home, ws, ask, reply } = L;
 writeFileSync(join(ws, "a.txt"), "one\ntwo\n");
 for (const args of [["init", "-q"], ["add", "a.txt"], ["commit", "-qm", "a"]]) {
   check(`git ${args[0]}`, Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: ws }).success);
 }
-const omp = buildFakeOmp(join(root, "shim"), REPO, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify(process.env));`);
-writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
-const env: Record<string, string> = {};
-for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
-Object.assign(env, isolatedHome(home), {
-  LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
-  LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
-});
-const probe = createServer();
-const listening = Promise.withResolvers<void>();
-probe.listen(0, "127.0.0.1", listening.resolve);
-await listening.promise;
-const port = (probe.address() as AddressInfo).port;
-probe.close();
 
-const owners = join(root, "owners.json");
-type Door = Bun.Subprocess<"pipe", "ignore", Bun.BunFile>;
-/** A front door that names no owner: the built-in table. */
-const start = async (): Promise<Door> => {
-  writeFileSync(owners, "{}");
-  const door: Door = Bun.spawn([BINARY, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(join(root, "log")) });
-  door.stdin.write(handoffLine({ mainToken: UI }));
-  await door.stdin.flush();
-  await until("the engine", async () => (await ask("GET", "/api/health")).ok);
-  return door;
-};
-const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
-  fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
-interface Reply<T> { by: "rust" | "typescript"; data: T }
 interface Usage { totals: { tokens: number }; files: number }
 interface Activity { countedAt: string; workspaces: { added: number }[] }
 interface Memory { session: { model: string } | null }
 interface Meter { providers: { provider: string }[] }
-/** A request of the group. The front door sets no date on an answer of its own, the engine does. */
-const reply = async <T>(path: string, method = "GET", body?: unknown): Promise<Reply<T>> => {
-  const r = await ask(method, path, body);
-  const parsed = await r.json() as { ok: boolean; data: T }; // the engine's own answer; each check reads it
-  if (r.status !== 200 || !parsed.ok) throw new Error(`FAIL: ${method} ${path} ${r.status} ${JSON.stringify(parsed)}`);
-  return { by: r.headers.has("date") ? "typescript" : "rust", data: parsed.data };
-};
 
 const omps = join(home, ".omp", "agent");
 const sessions = join(omps, "sessions", "w");
@@ -99,11 +44,10 @@ const forget = (name: string): void => {
 const [ledger, activity] = ["lucid-usage-ledger.json", "lucid-code-activity.json"].map((f) => join(omps, f)) as [string, string];
 const state = (): string => JSON.stringify([ledger, activity].map((f) => { const s = statSync(f); return [s.ino, s.mtimeMs, readFileSync(f, "utf8")]; }));
 
-let door: Door | undefined;
-try {
+await L.run(async () => {
   session("a", ws, 7);
   session("m", REPO, 5);
-  door = await start();
+  let door: Door = await L.start();
   check("a chat", (await (await ask("POST", "/api/chat", { text: "hello" })).text()).includes('"done"'));
 
   console.log("\nevery route of the group, through the public port");
@@ -137,8 +81,7 @@ try {
   check("the agent's report is taken by the engine", sent.status === 200 && sent.headers.has("date") && taken.includes('"recorded":true'), taken);
   const after = await reply<Meter>("/api/usage/limits");
   check("and arrives in /api/usage/limits", after.by === "rust" && after.data.providers[0]?.provider === "anthropic" && JSON.stringify(after.data).includes('"percent":90'), after);
-  const socket = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8")).socket as string;
-  const direct = await fetch("http://127.0.0.1/api/usage", { unix: socket, headers: { host: `127.0.0.1:${port}`, "x-lucid-token": UI } });
+  const direct = await L.direct("/api/usage");
   check("the engine itself refuses the group", direct.status === 409 && (await direct.text()).includes('"not_owner"'));
 
   console.log("\na session written meanwhile, and one writer");
@@ -155,9 +98,7 @@ try {
 
   console.log("\nthe way to the TypeScript engine");
   forget("a");
-  writeFileSync(owners, JSON.stringify({ usage: "typescript" }));
-  door.stdin.write("owners\n");
-  await door.stdin.flush();
+  await L.give(door, { usage: "typescript" });
   const back = await until("the engine to answer", async () => { const r = await reply<Usage>("/api/usage"); return r.by === "typescript" ? r : null; });
   check("it reads the ledger the front door wrote", back.data.totals.tokens === 113, back.data.totals);
   check("and writes it", readFileSync(ledger, "utf8").includes("claude-z"));
@@ -167,22 +108,12 @@ try {
   check("and counts and writes them", recounted.by === "typescript" && readFileSync(activity, "utf8").includes(recounted.data.countedAt), recounted);
 
   console.log("\nand back");
-  door.kill("SIGTERM");
-  check("it ends well", (await door.exited) === 0);
+  await L.stop(door);
   forget("b");
-  door = await start();
+  door = await L.start();
   const again = await reply<Usage>("/api/usage");
   check("the front door reads the ledger the engine wrote", again.by === "rust" && again.data.totals.tokens === 113, again.data.totals);
   const counts = await reply<Activity>("/api/code-activity");
   check("and its counts", counts.by === "rust" && counts.data.countedAt === recounted.data.countedAt, counts);
-  door.kill("SIGTERM");
-  check("it ends well", (await door.exited) === 0);
-  console.log("\nall passed");
-} catch (e) {
-  console.error(readFileSync(join(root, "log"), "utf8").slice(-4000));
-  throw e;
-} finally {
-  door?.kill("SIGKILL");
-  await door?.exited;
-  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-}
+  await L.stop(door);
+});

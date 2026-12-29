@@ -116,7 +116,7 @@
     {
       "name": "incidents",
       "step": 1,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "GET /api/incidents",
         "GET /api/incidents/report",
