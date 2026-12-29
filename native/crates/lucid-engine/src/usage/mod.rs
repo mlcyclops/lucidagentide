@@ -18,7 +18,7 @@ mod activity;
 mod budgets;
 #[cfg(test)]
 mod differential;
-mod git_exe;
+pub(crate) mod git_exe;
 mod js;
 mod ledger;
 mod memory;

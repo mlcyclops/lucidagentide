@@ -28,6 +28,7 @@ use tokio::time::{Instant, timeout};
 use super::{Answer, Reports, internal_error, json, posted, sorted};
 use crate::internal::{CallError, ReachoutKind};
 use crate::log::log;
+use crate::usage::git_exe;
 
 /// How long the engine may take to name the saved keys.
 const NAMES_WAIT: Duration = Duration::from_secs(30);
@@ -84,17 +85,6 @@ impl Host<'_> {
             data_root: self.data_root(),
         })
     }
-
-    fn program(&self, name: &str) -> Option<PathBuf> {
-        let platform = if cfg!(windows) {
-            "win32"
-        } else if cfg!(target_os = "macos") {
-            "darwin"
-        } else {
-            "linux"
-        };
-        program_path(name, &self.reports.config.env, platform, is_executable).map(PathBuf::from)
-    }
 }
 
 /// The strings of the list `key`.
@@ -110,11 +100,19 @@ fn strings(settings: &Object, key: &str) -> Vec<String> {
 
 impl ReportHost for Host<'_> {
     fn git(&self) -> Option<PathBuf> {
-        self.program(if cfg!(windows) { "git.exe" } else { "git" })
+        git_exe::find(&self.reports.config.env).map(PathBuf::from)
     }
 
     fn gh(&self) -> Option<PathBuf> {
-        self.program(if cfg!(windows) { "gh.exe" } else { "gh" })
+        let platform = if cfg!(windows) {
+            "win32"
+        } else if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        };
+        let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+        program_path(name, &self.reports.config.env, platform, is_executable).map(PathBuf::from)
     }
 
     fn current_workspace(&self) -> String {

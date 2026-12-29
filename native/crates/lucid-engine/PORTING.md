@@ -14,12 +14,14 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `7631a99da3b08e3710e516b43d9d8ccc9e5abfba` | `e9cd8d82` |
 | `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
 | `desktop/settings_store.ts` (`settingsFile`) | `c4ed1314673dcfa6d0ba36cad736141d93b5bd7a` | `c7fbd4fe` |
+| `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `7af581236c76dbd732081426bc68ffa4b1c55a30` | `c7fbd4fe` |
+| `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
+| `desktop/lean_start.ts` (the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
 | TypeScript source | |
 |---|---|
-| `desktop/dev.ts` | not ported as a module: `src/usage/`, `src/voice/`, `src/skills/` and `src/reports/` answer their groups' routes only, the rest is passed on |
 | `desktop/collab/host.ts` | not ported: `src/skills/host.rs` is new code that shares the name |
 | `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it |
 | `desktop/parent_watch.ts` | not ported here: `src/parent.rs` calls the rule in `lucid_base::parent_watch` |

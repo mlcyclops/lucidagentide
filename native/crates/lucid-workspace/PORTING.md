@@ -363,6 +363,6 @@ Other differences:
 - Log gaps of several branches come in the order of the branches (TS: as the calls end).
 - A copy another LUCID uses for 60 s is a fetch reason (`LUCID could not keep its copy: another LUCID is using it`) and, as with any copy that cannot be kept, the fetch is audited as failed.
 - `gh` output is cut off at 16 MiB.
-- Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
+- The default `ReportHost::git` searches PATH only. Git for Windows outside PATH (`gitExe` of `harness/runs/sandbox_exec.ts`) is ported in `lucid-engine` (`src/usage/git_exe.rs`), whose host of the report routes takes it from there.
 
 Untested: every `cfg(windows)` path. The tests with a fake `gh` or `ssh` run on unix only.
