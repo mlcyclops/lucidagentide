@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readDiscovery } from "./engine_discovery.ts";
+import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.ts";
 import { SETTINGS_OWNER_DOWN, SETTINGS_TOKEN_HEADER } from "./settings_path.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -32,7 +32,7 @@ async function boot(name: string, more: Record<string, string>): Promise<Engine>
   const text = new TextDecoder();
   for await (const c of proc.stdout) { out += text.decode(c, { stream: true }); if (/→ http:\/\/localhost:\d+\n/.test(out)) break; }
   const port = Number(/→ http:\/\/localhost:(\d+)\n/.exec(out)?.[1]);
-  const token = readDiscovery(join(data, `engine-discovery-${port}.json`))?.token;
+  const token = readDiscovery(discoveryPath(discoveryDir({ LUCID_DATA_ROOT: data }, home), port))?.token;
   if (!token) throw new Error(`engine ${name} did not come up: ${out}`);
   const e = { proc, port, token };
   engines.push(e);

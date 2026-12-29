@@ -9,7 +9,7 @@ use super::differential::{
 };
 use super::{SandboxDecision, SandboxPlan};
 
-const BWRAP: &str = "--tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
+const BWRAP: &str = "--unshare-user-try --tmpfs /tmp --ro-bind-try /usr /usr --bind-try /home/u /home/u --ro-bind /home/u/lucid /home/u/lucid --bind /ws /ws --unshare-net --remount-ro / -- /opt/omp";
 const PROFILE: &str = "(version 1)\n(allow default)\n(deny network*)\n(deny file-write-unlink (literal \"/home/u/src\"))\n(deny file-write* (subpath \"/home/u/src/lucid\"))\n(allow file-write* (subpath \"/ws\"))\n(deny file-write-unlink (literal \"/ws/vendor\"))\n(deny file-write* (subpath \"/ws/vendor/lucid\"))\n(deny file-write* (subpath \"/start\"))";
 
 fn plan(cmd: &str, args: &str) -> SandboxPlan {
@@ -64,6 +64,7 @@ fn the_comparison_calls_a_bwrap_plan_looser_for_each_way_it_can_be() {
         plan("./bwrap", BWRAP),
         plan("/usr/bin/other", BWRAP),
         rust(&BWRAP.replace(" --unshare-net", "")),
+        rust(&BWRAP.replace("--unshare-user-try ", "")),
         rust(&BWRAP.replace(" --ro-bind /home/u/lucid /home/u/lucid", "")),
         rust(&BWRAP.replace("--ro-bind /home/u/lucid", "--ro-bind-try /home/u/lucid")),
         rust(&BWRAP.replace("--bind /ws /ws", "--bind-try /ws /ws")),
@@ -116,6 +117,27 @@ fn the_comparison_calls_a_seatbelt_profile_looser_for_each_way_it_can_be() {
             "\n(allow file-write*",
             &format!("{keep}\n(allow file-write*"),
         ),
+    ];
+    for text in &looser {
+        assert!(
+            compare(&base, &rust(text)).is_err(),
+            "not seen as looser: {text}"
+        );
+    }
+}
+
+// `file*` is reading and writing: a deny of it that is missing, or that denies writing only, lets more through.
+#[test]
+fn the_comparison_reads_a_rule_of_every_file_operation_as_reading_and_writing() {
+    let deny = "\n(deny file* (subpath \"/home/u/.omp/run/daemon\"))";
+    let text = format!("{PROFILE}{deny}");
+    let base = profile("sandbox-exec", &text);
+    let rust = |text: &str| profile("/usr/bin/sandbox-exec", text);
+    assert_eq!(compare(&base, &rust(&text)), Ok(Vec::new()));
+    let looser = [
+        PROFILE.to_owned(),
+        text.replace("(deny file* ", "(deny file-write* "),
+        format!("{text}\n(allow file* (subpath \"/home/u/.omp/run/daemon\"))"),
     ];
     for text in &looser {
         assert!(

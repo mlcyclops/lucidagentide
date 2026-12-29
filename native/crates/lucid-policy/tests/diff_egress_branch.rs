@@ -228,7 +228,7 @@ fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() 
     );
     assert!(tally.wrong.is_empty(), "{}", Tally::shown(&tally.wrong));
     // The numbers of the fixture as generated: a change in either side's rules shows here.
-    assert_eq!(tally.counts(), (83_538, 45_743, 18_348, 0));
+    assert_eq!(tally.counts(), (83_538, 45_851, 18_248, 0));
 }
 
 /// The test above can fail: with the rules of this crate alone the same grid has targets the TypeScript refuses.
@@ -236,7 +236,7 @@ fn no_target_the_typescript_refuses_is_allowed_and_an_allow_is_the_same_allow() 
 fn without_the_gate_of_the_session_tools_the_grid_has_looser_cases() {
     assert_eq!(
         grid("egress-ungated", Rules::CrateAlone).counts(),
-        (83_538, 44_422, 18_149, 973)
+        (83_538, 44_482, 18_049, 1_021)
     );
 }
 

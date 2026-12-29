@@ -30,13 +30,13 @@ use std::time::{Duration, Instant};
 use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
-    EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prune_stale_discovery,
-    unread_discoveries, verify_discovery,
+    EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prepare_discovery_dir,
+    prune_stale_discovery, unread_discoveries, verify_discovery,
 };
 use serde_json::Value;
 
 use crate::data_root::{
-    dirs_on_disk, engine_root_on_disk, host_platform, relative_value, root_on_disk,
+    engine_root_on_disk, host_platform, relative_value, root_on_disk, token_dirs,
 };
 use crate::job::{CLIENT, SpawnPlan, engine_spawn_here};
 use crate::loopback::{Reply, Request, exchange, redirect_target, send};
@@ -982,9 +982,10 @@ const NOTHING_TO_START: &str =
 /// What helps when an own engine cannot be started or does not come up.
 const WAYS_OUT: &str = "; set LUCID_BUN_BIN to the absolute path of a Bun";
 
-/// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
-/// from `repo` when none answers. `home` is the user's home folder. For a session that wants the engine
-/// only ([`engine_off`]).
+/// [`attach_engine`] on this machine: the engines of every data folder, each found in its token folder
+/// ([`token_dirs`]), and a headless engine started from `repo` when none answers and it can publish its
+/// file there. `home` is the user's home folder. For a session that wants the engine only
+/// ([`engine_off`]).
 ///
 /// # Errors
 /// As [`attach_engine`], when a data folder is named without a full path
@@ -1002,7 +1003,7 @@ pub fn attach_here(
             "{what} has no full path, so a running engine cannot be looked for; give it a full path"
         )));
     }
-    let roots = dirs_on_disk(env, home);
+    let roots = token_dirs(env, home);
     // Why the started engine may not be joined. No session starts then, whatever the attach says.
     let refused = RefCell::new(None);
     // The TypeScript starts its engine here, so a session that cannot start one does not start.
@@ -1014,13 +1015,17 @@ pub fn attach_here(
         let plan = engine_spawn_here(env, repo)
             .ok_or_else(|| cannot(format!("{NOTHING_TO_START}{WAYS_OUT}")))?;
         let root = engine_root_on_disk(env, home);
-        // The started engine publishes in its data root: the one given here, else the one it has.
-        let dir = root.clone().or_else(|| root_on_disk(env, home));
-        let dir = dir.ok_or_else(|| {
+        // The started engine publishes for its data root: the one given here, else the one it has.
+        let data = root.clone().or_else(|| root_on_disk(env, home));
+        let data = data.ok_or_else(|| {
             cannot("no engine is started: the data folder has no full path".to_owned())
         })?;
+        // The engine ends when it cannot publish its file, so none is started where it could not. The
+        // session starts without its tools, as with the TypeScript, whose engine exits there.
+        let dir = prepare_discovery_dir(Some(&data), Path::new(home))
+            .map_err(|e| format!("no engine is started: {e}"))?;
         let env = headless_env(env, root.as_deref());
-        match start_engine(&plan, &env, &dir, START_WAIT) {
+        match start_engine(&plan, &env, &dir.to_string_lossy(), START_WAIT) {
             Ok(at) => Ok(Some(at)),
             Err(Stop::Without(why)) => Err(why),
             Err(Stop::Refuse(why)) => Err(cannot(why)),

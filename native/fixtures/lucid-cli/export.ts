@@ -9,18 +9,24 @@
 // Run: ~/.bun/bin/bun native/fixtures/lucid-cli/export.ts
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { discoveryDir } from "../../../desktop/engine_discovery.ts";
 import { MASTER_APPENDED_POLICY, cliMasterSession } from "../../../desktop/master_extensions.ts";
 import { partLabel, protectionRefusal } from "../../../harness/omp/protection_refusal.ts";
 import { AGENT_SESSION, chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION, TERMINAL_SESSION } from "../../../harness/launcher/omp_start.ts";
-import { tuiEngineWanted } from "../../../harness/launcher/tui_attach.ts";
+import { attachEngine, tuiEngineWanted } from "../../../harness/launcher/tui_attach.ts";
 import { NoopBackend } from "../../../harness/runs/sandbox_exec.ts";
 
 const here = import.meta.dir;
 const repo = join(here, "..", "..", "..");
 const launcher = join(repo, "harness", "launcher", "lucid_acp.ts");
 const session = join(here, "session.jsonl");
+/** The desktop app's folder name, and an engine's token file: engine.json. */
+const ide = "lucidagentide-desktop";
+const disc = { v: 1, pid: process.pid, port: 5999, nonce: "n".repeat(32), version: "test", flavor: "lucid", startedAt: "2026-01-01T00:00:00.000Z", token: "ui-token" };
 
 const GOOD = '{"id":"s1","findings":[],"scanner_version":"1"}';
 /** One line a sidecar writes, by name. The TypeScript's verdict for each comes from `lucid check` itself. */
@@ -260,6 +266,10 @@ async function pure(bare: string, fake: string): Promise<void> {
 
 if (process.argv[2] === "pure") {
   await pure(process.argv[3]!, process.argv[4]!);
+  process.exit(0);
+}
+if (process.argv[2] === "folders") {
+  process.stdout.write(JSON.stringify(await engineFolders()));
   process.exit(0);
 }
 
@@ -686,7 +696,6 @@ import { parseEnv } from "node:util";
 // engine.json: what the engine attach, `job wake` and the data root lookup of the TypeScript give for fixed inputs
 // (harness/launcher/tui_attach.ts, job_cli.ts, herd_cli.ts). No engine runs: `fetch` is a function here.
 {
-  const { attachEngine } = await import("../../../harness/launcher/tui_attach.ts");
   const { JOB_HELP, parseJobArgv, runJobCli, wakeDataRoot, wakeDiscoveryDirs } = await import("../../../harness/launcher/job_cli.ts");
   const { herdDataRoot } = await import("../../../harness/launcher/herd_cli.ts");
   type Json = Record<string, unknown>;
@@ -696,7 +705,6 @@ import { parseEnv } from "node:util";
     [], ["wake"], ["wake", ""], ["wake", "-x"], ["list", "job_a"], ["wake", "j", "--trigger"], ["wake", "j", "extra"],
   ].map((argv) => ({ argv, parsed: parseJobArgv(argv) }));
 
-  const ide = "lucidagentide-desktop";
   const roots = [
     { env: {}, platform: "linux", home: "/home/u", present: [], names: [] },
     { env: {}, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
@@ -726,7 +734,6 @@ import { parseEnv } from "node:util";
     };
   });
 
-  const disc = { v: 1, pid: process.pid, port: 5999, nonce: "n".repeat(32), version: "test", flavor: "lucid", startedAt: "2026-01-01T00:00:00.000Z", token: "ui-token" };
   const vars = { LUCID_LANE_CHANNEL: "ab".repeat(32), LUCID_INTERJECT_TARGET: "cli-abc123" };
   const caps = (browser: boolean) => ({ browser, secretIntake: browser, creator: false, codeGraphAgent: true });
   const attach = [];
@@ -817,8 +824,6 @@ import { parseEnv } from "node:util";
   // Replies byte for byte (each character one byte) from a socket on 127.0.0.1, read by the `fetch` of this Bun: whether
   // the health check proves the engine, the attach is taken and the job counts as woken.
   const { verifyDiscovery } = await import("../../../desktop/engine_discovery.ts");
-  const { createServer } = await import("node:net");
-  const { gzipSync } = await import("node:zlib");
   const body = JSON.stringify({ ok: true, nonce: disc.nonce, clientId: "cli-abc123", env: {}, capabilities: {} });
   const length = `Content-Length: ${body.length}\r\n`;
   const reply = (headers = length, status = "HTTP/1.1 200 OK", rest = body) => `${status}\r\n${headers}\r\n${rest}`;
@@ -1037,8 +1042,22 @@ import { parseEnv } from "node:util";
     paths.push({ name, current, earlier, attached: r ? r.env : null });
   }
 
-  // Engines in data folders, the newer file of a folder first: which one the TypeScript's search and attach end at.
-  // Each engine names its folder in the session's variables.
+  // findEngine reads the token folders under the home folder of its process, and Bun keeps the one it started with: the
+  // cases with engines in data folders run in a process of their own, with a scratch home folder.
+  const home = mkdtempSync(join(tmpdir(), "lucid-cli-export-engines-"));
+  const child = spawnSync(process.execPath, [import.meta.path, "folders"], { env: { ...process.env, HOME: home }, cwd: here });
+  rmSync(home, { recursive: true, force: true });
+  if (child.status !== 0) throw new Error(`export.ts folders: exit ${child.status}\n${child.stderr}`);
+  const folders = JSON.parse(child.stdout.toString());
+
+  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch, paths, folders }, null, 2)}\n`);
+}
+
+// Engines in data folders, the newer file of a folder first: which one the TypeScript's search and attach end at.
+// Each engine names its folder in the session's variables. The token folders are the ones under HOME.
+async function engineFolders(): Promise<unknown[]> {
+  const home = process.env.HOME!;
+  // Not a static import: the hub loads the launcher, which makes LUCID's start folder (see argv.json below).
   const { findEngine } = await import("../../../harness/launcher/hub_tui.ts");
   const ended = Bun.spawn(["true"]);
   await ended.exited;
@@ -1072,9 +1091,11 @@ import { parseEnv } from "node:util";
     const servers: { close: () => void }[] = [];
     const dirs = [];
     for (const [folder, files] of row.entries()) {
-      const dir = join(scratch, `folders-${n}`, String(folder));
+      const dir = join(home, `folders-${n}`, String(folder));
       mkdirSync(dir, { recursive: true });
       dirs.push(dir);
+      const tokens = discoveryDir({ LUCID_DATA_ROOT: dir });
+      mkdirSync(tokens, { recursive: true, mode: 0o700 });
       for (const [at, kind] of files.entries()) {
         const health = JSON.stringify({ ok: true, nonce: disc.nonce });
         const server = createServer((socket) => {
@@ -1112,7 +1133,7 @@ import { parseEnv } from "node:util";
         const file = JSON.stringify({ ...disc, port, pid: gone ? ended.pid : process.pid, startedAt: kind === "undated" ? "~" : `2026-01-0${9 - at}T00:00:00.000Z` });
         const more: Record<string, string> = { "big number": "1e999", deep: `${"[".repeat(200)}${"]".repeat(200)}`, long: `"${"y".repeat(65536)}"` };
         const extra = more[kind];
-        writeFileSync(join(dir, `engine-discovery-${port}.json`),
+        writeFileSync(join(tokens, `engine-discovery-${port}.json`),
           kind === "braces file" ? "{x}"
             : extra ? `${file.slice(0, -1)},"x":${extra}}`
             : kind === "wide pid" ? file.replace(`"pid":${process.pid}`, `"pid":4294967297`)
@@ -1120,16 +1141,16 @@ import { parseEnv } from "node:util";
       }
     }
     // The wake folders of this environment are the data root, then the app's: the search gets this row's in turn.
-    const app = join(scratch, "folders-config");
+    const app = join(home, "folders-config");
     mkdirSync(join(app, ide), { recursive: true });
     let looked = 0;
     const r = await attachEngine({
-      env: { HOME: scratch, LUCID_DATA_ROOT: scratch, XDG_CONFIG_HOME: app }, pid: 4242, stderr: () => {}, spawnEngine: async () => null,
+      env: { HOME: home, LUCID_DATA_ROOT: home, XDG_CONFIG_HOME: app }, pid: 4242, stderr: () => {}, spawnEngine: async () => null,
       find: async () => (looked < dirs.length ? findEngine({ LUCID_DATA_ROOT: dirs[looked++] }) : null),
     });
     for (const server of servers) server.close();
     folders.push({ name, folders: row, attached: r ? r.env : null });
   }
 
-  writeFileSync(join(out, "engine.json"), `${JSON.stringify({ jobHelp: JOB_HELP, jobArgv, roots, attach, job, raw, watch, paths, folders }, null, 2)}\n`);
+  return folders;
 }

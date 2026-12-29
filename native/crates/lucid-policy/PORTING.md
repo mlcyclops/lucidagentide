@@ -22,8 +22,8 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | env_names | desktop/env_name_policy.ts | 5465aefcb3ace46b11224c652e093f4b0c8274c0 |
 | exec_policy | desktop/exec_policy.ts | 74e11a5c12593d1c4165f6eefb07ebe1824870c9 |
 | command_words | desktop/command_words.ts | 7de16bd36b1af6edcedfa1ca89b67e5848cf739b |
-| egress_proxy (`ensure_egress_proxy`, `decision-error`, `decide_for_child`), this branch | harness/runs/egress_proxy.ts | 130308c6deff2523446ea0d086b016e24efed94d |
-| egress_proxy (`decide_for_child`), this branch | desktop/egress_policy.ts | ca1dadc088809843715464088a73ddd1b6ce5d8e |
+| egress_proxy (`ensure_egress_proxy`, `decision-error`, `decide_for_child`), this branch | harness/runs/egress_proxy.ts | 57fc481d49c208474145e8867400b59778d87888 |
+| egress_proxy (`decide_for_child`), this branch | desktop/egress_policy.ts | 746ff56581efa61f82ddb7b6532ca0a9b76e2f44 |
 | egress_proxy (`audit_sink`), this branch | desktop/egress_audit.ts | 5a6b0b92f60ce4a1e308e91976382dc097c10d56 |
 
 `network_whitelist`, `egress_policy`, `resolved`, `egress_proxy`, `address` and `store_lock` follow commit e41333d41 (the network rules of ADR-0843 at c3bc990c8, and ADR-0857 on top), not the copies under `desktop/` and `harness/` on this branch. Their differential fixtures are generated from that commit: put its `network_whitelist.ts`, `egress_policy.ts`, `kgw_url_fetch.ts`, `local_file_target.ts` and `managed_config.ts` in place under `desktop/`, run `bun native/crates/lucid-policy/diff/gen_addresses.ts` and `bun native/crates/lucid-policy/diff/gen.ts` (which also needs the `exec_policy` sources below; its `exec_policy` section is kept as it is), then restore them. The rules as data are in `native/fixtures/policy_cases/`.
@@ -123,12 +123,12 @@ Nothing in the Rust app starts the proxy yet; `lucid-cli` will. The writers behi
 
 The rules of this crate follow commit e41333d41 (above); the session a launcher starts is gated by the TypeScript of this branch. `tests/diff_egress_branch.rs` runs the same decisions through both, from `tests/fixtures/egress_branch.json`, which `bun native/crates/lucid-policy/diff/gen_egress_branch.ts` writes from the TypeScript as checked out:
 
-- the grid: 83,538 decisions (153 pairs of store files, among them files with a byte order mark and with a byte that is not UTF-8; 6 policies; 91 targets). It fails when one target is allowed here and refused there (0), and it pins the decisions that are the same (45,743) and those refused only here (18,348, of the 26 kinds in its `STRICTER` list);
-- the same grid with the rules of this crate alone, without `tools_gate_allows`: it pins 973 targets allowed here and refused there, so the test above is known to be able to fail;
+- the grid: 83,538 decisions (153 pairs of store files, among them files with a byte order mark and with a byte that is not UTF-8; 6 policies; 91 targets). It fails when one target is allowed here and refused there (0), and it pins the decisions that are the same (45,851) and those refused only here (18,248, of the 26 kinds in its `STRICTER` list);
+- the same grid with the rules of this crate alone, without `tools_gate_allows`: it pins 1,021 targets allowed here and refused there, so the test above is known to be able to fail;
 - `FALLS_THROUGH`: with Allow all websites on, a whitelist entry that names the target only when read loosely (a port, a URL, another address notation) is passed over and the next rule decides, as there: Allow all websites, the organization's lists, the always-ask list;
 - 66 policy file cases (22 files, 3 pairs of store files, 6,006 decisions): the file is read by each side's own reader (`managedConfig` through `LUCID_MANAGED_CONFIG`, `load_policy` here) and decided by the proxy's default decision. 0 allowed only here, 4,802 the same, 359 refused only here; one kind shows only there, a setting written twice, which makes the file unusable here.
 
-`tests/ts_egress_proxy.rs` is `harness/runs/egress_proxy.test.ts` one test for one (21, and 1 for a runtime that ended), `tests/egress_unattended.rs` the refusal and audit cases of `harness/launcher/tui_unattended.test.ts` at the proxy.
+`tests/ts_egress_proxy.rs` is `harness/runs/egress_proxy.test.ts` one test for one (21, and 1 for a runtime that ended) apart from its tests of denied addresses, whose Rust rows are in `tests/listed_hosts.rs`, `tests/egress_unattended.rs` the refusal and audit cases of `harness/launcher/tui_unattended.test.ts` at the proxy.
 
 | Rule | TypeScript (this branch) | Rust before | Rust now |
 | --- | --- | --- | --- |
@@ -151,15 +151,15 @@ The rules of this crate follow commit e41333d41 (above); the session a launcher 
 | Always-ask and organization deny entries | the host itself | the host and its subdomains, any spelling, blocks | unchanged |
 | Whitelist entry with a scope or call budget that cannot be read | scope `always`, no budget | left out | unchanged |
 | Reason of a refusal | `prompt-not-auto-allowed` | the same, with the question after a colon when an address asks; `refused: ...`; `lookup-failed` | unchanged |
-| Name allowed by itself | dialed by name | looked up once, decided again with its addresses, those dialed; a failed lookup is 403 | the same; a name of `allowHosts` is not judged by its address (below) |
-| Allowed DNS query | sent on and answered as received | rebuilt; the answer must be to that query; addresses that would be refused are left out; SVCB, HTTPS and ANY answered empty | the same; no address of an `allowHosts` name is left out |
+| Name allowed by itself | dialed by name; while the organization's denied list holds an address, looked up once, checked against it, those dialed | looked up once, decided again with its addresses, those dialed; a failed lookup is 403 | the same; a name of `allowHosts` is judged by the organization's denied addresses only (below) |
+| Allowed DNS query | sent on and answered as received; while the organization's denied list holds an address, denied addresses, SVCB and HTTPS records left out | rebuilt; the answer must be to that query; addresses that would be refused are left out; SVCB, HTTPS and ANY answered empty | the same; of an `allowHosts` name only the organization's denied addresses are left out |
 | DNS query that is not one plain question | name read from the first question | refused | unchanged |
 | Upstream DNS server | first system server, else `1.1.1.1` | first of `/etc/resolv.conf`, else allowed queries are refused | unchanged |
 | Limits | 64 KiB head | also 512 connections, 256 waiting queries, 30 s head, 8 KiB CONNECT line, 5 s per dial | unchanged |
 | Bytes sent with a CONNECT head | dropped | sent on to the destination | unchanged |
 | `resolv.conf` folder | `mkdtemp`, left behind | made with mode 0700, removed when the proxy ends | unchanged |
 
-A name that `allowHosts` spells out is decided by the proxy by its name, as the TypeScript decides it: any address it has, or gets on a later lookup, is reached, private, loopback and metadata addresses included, those of an organization's denied list too. A name on the always-ask list or the organization's denied list, and one the organization's allow list leaves out, gets nothing from this. No other name does: a subdomain, another spelling, an address of a listed name, and a name allowed by the whitelist, Allow all websites or danger mode are judged with their addresses. `decide_resolved` is unchanged (`tests/listed_hosts.rs`).
+A name that `allowHosts` spells out is decided by the proxy by its name, as the TypeScript decides it: any address it has, or gets on a later lookup, is reached, private, loopback and metadata addresses included. The organization's denied list is the exception in both: an address it holds refuses a CONNECT or a plain HTTP request whole, also when the other addresses of the name are allowed, and is left out of a DNS answer. An address typed as is is held the same way. A list with at least one address or block, in both, also holds the unspecified addresses (`0.0.0.0`, `::` and the IPv6 forms that carry `0.0.0.0`; here all of `0.0.0.0/8`), as dialing one reaches this machine. An IPv4 entry holds every IPv6 form that carries the address (mapped, NAT64, and here also 6to4, `::a.b.c.d`, `::ffff:0:0:0/96` and `64:ff9b:1::/48`, which the TypeScript does not read). An IPv6 block in the list cannot be read here, so every host is refused, where the TypeScript reads the block. A name on the always-ask list or the organization's denied list, and one the organization's allow list leaves out, gets nothing from its `allowHosts` entry. No other name does: a subdomain, another spelling, an address of a listed name, and a name allowed by the whitelist, Allow all websites or danger mode are judged with their addresses. `decide_resolved` follows e41333d41 (`tests/listed_hosts.rs`).
 
 For the lead to decide: the three "for a child" rows make the proxy refuse a host that the Rust rules of e41333d41 allow, so that a child never reaches a host its session's TypeScript gate would ask about. When the TypeScript on this branch reads entries as e41333d41 does, `tools_gate_allows` in `egress_proxy.rs` goes and the fixture is regenerated. No Rust rule was loosened.
 
@@ -194,7 +194,7 @@ What the Rust code does:
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 21, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), resolved_cases 3 (the shared case file), resolved_rules 21, address 1, address_generated 1 (10,000 addresses and 2,000 lists of them), egress_proxy 32, listed_hosts 3, ts_egress_proxy 22, egress_unattended 1, diff_egress_branch 10, live_lists 1, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 21, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), resolved_cases 3 (the shared case file), resolved_rules 21, address 1, address_generated 1 (10,000 addresses and 2,000 lists of them), egress_proxy 32, listed_hosts 5, ts_egress_proxy 22, egress_unattended 1, diff_egress_branch 10, live_lists 1, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 
