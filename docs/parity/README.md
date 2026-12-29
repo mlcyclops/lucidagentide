@@ -194,6 +194,9 @@ ones. No other group with state files moves while both run: the user is told the
 start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
 start with it and the last owners count again.
 
+An older release of the Rust app, one whose engine still wants `usage` or `incidents` for itself, ends with a message and
+does not start while a newer one runs on the folder. The newer one starts beside an older one that runs already.
+
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
 `front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
 says what to do. Nothing else in the folder stops it, and without the folder it starts as ever.

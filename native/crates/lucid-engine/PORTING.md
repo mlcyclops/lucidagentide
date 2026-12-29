@@ -31,17 +31,44 @@ The routes come from `desktop/dev.ts`. The meter's parsing and view are `lucid_m
 lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start_folder.ts`, ported in
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
 
-## What stays with the TypeScript engine when this program owns the group
+## The group `usage`
+
+The built-in table gives it to this program. It answers `/api/usage`, `/api/usage/limits`, `/api/budget`,
+`/api/code-activity` and `/api/memory`, keeps the readings of the usage meter, and is the one writer of
+`lucid-usage-ledger.json` and `lucid-code-activity.json` in `~/.omp/agent`. Every front door on a data folder may own
+the group at once. One that starts while a TypeScript engine of somebody else runs leaves it to its own engine for that
+run.
+
+What it lends from the TypeScript engine (`lent` in the table, sent with the mark of the internal calls):
 
 | Request | Why |
 |---|---|
-| `/api/ratelimits` | It reads and writes a setting and calls the providers with the stored keys. Settings and keys move with their own groups. |
 | `POST /api/usage/limits/report` | The sender is a held lane or an agent, and only the engine that started them can check which. It checks and answers; this program keeps the reading when the answer says it was taken. A report over 64 KiB, or of unknown length, is passed on and not kept here. |
-| `/api/memory`, sometimes | The harness memory is in a DuckDB file. This program reads the summary the gate writes beside it. When there is a database and the summary is missing or older than the database or its log, the request is passed on. |
-| `GET /api/session/busy` | Asked by this program to learn which session is open, for `/api/memory`. |
+| `GET /api/memory`, sometimes | The harness memory is in a DuckDB file. This program reads the summary the gate writes beside it. When there is a database and the summary is missing or older than the database or its log, the request is passed on. |
 
-So the TypeScript side of the switch has to keep answering these, the two that are posts included. Neither writes one
-of the group's two files.
+For `/api/memory` it also asks which session is open (`GET /api/session/busy`, a route of the group `center`).
+`/api/ratelimits` is not of this group: it belongs to `settings`, whose keys and settings it uses.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- Every request of the group but the lent ones gets 409 `not_owner`.
+- It still reads the transcripts and the usage ledger to pick a model, for Skill Studio, the knowledge graph and its
+  ingest (`usageLedger`). Those answer as before and write nothing: the save asks `mustOwn("usage")`, and a refused
+  save is dropped.
+- The web dashboard and the memory view of the terminal (`tools/web/data.ts`, `tools/memory_tui.ts`) are programs of
+  their own. They read the memory view and write neither file.
+
+Way back: `--owners` with `{"usage": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends with a message and does not start: its engine finds
+a group in use that this program holds.
+
+`bun native/crates/lucid-engine/tests/real_usage.ts` (its first lines say how) shows all of this with the real engine.
 
 ## The group `voice`
 
@@ -125,10 +152,11 @@ four routes and the way back with the real engine.
 
 ## Comparing before a switch
 
-`LUCID_ENGINE_COMPARE=1` turns it on; it is off otherwise. While the TypeScript engine owns the group, each of its
-reads is asked a second time with `x-lucid-compare: 1`, answered here from copies of the two files in
-`<data folder>/engine-compare/`, and compared. A read that starts work (`/api/code-activity?count=1`) is not repeated.
-The log names where two answers differ and never what is there. `ALLOWED` in `src/compare.rs` lists what may differ.
+`LUCID_ENGINE_COMPARE=1` turns it on; it is off otherwise. While the TypeScript engine owns the group (given back with
+`--owners`), each of its reads is asked a second time with `x-lucid-compare: 1`, answered here from copies of the two
+files in `<data folder>/engine-compare/`, and compared. A read that starts work (`/api/code-activity?count=1`) is not
+repeated. The log names where two answers differ and never what is there. `ALLOWED` in `src/compare.rs` lists what may
+differ.
 
 Writes are compared by the tests: `src/usage/differential.rs` runs this module and the TypeScript on the same
 generated files and compares answers and files byte for byte.

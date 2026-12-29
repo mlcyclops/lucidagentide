@@ -380,16 +380,16 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
 /// With nothing switched a second LUCID on the folder runs beside the first. While both run nothing moves, and the first
 /// goes on as before. Once a group has moved, no engine that would own it starts.
 ///
-/// Both front doors are in this process, which can hold a shared lock once only, so they leave `incidents` to their
+/// Both front doors are in this process, which can hold a shared lock once only, so they leave the shared groups to their
 /// engines.
 #[tokio::test]
 async fn two_on_one_folder_share_it_until_a_group_moves() {
-    const NOTHING: &str = r#"{ "incidents": "typescript" }"#;
-    const SKILLS_IN_RUST: &str = r#"{ "incidents": "typescript", "skills": "rust" }"#;
+    const SKILLS_IN_RUST: &str =
+        r#"{ "incidents": "typescript", "usage": "typescript", "skills": "rust" }"#;
     let data = Folder::new();
-    let first = Running::start(&data, NOTHING).await;
+    let first = Running::start(&data, BOTH_BACK).await;
     first.up().await;
-    let second = Running::start(&data, NOTHING).await;
+    let second = Running::start(&data, BOTH_BACK).await;
     second.up().await;
     let starts = data.0.join("starts");
     assert_eq!(lines(&starts).len(), 2);
@@ -407,7 +407,7 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
 
     first.wish(SKILLS_IN_RUST);
     first.owned_by(Owner::Rust).await;
-    let second = Running::start(&data, NOTHING).await;
+    let second = Running::start(&data, BOTH_BACK).await;
     let mut state = second.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
     drop(soon("a reason", down).await.expect("supervised"));
@@ -423,6 +423,10 @@ const MAIN: &str = "ui-token-ui-token-ui-token-ui-to";
 const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
 /// The way back for the group `incidents`, which the built-in table gives to this program.
 const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
+/// The way back for the group `usage`.
+const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
+/// Both of them.
+const BOTH_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -1010,7 +1014,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         under_way.push((path, client, last.to_owned()));
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", INCIDENTS_BACK).await;
+    front.give("a", BOTH_BACK).await;
     front.up(2).await;
     for (path, mut client, last) in under_way {
         let (code, _, body) = client.ask(last).await;
@@ -1105,7 +1109,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
         .send(post(&front, "/api/usage/limits/report", report))
         .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", "{}").await;
+    front.give("a", USAGE_BACK).await;
     let mut answered = 0;
     let head = {
         let done = client.head();
@@ -1150,7 +1154,9 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     // Only `usage` goes.
-    front.give("a", r#"{ "incidents": "rust" }"#).await;
+    front
+        .give("a", r#"{ "incidents": "rust", "usage": "typescript" }"#)
+        .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!front.log().contains(ENDS), "{}", front.log());
     writing.go_on().await;
@@ -1292,21 +1298,29 @@ async fn three_front_doors_at_once_outlast_a_group_that_is_held_for_a_while() {
     );
     tokio::time::sleep(Duration::from_secs(8)).await;
     drop(held_usage);
-    let mut fronts = [a, b, c];
     let mut in_rust = 0;
-    for front in &fronts {
-        let log = front.up(1).await;
+    for mut front in [a, b, c] {
+        // One that waited for the group for too long ends: the table gives it to this program, so no other owners are left.
+        let log = soon("up or ended", async {
+            loop {
+                let log = front.log();
+                if log.contains("cannot start: ") || log.contains("the TypeScript engine is up") {
+                    return log;
+                }
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
         assert!(!log.contains("still holds the lock owner-switch"), "{log}");
-        if front.usage_by().await == Owner::Rust {
-            in_rust += 1;
-        } else {
+        if log.contains("cannot start: ") {
             assert!(log.contains("still holds the group usage"), "{log}");
+        } else {
+            assert_eq!(front.usage_by().await, Owner::Rust, "{log}");
+            in_rust += 1;
+            front.stop().await;
         }
     }
     assert!(in_rust >= 2, "{in_rust}");
-    for front in &mut fronts {
-        front.stop().await;
-    }
 }
 
 /// Only a regular file can be the lock of an engine.
@@ -1385,7 +1399,7 @@ async fn a_change_taken_back_while_the_new_engine_hangs_is_undone() {
 async fn a_long_request_between_the_tries_of_a_start_holds_nothing_up() {
     let data = Folder::new();
     let git = slow_git(&data.0, 8);
-    let mut front = Front::start_with(&data.0, "a", free_port(), "{}", Some(&git)).await;
+    let mut front = Front::start_with(&data.0, "a", free_port(), USAGE_BACK, Some(&git)).await;
     front.up(1).await;
     std::fs::write(data.0.join("refuse-usage"), "").expect("written");
     front.give("a", USAGE_IN_RUST).await;
@@ -1488,7 +1502,7 @@ async fn an_engine_that_hangs_is_ended_while_a_report_waits_for_it() {
 #[tokio::test]
 async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
     let data = Folder::new();
-    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_BACK).await;
     front.up(1).await;
     let _stuck = held(&data.0, &format!("engine-{}", free_port()));
     let began = std::time::Instant::now();
@@ -1520,7 +1534,7 @@ async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change(
         ))
         .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    front.give("a", "{}").await;
+    front.give("a", USAGE_BACK).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let began = std::time::Instant::now();
     std::fs::write(data.0.join("die"), "").expect("written");
