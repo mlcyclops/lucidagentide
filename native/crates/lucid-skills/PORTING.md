@@ -172,7 +172,7 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 - Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined by a re-scan; imports and saved commands go into real folders only, through a temp file and a rename; each write holds the write lock of its folder ("Write locks"); command files are read up to 1 MiB.
 - Write locks (`lock.rs`): `~/.omp/locks/skills-write-<16 hex>.lock`, one per folder written to, from the SHA-256 of its real path (`docs/parity/common-lock.md`). Never beside the files. Its name is not the group's (`skills`), which an engine that owns the group holds for its run. An agent can write there too, so deleting a skill goes on without its lock when that cannot be had, as inspecting does; the user can always delete a planted skill.
 - A `trusted` verdict that does not hold for a skill (it names no content, as those of the TypeScript engine, or other content than is there) gives the row and the inspect answer `scanAgain: true`, which the TypeScript has not.
-- A verdict this program recorded counts until the ledger has a later one of the skill. One that restricts is not lifted by a later line that trusts the same content, or names none.
+- A verdict this program recorded counts until the ledger has a later one of the skill. One that restricts gives way only to a later line that restricts or to a scan here, whatever content a line names. So a clean scan in a second LUCID shows here after a scan here or a restart, as between two engines of the TypeScript.
 - A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
 - The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
 
