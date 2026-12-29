@@ -17,6 +17,7 @@ use common::{AGAIN, Conn, ENGINE, Folder, SmallEngine, bun, free_port, header, r
 use lucid_base::common_lock::group_lock;
 use lucid_engine::engine::EngineState;
 use lucid_engine::incidents::Incidents;
+use lucid_engine::owner_switch::Guards;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_policy::incident_report::{IncidentEvent, IncidentInput, IncidentKind, IncidentOutcome};
@@ -404,7 +405,11 @@ async fn a_start_with_the_group_deletes_the_old_ones_unasked() {
 async fn each_change_of_owner_that_gives_the_group_deletes_the_old_ones() {
     let place = Place::new();
     let (owners, served) = watch::channel(table("typescript"));
-    let task = tokio::spawn(place.incidents().prune_when_owned(served));
+    let task = tokio::spawn(
+        place
+            .incidents()
+            .prune_when_owned(served, Guards::default()),
+    );
     let beyond = |first| place.record_without_the_group(INCIDENT_KEEP + 1, first);
     let gone = |id: &str| {
         let id = id.to_owned();
