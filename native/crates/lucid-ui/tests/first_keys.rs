@@ -34,6 +34,8 @@ struct State {
     slow: Cell<usize>,
     sent: RefCell<Vec<String>>,
     sinks: RefCell<Vec<StreamSink>>,
+    /// The requests for another session that are not answered yet.
+    switches: RefCell<Vec<StreamSink>>,
     upgraded: Cell<bool>,
     /// A first start: no role chosen yet.
     fresh: Cell<bool>,
@@ -80,6 +82,8 @@ impl Engine for Late {
         } else if let StreamCall::Send(p) = call {
             self.0.sent.borrow_mut().push(format!("{p:?}"));
             self.0.sinks.borrow_mut().push(sink);
+        } else {
+            self.0.switches.borrow_mut().push(sink);
         }
         stream
     }
@@ -978,4 +982,26 @@ fn the_second_waiting_message_goes_when_the_first_comes_back_into_the_box() {
     let sent = engine.0.sent.borrow();
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("and the second one"), "{sent:?}");
+}
+
+/// Settings closes by itself under the typing: the box, which had the focus before, does not get it back.
+#[test]
+fn what_is_typed_into_settings_that_closes_by_itself_does_not_reach_the_box() {
+    let engine = Late::default();
+    let mut h = shell_on(&engine, None);
+    click_label(&mut h, &engine, "New session");
+    click(&mut h, &engine);
+    click_label(&mut h, &engine, "Settings");
+    click_label(&mut h, &engine, "Search settings");
+    type_in(&mut h, &engine, "first part ");
+    let answer = engine.0.switches.borrow_mut().pop().expect("a request");
+    answer.line(r#"{"ok":true}"#.to_owned());
+    answer.finish(Ok(()));
+    steps(&mut h, &engine, 10);
+    assert!(h.query_by_label("Search settings").is_none(), "it closed");
+    type_in(&mut h, &engine, "second part");
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 20);
+    assert_eq!(message_box(&h), "");
+    nothing_sent(&engine, "Settings closed by itself");
 }

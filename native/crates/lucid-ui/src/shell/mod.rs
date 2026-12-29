@@ -986,7 +986,10 @@ impl Shell {
             && ui.memory(egui::Memory::top_modal_layer).is_none()
             && let Some(id) = self.opener.take()
         {
-            ui.memory_mut(|m| m.request_focus(id));
+            // Not while the typing still belongs to a field: the box would take the rest of it.
+            if !self.in_field {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         } else if self.opener.is_some() && self.nav.overlay().is_none() {
             ui.ctx().request_repaint();
         }
