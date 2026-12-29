@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -314,6 +314,36 @@ fn text_of(bytes: Vec<u8>) -> String {
 fn output_of(command: Command, timeout: Duration) -> io::Result<Option<String>> {
     let done = run_bounded(command, timeout, MAX_GH_OUTPUT)?;
     Ok((done.code == Some(0)).then(|| text_of(done.stdout)))
+}
+
+/// Whether `command` exits 0 within `timeout`. Its output goes nowhere, so a program it leaves
+/// behind does not count against it.
+fn succeeds(mut command: Command, timeout: Duration) -> bool {
+    #[cfg(windows)]
+    // CREATE_NO_WINDOW.
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                // Already gone is fine: the wait reaps it either way.
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 // ── git ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -873,6 +903,8 @@ pub fn add_report_repo<H: ReportHost>(host: &H, path: &str, url: &str) -> Result
 #[derive(Debug, Default)]
 pub struct ReportCollector {
     gh_signed_in: Mutex<Option<(Instant, bool)>>,
+    /// How long a copy in use elsewhere is waited for; `None`: [`COPY_WAIT`].
+    copy_wait: Option<Duration>,
 }
 
 /// What one collection shares.
@@ -901,8 +933,7 @@ impl ReportCollector {
         let ok = host.gh().filter(|gh| gh.is_absolute()).is_some_and(|gh| {
             let mut command = gh_command(&gh);
             command.args(["auth", "status"]);
-            run_bounded(command, GH_AUTH_TIMEOUT, MAX_GH_OUTPUT)
-                .is_ok_and(|done| done.code == Some(0))
+            succeeds(command, GH_AUTH_TIMEOUT)
         });
         *cache() = Some((asked, ok));
         ok
@@ -1034,7 +1065,8 @@ impl ReportCollector {
                 let copies = run.host.copies();
                 let name = copy_name(repo, ObjectFormat::of(&origin));
                 // The fetch and every read of the copy, while no other report has it.
-                let read = copies.with_copy(&name, COPY_WAIT, |dir| {
+                let wait = self.copy_wait.unwrap_or(COPY_WAIT);
+                let read = copies.with_copy(&name, wait, |dir| {
                     let fetch = Fetch {
                         dir,
                         origin: &origin,
@@ -1124,5 +1156,116 @@ impl ReportCollector {
             since: period_start(report_period(options.since_days), SystemTime::now()),
         };
         selection.iter().map(|s| self.one(&run, s)).collect()
+    }
+}
+
+// Here and not under `tests/`: the wait for a copy is the collector's own.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use lucid_base::common_lock::group_lock;
+
+    struct Host {
+        copies: ReportCopies,
+        events: Mutex<Vec<SecurityEvent>>,
+    }
+
+    impl ReportHost for Host {
+        fn current_workspace(&self) -> String {
+            String::new()
+        }
+        fn recent_workspaces(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn report_repos(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn update_report_repos(&self, _: &mut dyn FnMut(&mut Vec<String>)) -> io::Result<()> {
+            Ok(())
+        }
+        fn copies(&self) -> &ReportCopies {
+            &self.copies
+        }
+        fn data_root(&self) -> Option<PathBuf> {
+            None
+        }
+        fn provider_names(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+        fn clone_repo(&self, _: &str) -> Result<String, String> {
+            Err(String::new())
+        }
+        fn emit(&self, event: &SecurityEvent) {
+            self.events
+                .lock()
+                .expect("events lock poisoned")
+                .push(event.clone());
+        }
+    }
+
+    #[test]
+    fn char_repo_collect_a_copy_another_process_holds_is_a_fetch_reason() {
+        let root = std::env::temp_dir().join(format!("lw-held-{}", std::process::id()));
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).expect("the folder is made");
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&work)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .expect("git runs");
+            assert!(done.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&["remote", "add", "origin", "git@example.invalid:a/b.git"]);
+        let repo = work.to_str().expect("a temp path is text").to_owned();
+        let host = Host {
+            copies: ReportCopies::new(Some(&root), &root),
+            events: Mutex::default(),
+        };
+        let name = copy_name(&repo, ObjectFormat::Sha1);
+        let group = name.strip_suffix(".git").expect("a copy name");
+        // A lock of the file's own, as another process takes it.
+        let held = group_lock(host.copies.dir(), group, Duration::ZERO).expect("the lock file");
+        assert!(held.is_some(), "nobody else has it");
+
+        let collector = ReportCollector {
+            copy_wait: Some(Duration::from_millis(300)),
+            ..ReportCollector::default()
+        };
+        let selection = RepoSelection {
+            path: repo,
+            fetch: None,
+            prs: None,
+        };
+        let options = CollectOptions {
+            fetch: true,
+            prs: false,
+            since_days: 7.0,
+        };
+        let asked = Instant::now();
+        let activity = collector
+            .collect_repo_activity(&host, &[selection], options)
+            .remove(0);
+        assert!(asked.elapsed() >= Duration::from_millis(300), "it waited");
+        assert_eq!(
+            activity.fetch.reason.as_deref(),
+            Some("LUCID could not keep its copy: another LUCID is using it")
+        );
+        assert_eq!(activity.totals.commits, 1, "local history is still read");
+        let events = host.events.lock().expect("events lock poisoned");
+        assert_eq!(events.len(), 1);
+        assert!(
+            events[0].reason.ends_with("(failed)"),
+            "{}",
+            events[0].reason
+        );
+        drop(events);
+        drop(held);
+        std::fs::remove_dir_all(&root).expect("the folder is removed");
     }
 }
