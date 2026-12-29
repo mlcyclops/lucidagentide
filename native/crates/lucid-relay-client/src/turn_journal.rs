@@ -4,7 +4,7 @@
 //! Port of `desktop/collab/turn_journal.ts` (P-REMOTE.16, ADR-0431): the host's bounded, sequence-numbered
 //! journal of the master session's turns, and [`bound_transcript`], which fits a replay into a frame.
 //!
-//! Text lengths are UTF-16 code units, as in the TS; a replay budget is UTF-8 bytes. Every `Debug` prints
+//! Text lengths are UTF-16 code units; a replay budget is UTF-8 bytes. Every `Debug` prints
 //! lengths, never conversation text, tool ids or tool names.
 
 use std::borrow::Cow;
@@ -437,7 +437,7 @@ impl Default for TurnJournal {
 }
 
 impl TurnJournal {
-    /// A journal retaining `max_turns` settled turns; 0 means [`DEFAULT_MAX_TURNS`], as in the TS.
+    /// A journal retaining `max_turns` settled turns; 0 means [`DEFAULT_MAX_TURNS`].
     #[must_use]
     pub fn with_max_turns(max_turns: usize) -> Self {
         Self {

@@ -22,22 +22,13 @@ const DRAIN: Duration = Duration::from_secs(1);
 /// How often the watcher looks for an exit its pipes did not announce.
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
-impl AcpClient {
-    /// Start the agent as a child. A failure to start is not returned: it ends the connection, so
-    /// every request fails with the reason and `on_exit` is called. A client that ended, or that
-    /// already has its agent, starts nothing.
-    pub fn start(&self) {
-        let spawn = locked(&self.inner.spawn).clone();
-        if let Err(error) = self.try_start(&spawn) {
-            self.inner.die(
-                &format!("acp: agent process failed to start: {error}"),
-                None,
-            );
-        }
-    }
-
-    fn try_start(&self, spawn: &AcpSpawn) -> std::io::Result<()> {
+impl Inner {
+    /// The child and its pipes; None when this client ended or has its agent already.
+    fn spawn_child(&self, spawn: &AcpSpawn) -> std::io::Result<Option<Pipes>> {
         let mut command = Command::new(&spawn.cmd);
+        if !spawn.inherit_env {
+            command.env_clear();
+        }
         command
             .args(&spawn.args)
             .current_dir(&spawn.cwd)
@@ -50,46 +41,83 @@ impl AcpClient {
             use std::os::windows::process::CommandExt as _;
             command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let ends = {
-            let mut slot = locked(&self.inner.child);
-            {
-                // A child started now would answer nobody, or orphan the agent that runs.
-                let mut state = self.inner.state();
-                if state.dead.is_some() || state.agent != Agent::None {
-                    return Ok(());
-                }
-                state.agent = Agent::Taken;
+        let mut slot = locked(&self.child);
+        {
+            // A child started now would answer nobody, or orphan the agent that runs.
+            let mut state = self.state();
+            if state.dead.is_some() || state.agent != Agent::None {
+                return Ok(None);
             }
-            let header = format!(
-                "\n[acp spawn {} cmd={} cwd={}]\n",
-                now_iso(),
-                spawn.cmd,
-                spawn.cwd.display()
+            state.agent = Agent::Taken;
+        }
+        let header = format!(
+            "\n[acp spawn {} cmd={} cwd={}]\n",
+            now_iso(),
+            spawn.cmd,
+            spawn.cwd.display()
+        );
+        self.log(header.as_bytes());
+        take_pipes(slot.insert(command.spawn()?)).map(Some)
+    }
+}
+
+impl AcpClient {
+    /// Start the agent as a child. A failure to start is not returned: it ends the connection, so
+    /// every request fails with the reason and `on_exit` is called. A client that ended, or that
+    /// already has its agent, starts nothing.
+    pub fn start(&self) {
+        let spawn = locked(&self.inner.spawn).clone();
+        if let Err(error) = self.try_start(spawn) {
+            self.inner.die(
+                &format!("acp: agent process failed to start: {error}"),
+                None,
             );
-            self.inner.log(header.as_bytes());
-            take_pipes(slot.insert(command.spawn()?))
+        }
+    }
+
+    fn try_start(&self, spawn: AcpSpawn) -> std::io::Result<()> {
+        let inner = Arc::clone(&self.inner);
+        let (done, drained) = mpsc::channel();
+        let (tell, told) = mpsc::channel();
+        // The thread that starts the child stays until its end: on Linux a program may ask to be
+        // killed when its parent goes, and there the parent is this thread (`PR_SET_PDEATHSIG`,
+        // bubblewrap's `--die-with-parent`).
+        thread::Builder::new().spawn(move || {
+            let ends = inner.spawn_child(&spawn);
+            let runs = matches!(ends, Ok(Some(_)));
+            // The caller waits for it.
+            let _ = tell.send(ends);
+            if runs {
+                watch(&inner, &drained);
+            }
+        })?;
+        let gone = |_| std::io::Error::other("the thread that starts it ended");
+        let Some((stdin, stdout, stderr)) = told.recv().map_err(gone)?? else {
+            return Ok(());
         };
-        let (stdin, stdout, stderr) = ends?;
 
         let (writer, queue) = mpsc::channel();
+        let (alive, ended) = pipe::life()?;
+        let ended_too = ended.clone();
         {
             // Ended meanwhile: without a writer the child's stdin closes.
             let mut state = self.inner.state();
             if state.dead.is_none() {
                 state.writer = Some(writer);
+                state.alive = Some(alive);
             }
         }
         let inner = Arc::clone(&self.inner);
         thread::spawn(move || write_loop(&inner, stdin, &queue));
 
-        let (done, drained) = mpsc::channel();
         let inner = Arc::clone(&self.inner);
         let finished = done.clone();
-        thread::spawn(move || read_loop(&inner, stdout, &finished));
+        thread::spawn(move || read_loop(&inner, stdout, &ended, &finished));
         let inner = Arc::clone(&self.inner);
         thread::spawn(move || {
             pipe::pump(
                 stderr,
+                &ended_too,
                 || inner.is_dead(),
                 |chunk| {
                     inner.stderr(chunk);
@@ -98,8 +126,6 @@ impl AcpClient {
             );
             let _ = done.send(());
         });
-        let inner = Arc::clone(&self.inner);
-        thread::spawn(move || watch(&inner, &drained));
         Ok(())
     }
 
@@ -220,11 +246,12 @@ impl Drop for HandlerGuard<'_> {
     }
 }
 
-fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
+fn read_loop(inner: &Arc<Inner>, stdout: File, ended: &pipe::Ended, done: &Sender<()>) {
     let _guard = HandlerGuard(inner);
     let mut lines = pipe::Lines::default();
     pipe::pump(
         stdout,
+        ended,
         || inner.is_dead(),
         |chunk| {
             inner.started();
@@ -246,6 +273,8 @@ fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
 
 /// Settle the connection once the child has exited and its last output was read.
 fn watch(inner: &Inner, drained: &Receiver<()>) {
+    #[cfg(unix)]
+    inner.sleep_until_exit();
     let mut open = 2;
     let status = loop {
         match inner.try_wait() {
@@ -283,6 +312,19 @@ impl Inner {
             Some(child) => child.try_wait(),
             None => Ok(None),
         }
+    }
+
+    /// Without taking the exit from whoever asks for it next. When the system cannot do that, the
+    /// caller looks again and again.
+    #[cfg(unix)]
+    fn sleep_until_exit(&self) {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let pid = locked(&self.child).as_ref().map(Child::id);
+        let pid = pid.and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+        let left = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        while let Some(pid) = pid
+            && waitid(WaitId::Pid(pid), left).is_err_and(|e| e == rustix::io::Errno::INTR)
+        {}
     }
 
     /// Whether the child exists and has not exited.

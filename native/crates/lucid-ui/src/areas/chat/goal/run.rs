@@ -53,6 +53,16 @@ enum Line {
     Verdict(bool, String),
 }
 
+/// The checker's verdict as its row says it.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, the event's own"
+)]
+fn verdict(done: bool, reason: &str) -> String {
+    let word = if done { "condition met" } else { "not yet" };
+    format!("checker: {word} \u{b7} {reason}")
+}
+
 #[derive(Debug)]
 struct Iteration {
     head: String,
@@ -97,6 +107,31 @@ impl RunView {
     /// Closes a loop that did not say how it ended.
     pub(super) fn stop(&mut self, why: String) {
         self.outcome.get_or_insert(Outcome::Stopped(why));
+    }
+
+    /// What a screen reader finds while the turn stands too far from the window to be drawn.
+    pub(in crate::areas::chat) fn words(&self) -> String {
+        let mut out = Vec::new();
+        if !self.memory.is_empty() {
+            out.push(format!("loop memory: {}", self.memory));
+        }
+        for i in &self.iterations {
+            out.push(i.head.clone());
+            out.push(i.text.text.clone());
+            out.extend(i.lines.iter().map(|line| match line {
+                Line::Act(_, text) => text.clone(),
+                Line::Blocked(tool, why) => format!("{tool}: {why}"),
+                Line::Verdict(done, reason) => verdict(*done, reason),
+            }));
+        }
+        if let Some(Outcome::Met(text) | Outcome::Stopped(text)) = &self.outcome {
+            out.push(text.clone());
+        }
+        if let Some(r) = &self.report {
+            out.push(r.head.clone());
+            out.push(r.body.text.clone());
+        }
+        out.join("\n")
     }
 
     fn line(&mut self, line: Line) {
@@ -242,14 +277,13 @@ fn line_ui(ui: &mut Ui, line: &Line) {
         Line::Act(icon, text) => icon_line(ui, icon, text, LABEL.mono(), l.txt_3),
         Line::Blocked(tool, why) => block_row(ui, tool, why, why),
         Line::Verdict(done, reason) => {
-            let (icon, color, word) = if *done {
-                ("check", l.green, "condition met")
+            let (icon, color) = if *done {
+                ("check", l.green)
             } else {
-                ("refresh", l.amber, "not yet")
+                ("refresh", l.amber)
             };
             boxed(ui, alpha(color, 0.11), |ui| {
-                let text = format!("checker: {word} \u{b7} {reason}");
-                icon_line(ui, icon, &text, NOTE, color);
+                icon_line(ui, icon, &verdict(*done, reason), NOTE, color);
             });
         }
     }
@@ -259,4 +293,18 @@ fn banner(ui: &mut Ui, icon: &str, text: &str, color: egui::Color32) {
     boxed(ui, alpha(color, 0.12), |ui| {
         icon_line(ui, icon, text, ROW.weight(600.0), color);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loop_out_of_reach_keeps_its_words() {
+        let mut run = RunView::default();
+        run.apply(ChatEvent::GoalIter { n: 1.0, max: 6.0 });
+        run.apply(ChatEvent::Token("Looking.".to_owned()));
+        run.stop("cancelled".to_owned());
+        assert_eq!(run.words(), "Iteration 1 of 6\nLooking.\ncancelled");
+    }
 }

@@ -34,9 +34,11 @@ pub(crate) struct ToolCode {
     pub(crate) patch: Option<String>,
 }
 
-/// A recorded tool call's settle state (`ok`). The stream's `open` state never reaches a polled card.
+/// Where a tool call stands: a record says how it settled (`ok`), the stream also that it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolStatus {
+    /// Running.
+    Open,
     /// Finished.
     Done,
     /// Failed.
@@ -220,7 +222,7 @@ fn chip_diffstat(c: Option<&ToolCode>) -> Option<DiffStat> {
 /// `laneChip`.
 pub(crate) fn lane_chip(t: &ToolRow) -> Chip {
     let raw = one_line(&t.detail);
-    // Deliberate: counted in chars; the TS counts UTF-16 units.
+    // Counted in chars.
     let detail = if raw.chars().count() > CHIP_DETAIL_MAX {
         let cut: String = raw.chars().take(CHIP_DETAIL_MAX - 1).collect();
         format!("{}\u{2026}", cut.trim_end())
@@ -580,7 +582,7 @@ fn opt_ms(v: &Json, k: &str) -> Option<u64> {
         .map(|n| n as u64)
 }
 
-fn tool_of(v: &Json) -> ToolRow {
+pub(super) fn tool_of(v: &Json) -> ToolRow {
     ToolRow {
         name: opt_str(v, "name").unwrap_or_default(),
         detail: opt_str(v, "detail").unwrap_or_default(),

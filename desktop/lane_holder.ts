@@ -125,6 +125,20 @@ export function processStartId(pid: number): string | null {
   return null;
 }
 
+/** processStartId without blocking the event loop: on macOS the `ps` runs as an awaited child (the sync form stalls
+ *  every request for its duration); Linux and Windows read it in-process and return at once. P-TUI.1 (ADR-0868). */
+export async function processStartIdAsync(pid: number): Promise<string | null> {
+  if (process.platform !== "darwin") return processStartId(pid);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const child = spawn("ps", ["-o", "lstart=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 });
+  let out = "";
+  child.stdout.on("data", (d) => { out += String(d); });
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  child.on("close", resolve);
+  child.on("error", () => resolve(null));
+  return (await promise) === 0 ? out.trim() || null : null;
+}
+
 /** The pids a holder's handshake reported, with the start times sampled while that connection was open. */
 export interface HolderIdentity { pid: number; childPid: number; start: string | null; childStart: string | null }
 
@@ -156,6 +170,14 @@ export function holderProcessAlive(pid: number, start: string | null, deps: Pick
   if (!Number.isInteger(pid) || pid <= 0) return false;
   const now = start === null ? null : deps.startOf(pid);
   return now !== null ? now === start : deps.exists(pid);
+}
+
+/** Whether the holder record of `laneId` in the pool folder `dir` names a holder or agent that still runs. For an
+ *  engine whose own holders are off: it cannot take such a lane back, and must not start it a second time. */
+export function heldLaneAlive(dir: string, laneId: string): boolean {
+  let r: HeldLaneRecord;
+  try { r = JSON.parse(readFileSync(join(dir, `${laneId}.lane.json`), "utf8")) as HeldLaneRecord; } catch { return false; }
+  return holderProcessAlive(r.pid, r.start ?? null) || holderProcessAlive(r.childPid, r.childStart ?? null);
 }
 
 /** LH-05: the last resort when a holder did not confirm a KILL. Ending the holder ends the agent's tree on Windows
@@ -387,6 +409,8 @@ export interface HeldLaneRecord {
   cwd: string;
   model: string;
   sessionId: string | null;
+  /** The session's extensions reported to the engine that opened it (session_start.ts). */
+  started?: boolean;
   canLoadSession: boolean;
   turns: number;
   transcript: LaneTurnRecord[];
@@ -482,7 +506,8 @@ export class HolderPool {
    *  amendment 3): nor is the engine's agent token. The lane calls back on its channel (engineFetch drops the `t` of
    *  every URL anyway), and a token in its environment would let a call without the channel headers act as the main
    *  session (host git in the main workspace), so it is taken out before the mapping and the sandbox see the environment. */
-  async launch(laneId: string, cmd: string, args: string[], cwd: string, given: Record<string, string | undefined>, contain?: LaunchContain): Promise<LaunchedHolder> {
+  // P-SEC.STARTFOLDER1 (ADR-0858): `cwd` is the folder the agent starts in, `workspace` the lane's own.
+  async launch(laneId: string, cmd: string, args: string[], cwd: string, given: Record<string, string | undefined>, contain?: LaunchContain, workspace: string = cwd): Promise<LaunchedHolder> {
     const env = withoutAgentToken(given);
     const holderId = `${laneId}-${randomBytes(2).toString("hex")}`;
     if (!HOLDER_ID_RE.test(holderId)) throw new Error(`lane id "${laneId}" cannot name a holder`);
@@ -492,7 +517,7 @@ export class HolderPool {
     // so an update can replace the install folder while this lane lives on. No copy: the install folder, as before.
     const copy = this.runtime ? await this.runtime.prepare() : null;
     const holder = copy ? this.runtime!.holderIn(copy) : null;
-    let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
+    let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, workspace) : { cmd, args, env };
     // P-SANDBOX.21 (ADR-0826): contained after the mapping, so the container's grants name the files the agent
     // really runs; the container runtime itself (wxc-exec, the helper) then runs from the copy too when it has one.
     if (contain) {

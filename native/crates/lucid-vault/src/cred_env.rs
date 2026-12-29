@@ -9,7 +9,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use lucid_base::git_url::{GIT_CRED_LEGACY_REF, git_env_name_from_ref};
+use lucid_base::git_url::{
+    GIT_CRED_LEGACY_REF, GIT_CRED_PREFIX, git_env_name_from_ref, git_host_slug,
+    git_label_host_env_name, git_saved_host_env_name, host_from_label,
+};
 
 use crate::meetings_hub::{MEETING_HUB_CRED_REF, MEETING_HUB_TOKEN_ENV};
 
@@ -34,6 +37,21 @@ impl fmt::Display for CredSourceError {
 
 impl std::error::Error for CredSourceError {}
 
+/// What an entry says about the host of a git token. No secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "implementors build it")]
+pub struct GitHost {
+    /// The host, and port, the token was saved for.
+    pub host: Option<String>,
+    /// The entry's label; an older one names the host only here.
+    pub label: Option<String>,
+}
+
+/// The name carries a host and no secret, so it is not hidden from an agent.
+pub fn is_git_host_env_name(name: &str) -> bool {
+    name.starts_with("LUCID_GIT_HOST_") || name.starts_with("LUCID_GIT_LABEL_HOST_")
+}
+
 /// A credential store seen through the two operations the plan needs. An error and `None` both mean absent:
 /// best effort, a launch is never blocked.
 pub trait CredSource {
@@ -47,6 +65,11 @@ pub trait CredSource {
     /// # Errors
     /// The store cannot open it.
     fn read(&self, reference: &str) -> Result<Option<String>, CredSourceError>;
+    /// The host a git token is for, as far as the store knows.
+    fn git_host(&self, reference: &str) -> GitHost {
+        let _ = reference;
+        GitHost::default()
+    }
 }
 
 /// The non-secret embeddings settings that decide whether its key is injected.
@@ -110,7 +133,12 @@ pub fn cred_env_plan(src: &dyn CredSource, embeddings: Option<&EmbeddingsAuth<'_
     // A listing failure only drops the host-scoped tokens.
     for reference in src.refs().unwrap_or_default() {
         if let Some(name) = git_env_name_from_ref(&reference) {
-            put(&name, read(&reference));
+            let token = read(&reference);
+            if token.is_some() {
+                let (name, host) = host_beside(src, &reference);
+                put(&name, host);
+            }
+            put(&name, token);
         }
     }
     if let Some(e) = embeddings
@@ -122,6 +150,21 @@ pub fn cred_env_plan(src: &dyn CredSource, embeddings: Option<&EmbeddingsAuth<'_
     }
     put(MEETING_HUB_ENV, read(MEETING_HUB_CRED_REF));
     CredEnv(env)
+}
+
+/// The variable for the host of the token `reference`, and the host. A host of its own and one from a label
+/// have different names, so that the reader knows which it has.
+fn host_beside(src: &dyn CredSource, reference: &str) -> (String, Option<String>) {
+    let slug = reference.strip_prefix(GIT_CRED_PREFIX).unwrap_or_default();
+    let GitHost { host, label } = src.git_host(reference);
+    let host = host.map(|h| h.trim().to_lowercase());
+    if let Some(host) = host.filter(|h| !h.is_empty()) {
+        return (git_saved_host_env_name(slug), Some(host));
+    }
+    // Only a host that this entry's ref stands for counts.
+    let named = label.and_then(|l| host_from_label(&l));
+    let named = named.filter(|h| git_host_slug(h) == slug);
+    (git_label_host_env_name(slug), named)
 }
 
 /// The env var a Creator endpoint or remote target credential is read from:

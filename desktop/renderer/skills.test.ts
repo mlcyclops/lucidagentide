@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { bundledSkillsByUsage, INSTALLED_SKILLS, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides } from "./skills.ts";
+import { bundledSkillsByUsage, INSTALLED_SKILLS, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, adoptNativeSkillOverrides } from "./skills.ts";
 import { skillKey } from "../skills_gov.ts";
 import { BUILD_FLAVORS } from "../build_flavor.ts";
 
@@ -174,4 +174,13 @@ describe("each Creator built-in pairs with its first-party .agents skill", () =>
       }
     });
   }
+});
+
+test("a window beside the Rust app takes the engine's native choices and sends none back", async () => {
+  localStorage.setItem("lucid.skill-enabled", JSON.stringify({ "builtin:gone": false, "project:mine": false }));
+  adoptNativeSkillOverrides({ "builtin:kept": false });
+  expect(JSON.parse(localStorage.getItem("lucid.skill-enabled")!)).toEqual({ "project:mine": false, "builtin:kept": false });
+  const sent: unknown[] = [];
+  await syncNativeSkillOverrides(async (o) => { sent.push(o); });
+  expect(sent).toEqual([]);
 });

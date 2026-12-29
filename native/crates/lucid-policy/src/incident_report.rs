@@ -312,7 +312,7 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
             // JS counts `{8,}` in UTF-16 units; the regex crate counts scalars. Match the run with
             // `+` and apply the 8-unit minimum here. A short run is a failed match at that start,
             // so retry one character later: `password= token="abcdefghijkl"` still hides an inner
-            // `token=` match, as in the TS.
+            // `token=` match.
             let mut res = String::with_capacity(out.len());
             let mut last = 0;
             let mut pos = 0;
@@ -341,7 +341,7 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
 }
 
 /// Date.prototype.toISOString for a finite ms value, or None when the Date is invalid (|ms| > 8.64e15).
-fn to_iso_string(ms: f64) -> Option<String> {
+pub fn to_iso_string(ms: f64) -> Option<String> {
     if ms.abs() > 8.64e15 {
         return None;
     }

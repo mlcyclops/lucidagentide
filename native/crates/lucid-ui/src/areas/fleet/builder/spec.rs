@@ -144,9 +144,9 @@ fn arr<'a>(spec: &'a mut Value, key: &str) -> &'a mut Vec<Value> {
     }
 }
 
-/// Adds a node of `kind` with a fresh id and returns that id.
+/// Adds a node of `kind` with a fresh id and returns that id (`addAbNode`).
 pub(crate) fn add_node(spec: &mut Value, kind: &str, id: String) -> String {
-    let mut n = json!({ "id": id, "kind": kind, "label": kind_label(kind) });
+    let mut n = json!({ "id": id, "kind": kind, "label": format!("New {kind}") });
     if kind == "prompt" {
         n["prompt"] = json!("");
     }
@@ -346,7 +346,9 @@ mod tests {
         add_node(&mut s, "branch", "br".into());
         let e = save_errors(&s);
         assert!(e.contains(&"tool node \"bash\" is not in the tools allow-list".to_owned()));
-        assert!(e.contains(&"branch node \"Branch\" needs at least two outgoing edges".to_owned()));
+        assert!(
+            e.contains(&"branch node \"New branch\" needs at least two outgoing edges".to_owned())
+        );
         add_tool(&mut s, "bash");
         assert_eq!(remove_tool(&mut s, "bash"), 1);
     }

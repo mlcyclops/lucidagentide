@@ -5,16 +5,19 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align, Align2, Area as EguiArea, AreaState, Color32, CursorIcon, FontId, Frame, Id, Key,
+    LayerId, Layout, Modal, Modifiers, Order, Panel, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
+    UiKind, ViewportCommand, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::{button, tooltip};
 
 use super::paint::{self, color};
 use super::places::{self, Form, form};
 use super::titlebar::{self, Look, QUIET, icon_button};
 use super::{Shell, rail, signals, slot, statusbar};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::old_window::{self, Wish};
 
 /// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
 const HEAD_H: f32 = 48.0;
@@ -24,6 +27,8 @@ const CLOSE: Look = Look {
     radius: 8,
     ..QUIET
 };
+/// The bar over the old window.
+const OLD_BAR_H: f32 = 34.0;
 /// The part of a dock that moves it: `.share-dock-head`.
 const DOCK_HEAD_H: f32 = 42.0;
 /// `.share-dock-rz`.
@@ -33,11 +38,25 @@ const EDGE: f32 = 7.0;
 #[derive(Debug, Default)]
 pub(super) struct Docks {
     fleet: Option<Rect>,
+    /// The width the user gave the Preview; `Some(None)` when none is kept.
+    #[expect(
+        clippy::option_option,
+        reason = "not read yet, none kept, or the width"
+    )]
+    preview: Option<Option<f32>>,
 }
 
-/// `.set-head`: icon, title and the close button. True when closed.
-fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+/// `.preview-panel .set-head{padding:4px 10px;min-height:38px}`: a row of buttons, not a heading.
+const PREVIEW_HEAD_H: f32 = 39.0;
+
+/// `.set-head`: icon, title and the close button. Returns whether it was closed and the room left
+/// between the two.
+fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> (bool, Rect) {
+    let (high, pad, size) = match id {
+        AreaId::Preview => (PREVIEW_HEAD_H, 10.0, 13.0),
+        _ => (HEAD_H, 16.0, 14.0),
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
     let y = rect.center().y;
     let painter = ui.painter();
     painter.hline(
@@ -47,16 +66,20 @@ fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> bool {
     );
     paint::icon(
         painter,
-        pos2(rect.left() + 24.5, y),
+        pos2(rect.left() + pad + 8.5, y),
         17.0,
         id.icon(),
         color(p, "accent-2"),
     );
-    let font = FontId::proportional(14.0);
-    let room = rect.width() - 42.0 - 60.0;
+    let font = FontId::proportional(size);
+    let left = pad + 26.0;
+    let room = rect.width() - left - pad - 44.0;
     let title = paint::line(ui, id.title(), font, color(p, "txt"), 0.0, room);
-    paint::put(painter, rect.left() + 42.0, y, title);
-    close(ui, p, pos2(rect.right() - 31.0, y), id)
+    let end = rect.left() + left + title.size().x + 9.0;
+    paint::put(painter, rect.left() + left, y, title);
+    let closed = close(ui, p, pos2(rect.right() - pad - 15.0, y), id);
+    let free = rect.with_min_x(end).with_max_x(rect.right() - pad - 36.0);
+    (closed, free)
 }
 
 /// `.set-close` around `center`.
@@ -66,7 +89,58 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
     icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
 }
 
+/// Where the Preview's width is kept, as in the original.
+const PREVIEW_W: &str = "lucid.preview-w";
+/// The least and, as a share of the window, the most it can be dragged to.
+const PREVIEW_MIN: f32 = 360.0;
+
+/// The layer of the open side panel. The docks share its order, so it can lie over them and still
+/// under every popover and dialog.
+pub(super) fn side_layer() -> LayerId {
+    LayerId::new(Order::Middle, Id::unique("lucid-side-layer"))
+}
+
+/// `.modal-ov`. It also blurs what is under it by 3 px, which egui cannot do.
+pub(super) fn modal_scrim(p: &Palette) -> Color32 {
+    paint::alpha(p, "scrim-rgb", 0.6)
+}
+
 impl Shell {
+    /// `data-resize="preview"`: the Preview's width, which its left edge drags. `width` is what it has
+    /// until the user moves it.
+    fn preview_width(&mut self, ui: &Ui, width: f32, window: f32) -> f32 {
+        let kept = *self.docks.preview.get_or_insert_with(|| {
+            let kept = self.prefs.get(PREVIEW_W)?.parse::<f32>().ok()?;
+            (kept.is_finite() && kept > 0.0).then_some(kept)
+        });
+        let most = (window * 0.5).round();
+        let fit = |w: f32| w.min(most).max(PREVIEW_MIN.min(most));
+        let width = kept.map_or(width, fit);
+        let all = ui.available_rect_before_wrap();
+        let edge = Rect::from_x_y_ranges(
+            all.right() - width - 3.0..=all.right() - width + 3.0,
+            all.y_range(),
+        );
+        let grip = ui
+            .interact(edge, Id::unique("lucid-preview-edge"), Sense::drag())
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        let grip = tooltip(
+            grip,
+            "Drag to resize|Widen the preview or collapse toward the chat",
+        );
+        if let Some(to) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
+            self.docks.preview = Some(Some(fit((all.right() - to.x).round())));
+            ui.ctx().request_repaint();
+        }
+        if grip.drag_stopped()
+            && let Some(Some(w)) = self.docks.preview
+        {
+            // Not kept: the width holds for this run.
+            let _ = self.prefs.set(PREVIEW_W, &w.to_string());
+        }
+        width
+    }
+
     fn draw_area(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) {
         let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
@@ -74,33 +148,89 @@ impl Shell {
         self.areas[slot(id)].ui(ui, &ctx);
     }
 
-    /// `.kg`, `#preview`: a column beside the chat. Returns the rect of the area's content.
-    pub(super) fn side_panel(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
+    /// `.kg`, `#preview`: a column beside the chat, drawn over the docks (places.md, Stacking).
+    /// Returns the rect of the panel and of the area's content in it.
+    pub(super) fn side_panel(
+        &mut self,
+        ui: &mut Ui,
+        p: &'static Palette,
+        id: AreaId,
+    ) -> (Rect, Rect) {
         let window = ui.ctx().content_rect().width();
-        let width = places::side_width(id, window, ui.available_width());
+        let room = ui.available_width();
+        let mut width =
+            crate::areas::meetings::resize::chosen_width(ui.ctx(), self.prefs.as_ref(), id, room)
+                .unwrap_or_else(|| places::side_width(id, window, room));
+        if id == AreaId::Preview {
+            width = self.preview_width(ui, width, window);
+        }
+        // The panel takes the room from the chat; its content lies in a layer above the docks.
         Panel::right("lucid-side")
-            .frame(Frame::new().fill(color(p, "bg-1")))
+            .frame(Frame::NONE)
             .exact_size(width.round())
             .resizable(false)
             .show(ui, |ui| {
                 let all = ui.max_rect();
-                ui.painter().vline(
-                    all.left() + 0.5,
-                    all.y_range(),
-                    Stroke::new(1.0, color(p, "line-soft")),
-                );
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if head(ui, p, id) {
-                    self.nav = self.nav.to_chat();
-                }
-                let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
-                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                    ui.reset_style();
-                    self.draw_area(ui, p, id);
+                let layer = side_layer();
+                ui.ctx().memory_mut(|m| {
+                    let state = AreaState {
+                        pivot_pos: Some(all.min),
+                        size: Some(all.size()),
+                        ..AreaState::default()
+                    };
+                    m.areas_mut().set_state(layer, state);
+                    // Every frame: a press on a dock raises the dock.
+                    m.areas_mut().move_to_top(layer);
                 });
-                body
+                let over = UiBuilder::new().layer_id(layer).max_rect(all);
+                let content = ui
+                    .scope_builder(over, |ui| self.side_content(ui, p, id))
+                    .inner;
+                (all, content)
             })
             .inner
+    }
+
+    /// The side panel's ground, head and area. Returns the rect of the area.
+    fn side_content(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
+        let all = ui.max_rect();
+        ui.painter().rect_filled(all, 0, color(p, "bg-1"));
+        ui.painter().vline(
+            all.left() + 0.5,
+            all.y_range(),
+            Stroke::new(1.0, color(p, "line-soft")),
+        );
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // These draw their own header (search, tabs, Close) and their own resize edge.
+        let own = id == AreaId::Meetings;
+        if !own {
+            let (closed, free) = head(ui, p, id);
+            if closed {
+                self.nav = self.nav.to_chat();
+            }
+            let tools = UiBuilder::new()
+                .max_rect(free)
+                .layout(Layout::right_to_left(Align::Center));
+            // A child of its own: the head's tools take no room from the body below.
+            let mut tools = ui.new_child(tools);
+            tools.reset_style();
+            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                .with_prefs(self.prefs.as_ref())
+                .with_time(tools.input(|i| i.time));
+            self.areas[slot(id)].head_ui(&mut tools, &ctx);
+        }
+        // The page fills the Preview from edge to edge.
+        let mut body = ui.available_rect_before_wrap();
+        match id {
+            _ if own => {}
+            AreaId::Preview => body = body.shrink2(vec2(1.0, 0.0)),
+            _ => body = body.shrink2(vec2(14.0, 10.0)),
+        }
+        ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            ui.reset_style();
+            self.draw_area(ui, p, id);
+        });
+        body
     }
 
     /// `.orbit-view`, `.viz-view`: everything under the title bar.
@@ -109,7 +239,7 @@ impl Shell {
         ui.spacing_mut().item_spacing.y = 0.0;
         let free = !egui::Popup::is_any_open(ui.ctx()) && self.nav.overlay().is_none();
         let esc = free && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if head(ui, p, id) || esc {
+        if head(ui, p, id).0 || esc {
             self.nav = self.nav.to_chat();
             ui.ctx().request_repaint();
         }
@@ -118,6 +248,62 @@ impl Shell {
             ui.reset_style();
             self.draw_area(ui, p, id);
         });
+        body
+    }
+
+    /// The old window under a bar with its title and the way back. Returns the page's rect.
+    pub(super) fn old_page(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (bar, body) = old_window::split(ui, OLD_BAR_H);
+        let now = ui.input(|i| i.time);
+        let Some(old) = &mut self.old else {
+            return body;
+        };
+        let painter = ui.painter();
+        painter.hline(
+            bar.x_range(),
+            bar.bottom() - 0.5,
+            Stroke::new(1.0, color(p, "line-soft")),
+        );
+        // A word, no tooltip: whatever is drawn over the page hides it.
+        let inner = UiBuilder::new()
+            .max_rect(bar.shrink2(vec2(8.0, 3.0)))
+            .layout(Layout::left_to_right(Align::Center));
+        let back = ui
+            .scope_builder(inner, |ui| {
+                let back = button(ui, "Back to LUCID").clicked();
+                ui.add_space(10.0);
+                ui.label(&old.place.title);
+                if let Some(text) = old.notice(now) {
+                    ui.add_space(10.0);
+                    ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                }
+                back
+            })
+            .inner;
+        let on_top =
+            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        let esc = !on_top && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if back || esc {
+            old.leave(now);
+        }
+        let ctx =
+            AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
+        for wish in old.ui(ui, &ctx, body) {
+            match wish {
+                // Once: the conversation looks at the session again, for what ran in the old window.
+                Wish::Closed => {
+                    if self.old.take().is_some() {
+                        self.requests.raise(ShellEvent::of(old_window::Returned));
+                    }
+                }
+                Wish::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                Wish::Maximize => titlebar::toggle_maximized(ui),
+            }
+        }
+        if self.old.is_none() {
+            ui.request_repaint();
+        }
         body
     }
 
@@ -155,14 +341,16 @@ impl Shell {
             } else {
                 window.center()
             };
-            Rect::from_center_size(center.round(), size.round())
+            let at = Rect::from_center_size(center.round(), size.round());
+            // The title bar stays in reach above every dialog.
+            let under = window.top() + titlebar::HEIGHT;
+            at.translate(vec2(0.0, (under - at.top()).max(0.0)))
         };
         let id = Id::unique("lucid-overlay");
         let scrim = match (drawer, top) {
             (true, _) => Color32::TRANSPARENT,
             (false, AreaId::Settings) => paint::alpha(p, "scrim-rgb", 0.55),
-            // `.modal-ov` also blurs what is under it by 3 px, which egui cannot do.
-            (false, _) => paint::alpha(p, "scrim-rgb", 0.6),
+            (false, _) => modal_scrim(p),
         };
         let resp = Modal::new(id)
             .area(
@@ -187,12 +375,12 @@ impl Shell {
                     // Settings draws its own head, with room at the right for the button.
                     let own_head = top == AreaId::Settings;
                     let closed = if own_head {
-                        close(ui, p, rect.right_top() + vec2(-31.0, 28.0), top)
+                        close(ui, p, rect.right_top() + vec2(-32.0, 29.0), top)
                     } else {
-                        head(ui, p, top)
+                        head(ui, p, top).0
                     };
                     let pad = if own_head {
-                        vec2(16.0, 12.0)
+                        egui::Vec2::ZERO
                     } else {
                         vec2(18.0, 12.0)
                     };
@@ -208,7 +396,7 @@ impl Shell {
         // Esc or a press outside belongs to a float or dialog drawn above the overlay.
         let on_top =
             self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
-        if resp.inner || (resp.should_close() && !on_top) {
+        if resp.inner || (!on_top && resp.should_close()) {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();
         }
@@ -221,6 +409,9 @@ impl Shell {
         let id = self.nav.dock()?;
         if form(self.nav.main()) == Form::Full {
             return None;
+        }
+        if signals::is_dock_pill(ui.ctx()) {
+            return Some(self.dock_pill_ui(ui, p, window, id));
         }
         let rect = places::clamp_dock(
             self.docks
@@ -240,7 +431,7 @@ impl Shell {
                 let sh = paint::alpha(p, "sh-rgb", 0.5);
                 paint::shadow(painter, rect, 12, (18, 48, 0.0), sh);
                 painter.rect_filled(rect, 12, color(p, "bg-1"));
-                paint::border(painter, rect, 12, color(p, "line-strong"));
+                paint::border(painter, rect, 12, color(p, "line"));
                 // Before the content, so its controls win the press.
                 let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
                 let r = ui
@@ -251,15 +442,17 @@ impl Shell {
                 } else if r.drag_stopped() {
                     next = Some(places::snap_dock(rect, window, rail::WIDTH));
                 }
-                let body = Frame::new().inner_margin(Margin::symmetric(12, 10));
+                // The area draws its own head and padding, up to the border (`.share-dock-head`).
                 let inner = UiBuilder::new().max_rect(rect.shrink(1.0));
                 ui.scope_builder(inner, |ui| {
-                    body.show(ui, |ui| self.draw_area(ui, p, id));
+                    ui.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
+                    self.draw_area(ui, p, id);
                 });
                 if let Some(r) = resize(ui, layer, rect) {
                     next = Some(places::clamp_dock(r, window));
                 }
-                // Esc in the dock puts it away; the agents keep running.
+                // The area takes Esc first and minimizes to its pill; this closes a dock whose area
+                // left the key alone. The agents keep running.
                 closed = ui.rect_contains_pointer(rect)
                     && !egui::Popup::is_any_open(ui.ctx())
                     && self.nav.overlay().is_none()
@@ -276,10 +469,23 @@ impl Shell {
         }
         Some(rect)
     }
+
+    /// The minimized Fleet dock (`#fleetDockPill`): the area draws its pill at the right end of the status
+    /// bar and covers nothing else. Returns where it is.
+    fn dock_pill_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect, id: AreaId) -> Rect {
+        let at = window.right_bottom() - vec2(14.0, statusbar::HEIGHT / 2.0);
+        EguiArea::new(Id::unique("lucid-dock-pill"))
+            .order(Order::Middle)
+            .pivot(Align2::RIGHT_CENTER)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| self.draw_area(ui, p, id))
+            .response
+            .rect
+    }
 }
 
 /// `.share-dock-rz`: the eight strips on a dock's edge. Returns the new rect while one is dragged.
-fn resize(ui: &Ui, layer: Id, rect: Rect) -> Option<Rect> {
+pub(crate) fn resize(ui: &Ui, layer: Id, rect: Rect) -> Option<Rect> {
     let mut out = None;
     for (x, y) in [
         (-1, 0),

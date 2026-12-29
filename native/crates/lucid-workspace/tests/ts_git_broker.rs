@@ -1139,10 +1139,9 @@ fn r_paths(argv: &[&str]) -> Vec<String> {
     ok(argv).paths
 }
 
-// Stricter than the original: JS object-prototype names (`constructor`, `__proto__`, `toString`) are refused.
 #[test]
-fn char_git_broker_prototype_names_are_refused() {
-    for name in ["constructor", "__proto__", "toString"] {
+fn char_git_broker_only_the_listed_subcommands_are_taken() {
+    for name in ["no-such-command", "statuses", "STATUS"] {
         let e = plan(&[name]).unwrap_err();
         assert!(
             e.contains("is not one of the git subcommands"),

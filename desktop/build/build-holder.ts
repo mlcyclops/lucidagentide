@@ -7,7 +7,8 @@
 //
 // `cargo build --release --locked`: the crate's Cargo.lock is committed, so a release builds the exact dependency
 // versions the tests ran. Fails the build (exit 1) when cargo is missing or the build fails: a dist without the
-// holder would ship lanes that end with the engine again, silently.
+// holder would ship lanes that end with the engine again, silently. The built programs are taken from the paths
+// cargo reports (cargo_build.ts), so a target folder that is not native/lucid-holder/target is found too.
 //
 // Usage: `bun run build-holder` (from desktop/). Needs Rust (rustup; on Windows the MSVC toolchain).
 //
@@ -16,10 +17,10 @@
 // `--target` is a rustup target triple (`rustup target add` it first); `--outdir` is relative to the repo root
 // (default `bin`). A binary built for another arch is not run here; the caller checks its Mach-O arch instead.
 
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cargoBuild } from "./cargo_build.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -37,22 +38,15 @@ const OUTDIR = flag("outdir") ?? "bin";
 const HOST_TRIPLE = process.platform === "darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : TARGET;
 const RUNNABLE = TARGET === null || TARGET === HOST_TRIPLE;
 
-const cargoName = process.platform === "win32" ? "cargo.exe" : "cargo";
-const cargo = Bun.which("cargo") ?? [join(homedir(), ".cargo", "bin", cargoName)].find((p) => existsSync(p));
-if (!cargo) {
-  console.error("build-holder: cargo was not found. Install Rust (https://rustup.rs), then run `bun run build-holder` again.");
+let programs: Map<string, string>;
+try { programs = cargoBuild(CRATE, { target: TARGET }); }
+catch (e) {
+  console.error(`build-holder: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 }
-
-const args = [cargo, "build", "--release", "--locked", ...(TARGET ? ["--target", TARGET] : [])];
-const build = Bun.spawnSync(args, { cwd: CRATE, stdout: "inherit", stderr: "inherit" });
-if (build.exitCode !== 0) {
-  console.error(`build-holder: cargo build failed (exit ${build.exitCode})`);
-  process.exit(1);
-}
-const built = TARGET ? join(CRATE, "target", TARGET, "release", EXE) : join(CRATE, "target", "release", EXE);
-if (!existsSync(built)) {
-  console.error(`build-holder: ${built} is missing after the build`);
+const built = programs.get("lucid-holder");
+if (!built) {
+  console.error("build-holder: cargo built no program named lucid-holder");
   process.exit(1);
 }
 let label = `lucid-holder (${TARGET}, cross-built, not run here)`;
@@ -72,9 +66,9 @@ console.log(`build-holder: ${label} -> ${OUTDIR}/${EXE}`);
 // builds lucid-nc; stage it alone in bin/netcat/ as nc.exe so desktop/runtime.ts can append just that folder to
 // the agent's PATH. macOS and Linux keep their system netcat.
 if (process.platform === "win32" && !TARGET) {
-  const nc = join(CRATE, "target", "release", "lucid-nc.exe");
-  const ncVersion = Bun.spawnSync([nc, "--version"], { stdout: "pipe" });
-  if (ncVersion.exitCode !== 0 || !ncVersion.stdout.toString().startsWith("lucid-nc ")) {
+  const nc = programs.get("lucid-nc");
+  const ncVersion = nc ? Bun.spawnSync([nc, "--version"], { stdout: "pipe" }) : null;
+  if (!nc || ncVersion?.exitCode !== 0 || !ncVersion.stdout.toString().startsWith("lucid-nc ")) {
     console.error("build-holder: lucid-nc.exe is missing or does not run (`--version` failed)");
     process.exit(1);
   }

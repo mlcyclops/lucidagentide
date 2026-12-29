@@ -8,11 +8,12 @@ everything the Electron app does.
 
 The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
 `retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
-commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+commit of `staging/rust-integration`. A `kept` row keeps the gate open. A person marks it ready. Nobody working on
+the port merges it.
 
-After the merge users get both apps: the Rust app, and the Electron app, which keeps shipping next to it until
-every `deferred` row is ported or retired (ADR-R004). Both apps must be able to run at the same time before the
-merge (ADR-R004 item 8).
+Some areas are not ported: today's code keeps doing them, and the Rust app has to reach them (ADR-R010,
+[`kept-areas.md`](kept-areas.md)). No row reads `deferred` today. Both apps must be able to run at the same time
+before the merge (ADR-R004 item 8).
 
 ## Files
 
@@ -22,7 +23,9 @@ merge (ADR-R004 item 8).
 | `docs/parity/inventory.md` | one row per user-visible function of the Electron app | parity lead |
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
 | `docs/parity/creator-design.md` | how Creator Studio and the Design editor map onto egui, and their slices in order | the Creator and Design port units |
+| `docs/parity/kept-areas.md` | the engine routes of the areas ADR-R010 keeps | integration lead |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
+| `docs/parity/engine-owners.json` | which group owns each engine route and state file | the unit that adds the route or the file |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
 
 ## Inventory rows
@@ -37,7 +40,7 @@ or updater behavior, a launch argument. Rows are grouped by area and numbered wi
 | Function | what the user does or sees, in one line |
 | Electron location | file and line in `desktop/` |
 | Rust equivalent | crate, file and line, and the test that covers it |
-| Status | `parity`, `partial` (say what is missing), `missing`, `retired`, or `deferred` (name the decision) |
+| Status | `parity`, `partial` (say what is missing), `missing`, `kept` (name the ADR), `retired`, or `deferred` (name the decision) |
 | Windows, macOS, Linux | `yes`, `no`, `n/a` (by design), or `untested` (code exists, no test or CI run on that OS) |
 
 Status meanings:
@@ -47,10 +50,13 @@ Status meanings:
 - `partial`: some of it works. The row says what does not.
 - `missing`: nothing in the Rust app yet.
 - `retired`: an ADR removes the function. The row names the ADR.
+- `kept`: the function stays with today's code and is not yet reachable from the Rust app, written
+  `kept (ADR-R010)`. It counts on its own line, neither as missing nor as done, and the gate stays open while there
+  is one. A row whose page opens from the Rust app, works, and gives the memory back when closed becomes `parity`
+  and names the ADR (ADR-R010 condition a).
 - `deferred`: the function stays in the product but its port waits until after this merge, written
-  `deferred (ADR-R00N)`. An ADR names the areas it covers (ADR-R004: Agent Worlds and the purchase of them,
-  visualizations, games and trainer, owner 2026-12-22; the provider plan guides stay in the gate). Deferred rows do not count against the gate; the Electron app keeps serving them
-  until a later port moves them back to `missing`.
+  `deferred (ADR-R00N)`. An ADR names the areas it covers. Deferred rows do not count against the gate; the Electron
+  app keeps serving them until a later port moves them back to `missing`.
 
 `untested` is not `yes`. A row with code and no CI run on an OS does not count toward the gate on that OS.
 
@@ -63,8 +69,8 @@ updater feed) show the command and its output instead.
 
 ## Counting
 
-`cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and exits non-zero while
-the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
+`cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and the `kept` rows per area,
+and exits non-zero while the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
 them with the commit they were taken at.
 
 ## Which TypeScript a port copied
@@ -102,7 +108,8 @@ updates the rows the change touches, so a feature that shipped during the port c
 
 ## The engine
 
-The engine (`desktop/dev.ts`, the desktop modules and `harness/`) moves to Rust too (ADR-R001 amendment 3). What
+The engine (`desktop/dev.ts`, the desktop modules and `harness/`) moves to Rust too (ADR-R001 amendment 3), except
+what ADR-R010 keeps in TypeScript. What
 a user can observe it do is listed in `engine-behaviors.md`. Those rows are open work and count beside the rows
 of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
 reads only `inventory.md` today, so its totals leave them out.
@@ -110,6 +117,92 @@ reads only `inventory.md` today, so its totals leave them out.
 Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
 HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
 are still open, and their status is corrected in a later change.
+
+## Engine owners
+
+`engine-owners.json` says which engine answers each route and writes each state file while the TypeScript and the
+Rust engine run side by side. `bun tools/engine_owners.ts` checks it against the source on every pull request that
+touches `desktop/`, `harness/` or the table: add a route or a file to a group in the same change, or the check fails.
+`bun tools/engine_owners.ts --list` prints what it reads from the source.
+
+The file is `{ "version": 1, "groups": [...] }`. A group has these keys, and a reader refuses any other:
+
+| Key | Value |
+| --- | --- |
+| `name` | unique, `[a-z][a-z0-9-]`, at most 32 characters |
+| `step` | 0 to 5, the step of the engine port in which the group moves. A group moves as a whole |
+| `owner` | `typescript` or `rust` |
+| `routes` | `"METHOD /path"` strings. METHOD is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, or `ANY` for a handler that takes every method (it may still answer 405) |
+| `lent` | optional: `"GET /path"` or `"POST /path"` strings without `*`, each one of `routes`. What the TypeScript engine still answers when the Rust engine owns the group, see below |
+| `files` | `{ "file": "root:path", "by": [modules] }`. `by` names the TypeScript modules that write or delete it; only the check reads it |
+
+In a path `*` stands for any run of characters without `/`, and a last `/**` for that folder and everything under it.
+A request belongs to one entry: of the entries for its method or `ANY` whose path matches, an exact path wins over a
+pattern, then the pattern with more text before its first `*`, then the method over `ANY`.
+
+File roots: `data` is `LUCID_DATA_ROOT`, `settings` the folder of `LUCID_GUI_SETTINGS_FILE` and `personal`
+`LUCID_PERSONAL_DIR` (each `~/.omp` when unset); `omp` is `~/.omp` and `agent` is `~/.omp/agent`; `workspace` is
+the folder a session or agent works in; `temp` the system temp folder; `os` a place the operating system reads,
+such as scheduled tasks; `user` a folder the user picks.
+
+### While both engines run
+
+`lucid-engine-rs` decides who owns what and tells the TypeScript engine in its start line. Only that program sends the
+field; an engine started by the Electron app owns everything and does nothing of the following.
+
+| What | The TypeScript engine, for a group it does not own (`desktop/engine_owners.ts`) |
+| --- | --- |
+| requests | answers 409 with `{"ok": false, "error": ..., "code": "not_owner", "group": ..., "owner": "rust"}`, reads as well |
+| files | the modules under `by` ask `mustOwn("<group>")` before they write, and refuse. A database of the group is not opened at all, because DuckDB lets one process in |
+| timers and programs it starts by itself | ask `owns("<group>")` and do not start |
+| appending to the events, audit and blocks files, recording a new incident | always allowed; deleting old incidents is the owner's work |
+
+`bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
+([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `lucid-engine-rs` cannot
+hand that part over yet, so it refuses an owners file that gives `settings` away. The same holds for `center`, without which
+the engine does not start.
+
+**The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
+names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups. One without
+such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
+with state files that it owns. Before such a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held.
+A group without state files, like `bundled`, has nothing to lock: every `lucid-engine-rs` on the folder answers its routes.
+So two LUCIDs share a folder as long as all groups with state files are TypeScript, and no such group moves while both run:
+the user is told the port of the other one, or that it has no start line.
+
+An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
+`front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
+says what to do. Nothing else in the folder stops it, and without the folder it starts as ever.
+
+An engine that proves itself to `lucid-engine-rs` ([engine-start-line.md](engine-start-line.md), "The proof") also names its
+groups. One that does not is from another release: it is not used, and the log says so.
+
+**Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
+TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
+([internal-calls.md](internal-calls.md)) in `x-lucid-internal`; for everybody else it is refused like the rest of the group.
+All other checks stay, so the request also carries the token of the one who sent it. A lent route only reads, or only
+checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
+
+**Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
+counts before the table, at the start and again for each line `owners` on standard input. The TypeScript engine ends as a
+whole, whichever group moves, and with it everything it does in the background. So `lucid-engine-rs` first asks it whether
+it is busy ([internal-calls.md](internal-calls.md)): a chat turn, a goal loop, an agent, a scheduled job, an import, the
+grooming of a knowledge graph or a render. While it is, the change waits, the log says for what, and
+everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
+that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
+
+Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
+and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long
+download, for example. A request in between gets an error and is not kept; nothing is sent twice. Measured on Linux with
+the real engine: the other groups were away for about a second. When the engine does not come up with the new owners twice
+in a row, the last ones that worked count again, until the next line `owners`. When none have worked since
+`lucid-engine-rs` started, the table does. The user is told once the engine is up.
+
+What the user is told is a line `[front-door] for the user: <text>` in the output of `lucid-engine-rs`. `lucid-app` shows it
+as a notice (`front_door::for_the_user`).
+
+**Programs that write files of a group.** A renderer that the engine has started ends with it, also when the engine is
+killed: `desktop/owned_program.ts`. Its time limit ends the programs it has started as well. The next engine that owns `creator` marks the jobs such a program was doing as failed.
 
 ## What the gate does not cover
 

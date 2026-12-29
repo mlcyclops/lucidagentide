@@ -160,9 +160,19 @@ fn has(h: &Harness<'static, Shell>, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
 }
 
+/// Types `/goal` in the message box and presses Enter.
+fn open_form(h: &mut Harness<'static, Shell>) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    settle(h);
+    h.get_by_role(Role::MultilineTextInput).type_text("/goal");
+    settle(h);
+    h.key_press(Key::Enter);
+    settle(h);
+}
+
 /// Opens the form and shows every step.
 fn open_advanced(h: &mut Harness<'static, Shell>) {
-    press(h, "Run a goal loop");
+    open_form(h);
     press(h, "Advanced");
 }
 
@@ -174,7 +184,7 @@ fn line(sink: &StreamSink, value: &serde_json::Value) {
 fn a_goal_is_needed_before_the_next_step_and_before_a_run() {
     let engine = Fake::default();
     let mut h = harness(&engine);
-    press(&mut h, "Run a goal loop");
+    open_form(&mut h);
     assert!(has(&h, "STEP 1 OF 5"));
     press(&mut h, "Next");
     assert!(has(&h, "Add a goal"));
@@ -302,6 +312,41 @@ fn a_lost_stream_keeps_the_loop_running_until_stop_and_holds_staged_prompts() {
 }
 
 #[test]
+fn a_stop_answered_late_leaves_the_next_loop_running() {
+    let engine = Fake::default()
+        .answer(
+            "/api/goal/cancel",
+            r#"{"ok":true,"data":{"cancelled":true}}"#,
+        )
+        .hold("/api/goal/cancel");
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "first");
+    press(&mut h, "Run loop");
+    press(&mut h, "Stop");
+    // The first loop ends on its stream before the Stop is answered.
+    let first = engine.stream_at(0).2;
+    line(&first, &json!({"type":"goal-stop","reason":"cancelled"}));
+    first.finish(Ok(()));
+    settle(&mut h);
+    open_form(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "second");
+    press(&mut h, "Run loop");
+    engine.release();
+    settle(&mut h);
+    engine
+        .stream_at(1)
+        .2
+        .finish(Err(EngineError::Failed("reset".to_owned())));
+    settle(&mut h);
+    assert!(has(&h, "It may still be running"));
+    assert!(
+        h.query_by_label("Stop").is_some(),
+        "nobody stopped the second loop"
+    );
+}
+
+#[test]
 fn save_automation_is_off_until_the_engine_answers() {
     let engine = Fake::default()
         .answer("/api/automations", r#"{"ok":true,"data":{"id":"a1"}}"#)
@@ -363,22 +408,41 @@ fn stop_cancels_the_loop_and_says_when_it_was_not_confirmed() {
 fn typing_slash_goal_opens_the_form_and_sends_nothing() {
     let engine = Fake::default();
     let mut h = harness(&engine);
-    h.get_by_role(Role::MultilineTextInput).focus();
-    settle(&mut h);
-    h.get_by_role(Role::MultilineTextInput).type_text("/goal");
-    settle(&mut h);
-    h.key_press(Key::Enter);
-    settle(&mut h);
+    open_form(&mut h);
     assert!(has(&h, "STEP 1 OF 5"));
     assert!(!engine.paths().iter().any(|p| p == "/api/chat"));
     assert_eq!(engine.stream_count(), 0);
 }
 
 #[test]
+fn goal_sent_or_picked_opens_the_form_and_turns_no_skill_on() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    for (typed, pick) in [("/goal", None), ("/go", Some(Key::Tab))] {
+        h.get_by_role(Role::MultilineTextInput).focus();
+        settle(&mut h);
+        h.get_by_role(Role::MultilineTextInput).type_text(typed);
+        settle(&mut h);
+        match pick {
+            Some(key) => h.key_press(key),
+            None => h
+                .get_by_role_and_label(Role::Button, "Send")
+                .click_accesskit(),
+        }
+        settle(&mut h);
+        assert!(has(&h, "STEP 1 OF 5"), "{typed}");
+        press(&mut h, "Cancel");
+    }
+    let paths = engine.paths();
+    assert!(!paths.iter().any(|p| p == "/api/skill"), "{paths:?}");
+    assert_eq!(engine.sends(), 0);
+}
+
+#[test]
 fn an_unanswered_read_says_so_instead_of_looking_empty() {
     let engine = Fake::default();
     let mut h = harness(&engine);
-    press(&mut h, "Run a goal loop");
+    open_form(&mut h);
     assert!(has(&h, "Could not read the loop history"));
     assert!(has(&h, "Could not read the automations"));
 }
@@ -390,7 +454,7 @@ fn run_now_streams_the_automation_and_save_reports_a_refusal() {
         r#"{"ok":true,"data":[{"id":"a1","goal":"nightly lint","command":"make lint","maxIters":3,"cadence":{"kind":"daily","hhmm":"02:00"},"enabled":false}]}"#,
     );
     let mut h = harness(&engine);
-    press(&mut h, "Run a goal loop");
+    open_form(&mut h);
     assert!(has(&h, "daily at 02:00 \u{b7} not run yet"));
     press(&mut h, "Run now");
     let (path, body, _) = engine.stream_at(0);
@@ -420,7 +484,7 @@ fn history_lists_reports_and_resume_sends_the_memory_file() {
             r#"{"ok":true,"data":[{"rel":".omp/loops/b.md","goal":"half done","condition":"c","iterations":2}]}"#,
         );
     let mut h = harness(&engine);
-    press(&mut h, "Run a goal loop");
+    open_form(&mut h);
     assert!(has(&h, "50%") && has(&h, "1m 01s"));
     h.get_by_label_contains("Past After-Action Reports \u{b7} 1 saved")
         .click_accesskit();

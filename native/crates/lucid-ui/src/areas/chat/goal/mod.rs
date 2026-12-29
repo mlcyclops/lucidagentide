@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `/goal` loop (P-GOAL.1): the button and `/goal` that open the form, and the run that
-//! streams into the thread. The engine runs the loop; this part sends the spec and draws what
-//! comes back. Nothing is read or polled while the form is closed.
+//! The `/goal` loop (P-GOAL.1): the form `/goal` opens, and the run that streams into the
+//! thread. The engine runs the loop; this part sends the spec and draws what comes back. Nothing is
+//! read or polled while the form is closed.
 
 mod brief;
 mod form;
@@ -15,17 +15,21 @@ mod wire;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Key, Ui};
-use lucid_ui_kit::parts::{IconButton, IconButtonKind};
+use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value as Json;
 
 use super::ChatArea;
 use super::events::ChatEvent;
 use super::parts::ChatPart;
+use super::parts::guest::GuestStop;
 use crate::areas::{
     AreaCtx, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall, StreamItem,
 };
+
+/// `/goal` was typed or picked: the goal form opens.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OpenGoal;
 
 /// A loop to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +70,8 @@ struct Live {
     /// The stream broke off before the loop said how it ended: the loop may still run, so the
     /// turn stays open until a Stop is confirmed.
     lost: bool,
+    /// The engine confirmed a Stop of this loop.
+    stopped: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Default)]
@@ -74,8 +80,6 @@ pub(super) struct Part {
     live: Option<Live>,
     /// Why a Stop was not confirmed.
     stop_refused: Arc<Mutex<Option<String>>>,
-    /// The engine confirmed a Stop.
-    stopped: Arc<AtomicBool>,
 }
 
 impl Part {
@@ -94,18 +98,48 @@ impl Part {
             );
             return;
         }
+        if chat.composer.is_paused() {
+            warn(
+                ctx,
+                "Loop not started",
+                "Sending is paused until session status is confirmed.",
+            );
+            return;
+        }
+        // As for a sent prompt: the thread is in use, and no earlier read may end this turn.
+        ctx.recovery_moved_on();
+        chat.recovering = false;
+        chat.stream = None;
         chat.turn_done = false;
         let entry = chat.transcript.push_goal(launch.line.clone());
         let stream = ctx.engine().stream(StreamCall::Lines {
             path: launch.path.to_owned(),
             body: launch.body.to_string(),
         });
-        self.stopped.store(false, Ordering::Relaxed);
         self.live = Some(Live {
             stream,
             entry: Some(entry),
             lost: false,
+            stopped: Arc::default(),
         });
+    }
+
+    /// Asks the engine to end the loop on screen; false when there is none. It halts its
+    /// iterations, not one turn, and then says so on the stream.
+    fn cancel(&self, ctx: &AreaCtx<'_>) -> bool {
+        let Some(live) = self.live.as_ref().filter(|l| l.entry.is_some()) else {
+            return false;
+        };
+        let refused = Arc::clone(&self.stop_refused);
+        let stopped = Arc::clone(&live.stopped);
+        ctx.engine().call(
+            EngineCall::post("/api/goal/cancel", "{}"),
+            Box::new(move |r| match wire::data(r) {
+                Ok(_) => stopped.store(true, Ordering::Relaxed),
+                Err(why) => *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why),
+            }),
+        );
+        true
     }
 
     /// Lands what the loop's stream delivered.
@@ -125,7 +159,7 @@ impl Part {
                 self.live = None;
                 return;
             };
-            if self.stopped.swap(false, Ordering::Relaxed) {
+            if live.stopped.load(Ordering::Relaxed) {
                 chat.transcript.settle_at(entry);
                 chat.turn_done = true;
                 self.live = None;
@@ -191,50 +225,21 @@ impl ChatPart for Part {
     }
 
     fn on_stop(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) -> bool {
-        if self.live.as_ref().is_none_or(|l| l.entry.is_none()) {
-            return false;
+        self.cancel(ctx)
+    }
+
+    fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get::<OpenGoal>().is_some() {
+            self.open(ctx);
+        } else if event.get::<GuestStop>().is_some() && self.cancel(ctx) {
+            // As after a guest stops a turn, the user's staged prompts wait.
+            chat.stop_holds = true;
         }
-        // The loop, not one turn: the engine halts its iterations and then says so on the stream.
-        let refused = Arc::clone(&self.stop_refused);
-        let stopped = Arc::clone(&self.stopped);
-        ctx.engine().call(
-            EngineCall::post("/api/goal/cancel", "{}"),
-            Box::new(move |r| match wire::data(r) {
-                Ok(_) => stopped.store(true, Ordering::Relaxed),
-                Err(why) => *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why),
-            }),
-        );
-        true
     }
 
     fn on_reset(&mut self, _chat: &mut ChatArea) {
         if let Some(l) = &mut self.live {
             l.entry = None;
-        }
-    }
-
-    fn composer_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let field = chat.composer.field_id();
-        if chat.composer.text().trim() == "/goal"
-            && ui.memory(|m| m.has_focus(field))
-            && ui.input_mut(|i| {
-                let mods = i.modifiers;
-                !mods.shift && i.consume_key(mods, Key::Enter)
-            })
-        {
-            chat.composer.set_text("");
-            self.open(ctx);
-        }
-    }
-
-    fn tools_ui(&mut self, _chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let b = IconButton::new(
-            "loop",
-            "Run a goal loop|The agent iterates until a verifiable condition holds. Also /goal.",
-        )
-        .kind(IconButtonKind::Tool);
-        if ui.add(b).clicked() {
-            self.open(ctx);
         }
     }
 
@@ -249,5 +254,52 @@ impl ChatPart for Part {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::areas::{Engine, EngineReply, EngineStream, Requests};
+
+    /// Keeps the paths asked for; every stream stays open.
+    #[derive(Debug, Default)]
+    struct Paths(RefCell<Vec<String>>);
+
+    impl Engine for Paths {
+        fn call(&self, call: EngineCall, _: EngineReply) {
+            self.0.borrow_mut().push(call.path);
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, _: StreamCall) -> EngineStream {
+            EngineStream::new().0
+        }
+    }
+
+    #[test]
+    fn a_guests_stop_cancels_the_loop_and_holds_staged_prompts() {
+        let (engine, requests) = (Paths::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let mut chat = ChatArea::default();
+        let launch = Launch {
+            path: "/api/goal",
+            body: Json::Null,
+            line: "/goal: g".to_owned(),
+        };
+        chat.each_part(|p, chat| {
+            p.on_shell_event(chat, &ShellEvent::of(GuestStop), &ctx);
+        });
+        assert!(engine.0.borrow().is_empty(), "no loop, nothing to cancel");
+        let mut part = Part::default();
+        part.start(&mut chat, &launch, &ctx);
+        part.on_shell_event(&mut chat, &ShellEvent::of(GuestStop), &ctx);
+        assert_eq!(*engine.0.borrow(), ["/api/goal/cancel"]);
+        assert!(chat.stop_holds);
     }
 }

@@ -14,6 +14,8 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { readInstalled, type InstalledPlugin } from "../../desktop/plugins/installed.ts";
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { bunFlags } from "../../desktop/omp_bin.ts";
+import { startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -89,7 +91,8 @@ export async function runHerd(argv: readonly string[], env: Env, repo: string, i
   const hold = (): void => { /* the client decides */ };
   process.on("SIGINT", hold);
   try {
-    const child = spawn(plan.cmd, plan.args, { stdio: "inherit", env: plan.env });
+    // dotenv_read.ts: the client loads omp's packages in the user's folder, whose .env sets nothing for it (ADR-0858).
+    const child = spawn(plan.cmd, [...bunFlags(), "--preload", join(repo, "harness", "omp", "dotenv_read.ts"), ...plan.args], { stdio: "inherit", env: startEnv(plan.env) });
     return await new Promise<number>((resolve) => {
       child.on("error", (e) => { process.stderr.write(`[lucid herd] could not start the Herd client: ${e.message}\n`); resolve(1); });
       child.on("close", (code) => resolve(code ?? 1));

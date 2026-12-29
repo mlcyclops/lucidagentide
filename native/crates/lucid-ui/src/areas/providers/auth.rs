@@ -140,6 +140,8 @@ pub struct AuthStatus {
     pub others: Vec<ProviderAuth>,
     /// The version the previous engine start ran, when it differs.
     pub upgraded_from: Option<String>,
+    /// Where saved keys live, as `(state, custody)`; `None` when the engine sent no status.
+    pub vault: Option<(String, String)>,
 }
 
 fn s(v: &Value, key: &str) -> String {
@@ -230,6 +232,10 @@ impl AuthStatus {
             majors: group("majors"),
             others: group("others"),
             upgraded_from: opt_s(v, "upgradedFrom").filter(|u| !u.is_empty()),
+            vault: v
+                .get("vault")
+                .filter(|v| v.is_object())
+                .map(|v| (s(v, "state"), s(v, "custody"))),
         }
     }
 

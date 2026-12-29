@@ -1,0 +1,5 @@
+{"type":"session","cwd":"/work/project","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"model_change","model":"claude-haiku-4-5"}
+{"type":"message","message":{"model":"claude-haiku-4-5","usage":{"input":1000,"cacheRead":9000,"cacheWrite":500,"output":200,"cost":{"total":0.05}}}}
+{"type":"message","message":{"usage":{"input":500,"cacheRead":9500,"cacheWrite":0,"output":100,"cost":{"total":0.03}}}}
+{"type":"message","message":{"usage":{"input":1234,"cacheRead":120500,"cacheWrite":250,"output":90,"cost":{"total":0.0000004}}}}

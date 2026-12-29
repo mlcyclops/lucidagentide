@@ -3,11 +3,17 @@
 
 // desktop/settings_store.ts
 //
-// Local GUI settings: username + provider API keys. Stored under
-// ~/.omp/lucid-gui.json with user-only file perms, and injected into the
-// environment so a spawned `omp acp` inherits the keys (env vars are omp's
-// primary API-key mechanism). Keys never leave the machine; the HTTP API only
-// ever returns masked status (set? + last-4), never the raw key.
+// Local GUI settings: username + provider API keys. Stored in `<engine data root>/lucid-gui.json` (ADR-0837;
+// ~/.omp/lucid-gui.json before, and still for a standalone engine with no data root) with user-only file
+// perms, and injected into the environment so a spawned `omp acp` inherits the keys (env vars are omp's
+// primary API-key mechanism). Keys never leave the machine; the HTTP API only ever returns masked status
+// (set? + last-4), never the raw key.
+//
+// ADR-0837: the contained agent can write all of ~/.omp, and this file decides what the next spawn may do
+// (the sandbox switch, the workspace it is granted, local providers and the vault entry each sends, remote MCP
+// servers, the closed-app jobs switch). So it lives in the engine data root, which the sandbox is never given.
+// The omp `--config` overlays and the engine vault stay where they were (ompStateFile): omp reads the overlays
+// from inside the sandbox, and the vault's OS key-store account is tied to its folder.
 //
 // P-VAULT-KEYS.1 (ADR-0472): the secret fields (provider keys, named-account keys, MCP bearer tokens,
 // the TURN credential) live in the engine's OS vault (engine_vault.ts), not in lucid-gui.json. load()
@@ -17,12 +23,14 @@
 // (OAuth is handled separately via omp's own credential vault / auth-broker -
 //  that's the more secure path and omp owns the storage there.)
 
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
-import { engineVaultDir, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { engineVaultDir, keyringAnswered, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { engineDataRoot } from "./incident_store.ts"; // ADR-0837: the settings file lives in the engine data root
+import { HANDOFF_ENV } from "./engine_handoff.ts";
 import { emailDomainAllowed, managedConfig, skipAllowed } from "./managed_config.ts";
 import { DEFAULT_JUDGMENT_PROVIDER, parseJudgmentProvider, type JudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5
 import { bannedJudges, noteJudgeOutcome, type JudgeFailureLedger } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416)
@@ -30,7 +38,7 @@ import { validAccountName, type StoredAccount } from "./account_policy.ts"; // P
 import { remoteAgentMcpServers } from "../harness/mcp/registry.ts";
 import { pluginMcpServers } from "./plugins/mcp.ts"; // P-PLUGINS.2 (ADR-0462)
 import { DEFAULT_RELAY_URL } from "@oh-my-pi/pi-wire"; // P-COLLAB.3: the public-relay fallback origin
-import { baseUrlOrigin, HostConfirmRequired, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
+import { baseUrlOrigin, HostConfirmRequired, localProviderOwnVaultRef, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
 import { isLocalModel } from "./renderer/model_families.ts"; // cloud-only default: explicit-choice migration
 import { sanitizeAnnounced } from "./renderer/world_update_keys.ts"; // P-WORLDS.UPDATE1 (ADR-0685); import-free (ADR-0695)
 import { isUiPrefKey, isUiPrefValue, sanitizeUiPrefs, type UiPrefKey } from "./renderer/ui_pref_keys.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698); import-free
@@ -44,7 +52,49 @@ import {
 // LUCID_GUI_SETTINGS_FILE is a supported instance-isolation seam. Creator and Fleet builds point it at
 // their own settings file; tests use the same seam for temporary stores. Read per call so environment
 // changes made before engine startup are honored without a module-cache dependency.
-const settingsFile = (): string => process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json");
+const legacySettingsFile = (): string => join(homedir(), ".omp", "lucid-gui.json");
+let mainDataRoot: string | null = null;
+/** ADR-0837: Electron main hands LUCID_DATA_ROOT to the engine but does not have it in its own environment; it
+ *  names its userData here so the settings it reads (local providers, embeddings) are the engine's file. */
+export function setSettingsDataRoot(root: string | null): void { mainDataRoot = root; }
+/** ADR-0837: the GUI settings file. LUCID_GUI_SETTINGS_FILE (the seam), else `<engine data root>/lucid-gui.json`
+ *  (Electron main's userData, also the root `lucid job wake` hands a wake engine), else ~/.omp/lucid-gui.json for
+ *  a standalone engine with no data root outside ~/.omp. */
+export function settingsFile(): string {
+  const explicit = process.env.LUCID_GUI_SETTINGS_FILE;
+  if (explicit) return explicit;
+  const root = mainDataRoot !== null ? engineDataRoot(mainDataRoot) : engineDataRoot();
+  return root ? join(root, "lucid-gui.json") : legacySettingsFile();
+}
+/** ADR-0837: the file whose folder holds the omp `--config` overlays and the engine vault: the seam's file, else
+ *  ~/.omp/lucid-gui.json. Neither moved with the settings: omp reads the overlays from inside the sandbox (LUCID
+ *  rewrites them before every spawn), and the vault's OS key-store account is derived from its folder. */
+export function ompStateFile(): string {
+  return process.env.LUCID_GUI_SETTINGS_FILE || legacySettingsFile();
+}
+
+/**
+ * ADR-0837: copy the settings file and its `.bak` from ~/.omp to the data-root location once, when that file does
+ * not exist yet (the first start of a build that keeps settings in the data root). Never overwrites, never deletes
+ * the old copy (an older build still reads it; this one never does again), never throws. Not for the seam, and
+ * not for the Creator build, whose settings never lived in ~/.omp. True when the data-root file now exists from
+ * this copy.
+ */
+export function migrateLegacySettings(file: string = settingsFile(), legacy: string = legacySettingsFile()): boolean {
+  if (process.env.LUCID_GUI_SETTINGS_FILE || file === legacy || existsSync(file) || !existsSync(legacy)) return false;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    for (const [from, to] of [[legacy, file], [bakFile(legacy), bakFile(file)]] as const) {
+      try { copyFileSync(from, to, constants.COPYFILE_EXCL); } catch { /* no .bak, or another process copied first */ }
+    }
+  } catch (e) {
+    console.error(`[settings] could not copy ${legacy} to ${file}: ${String((e as Error)?.message ?? e).slice(0, 160)} (ADR-0837)`);
+    return false;
+  }
+  const ok = existsSync(file);
+  if (ok) console.error(`[settings] settings now live in ${file}; ${legacy} is no longer read (ADR-0837)`);
+  return ok;
+}
 
 // P-MCP.1 (ADR-0020): one configured MCP server. The token is a bearer credential sent as an
 // Authorization header to a remote (HTTP/SSE) MCP server.
@@ -423,7 +473,16 @@ export function collabP2PConfig(): CollabP2PConfig {
 export function setCollabP2P(patch: { preferDirect?: boolean; iceUrls?: string[]; turnUsername?: string; turnCredential?: string }): GuiSettings {
   const s = load();
   if (patch.preferDirect !== undefined) s.collabPreferDirectP2P = !!patch.preferDirect;
-  if (patch.iceUrls !== undefined) s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+  if (patch.iceUrls !== undefined) {
+    const before = new Set(Array.isArray(s.collabIceUrls) ? s.collabIceUrls : []);
+    s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+    // The credential was entered for the TURN servers of that time: a new one gets it only when it comes along. An
+    // empty field brings none: the Share form sends one while the vault cannot be read.
+    if (!patch.turnCredential?.trim() && s.collabIceUrls.some((u) => /^turns?:/i.test(u) && !before.has(u))) {
+      delete s.collabTurnCredential;
+      s.collabTurnCredentialRef = "";
+    }
+  }
   if (patch.turnUsername !== undefined) s.collabTurnUsername = patch.turnUsername.trim();
   if (patch.turnCredential !== undefined) s.collabTurnCredential = patch.turnCredential.trim();
   save(s); return s;
@@ -598,6 +657,8 @@ export function upsertMcpServer(e: { id?: string; name: string; transport?: "htt
   const s = load(); s.mcpServers = s.mcpServers ?? [];
   const id = e.id || `mcp-${randomUUID().slice(0, 8)}`;
   const entry: McpServerEntry = { id, name: e.name.trim() || "MCP server", transport: e.transport ?? "http", url: e.url.trim(), token: e.token?.trim() || undefined, enabled: e.enabled ?? true };
+  // Saved without a token, the entry says that it has none: what the vault holds under its name is not its token.
+  if (!entry.token) entry.tokenRef = "";
   const i = s.mcpServers.findIndex((x) => x.id === id);
   if (i >= 0) s.mcpServers[i] = entry; else s.mcpServers.push(entry);
   save(s); return entry;
@@ -666,11 +727,32 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
   const vaultRef = clean.vaultRef ?? "";
   if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== vaultRef)) throw new HostConfirmRequired(origin, vaultRef, reasons);
   const i = s.localProviders.findIndex((x) => x.id === clean.id);
+  const own = localProviderOwnVaultRef(clean.id);
+  const unnamed = i >= 0 && s.localProviders[i]!.vaultRef === own && clean.vaultRef !== own;
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
-  save(s); return clean;
+  if (unnamed) saveDroppingOwnKey(s, clean.id); else save(s);
+  return clean;
+}
+/** A provider's own key was stored for that provider's host. Once the provider is gone or no longer names it, the key
+ *  goes too, so a later provider with the same id cannot take it along to another host. In a sender that is when the
+ *  owner has confirmed the change: a refused or unanswered one leaves the provider and its key as they were. */
+function saveDroppingOwnKey(s: GuiSettings, id: string): void {
+  const ref = localProviderOwnVaultRef(id);
+  const file = settingsFile();
+  const drop = (): void => {
+    try {
+      if ((sharedFile(file).localProviders ?? []).some((x) => x.id === id && x.vaultRef === ref)) return;
+      removeSecrets(engineVaultDir(file), [ref]);
+    } catch (e) { console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
+  };
+  const sent = sender ? saveAsSender(file, s, sender) : (save(s), null);
+  if (!sent) return drop();
+  // Unanswered: the owner may have written it, so the file is asked again once the change is over everywhere.
+  void sent.then((error) => { if (!error) drop(); else if (error === SETTINGS_UNCONFIRMED) setTimeout(drop, UNSURE_MS).unref(); });
 }
 export function removeLocalProvider(id: string): void {
-  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id); save(s);
+  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id);
+  saveDroppingOwnKey(s, id);
 }
 export function setLocalProviderEnabled(id: string, enabled: boolean): void {
   const s = load(); const e = (s.localProviders ?? []).find((x) => x.id === id); if (e) { e.enabled = enabled; save(s); }
@@ -784,7 +866,7 @@ function readPrimary(file: string, known: (st: Stats) => boolean): { st: Stats; 
       return { st, bytes: known(st) ? null : readFileSync(fd) };
     } finally { closeSync(fd); }
   } catch (e) {
-    if (errCode(e) === "ENOENT") return null;
+    if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return null; // ENOTDIR: a parent is not a folder, so there is no file
     // It exists but cannot be opened or read (a lock that outlived the retries, a permission or I/O
     // error). An empty profile here is what the next read-modify-save would persist over it.
     throw new Error(`settings: ${file} exists but cannot be read (${errCode(e) ?? String(e).slice(0, 120)}); refusing to treat it as an empty profile`, { cause: e });
@@ -900,7 +982,7 @@ function deltaFor(s: GuiSettings, current: Record<string, string>, source: Vault
  *  `source` (P-VAULT-V2.1) is the provenance a ref NEW to the vault is recorded with. */
 function persist(file: string, s: GuiSettings, source: VaultSource = "typed", expires?: number): boolean {
   for (const x of secretSlots(s)) if (x.o[x.field] && !refOf(x)) delete x.o[x.refField]; // it has a secret again
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   const current = secretsOf(s);
   const status = vaultStatus(dir);
   let vaulted = false;
@@ -1000,7 +1082,7 @@ let migrateRetryAt = 0;
  *  migrate on the first engine load, with no re-entry). Idempotent; a failure keeps the plaintext and
  *  retries a minute later. */
 function migratePlaintext(file: string, s: GuiSettings): void {
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   if (Date.now() < migrateRetryAt || vaultStatus(dir).state !== "ok") return;
   try {
     if (persist(file, s, "migrated-settings")) {
@@ -1019,7 +1101,7 @@ function noteUnreadableVault(file: string, problem: string): void {
   const note = `${file}|${problem}`;
   if (note === unreadableNoted) return;
   unreadableNoted = note;
-  console.error(`[settings] saved keys in the OS vault could not be decrypted (${problem}); they are left untouched. Re-entering a key starts a fresh vault.`);
+  console.error(`[settings] saved keys in the OS vault could not be read (${problem}); they are left untouched.`);
 }
 
 // ── One owner for the file (docs/parity/settings-path.md) ─────────────────────────────────────────────
@@ -1065,6 +1147,8 @@ export function configureSettingsPath(c: SettingsPathConfig | null): void {
   });
 }
 
+/** Whether this process writes the settings file itself: it is alone or the owner. */
+export function writesSettings(): boolean { return role === null || role === "owner"; }
 /** The owner's route for changes from outside; null when this process is not the owner. */
 export function settingsRoute(req: Request): Promise<Response> | null { return ownerRoute ? ownerRoute(req) : null; }
 /** What the owner does after a change from outside is written (the effects are named in settings_path.ts). */
@@ -1083,6 +1167,16 @@ export async function withSettingsSaved(handler: () => Promise<Response>, mayCha
 /** For a caller that acts on a change: resolves once the changes made so far are on disk, throws SettingsNotSaved when
  *  one is not. */
 export async function settingsSaved(): Promise<void> { await sender?.saved(); }
+
+/** Wait for a keyring that is slow to answer, before something starts that needs the saved keys. Throws, in words for the
+ *  user, when it has not answered in time. */
+export async function savedKeysReady(limitMs = 30_000): Promise<void> {
+  const dir = keyVaultDir();
+  if (!readVault(dir).problem) return;
+  if (!(await keyringAnswered(dir, limitMs))) throw new Error("The keyring has not answered yet, so LUCID cannot read your saved keys. Unlock it if it asks, then try again.");
+}
+/** The objects load() returned while the vault could not be read: a secret one of them lacks was not taken out. */
+const blind = new WeakSet<GuiSettings>();
 
 /** What each object load() returned was made from, so a save knows what its caller changed. */
 const loaded = new WeakMap<GuiSettings, { raw: GuiSettings; secrets: Record<string, string> }>();
@@ -1115,9 +1209,27 @@ function applySent(changes: SettingsChange[], expires: number): ChangeResult {
   }
   return { result: "done" };
 }
+/** Where a slot's secret is sent, each address as it is written. What is no text counts as an address of its own. */
+function sentTo(x: SecretSlot): string[] {
+  const one = (v: unknown, turnOnly: boolean): string[] =>
+    typeof v === "string" ? (!turnOnly || /^turns?:/i.test(v.trim()) ? [v.trim()] : []) : v == null ? [] : [JSON.stringify(v)];
+  if (x.base === "turn:credential") { const urls = x.o.collabIceUrls; return Array.isArray(urls) ? urls.flatMap((u) => one(u, true)) : one(urls, true); }
+  return x.base.startsWith("mcp:") && typeof x.o.id === "string" && x.o.id ? one(x.o.url, false) : [];
+}
+/** An entry of `now` that has a new address and still names the secret it named in `before` names none: whoever
+ *  sends a new address sends the name of its secret with it. */
+function unnameMoved(before: GuiSettings, now: GuiSettings): void {
+  const was = new Map(secretSlots(before).map((x) => [x.base, { to: sentTo(x), name: x.o[x.refField] }]));
+  for (const x of secretSlots(now)) {
+    const old = was.get(x.base);
+    if (old && x.o[x.refField] === old.name && sentTo(x).some((a) => !old.to.includes(a))) x.o[x.refField] = "";
+  }
+}
 /** Owner: write `next` (the file's settings without secrets) with `changes`, and the secrets `from` carries. */
 function writeMerged(file: string, from: GuiSettings, next: GuiSettings, changes: readonly SettingsChange[], expires?: number): void {
+  const before = structuredClone(next);
   applySettings(next, changes);
+  unnameMoved(before, next);
   hydrateSecrets(next, secretsOf(from));
   const base = baselines.get(from);
   if (base) baselines.set(next, base);
@@ -1126,8 +1238,8 @@ function writeMerged(file: string, from: GuiSettings, next: GuiSettings, changes
 function saveAsOwner(file: string, s: GuiSettings): void {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
-  const vault = readVault(engineVaultDir(file));
-  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, vault.secrets);
+  const vault = readVault(keyVaultDir());
+  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : vault.secrets);
   const before = asWritten(seen.raw), now = asWritten(load());
   if (sameJson(now, before)) persist(file, s);
   else {
@@ -1180,17 +1292,18 @@ function view(file: string): GuiSettings {
 function loadShared(file: string): GuiSettings {
   const raw = view(file);
   const s = structuredClone(raw);
-  const vault = readVault(engineVaultDir(file));
-  if (vault.problem) noteUnreadableVault(file, vault.problem); else hydrateSecrets(s, vault.secrets);
+  const vault = readVault(keyVaultDir());
+  if (vault.problem) { noteUnreadableVault(file, vault.problem); blind.add(s); } else hydrateSecrets(s, vault.secrets);
   loaded.set(s, { raw, secrets: secretsOf(s) });
   return s;
 }
 
-function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
+/** Returns the owner's answer to the change it sent (an error, or none when it is on disk); null when nothing changed. */
+function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): Promise<string | null> | null {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
-  const dir = engineVaultDir(file);
-  nameSecrets(s, seen.raw, seen.secrets, readVault(dir).secrets);
+  const dir = keyVaultDir();
+  nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : readVault(dir).secrets);
   const after = asWritten(s);
   // Secrets first and into the vault, never into a message: a save that cannot seal them changes nothing. A new one has
   // a name of its own, so the entry in the file keeps its old secret until the owner has written the new entry.
@@ -1206,11 +1319,14 @@ function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
   }
   const changes = diffSettings(asWritten(seen.raw), after);
   loaded.set(s, { raw: after, secrets });
+  let sent: Promise<string | null> | null = null;
   if (changes.length) {
     const added = Object.keys(set).filter((ref) => !ref.startsWith("key:"));
-    void to.send(changes).then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
+    sent = to.send(changes);
+    void sent.then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
   }
   if (keys.length) to.credentialsChanged();
+  return sent;
 }
 /** How long after a change nobody answered the file is asked again: by then its time is over everywhere. */
 const UNSURE_MS = 10_000;
@@ -1220,7 +1336,7 @@ function dropRefused(file: string, refs: string[], after: number): void {
     try {
       const named = new Set(secretSlots(sharedFile(file)).map(refOf));
       const unused = refs.filter((ref) => !named.has(ref));
-      if (unused.length) removeSecrets(engineVaultDir(file), unused);
+      if (unused.length) removeSecrets(keyVaultDir(), unused);
     } catch (e) { console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
   };
   if (after) setTimeout(drop, after).unref(); else drop();
@@ -1231,11 +1347,12 @@ export function load(): GuiSettings {
   if (role === "sender" || role === "reader") return loadShared(file);
   const s = loadFile(file, true);
   const raw = role === "owner" ? structuredClone(s) : null;
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   const vault = readVault(dir);
   if (vault.problem) {
     // Fail closed: serve the file as it is, never strip or rewrite anything secret-related.
     noteUnreadableVault(file, vault.problem);
+    blind.add(s);
     baselines.set(s, secretsOf(s)); // only what the caller changes from here is a delta
     if (raw) loaded.set(s, { raw, secrets: secretsOf(s) });
     return s;
@@ -1276,9 +1393,11 @@ export function keyVaultStatus(): VaultStatus {
 }
 
 /** P-VAULT-V2.1 (ADR-0474): the engine vault directory for this settings file (the one vault every
- *  engine-side secret lives in: settings keys, migrated safeStorage credentials, new credentials). */
+ *  engine-side secret lives in: settings keys, migrated safeStorage credentials, new credentials). ADR-0837: it
+ *  stays beside ompStateFile when the settings file moves to the data root (its OS key-store account is tied to
+ *  the folder, so moving it would lose the master key on macOS and Linux). */
 export function keyVaultDir(): string {
-  return engineVaultDir(settingsFile());
+  return engineVaultDir(ompStateFile());
 }
 
 /** Push stored keys + AskSage base URL into process.env so child `omp acp`
@@ -1300,15 +1419,18 @@ function envFor(s: GuiSettings, allow: (envName: string) => boolean): Record<str
   if (s.asksagePersona) out.ASKSAGE_PERSONA = s.asksagePersona;
   return out;
 }
-let envAllow: (envName: string) => boolean = () => true;
+/** Which stored keys may go into the environment. None until applyEnv() or reloadEnv() is given the rule. */
+let envAllow: (envName: string) => boolean = () => false;
 /** What this module put into process.env. */
 const exported: Record<string, string> = Object.create(null) as Record<string, string>;
 function putEnv(name: string, value: string | undefined): void {
   if (value !== undefined) exported[name] = process.env[name] = value;
   else { delete exported[name]; delete process.env[name]; }
 }
-/** applyEnv() again, and take out what it put there that is no longer stored. A name setKey() set stays with its key. */
-export function reloadEnv(): void {
+/** applyEnv() again, and take out what it put there that is no longer stored. A name setKey() set stays with its key.
+ *  `allow` is given where this can run before applyEnv(). */
+export function reloadEnv(allow = envAllow): void {
+  envAllow = allow;
   const next = envFor(load(), (k) => envAllow(k) || k in exported);
   for (const k of Object.keys(exported)) if (!(k in next) && process.env[k] === exported[k]) putEnv(k, undefined);
   for (const [k, v] of Object.entries(next)) putEnv(k, v);
@@ -1579,18 +1701,19 @@ export function resetJudgeBans(): GuiSettings {
   save(s);
   return s;
 }
-/** P-JEV.1: the omp `--config` overlay LUCID rewrites at every spawn, beside the settings file so the
- *  LUCID_GUI_SETTINGS_FILE isolation seam isolates it too. */
-export function judgmentOverlayFile(): string { return join(dirname(settingsFile()), "lucid-judgment.yml"); }
+/** P-JEV.1: the omp `--config` overlay LUCID rewrites at every spawn, in ompStateFile's folder so the
+ *  LUCID_GUI_SETTINGS_FILE isolation seam isolates it too (ADR-0837: not the data root, which omp cannot read
+ *  from inside the sandbox). */
+export function judgmentOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-judgment.yml"); }
 /** P-MODEL.8 (ADR-0448): the omp `--config` overlay carrying the heavy model roles (model_roles.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function modelRolesOverlayFile(): string { return join(dirname(settingsFile()), "lucid-model-roles.yml"); }
+export function modelRolesOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-model-roles.yml"); }
 /** P-CTX.2b (ADR-0579): the omp `--config` overlay carrying the tool-result window (result_window.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function resultWindowOverlayFile(): string { return join(dirname(settingsFile()), "lucid-result-window.yml"); }
+export function resultWindowOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-result-window.yml"); }
 /** P-MODEL.11 (ADR-0602): the omp `--config` overlay carrying `task.perCallModel` (per_call_model.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function perCallModelOverlayFile(): string { return join(dirname(settingsFile()), "lucid-per-call-model.yml"); }
+export function perCallModelOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-per-call-model.yml"); }
 /** ADR-0221: the stored embeddings config (non-secret), or null when semantic search was never set up. */
 export type StoredEmbeddingsConfig = NonNullable<GuiSettings["embeddings"]>;
 export function embeddingsConfig(): StoredEmbeddingsConfig | null { return load().embeddings ?? null; }
@@ -1679,7 +1802,7 @@ export function setKey(env: string, key: string): GuiSettings {
   return s;
 }
 
-/** The one place the settings token is read. It moves into the shared hand-over at the start (ADR-0858). */
+/** The token of an engine that is started without a start line. */
 function settingsToken(): string | undefined {
   const token = process.env[SETTINGS_ENV.token];
   delete process.env[SETTINGS_ENV.token];
@@ -1698,6 +1821,16 @@ function sameFile(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
+let waiting: SettingsPathConfig | null = null;
+/** The token from the engine's start line (engine_handoff.ts). An engine with a line reads the settings and changes
+ *  nothing until this is called; it then takes the part its environment names. */
+export function takeSettingsToken(token: string | undefined): void {
+  if (!waiting) return;
+  const part = waiting;
+  waiting = null;
+  configureSettingsPath({ ...part, token });
+}
+
 // The part this process plays comes from its environment. Its children learn only that the file has an owner: what runs
 // under an engine must not write it, and has no use for the address or the token. An engine started from an agent's
 // shell with a settings file of its own is not concerned.
@@ -1705,9 +1838,11 @@ function sameFile(a: string, b: string): boolean {
   const chosen = process.env[SETTINGS_ENV.role];
   if (chosen) {
     if (chosen !== "owner" && chosen !== "sender") throw new Error(`[settings] ${SETTINGS_ENV.role} is not a role: ${JSON.stringify(chosen)}`);
-    configureSettingsPath({ role: chosen, url: process.env[SETTINGS_ENV.url], host: process.env[SETTINGS_ENV.host], token: settingsToken() });
+    const part: SettingsPathConfig = { role: chosen, url: process.env[SETTINGS_ENV.url], host: process.env[SETTINGS_ENV.host], token: settingsToken() };
+    if (process.env[HANDOFF_ENV]) { waiting = part; configureSettingsPath({ role: "reader" }); } // the line names the token
+    else configureSettingsPath(part);
     for (const k of Object.values(SETTINGS_ENV)) delete process.env[k];
     process.env[SETTINGS_OWNED] = resolve(settingsFile());
   } else if (process.env[SETTINGS_OWNED] && sameFile(process.env[SETTINGS_OWNED], settingsFile())) configureSettingsPath({ role: "reader" });
-  if (role && role !== "owner") sharedFile(settingsFile()); // damaged and without a good copy: this process does not start
+  if (role && (waiting ?? { role }).role !== "owner") sharedFile(settingsFile()); // damaged and without a good copy: this process does not start
 }

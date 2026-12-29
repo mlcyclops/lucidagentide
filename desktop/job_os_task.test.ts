@@ -6,13 +6,13 @@
 
 import { describe, expect, test } from "bun:test";
 import { armJob, armSnapshot, wakeVerdict } from "./job_wake.ts";
-import { ephemeralInstallReason, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
+import { changeRefusal, ephemeralInstallReason, jobOsTasks, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
 import type { WakeTaskAction } from "./os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const base = (id: string, over: Partial<ScheduledJob> = {}): ScheduledJob => ({ ...createJob({ name: id, target: { name: "l", cwd: "/tmp" }, prompt: "p", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 30, missed: "run-once", once: false }, 0, id), ...over });
 
-function run(jobs: ScheduledJob[], extra: { launcher?: string | null } = {}) {
+function run(jobs: ScheduledJob[], extra: { launcher?: string | null; owner?: string; wake?: { enabled: boolean; allowExternalWake: boolean } } = {}) {
   const calls: [string, WakeTaskAction][] = [];
   const wake = { enabled: true, allowExternalWake: true };
   const r = reconcileJobOsTasks(jobs, { wake, ...extra, sync: (j, a) => { calls.push([j.id, a]); return { platform: "darwin", registered: a === "register", ...(a === "register" ? { launcher: "/new/lucid" } : {}) }; } });
@@ -74,6 +74,88 @@ describe("engine start never signs a job", () => {
     const r = run([moved], { launcher: "/new/lucid" });
     expect(r.calls).toEqual([["job_m", "register"]]);
     expect(r.jobs[0]!.osTask?.launcher).toBe("/new/lucid");
+  });
+});
+
+describe("an install that is one of several on the job store (LUCID_JOB_TASK_OWNER)", () => {
+  const task = (launcher: string, owner?: string) => ({ platform: "linux", registered: true, launcher, ...(owner ? { owner } : {}) });
+  const theirs = { ...armJob(base("job_installed")), osTask: task("/opt/LucidAgentIDE/resources/repo/bin/lucid") };
+  const other = { ...armJob(base("job_other")), osTask: task("/opt/other/lucid", "another") };
+  const own = { ...armJob(base("job_own")), osTask: task("/old/place/lucid", "preview") };
+
+  test("at its start it registers again only the tasks it registered itself", () => {
+    for (const launcher of ["/new/lucid", null]) {
+      const r = run([theirs, other, own], { launcher, owner: "preview" });
+      expect(r.calls).toEqual([["job_own", "register"]]);
+      expect(r.jobs[0]).toBe(theirs);
+      expect(r.jobs[1]).toBe(other);
+    }
+  });
+
+  test("with running while closed off for it, it disables only its own", () => {
+    const r = run([theirs, other, own], { launcher: "/new/lucid", owner: "preview", wake: { enabled: true, allowExternalWake: false } });
+    expect(r.calls).toEqual([["job_own", "disable"]]);
+    expect(r.jobs[0]).toBe(theirs);
+  });
+
+  test("a job that is no longer armed loses its task, whoever registered it", () => {
+    const r = run([{ ...theirs, armed: false }], { launcher: "/new/lucid", owner: "preview" });
+    expect(r.calls).toEqual([["job_installed", "disable"]]);
+  });
+
+  test("the switch for running while closed, pressed in it, leaves the tasks of the other installs", () => {
+    // Off for this install alone (its key store did not answer), and off because the user switched it off.
+    for (const register of [true, false]) {
+      const applied: string[] = [];
+      const tasks = jobOsTasks({ platform: "linux", policy: () => ({ enabled: true, allowExternalWake: false, offReason: "no OS key store is available" }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: (plan) => { applied.push(plan.disable); return { ok: true, output: "" }; }, owner: "preview" });
+      const r = tasks.reconcile([theirs, other, own], { register });
+      expect(applied.length).toBe(1);
+      expect(applied[0]).toContain("job_own");
+      expect(r.changed).toEqual(["job_own"]);
+      expect(r.jobs[0]).toBe(theirs);
+      expect(r.jobs[1]).toBe(other);
+      expect(r.jobs[2]!.osTask?.registered).toBe(false);
+    }
+  });
+
+  test("it refuses to change a job that another install runs, and only such a job", () => {
+    const sentence = "This job is run by the installed LUCID. Change it there.";
+    expect(changeRefusal(theirs, "preview")).toBe(sentence);
+    expect(changeRefusal(other, "preview")).toBe(sentence);
+    expect(changeRefusal(own, "preview")).toBeNull();
+    // A job without a system task (armed in this install, or never armed) is this install's to change.
+    expect(changeRefusal(armJob(base("job_plain")), "preview")).toBeNull();
+    expect(changeRefusal({ ...theirs, osTask: { platform: "linux", registered: false, reason: "off" } }, "preview")).toBeNull();
+    // An install without a name changes every job, as before.
+    expect(changeRefusal(theirs, undefined)).toBeNull();
+    const deps = { platform: "linux" as const, policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: () => ({ ok: true, output: "" }) };
+    expect(jobOsTasks({ ...deps, owner: "preview" }).refusal(theirs)).toBe(sentence);
+    expect(jobOsTasks(deps).refusal(theirs)).toBeNull();
+  });
+
+  test("a job signed again in it (a changed Agent's folder) keeps the task another install registered", () => {
+    const applied: string[] = [];
+    const deps = { platform: "linux" as const, policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => { throw new Error("no lucid launcher was found"); }, apply: (_: unknown, action: WakeTaskAction) => { applied.push(action); return { ok: true, output: "" }; } };
+    const preview = jobOsTasks({ ...deps, owner: "preview" });
+    for (const job of [theirs, other]) expect(preview.sync(armJob(job), "register")).toEqual(job.osTask!);
+    expect(applied).toEqual([]);
+    // Its own task, and any task for an install without a name, is still taken away when it cannot be registered.
+    expect(preview.sync(armJob(own), "register").registered).toBe(false);
+    expect(jobOsTasks(deps).sync(armJob(theirs), "register").registered).toBe(false);
+    expect(applied).toEqual(["remove", "remove"]);
+  });
+
+  test("without a name every task is this install's, as before", () => {
+    expect(run([theirs, other, own], { launcher: "/new/lucid" }).calls).toEqual([["job_installed", "register"], ["job_other", "register"], ["job_own", "register"]]);
+  });
+
+  test("a task it registers carries its name, and an install that leaves tasks behind registers none", () => {
+    const deps = { platform: "linux" as const, policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: () => ({ ok: true, output: "" }) };
+    expect(syncJobOsTask(armJob(base("job_n")), "register", { ...deps, owner: "preview" }).owner).toBe("preview");
+    expect(syncJobOsTask(armJob(base("job_n")), "register", deps).owner).toBeUndefined();
+    const install = { platform: "linux", repoDir: "/home/u/.local/opt/lucid-agent-rust/resources/repo", env: {}, tmpDir: "/tmp", packaged: false, hasUninstaller: false };
+    expect(ephemeralInstallReason(install)).toBeNull();
+    expect(ephemeralInstallReason({ ...install, leavesTasks: true })).toContain("deleting its folder");
   });
 });
 

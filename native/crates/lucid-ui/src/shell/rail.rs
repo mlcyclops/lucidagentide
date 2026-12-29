@@ -7,15 +7,17 @@
 use egui::{CursorIcon, FontId, Rect, Response, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use egui::{pos2, vec2};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+use lucid_ui_kit::widgets::tooltip;
 
 use super::Shell;
 use super::frame::{Awaiting, Inspector, Tab};
 use super::paint::{self, color};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::skills_plugins::{ShowSurface, Surface};
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::old_window::{self, Place};
 
 /// `.rail`: 54 wide, `padding: 10px 0; gap: 4px`.
-pub(super) const WIDTH: f32 = 54.0;
+pub(crate) const WIDTH: f32 = 54.0;
 const PAD: f32 = 10.0;
 const GAP: f32 = 4.0;
 /// `.rail-btn`.
@@ -39,8 +41,12 @@ enum Press {
     Sidebar,
     Open(AreaId),
     Inspect(Tab),
-    /// Its surface is not in the Rust app yet; the press says so.
-    Later,
+    /// Opens the Skills and plugins overlay on its Plugins surface.
+    Plugins,
+    /// Session Share, a dock over the page.
+    Share,
+    /// Not ported: this place of the old window, or a note when that is off.
+    Old(&'static str),
 }
 
 #[derive(Debug)]
@@ -78,7 +84,7 @@ const ITEMS: &[Item] = &[
     item(
         "calendar",
         "Meetings|What was decided, and what you owe - read live from your Lucid Meeting Hub. Nothing is stored here",
-        Press::Later,
+        Press::Open(AreaId::Meetings),
     ),
     item(
         "eye",
@@ -88,14 +94,12 @@ const ITEMS: &[Item] = &[
     item(
         "brain",
         "Trainer|Extract expert know-how into the coverage map, then drill it with lesson-based mini-games",
-        Press::Later,
+        Press::Old("trainer"),
     ),
-    // ponytail: opens Fleet, whose head has the builder; its own side panel needs a deep link
-    // into the fleet area.
     item(
         "spark",
         "Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you",
-        Press::Open(AreaId::Fleet),
+        Press::Open(AreaId::AgentBuilder),
     ),
     item(
         "bulb",
@@ -105,17 +109,17 @@ const ITEMS: &[Item] = &[
     item(
         "plugins",
         "Plugins|Premium LUCID apps and Lucid Agent Worlds. Free integrations (Excalidraw, Git, Obsidian, Whisper and more) are one tab over.",
-        Press::Open(AreaId::SkillsPlugins),
+        Press::Plugins,
     ),
     item(
         "report",
         "Engineering Reports|Generate a role-tailored engineering brief (with podcast audio), and browse every past loop After-Action Report + brief",
-        Press::Later,
+        Press::Open(AreaId::Reports),
     ),
     item(
         "shareLive",
         "Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only",
-        Press::Open(AreaId::Remote),
+        Press::Share,
     ),
 ];
 
@@ -206,6 +210,39 @@ fn badge(ui: &Ui, p: &Palette, rect: Rect, text: &str, urgent: bool) {
     paint::put(painter, x, pill.center().y, text);
 }
 
+/// `.rail-live-dot`: a share is live. It does not pulse: a still window costs nothing.
+fn live_dot(ui: &Ui, p: &Palette, rect: Rect) {
+    let at = Rect::from_min_size(rect.right_top() + vec2(-14.0, 6.0), vec2(8.0, 8.0));
+    let green = color(p, "green");
+    let painter = ui.painter();
+    paint::shadow(painter, at, 4, (0, 8, 0.0), green);
+    painter.circle_filled(at.center(), 6.0, color(p, "bg-1"));
+    painter.circle_filled(at.center(), 4.0, green);
+    let r = ui.interact(at, ui.scope_id().with("share-live"), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, "A share is live"));
+}
+
+/// The badge's own tip (`#railBadge` `data-tip`), over its corner of the button.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+fn awaiting_tip(ui: &Ui, at: Rect, n: usize, blocked: bool) {
+    let title = format!("{n} item{} awaiting review", if n == 1 { "" } else { "s" });
+    let what = if blocked {
+        "Includes quarantined (blocked) content."
+    } else {
+        "Suspicious content flagged for review."
+    };
+    let corner = Rect::from_min_size(at.right_top() + vec2(-19.0, 3.0), vec2(16.0, 16.0));
+    let r = ui.interact(corner, ui.scope_id().with("awaiting"), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &title));
+    tooltip(
+        r,
+        &format!("{title}|{what} Open the Security panel to act."),
+    );
+}
+
 impl Shell {
     pub(super) fn rail(&mut self, ui: &mut Ui, p: &'static Palette) {
         let rail = ui.max_rect();
@@ -247,11 +284,15 @@ impl Shell {
                     if button(ui, p, at, i.icon, i.tip, on).clicked() {
                         pressed = Some(i);
                     }
+                    if i.press == Press::Share && crate::areas::remote::is_live(ui.ctx()) {
+                        live_dot(ui, p, at);
+                    }
                     if i.press == Press::Inspect(Tab::Security) {
-                        match self.frame.awaiting() {
+                        match self.frame.awaiting {
                             Awaiting::Nothing => {}
                             Awaiting::Unknown => badge(ui, p, at, "?", false),
                             Awaiting::Items { n, blocked } => {
+                                awaiting_tip(ui, at, n, blocked);
                                 let n = if n > 99 { "99+".into() } else { n.to_string() };
                                 badge(ui, p, at, &n, blocked);
                             }
@@ -271,7 +312,7 @@ impl Shell {
                 top += high + GAP;
                 let on = self.nav.overlay() == Some(AreaId::Settings);
                 if button(ui, p, slot(top), "sliders", "Settings", on).clicked() {
-                    self.open_area(AreaId::Settings);
+                    self.open_area(ui.ctx(), AreaId::Settings);
                 }
             });
         let Some(i) = pressed else { return };
@@ -281,16 +322,28 @@ impl Shell {
                 self.nav = super::Nav::default();
                 self.frame.inspector = Inspector::Rail(self.frame.inspector.tab());
             }
-            Press::Open(id) => self.open_area(id),
+            Press::Open(AreaId::SkillsPlugins) => self.press_surface(Surface::Skills),
+            Press::Plugins => self.press_surface(Surface::Plugins),
+            Press::Open(id) => self.open_area(ui.ctx(), id),
             Press::Inspect(tab) => self.inspect(tab),
-            Press::Later => {
-                let name = name_of(i.tip);
-                self.toasts.push(ToastOpts::new(
-                    format!("{name} is not in this version yet"),
-                    "The Rust app does not have it so far. Use the Electron app for it.",
-                ));
+            Press::Share => {
+                let event = crate::areas::ShellEvent::of(crate::areas::remote::OpenShare);
+                AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(event);
+            }
+            Press::Old(at) => {
+                let place = Place::new(name_of(i.tip), at);
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
+                old_window::open_or(&ctx, place, || old_window::missing(name_of(i.tip)));
             }
         }
+    }
+
+    /// A press on the Skills or the Plugins button shows the overlay on that surface. While the
+    /// overlay shows, its backdrop takes rail presses.
+    fn press_surface(&mut self, s: Surface) {
+        AreaCtx::new(self.palette(), &self.requests, self.engine.as_ref())
+            .raise(ShellEvent::of(ShowSurface(s)));
+        self.show_area(AreaId::SkillsPlugins);
     }
 
     /// What is lit: the open drawer or side panel, else the open inspector tab, else the chat.
