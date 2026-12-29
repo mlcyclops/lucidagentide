@@ -18,7 +18,7 @@ use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::widgets::{field_id, tooltip};
 
 use super::archive::Unread;
 use super::glyph::{self, Glyph};
@@ -646,6 +646,7 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
         pos2(rect.right() - 9.0, rect.bottom()),
     );
     let edit = egui::TextEdit::singleline(text)
+        .id(field_id(ui, SEARCH_NAME))
         .frame(egui::Frame::NONE)
         .font(FontId::proportional(12.0))
         .text_color(l.txt)
