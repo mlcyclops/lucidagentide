@@ -11,6 +11,8 @@ commit in the last column, the one that brought the port in.
 |---|---|---|
 | `desktop/navigation_policy.ts` | `c7cf4dad3b7c832dc8c56bc948427b0302cdd2eb` | `1e782219ed` |
 | `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | `1e782219ed` |
+| `harness/security/gate.ts` (`decideFromFindings`, `scanAndDecide`) | `fdba1f82e37e408dcf32f18a738a5bd4171f7180` | `c7fbd4fe5` |
+| `harness/security/scanner_client.ts` (all but the scanner beside it) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `c7fbd4fe5` |
 
 ## Checks
 
@@ -1008,6 +1010,30 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
 The win32 and darwin dialog flows are tested with a scripted runner.
+
+### scanner_sidecar
+
+Sources: `harness/security/gate.ts` and `harness/security/scanner_client.ts`; the contract is DECISIONS.md ADR-0002. Used by `lucid-cli` (`scanner_probe`, `preflight`) and meant for the skill import of the engine. The Python scanner decides what it finds (ADR-R008); `native/lucid-scanner` is not used, and the scanner that the TypeScript client can run beside it (`scanner_beside.ts`) is not ported. The gate inside omp stays TypeScript.
+
+API: `Scanner` (`scan`, `check`, `running_pid`, `stop`), `scan_and_decide`, `GateDecision` (read only), `GatePolicy`, `choose_sidecar_dir`, `resolve_sidecar_dir`, `named_python`, `scanner_spawn_spec`. All calls block.
+
+Deliberate differences:
+
+- Only `scan_and_decide` makes a `GateDecision`: `decideFromFindings` is private, so a decision that lets a text through stands for an answer of the scanner. A panic of the client is a decision that blocks, `fail-closed: scan unavailable (the scanner client panicked)`.
+- An answer with a finding that is not of the contract's shape (`type`, `codepoint`, `index`, `severity` of `harness/contracts.ts`) is a `malformed scan response`.
+- The environment and the repo are arguments. The first request starts the sidecar; there is no `start()`, and a stopped client stays stopped.
+- Nothing is reported or logged when a sidecar ends (`onExit`): the next refusal names the reason. Its stderr is discarded, where the TypeScript keeps the tail for that report.
+- One request at a time. A call waits for the one before it and its time starts when it is sent; the TypeScript sends them side by side and counts from the call. A call that waited behind a hung one is refused with `scanner not running (last exit: no response within 5000ms, killed; restart pending)`.
+- A sidecar that ended between two requests is noticed by the next one, or by `running_pid`; the pause before the restart counts from when its output ended.
+- A line that was there before a request was sent is dropped, whatever id it has.
+- A failed write is not a reason of its own: the sidecar's end or the time gives it. A Python that cannot be started gives `scanner stdin not writable`.
+- A line over `Limits::max_answer` (64 MiB by default) is passed over like a line that is not JSON; the TypeScript has no limit. So is a line `serde_json` does not take and `JSON.parse` does (a lone surrogate escape, nesting over 128).
+- `SCANNER_PYTHON` that is not an absolute path refuses, and only an absolute `LUCID_SCANNER_DIR` or repo holds a `server.py`: any other would be looked up in the working folder.
+- On Windows the sidecar is started without a console window.
+
+The sidecar ends with the engine: dropping the client kills it, and when the engine is gone without that, its input ends and `server.py` with it.
+
+Tests: `tests/scanner_sidecar.rs` has the cases of `gate.failclosed.test.ts` and `scanner_client.test.ts` under `ts_` names, except the two of `decideFromFindings`, which are in `src/scanner_sidecar/gate.rs`. The `diff_` tests run the TypeScript gate and client through `bun` on the same sidecars: generated texts on `server.py`, and the failures on a stand-in. `lucid-cli`'s `tests/preflight.rs` runs the client against the TypeScript launcher's recorded answers.
 
 ## omp_helper
 
