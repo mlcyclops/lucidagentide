@@ -1050,9 +1050,11 @@ mod tests {
         let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
         let sa = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
         let after = h.st.lock().seq_now(&sa);
+        // no limit of its own: a poll that reaches its limit answers as if rung, and 200 sign-ins took over 20 s on a
+        // busy machine
         let poll = {
             let (h, ann, sa) = (h.clone(), ann.clone(), sa.clone());
-            std::thread::spawn(move || h.inbox(&sa, &ann, after, 20.0).unwrap())
+            std::thread::spawn(move || h.inbox(&sa, &ann, after, 1e9).unwrap())
         };
         parked(&h, &sa);
         let start = h.st.lock().plog.end();
@@ -1067,7 +1069,12 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(100));
         assert!(!poll.is_finished(), "no sign-in woke the poll");
-        h.st.lock().presence_ring(pj::mono());
+        let rung = pj::mono();
+        h.st.lock().presence_ring(rung);
+        while !poll.is_finished() {
+            assert!(pj::mono() < rung + 60.0, "the ring did not wake the poll");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let got = poll.join().unwrap();
         let events = got["events"].as_array().unwrap();
         assert_eq!(events.len(), 200);
@@ -1076,7 +1083,7 @@ mod tests {
         }
         // its next presence answer is not due yet: a ring now leaves the next poll waiting
         let st = h.st.lock();
-        assert!(st.sessions[&sa].probe().presence_due > pj::mono());
+        assert!(st.sessions[&sa].probe().presence_due >= rung + PRESENCE_EVERY_MIN);
         assert!(st.mailboxes.presence_every() >= PRESENCE_EVERY_MIN);
     }
 
