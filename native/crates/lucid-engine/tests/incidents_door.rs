@@ -10,13 +10,15 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::{Conn, Folder, SmallEngine, header, repo, up};
+use common::{Conn, Folder, SmallEngine, bun, header, repo, up};
 use lucid_engine::engine::EngineState;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_policy::incident_report::{IncidentEvent, IncidentInput, IncidentKind, IncidentOutcome};
-use lucid_policy::incident_store::{incident_report, list_incidents, record_incident};
+use lucid_policy::incident_store::{
+    INCIDENT_KEEP, incident_report, list_incidents, prune_incidents, record_incident,
+};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -86,6 +88,46 @@ impl Place {
             .expect("recorded")
             .id
     }
+
+    /// Records `count` incidents from `first`, a second apart, in a TypeScript engine that does not own the group and
+    /// so deletes none; their ids, oldest first.
+    fn record_without_the_group(&self, count: usize, first: i64) -> Vec<String> {
+        let ids = bun(
+            RECORD_WITHOUT_THE_GROUP,
+            &json!({ "dir": self.dir(), "count": count, "first": first }),
+        );
+        serde_json::from_value(ids).expect("the ids")
+    }
+
+    /// Whether the two files of the incident `id` are there; a half of the pair fails the test.
+    fn has(&self, id: &str) -> bool {
+        let [record, report] =
+            ["json", "md"].map(|ext| self.dir().join(format!("{id}.{ext}")).exists());
+        assert_eq!(record, report, "{id}");
+        record
+    }
+}
+
+const RECORD_WITHOUT_THE_GROUP: &str = r#"
+const { takeOwners } = await import("./desktop/engine_owners.ts");
+const { recordIncident } = await import("./desktop/incident_store.ts");
+const { dir, count, first } = await Bun.stdin.json();
+const table = await Bun.file("docs/parity/engine-owners.json").text();
+takeOwners(Object.fromEntries(JSON.parse(table).groups.map((g) => [g.name, g.name === "incidents" ? "rust" : "typescript"])), table);
+const input = { kind: "unclean-shutdown", outcome: "pending", product: "LucidAgent", version: "2.3.0-beta.8", platform: "win32", arch: "x64", summary: "The previous run exited without a clean shutdown.", events: [] };
+console.log(JSON.stringify(Array.from({ length: count }, (_, n) => recordIncident(input, dir, first + n * 1000).id)));
+"#;
+
+/// The ids of the list the front door answers, in its order.
+async fn listed(front: &Front) -> Vec<String> {
+    let (status, list) = front.json("GET", "/api/incidents", "").await;
+    assert_eq!(status, 200, "{list}");
+    list["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|v| v["id"].as_str().expect("an id").to_owned())
+        .collect()
 }
 
 struct Front {
@@ -246,6 +288,58 @@ async fn the_list_is_newest_first_with_the_view_the_window_gets() {
             .starts_with("https://github.com/mlcyclops/lucidagentide/issues/new?title=")
     );
     assert_eq!(first["seen"], false);
+}
+
+#[tokio::test]
+async fn the_list_deletes_what_is_beyond_the_newest_and_nothing_else() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    assert!(ids.iter().all(|id| place.has(id)), "nothing deleted yet");
+    // Older than every record, and none of them an incident.
+    let foreign = [
+        "notes.txt",
+        "20200101T000000Z-aaaa.md",
+        "20200101T000000Z-bbbb.json",
+        "20200101T000000Z-bbbb.md",
+    ]
+    .map(|name| place.dir().join(name));
+    for file in &foreign {
+        std::fs::write(file, "{}").expect("written");
+    }
+    let front = Front::start("rust", Some(place.incidents())).await;
+    let newest: Vec<String> = ids.iter().rev().take(INCIDENT_KEEP).cloned().collect();
+
+    assert_eq!(listed(&front).await, newest);
+    let (old, kept) = ids.split_at(5);
+    assert!(old.iter().all(|id| !place.has(id)));
+    assert!(kept.iter().all(|id| place.has(id)));
+    assert!(foreign.iter().all(|file| file.exists()));
+
+    let later = place
+        .record_without_the_group(1, 1_790_000_100_000)
+        .remove(0);
+    let now = listed(&front).await;
+    assert_eq!(now[0], later);
+    assert_eq!(now[1..], newest[..INCIDENT_KEEP - 1]);
+    assert!(place.has(&later) && !place.has(&kept[0]));
+}
+
+#[test]
+fn a_record_another_process_writes_after_the_folder_was_read_stays() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    let mut read = list_incidents(Some(&place.dir()));
+    let meanwhile = place
+        .record_without_the_group(1, 1_790_000_100_000)
+        .remove(0);
+
+    prune_incidents(&place.dir(), &mut read);
+
+    assert_eq!(read.len(), INCIDENT_KEEP);
+    assert!(place.has(&meanwhile));
+    let (old, kept) = ids.split_at(5);
+    assert!(old.iter().all(|id| !place.has(id)));
+    assert!(kept.iter().all(|id| place.has(id)));
 }
 
 #[tokio::test]

@@ -7,6 +7,9 @@
 //!
 //! Every route needs the UI token. Without a data root outside `~/.omp` there is no incident folder: the list is
 //! empty and no report is found, as in the TypeScript engine.
+//!
+//! The front door records no incident, and a TypeScript engine without the group deletes none, so the list deletes
+//! what lies beyond the newest `INCIDENT_KEEP` before it answers.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -16,8 +19,8 @@ use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
 use lucid_policy::incident_report::{IncidentEvent, IncidentOutcome, issue_url};
 use lucid_policy::incident_store::{
-    IncidentMeta, IncidentPatch, incident_dir, incident_report, list_incidents, mark_incident_seen,
-    update_incident,
+    INCIDENT_KEEP, IncidentMeta, IncidentPatch, incident_dir, incident_report, list_incidents,
+    mark_incident_seen, prune_incidents, update_incident,
 };
 use lucid_policy::json::Value as Body;
 use lucid_session::util::{js_trim, len_utf16};
@@ -36,7 +39,7 @@ pub struct Incidents {
     home: String,
     ui_token: String,
     /// Held by each change to an incident: both read the record, change it and write it back, under one name for
-    /// the file in between.
+    /// the file in between. Held while old incidents are deleted too, so a change cannot write one back.
     changing: Mutex<()>,
 }
 
@@ -181,7 +184,14 @@ impl Incidents {
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
         let dir = self.dir.as_deref();
         match plan {
-            Plan::List => Answer::data(&list_incidents(dir).iter().map(view).collect::<Vec<_>>()),
+            Plan::List => {
+                let mut listed = list_incidents(dir);
+                if let Some(dir) = dir.filter(|_| listed.len() > INCIDENT_KEEP) {
+                    let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+                    prune_incidents(dir, &mut listed);
+                }
+                Answer::data(&listed.iter().map(view).collect::<Vec<_>>())
+            }
             Plan::Report(id) => {
                 let Some(id) = id.filter(|id| incident_id_shaped(id)) else {
                     return Answer::error(StatusCode::BAD_REQUEST, BAD_ID);
