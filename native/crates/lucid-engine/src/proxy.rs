@@ -768,6 +768,7 @@ impl FrontDoor {
             return Err(Refusal::EngineDown(reason.clone()));
         }
         let skills = Arc::clone(skills);
+        let engine = self.engine.clone();
         Ok(Started::Own(self.answer_whole(
             request,
             "skills",
@@ -783,6 +784,11 @@ impl FrontDoor {
                         "text/plain;charset=utf-8",
                         "not found".to_owned(),
                     ),
+                    skills::Answer::Unasked(why) => match &*engine.borrow() {
+                        EngineState::Up(_) => Refusal::Silent(why),
+                        EngineState::Down(reason) => Refusal::EngineDown(reason.clone()),
+                    }
+                    .response(),
                 }
             },
         )))
@@ -1198,6 +1204,9 @@ enum Refusal {
     NotServed,
     #[error("the TypeScript engine is not running: {0}")]
     EngineDown(String),
+    /// The engine runs, and what this program needed of it did not come.
+    #[error("the TypeScript engine runs but gave no answer, so nothing was done: {0}")]
+    Silent(String),
     #[error("a group changes its owner, so nothing was done; try again in a moment")]
     Changing,
     #[error("the TypeScript engine cannot be reached: {0}")]
@@ -1252,7 +1261,7 @@ impl Refusal {
             Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
             Self::NotServed => (StatusCode::NOT_IMPLEMENTED, "route_not_served"),
             // A client does what it does while the engine is away.
-            Self::EngineDown(_) | Self::Changing => {
+            Self::EngineDown(_) | Self::Silent(_) | Self::Changing => {
                 (StatusCode::SERVICE_UNAVAILABLE, "engine_down")
             }
             Self::Unreachable(_) => (StatusCode::SERVICE_UNAVAILABLE, "engine_unreachable"),

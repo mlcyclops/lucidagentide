@@ -31,8 +31,9 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::kgw_assets::device_name;
+use crate::lock::Locks;
 use crate::registry_dir::{Folder, Missing};
-use crate::{js, lock, real_file};
+use crate::{js, real_file};
 
 const MANIFEST: &str = "artifact.json";
 const SKILL: &str = "SKILL.md";
@@ -515,6 +516,7 @@ pub(crate) fn swap_in(fresh: &Path, dir: &Path, aside: &Path) -> io::Result<bool
 /// The default publisher: `<root>/<name>/<version>/{SKILL.md, artifact.json, res/…}`.
 pub struct LocalRegistryPublisher {
     root: PathBuf,
+    locks: Locks,
     policy: PublishPolicy,
     counters: Mutex<Counters>,
 }
@@ -530,9 +532,10 @@ impl fmt::Debug for LocalRegistryPublisher {
 impl LocalRegistryPublisher {
     /// A publisher writing under `root`, with no organization policy. [`Self::with_policy`] adds one.
     #[must_use]
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, locks: Locks) -> Self {
         Self {
             root,
+            locks,
             policy: Arc::new(|| None),
             counters: Mutex::default(),
         }
@@ -550,7 +553,7 @@ impl LocalRegistryPublisher {
     }
 
     /// Builds the version's folder beside the published one and swaps it in. Gives that folder.
-    fn write(a: &SkillArtifact, root: &Path) -> io::Result<PathBuf> {
+    fn write(a: &SkillArtifact, root: &Path, locks: &Locks) -> io::Result<PathBuf> {
         let manifest = serde_json::to_vec_pretty(&Manifest {
             name: &a.name,
             version: &a.version,
@@ -568,9 +571,7 @@ impl LocalRegistryPublisher {
             ));
         }
         create_private_dirs(root)?;
-        // The lock lies beside the registry folder: inside it, `locks` would be a skill name.
-        let beside = root.parent().unwrap_or(root);
-        let _lock = lock::writer(beside, lock::SKILLS_WRITE, LOCK_WAIT)?;
+        let _lock = locks.writer(root, LOCK_WAIT)?;
         let skill = Folder::root(root)
             .and_then(|r| r.walk(Path::new(&a.name), Missing::Create))
             .map_err(|_| linked())?;
@@ -638,7 +639,7 @@ impl RegistryPublisher for LocalRegistryPublisher {
         } else {
             let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
             std::path::absolute(&self.root)
-                .and_then(|root| Self::write(a, &root))
+                .and_then(|root| Self::write(a, &root, &self.locks))
                 .map_err(|e| slice_utf16(&e.to_string(), 200).to_owned())
         };
         let mut counters = self.counters();
@@ -769,18 +770,18 @@ pub fn load_from_local_registry(
     name: &str,
     version: Option<&str>,
     root: &Path,
+    locks: &Locks,
 ) -> Option<RegistrySkillArtifact> {
     if !valid_name(name) {
         return None;
     }
     let root = std::path::absolute(root).ok()?;
     let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
-    // The lock a publisher swaps under, so another engine's swap is never seen half done. A registry whose
-    // parent cannot hold the lock is read without it.
-    let beside = root.parent().unwrap_or(&root);
+    // The lock a publisher swaps under, so another engine's swap is never seen half done. When it cannot be had the
+    // registry is read without it.
     let _lock = root
         .is_dir()
-        .then(|| lock::writer(beside, lock::SKILLS_WRITE, LOCK_WAIT).ok())
+        .then(|| locks.writer(&root, LOCK_WAIT).ok())
         .flatten();
     let skill = Folder::root(&root)
         .ok()?
@@ -1001,6 +1002,7 @@ pub fn publishers_for(
     config: Option<&SkillRegistryConfig>,
     remotes: &RemotePublishers,
     policy: &PublishPolicy,
+    locks: &Locks,
 ) -> Vec<Arc<dyn RegistryPublisher>> {
     if config.is_some_and(|c| c.enabled == Some(false)) || policy().is_some() {
         return Vec::new();
@@ -1011,7 +1013,7 @@ pub fn publishers_for(
         .map(PathBuf::from)
         .or_else(default_local_root);
     let local = root.map(|r| -> Arc<dyn RegistryPublisher> {
-        Arc::new(LocalRegistryPublisher::new(r).with_policy(Arc::clone(policy)))
+        Arc::new(LocalRegistryPublisher::new(r, locks.clone()).with_policy(Arc::clone(policy)))
     });
     let declared = config.map_or(&[][..], |c| c.remotes.as_slice());
     local
@@ -1032,16 +1034,17 @@ mod tests {
     fn a_reader_waits_for_a_swap_another_engine_has_under_way() {
         let base = std::env::temp_dir().join(format!("lucid-swap-{}", tag().unwrap()));
         let root = base.join("registry");
-        let publisher = LocalRegistryPublisher::new(root.clone());
+        let locks = Locks::of_home(&base);
+        let publisher = LocalRegistryPublisher::new(root.clone(), locks.clone());
         let a = build_skill_artifact("s", "1.0.0", "body", Vec::new(), None);
         assert!(publisher.publish(&a).ok);
         // Another engine is between its two renames: the version is aside, under its lock.
-        let held = lock::writer(&base, lock::SKILLS_WRITE, LOCK_WAIT).unwrap();
+        let held = locks.writer(&root, LOCK_WAIT).unwrap();
         let dir = root.join("s").join("1.0.0");
         let aside = root.join("s").join(".1.0.0.x.old");
         fs::rename(&dir, &aside).unwrap();
         let reader = std::thread::spawn(move || {
-            load_from_local_registry("s", None, &root).map(|r| r.version)
+            load_from_local_registry("s", None, &root, &locks).map(|r| r.version)
         });
         std::thread::sleep(Duration::from_millis(300));
         fs::rename(&aside, &dir).unwrap();

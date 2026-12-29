@@ -20,9 +20,10 @@ use serde::{Serialize, Serializer};
 use crate::gov::TrustLabel;
 use crate::host::{Block, GateDecision, SkillsHost};
 use crate::import::{WS, replace_file};
+use crate::lock::Locks;
+use crate::real_file;
 use crate::registry_install::real_folder;
 use crate::skill_publish::LOCK_WAIT;
-use crate::{lock, real_file};
 
 const MAX_BODY_UNITS: usize = 8000;
 const MAX_DESCRIPTION_UNITS: usize = 200;
@@ -239,22 +240,22 @@ pub fn list_user_commands(workspace: &Path) -> Vec<UserCommand> {
 
 /// Deletes a command file. False when the name is not one or there is no such file.
 #[must_use]
-pub fn delete_user_command(name: &str, workspace: &Path) -> bool {
+pub fn delete_user_command(name: &str, workspace: &Path, locks: &Locks) -> bool {
     if !is_command_name(name) {
         return false;
     }
-    let Ok(_lock) = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT) else {
+    let Ok(_lock) = locks.writer(&workspace.join(".omp"), LOCK_WAIT) else {
         return false;
     };
     fs::remove_file(folder(workspace).join(format!("{name}.json"))).is_ok()
 }
 
-fn save(workspace: &Path, command: &UserCommand) -> io::Result<()> {
+fn save(workspace: &Path, locks: &Locks, command: &UserCommand) -> io::Result<()> {
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
     let folder = real_folder(&workspace, &[".omp", "commands"])
         .map_err(|_| io::Error::other("the workspace's .omp/commands is not a real folder"))?;
-    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
+    let _lock = locks.writer(&workspace.join(".omp"), LOCK_WAIT)?;
     let json = serde_json::to_vec_pretty(command)?;
     replace_file(&folder.join(format!("{}.json", command.name)), &json)
 }
@@ -422,6 +423,7 @@ pub struct Created {
 pub fn create_user_command(
     draft: Option<&Value>,
     workspace: &Path,
+    locks: &Locks,
     host: &dyn SkillsHost,
 ) -> Created {
     let command = match validate_user_command(draft) {
@@ -440,7 +442,7 @@ pub fn create_user_command(
         Ok(decision) => decision,
         Err(refused) => return *refused,
     };
-    if let Err(e) = save(workspace, &command) {
+    if let Err(e) = save(workspace, locks, &command) {
         return Created {
             name: Some(name),
             reason: Some(format!("write failed: {e}")),
