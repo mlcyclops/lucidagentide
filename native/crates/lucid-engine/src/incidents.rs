@@ -185,24 +185,25 @@ impl Incidents {
     ) {
         let mut owned = false;
         // The owners are sent anew at every start of the engine, once the group's lock is taken, so the first change
-        // is the start of this program.
+        // is the start of this program. They are sent once more when the engine is back from a change of owner.
         while served.changed().await.is_ok() {
             let owns = served
                 .borrow_and_update()
                 .groups()
                 .any(|g| g.name() == "incidents" && g.owner() == Owner::Rust);
-            // No guard: the group is on its way out again.
-            if owns
-                && !owned
+            if !owns {
+                owned = false;
+            } else if !owned
+                // No guard while a change of owner is under way: the next send of the owners asks again.
                 && let Some(at_work) = guards.take(&served, "incidents")
             {
+                owned = true;
                 let incidents = Arc::clone(&self);
                 tokio::task::spawn_blocking(move || {
                     let _at_work = at_work;
                     drop(incidents.pruned());
                 });
             }
-            owned = owns;
         }
     }
 

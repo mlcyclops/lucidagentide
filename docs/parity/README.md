@@ -171,13 +171,17 @@ with state files that it owns:
   `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
   lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
-- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 5 s for that. Until
-  it has the lock of a group, `lucid-engine-rs` does not answer for it: a request gets 503, as while the engine is away.
+- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 12 s for that,
+  longer than the holder waits for anything: up to 5 s for shared groups, all of them together (only a TypeScript engine
+  that looks whether one is free can have it alone, and that one can stand still), and up to 10 s from the same moment
+  for an engine that is ending. Until it has the lock of a group, `lucid-engine-rs` does not answer for it: a request
+  gets 503, as while the engine is away.
 - Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It takes a shared group
   first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
   not ask, because that one has asked, and no TypeScript engine can have taken the group since.
 - An `engine-<its own port>` that is held is the engine of a `lucid-engine-rs` that was killed, which ends a moment later:
-  it is waited for. So is an `engine-<port>` of another port whose `front-door-<port>` is free.
+  it is waited for. So is an `engine-<port>` of another port whose `front-door-<port>` is free. Only a regular file counts
+  as the lock of an engine; one that cannot be opened counts as held.
 - A TypeScript engine that is in the way before `lucid-engine-rs` has had an engine of its own up (the Electron app, an
   older release) does not stop the start: for this run every group with state files goes to TypeScript, and the log names
   the other one. A shared group that a `lucid-engine-rs` has stays with it. Later, a change of owners that brings a group
@@ -210,12 +214,13 @@ grooming of a knowledge graph or a render. While it is, the change waits, the lo
 everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
 that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
 
-A group that `lucid-engine-rs` answers goes only when no request of it is at work, nor the deletion of old incidents.
-Such work takes a guard of its group (a request once its body is in, before it does anything) and keeps it to its end,
-also when the client has gone. A request that comes to that point when its group is on its way gets 503 and nothing is
-done. `lucid-engine-rs` waits for the guards before it tells the TypeScript engine to end, so that one goes on meanwhile.
-After 30 s the change is refused: the group stays, the engine is not restarted, and the user is told. `voice` takes no
-guard: a model download would hold it past that.
+A request that `lucid-engine-rs` answers takes a guard of its group once its body is in, before it does anything, and
+keeps it to the end of its work, also when the client has gone; so does the deletion of old incidents. A group goes only
+when no guard of it is out. `lucid-engine-rs` also waits for all of them, those of groups that stay included, before it
+tells the TypeScript engine to end: a request can have something to record there. The engine goes on meanwhile. From
+then until it is back, a request that comes to take a guard gets 503 and nothing is done. After 30 s of waiting the
+change is refused: nothing moves, the engine is not restarted, and the user is told. `voice` takes no guard: a model
+download would hold it past that.
 
 Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
 and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long

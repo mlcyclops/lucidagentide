@@ -1070,6 +1070,34 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
     front.stop().await;
 }
 
+/// A request can have something to record in the TypeScript engine, so that one is not ended under it, also when the
+/// request's own group stays.
+#[tokio::test]
+async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
+    let data = Folder::new();
+    let (id, _) = incident(&data.0);
+    let owners = r#"{ "incidents": "rust", "usage": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    let writing = held(&data.0.join("incidents"), "incidents-write");
+    let mut client = connect_when_up(front.addr).await;
+    let seen = format!(r#"{{"id":"{id}"}}"#);
+    client
+        .send(post(&front, "/api/incidents/seen", &seen))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Only `usage` goes.
+    front.give("a", r#"{ "incidents": "rust" }"#).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!front.log().contains(ENDS), "{}", front.log());
+    drop(writing);
+    let head = soon("the answer", client.head()).await.expect("answered");
+    assert_eq!(common::status(&head), 200, "{head}");
+    front.up(2).await;
+    assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
 /// Records incidents as a TypeScript engine that does not own the group and so deletes none.
 const RECORD_WITHOUT_THE_GROUP: &str = r#"
 const { takeOwners } = await import("./desktop/engine_owners.ts");
@@ -1103,6 +1131,29 @@ async fn the_deletion_of_old_incidents_ends_before_the_group_goes() {
     drop(writing);
     front.up(2).await;
     assert_eq!(list_incidents(Some(&dir)).len(), INCIDENT_KEEP);
+    front.stop().await;
+}
+
+/// The group comes with a change: the deletion waits until the engine is back, and is not left out.
+#[tokio::test]
+async fn the_old_incidents_are_deleted_once_a_change_has_brought_the_group() {
+    let data = Folder::new();
+    let dir = data.0.join("incidents");
+    let count = INCIDENT_KEEP + 1;
+    common::bun(
+        RECORD_WITHOUT_THE_GROUP,
+        &json!({ "dir": dir, "count": count }),
+    );
+    let mut front = Front::start(&data.0, "a", free_port(), "{}").await;
+    front.up(1).await;
+    front.give("a", r#"{ "incidents": "rust" }"#).await;
+    front.up(2).await;
+    soon("the oldest goes", async {
+        while list_incidents(Some(&dir)).len() > INCIDENT_KEEP {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
     front.stop().await;
 }
 
@@ -1142,6 +1193,60 @@ async fn an_engine_left_by_a_front_door_on_another_port_is_waited_for() {
     drop(connect_when_up(front.addr).await);
     tokio::time::sleep(Duration::from_secs(1)).await;
     drop(ending);
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
+    front.stop().await;
+}
+
+/// A TypeScript engine that looks whether a shared group is free has it alone meanwhile.
+#[tokio::test]
+async fn a_shared_group_that_somebody_has_alone_is_waited_for() {
+    let data = Folder::new();
+    let looking = held(&data.0, "usage");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    drop(connect_when_up(front.addr).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(looking);
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
+    front.stop().await;
+}
+
+/// The one that gives up says why, and none does because another front door takes its time.
+#[tokio::test]
+async fn three_front_doors_at_once_outlast_a_group_that_is_held_for_a_while() {
+    let data = Folder::new();
+    let held_usage = held(&data.0, "usage");
+    let (a, b, c) = tokio::join!(
+        Front::start(&data.0, "a", free_port(), USAGE_IN_RUST),
+        Front::start(&data.0, "b", free_port(), USAGE_IN_RUST),
+        Front::start(&data.0, "c", free_port(), USAGE_IN_RUST),
+    );
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    drop(held_usage);
+    let mut fronts = [a, b, c];
+    let mut in_rust = 0;
+    for front in &fronts {
+        let log = front.up(1).await;
+        assert!(!log.contains("still holds the lock owner-switch"), "{log}");
+        if front.usage_by().await == Owner::Rust {
+            in_rust += 1;
+        } else {
+            assert!(log.contains("still holds the group usage"), "{log}");
+        }
+    }
+    assert!(in_rust >= 2, "{in_rust}");
+    for front in &mut fronts {
+        front.stop().await;
+    }
+}
+
+/// Only a regular file can be the lock of an engine.
+#[tokio::test]
+async fn what_is_no_file_in_the_place_of_an_engine_s_lock_is_nobody() {
+    let data = Folder::new();
+    std::fs::create_dir_all(data.0.join("locks/engine-6000.lock")).expect("made");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
     front.up(1).await;
     assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
     front.stop().await;
