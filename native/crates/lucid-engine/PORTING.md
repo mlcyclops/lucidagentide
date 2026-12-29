@@ -161,6 +161,8 @@ Where this differs from `desktop/dev.ts`:
   or one on this computer that accepts no connection within 200 ms; any other address stays, and no server is started
   for it. `dev.ts` points it at each start of its server, also away from a server of the user's on this computer when
   nothing answers on the managed port, and leaves a server that is up where it is.
+  Whatever accepts on the stored port counts as the user's server. If that is another program, clips fail until the user
+  presses Start in the settings.
 - While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
   changing.
 - The server is this program's, so it stays when the TypeScript engine alone starts again.
