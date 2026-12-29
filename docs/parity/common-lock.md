@@ -76,6 +76,15 @@ once, and while one does, every try for the group alone is refused, SQLite's `BE
 takes shared locks. On Linux and macOS a process holds each file once, so a lock it has is never changed from shared to
 alone.
 
+Who takes a shared lock learns whether another such holder was there. That has to be asked with the lock already held,
+so that the other one cannot end in between, and a try of SQLite, which holds its shared lock on the way to the one it
+wants, must not count. The two are told apart by the bytes SQLite never locks:
+
+- Linux, macOS: a front door's read lock covers all bytes, SQLite's never the first one. The new holder asks
+  (`F_GETLK`, a write lock on byte 0) whether another process has a lock there.
+- Windows, where a lock also stops others from reading and SQLite reads the start of the file: a holder also locks the
+  byte after SQLite's 512, at 0x40000200, and tries to have it alone before that. SQLite never locks that byte.
+
 Electron needs no new native module: 44.5.1, the version in `desktop/package.json`, brings Node 24.21 with `node:sqlite`.
 Other ways were ruled out. `flock` cannot be called from Node. A lock file that holds a process id needs cleaning up.
 Socket names that vanish with their process exist on Linux but not on macOS.

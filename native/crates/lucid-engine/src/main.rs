@@ -192,6 +192,20 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }
 
+/// The switch for the data folder `folder`, and the owners the front door goes by: those the switch has made real. For
+/// an engine that is only attached to nothing is locked or settled, so there the wish counts as it is.
+fn owner_switch(
+    folder: &Path,
+    target: &Target,
+    wanted: watch::Receiver<OwnerTable>,
+) -> (OwnerSwitch, watch::Receiver<OwnerTable>) {
+    let (switch, served) = OwnerSwitch::new(folder, wanted.clone());
+    match target {
+        Target::Attach(_) => (switch, wanted),
+        Target::Start(..) => (switch, served),
+    }
+}
+
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
@@ -220,7 +234,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = OwnerSwitch::new(&folder, wanted);
+    let (switch, served) = owner_switch(&folder, &target, wanted);
     let mut door = FrontDoor::new(port, engine, served, limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;

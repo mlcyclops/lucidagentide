@@ -171,10 +171,13 @@ with state files that it owns:
   `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
   lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
-- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 5 s for that.
-- Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It does not ask for a shared
-  group that another `lucid-engine-rs` has already: that one has asked, and no TypeScript engine can have taken the group
-  since.
+- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 5 s for that. Until
+  it has the lock of a group, `lucid-engine-rs` does not answer for it: a request gets 503, as while the engine is away.
+- Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It takes a shared group
+  first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
+  not ask, because that one has asked, and no TypeScript engine can have taken the group since.
+- An `engine-<its own port>` that is held is the engine of a `lucid-engine-rs` that was killed, which ends a moment later:
+  it is waited for.
 - A TypeScript engine that is in the way before `lucid-engine-rs` has had an engine of its own up (the Electron app, an
   older release) does not stop the start: for this run every group with state files goes to TypeScript, and the log names
   the other one. A shared group that a `lucid-engine-rs` has stays with it. Later, a change of owners that brings a group
