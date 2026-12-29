@@ -56,8 +56,10 @@ const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
 const INIT_MS = Math.max(0, Math.min(120_000, Number(process.env.FAKE_ACP_INIT_MS) || 0));
 // P-ACCT.2: FAKE_ACP_MODEL makes session/new report an active model the way omp does (its `model` config option),
 // so a UI check can see which provider a turn ran on. Unset (every existing test): no config options, as before.
-const MODEL_CONFIG = process.env.FAKE_ACP_MODEL
-  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: process.env.FAKE_ACP_MODEL, options: [{ value: process.env.FAKE_ACP_MODEL, name: process.env.FAKE_ACP_MODEL }] }] }
+// A comma-separated list offers several, the first one active (P-SCHED.MODEL1's demo picks another).
+const MODELS = (process.env.FAKE_ACP_MODEL ?? "").split(",").filter(Boolean);
+const MODEL_CONFIG = MODELS.length
+  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: MODELS[0], options: MODELS.map((m) => ({ value: m, name: m })) }] }
   : {};
 const ZWSP = String.fromCodePoint(0x200b);
 let hangingPromptId: number | undefined;
@@ -86,6 +88,16 @@ function requestPermission(sessionId: string, toolCall: unknown = { title: "rm -
   const { promise, resolve } = Promise.withResolvers<unknown>();
   pending.set(id, resolve);
   write({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+  return promise;
+}
+
+/** P-ASK.2: omp's approval form for one tool, as it sends it for every tool it does not ask about with
+ *  session/request_permission. */
+function requestApprovalForm(sessionId: string, tool: string): Promise<unknown> {
+  const id = nextId++;
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  pending.set(id, resolve);
+  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\nDetails of ${tool}${process.env.FAKE_ACP_LONG_FORM ? ` ${"x".repeat(2000)}[\u2026500ch elided\u2026]` : ""}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
   return promise;
 }
 
@@ -298,7 +310,8 @@ async function handle(line: string): Promise<void> {
     // P-CTRL-REMOTE.1: "[ask <toolCall JSON>]" in the prompt asks permission for exactly that tool call, in any
     // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations.
     const scripted = /\[ask (\{.*\})\]/.exec(promptText);
-    const outcome = scripted
+    const form = /\[approve (\S+)\]/.exec(promptText);
+    const outcome = form ? await requestApprovalForm(sessionId, form[1]!) : scripted
       ? await requestPermission(sessionId, JSON.parse(scripted[1]!))
       : MODE === "permission" ? await requestPermission(sessionId) : undefined;
     // P-HOLDER.1: "[then Ns]" waits N seconds AFTER the ask was answered, so a test can let the engine go between

@@ -18,6 +18,7 @@
 // disk) and are composed into the directory client-side — they never flow through this discovery path.
 
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { Skill as OmpSkill } from "@oh-my-pi/pi-coding-agent"; // type-only: the VALUE import is lazy (see discoverRaw)
@@ -299,6 +300,7 @@ export async function removeSkill(name: string, workspace: string = currentWorks
   // Never delete the root itself, and never a path that resolves outside the confinement root.
   if (!target || basename(target) === "skills" || target === resolve(confineRoot!)) return { ok: false, name, root, reason: "unsafe skill path" };
   try {
+    mustOwn("skills");
     rmSync(target, { recursive: true, force: true });
   } catch (e) {
     return { ok: false, name, root, reason: `remove failed: ${String((e as Error)?.message ?? e)}` };

@@ -636,7 +636,7 @@ pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
     options.open(path)
 }
 
-/// Creates a new file the owner alone can read; fails if it exists (TS `"wx"`, 0600).
+/// Creates a new file the owner alone can read; fails if it exists (`"wx"`, 0600).
 ///
 /// # Errors
 /// Something is at `path`, or the file cannot be made.
@@ -1179,7 +1179,7 @@ impl Shared {
             return;
         }
         state.done = true;
-        // Stricter than the original: the value is still handed over; the caller reads `left_behind`.
+        // The value is still handed over; the caller reads `left_behind`.
         state.left_behind = !self.remove_files();
         state.read = Some(read);
         self.settled.notify_all();

@@ -6,6 +6,7 @@
 //! [`load_policy`] answers with "no policy", "this policy" or "cannot be used", and a [`ManagedConfig`] only ever
 //! holds known settings of the right type. LUCID never writes the file.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
@@ -301,12 +302,24 @@ impl PolicySources {
         static REGISTRY: OnceLock<GroupPolicy> = OnceLock::new();
         Self {
             machine: machine_policy_path(),
-            variable: std::env::var_os("LUCID_MANAGED_CONFIG")
+            variable: env_value("LUCID_MANAGED_CONFIG")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             registry: REGISTRY.get_or_init(read_registry).clone(),
         }
     }
+}
+
+/// The value of the variable `name` as Bun reads it: of a name that is there twice, the last one counts. (The
+/// system's own lookup, and so [`std::env::var_os`], takes the first.) Windows matches names without regard to case
+/// and keeps one of each.
+pub fn env_value(name: &str) -> Option<OsString> {
+    if cfg!(windows) {
+        return std::env::var_os(name);
+    }
+    std::env::vars_os()
+        .filter_map(|(found, value)| (found == name).then_some(value))
+        .last()
 }
 
 #[cfg(windows)]
@@ -444,7 +457,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// The effective policy of the given sources. The machine file and Group Policy win over the variable's file, which
 /// is never merged with them; the machine file wins over Group Policy per setting (ADR-0068). A source in force that
 /// cannot be used makes the whole policy [`Policy::Unusable`], and so does a machine file that others than an
-/// administrator can write or replace (ADR-R009).
+/// administrator can write or replace (ADR-R009). A variable's file whose name is not text cannot be used.
 pub fn load_policy(s: &PolicySources) -> LoadedPolicy {
     load_policy_with(s, &machine_file::problem)
 }
@@ -457,7 +470,11 @@ pub fn load_policy_with(
 ) -> LoadedPolicy {
     let machine = read_machine_file(&s.machine, check);
     let variable_path = s.variable.as_deref().filter(|p| !same_path(p, &s.machine));
-    let variable = variable_path.map_or(Ok(None), |p| read_source(p, None));
+    // The TypeScript opens the file such a name reads as text, which may be another one.
+    let variable = variable_path.map_or(Ok(None), |p| match p.to_str() {
+        Some(_) => read_source(p, None),
+        None => Err("its name is not text".to_owned()),
+    });
     let mut group_path = PathBuf::from(GPO_KEY);
     let group: Source = match &s.registry {
         GroupPolicy::Absent => Ok(None),
@@ -1083,7 +1100,7 @@ fn covers(entry: &str, host: &str, port: f64) -> bool {
     let (want, want_port) = split_host_port(entry);
     #[expect(
         clippy::float_cmp,
-        reason = "ports are whole numbers, compared exactly as the TS does"
+        reason = "ports are whole numbers, compared exactly"
     )]
     let port_ok = want_port.is_none_or(|p| p == port);
     !want.is_empty() && want == bare_host(host) && port_ok
@@ -1213,5 +1230,19 @@ mod tests {
         let missing = here.join("lucid-no-such-folder");
         assert_eq!(windows_folder(&missing, named()), Path::new("named"));
         assert_eq!(windows_folder(&missing, None), missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_policy_file_whose_name_is_not_text_cannot_be_used() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let name = std::ffi::OsString::from_vec(b"/nonexistent/\xff.json".to_vec());
+        let loaded = load_policy(&PolicySources {
+            machine: PathBuf::from("/nonexistent/machine.json"),
+            variable: Some(name.into()),
+            registry: GroupPolicy::Absent,
+        });
+        assert!(matches!(loaded.policy, Policy::Unusable { .. }));
+        assert!(managed_require_isolation(loaded.policy.config()));
     }
 }

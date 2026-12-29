@@ -14,6 +14,7 @@
 //   - Lucid memory layers + promotion gate   : agent_obs.duckdb (DuckDB READ_ONLY)
 
 import { homedir } from "node:os";
+import { mustOwn } from "../desktop/engine_owners.ts";
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
 import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
@@ -23,7 +24,8 @@ import { resolveMigrationsDir } from "../harness/migrations_dir.ts";
 import { mirrorPathFor, readHarnessMirror, snapshotHarnessMemory, type HarnessMemory } from "../harness/memory/obs_mirror.ts";
 import { obsDbPath } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742): packaged -> data root
 import { pathWithin } from "../desktop/path_guard.ts";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { hostGit } from "../desktop/host_git.ts";
+import { readRepoFile } from "../desktop/repo_fs.ts";
 import { requireProgram } from "../desktop/exe_path.ts";
 import { startEnv, startFolder } from "../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { aggregateAiLoc, readAiLocSamples } from "../desktop/ailoc_read.ts"; // P-LOC.4 (ADR-0211): AI-LOC from the GUI-owned ledger
@@ -141,7 +143,7 @@ async function saveLedgerStore(scan: SessionFile[]): Promise<void> {
   const out: Record<string, { mtime: number; per: [string, Acc][] }> = {};
   for (const { p } of scan) { const e = fileCache.get(p); if (e) out[p] = { mtime: e.mtime, per: [...e.per] }; }
   const tmp = `${ledgerStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
   catch { /* best effort: the next change writes it again */ }
 }
 
@@ -309,9 +311,9 @@ export async function activityKey(ws: string, monthStart: Date): Promise<string 
   let gitDir = join(ws, ".git");
   try {
     // Read `.git` directly instead of stat-then-read (no window for it to change between the two calls). A
-    // normal repo's `.git` is a directory, which readFile rejects; an unreadable or missing one then fails the
+    // normal repo's `.git` is a directory, which reads as null; an unreadable or missing one then fails the
     // reflog stat below, exactly as before.
-    const text = await readFile(gitDir, "utf8").catch(() => null);
+    const text = await readRepoFile(gitDir);
     if (text !== null) {
       const m = /^gitdir:\s*(.+)\s*$/m.exec(text);
       if (!m) return null;
@@ -356,7 +358,7 @@ async function saveActivityStore(): Promise<void> {
   const repos: Record<string, { key: string; stat: ActivityStat | null }> = {};
   for (const [path, e] of activityMemo) repos[path] = { key: e.key, stat: e.stat };
   const tmp = `${activityStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
   catch { /* best effort: the next count writes it again */ }
 }
 
@@ -420,16 +422,10 @@ export async function codeActivity(opts: { workspaces?: string[]; root?: string;
     // Args ARRAY, never a shell string (no injection via paths/refs). Exclude vendored/
     // generated churn so the metric reflects real source. `--format=` suppresses commit
     // headers, leaving only numstat rows + blank separators.
-    // gitExe(), never a bare "git": the installed app's PATH commonly has no git (MinGit is not on it), and
-    // Bun.spawn THROWS ENOENT for a missing executable rather than returning a failed result.
-    let out: string | null;
-    try {
-      out = await runStdout(
-        [gitExe(), "log", `--since=${monthStart.toISOString()}`, "--numstat", "--no-color", "--format=",
-          "--", ".", ":(exclude)node_modules", ":(exclude)vendor", ":(exclude)dist", ":(exclude)*.lock", ":(exclude)*.min.*"],
-        { cwd: safe, timeoutMs: timeout },
-      );
-    } catch { break; }                                  // no git at all → every workspace would fail: omit all
+    // Through host_git.ts (ADR-0851): a repository whose settings it does not read is omitted like any other failure.
+    const r = await hostGit(safe, ["log", `--since=${monthStart.toISOString()}`, "--numstat", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color", "--format=",
+      "--", ".", ":(exclude)node_modules", ":(exclude)vendor", ":(exclude)dist", ":(exclude)*.lock", ":(exclude)*.min.*"], { timeoutMs: timeout, top: true });
+    const out = r.ok && !r.capped ? r.out : null;
     // git failed/timeout → omit (never fake). Remembered too, with a retry clock: a month of numstat that outlives
     // the timeout (this repo: 15 s) used to run again on every 30 s recompute, forever, and still show nothing.
     if (out === null) { activityMemo.set(safe, { key, stat: null, retryAt: now.getTime() + NO_KEY_TTL_MS }); continue; }

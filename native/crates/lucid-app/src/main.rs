@@ -15,12 +15,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot;
+mod calls;
 mod dialogs;
 mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
 mod software_gl;
+mod web;
 
 use std::cell::Cell;
 use std::mem;
@@ -34,7 +36,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use lucid_shell::engine::front_door;
 use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
@@ -184,6 +185,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// The engine of the old window, once it runs.
+    old: web::Engine,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -210,11 +213,8 @@ impl App {
         }
     }
 
-    fn frame(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
-        ctx.set_zoom_factor(self.shell.scale());
-        frameless::resize_edges(&ctx);
+    /// Takes the engine, or why there is none, once the thread that starts it has said so.
+    fn take_arrival(&mut self) {
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -222,12 +222,21 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    *lock(&self.old) = lock(&w.run).take_old();
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
                 Err(_) => self.failed = Some("The engine could not be started.".to_owned()),
             }
         }
+    }
+
+    fn frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
+        ctx.set_zoom_factor(self.shell.scale());
+        frameless::resize_edges(&ctx);
+        self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
         {
@@ -238,10 +247,9 @@ impl App {
             Phase::Starting => {
                 bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
-                let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
-                let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
-                egui::CentralPanel::default()
-                    .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
+                let door = self.wire.as_ref().map(|w| w.output.door());
+                let waits = door.as_ref().and_then(|d| d.waiting());
+                egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product, waits));
             }
             Phase::Failed(why) => {
                 bare_titlebar(ui, self.shell.theme_id());
@@ -285,6 +293,9 @@ impl App {
                             }
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
+                            }
+                            if let Some(text) = run.take_message() {
+                                self.shell.show_notice(ENGINE_CHANGE, &text);
                             }
                         }
                     }
@@ -340,6 +351,8 @@ fn single_instance(
 
 /// The title of the notice about programs that may still run.
 const LEFT_RUNNING: &str = "Some helper programs are still running";
+/// The title of what the front door tells the user.
+const ENGINE_CHANGE: &str = "A change to the engine";
 /// Title and text of the notice about a preferences file that could not be read.
 const PREFS_SET_ASIDE: (&str, &str) = (
     "Your interface choices were reset",
@@ -362,6 +375,9 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         }
     });
     if let Some(package) = &launch.package {
+        // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
+        let today = packaged::day(std::time::SystemTime::now());
+        packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
         package.check_once(&launch.user_data)?;
     }
     let (run, client) = EngineRun::start(launch, &end.flag)
@@ -449,6 +465,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--check-install") {
         return check_install();
     }
+    lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
     let software_gl = std::env::current_exe()
@@ -473,6 +490,12 @@ fn main() -> eframe::Result {
         Err(_) => None,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
+    let old = web::Engine::default();
+    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
+        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
+        let without = if creator { &[] } else { web::CREATOR };
+        (Arc::clone(&old), without)
+    });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {
@@ -502,7 +525,8 @@ fn main() -> eframe::Result {
             }))
     };
     let relaunch = RelaunchCell::default();
-    let mut app = App {
+    let app = App {
+        old,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
         make_shell: Box::new(make_shell),
@@ -514,19 +538,7 @@ fn main() -> eframe::Result {
         prefs_set_aside,
         restarting: None,
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
-            .with_decorations(false)
-            .with_inner_size(START_SIZE)
-            .with_min_inner_size(MIN_SIZE),
-        ..Default::default()
-    };
-    let r = eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
-        let _ = ctx_cell.set(ui.ctx().clone());
-        app.frame(ui);
-    });
+    let r = show(app, ctx_cell, offers_old);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -541,6 +553,39 @@ fn main() -> eframe::Result {
         software_gl::no_window(&e.to_string());
     }
     r
+}
+
+/// Opens the window and draws `app` in it until it closes.
+fn show(
+    mut app: App,
+    ctx_cell: Arc<OnceLock<egui::Context>>,
+    offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(WINDOW_TITLE)
+            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+            .with_decorations(false)
+            .with_inner_size(START_SIZE)
+            .with_min_inner_size(MIN_SIZE),
+        ..Default::default()
+    };
+    web::run(
+        WINDOW_TITLE,
+        options,
+        Box::new(move |cc| {
+            let _ = ctx_cell.set(cc.egui_ctx.clone());
+            #[cfg(target_os = "linux")]
+            web::keep_errors_apart(cc);
+            Ok(Box::new(web::Window::new(
+                &cc.egui_ctx,
+                offers_old,
+                move |ui| {
+                    app.frame(ui);
+                },
+            )))
+        }),
+    )
 }
 
 #[cfg(test)]

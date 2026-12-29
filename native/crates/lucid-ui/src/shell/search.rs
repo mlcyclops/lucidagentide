@@ -32,7 +32,10 @@ impl Shell {
         }
         let Some(act) = act else { return };
         match act {
-            Act::Open(id) => self.show_area(id),
+            // No button of the old window: search shows the sessions, "Sessions panel" toggles them.
+            Act::Open(AreaId::RepoGit) => self.show_area(AreaId::RepoGit),
+            // A press on the place's own button, so a second one closes it.
+            Act::Open(id) => self.open_area(ui.ctx(), id),
             Act::Setting(sec) => {
                 self.show_area(AreaId::Settings);
                 ctx_raise(self, p, ShellEvent::SettingsTarget(sec));
@@ -53,6 +56,7 @@ impl Shell {
             }
             Act::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
             Act::Maximize => titlebar::toggle_maximized(ui),
+            Act::Old(place) => self.requests.raise(ShellEvent::of(place)),
             Act::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
             Act::Docs => {
                 // Our own constant; a refusal opens nothing.

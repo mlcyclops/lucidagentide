@@ -221,16 +221,23 @@ pub struct SkillsArea {
     plugins: plugins::PluginsDrawer,
     /// The overlay reopened on Plugins: the skills list reloads when the user switches to it.
     skills_stale: bool,
+    /// A [`ShowSurface`] came since the last frame drawn: the next open shows that surface, any other open
+    /// shows the skills.
+    asked: bool,
     left_out: left_out::LeftOut,
 }
 
 /// Which surface of the overlay shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Surface {
+pub(crate) enum Surface {
     #[default]
     Skills,
     Plugins,
 }
+
+/// The rail's Skills or Plugins button was pressed: the overlay shows that surface.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowSurface(pub(crate) Surface);
 
 impl SkillsArea {
     /// Draws the Skills | Plugins switch.
@@ -252,6 +259,7 @@ impl SkillsArea {
     /// The Plugins drawer, for the shell's other entry points (`plugins.open_tab`).
     pub fn plugins_mut(&mut self) -> &mut plugins::PluginsDrawer {
         self.surface = Surface::Plugins;
+        self.asked = true;
         &mut self.plugins
     }
 
@@ -590,7 +598,7 @@ fn data_of(r: Result<String, EngineError>) -> Option<Value> {
     r.ok().and_then(|b| json::envelope_data(&b))
 }
 
-/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`, as in the TS.
+/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`.
 fn rescan_toast(name: &str, v: &Value) -> ToastOpts {
     let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
     let mut desc = format!(
@@ -660,6 +668,16 @@ impl Area for SkillsArea {
         if matches!(event, ShellEvent::WorkspaceOpened(_)) {
             self.left_out.ask(ctx);
         }
+        if let Some(ShowSurface(s)) = event.get() {
+            if *s == Surface::Plugins {
+                self.plugins.open();
+            } else if self.surface == Surface::Plugins {
+                self.plugins.close();
+                self.skills_stale = true;
+            }
+            self.surface = *s;
+            self.asked = true;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -667,6 +685,12 @@ impl Area for SkillsArea {
         let frame = ui.ctx().cumulative_frame_nr();
         let opened = self.last_frame.is_none_or(|f| frame > f + 1);
         self.last_frame = Some(frame);
+        let asked = std::mem::take(&mut self.asked);
+        if opened && !asked && self.surface == Surface::Plugins {
+            // An open that names no surface (the composer's "+", Ask Lucid) is an open of Skills.
+            self.plugins.close();
+            self.surface = Surface::Skills;
+        }
         if opened && self.surface == Surface::Plugins {
             // A reopen refreshes the drawer the way every drawer open does.
             self.plugins.close();

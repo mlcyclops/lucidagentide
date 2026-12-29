@@ -10,6 +10,7 @@
 // P-PICK.1 (ADR-0786): it also carries Pick element mode (preview_pick.ts), routed on `cmd.pick`; still read-only.
 
 import { PICK_FRAME_JS } from "./preview_pick.ts";
+import { PREVIEW_MUTE_JS, PREVIEW_MUTE_LISTEN_JS } from "./preview_mute.ts"; // P-PREVIEW.MUTE1 (ADR-0861)
 
 // ── P-PREVIEW.13: the EARLY shim (runs before any page script) ──────────────────────────────────────
 //
@@ -134,7 +135,7 @@ export const PREVIEW_SHIM_JS = `(function(){
 /** Inject the early shim immediately after `<head>` (else after `<html>`, else prepend) so it is the
  *  FIRST script in the document and can repair the environment before page code runs. Pure. */
 export function injectPreviewShim(html: string): string {
-  const tag = `<script>${PREVIEW_SHIM_JS}</script>`;
+  const tag = `<script>${PREVIEW_SHIM_JS}${PREVIEW_MUTE_JS}${PREVIEW_MUTE_LISTEN_JS}</script>`; // P-PREVIEW.MUTE1: the mute, before any page sound
   const head = /<head[^>]*>/i.exec(html);
   if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
   const htmlTag = /<html[^>]*>/i.exec(html);

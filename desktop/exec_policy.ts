@@ -25,7 +25,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedExecPolicy, type RiskTier, TIER_ORDER } from "./managed_config.ts";
+import { EVERY_PROGRAM, isRiskTier, managedConfig, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
 
 export type { RiskTier } from "./managed_config.ts";
 
@@ -73,7 +73,8 @@ const GIT_READONLY = new Set([
 ]);
 
 // Shell control operators that make a command compound / write-capable → risky and un-pinnable (key=null).
-const COMPOUND = /[|;&]|&&|\|\||\$\(|`|>>|>|<\(/;
+// A line break separates commands too, so a multi-line command is rated like any other compound command.
+const COMPOUND = /[|;&\n\r]|&&|\|\||\$\(|`|>>|>|<\(/;
 
 // Catastrophic patterns (T4). Each prompts (interactive) / blocks (unattended) despite a standing program allow
 // or this-turn scope; only full auto runs them unasked (ADR-0639), and managed policy can still deny them.
@@ -389,8 +390,14 @@ export function loopVerdict(dialMax: RiskTier | undefined, tier: RiskTier): "aut
 /** Tighten one dial row by the managed loop ceiling (ADR-0068) — never higher than the org's max. */
 export function clampDialRow(row: RiskTier | undefined, managedMax?: RiskTier): RiskTier {
   const r = row ?? "T0";
-  if (managedMax && TIER_ORDER[r] > TIER_ORDER[managedMax]) return managedMax;
-  return r;
+  if (managedMax === undefined) return r;
+  if (!isRiskTier(managedMax)) return "T0";
+  return TIER_ORDER[r] > TIER_ORDER[managedMax] ? managedMax : r;
+}
+
+/** Is this program on the managed denylist? The entry "*" stands for every program, also one without a name (a compound command). */
+export function denies(store: ExecStore, key: string | null): boolean {
+  return (store.denyPrograms ?? []).some((p) => p === EVERY_PROGRAM || p === key);
 }
 
 // ── pure verdict + choice-folding (mirrors egress) ───────────────────────────────────────────────────
@@ -405,10 +412,11 @@ export function execVerdict(
   cls: ExecClass,
   opts: { unattended?: boolean; turnAllowed?: boolean } = {},
 ): ExecVerdict {
-  if (cls.risk === "safe") return "allow";
   const gate: ExecVerdict = opts.unattended ? "block" : "prompt";
+  if (denies(store, null)) return gate; // every program is denied, read-only ones too
+  if (cls.risk === "safe") return "allow";
   // A managed denylisted program can never be auto-allowed (overrides danger + pins, like an egress deny).
-  if (cls.key && (store.denyPrograms ?? []).includes(cls.key)) return gate;
+  if (denies(store, cls.key)) return gate;
   // P-AUTO.FULL1 (ADR-0639): danger mode is FULL auto: it runs the catastrophic patterns too (sudo, ssh into
   // sudo, rm -rf, pipe-to-shell), attended or not. Only the organization's managed policy still stops it: a
   // denylisted program (above) or `disableDangerMode` (clampExec turns danger off).
@@ -463,7 +471,7 @@ export function execFloor(toolCall: unknown, store: ExecStore, ...requestTools: 
  *  Catastrophic patterns are the user's call in auto-mode; a session grant keeps the whole floor (execFloor). */
 export function execManagedDeny(toolCall: unknown, store: ExecStore, ...requestTools: unknown[]): string | null {
   const cls = classifyExecAsk(toolCall, requestTools);
-  return cls?.key && (store.denyPrograms ?? []).includes(cls.key) ? `${cls.key} is denied by your organization's policy` : null;
+  return cls && denies(store, cls.key) ? `${cls.key ?? "this command"} is denied by your organization's policy` : null;
 }
 
 /** The class of an exec permission ask, or null when the ask is not an exec ask. */
@@ -474,19 +482,9 @@ function classifyExecAsk(toolCall: unknown, requestTools: readonly unknown[]): E
   return /\beval\b/.test(name) ? classifyEval() : classifyCommand(cmd ?? name);
 }
 
-/** P-EXEC.2 (ADR-0110): omp (≥16.1) delivers its per-tool "Approve/Deny" approval — and plan-mode
- *  approval — as an ACP FORM elicitation whose single `value` property carries the option strings. Pick
- *  the affirmative option to ACCEPT (this elicitation is a redundant INNER gate that only fires after our
- *  own `session/request_permission` gate already allowed the call), or null to DECLINE — a custom
- *  question with no affirmative option must NOT be auto-answered. Pure; matches whole words only so a
- *  "Deny"-only set never counts as approval. */
-export function elicitationApproval(options: readonly unknown[]): string | null {
-  const opts = (options ?? []).filter((v): v is string => typeof v === "string");
-  return opts.find((v) => /\b(approve|allow|yes|proceed|accept)\b/i.test(v)) ?? null;
-}
-
 /** P-FLEET.L15 (ADR-0338): the ACP response to omp's form elicitation.
- *  `decline` is the fail-closed default: omp reads anything that is not an explicit accept as a denial. */
+ *  `decline` is the fail-closed default: omp reads anything that is not an explicit accept as a denial, and so is a
+ *  reply of another shape (a bare `{ value }`, `{}`), with no prompt shown anywhere. Who may approve: tool_approval.ts. */
 export interface ElicitationAnswer { action: "accept" | "decline"; content?: { value: string } }
 
 /** The option strings omp offered, read from the ONE place it actually puts them.
@@ -509,20 +507,6 @@ export function elicitationOptions(params: unknown): string[] {
   return Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : [];
 }
 
-/** Answer omp's form elicitation by accepting the affirmative option.
- *
- *  This is a REDUNDANT inner gate: it only fires after our authoritative `session/request_permission` gate
- *  already allowed the call, so accepting here re-states a decision a human or an explicit auto-approve
- *  policy already made. A form with no affirmative option is a custom question rather than an approval, and
- *  gets `decline` instead of a synthesized answer, which matches the pre-capability behavior.
- *
- *  The RESPONSE SHAPE is load-bearing too: omp wants `{ action: "accept", content: { value } }`. Returning
- *  a bare `{ value }`, or `{}`, is read as "denied by user" with no prompt shown anywhere. */
-export function elicitationAnswer(params: unknown): ElicitationAnswer {
-  const approve = elicitationApproval(elicitationOptions(params));
-  return approve ? { action: "accept", content: { value: approve } } : { action: "decline" };
-}
-
 /** Pure update: fold a user's choice into the store. Returns a NEW store (never mutates). allow-once /
  *  allow-turn / deny persist nothing (turn scope is in-memory on the backend). */
 export function applyExecChoice(store: ExecStore, cls: ExecClass, choice: ExecChoice): ExecStore {
@@ -543,7 +527,7 @@ export function applyExecChoice(store: ExecStore, cls: ExecClass, choice: ExecCh
 export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecStore {
   if (!managed) return store;
   const norm = (p: string) => p.trim().toLowerCase();
-  const denied = new Set((managed.denylist ?? []).map(norm).filter(Boolean));
+  const denied = new Set((policyList(managed.denylist, [EVERY_PROGRAM]) ?? []).map(norm).filter(Boolean));
   const allow = (store.allowPrograms ?? []).map(norm).filter((p) => !denied.has(p));
   const deny = new Set([...(store.denyPrograms ?? []).map(norm), ...denied]);
   const danger = managed.disableDangerMode ? false : store.dangerMode ?? false;

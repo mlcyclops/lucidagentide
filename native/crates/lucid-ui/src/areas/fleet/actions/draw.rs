@@ -678,7 +678,7 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
 
 const CANCEL: (&str, f32) = ("close", 11.0);
 /// `.fleet-send`.
-const SEND_W: f32 = 26.0;
+const SEND_W: f32 = 28.0;
 /// `.fleet-input { max-height: 64px }` less its padding and border.
 const INPUT_MAX: f32 = 52.0;
 /// The words of the box in one line: `line-height: 1.4` of 11.5 px.

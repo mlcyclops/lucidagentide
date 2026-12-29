@@ -1,7 +1,7 @@
 {
   "name": "lucidagentide-desktop",
   "private": true,
-  "version": "2.8.2-beta.4",
+  "version": "2.8.2-beta.5",
   "trustedDependencies": [
     "electron",
     "@resvg/resvg-js"
@@ -120,11 +120,11 @@
           "!scanner-sidecar/.venv/**",
           "!**/__pycache__/**",
           "desktop/**/*.ts",
-          "!desktop/**/common_lock*",
           "desktop/renderer/**/*",
           "desktop/package.json",
           "node_modules/**/*",
           "package.json",
+          "docs/parity/engine-owners.json",
           "!desktop/node_modules/**",
           "desktop/node_modules/monaco-editor/min/**/*",
           "!desktop/release/**",

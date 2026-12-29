@@ -28,6 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
+import { companion, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -101,7 +102,7 @@ import { closeKgw, initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR
 import { initViz, isOpen as vizIsOpen, openVizAgent, openVizWorld, paintVizPreview, setPendingWorldRestores, setVizPreviewCover, toggleViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the Visualize overlay; P-WORLDS.1 (ADR-0648); P-WORLDS.HEAL1; P-PREVIEW.CHIP1
 import { kgDataMenuHtml, kgPickerHtml, kgPickerRowsHtml, kgViewActive, kgViewLabel, kgViewsMenuHtml, type KgListItem } from "./kg_header.ts"; // P-KGUI.1/.2 (ADR-0184/0185) + P-KGPACK.2 (ADR-0205)
 import { slowPhaseLabel, slowToastCopy, snapshotPhaseLabel, STARTING_AGENT_PHASE } from "./stall_notice.ts"; // P-STALL.1/P-STALL.2 (ADR-0186/0263)
-import { addQueued, canSteer, editQueued, nextHold, parallelPushNotice, parallelPushRefusal, pushNowRoute, pushRecovery, type PushSource, type QueuedItem } from "./queue_model.ts"; // P-INTERJECT.2: the composer's staged-prompt queue (pure, testable); ADR-0414: refused-push recovery; P-PUSH.PAR1: Push now in a parallel worktree lane
+import { addQueued, canSteer, editQueued, laneDrainReady, leaveStack, newStageId, nextHold, parallelPushNotice, parallelPushRefusal, pushNowRoute, pushRecovery, type PushSource, type QueuedItem } from "./queue_model.ts"; // P-INTERJECT.2: the composer's staged-prompt queue (pure, testable); ADR-0414: refused-push recovery; P-PUSH.PAR1: Push now in a parallel worktree lane
 import { delegationSettled, filterRunsForBatch, mergeRunSamples, runEta, type RunSample, type TimedRun } from "./subagent_filter.ts"; // P-TASK.5a: scope each delegation card to ITS batch's runs
 import { guardBlockedHtml, resourcePanelBodyHtml, resourcePanelHtml, type SystemStatusView } from "./system_guard.ts"; // P-SYSRES.1 (ADR-0182)
 import type { CollabP2PConfig, CollabRelay, CollabRelayServeStatus, KbGraphView, KbPackImportView, PersonalGraphData } from "./bridge.ts";
@@ -164,7 +165,7 @@ initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info",
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
-import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
+import { hostedAnswerToKeep, startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
@@ -207,7 +208,7 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, SETTINGS_SECTIONS, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId, type SettingsSectionDef } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, adoptNativeSkillOverrides, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
 import { isStartRefusal, leftOutSection, noteLeftOut, startRefusedCard, type LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
@@ -278,7 +279,7 @@ import type { BuildInfoView, CreatorLibraryOp } from "./bridge.ts";
 // The registry (ids, labels, swatches, light/dark grouping) is the pure `theme.ts`; the [data-theme]
 // token blocks are in styles.css. This is only the boot + persistence glue.
 //
-// WHY THE localStorage MIRROR. The chosen theme is persisted SERVER-side (~/.omp/lucid-gui.json, read via
+// WHY THE localStorage MIRROR. The chosen theme is persisted SERVER-side (lucid-gui.json, read via
 // /api/settings), which is an async fetch, and the renderer CSP is `script-src 'self'` so index.html
 // cannot carry an inline bootstrap script. Without a synchronous source the body would paint in the old
 // theme and then snap, on every launch. So the choice is mirrored into localStorage (same tier as the
@@ -776,6 +777,7 @@ function buildShell(): void {
             <button class="btn-mini prev-plugins" id="prevPlugins" data-plg-toggle aria-haspopup="dialog" data-tip="Plugins|Premium LUCID apps and free integrations. Installed apps open here in their own tab.">${icon("plugins", 14)}<span class="bl">Plugins</span></button>
             <button class="btn-mini" id="prevReload" data-tip="Reload the preview">${icon("refresh", 13)}<span class="bl">Reload</span></button>
             <button class="btn-mini" id="prevDevice" data-tip="Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA or a mobile / responsive layout.">${devSvg("phone-portrait", 14)}<span class="bl">Device</span>${icon("chevron", 10)}</button>
+            <button class="btn-mini" id="prevMute" aria-pressed="false"></button>
             <button class="btn-mini" id="prevExternal" hidden data-tip="Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.">${icon("link", 13)}<span class="bl">Browser</span></button>
             ${pickButtonHtml()}
             <button class="btn-mini" id="prevShot" data-tip="Send a screenshot to chat|Capture the preview (with your markup) and attach it to the composer for the agent to react to. Desktop app only.">${icon("eye", 13)}<span class="bl">Screenshot \u2192 chat</span></button>
@@ -2355,6 +2357,7 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
     const cause = classifyTurnFailure({ reason, view: ns.view, browserOnline: ns.browserOnline });
     if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason, limitPrompt }); return; }
   }
+  const last = state.lastPrompt; // the prompt this card is about; leaving the chat clears the field
   const opts = ((state.config.find((c) => c.id === "model")?.options ?? []) as { value: string; name?: string }[])
     .map((o) => ({ value: String(o.value), name: String(o.name ?? o.value) }));
   const provider = providerLabelOf(model);
@@ -2396,7 +2399,6 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   container.querySelectorAll("[data-noresp-switch]").forEach((b) => b.addEventListener("click", async () => {
     const v = (b as HTMLElement).dataset.norespSwitch!;
     await applyConfig("model", v, { system: true }); // no-response fallback switch (system, not the user's sticky pick)
-    const last = state.lastPrompt;
     const ta = $("#input") as HTMLTextAreaElement | null;
     if (last && ta) { ta.value = last; autosize(ta); setSendEnabled(); void send(); } // re-send the same prompt
   }));
@@ -2548,6 +2550,8 @@ function leaveTurnView(): number {
   bridge.detachChat();
   setRecoveryChecking(false);
   state.streaming = false;
+  stackReturned = false;
+  state.lastPrompt = ""; // it belongs to the chat that is left: Approve & retry must not send it in another one
   goalLoopRunning = false;
   $("#turnReconnect")?.remove();
   hideQuietReconnect(); // or a dead probe's button outlives the view that offered it
@@ -2824,6 +2828,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   activeTurnView?.detach();
   const owns = () => owner === turnViewEpoch;
   let turnId = opts.turnId;
+  if (turnId && !opts.laneId) shownTurn = turnId;
   let terminal = false, stopped = false, settled = false, connecting = false;
   let adopted = !!opts.turnId;
   // The stream re-joined a running turn (adopted on open, or re-attached after a drop). Only then may a
@@ -2833,6 +2838,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   // means the engine refused the send ("A chat turn is already running") and no turn exists.
   let sawSnapshot = false, refused = false;
   state.streaming = true; state.streamStartedAt = Date.now(); setSendEnabled();
+  renderQueued(); // a stack that came back with the composer says "Push now" while this turn runs
 
   const node = addMessage("assistant", "");
   const textEl = $(".text", node) as HTMLElement;
@@ -3168,6 +3174,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       sawSnapshot = true;
       const snapshot = e.snapshot;
       turnId = snapshot.turnId;
+      if (!opts.laneId) shownTurn = turnId;
       if (adopted) {
         const prior = priorTurnContext(opts.context ?? [], snapshot.prompt);
         node.remove();
@@ -3283,6 +3290,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       const ask = e as unknown as { id?: string; summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
       noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+    }
+    else if (e.type === "permission-resolved") { // beside the Rust app: the other window answered it
+      if (answeredPermissions.has(e.id)) return;
+      answeredPermissions.add(e.id);
+      permCards.get(e.id)?.el.remove(); permCards.delete(e.id);
+      if (voiceApproval?.id === e.id) voiceApproval = null;
+      chatAsks.delete(e.id); openMainPerms.delete(e.id);
+      vizBus.emit("main", "chat", e);
+      setPhase(""); paintHud();
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -3610,6 +3626,7 @@ async function pushStagedToLane(item: QueuedItem, src: PushSource): Promise<void
     });
     if (r.ok) {
       state.queuedItems = state.queuedItems.filter((q) => q !== item);
+      for (const s of parkedStacks.values()) s.items = s.items.filter((q) => q !== item); // the composer may have left meanwhile
       const n = parallelPushNotice(src, r.name, { busy: true, branch: r.branch });
       showToast({ tone: "info", title: n.title, desc: n.desc, timeout: 9000 });
       addNoteChip(`Running in parallel in ${r.name} (branch ${r.branch}): ${item.text}`);
@@ -3804,6 +3821,8 @@ let parkedMasterThread: { role: string; text: string }[] | null = null;
  *  finished reply never showed and the agent read as asleep. Consumed by recoverMasterTurn, which reloads
  *  the thread from the session. */
 let masterThreadStale = false;
+/** ADR-R010: the last turn of Main this window has shown; undefined until the window beside the Rust app has looked once. */
+let shownTurn: string | null | undefined;
 /** The assistant node the WATCH is filling in, when the lane is streaming a turn this composer did not ask
  *  for. Null whenever we own the turn - `send()` renders that one. P-SCROLL.1: the bubble is a run of
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
@@ -3854,6 +3873,68 @@ function swapAttachments(from: ComposerTarget, to: ComposerTarget): void {
   if (files.length) parkedFiles.set(spotKey(from), files);
   composerTray?.restore(parkedFiles.get(spotKey(to)) ?? []);
   parkedFiles.delete(spotKey(to));
+}
+/** Staged prompts belong to the target they were staged on, like its images. `text`: what the open hold-or-push
+ *  chooser held. One stack for every target sent a prompt staged on one agent to the next one. */
+const parkedStacks = new Map<string, { items: QueuedItem[]; stopped: boolean; text: string | null }>();
+/** Main's stack came back with the composer: a prompt in it still runs next if Main's turn ended meanwhile
+ *  (recoverMasterTurn). Cleared by the next view change. */
+let stackReturned = false;
+function swapStack(from: ComposerTarget, to: ComposerTarget): void {
+  const { hand, keep } = leaveStack(state.queuedItems, { lane: isLaneTarget(from), stopped: stopHoldsQueue, pushing: (q) => pushingItems.has(q) });
+  const text = $("#queueChooser .qc-text")?.textContent ?? null;
+  closeQueueChooser();
+  if (keep.length || text) parkedStacks.set(spotKey(from), { items: keep, stopped: stopHoldsQueue, text });
+  const back = parkedStacks.get(spotKey(to));
+  parkedStacks.delete(spotKey(to));
+  state.queuedItems = back?.items ?? [];
+  stopHoldsQueue = back?.stopped ?? false;
+  restageBefore = null;
+  renderQueued();
+  if (back?.text) openQueueChooser(back.text);
+  if (isLaneTarget(from) && hand.length) void handToLane(from, hand);
+}
+/** Agents with prompts handed over below, and whether a drain started here still runs. The Fleet dock runs an agent's
+ *  queue while it is open or minimized; the Orbit closes it, so without one the queue is run from here. */
+const handedLanes = new Map<string, boolean>();
+let handedTimer: number | null = null, handedAsking = false;
+async function drainHanded(): Promise<void> {
+  if (handedAsking || fleetGridState() !== "none") return;
+  handedAsking = true;
+  const st = await bridge.fleetStatus().catch(() => null).finally(() => { handedAsking = false; });
+  if (!st || st.restoring || fleetGridState() !== "none") return;
+  for (const [id, running] of handedLanes) {
+    const lane = st.lanes.find((l) => l.id === id);
+    if (!lane?.queued.length) { if (!running) handedLanes.delete(id); continue; }
+    if (!laneDrainReady({ streaming: running, queued: lane.queued.length, status: lane.status, pushing: false })) continue;
+    handedLanes.set(id, true);
+    // The turn shows through the agent's own watch and card. A refusal leaves the prompt in the queue for the next look.
+    void bridge.fleetDrain(id, () => {}).catch(() => {}).finally(() => handedLanes.set(id, false));
+  }
+  if (!handedLanes.size && handedTimer != null) { window.clearInterval(handedTimer); handedTimer = null; }
+}
+/** One stage id per prompt, so that handing it over again after a lost answer stages nothing twice. */
+const handIds = new WeakMap<QueuedItem, string>();
+/** The prompts staged on an agent the composer has left go into that agent's own queue: they show on its card and
+ *  run there. What the engine refuses comes back with the agent (ADR-0414: nothing is dropped). */
+async function handToLane(lane: Extract<ComposerTarget, { kind: "lane" }>, items: QueuedItem[]): Promise<void> {
+  for (const [i, item] of items.entries()) {
+    const id = handIds.get(item) ?? newStageId();
+    handIds.set(item, id);
+    const images = promptImageBlocks(item.atts ?? []).map((b) => ({ data: b.data, mimeType: b.mimeType }));
+    const files = (queuedFiles.get(item) ?? []).map((a) => a.id);
+    const r = await bridge.fleetQueueAdd(lane.laneId, item.text, images, files, id).catch(() => null);
+    if (r?.ok) { if (!handedLanes.has(lane.laneId)) handedLanes.set(lane.laneId, false); handedTimer ??= window.setInterval(() => void drainHanded(), 2500); continue; }
+    const left = items.slice(i);
+    if (sameTarget(state.composerTarget, lane)) { state.queuedItems = [...left, ...state.queuedItems]; renderQueued(); }
+    else {
+      const parked = parkedStacks.get(spotKey(lane)) ?? { items: [], stopped: false, text: null };
+      parkedStacks.set(spotKey(lane), { ...parked, items: [...left, ...parked.items] });
+    }
+    showToast({ tone: "warn", title: `Not staged on ${lane.name}`, desc: `${r?.reason ?? "The engine did not answer"}. ${left.length === 1 ? "The prompt is" : `${left.length} prompts are`} kept and shown again when you open this agent in the composer.`, actions: [{ label: "Copy", run: () => void copyToClipboard(left.map((q) => q.text).join("\n\n")) }, { label: "OK" }], timeout: 0 });
+    return;
+  }
+  showToast({ tone: "info", title: `Staged on ${lane.name}`, desc: `${items.length === 1 ? "The prompt stays" : `${items.length} prompts stay`} with this agent and ${items.length === 1 ? "runs" : "run"} there when its turn ends. The Fleet card shows ${items.length === 1 ? "it" : "them"}.`, timeout: 5000 });
 }
 function msgBoxes(): MsgBox[] {
   const c = $("#chat");
@@ -4175,6 +4256,8 @@ async function promoteLane(laneId: string): Promise<void> {
   // The engine sends `live` whenever the lane is busy, EMPTY while it thinks or waits on a long tool call;
   // an empty snapshot is still a running turn, so the bubble and its status line show either way.
   setLaneTurnLive(lane.status === "working" || lane.status === "needs-approval" || !!r.live);
+  swapStack(MASTER_TARGET, target);
+  if (lane.queued.length) addNoteChip(`${lane.queued.length} staged prompt${lane.queued.length === 1 ? " waits" : "s wait"} on this agent's Fleet card.`);
   if (laneTurnLive) {
     const live = showLaneWorking(lane.status);
     if (r.live?.thinking) {
@@ -4219,13 +4302,6 @@ function demoteLane(): void {
   laneWatch = null;
   laneOwnedTail = false;
   setLaneTurnLive(false);
-  closeQueueChooser(); // a chooser for the lane's turn must not stage text into the master's queue
-  // A prompt held for the lane's next turn would otherwise fire at the MASTER's next settle.
-  const held = nextHold(state.queuedItems);
-  if (held.item) {
-    state.queuedItems = state.queuedItems.filter((q) => q.mode !== "hold"); renderQueued();
-    showToast({ tone: "warn", title: "Staged prompt not sent", desc: "It was waiting for the agent's turn to end. It is back in the composer; reattach the agent to send it there.", timeout: 7000 });
-  }
   // Leaving mid-turn: freeze the half-written bubble rather than stranding it in a "running" state that
   // no further event will ever settle.
   settleLaneWatchNode();
@@ -4241,10 +4317,9 @@ function demoteLane(): void {
     showToast({ tone: "warn", title: "The agent still shows as attached", desc: "The composer is back on the main chat, but the fleet did not confirm the release. It will reconcile on the next fleet poll.", actions: [{ label: "OK" }], timeout: 6000 });
   }).catch(() => { /* best-effort: fleetDemote is idempotent and the next poll reconciles */ });
   swapAttachments(was, MASTER_TARGET);
-  // P-QUEUE-IMG.1 (ADR-0469): the held prompt comes back WITH its own images, after the swap, so they land
-  // in the composer the user is now looking at instead of being parked under the lane.
-  if (held.item && !composerHasDraft()) loadComposer(held.item);
   state.composerTarget = MASTER_TARGET;
+  swapStack(was, MASTER_TARGET);
+  stackReturned = state.queuedItems.length > 0;
   state.liveUsage = null; // P-FLEET.L17: the lane's samples leave with it; the master's next turn refills.
   // Restore BEFORE the notice: renderThread clears the thread, so a notice appended first would be wiped.
   renderThread(parkedMasterThread);
@@ -4816,6 +4891,28 @@ function startJobsPolling(): void {
   jobsTimer = window.setInterval(() => void refreshJobs(), 60_000);
 }
 
+/** The models a schedule can pick: the composer's curated list (P-SCHED.MODEL1). */
+function scheduleModels(): { value: string; label: string }[] {
+  return modelOptions().map((o) => ({ value: o.value, label: o.name ?? o.value }));
+}
+/** P-SCHED.REPORT1: a click on a run's report buttons (jobs_view runListHtml), in the Jobs sheet and on the Agent
+ *  module: open it in the browser, show it in its folder, or copy its path. True when the click was one of them. */
+function runFileAction(t: HTMLElement): boolean {
+  const b = t.closest<HTMLElement>("[data-run-open],[data-run-folder],[data-run-copy]");
+  if (!b) return false;
+  const { runOpen, runFolder, runCopy } = b.dataset;
+  void (async () => {
+    if (runCopy !== undefined) {
+      const ok = await navigator.clipboard.writeText(runCopy).then(() => true, () => false);
+      showToast(ok ? { title: "Path copied", desc: runCopy, timeout: 2600 } : { tone: "warn", title: "Could not copy the path", desc: runCopy, timeout: 6000 });
+      return;
+    }
+    const ok = await (runOpen !== undefined ? bridge.revealPath(runOpen) : bridge.showInFolder(runFolder ?? "")).catch(() => false);
+    if (!ok) showToast({ tone: "warn", title: "Report not found", desc: `It may have been moved or deleted: ${runOpen ?? runFolder}`, timeout: 6000 });
+  })();
+  return true;
+}
+
 /** The Jobs sheet: list, arm / run / history / delete, and the add form with a live next-three readout. */
 async function openJobsSheet(): Promise<void> {
   if ($("#jobsModal")) return;
@@ -4823,7 +4920,7 @@ async function openJobsSheet(): Promise<void> {
   if (!data) { showToast({ tone: "warn", title: "Scheduled jobs", desc: "The engine did not answer.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
   const tlist = targets?.targets ?? [];
   state.jobs = data; // P-JOBEDIT.1: Edit prefills from the list the sheet shows
-  const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now())}</div></div>`);
+  const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now(), scheduleModels(), bridge.canRevealPath())}</div></div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); void refreshJobs(); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
   const redraw = async () => {
@@ -4831,7 +4928,7 @@ async function openJobsSheet(): Promise<void> {
     if (!fresh) return;
     state.jobs = fresh;
     const list = ov.querySelector(".jobs-list");
-    if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
+    if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id), bridge.canRevealPath())).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
     // P-WAKE.1: the subtitle counts the armed jobs that need LUCID open, so it follows every arm and disarm too.
     const sub = ov.querySelector(".jobs-sub");
     if (sub) sub.textContent = jobsSubText(fresh.jobs);
@@ -4866,7 +4963,7 @@ async function openJobsSheet(): Promise<void> {
     if (focus && fresh) { fresh.scrollIntoView({ block: "nearest" }); (fresh.querySelector('[name="name"]') as HTMLInputElement | null)?.focus(); }
   };
   const endEdit = () => {
-    swapForm(jobFormHtml(tlist), false);
+    swapForm(jobFormHtml(tlist, undefined, undefined, scheduleModels()), false);
     const id = editOpener?.dataset.jobEdit;
     const back = id ? ov.querySelector(`[data-job-edit="${CSS.escape(id)}"]`) as HTMLElement | null : null;
     editOpener = null; back?.focus();
@@ -4907,12 +5004,13 @@ async function openJobsSheet(): Promise<void> {
     const t = ev.target as HTMLElement;
     if (t === ov || t.closest("[data-jobs-close]")) { close(); return; }
     if (t.closest("[data-job-edit-cancel]")) { endEdit(); return; }
+    if (runFileAction(t)) return;
     const edit = t.closest("[data-job-edit]") as HTMLElement | null;
     if (edit) {
       const j = state.jobs?.jobs.find((x) => x.id === edit.dataset.jobEdit);
       if (!j) return;
       editOpener = edit;
-      swapForm(jobFormHtml(tlist, jobFormValues(j), j), true);
+      swapForm(jobFormHtml(tlist, jobFormValues(j), j, scheduleModels()), true);
       return;
     }
     const arm = t.closest("[data-job-arm]") as HTMLElement | null;
@@ -5342,7 +5440,8 @@ function emailDomainOk(em: string): boolean {
 /** #778 (ADR-0752): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
 const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
-  if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
+  // A policy that cannot be read accepts no email domain: asking would hold the window behind a question without an answer.
+  if (state.managed?.damaged || state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
   const ws = a?.workstation ?? "this workstation";
   const allowSkip = a ? a.allowSkip : true;          // managed policy can disable skipping
@@ -6387,9 +6486,24 @@ function startTour(role: UserRole): void {
   place();
 }
 
+// P-POLICY.5 (ADR-0844): what the user sees when the company policy cannot be read, or the variable's file is not used.
+const POLICY_DAMAGED = "Until it is repaired, the strictest settings apply: commands and websites ask or are refused, and most models, agent lanes, scheduled jobs, file attachments and sharing are off. Ask your administrator to repair the policy, then restart LUCID.";
+const POLICY_IGNORED = "is not used, because this computer has an administrator's policy. Ask your administrator if this is not expected.";
+function policyNotes(): string {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  return (damaged ? `<div class="set-note warn" data-policy-note="damaged">${icon("shield", 12)} <span><b>The company policy cannot be read:</b> <code class="policy-path">${esc(damaged)}</code> (${esc(reason ?? "")}). ${POLICY_DAMAGED}</span></div>` : "")
+    + (ignored ? `<div class="set-note" data-policy-note="ignored">${icon("info", 12)} The policy file <code class="policy-path">${esc(ignored)}</code> (LUCID_MANAGED_CONFIG) ${POLICY_IGNORED}</div>` : "");
+}
+/** Said once at start; Settings keeps showing it. */
+function announcePolicy(): void {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  const actions = [{ label: "Open Settings", kind: "ok" as const, run: () => openSettingsTo("profile") }, { label: "Close" }];
+  if (ignored) showToast({ tone: "info", title: "A policy file is not used", desc: `${ignored} ${POLICY_IGNORED}`, actions, timeout: 12_000 });
+  if (damaged) showToast({ tone: "danger", title: "The company policy cannot be read", desc: `${damaged} (${reason}). ${POLICY_DAMAGED}`, actions, timeout: 0 });
+}
 function secProfile(s: { username: string; email?: string; attribution?: import("./bridge.ts").ProfileSettings["attribution"] } | null): string {
   const a = s?.attribution;
-  const managedLine = a?.managed
+  const managedLine = a?.managed && !state.managed?.damaged
     ? `<div class="set-note">${icon("shield", 12)} Managed by <b>${esc(a.orgName || "your organization")}</b>${a.requireEmail ? " - a corporate email is required" : ""}${a.allowedDomains?.length ? ` (${a.allowedDomains.map((d) => "@" + esc(d)).join(", ")})` : ""}.</div>`
     : "";
   const idLine = a
@@ -6407,7 +6521,7 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
   return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="e.g. Ada Lovelace" value="${esc(s?.username ?? "")}" /></div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Optional, for code-activity attribution" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
-    ${managedLine}${idLine}
+    ${policyNotes()}${managedLine}${idLine}
     ${roleRow}`, true);
 }
 function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
@@ -7549,7 +7663,7 @@ function secOverview(): string {
   const tiles = overviewTiles().map((t) => `<button class="set-tile" type="button" data-set-jump="${t.sec}" aria-label="${esc(`${t.title}: ${t.badge}. Open its settings`)}">
     <span class="set-tile-h">${icon(t.icon, 15)}<b class="set-tile-t">${esc(t.title)}</b><span class="set-tile-b t-${t.tone}">${esc(t.badge)}</span></span>
     <span class="set-tile-d">${esc(t.detail)}</span></button>`).join("");
-  return setCard("overview", "What's connected", "click a tile to open its card", `<div class="set-tiles">${tiles}</div>`, false);
+  return setCard("overview", "What's connected", "click a tile to open its card", `${policyNotes()}<div class="set-tiles">${tiles}</div>`, false);
 }
 /** Repaint the Overview once per frame however many hydrations land in it, keeping a focused tile focused. */
 let setOverviewQueued = false;
@@ -7591,20 +7705,21 @@ function mcpQuickTile(e: McpCatalogEntry): string {
 }
 function secMcpQuick(): string {
   const org = orgMcpCatalog();
-  const entries = org.length ? org : MCP_COMMUNITY_CATALOG;
+  const listed = org.length > 0 || !!state.managed?.mcpListed;
+  const entries = listed ? org : MCP_COMMUNITY_CATALOG;
   const cats = [...new Set(entries.map((e) => e.category))];
   const cat = cats.some((c) => c === mcpQuickCat) ? mcpQuickCat : "all";
   const chips = ["all", ...cats].map((c) => `<button class="mcpq-chip${c === cat ? " on" : ""}" type="button" data-mcpq-cat="${esc(c)}" aria-pressed="${c === cat}">${esc(c === "all" ? "All" : MCP_CATEGORY_LABEL[c as McpCatalogEntry["category"]] ?? c)}</button>`).join("");
   const tiles = entries.filter((e) => cat === "all" || e.category === cat).map(mcpQuickTile).join("");
-  const source = org.length
+  const source = listed
     ? `<div class="mcpq-src">${icon("shield", 13)}<span>Authorized by ${esc(state.managed?.orgName || "your organization")}</span></div>`
     : `<div class="mcpq-src">${icon("check", 13)}<span>Community catalog: official vendor endpoints only</span></div>`;
-  const note = `<div class="set-note">${icon("info", 12)} ${org.length ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
+  const note = `<div class="set-note">${icon("info", 12)} ${listed ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
   return setCard("mcpQuick", "Quick connect", "official MCP servers", `${source}<div class="mcpq-chips" role="group" aria-label="Filter by category">${chips}</div><div class="mcpq-grid">${tiles || `<div class="empty">Nothing in this category.</div>`}</div>${note}`, false);
 }
 async function mcpQuickConnect(id: string): Promise<void> {
   const org = orgMcpCatalog();
-  const e = (org.length ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
+  const e = (org.length || state.managed?.mcpListed ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
   if (!e || !catalogEntryIsOfficial(e)) return; // never connect an entry that fails the official-domain check
   let token: string | undefined;
   if (e.auth === "token") {
@@ -10950,12 +11065,44 @@ function syncPrevPathField(path: string): void {
   for (const id of ["#prevSaveAs", "#prevCopyPath"]) { const b = $(id) as HTMLButtonElement | null; if (b) b.hidden = !askTab; }
   // P-PREVIEW.21: the pop-out. Present only where the native shell can open a file (Electron), and only
   // for a local file; a remote page has no file to hand over and belongs to the egress gate.
+  // P-PLUGINS.BROWSER1: a plugin tab is a running app at a loopback URL, so any browser can show it full size.
   const ext = $("#prevExternal") as HTMLButtonElement | null;
-  if (ext) { ext.hidden = !bridge.canRevealPath(); ext.disabled = !local; }
+  const plugin = !!path && prevLane.startsWith("plugin:");
+  if (ext) {
+    ext.hidden = !plugin && !bridge.canRevealPath();
+    ext.disabled = !local && !plugin;
+    ext.dataset.tip = plugin
+      ? "Open in your browser|Run this app full size in your default browser. It is the same running app; closing its tab here stops it."
+      : "Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.";
+  }
 }
-/** Open the visible lane's local file in the OS default browser (shell.openPath, existing files only). */
+// ── P-PREVIEW.MUTE1 (ADR-0861): the panel's mute ── Every page the panel shows, on every tab and behind the loading
+// curtain; never LUCID's own voice. Served pages hear it over postMessage (preview_mute.ts), plugin apps and sites
+// through Electron main. Kept across sessions.
+const PREVIEW_MUTE_KEY = "lucid.previewMuted";
+function previewMuted(): boolean { return localStorage.getItem(PREVIEW_MUTE_KEY) === "1"; }
+/** Tell the served preview pages the mute: all of them, or only the one that asked. */
+function tellPreviewMute(only?: MessageEventSource | null): void {
+  for (const f of $$("#prevStage iframe, #prevProbeHost iframe") as HTMLIFrameElement[]) {
+    if (!only || f.contentWindow === only) f.contentWindow?.postMessage({ __lucid: "preview-mute", on: previewMuted() }, "*");
+  }
+}
+function setPreviewMuted(on: boolean): void {
+  localStorage.setItem(PREVIEW_MUTE_KEY, on ? "1" : "0");
+  tellPreviewMute();
+  bridge.mutePreview(on);
+  const b = $("#prevMute") as HTMLButtonElement | null;
+  if (!b) return;
+  b.innerHTML = icon(on ? "volumeOff" : "volume", 14); // no label: the header holds seven buttons beside its title
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.setAttribute("aria-label", "Mute the preview");
+  b.dataset.tip = on ? "Sound is off|Pages in this panel play silently, also while the agent tests them. Click to turn their sound on." : "Mute the preview|Silence pages in this panel, also while the agent tests them. LUCID's own voice is not affected.";
+}
+/** Open the visible lane's local file (shell.openPath, existing files only) or running plugin app in the OS default browser. */
 async function openPreviewInBrowser(): Promise<void> {
   const path = (prevPathByLane[prevLane] ?? "").trim();
+  if (prevLane.startsWith("plugin:") && path) { await openPluginInBrowser(prevLane.slice("plugin:".length), prevLaneTabs.find((t) => t.id === prevLane)?.label ?? "The app", path); return; }
   if (!path || /^https?:\/\//i.test(path)) return;
   const ok = await bridge.revealPath(path).catch(() => false);
   if (ok) showToast({ title: "Opened in your browser", desc: path.split(/[\\/]/).pop() ?? path, timeout: 2600 });
@@ -11694,6 +11841,7 @@ function wirePreviewZoom(): void {
   $("#prevViewport")?.addEventListener("wheel", onWheel, { passive: false });
   window.addEventListener("message", (event) => {
     // P-PREVIEW.FIT1: a document reports its size from any tab (hidden ones too), so switching to it lands fitted.
+    if ((event.data as { __lucid?: unknown } | null)?.__lucid === "preview-mute-ready") { tellPreviewMute(event.source); return; }
     const sized = event.data as { __lucid?: unknown; w?: unknown; h?: unknown; vw?: unknown; vh?: unknown; fixed?: unknown } | null;
     if (sized && typeof sized === "object" && (sized.__lucid === "preview-size" || sized.__lucid === "preview-zoom-ready")) {
       const lane = previewLaneOf(event.source);
@@ -13656,14 +13804,20 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
+/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
+async function openFileInIde(abs: string): Promise<boolean> {
+  const r = await bridge.editorRead(abs).catch(() => null);
+  if (!r?.ok || typeof r.content !== "string") return false;
+  await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
+  return true;
+}
 /** Open a code-graph file (relative to the workspace root) in the Monaco IDE panel. */
 async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
   const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  const r = await bridge.editorRead(abs).catch(() => null);
-  if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
+  if (await openFileInIde(abs)) return;
   showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
@@ -13995,7 +14149,9 @@ async function recoverMasterTurn(): Promise<void> {
       setRecoveryChecking(false); state.streaming = false; $("#turnReconnect")?.remove(); hideQuietReconnect(); setSendEnabled();
       // Unless the composer just came back from a lane it left mid-turn: that turn ended unobserved, so
       // the parked thread ends on a bubble nothing will ever settle. Show the session as it really is.
+      const replayed = masterThreadStale && !!status; // that stream's own end releases the staged prompt
       if (masterThreadStale) await settleMasterAfterReturn(status, owner);
+      if (stackReturned && !replayed && owner === turnViewEpoch) { stackReturned = false; releaseHeldPrompt(); }
       return;
     }
     masterThreadStale = false; // the adopted stream re-renders the thread from the session itself
@@ -15566,6 +15722,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  if (companion()) adoptNativeSkillOverrides(await bridge.nativeSkillOverrides()); // a failed read stops here: nothing is sent back
   await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
@@ -17154,6 +17311,7 @@ function openReportsPanel(): void {
   // (stacked panels also collided on the rpRole/rpProvider/rpVoice ids - the duplicate-id warning).
   const open = document.querySelector(".reports-modal")?.closest(".goal-scrim");
   if (open) { if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } open.remove(); return; }
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null; // focus returns here on close
   const curRole = state.userRole ?? "developer";
   const rOpt = (r: string, label: string) => `<option value="${r}"${r === curRole ? " selected" : ""}>${label}</option>`;
   const ov = el(`<div class="goal-scrim"><div class="goal-modal reports-modal">
@@ -17204,7 +17362,8 @@ function openReportsPanel(): void {
     </div>
   </div></div>`);
   document.body.appendChild(ov);
-  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); if (opener?.isConnected) opener.focus(); };
+  ($("#rpClose", ov) as HTMLElement | null)?.focus();
   // #801: Esc closes the panel; only when it is the topmost goal-scrim (a report viewer on top keeps it).
   const onKey = (ev: KeyboardEvent) => {
     if (!ov.isConnected) { document.removeEventListener("keydown", onKey); return; } // rail toggle removed the node
@@ -17382,15 +17541,15 @@ function openReportsPanel(): void {
       const when = r.updatedAt ? new Date(r.updatedAt).toLocaleString() : "";
       const badge = r.kind === "aar" ? `<span class="rp-badge aar">AAR</span>` : `<span class="rp-badge brief">Brief${r.role ? ` · ${esc(r.role)}` : ""}</span>`;
       const acts = archived
-        ? `<button type="button" class="rp-act" data-rp-restore data-tip="Restore to active">${icon("restore", 13)}</button>
-           <button type="button" class="rp-act danger" data-rp-delete data-tip="Delete permanently">${icon("trash", 13)}</button>`
-        : `<button type="button" class="rp-act" data-rp-archive data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
+        ? `<button type="button" class="rp-act" data-rp-restore aria-label="Restore to active" data-tip="Restore to active">${icon("restore", 13)}</button>
+           <button type="button" class="rp-act danger" data-rp-delete aria-label="Delete permanently" data-tip="Delete permanently">${icon("trash", 13)}</button>`
+        : `<button type="button" class="rp-act" data-rp-archive aria-label="Archive" data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
       return `<div class="rp-row" data-kind="${r.kind}" data-rel="${esc(r.rel)}" data-title="${esc(r.title)}">
         <button type="button" class="rp-open" data-rp-open>${badge}<span class="rp-title">${esc(r.title)}</span><span class="rp-when">${esc(when)}</span></button>
         <span class="rp-acts">
-          <button type="button" class="rp-act" data-rp-copy data-tip="Copy markdown">${icon("copy", 13)}</button>
-          <button type="button" class="rp-act" data-rp-dl data-tip="Download .md">${icon("download", 13)}</button>
-          <button type="button" class="rp-act" data-rp-kg data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
+          <button type="button" class="rp-act" data-rp-copy aria-label="Copy markdown" data-tip="Copy markdown">${icon("copy", 13)}</button>
+          <button type="button" class="rp-act" data-rp-dl aria-label="Download .md" data-tip="Download .md">${icon("download", 13)}</button>
+          <button type="button" class="rp-act" data-rp-kg aria-label="Push to the knowledge graph" data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
           ${acts}</span></div>`;
     }).join("");
   };
@@ -17407,8 +17566,16 @@ function openReportsPanel(): void {
       return;
     }
     if (t.closest("[data-rp-kg]")) { void pushReportToKg(kind, rel, archived, t.closest("[data-rp-kg]") as HTMLElement); return; }
-    if (t.closest("[data-rp-archive]")) { await bridge.reportArchive(kind, rel); showToast({ title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 }); void loadList(); return; }
-    if (t.closest("[data-rp-restore]")) { await bridge.reportRestore(kind, rel); showToast({ title: "Restored", desc: "Back in the active list.", timeout: 1800 }); void loadList(); return; }
+    if (t.closest("[data-rp-archive]")) {
+      const r = await bridge.reportArchive(kind, rel).catch(() => null);
+      showToast(r?.archived ? { title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 } : { tone: "warn", title: "Not archived", desc: "The archive already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
+    if (t.closest("[data-rp-restore]")) {
+      const r = await bridge.reportRestore(kind, rel).catch(() => null);
+      showToast(r?.restored ? { title: "Restored", desc: "Back in the active list.", timeout: 1800 } : { tone: "warn", title: "Not restored", desc: "The active list already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
     if (t.closest("[data-rp-delete]")) {
       const r = await bridge.reportDelete(kind, rel).catch(() => null);
       showToast(r?.deleted ? { title: "Deleted", desc: "Permanently removed.", timeout: 1800 } : { tone: "warn", title: "Not deleted", desc: "Only archived reports can be permanently deleted.", timeout: 2600 });
@@ -18074,9 +18241,11 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
   }
   if (!st.relay) {
     return dockSec("sec-relay-setup", "Relay setup", true, `
-      <div class="share-setup-note">${icon("shield", 13)}<span>No relay is configured yet. Pick one: the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.</span></div>
-      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
-      <label class="share-lbl">Or a self-hosted relay URL</label>
+      ${st.relayRefused ? `<div class="share-setup-note">${icon("shield", 13)}<span>${esc(st.relayRefused)}</span></div>` : ""}
+      <div class="share-setup-note">${icon("shield", 13)}<span>${st.relayRefused && !st.hostedAllowed ? "Enter a relay your organization approves." : `${st.relayRefused ? "Pick an approved relay:" : "No relay is configured yet. Pick one:"} the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.`}</span></div>
+      ${st.relayRefused && !st.hostedAllowed ? "" : `      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
+`}
+      <label class="share-lbl">${st.relayRefused && !st.hostedAllowed ? "Relay URL" : "Or a self-hosted relay URL"}</label>
       <div class="share-field"><input class="share-link-input" id="shareRelayUrl" type="text" placeholder="wss://relay.your-org.internal" spellcheck="false" /></div>
       <label class="share-check"><input type="checkbox" id="shareRelayPublic" /> <span>Use the public relay (<code>my.omp.sh</code>) instead - fine for a quick demo, not for sensitive work.</span></label>
       <div id="shareRelayErr" class="modal-err" hidden></div>`, collapsed)
@@ -18446,7 +18615,8 @@ function openSharePanel(): void {
     const serveHtml = show?.active ? "" : shareRelayServeHtml(serve);
     const serveSec = serveHtml ? dockSec("sec-serve", "Host the relay here", false, serveHtml, dockState.collapsed) : "";
     const ui = { allowEdit: allowEditPref, preferDirect: preferP2PPref ?? p2pCfg?.preferDirect ?? false };
-    return serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
+    const ended = show && !show.active && show.shareEnded ? `<div class="share-setup-note">${icon("shield", 13)}<span>Sharing stopped: ${esc(show.shareEnded)}</span></div>` : "";
+    return ended + serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
   };
   const cachedSnap = cachedShareSnapshot<ShareSnapshot<CollabRelay, CollabRelayServeStatus | null>>();
   if (cachedSnap) {
@@ -18540,6 +18710,7 @@ function openSharePanel(): void {
     const idle: CollabShareStatus = { active: false, participantCount: 0, participants: [], relay: lastRelay };
     body.innerHTML = composeBody(idle, lastServe, lastP2pCfg, { gated: !!lastRelay?.gated, signedIn: cu.signedIn === true, email: cu.email });
   };
+  let hostedAsked: { reason: string; ok: boolean } | null = null; // P-COLLAB.22: is the LUCID relay approved, per refusal reason
   const draw = async () => {
     const [st, serve, p2p] = await Promise.all([currentShareStatus(), bridge.collabRelayServeStatus(), bridge.collabP2PConfig()]);
     // When THIS device is hosting the relay, that IS the relay - so show the "ready" state (Start), never the
@@ -18548,6 +18719,11 @@ function openSharePanel(): void {
     let show = st;
     if (st && !st.active && !st.relay && serve?.running && serve.wsBase) {
       show = { ...st, relay: { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" } };
+    }
+    // Asked once per refusal reason, not on every poll.
+    if (show?.relayRefused) {
+      if (hostedAsked?.reason !== show.relayRefused) hostedAsked = hostedAnswerToKeep(show.relayRefused, await bridge.collabAuthorizeHost(LUCID_HOSTED_RELAY));
+      show = { ...show, hostedAllowed: hostedAsked?.ok ?? false };
     }
     // The "be the relay" toggle sits above the share flow in the non-live states; when a share is live the
     // body is the roster + Stop, so the toggle is hidden (you can't change relay mid-share). P-COLLAB.17: the
@@ -18674,11 +18850,12 @@ function openSharePanel(): void {
         // Direct P2P: mint + host in the RENDERER (RTCPeerConnection is renderer-only). Resolve the authorized
         // relay endpoint (external, or the embedded one) - it is used only to signal + as the fallback.
         setShareProg("Finding a relay…", "Resolving a server to help your peers connect");
-        const [back, serve] = await Promise.all([bridge.collabStatus(), bridge.collabRelayServeStatus()]);
-        let relay = back?.relay ?? null;
-        if (!relay && serve?.running && serve.wsBase) relay = { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" };
+        const back = await bridge.collabStatus();
+        if (back?.relayRefused) { startFail("Couldn't start sharing", back.relayRefused); return; }
+        const relay = back?.relay ?? null; // only the relay the engine checked; this device's own relay is folded in there
         if (!relay) { startFail("Couldn't start sharing", "No relay is configured to help peers connect. Set one, or host the relay on this device."); return; }
         setShareProg("Connecting…", `Opening a direct peer-to-peer channel via ${relay.label}`);
+        const relayWsBase = relay.wsBase;
         try {
           const p2pStatus = await startP2PHost({
             relayWsBase: relay.wsBase, relayHttpBase: relay.httpBase, relayLabel: relay.label, relaySource: relay.source,
@@ -18698,6 +18875,10 @@ function openSharePanel(): void {
             // device-native dictation is permitted. Read fresh per call (the titlebar toggle can flip mid
             // share), and it matches the relay host's wiring so upgrading to P2P never changes the answer.
             posture: () => ({ cui: state.sessionMode === "cui", lockdown: !!(state.managed?.asksageOnly || state.asksage?.only) }),
+            // P-COLLAB.22: the engine re-checks this share's relay on every reconnect; a refusal ends it.
+            authorizeRelay: () => bridge.collabAuthorizeHost(relayWsBase),
+            managed: () => !!state.managed?.managed,
+            onRelayRefused: (reason, kind) => { bridge.collabAudit("share_stopped", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId, reason: kind }); showToast({ tone: "danger", title: "Sharing stopped", desc: reason, timeout: 5500 }); void draw(); },
           });
           bridge.collabAudit("share_started", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId });
         } catch (e) { startFail("Couldn't start sharing", String((e as Error)?.message ?? e)); return; }
@@ -18747,7 +18928,7 @@ function openSharePanel(): void {
     // marks this URL gated and points phone invites at the LUCID web app (dev.ts effectiveRelay).
     if (t.closest("[data-share-relay-hosted]")) {
       const r = await bridge.collabSetRelay({ url: LUCID_HOSTED_RELAY, publicOptIn: false });
-      if (r?.relay?.wsBase !== LUCID_HOSTED_RELAY) {
+      if (!r.ok || r.data.relay?.wsBase !== LUCID_HOSTED_RELAY) {
         const err = $("#shareRelayErr", ov) as HTMLElement | null;
         if (err) { err.textContent = "The LUCID relay was not saved (your organization may allow only its own relays)."; err.hidden = false; }
         return;
@@ -18761,7 +18942,8 @@ function openSharePanel(): void {
       const err = $("#shareRelayErr", ov) as HTMLElement | null;
       if (!url && !pub) { if (err) { err.textContent = "Enter a self-hosted wss:// URL, or tick the public relay."; err.hidden = false; } return; }
       if (url && !/^wss?:\/\//i.test(url)) { if (err) { err.textContent = "The relay URL must start with wss:// (or ws:// for a local test)."; err.hidden = false; } return; }
-      await bridge.collabSetRelay({ url, publicOptIn: pub });
+      const saved = await bridge.collabSetRelay({ url, publicOptIn: pub });
+      if (!saved.ok) { if (err) { err.textContent = saved.error; err.hidden = false; } return; }
       await draw();
       return;
     }
@@ -18992,6 +19174,7 @@ const pluginsFlyout = createPluginsFlyout({
   license: (id) => bridge.pluginsLicense(id),
   openExternal: (url) => void openAuthUrl(url),
   // P-RS-WINDOW.1 (ADR-0543): Remote Spokes' panel opens in its own window, not as one more Preview tab.
+  openPluginInBrowser: (id, name, url) => void openPluginInBrowser(id, name, url),
   openPluginTab: (id, name, url) => (id === REMOTE_SPOKES_PLUGIN ? void openRemoteAdmin(url) : openPluginTab(id, name, url)),
   toast: showToast,
   // P-WORLDS.STORE1: an open Preview panel anchors the drawer on its left edge; with it closed, the drawer sits on
@@ -19075,9 +19258,23 @@ async function showPreviousVersionLanes(): Promise<void> {
     actions: [{ label: "OK" }],
   });
 }
-/** Scripts, same-origin storage, forms, popups and downloads: what a real app needs. Safe to combine because the
+/** Scripts, same-origin storage, forms, popups, downloads and dialogs (without allow-modals `confirm()` answers false, so
+ *  a Delete button did nothing): what a real app needs. Safe to combine because the
  *  plugin's origin is never the renderer's, so allow-same-origin cannot reach this window. */
-const PLUGIN_FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+const PLUGIN_FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals";
+/** P-PLUGINS.BROWSER1: plugin apps are desktop apps. Laid out at the panel's own width they fell back to their phone
+ *  layouts, with tabs and table columns cut off; they get at least this width and the panel's Fit scales them. */
+const PLUGIN_LAYOUT_W = 1024;
+/** P-PLUGINS.BROWSER1: show a running plugin app in the OS browser. Its data is kept per browser, so say so once here. */
+async function openPluginInBrowser(id: string, name: string, url: string): Promise<void> {
+  if (!await openAuthUrl(url)) { showToast({ tone: "warn", title: "Could not open your browser", desc: `Open this address yourself: ${url}`, timeout: 8000 }); return; }
+  const tab = prevLaneTabs.some((t) => t.id === pluginTabId(id));
+  showToast({
+    title: `${name} is open in your browser`, timeout: 10_000,
+    desc: `Work an app saves in the browser stays in that browser, so it may not show in Preview. ${tab ? "Closing its Preview tab stops the app." : "It keeps running until you stop it."}`,
+    actions: [{ label: "OK" }, ...(tab ? [] : [{ label: "Stop the app", run: () => { void bridge.pluginsStop(id).catch(() => null); } }])],
+  });
+}
 /** A running plugin in its own Preview tab (ADR-0462). Its iframe is cross-origin to the renderer (its own
  *  loopback port), so it gets a real origin for its storage and API calls without reaching this window. */
 function openPluginTab(pluginId: string, name: string, url: string): void {
@@ -19091,7 +19288,7 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
     f = document.createElement("iframe");
     f.className = "preview-frame";
     f.setAttribute("sandbox", PLUGIN_FRAME_SANDBOX);
-    f.setAttribute("allow", "clipboard-write");
+    f.setAttribute("allow", "clipboard-write; fullscreen; autoplay");
     f.setAttribute("referrerpolicy", "no-referrer");
     f.title = `${name} plugin`;
     if (prevDevice !== "desktop") { const d = PREV_DEVICES[prevDevice]; f.style.width = `${d.w}px`; f.style.height = `${d.h}px`; }
@@ -19101,6 +19298,7 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
   f.src = url;
   prevPathByLane[id] = url;
   prevKindByLane[id] = "plugin";
+  prevContentByLane.set(id, { w: PLUGIN_LAYOUT_W, h: 0, fixed: false, grows: 0 });
   if (!previewOpen) openPreview({ reveal: id });
   else switchPrevLane(id);
 }
@@ -19108,6 +19306,11 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
 // P-KGPACK.5 (ADR-0205): the Role KG Packs storefront (public SKU surface). A scrim
 // modal with live search; "Get pack" opens the product page; "Import a pack you own" routes a .lkgpack
 // through the P-KGPACK.4 gate (importPackFlow). The packs themselves live in the private add-on repo.
+/** The tab of a plugin that already runs. */
+async function openRunningPlugin(id: string): Promise<void> {
+  const p = (await bridge.pluginsList().catch(() => null))?.plugins.find((x) => x.id === id);
+  if (p?.url) openPluginTab(p.id, p.name, p.url); else openPluginsDrawer("installed");
+}
 function openKgPacks(): void {
   if ($("#kgpackModal")) return; // already open - don't stack
   const ov = el(`<div id="kgpackModal" class="mkt-scrim">${kgPacksHtml(KG_PACKS, "")}</div>`);
@@ -19282,6 +19485,8 @@ function wire(): void {
   $("#prevOpen")?.addEventListener("click", () => openPreviewFile((($("#prevPath") as HTMLInputElement | null)?.value ?? "").trim()));
   $("#prevPath")?.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") openPreviewFile(($("#prevPath") as HTMLInputElement).value.trim()); });
   $("#prevReload")?.addEventListener("click", () => { const f = laneFrame(); if (f && !f.hidden && f.src) f.src = f.src; }); // reload the visible lane
+  $("#prevMute")?.addEventListener("click", () => setPreviewMuted(!previewMuted()));
+  setPreviewMuted(previewMuted()); // paints the button and tells Electron main
   $("#prevExternal")?.addEventListener("click", () => void openPreviewInBrowser()); // P-PREVIEW.21: pop out to the OS browser
   // P-PREVIEW.14: reveal the previewed file in the OS file manager, SELECTED rather than just opening
   // its folder. Reuses the P-FSREVEAL.1 (ADR-0212) shell seam the chat feed already uses, so there is one
@@ -19919,7 +20124,9 @@ function wire(): void {
       if (v.mainMoved) void bridge.workspace().then((info) => adoptWorkspace(info)).catch(() => {});
     },
     // P-SCHED.AGENT1: Schedule this Agent writes the engine's scheduled jobs; the Jobs tile repaints after.
-    jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); } },
+    jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); }, fileAction: runFileAction, canOpen: () => bridge.canRevealPath() },
+    // P-SCHED.MODEL1: the schedule form's model list, starting on the model the main composer uses now.
+    models: { options: scheduleModels, current: () => state.model || state.config.find((c) => c.id === "model")?.currentValue || "" },
     perfTier: () => perfWatch.tier(),
   });
   // P-BUDDY.1 (ADR-0667): floating Agent buddies over the main composer and each Fleet card (Agent Worlds attaches its
@@ -20050,9 +20257,11 @@ function wire(): void {
     // host. The plaintext goes renderer -> main's safeStorage and nowhere else; it never reaches the agent.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };
@@ -20110,9 +20319,11 @@ function wire(): void {
     // P-FLEET.L18: the on-orbit form clones too - identical vault path as the grid form's deps above.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };
@@ -21103,14 +21314,17 @@ function wire(): void {
         const r = await bridge.securityApprove(id);
         if (!r) { showToast({ title: "Already handled", desc: "That block was already released.", actions: [{ label: "OK" }], timeout: 3000 }); return; }
         await refresh(); // drop it from the live-block list + counts + badge
-        const retry = state.lastPrompt.trim();
+        const retry = state.streaming ? "" : state.lastPrompt.trim();
+        const drafting = composerHasDraft();
         showToast({
           title: "Released · audited",
-          desc: retry ? "Re-sending your last message so the agent can try again." : "Block released and recorded in the audit log.",
+          desc: !retry ? "Block released and recorded in the audit log."
+            : drafting ? "Block released and recorded in the audit log. Your draft is unchanged; send your message again when you are ready."
+            : "Re-sending your last message so the agent can try again.",
           meta: `tool=${r.tool} · approved`,
           actions: [{ label: "OK" }], timeout: 4500,
         });
-        if (retry && !state.streaming) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
+        if (retry && !drafting) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
       })();
       return;
     }
@@ -23115,7 +23329,9 @@ initZoom();
 initResize();
 seedThread();
 void recoverMasterTurn();
-void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
+const beside = companion(); // ADR-R010: the second window beside the Rust app, which has done its own start
+document.documentElement.classList.toggle("beside", !!beside);
+if (!beside) void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
@@ -23264,7 +23480,11 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
   }
-  runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  void bridge.managed().catch(() => null).then((m) => {
+    if (m) state.managed = m;
+    announcePolicy(); // P-POLICY.5 (ADR-0844): before the first-run questions, which read the policy
+    if (!beside) runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  });
 });
 refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background
@@ -23299,3 +23519,47 @@ adaptivePoll(4000, () => { if (refreshNeeded() || refreshBeat++ % 8 === 0) void 
 adaptivePoll(1000, renderStatus);
 adaptivePoll(15000, () => void renderSessions());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); renderStatus(); void renderSessions(); } });
+// ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
+if (beside) {
+  const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
+  const go = async (place: string): Promise<void> => {
+    const open = await openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
+      file: (path) => void openFileInIde(path),
+      kgpacks: openKgPacks,
+      orbit: openFleetOrbit,
+      plugin: (id) => void openRunningPlugin(id),
+      resources: () => void openResourcePanelLive(),
+      settings: openSettingsTo,
+      tour: () => startTour(state.userRole ?? "developer"),
+    });
+    if (!open) showToast({ tone: "warn", title: "This page is not in this build", desc: place.startsWith("creator") || place === "design" ? "Creator Studio comes with the Creator build of LUCID." : "Close this window to go back.", timeout: 8000 });
+  };
+  void go(beside.openAt);
+  beside.on("open", (place) => {
+    closeDockedViews();
+    for (const sel of ["[data-kgw-close]", "[data-viz-close]"]) $<HTMLElement>(sel)?.click();
+    void go(place);
+  });
+  beside.on("leave", () => {
+    const toLane = isLaneTarget(state.composerTarget), file = $("#ideDot");
+    const lost = file && !file.hidden ? "The open file has changes that are not saved."
+      : dictatingBar() ? "A dictation is running."
+      : toLane && nextHold(state.queuedItems).item ? "A staged prompt waits for the agent's turn to end."
+      : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    return {
+      lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
+      pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q), toLane, parkedStacks.get("master")?.items ?? []),
+    };
+  });
+  adaptivePoll(2000, () => {
+    if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
+    void bridge.chatStatus().then((s) => {
+      if (state.streaming || activeTurnView) return;
+      const what = turnToShow(s, shownTurn);
+      if (what !== "follow") shownTurn = s?.turnId ?? null; // also when showing it fails: it is not asked for every two seconds
+      if (what === "follow") void recoverMasterTurn();
+      else if (what === "show") void settleMasterAfterReturn(s, turnViewEpoch); // the engine keeps a turn that has ended until the next one
+    }).catch(() => { /* the net monitor speaks for a silent engine */ });
+  });
+}

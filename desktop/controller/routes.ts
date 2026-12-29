@@ -42,7 +42,7 @@ import { closeLaneWorktree, createRemoteLaneWorktree, laneWorktreeRecord, remove
 import type { ControllerLane, ControllerLaneStore } from "./lane_store.ts";
 import { controllerOpenApi } from "./openapi.ts";
 import { DEFAULT_APPROVAL_HOURS, MAX_APPROVAL_HOURS, p256FromSpki, verifyRemoteDecision, type RemoteAsk } from "./remote_policy.ts";
-import { isLaneCount, PAIRING_NAME_RE, SPOKE_NODE_RE, type Pairing, type PairingStore, type RemotePolicy } from "./store.ts";
+import { isLaneCount, PAIRING_NAME_RE, SPOKE_NODE_RE, StoreBusy, type Pairing, type PairingStore, type RemotePolicy } from "./store.ts";
 
 /** Routes the controller token opens. pair/unpair are NOT here: they stay on the UI token. */
 export const CONTROLLER_ROUTES: ReadonlySet<string> = new Set(
@@ -99,12 +99,19 @@ export interface ControllerDeps {
    *  lane list and mistakes a lane still coming back for one that ended. */
   restoring?: Promise<unknown> | null;
   restoreWaitMs?: number;
+  /** Another LUCID on the same data folder has the controller lanes (`ownControllerLanes`). This engine then brings
+   *  none back and starts none: the same lane id, folder and omp session would otherwise run twice. */
+  lanesElsewhere?: boolean;
+  /** Whether a holder this engine does not take back (its own holders are off) still runs this lane's agent. Such a
+   *  lane is not started again over it. Absent: this engine takes every holder back itself. */
+  heldElsewhere?(laneId: string): boolean;
 }
 
 /** How long a controller request waits for the boot-time lane restore before it is told to retry. Below the spoke
  *  agent's 20 s request timeout, so it gets a clear 503 rather than a dropped connection. */
 export const RESTORE_WAIT_MS = 15_000;
 export const RESTORING_ERROR = "the engine is restoring controller lanes after a restart; retry shortly";
+export const LANES_ELSEWHERE_ERROR = "another LUCID on this data folder runs the controller lanes; ask that one";
 
 /** True once the restore has settled (or none is running), false when the wait ran out first. */
 async function restoreSettled(deps: ControllerDeps): Promise<boolean> {
@@ -213,6 +220,76 @@ export const controllerPreamble = (name: string) =>
 
 /** The one entry point. `pairing` is the header token's verified pairing (null for the UI token or none). */
 export async function handleController(req: Request, path: string, pairing: Pairing | null, deps: ControllerDeps): Promise<Response> {
+  try {
+    return await route(req, path, pairing, deps);
+  } catch (e) {
+    // Another LUCID held a store file for the whole wait of a change (store.ts): nothing was written there.
+    if (e instanceof StoreBusy) return reply(503, { ok: false, error: e.message });
+    throw e;
+  }
+}
+
+/** Which lanes that a holder kept running an engine takes back: all of them, or only those that are, or are not, a
+ *  controller's. */
+export type HeldLanes = "all" | "controller" | "others";
+
+/** One LUCID on a data folder has the controller lanes. `take` asks once for the lock that says so, which goes with its
+ *  process. Until it is got, this engine counts as the second one: it brings no controller lane back, takes none back
+ *  from a holder and starts none, and asks again every `everyMs`, so that it takes the lanes over when the other LUCID
+ *  has closed. `reattach` (P-HOLDER.1) takes held lanes back; for a controller's it runs only with the lock and before
+ *  the restore, which then finds them running and does not start them a second time. Resolves after the first
+ *  question, with the lanes that came back then. */
+export async function ownControllerLanes(deps: ControllerDeps, take: () => Promise<boolean>, everyMs = 2000, reattach: (which: HeldLanes) => Promise<void> = async () => {}): Promise<string[]> {
+  deps.lanesElsewhere = true;
+  // Lanes whose agent the holder of a closed engine still runs come back once that holder has ended, without a restart.
+  const whenHolderEnds = (): void => {
+    if (!deps.heldElsewhere) return;
+    // Every recorded lane the restore did not bring back was left to a holder: one whose holder ended while the restore
+    // still ran is among them too.
+    const held = new Set(deps.lanes.all().filter((r) => deps.fleet.laneRunning(r.id) === null).map((r) => r.id));
+    if (!held.size) return;
+    const tick = setInterval(() => {
+      if (deps.restoring) return;
+      const free = new Set([...held].filter((id) => !deps.heldElsewhere?.(id)));
+      if (!free.size) return;
+      for (const id of free) held.delete(id);
+      if (!held.size) clearInterval(tick);
+      const back = restoreControllerLanes(deps, free).then(
+        (lanes) => { if (lanes.length) console.log(`[controller] restored ${lanes.join(", ")} once its holder had ended`); },
+        (e) => console.warn("[controller] lane restore failed:", e),
+      ).finally(() => { if (deps.restoring === back) deps.restoring = null; });
+      deps.restoring = back;
+    }, everyMs);
+    tick.unref?.();
+  };
+  const mine = async (held: HeldLanes): Promise<string[]> => {
+    try {
+      await reattach(held);
+      const back = await restoreControllerLanes(deps);
+      whenHolderEnds();
+      return back;
+    } finally { deps.lanesElsewhere = false; }
+  };
+  if (await take().catch(() => false)) return mine("all");
+  console.log("[controller] another LUCID on this data folder has the controller lanes: none is brought back or started here");
+  await reattach("others");
+  const again = setInterval(() => {
+    void take().catch(() => false).then((got) => {
+      if (!got || !deps.lanesElsewhere || deps.restoring) return;
+      clearInterval(again);
+      // Requests wait for the lanes to be back, as at the start.
+      const back = mine("controller").then(
+        (lanes) => console.log(`[controller] the other LUCID has closed: the controller lanes are here now${lanes.length ? ` (restored ${lanes.join(", ")})` : ""}`),
+        (e) => console.warn("[controller] lane restore failed:", e),
+      ).finally(() => { if (deps.restoring === back) deps.restoring = null; });
+      deps.restoring = back;
+    });
+  }, everyMs);
+  again.unref?.();
+  return [];
+}
+
+async function route(req: Request, path: string, pairing: Pairing | null, deps: ControllerDeps): Promise<Response> {
   const url = new URL(req.url);
   // ADR-0501: nothing answers from a half-restored engine. A lane list read before the restore finished would show
   // a lane that is still coming back as gone, and a controller would end its task (seen live on the Azure spoke).
@@ -284,6 +361,7 @@ export async function handleController(req: Request, path: string, pairing: Pair
     if (b.model !== undefined && known.length > 0 && !known.includes(b.model)) return reply(400, { ok: false, error: `this engine has no model ${b.model}` });
     // ADR-0501: a lane that could not be recorded would silently not come back after a restart.
     if (deps.lanes.broken) return reply(503, { ok: false, error: deps.lanes.broken });
+    if (deps.lanesElsewhere) return reply(503, { ok: false, error: LANES_ELSEWHERE_ERROR });
     const live = (await ownLanes(deps, pairing)).filter((l) => l.status !== "stopped");
     const cap = pairing.maxLanes ?? MAX_LANES_PER_PAIRING;
     if (live.length >= cap) return reply(429, { ok: false, error: `at most ${cap} lanes per pairing` });
@@ -301,9 +379,19 @@ export async function handleController(req: Request, path: string, pairing: Pair
       if (wt?.ok) await removeLaneWorktree(wt);
       return reply(503, { ok: false, error: r.reason ?? "lane did not start" });
     }
-    deps.store.addLane(pairing.id, id);
     const rec: ControllerLane = { id, pairingId: pairing.id, name: r.lane.name, cwd, model: r.lane.model, sessionId: r.lane.sessionId, turns: 0, transcript: [], ...(wt?.ok ? { worktree: { root: wt.root, path: wt.path, branch: wt.branch } } : {}) };
-    deps.lanes.put(rec);
+    let added = false;
+    try {
+      deps.store.addLane(pairing.id, id);
+      added = true;
+      deps.lanes.put(rec);
+    } catch (e) {
+      // Not written down (StoreBusy: 503 below), the lane would run with nothing that knows it as a controller's.
+      await deps.fleet.remove(id, true).ended;
+      if (added) { try { deps.store.removeLane(pairing.id, id); } catch { /* the next restore drops a slot without a record */ } }
+      if (wt?.ok) await removeLaneWorktree(wt);
+      throw e;
+    }
     return reply(200, { ok: true, data: { lane: laneOut(r.lane, rec) } });
   }
 
@@ -440,8 +528,8 @@ function samePolicy(
  *  (or no longer owns it), or that cannot start again, is retired like a close (a held lane the fleet already took
  *  back is ended first). Neither store is touched while either is broken; held controller lanes already back are
  *  ended then. A lane whose holder is alive but did not answer is left alone this boot. Returns the lane ids that
- *  came back. */
-export async function restoreControllerLanes(deps: ControllerDeps): Promise<string[]> {
+ *  came back. `only`: restore just these lanes, and leave every other record and slot as it is. */
+export async function restoreControllerLanes(deps: ControllerDeps, only?: ReadonlySet<string>): Promise<string[]> {
   if (deps.store.broken || deps.lanes.broken) {
     // P-HOLDER.1: the held lanes are reattached before this restore (dev.ts), so a controller lane (supervised) may
     // already run again. A store that cannot be read cannot say which pairing owns it or under what policy, so none
@@ -455,6 +543,7 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
   // LH-04: lanes whose holder is alive but did not answer keep their slot and their record for the next start.
   const kept: string[] = [];
   for (const rec of deps.lanes.all()) {
+    if (only && !only.has(rec.id)) continue;
     const pairing = deps.store.byId(rec.pairingId);
     const ids = { runId: Snowflake.next(), sessionId: rec.sessionId ?? `controller:${rec.pairingId}` };
     // LH-04: its agent may still run in the lane's folder under a holder that did not answer, so the lane is neither
@@ -462,6 +551,13 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
     const unreached = deps.fleet.unreachedHolder?.(rec.id) ?? null;
     if (unreached !== null) {
       emit(deps, "controller_ruling", ids, { pairing: pairing?.name ?? "", lane_id: rec.id, ruling: "lane_not_restored", backend: "lane-lifecycle", reason: `its holder did not answer; tried again at the next start (${unreached})`.slice(0, 200) });
+      kept.push(rec.id);
+      continue;
+    }
+    // Its agent still runs under the holder of an engine that has closed, and this one cannot take it back: starting
+    // the lane again would run a second agent on the same session.
+    if (deps.fleet.laneRunning(rec.id) === null && deps.heldElsewhere?.(rec.id)) {
+      emit(deps, "controller_ruling", ids, { pairing: pairing?.name ?? "", lane_id: rec.id, ruling: "lane_not_restored", backend: "lane-lifecycle", reason: "its agent still runs under a holder this engine does not take back; tried again at the next start" });
       kept.push(rec.id);
       continue;
     }
@@ -506,7 +602,7 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
     back.push(rec.id);
   }
   // Every other lane id a pairing held ended with the previous engine; its slot and its id go.
-  deps.store.retainLanes(new Set([...back, ...kept]));
+  if (!only) deps.store.retainLanes(new Set([...back, ...kept]));
   return back;
 }
 

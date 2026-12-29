@@ -77,6 +77,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 - `put_in_front` writes the UI token and the vault token on the line for standard input.
 - An engine that crashes is started again by the front door. The window says "Engine not started" meanwhile.
+- `front_door::for_the_user` reads what it has to say to the user from its output. The window shows it as a notice, once.
 - `front_door::waiting` reads from its output what it waits for. The splash shows it (`LatestOutput`).
 - `LUCID_ENGINE_DIRECT=1` starts the engine as the table above says, for one release, without an inherited
   `LUCID_ENGINE_HANDOFF`: there is no line on its standard input. The switch is read in
@@ -149,7 +150,6 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.
-- Windows env (`scrub_inherited_env`): case handling of the `LUCID_MAIN_PID` trigger and of the `LUCID_` filter is kept as in the original.
 
 ### Deviations (flagged, not silent)
 
@@ -159,7 +159,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
   `lucid_base::leftover_reaper`. The engine gets a process group or job of its own (`lucid_base::owned_child`), and
   `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over restarts. Both add to
   what is reported and to when a stop is `verified`: a stop of an engine that had already exited can be, when its group
-  or job says that nothing of it is left. Stricter than the original: on Windows the job of a running engine also has a
+  or job says that nothing of it is left. On Windows the job of a running engine also has a
   veto, a target it does not hold is reported and not ended (`on_windows_only_what_the_job_holds_is_ended`). A process
   list that could not be read leaves the whole run not `verified`, and the user is told so.
 - Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
@@ -171,8 +171,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
   set it, so the helper leaves one second after its last user. When the app was killed, the front door (`lucid-engine`)
   does the same. The app asks after the run is on record, for 2 s at most and within the 20 s of a quit. Not on Windows
   (`PORTING.md` of `lucid-base`, "omp_helper").
-- Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
-- `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
+- Pids in the run ledger and in discovery records must fit `u32`; real pids fit.
+- `resolve_nonce_group` errors on a numeric gid beyond `u32`.
 - Windows env merging: Node spawns with the case-insensitively duplicate keys of the spread object and keeps the
   lexicographically first (`PATH` before `Path`); `EnvPlan` on `win32` keeps one key per case-folded name, later
   wins. For the inherited `Path` vs runtime `PATH` case both give the runtime PATH.
@@ -312,8 +312,8 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 
 ### Deliberate differences
 
-- Run ledger pids must fit `u32` (TS accepts any positive integer); an OS pid always does.
-- Stricter than the original: dialog filters from the renderer drop malformed entries.
+- Run ledger pids must fit `u32`; an OS pid always does.
+- Dialog filters from the renderer drop malformed entries.
 - Dialog `buttonLabel` is parsed but not shown: `rfd` has no accept-label option. No parent window is set.
 - `crash_dump_dir_for` on `win32` collapses separators but does not resolve `.` or `..` segments, unlike `path.win32.join`; real userData and LOCALAPPDATA paths carry none.
 - `is_dump` uses the file extension, so a file named exactly `.dmp` is not a dump (TS: it is).

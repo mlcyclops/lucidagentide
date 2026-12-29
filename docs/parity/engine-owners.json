@@ -4,7 +4,7 @@
     {
       "name": "bundled",
       "step": 0,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/guides",
         "ANY /vendor/monaco-worker.js",
@@ -20,11 +20,11 @@
         "ANY /api/budget",
         "ANY /api/code-activity",
         "ANY /api/memory",
-        "ANY /api/ratelimits",
         "ANY /api/usage",
         "ANY /api/usage/limits",
         "POST /api/usage/limits/report"
       ],
+      "lent": ["GET /api/memory", "POST /api/usage/limits/report"],
       "files": [
         { "file": "agent:lucid-usage-ledger.json", "by": ["tools/memory_data.ts"] },
         { "file": "agent:lucid-code-activity.json", "by": ["tools/memory_data.ts"] }
@@ -52,6 +52,7 @@
       ],
       "files": [
         { "file": "omp:lucid-briefs/**", "by": ["desktop/report_store.ts"] },
+        { "file": "data:report-copies/**", "by": ["desktop/report_copy.ts"] },
         { "file": "temp:*/rollup.duckdb", "by": ["desktop/dev.ts"] }
       ]
     },
@@ -63,6 +64,7 @@
         "ANY /api/left-out",
         "POST /api/skill/activated",
         "ANY /api/skills",
+        "ANY /api/skills/overrides",
         "POST /api/skills",
         "POST /api/skills/import",
         "POST /api/skills/inspect",
@@ -83,7 +85,6 @@
         { "file": "omp:skill-registry/*/*/artifact.json", "by": ["desktop/skill_publish.ts"] },
         { "file": "omp:lucid-skill-scans.jsonl", "by": ["desktop/skills_scan_log.ts"] },
         { "file": "settings:lucid-skill-enabled.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] },
         { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }
       ]
@@ -335,6 +336,7 @@
         "ANY /api/model-endpoints",
         "POST /api/model-endpoints/add",
         "ANY /api/per-call-model",
+        "ANY /api/ratelimits",
         "ANY /api/result-window",
         "ANY /api/settings",
         "ANY /internal/settings/change",
@@ -394,6 +396,9 @@
         "ANY /api/agent",
         "POST /api/agent-talk",
         "POST /api/agent/beat",
+        "ANY /api/cli/attach",
+        "ANY /api/tui/attach",
+        "POST /api/agent/web-read",
         "POST /api/agent/delete",
         "POST /api/agent/export",
         "ANY /api/agent/history",
@@ -532,6 +537,7 @@
         "POST /api/fleet/watch",
         "ANY /api/fs/list",
         "POST /api/fs/pickfolder",
+        "POST /api/frame-ticket",
         "POST /api/git/exec",
         "POST /api/goal",
         "POST /api/goal/cancel",
@@ -665,6 +671,12 @@
         "POST /api/worlds/import",
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
+        "ANY /internal/agent/restart",
+        "ANY /internal/busy",
+        "ANY /internal/credentials/reload",
+        "ANY /internal/security/block",
+        "ANY /internal/session",
+        "ANY /internal/workspace/clone",
         "GET /worlds/**",
         "HEAD /worlds/**"
       ],
@@ -679,6 +691,7 @@
         { "file": "settings:lucid-model-roles.yml", "by": ["desktop/model_roles.ts"] },
         { "file": "settings:lucid-per-call-model.yml", "by": ["desktop/per_call_model.ts"] },
         { "file": "settings:lucid-result-window.yml", "by": ["desktop/result_window_overlay.ts"] },
+        { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
         { "file": "omp:lucid-acp.log", "by": ["desktop/acp.ts"] },
         { "file": "omp:lucid-turns.jsonl", "by": ["desktop/turns_log.ts"] },
@@ -749,6 +762,7 @@
         { "file": "data:last-run-version.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "data:release-cleanup.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "omp:lucid-scheduled-jobs.json", "by": ["desktop/scheduled_jobs.ts"] },
+        { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] },
         { "file": "os:systemd/user/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:LaunchAgents/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] },
@@ -764,6 +778,7 @@
       "routes": [
         "POST /api/collab/audit",
         "POST /api/collab/authorize-connect",
+        "POST /api/collab/authorize-host",
         "POST /api/collab/guest-abort",
         "ANY /api/collab/guest-inbox",
         "POST /api/collab/guest-model",

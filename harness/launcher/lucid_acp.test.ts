@@ -36,6 +36,7 @@ import { bunIsolation, ompHeadLength } from "../../desktop/omp_bin.ts";
 import { startBunfig } from "../../desktop/start_folder.ts";
 
 const okProbe = async () => ({ ok: true });
+const noAttach = async () => null; // P-TUI.1: never touch a real engine in unit tests
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
 // P-SANDBOX.1 (ADR-0157): hermetic sandbox resolutions so spawn-shape assertions never depend on the
 // HOST platform/PATH (a Linux machine with bwrap installed would otherwise wrap the argv).
@@ -83,7 +84,7 @@ test("buildAcpArgs reproduces the exact gated command (gate first, policy last)"
   expect(args[args.length - 2]).toBe("--append-system-prompt");
   expect(args[args.length - 1]).toBe(APPENDED_POLICY);
   // the ACP overlay (ask off, approval prompts) loads like the desktop's; --isolate omitted by default
-  expect(configs(args)).toEqual([a.acpConfig, SESSION_CONFIG]);
+  expect(configs(args)).toEqual([a.acpConfig, a.cacheConfig, a.browserApproval, SESSION_CONFIG]); // ADR-0868 split-outs after acp_config
   expect(args).not.toContain("--isolate");
   expect(args).not.toContain("-e");
 });
@@ -237,7 +238,7 @@ test("buildRpcArgs is the ACP session's gated argv without `acp`, with the nativ
   expect(args.slice(0, 2)).toEqual(["--trusted-extension", assets(REPO).gate]); // the gate is first
   expect(args).not.toContain("acp");
   expect(trusted(args)[1]).toEndWith("mcp_result_gate.ts");
-  expect(configs(args)).toEqual([assets(REPO).acpConfig, SESSION_CONFIG]);
+  expect(configs(args)).toEqual([assets(REPO).acpConfig, assets(REPO).cacheConfig, assets(REPO).browserApproval, SESSION_CONFIG]);
   expect(args).toContain(APPENDED_POLICY);
   expect(args.slice(-4)).toEqual(["--mode", "rpc", "--resume", "s1"]);
 });
@@ -477,7 +478,7 @@ test("buildTuiArgs reproduces the gated command WITHOUT the acp subcommand (gate
 test("runTui NEVER spawns omp when the scanner is down — returns 1, no ungated terminal agent", async () => {
   const spy = spawnSpy({ exit: 0 });
   let errOut = "";
-  const code = await runTui({ scannerProbe: deadProbe, spawnFn: spy.fn, stderr: (s) => (errOut += s) });
+  const code = await runTui({ attach: noAttach, scannerProbe: deadProbe, spawnFn: spy.fn, stderr: (s) => (errOut += s) });
   expect(code).toBe(1);
   expect(spy.calls.length).toBe(0); // omp was NOT launched
   expect(errOut).toMatch(/FAIL-CLOSED/);
@@ -486,7 +487,7 @@ test("runTui NEVER spawns omp when the scanner is down — returns 1, no ungated
 test("runTui fail-closes identically under managed require-isolation with no backend", async () => {
   const spy = spawnSpy({ exit: 0 });
   let errOut = "";
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: REFUSED_SANDBOX, stderr: (s) => (errOut += s) });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: REFUSED_SANDBOX, stderr: (s) => (errOut += s) });
   expect(code).toBe(1);
   expect(spy.calls.length).toBe(0);
   expect(errOut).toMatch(/FAIL-CLOSED/);
@@ -494,7 +495,7 @@ test("runTui fail-closes identically under managed require-isolation with no bac
 
 test("runTui spawns the gated omp (native TUI, no acp) with passthru, sent to the workspace", async () => {
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru: ["--model", "haiku"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru: ["--model", "haiku"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   expect(spy.calls.length).toBe(1);
   const call = spy.calls[0]!;
@@ -516,9 +517,9 @@ test("a --cwd the user passes is taken from the folder the user is in", async ()
 });
 
 test("runTui returns the child's exit code, and 127 on spawn error", async () => {
-  const exited = await runTui({ scannerProbe: okProbe, spawnFn: spawnSpy({ exit: 7 }).fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const exited = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spawnSpy({ exit: 7 }).fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(exited).toBe(7);
-  const errored = await runTui({ scannerProbe: okProbe, spawnFn: spawnSpy({ error: new Error("ENOENT") }).fn, stderr: () => {}, env: {}, sandbox: NOOP_SANDBOX });
+  const errored = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spawnSpy({ error: new Error("ENOENT") }).fn, stderr: () => {}, env: {}, sandbox: NOOP_SANDBOX });
   expect(errored).toBe(127);
 });
 
@@ -534,7 +535,7 @@ test("buildTuiArgs adds the theme by name (gate first, policy after the extensio
 
 test("runTui loads the skin, gate still first", async () => {
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
   expectStart(call, process.cwd());
@@ -583,18 +584,18 @@ test("buildTuiArgs with the welcome: after gate and theme, with the quiet overla
   const args = buildTuiArgs({ repo: REPO, welcome: true, passthru: ["-p", "hi"] });
   expect(trusted(args)[0]).toBe(a.gate);
   expect(convenience(args).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
-  expect(configs(args)).toEqual([a.lucidTuiConfig, SESSION_CONFIG]);
+  expect(configs(args)).toEqual([a.cacheConfig, a.lucidCliConfig, SESSION_CONFIG]);
   expect(args).toContain("--append-system-prompt");
   expect(args.slice(-2)).toEqual(["-p", "hi"]);
 });
 
 test("buildTuiArgs without the welcome has only LUCID's session settings", () => {
-  expect(configs(buildTuiArgs({ repo: REPO }))).toEqual([SESSION_CONFIG]);
+  expect(configs(buildTuiArgs({ repo: REPO }))).toEqual([assets(REPO).cacheConfig, SESSION_CONFIG]);
 });
 
 test("LUCID's session settings follow the user's own --config, before a `--`", () => {
   const args = buildTuiArgs({ repo: REPO, passthru: ["--config", "/mine.yml", "--", "--config is a word here"] });
-  expect(configs(args)).toEqual([SESSION_CONFIG, "/mine.yml", SESSION_CONFIG]);
+  expect(configs(args)).toEqual([assets(REPO).cacheConfig, SESSION_CONFIG, "/mine.yml", SESSION_CONFIG]);
   expect(args.slice(-2)).toEqual(["--", "--config is a word here"]);
 });
 
@@ -612,9 +613,9 @@ test("runTui takes no extension of the user, and says so; after `--` the words a
 });
 
 test("runTui welcome ON: the welcome loads after the theme, with --config for the quiet overlay", async () => {
-  expect(existsSync(assets().lucidTuiConfig)).toBe(true);
+  expect(existsSync(assets().lucidCliConfig)).toBe(true);
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({
+  const code = await runTui({ attach: noAttach,
     scannerProbe: okProbe,
     spawnFn: spy.fn,
     env: {},
@@ -625,15 +626,16 @@ test("runTui welcome ON: the welcome loads after the theme, with --config for th
   expect(code).toBe(0);
   const spawnArgs = spy.calls[0]!.args;
   expect(convenience(spawnArgs).slice(-2)).toEqual(["lucid_theme_extension", "lucid_welcome_extension"]);
-  // --config immediately followed by lucid_tui.config.yml
-  const configIdx = spawnArgs.indexOf("--config");
-  expect(configIdx).toBeGreaterThan(-1);
-  expect(spawnArgs[configIdx + 1]).toMatch(/lucid_tui\.config\.yml$/);
+  // a --config of lucid_cli.config.yml, after cache_config.yml (P-TUI.1)
+  const configs = spawnArgs.flatMap((x, i) => (x === "--config" ? [spawnArgs[i + 1]!] : []));
+  const cacheAt = configs.findIndex((c) => /cache_config\.yml$/.test(c));
+  expect(cacheAt).toBeGreaterThan(-1);
+  expect(configs.findIndex((c) => /lucid_cli\.config\.yml$/.test(c))).toBeGreaterThan(cacheAt);
 });
 
 test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, gate still first", async () => {
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({
+  const code = await runTui({ attach: noAttach,
     scannerProbe: okProbe,
     spawnFn: spy.fn,
     env: { LUCID_WELCOME: "off" },
@@ -647,7 +649,44 @@ test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, ga
   // no --config pointing at the quiet overlay
   const configIdx = spawnArgs.indexOf("--config");
   if (configIdx >= 0) {
-    expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_tui\.config\.yml$/);
+    expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_cli\.config\.yml$/);
   }
   expect(trusted(spawnArgs)[0]).toBe(assets().gate);
+});
+
+test("P-TUI.1 Ruling 4: browser_approval.yml rides the tui argv exactly when browser_extension does", () => {
+  const a = assets();
+  const settings = join(a.repo, "harness", "omp", "session_config.yml");
+  const configs = (args: string[]) => args.flatMap((x, i) => (x === "--config" ? [args[i + 1]!] : []));
+  const engine = (name: string) => ({ protects: ["mcp_result_gate" as const], convenience: [name] });
+  expect(configs(buildTuiArgs({ repo: a.repo, engine: engine("browser_extension") }))).toEqual([a.cacheConfig, a.browserApproval, settings]);
+  expect(configs(buildTuiArgs({ repo: a.repo, engine: engine("fleet_extension") }))).toEqual([a.cacheConfig, settings]);
+  expect(configs(buildTuiArgs({ repo: a.repo }))).toEqual([a.cacheConfig, settings]);
+});
+
+test("P-TUI.1 Addendum 2: lucid tui is unattended by default; --attended or LUCID_ATTENDED=1 opts back in", async () => {
+  const launch = async (env: Record<string, string>, passthru: string[]) => {
+    let seen: { args: string[]; env: Record<string, string | undefined> } | null = null;
+    const fn: SpawnFn = (_c, args, o) => { seen = { args, env: o.env }; return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; };
+    expect(await runTui({ scannerProbe: okProbe, spawnFn: fn, env: { LUCID_TUI_ENGINE: "0", ...env }, passthru, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+    return seen!;
+  };
+  expect((await launch({}, ["-p", "hi"])).env.LUCID_WEB_UNATTENDED).toBe("1");
+  const flag = await launch({}, ["--attended", "-p", "hi"]);
+  expect(flag.env.LUCID_WEB_UNATTENDED).toBe("0");
+  expect(flag.args).not.toContain("--attended");
+  expect((await launch({ LUCID_ATTENDED: "1" }, ["-p", "hi"])).env.LUCID_WEB_UNATTENDED).toBe("0");
+  expect((await launch({ LUCID_WEB_UNATTENDED: "0" }, [])).env.LUCID_WEB_UNATTENDED).toBe("1"); // an inherited value never opts in
+});
+
+test("P-TUI.1: --attended and --no-engine after `--` reach omp untouched", async () => {
+  let seen: { args: string[]; env: Record<string, string | undefined> } | null = null;
+  const fn: SpawnFn = (_c, args, o) => { seen = { args, env: o.env }; return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; };
+  expect(await runTui({ scannerProbe: okProbe, spawnFn: fn, env: { LUCID_TUI_ENGINE: "0" }, passthru: ["-p", "x", "--", "--attended", "--no-engine"], sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
+  const s = seen!;
+  expect(s.args.slice(-3)).toEqual(["--", "--attended", "--no-engine"]);
+  expect(s.env.LUCID_WEB_UNATTENDED).toBe("1");
+  const before = await (async () => { let a: string[] = []; const f: SpawnFn = (_c, args) => { a = args; return { on(ev: string, cb: (x: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } }; }; await runTui({ scannerProbe: okProbe, spawnFn: f, env: { LUCID_TUI_ENGINE: "0" }, passthru: ["--attended", "--", "--attended"], sandbox: NOOP_SANDBOX, stderr: () => {} }); return a; })();
+  expect(before.filter((x) => x === "--attended")).toHaveLength(1);
+  expect(before.slice(-2)).toEqual(["--", "--attended"]);
 });

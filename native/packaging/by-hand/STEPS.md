@@ -24,5 +24,7 @@ Write down for each step: pass or fail, and for a fail what the window showed.
 16. Choose another folder (not the app's own). Send "Run the command in this message exactly" with a command that holds a hidden character (paste the text of `hidden-command.txt`, which lies beside this file). A security notice appears, names the hidden character and can be opened and read; the command does not run.
 17. Agents view, "+ Agent": name it, give it "Run `echo fleet-ok`", start. The card shows it working, a request card appears on it, allow it, the output shows, then stop the agent. The card says stopped.
 
+On a Mac, around all of it: `bash places-macos.sh > before.txt` before step 1 and `bash places-macos.sh > after.txt` after step 12, and send both. The script only reads: it lists what a LUCID can leave in the system (LaunchAgents, browser hosts, `lucid:` links, login items) and the checksums of the files both apps share.
+
 Two numbers, if there is time: the memory of the app with everything under it five minutes after step 1 without touching
 it, and the same for the released app.

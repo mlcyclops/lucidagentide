@@ -8,15 +8,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Checkbox, CollapsingHeader, ComboBox, Label, RichText, Ui};
+use egui::{ComboBox, Ui};
 use lucid_api::remote::CollabRelayServeStatus;
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label, text_field, text_field_hint};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::type_scale::{CAPTION, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::share::{Answer, answer};
-use super::view::{note, warn};
+use super::dock::{First, Sections};
+use super::share::{ACT_WITHIN, Answer, NO_ANSWER, READ_WITHIN, answer};
+use super::view::{Part, caution, check, fields_label, input, serve_hint, text};
 use crate::areas::{AreaCtx, EngineCall};
 
 const STATUS: &str = "/api/collab/relay/status";
@@ -97,7 +99,8 @@ pub(super) struct Host {
     focus_custom: bool,
     generation: u64,
     polling: bool,
-    next_poll: f64,
+    /// When the status or a toggle was last asked for; `None` asks at once.
+    asked_at: Option<f64>,
     inbox: Arc<Mutex<Vec<Reply>>>,
 }
 
@@ -113,7 +116,7 @@ impl Default for Host {
             focus_custom: false,
             generation: 0,
             polling: false,
-            next_poll: 0.0,
+            asked_at: None,
             inbox: Arc::default(),
         }
     }
@@ -138,17 +141,41 @@ impl Host {
         );
     }
 
-    /// Reads the status when it is due.
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        if self.polling || self.busy || now < self.next_poll {
-            return;
+    /// Reads the status when it is due: on opening, on [`Self::refresh`] and after a toggle.
+    /// Returns when to come back.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>) -> Option<f64> {
+        let now = ctx.time();
+        let waiting = self.busy || self.polling;
+        if let Some(asked) = self.asked_at {
+            let within = if self.busy { ACT_WITHIN } else { READ_WITHIN };
+            if !waiting {
+                return None;
+            }
+            if now < asked + within {
+                return Some(asked + within);
+            }
+            if self.busy {
+                failed(ctx, "The relay did not change", NO_ANSWER.to_owned());
+            }
+            self.busy = false;
+            self.generation += 1;
         }
         self.polling = true;
-        self.next_poll = now + super::share::POLL_EVERY;
+        self.asked_at = Some(now);
         let generation = self.generation;
         self.send(ctx, EngineCall::get(STATUS), move |a| {
             Reply::Status(generation, a)
         });
+        Some(now + READ_WITHIN)
+    }
+
+    /// Reads the status again.
+    pub(super) fn refresh(&mut self) {
+        if !self.busy {
+            self.generation += 1;
+            self.polling = false;
+            self.asked_at = None;
+        }
     }
 
     /// Applies the replies that came in. `Some` when a toggle was answered, so the share's relay
@@ -169,7 +196,7 @@ impl Host {
                 }
                 Reply::Served(asked, a) => {
                     self.busy = false;
-                    self.next_poll = 0.0;
+                    self.asked_at = None;
                     toggled = Some(false);
                     let title = match asked {
                         Toggle::Host => "Couldn't host the relay",
@@ -189,11 +216,7 @@ impl Host {
                             }
                             self.status = Some(status);
                         }
-                        Err(why) => ctx.toast(
-                            ToastOpts::new(title, why)
-                                .tone(ToastTone::Danger)
-                                .timeout(5000.0),
-                        ),
+                        Err(why) => failed(ctx, title, why),
                     }
                 }
             }
@@ -204,9 +227,8 @@ impl Host {
     /// The engine is not running: the relay it last described died with it.
     pub(super) fn forget(&mut self) {
         self.status = None;
-        self.generation += 1;
-        self.polling = false;
-        self.next_poll = 0.0;
+        self.busy = false;
+        self.refresh();
     }
 
     fn serve(&mut self, ctx: &AreaCtx<'_>, asked: Toggle, addresses: &[Address]) {
@@ -232,28 +254,28 @@ impl Host {
         self.busy = true;
         self.generation += 1;
         self.polling = false;
+        self.asked_at = Some(ctx.time());
         self.send(ctx, EngineCall::post(SERVE, body), move |a| {
             Reply::Served(asked, a)
         });
     }
 
-    /// The collapsed "Host the relay here" section; nothing until the engine answered.
-    pub(super) fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// The "Host the relay here" section, folded at first; nothing until the engine answered.
+    pub(super) fn draw(&mut self, ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>) {
         let Some(status) = self.status.clone() else {
             return;
         };
-        CollapsingHeader::new("Host the relay here")
-            .id_salt("share-host")
-            .show(ui, |ui| self.body(ui, ctx, &status));
+        let title = "Host the relay here";
+        sections.show(ui, "sec-serve", title, First::Folded, |ui| {
+            self.body(ui, ctx, &status);
+        });
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabRelayServeStatus) {
-        let palette: &Palette = ctx.palette();
         let org = status.managed.org.as_deref().unwrap_or("your organization");
         if !status.managed.allow_serve {
-            warn(
+            caution(
                 ui,
-                palette,
                 &format!("Hosting a relay on this device is disabled by {org}."),
             );
             return;
@@ -261,44 +283,50 @@ impl Host {
         let locked = status.managed.locked;
         let mut on = status.running;
         let addresses = ordered(status);
-        let toggle = Checkbox::new(
-            &mut on,
-            "Host the relay on this device - no third party ever touches your session, even encrypted.",
-        );
-        if ui.add_enabled(!locked && !self.busy, toggle).changed() {
-            let asked = if on {
-                Toggle::Host
-            } else {
-                Toggle::StopHosting
-            };
-            self.serve(ctx, asked, &addresses);
-        }
+        ui.add_enabled_ui(!locked && !self.busy, |ui| {
+            let words = [
+                Part::Strong("Host the relay on this device"),
+                Part::Plain(" - no third party ever touches your session, even encrypted."),
+            ];
+            if check(ui, &mut on, &words) {
+                let asked = if on {
+                    Toggle::Host
+                } else {
+                    Toggle::StopHosting
+                };
+                self.serve(ctx, asked, &addresses);
+            }
+        });
         if status.running {
-            note(
-                ui,
-                &format!(
-                    "Relay live on {} \u{b7} new shares use this device.",
-                    bound(status)
-                ),
+            let l = look(ui.ctx());
+            let live = format!(
+                "Relay live on {} \u{b7} new shares use this device.",
+                bound(status)
             );
+            ui.add_space(9.0);
+            text(ui, SMALL, l.green, &[Part::Plain(&live)]);
         } else {
             ui.add_enabled_ui(!locked && !self.busy, |ui| self.address(ui, &addresses));
-            note(
-                ui,
-                "Defaults to a LAN/VPN address so a peer on your network reaches you directly; loopback (bottom of the list) reaches only this machine or a guest over a tunnel/VPN. A LAN bind may require an admin allowlist.",
-            );
+            serve_hint(ui);
         }
         if let Some(error) = self.error {
-            warn(ui, palette, error);
+            caution(ui, error);
         }
         if locked {
-            note(ui, &format!("Managed by {org}"));
+            let l = look(ui.ctx());
+            ui.add_space(9.0);
+            text(
+                ui,
+                CAPTION,
+                l.txt_3,
+                &[Part::Plain(&format!("Managed by {org}"))],
+            );
         }
     }
 
     /// "Reachable at": the address picker, the port and the custom address.
     fn address(&mut self, ui: &mut Ui, addresses: &[Address]) {
-        one_line_label(ui, "Reachable at");
+        fields_label(ui, "Reachable at");
         let shown = match &self.choice {
             Choice::Custom => CUSTOM,
             Choice::First => addresses
@@ -310,9 +338,13 @@ impl Host {
                 .map_or(value.as_str(), |a| a.label.as_str()),
         }
         .to_owned();
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            // `.share-port`: 78 px at the right, the picker takes the rest.
+            let room = (ui.available_width() - 78.0 - 7.0).max(120.0);
             let combo = ComboBox::from_id_salt("share-bind")
-                .width(320.0)
+                .width(room)
+                .truncate()
                 .selected_text(shown);
             let picked = combo.show_ui(ui, |ui| {
                 // The popup rows would otherwise sit closer than boxes may (ADR-0633).
@@ -332,22 +364,25 @@ impl Host {
             ui.ctx().accesskit_node_builder(picked.response.id, |node| {
                 node.set_label("Bind address");
             });
-            ui.spacing_mut().text_edit_width = 72.0;
-            ui.add(Label::new(RichText::new("Port").weak()));
-            text_field(ui, &mut self.port, "Port");
+            ui.add(input(&mut self.port, "Port").width(78.0));
         });
         if self.choice == Choice::Custom {
-            let field = text_field_hint(
-                ui,
-                &mut self.custom,
-                "Custom bind address",
-                "wss host / IP (e.g. 0.0.0.0 for all interfaces)",
-            );
+            ui.add_space(7.0);
+            let hint = "wss host / IP (e.g. 0.0.0.0 for all interfaces)";
+            let field = ui.add(input(&mut self.custom, "Custom bind address").hint(hint));
             if std::mem::take(&mut self.focus_custom) {
                 field.request_focus();
             }
         }
     }
+}
+
+fn failed(ctx: &AreaCtx<'_>, title: &str, why: String) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(ToastTone::Danger)
+            .timeout(5000.0),
+    );
 }
 
 fn parse(data: Value) -> Result<CollabRelayServeStatus, String> {

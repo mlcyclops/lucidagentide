@@ -8,7 +8,7 @@
 //! change what runs or where traffic goes. The one exception is a name Settings > Providers configures:
 //! the user typed it there.
 //!
-//! Stricter than the original: the `STRICTER_*` names are reserved as well, and every `CARGO_` name
+//! The `EXTRA_*` names are reserved as well, and every `CARGO_` name
 //! that is not a registry token.
 
 use std::collections::BTreeSet;
@@ -48,8 +48,8 @@ const RESERVED_NAMES: [&str; 17] = [
 ];
 const RESERVED_SUFFIXES: [&str; 3] = ["_PROXY", "_BASE_URL", "_ENDPOINT"];
 
-const STRICTER_PREFIXES: [&str; 4] = ["NPM_CONFIG_", "ELECTRON_", "CORECLR_", "LUA_INIT"];
-const STRICTER_NAMES: [&str; 51] = [
+const EXTRA_PREFIXES: [&str; 4] = ["NPM_CONFIG_", "ELECTRON_", "CORECLR_", "LUA_INIT"];
+const EXTRA_NAMES: [&str; 51] = [
     "ANTHROPIC_CUSTOM_HEADERS",
     "AWS_CONFIG_FILE",
     "BASHOPTS",
@@ -102,8 +102,8 @@ const STRICTER_NAMES: [&str; 51] = [
     "XDG_CONFIG_HOME",
     "ZDOTDIR",
 ];
-const STRICTER_SUFFIXES: [&str; 5] = ["_API_BASE", "_BROWSER", "_EDITOR", "_INDEX_URL", "_PAGER"];
-const STRICTER_INFIXES: [&str; 1] = ["_ENDPOINT_URL"];
+const EXTRA_SUFFIXES: [&str; 5] = ["_API_BASE", "_BROWSER", "_EDITOR", "_INDEX_URL", "_PAGER"];
+const EXTRA_INFIXES: [&str; 1] = ["_ENDPOINT_URL"];
 
 /// The primary key env of every provider in `auth_status.ts` (`GATEWAY`, `MAJORS`, `OTHERS`).
 const PROVIDER_KEY_ENVS: [&str; 18] = [
@@ -150,13 +150,13 @@ pub fn is_reserved_env_name(name: &str) -> bool {
     let prefixed = |all: &[&str]| all.iter().any(|p| n.starts_with(p));
     let suffixed = |all: &[&str]| all.iter().any(|s| n.ends_with(s));
     prefixed(&RESERVED_PREFIXES)
-        || prefixed(&STRICTER_PREFIXES)
+        || prefixed(&EXTRA_PREFIXES)
         || RESERVED_NAMES.contains(&n.as_str())
-        || STRICTER_NAMES.contains(&n.as_str())
+        || EXTRA_NAMES.contains(&n.as_str())
         || suffixed(&RESERVED_SUFFIXES)
-        || suffixed(&STRICTER_SUFFIXES)
+        || suffixed(&EXTRA_SUFFIXES)
         || n.contains("_CA_")
-        || STRICTER_INFIXES.iter().any(|i| n.contains(i))
+        || EXTRA_INFIXES.iter().any(|i| n.contains(i))
         || (n.starts_with("CARGO_") && !is_cargo_registry_token(&n))
 }
 
