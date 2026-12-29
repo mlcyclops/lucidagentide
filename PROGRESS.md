@@ -7297,3 +7297,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** the checkout gate hook POSTs the command in the request body, so a long command that names git gets the same verdict as a short one. Over 1 MB is refused as too long, over 500 paths or sweeping git calls as too many to check, and an older running engine is asked by GET when the command fits a URL (`bun test desktop/checkout_gate_route.test.ts harness/omp/commit_gate_extension.test.ts`).
 - **stubbed:** nothing.
 - **next:** the Rust engine's gate route needs the POST form too when this reaches staging.
+- **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
+- **stubbed:** no runtime layout change; this increment is a standalone design preview.
+- **next:** choose a layout before changing the desktop window floor and rail behavior.
+- **shipped:** P-COMPOSER.COMPACT: Button drawers keep Main usable in a half-screen split, with a 420 × 340 minimum and 12px desktop / 8px compact side gutters.
+- **stubbed:** nothing.
+- **next:** include compact Main in the next desktop build.
+
+## Release cut: v2.8.3 (stable)
+- **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
+- **stubbed:** nothing in the desktop layout.
+- **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.

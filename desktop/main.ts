@@ -724,7 +724,7 @@ function createWindow(): void {
   // baked in by electron-builder; this covers the dev run and Linux. Creator has its own icon (ADR-0618).
   const iconPath = join(app.getAppPath(), "build", BUILD.creatorBuild ? "icon-creator.png" : "icon.png");
   win = new BrowserWindow({
-    width: 1320, height: 860, minWidth: 940, minHeight: 600,
+    width: 1320, height: 860, minWidth: 420, minHeight: 340,
     frame: false, backgroundColor: "#0a0b0f", show: false, title: BUILD.displayName,
     ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     // `plugins` enables Chromium's BUILT-IN PDF viewer, and nothing else: NPAPI and PPAPI are long gone
