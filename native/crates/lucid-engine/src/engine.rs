@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
+use lucid_settings::role::ROLE_ENV;
 use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, BufReader,
 };
@@ -178,7 +179,7 @@ impl fmt::Debug for HandOver {
 }
 
 /// Starts `engine` and tells it what only it may know, as one line on its standard input. The one place that does.
-/// `secret` is this start's own.
+/// `secret` is this start's own. With a settings token the engine owns the settings file.
 fn hand_over(
     mut engine: Command,
     what: &HandOver,
@@ -189,6 +190,10 @@ fn hand_over(
     let line = start_line::write(what, socket, secret, owners)?;
     for token in TOKENS {
         engine.env_remove(token);
+    }
+    // It writes the settings file and takes the changes of the others (`docs/parity/settings-path.md`).
+    if what.told.settings_token.is_some() {
+        engine.env(ROLE_ENV, "owner");
     }
     let mut child = engine
         // It stands in the engine's answer to a health question, for everybody to read.
