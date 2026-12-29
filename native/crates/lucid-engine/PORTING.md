@@ -45,9 +45,12 @@ of the group's two files.
 ## The group `voice`
 
 Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
-`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`. The group
-cannot move yet: the rest of it needs the stored keys, the sign-ins in `agent.db` and the CUI lockdown. `/api/voice-settings`
-and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
+`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`.
+`/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
+
+The group cannot move yet, because of the server. The TypeScript engine starts a whisper-server for a lent
+`/api/transcribe` although it gave the group up (`whisperOnDemand` in `desktop/dev.ts`; `mustOwn` guards the download
+of a model there, not the start of the server), and `stop` here does not reach that server.
 
 | Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|

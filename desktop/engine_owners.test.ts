@@ -396,9 +396,11 @@ describe("the real engine", () => {
     expect(started(h)).toEqual([]);
   }, 240_000);
 
-  test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing", async () => {
-    const h = newHome();
+  test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing of that group", async () => {
+    const h = newHome({ asksageOnly: true }); // the CUI lockdown refuses a cloud speech engine
     seed(h);
+    const report = join(h.ws, ".omp", "loops", "1-aaa.report.md"); // a file of the center
+    at(report, "# After-Action Report");
     const e = await boot(h, { owners: without("usage", "skills", "reports", "voice") });
     const before = snapshot(...places(h));
     const mark = { [INTERNAL_HEADER]: e.internal };
@@ -421,6 +423,14 @@ describe("the real engine", () => {
       expect(`${p} ${(await ask(e, m, p, page, body)).json?.code}`).toBe(`${p} not_owner`);
       expect(`${p} ${(await ask(e, m, p, { ...mark, ...page }, body)).status}`).toBe(`${p} 200`);
     }
+    // The center stays here, so a lent request still does what writes its files.
+    const archived = await ask(e, "POST", "/api/report/archive", { ...mark, ...page }, { kind: "aar", rel: ".omp/loops/1-aaa.report.md" });
+    expect(archived.json).toMatchObject({ ok: true, data: { archived: true } });
+    expect([existsSync(report), existsSync(join(h.ws, ".omp", "loops", "archived", "1-aaa.report.md"))]).toEqual([false, true]);
+    const spoken = await ask(e, "POST", "/api/tts/speak", { ...mark, ...page }, { text: "read this" });
+    expect(spoken.json).toMatchObject({ ok: true, data: { audioB64: null, blocked: true } });
+    expect(readFileSync(join(h.home, ".omp", "lucid-audit.jsonl"), "utf8")).toContain("voice-lockdown-tts");
+
     expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill|briefs|eval-metrics)|skills\/|report-copies|whisper|whistle/.test(f))).toEqual([]);
   }, 120_000);
 
