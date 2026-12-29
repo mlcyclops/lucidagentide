@@ -45,7 +45,7 @@ use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
 use lucid_engine::old_engine::{DataFolder, data_folder};
-use lucid_engine::owner_switch::OwnerSwitch;
+use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
@@ -259,7 +259,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
-            let incidents = incidents(&group, told.main_token.clone(), served.clone());
+            let guards = switch.guards();
+            let incidents = incidents(&group, told.main_token.clone(), served.clone(), guards);
             let voice = Arc::new(Voice::new(voice::Config::new(
                 group.home.clone(),
                 &command.folder,
@@ -349,10 +350,15 @@ fn reports_group(
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
 /// the start does not wait for that.
-fn incidents(group: &Config, token: String, served: watch::Receiver<OwnerTable>) -> Arc<Incidents> {
+fn incidents(
+    group: &Config,
+    token: String,
+    served: watch::Receiver<OwnerTable>,
+    guards: Guards,
+) -> Arc<Incidents> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
     let incidents = Arc::new(Incidents::new(&group.home, data_root, token));
-    tokio::spawn(Arc::clone(&incidents).prune_when_owned(served));
+    tokio::spawn(Arc::clone(&incidents).prune_when_owned(served, guards));
     incidents
 }
 

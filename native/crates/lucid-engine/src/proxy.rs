@@ -603,9 +603,13 @@ impl FrontDoor {
     }
 
     /// The guard for a request of `group`, which this program answers: to call once the body of the request is in and
-    /// before anything is done. What it gives is held until the work is done, inside `spawn_blocking` as well, so that
-    /// the group does not go meanwhile, also when the client has. When the group is no longer this program's, it gives
-    /// the refusal of a request during a change of owner.
+    /// before anything is done. What it gives is held until the work is done, inside `spawn_blocking` as well, also when
+    /// the client has gone: meanwhile the group does not go, and the TypeScript engine is not ended for a change of
+    /// owner, so that what the request has to record there gets there. When the group is no longer this program's, or a
+    /// change is under way, it gives the refusal of a request during a change of owner.
+    ///
+    /// The group `voice` takes none: a download or a start of its server can take longer than a change waits, so it
+    /// needs an end of its own that stops them.
     fn guard(&self, group: &'static str) -> impl FnOnce() -> Result<Guard, Refusal> + Send + use<> {
         let (guards, served) = (self.guards.clone(), self.owners.clone());
         move || {
@@ -810,7 +814,6 @@ impl FrontDoor {
     fn answer_voice(&self, voice: &Arc<Voice>, request: Request<Incoming>, action: Action) -> Own {
         let voice = Arc::clone(voice);
         let (limit, wait) = (self.limits.body, self.limits.body_wait);
-        let guard = self.guard("voice");
         tokio::spawn(async move {
             let body = if action.has_body() {
                 let body = request.into_body();
@@ -828,7 +831,6 @@ impl FrontDoor {
             } else {
                 Bytes::new()
             };
-            let _at_work = guard()?;
             Ok(data_reply(voice.answer(action, body).await))
         })
     }
