@@ -30,6 +30,8 @@ both believe they own a group, for example after an update that moved a group wh
 The group lock lies beside the files and not always in the data folder. Files under `~/.omp` are shared by instances on
 different ports, which have different data folders and are allowed to run together. For such a group, only one instance can
 own the lock for its whole run, so there everyone takes the lock around each write instead and lets go after it.
+Such a lock for one write has a name of its own (`skills-write`, `usage-write`), because an engine holds `skills.lock`
+and `usage.lock` for its run and the files may lie in its data folder.
 
 ## Decided
 
