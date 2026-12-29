@@ -11,7 +11,7 @@ use std::path::Path;
 use lucid_base::atomic_file::write_atomic;
 use lucid_policy::json::Value;
 
-use crate::lock;
+use crate::lock::Locks;
 use crate::real_file;
 use crate::skill_publish::LOCK_WAIT;
 
@@ -68,9 +68,9 @@ pub fn overrides(state: &Path) -> io::Result<Overrides> {
 ///
 /// # Errors
 /// The stored file cannot be read, or the new one cannot be written.
-pub fn set_overrides(state: &Path, off: &Overrides) -> io::Result<bool> {
+pub fn set_overrides(locks: &Locks, state: &Path, off: &Overrides) -> io::Result<bool> {
     fs::create_dir_all(state)?;
-    let _lock = lock::writer(state, lock::SKILLS_WRITE, LOCK_WAIT)?;
+    let _lock = locks.writer(state, LOCK_WAIT)?;
     if *off == overrides(state)? {
         return Ok(false);
     }

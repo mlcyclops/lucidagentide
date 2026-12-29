@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
+use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::trusted_keys;
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
@@ -241,7 +242,10 @@ fn replay(w: usize, case: &Value) -> usize {
         home: home.clone(),
         builtin_dir: repo.join("skills").join("builtin"),
         state_dir: home.join(".omp"),
-        verdicts: Arc::new(ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl"))),
+        verdicts: Arc::new(ScanLog::new(
+            home.join(".omp/lucid-skill-scans.jsonl"),
+            Locks::of_home(&home),
+        )),
         registry: Arc::new(move || {
             Some(SkillRegistryConfig {
                 local_root: Some(local_root.clone()),
