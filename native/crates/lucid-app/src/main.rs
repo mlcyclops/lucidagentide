@@ -43,7 +43,7 @@ use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
 use lucid_ui::engine::ApiEngine;
-use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE, bare_titlebar};
+use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -245,14 +245,14 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
-                bare_titlebar(ui, self.shell.theme_id());
+                self.shell.bare_titlebar(ui);
                 let product = self.product;
                 let door = self.wire.as_ref().map(|w| w.output.door());
                 let waits = door.as_ref().and_then(|d| d.waiting());
                 egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product, waits));
             }
             Phase::Failed(why) => {
-                bare_titlebar(ui, self.shell.theme_id());
+                self.shell.bare_titlebar(ui);
                 let offered: &[FailureChoice] = if self.wire.is_some() {
                     &[FailureChoice::Retry, FailureChoice::Quit]
                 } else {

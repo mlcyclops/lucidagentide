@@ -16,6 +16,7 @@ mod omp_needed;
 mod paint;
 pub(crate) mod places;
 pub(crate) mod rail;
+mod saved_theme;
 mod search;
 mod security;
 mod sidebar;
@@ -26,7 +27,6 @@ pub(crate) mod windows;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
-pub use titlebar::bare_titlebar;
 
 use egui::accesskit::Role;
 use egui::{
@@ -39,6 +39,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
 use self::frame::ZOOM_STEP;
 use self::paint::color;
 use self::places::{Form, form};
+use self::saved_theme::{SavedTheme, THEME_KEY};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::providers::ModelsRefreshed;
@@ -164,6 +165,7 @@ pub struct Shell {
     areas: Vec<Box<dyn Area>>,
     theme: &'static ThemeDef,
     applied: Option<&'static str>,
+    saved_theme: SavedTheme,
     toasts: ToastStack,
     requests: Requests,
     engine: Box<dyn Engine>,
@@ -232,6 +234,7 @@ impl Shell {
             areas: AreaId::ALL.into_iter().map(areas::create).collect(),
             theme: theme::resolve_theme(None, Scheme::Dark),
             applied: None,
+            saved_theme: SavedTheme::default(),
             toasts: ToastStack::default(),
             requests: Requests::default(),
             engine,
@@ -279,7 +282,10 @@ impl Shell {
 
     /// The same shell keeping UI preferences in `prefs` (the default keeps them in memory).
     #[must_use]
-    pub fn with_prefs(self, prefs: Box<dyn UiPrefs>) -> Self {
+    pub fn with_prefs(mut self, prefs: Box<dyn UiPrefs>) -> Self {
+        if let Some(id) = prefs.get(THEME_KEY) {
+            self.set_theme(&id);
+        }
         Self { prefs, ..self }
     }
 
@@ -348,6 +354,17 @@ impl Shell {
     /// matching the kept `themeAttr` quirk.
     pub fn set_theme(&mut self, id: &str) {
         self.theme = theme::resolve_theme(Some(id), Scheme::Dark);
+    }
+
+    /// [`Shell::set_theme`], kept for the next launch's first frame; `""` drops the copy.
+    fn keep_theme(&mut self, id: &str) {
+        self.set_theme(id);
+        // Best effort: without the copy the engine's answer still paints it.
+        let _ = if id.is_empty() {
+            self.prefs.remove(THEME_KEY)
+        } else {
+            self.prefs.set(THEME_KEY, id)
+        };
     }
 
     /// Where an embedded web view may sit this frame: the main area's rect, or `None` while egui
@@ -441,6 +458,13 @@ impl Shell {
         }
     }
 
+    /// The bar of a window that shows no shell yet (the splash, a failed start), in the saved
+    /// theme, which then also paints what the app draws under it.
+    pub fn bare_titlebar(&mut self, ui: &mut Ui) {
+        self.apply_theme(ui);
+        titlebar::bare_titlebar(ui, self.theme.id);
+    }
+
     /// The theme, once it changed, and the frame's saved state.
     fn apply_theme(&mut self, ui: &Ui) {
         if self.applied != Some(self.theme.id) {
@@ -459,8 +483,15 @@ impl Shell {
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
         self.frame.poll(ui, &ctx);
+        let saved = self.saved_theme.poll(ui, &ctx);
         for area in &mut self.areas {
             area.background(&ctx);
+        }
+        if let Some(id) = saved
+            && id != self.prefs.get(THEME_KEY).unwrap_or_default()
+        {
+            self.keep_theme(&id);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -827,7 +858,8 @@ impl Shell {
             self.toasts.push(t);
         }
         if let Some(id) = self.requests.take_theme() {
-            self.set_theme(&id);
+            self.saved_theme.settle();
+            self.keep_theme(&id);
         }
         for (t, d) in self.requests.take_dialogs() {
             self.dialogs.open(t, d);

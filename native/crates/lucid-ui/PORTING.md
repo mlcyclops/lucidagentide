@@ -37,6 +37,7 @@ commit in the last column, the one that brought the port in.
 | Shell events | `ShellEvent::WorkspaceOpened`, `ShellEvent::TurnEnded` (raised by chat), `AreaCtx::raise`, `Area::on_event` | workspace open; `renderChatTurn` finally (app.ts:17657) |
 | File dialogs | `AreaCtx::file_dialog` returns a `DialogTicket`; `AreaCtx::dialog_result` on a later frame; `FileDialogs` trait, `NoDialogs`, `FakeDialogs` | `lucid:pickFolder`, `lucid:pickFile`, `lucid:saveTextFile` (desktop/main.ts:801-842) |
 | Theme switch | `AreaCtx::set_theme`, `Requests::take_theme`, applied by `Shell::set_theme` | title bar theme menu |
+| Saved theme | `shell/saved_theme.rs`: the `lucid.theme` preference paints the first frame and the splash, then `data.theme` of `GET /api/settings` wins | `bootTheme`, `pickTheme` and the `getSettings` reconcile in app.ts |
 | In-flight engine tests | `HeldEngine` holds calls until `release` | |
 | Markdown links | `lucid_ui_kit::markdown::show_links` returns the clicked URL; area passes it to `AreaCtx::open_external` | |
 | Placeholder fields | `text_field_hint`, `secret_field_hint` | `placeholder` attribute |
