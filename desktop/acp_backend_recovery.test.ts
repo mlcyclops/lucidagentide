@@ -589,8 +589,8 @@ describe("usage limit flag (P-ACCT.2)", () => {
 });
 
 // A refused sandbox plan starts no agent. A process of its own: the home folder is read from the HOME a process
-// started with. Only bubblewrap and Seatbelt
-// refuse for omp's daemon folder. On Linux a stand-in bwrap that exits 0 makes the backend
+// started with. A Windows container is refused by its folders, not by what has the engine folder's name, and only
+// bubblewrap and Seatbelt refuse for omp's daemon folder. On Linux a stand-in bwrap that exits 0 makes the backend
 // count as working: a refusal comes before anything runs in it.
 const found = process.platform === "win32" ? undefined : resolveBackend();
 describe.skipIf(process.platform !== "linux" && !(found?.ok && found.backend.isolates))("a refused sandbox plan", () => {
@@ -616,6 +616,13 @@ process.exit(0);`;
     expect(existsSync(pids)).toBe(false);
     return said;
   }
+
+  test("a file in place of ~/.lucid-engine: no agent process is spawned and the error names it", async () => {
+    const home = join(ROOT, "refused-engine");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, ".lucid-engine"), "");
+    expect(await refused(home)).toStartWith(`The agent was not started: ${join(home, ".lucid-engine")} is not a folder`);
+  }, 60_000);
 
   test("a daemon placed elsewhere: no agent process is spawned and the error names it", async () => {
     const home = join(ROOT, "refused-daemon"), elsewhere = join(home, "elsewhere");

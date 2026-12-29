@@ -6,7 +6,7 @@
 //!
 //! The profile allows everything, then takes away the network (all of it, or all but loopback when a proxy
 //! mediates it), writing to LUCID's own folders and the start folder, all use of omp's daemon folders but the
-//! session's own and of the hidden files.
+//! session's own and of the hidden files, and all use of the engine folder.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -150,7 +150,17 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
             .iter()
             .map(|p| format!("(deny file-read* file-write* (literal {}))", quoted(p))),
     );
-    lines.extend(keep_in_place(&hidden));
+    let engine = unique(
+        ctx.engine_files
+            .iter()
+            .flat_map(|p| [p.clone(), real_place(p)]),
+    );
+    lines.extend(
+        engine
+            .iter()
+            .map(|p| format!("(deny file* (subpath {}))", quoted(p))),
+    );
+    lines.extend(keep_in_place(&[hidden, engine].concat()));
     lines.join("\n")
 }
 

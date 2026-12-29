@@ -24,6 +24,7 @@ use common::{ENGINE, Folder, free_port, is_free, repo};
 use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, Signal, SystemProcesses, may_be_same, strict_descendants,
 };
+use lucid_models::engine_discovery::{discovery_dir, discovery_path};
 use lucid_shell::engine::front_door::{EXIT_PORT_BUSY, put_in_front};
 use lucid_shell::engine::launch::{EnvKeys, EnvPlan, SpawnPlan};
 use lucid_shell::engine::launch_keys::{Nonce, Token};
@@ -402,7 +403,8 @@ fn a_start_and_a_quit_leave_nothing() {
     for _ in 0..rounds() {
         let app = App::up(&data.0, port, Engine::Any);
         let programs = app.programs();
-        let discovery = data.0.join(format!("engine-discovery-{port}.json"));
+        let published = discovery_dir(data.0.to_str(), &data.0.join("home"));
+        let discovery = discovery_path(&published, port);
         if Engine::Any.is_real() {
             let found = std::fs::read_to_string(&discovery).expect("for other programs");
             let found: serde_json::Value = serde_json::from_str(&found).expect("JSON");

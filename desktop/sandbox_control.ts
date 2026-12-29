@@ -15,6 +15,8 @@
 // Windows" is the elevated --unregister-loopback, for users who want the host change gone entirely.
 // PURE: the engine and the renderer both decide from these functions; the impure edges live in dev.ts.
 
+import { engineFilesDir } from "./engine_discovery.ts";
+
 export type SandboxWindowsMode = "auto" | "off";
 
 export interface SandboxControlView {
@@ -101,6 +103,8 @@ export function refuseGrantPath(path: string, home: string, dataRoot: string | n
   if (lower === h) return "your whole user folder is too broad - pick a folder inside it";
   if (h.startsWith(lower + "\\")) return "this folder holds your whole user folder, which is too broad - pick a folder inside your user folder";
   if (/^[a-z]:\\windows(\\|$)/.test(lower) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(lower)) return "Windows and Program Files are already readable by the sandbox and cannot be changed here";
+  // ADR-R014. The folders that hold the engine folder hold the home folder, refused above.
+  if (dataRootRelation(n, engineFilesDir(h))) return "this folder is LUCID's engine folder, which the sandbox is never given; pick another folder";
   const relation = dataRootRelation(n, dataRoot);
   if (relation === "holds") return "this folder holds LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder that does not contain it";
   if (relation === "inside") return "this folder is inside LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder outside it";

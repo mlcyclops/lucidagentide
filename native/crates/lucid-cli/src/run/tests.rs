@@ -45,7 +45,9 @@ struct Rig {
     engine: Option<(Env, EngineKind)>,
     /// The line of an attach after which the session does not start.
     refusal: Option<&'static str>,
-    /// The discovery file the engine of the attach writes.
+    /// What the attach writes to the session's stderr.
+    said: &'static str,
+    /// A token file that appears while the session attaches.
     published: Option<PathBuf>,
     ended: Result<Ended, &'static str>,
     calls: RefCell<Vec<Launch>>,
@@ -74,6 +76,7 @@ impl Rig {
             proxy: None,
             engine: None,
             refusal: None,
+            said: "",
             published: None,
             ended: Ok(Ended::Code(0)),
             calls: RefCell::new(Vec::new()),
@@ -108,11 +111,12 @@ impl Rig {
                 env.extend(self.names.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
                 self.scanner.clone()
             },
-            attach: &|_, _| {
+            attach: &|_, err| {
                 note("attach");
                 if let Some(why) = self.refusal {
                     return Err(why.to_owned());
                 }
+                err.write_all(self.said.as_bytes()).expect("stderr");
                 let Some((env, kind)) = self.engine.clone() else {
                     return Ok(None);
                 };
@@ -461,6 +465,22 @@ fn a_policy_that_requires_isolation_without_a_backend_refuses_every_run() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_start_the_sandbox_refuses_for_its_own_reason_names_no_policy() {
+    for (label, run) in RUNS {
+        let mut rig = Rig::new("refused-start");
+        rig.sandbox = Ok(bwrap());
+        rig.cwd = format!("{}/.lucid-engine", rig.home);
+        let (code, err) = run(&rig);
+        assert_eq!((code, rig.started()), (1, 0), "{label}");
+        let end = format!(
+            "which the sandbox is never given; choose another folder\n[{label}] refusing to start\n"
+        );
+        assert!(err.ends_with(&end), "{err}");
+    }
+}
+
 #[test]
 fn the_disclosed_passthrough_starts_the_unchanged_argv_and_says_so() {
     let rig = Rig::new("disclosed");
@@ -665,7 +685,7 @@ fn without_a_bun_omp_starts_as_it_is_and_a_projects_env_file_cannot_set_what_onl
 }
 
 #[test]
-fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too() {
+fn the_sandbox_hides_the_token_files_of_the_data_folders_one_written_during_the_attach_too() {
     for (label, run) in RUNS {
         let mut rig = Rig::new("hidden");
         rig.sandbox = Ok(bwrap());
@@ -676,7 +696,7 @@ fn the_sandbox_hides_every_engines_token_file_one_of_an_engine_just_started_too(
         for file in [&running, &other] {
             std::fs::write(file, "{}").expect("file");
         }
-        // A headless engine publishes its file while the session attaches.
+        // An engine from before ADR-R014 publishes its file while the session attaches.
         let started = omp.join("engine-discovery-4318.json");
         rig.engine = Some((Env::new(), HEADLESS));
         rig.published = Some(started.clone());
@@ -1096,6 +1116,56 @@ const HEADLESS: EngineKind = EngineKind {
     creator: false,
     code_graph: false,
 };
+
+#[test]
+fn the_lines_about_the_engine_are_said_only_by_a_start_that_is_decided() {
+    const SAID: &str = "[lucid] engine unavailable (x); starting without engine-backed tools\n";
+    const NOTICE: &str = "[lucid] engine is headless: browser and request_secret tools are off\n";
+    let rig = |name: &str| {
+        let mut rig = Rig::new(name);
+        rig.said = SAID;
+        rig.engine = Some((Env::new(), HEADLESS));
+        rig
+    };
+    let silent = |err: &str| {
+        assert!(!err.contains(SAID) && !err.contains(NOTICE), "{err}");
+    };
+
+    let started = rig("lines-started");
+    let (code, err) = started.session(&[], &[]);
+    let line = sandbox_disclosure(host_platform());
+    assert_eq!((code, err), (0, format!("{SAID}{NOTICE}[lucid] {line}\n")));
+    let mut contained = rig("lines-contained");
+    contained.sandbox = Ok(bwrap());
+    contained.proxy = Some(SandboxProxy {
+        http_proxy_url: "http://127.0.0.1:4321".to_owned(),
+        resolv_conf_path: None,
+    });
+    assert_eq!(contained.session(&[], &[]), (0, format!("{SAID}{NOTICE}")));
+
+    // The sandbox refuses.
+    let mut refused = rig("lines-refused");
+    refused.sandbox = Err(REFUSED.to_owned());
+    let (code, err) = refused.session(&[], &[]);
+    assert_eq!((code, refused.started()), (1, 0));
+    silent(&err);
+    // The start folder cannot be made.
+    let no_folder = rig("lines-no-folder");
+    std::fs::write(no_folder.scratch.join("data"), "").expect("a file where the folder goes");
+    let (code, err) = no_folder.session(&[], &[]);
+    assert_eq!((code, no_folder.started()), (1, 0));
+    silent(&err);
+    // A protecting part is missing.
+    let part = rig("lines-part").with_repo(&[
+        "security_extension.ts",
+        "cache_config.yml",
+        "browser_approval.yml",
+        "session_config.yml",
+    ]);
+    let (code, err) = part.session(&[], &[]);
+    assert_eq!((code, part.started()), (1, 0));
+    silent(&err);
+}
 
 #[test]
 fn no_engine_keeps_the_argv_and_the_environment() {

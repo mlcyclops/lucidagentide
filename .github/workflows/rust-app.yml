@@ -37,6 +37,9 @@ on:
       - "desktop/engine_owners.ts"
       - "desktop/internal_routes.ts"
       - "tools/port_drift*.ts"
+      # The sandbox of both launchers, run for real by the step "omp inside the sandbox".
+      - "harness/runs/sandbox_*.ts"
+      - "desktop/engine_discovery.ts"
       - ".github/workflows/rust-app.yml"
   workflow_dispatch:
 
@@ -170,7 +173,7 @@ jobs:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           bun install --frozen-lockfile --ignore-scripts
-          bun test harness/runs/sandbox_omp_daemon.test.ts
+          bun test harness/runs/sandbox_omp_daemon.test.ts harness/runs/sandbox_engine_files.test.ts
       # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
       # do the vault's tests of the lock, which holds the start of its owner.
       # Everything is built by then: this only starts the test programs again.
