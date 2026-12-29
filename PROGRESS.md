@@ -7298,3 +7298,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** P-COMPOSER.COMPACT: Button drawers keep Main usable in a half-screen split, with a 420 × 340 minimum and 12px desktop / 8px compact side gutters.
 - **stubbed:** nothing.
 - **next:** include compact Main in the next desktop build.
+
+## Release cut: v2.8.3 (stable)
+- **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
+- **stubbed:** nothing in the desktop layout.
+- **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.
