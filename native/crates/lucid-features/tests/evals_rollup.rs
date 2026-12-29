@@ -9,7 +9,7 @@ use lucid_features::evals::metrics::{
 };
 use lucid_features::evals::rollup::{
     ApiLatencyCall, EvalLedger, EvalMetricsSample, Hours, IngestStats, LatencyLedger,
-    LatencyMetric, Period, Turns, Window, aggregate_eval_metrics, record_eval_metrics,
+    LatencyMetric, Period, Tiers, Turns, Window, aggregate_eval_metrics, record_eval_metrics,
     render_eval_metrics_markdown, rollup_latency, rollup_markdown,
 };
 use serde_json::json;
@@ -28,14 +28,28 @@ fn sample(run_id: &str) -> EvalMetricsSample {
         context_efficiency: Some(6.8),
         tool_fail_rate: Some(10.0),
         wasted_tokens_est: Some(300.0),
-        tiers: json!({
-            "churnPct": "proxy", "tokensPerNetLoc": "proxy", "tokensPerCleanLoc": "needs_signal",
-            "contextEfficiency": "direct", "toolFailRate": "direct", "wastedTokensEst": "proxy",
-            "testPassRate": "needs_signal", "specConformance": "needs_signal",
-            "predictedAcceptance": "needs_signal", "tokensPerQualityFeat": "needs_signal",
-        }),
+        tiers: tiers(&[
+            ("churnPct", "proxy"),
+            ("tokensPerNetLoc", "proxy"),
+            ("tokensPerCleanLoc", "needs_signal"),
+            ("contextEfficiency", "direct"),
+            ("toolFailRate", "direct"),
+            ("wastedTokensEst", "proxy"),
+            ("testPassRate", "needs_signal"),
+            ("specConformance", "needs_signal"),
+            ("predictedAcceptance", "needs_signal"),
+            ("tokensPerQualityFeat", "needs_signal"),
+        ]),
         ..EvalMetricsSample::default()
     }
+}
+
+fn tiers(list: &[(&str, &str)]) -> Tiers {
+    let mut tiers = Tiers::default();
+    for (metric, tier) in list {
+        tiers.set(metric, tier);
+    }
+    tiers
 }
 
 #[test]
@@ -65,7 +79,7 @@ fn aggregates_per_model_mean_total_and_run_count() {
 fn a_metric_is_averaged_only_over_runs_that_had_it() {
     let mut with_tests = sample("b");
     with_tests.test_pass_rate = Some(100.0);
-    with_tests.tiers["testPassRate"] = json!("direct");
+    with_tests.tiers.set("testPassRate", "direct");
     let rows = [sample("a"), with_tests];
     let models = aggregate_eval_metrics(&rows);
     let agg = models[0].metric("testPassRate").expect("a metric");
@@ -179,9 +193,9 @@ fn a_sample_keeps_values_and_tiers_and_a_missing_signal_is_null() {
     assert_eq!(s.tool_fail_rate, Some(10.0));
     assert_eq!(s.test_pass_rate, None);
     assert_eq!(s.spec_conformance, None);
-    assert_eq!(s.tiers["toolFailRate"], "direct");
-    assert_eq!(s.tiers["testPassRate"], "needs_signal");
-    assert_eq!(s.tiers["specConformance"], "needs_signal");
+    assert_eq!(s.tiers.get("toolFailRate"), Some("direct"));
+    assert_eq!(s.tiers.get("testPassRate"), Some("needs_signal"));
+    assert_eq!(s.tiers.get("specConformance"), Some("needs_signal"));
 }
 
 #[test]
@@ -202,8 +216,8 @@ fn null_survives_the_round_trip_and_tiers_restore() {
     assert_eq!(r.ts, T0);
     assert_eq!((r.test_pass_rate, r.spec_conformance), (None, None));
     assert_eq!(r.net_loc, 55.0);
-    assert_eq!(r.tiers["testPassRate"], "needs_signal");
-    assert_eq!(r.tiers["toolFailRate"], "direct");
+    assert_eq!(r.tiers.get("testPassRate"), Some("needs_signal"));
+    assert_eq!(r.tiers.get("toolFailRate"), Some("direct"));
 }
 
 #[test]
@@ -211,9 +225,9 @@ fn a_run_with_signals_stores_real_values_and_tiers() {
     let (ledger, _) = evals(&[line(&run_full(), T0)]);
     let r = ledger.rows(Window::default())[0];
     assert_eq!(r.test_pass_rate, Some(100.0));
-    assert_eq!(r.tiers["testPassRate"], "direct");
+    assert_eq!(r.tiers.get("testPassRate"), Some("direct"));
     assert_eq!(r.spec_conformance, Some(100.0));
-    assert_eq!(r.tiers["specConformance"], "proxy");
+    assert_eq!(r.tiers.get("specConformance"), Some("proxy"));
 }
 
 #[test]
@@ -428,7 +442,7 @@ fn records_a_flattened_sample_with_values_and_tiers() {
         record_eval_metrics(&compute(&run_no_signals()), 1_000, &dir.ledger()).expect("recorded");
     assert_eq!((s.run_id.as_str(), s.ts, s.net_loc), ("run-a", 1_000, 55.0));
     assert_eq!(s.test_pass_rate, None);
-    assert_eq!(s.tiers["toolFailRate"], "direct");
+    assert_eq!(s.tiers.get("toolFailRate"), Some("direct"));
     assert_eq!(dir.lines(), [s.to_line()]);
 }
 

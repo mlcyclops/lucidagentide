@@ -13,14 +13,32 @@ pub mod metrics;
 pub mod report;
 pub mod rollup;
 
-use lucid_session::util::{js_num, js_number, js_string, js_trim};
-use serde_json::Value;
+use std::collections::HashMap;
 
-/// `Number(v)`. An array goes through its text first, where a `null` in it is empty.
-fn number_of(v: &Value) -> f64 {
-    match v {
-        Value::Array(_) => js_number(&Value::from(js_string(v))),
-        _ => js_number(v),
+use lucid_session::util::{js_num, js_trim};
+
+/// Values under text keys, in the order each key first came, as a JavaScript `Map` holds them.
+struct Keyed<'a, T> {
+    at: HashMap<&'a str, usize>,
+    entries: Vec<(&'a str, T)>,
+}
+
+impl<'a, T> Keyed<'a, T> {
+    fn new() -> Self {
+        Self {
+            at: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// The value of `key`, added with `make` when the key is new.
+    fn entry(&mut self, key: &'a str, make: impl FnOnce() -> T) -> &mut T {
+        let Self { at, entries } = self;
+        let i = *at.entry(key).or_insert_with(|| {
+            entries.push((key, make()));
+            entries.len() - 1
+        });
+        &mut entries[i].1
     }
 }
 
@@ -32,6 +50,15 @@ fn js_round(x: f64) -> f64 {
 
 fn round1(x: f64) -> f64 {
     js_round(x * 10.0) / 10.0
+}
+
+/// A duration: seconds from 1000 ms up.
+fn fmt_ms(ms: f64) -> String {
+    if ms >= 1000.0 {
+        format!("{}s", js_num(round1(ms / 1000.0)))
+    } else {
+        format!("{}ms", js_num(ms))
+    }
 }
 
 /// A count in thousands from 1000 up.

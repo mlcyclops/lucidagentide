@@ -247,7 +247,8 @@ The evaluation report and its rollup, in `src/evals/`. Its tests are `tests/eval
 - `ORDER BY ts` leaves rows of equal time in no fixed order in `DuckDB`. Here they keep their position in the ledger.
 - A ledger line or request body that `serde_json` cannot hold (a number past a double such as `1e999`, nesting past 127) is left out, or the request refused; `JSON.parse` reads `Infinity`.
 - A lone surrogate in a request body or a model name becomes U+FFFD (the TS report file gets the same on disk). Two file paths that differ only there merge.
-- A body with its own `toString` key where text or a number is expected is read as `[object Object]`; the TS route throws.
+- A value with its own `toString` key where text or a number is read is taken as `[object Object]`: in a request body, where the TS route throws, and in a row's `tiers`, where the TS rollup throws. In `tokensIn`, `tokensOut` and `costUsd` such an object leaves the row out in both; a list that holds one (`costUsd:[{"toString":1}]`) is stored here and left out by the TS.
+- Of a row's `tiers` only the ten stored metrics are kept, as the text the report shows. A key repeated inside `tiers` whose earlier value holds half a surrogate pair leaves the row out; `JSON.parse` keeps the later value.
 - Functions take the ledger texts, the body and the time. The route saves the report and holds the ledger paths. A ledger file is read as UTF-8 with replacement, as `readFileSync` does, by the caller.
 - `subagents` of a turn and `periodStart` of a latency rollup are not carried: nothing shows them. `rollupLatency`'s zone is always `America/New_York`; New York's offset comes from `jiff` (new dependency, already in the workspace).
 - The `latency_rollup` view and the table readers' `Db` are not ported.

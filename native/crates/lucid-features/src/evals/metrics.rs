@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use lucid_session::util::{cmp_utf16, js_num, js_trim};
 use regex::Regex;
 
-use super::{ascii, js_round, ktok, round1};
+use super::{Keyed, ascii, js_round, ktok, round1};
 
 /// How strong the evidence behind a metric is. Stored in the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,8 +382,8 @@ fn signals(run: &RunRecord) -> Signals {
 /// Named rows come first, then by calls, then by name.
 #[must_use]
 pub fn tool_breakdown(run: &RunRecord) -> Vec<ToolStat> {
+    #[derive(Default)]
     struct Group<'a> {
-        label: &'a str,
         kind: Option<&'a str>,
         calls: u32,
         failures: u32,
@@ -391,32 +391,12 @@ pub fn tool_breakdown(run: &RunRecord) -> Vec<ToolStat> {
         detail: Option<&'a str>,
         ok_known: bool,
     }
-    // ponytail: linear lookup, a run uses few distinct tools.
-    fn group<'g, 'a>(groups: &'g mut Vec<Group<'a>>, label: &'a str) -> &'g mut Group<'a> {
-        let at = groups
-            .iter()
-            .position(|g| g.label == label)
-            .unwrap_or_else(|| {
-                groups.push(Group {
-                    label,
-                    kind: None,
-                    calls: 0,
-                    failures: 0,
-                    ms: Vec::new(),
-                    detail: None,
-                    ok_known: false,
-                });
-                groups.len() - 1
-            });
-        &mut groups[at]
-    }
-
-    let mut groups = Vec::new();
+    let mut groups: Keyed<'_, Group<'_>> = Keyed::new();
     for t in &run.tools {
         let label = trimmed(t.name.as_deref())
             .or_else(|| trimmed(t.kind.as_deref()))
             .unwrap_or("unknown");
-        let g = group(&mut groups, label);
+        let g = groups.entry(label, Group::default);
         g.calls += 1;
         g.kind = g.kind.or_else(|| trimmed(t.kind.as_deref()));
         g.detail = g.detail.or_else(|| trimmed(t.detail.as_deref()));
@@ -426,32 +406,27 @@ pub fn tool_breakdown(run: &RunRecord) -> Vec<ToolStat> {
         }
         g.ms.extend(t.duration_ms.filter(|ms| ms.is_finite() && *ms >= 0.0));
     }
-    let mut listed: Vec<(&str, u32)> = Vec::new();
+    let mut listed: Keyed<'_, u32> = Keyed::new();
     for f in &run.tool_failures {
         let tool = trimmed(Some(&f.tool)).unwrap_or("unknown");
-        match listed.iter_mut().find(|(t, _)| *t == tool) {
-            Some((_, n)) => *n += 1,
-            None => listed.push((tool, 1)),
-        }
+        *listed.entry(tool, || 0) += 1;
     }
-    for (tool, n) in listed {
-        if groups.iter().any(|g| g.label == tool) {
-            let known = group(&mut groups, tool);
-            if !known.ok_known {
-                known.failures = known.calls.min(n);
-            }
-        } else {
+    for (tool, n) in listed.entries {
+        let group = groups.entry(tool, Group::default);
+        if group.calls == 0 {
             // A failure is a call we know of.
-            let fresh = group(&mut groups, tool);
-            fresh.calls = n;
-            fresh.failures = n;
+            group.calls = n;
+            group.failures = n;
+        } else if !group.ok_known {
+            group.failures = group.calls.min(n);
         }
     }
 
     let mut stats: Vec<ToolStat> = groups
+        .entries
         .into_iter()
-        .map(|g| ToolStat {
-            label: g.label.to_owned(),
+        .map(|(label, g)| ToolStat {
+            label: label.to_owned(),
             kind: g.kind.map(str::to_owned),
             calls: g.calls,
             failures: g.failures.min(g.calls),

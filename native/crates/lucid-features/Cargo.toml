@@ -24,7 +24,7 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 rusqlite.workspace = true
 regex = "1"
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 uuid.workspace = true
 
 [lints]

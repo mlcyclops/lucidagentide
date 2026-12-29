@@ -9,17 +9,19 @@
 //! memory. A line is left out where `DuckDB` would refuse it, and the first of two lines with one id wins. Rows of
 //! equal time keep their ledger order.
 
-use std::collections::HashSet;
+use std::borrow::{Borrow, Cow};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use lucid_session::util::{js_num, js_string, js_trim, truthy};
-use serde::Deserialize;
+use lucid_session::util::{js_num, js_number, js_string, js_trim, truthy};
+use serde::de::{Deserialize, Deserializer, Visitor};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::metrics::{EvalMetrics, MetricTier};
-use super::{js_round, ktok, number_of, round1, row, xychart};
+use super::{Keyed, fmt_ms, js_round, ktok, round1, row, xychart};
 
 // ── the metrics ledger ───────────────────────────────────────────────────────
 
@@ -44,8 +46,54 @@ pub struct EvalMetricsSample {
     pub spec_conformance: Option<f64>,
     pub predicted_acceptance: Option<f64>,
     pub tokens_per_quality_feat: Option<f64>,
-    /// Metric name to evidence tier.
-    pub tiers: Value,
+    /// The evidence behind each metric.
+    pub tiers: Tiers,
+}
+
+/// The evidence tier of each stored metric, by its ledger name. Other names in a row's `tiers` are not kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tiers([Option<Cow<'static, str>>; 10]);
+
+impl Tiers {
+    fn column(metric: &str) -> Option<usize> {
+        COLUMNS.iter().position(|&(key, _)| key == metric)
+    }
+
+    /// The tier of a metric such as `toolFailRate`.
+    #[must_use]
+    pub fn get(&self, metric: &str) -> Option<&str> {
+        self.0.get(Self::column(metric)?)?.as_deref()
+    }
+
+    /// Sets the tier of a metric; a name the ledger has no column for is ignored.
+    pub fn set(&mut self, metric: &str, tier: &str) {
+        if let Some(slot) = Self::column(metric).and_then(|i| self.0.get_mut(i)) {
+            *slot = Some(tier_text(tier.to_owned()));
+        }
+    }
+
+    /// The tiers of a line's `tiers` value: what JavaScript counts as true, as the text the report shows.
+    fn read(tiers: &Value) -> Self {
+        Self(COLUMNS.map(|(key, _)| {
+            tiers
+                .get(key)
+                .filter(|t| truthy(t))
+                .map(|t| tier_text(js_string(t)))
+        }))
+    }
+}
+
+/// The usual tiers need no allocation per row.
+fn tier_text(text: String) -> Cow<'static, str> {
+    [
+        MetricTier::Direct,
+        MetricTier::Proxy,
+        MetricTier::NeedsSignal,
+    ]
+    .into_iter()
+    .map(MetricTier::as_str)
+    .find(|known| *known == text)
+    .map_or(Cow::Owned(text), Cow::Borrowed)
 }
 
 /// The stored metrics, in the order of the line and of the report.
@@ -81,11 +129,6 @@ impl EvalMetricsSample {
             &m.predicted_acceptance,
             &m.tokens_per_quality_feature,
         ];
-        let tiers = COLUMNS
-            .iter()
-            .zip(metrics)
-            .map(|(&(key, _), m)| (key.to_owned(), Value::from(MetricTier::as_str(m.tier))))
-            .collect();
         let mut sample = Self {
             run_id: m.run_id.clone(),
             model: m.model.clone(),
@@ -93,7 +136,7 @@ impl EvalMetricsSample {
             gross_add: m.gross_add,
             gross_del: m.gross_del,
             net_loc: m.net_loc,
-            tiers: Value::Object(tiers),
+            tiers: Tiers(metrics.map(|m| Some(Cow::Borrowed(m.tier.as_str())))),
             ..Self::default()
         };
         sample.set_values(metrics.map(|m| m.value));
@@ -131,12 +174,7 @@ impl EvalMetricsSample {
         ] = values;
     }
 
-    /// The tier of a metric, when the line names one that JavaScript counts as true.
-    fn tier(&self, key: &str) -> Option<&Value> {
-        self.tiers.get(key).filter(|t| truthy(t))
-    }
-
-    /// The ledger line without its newline, byte for byte what `JSON.stringify` writes.
+    /// The ledger line without its newline. For a scored run it is byte for byte what `JSON.stringify` writes.
     #[must_use]
     pub fn to_line(&self) -> String {
         let mut out = String::from("{\"runId\":");
@@ -157,9 +195,20 @@ impl EvalMetricsSample {
             out.push_str("\":");
             write_number(&mut out, value);
         }
-        out.push_str(",\"tiers\":");
-        write_value(&mut out, &self.tiers);
-        out.push('}');
+        out.push_str(",\"tiers\":{");
+        let tiers = COLUMNS
+            .iter()
+            .zip(&self.tiers.0)
+            .filter_map(|(&(key, _), tier)| Some((key, tier.as_deref()?)));
+        for (i, (key, tier)) in tiers.enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_text(&mut out, key);
+            out.push(':');
+            write_text(&mut out, tier);
+        }
+        out.push_str("}}");
         out
     }
 }
@@ -172,38 +221,6 @@ fn write_number(out: &mut String, n: Option<f64>) {
     match n.filter(|n| n.is_finite()) {
         Some(n) => out.push_str(&js_num(n)),
         None => out.push_str("null"),
-    }
-}
-
-/// `JSON.stringify` of a parsed value: numbers as JavaScript prints them.
-fn write_value(out: &mut String, v: &Value) {
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => write_number(out, n.as_f64()),
-        Value::String(s) => write_text(out, s),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_value(out, item);
-            }
-            out.push(']');
-        }
-        Value::Object(fields) => {
-            out.push('{');
-            for (i, (key, item)) in fields.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_text(out, key);
-                out.push(':');
-                write_value(out, item);
-            }
-            out.push('}');
-        }
     }
 }
 
@@ -313,15 +330,45 @@ fn metric_columns(v: &Value) -> Option<[Option<f64>; 10]> {
     Some(values)
 }
 
-/// Whether the line's `tiers` hold half a surrogate pair, which `DuckDB` refuses as JSON.
-fn broken_tiers(line: &str) -> bool {
-    #[derive(Deserialize)]
-    struct Tiers {
-        #[serde(rename = "tiers")]
-        _tiers: Value,
+/// A key of a JSON object, which may hold half a surrogate pair.
+#[derive(PartialEq, Eq, Hash)]
+struct Key(Vec<u8>);
+
+impl Borrow<[u8]> for Key {
+    fn borrow(&self) -> &[u8] {
+        &self.0
     }
-    // A strict parse reads half a pair only where it skips, so it fails for one inside `tiers` alone.
-    serde_json::from_str::<Tiers>(line).is_err()
+}
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl Visitor<'_> for Bytes {
+            type Value = Key;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a key")
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Key, E> {
+                Ok(Key(bytes.to_vec()))
+            }
+        }
+        deserializer.deserialize_bytes(Bytes)
+    }
+}
+
+/// Whether the line's `tiers` hold half a surrogate pair, which `DuckDB` refuses as JSON. The rest of the line
+/// may hold one. Of several `tiers` the last counts.
+fn broken_tiers(line: &str) -> bool {
+    // Only an escape of this form can spell half a pair.
+    if !(line.contains("\\ud") || line.contains("\\uD")) {
+        return false;
+    }
+    serde_json::from_str::<HashMap<Key, &RawValue>>(line)
+        .ok()
+        .and_then(|fields| fields.get(b"tiers".as_slice()).copied())
+        .is_some_and(|tiers| serde_json::from_str::<Value>(tiers.get()).is_err())
 }
 
 fn eval_row(line: &str, v: &Value) -> Option<EvalMetricsSample> {
@@ -335,7 +382,7 @@ fn eval_row(line: &str, v: &Value) -> Option<EvalMetricsSample> {
         gross_add: count("grossAdd")?,
         gross_del: count("grossDel")?,
         net_loc: count("netLoc")?,
-        tiers: tiers.clone(),
+        tiers: Tiers::read(tiers),
         ..EvalMetricsSample::default()
     };
     sample.set_values(metric_columns(v)?);
@@ -413,7 +460,7 @@ pub struct ApiLatencyCall {
 fn coerced(v: &Value) -> Option<f64> {
     match v {
         Value::Object(o) if o.contains_key("toString") => None,
-        _ => Some(number_of(v)),
+        _ => Some(js_number(v)),
     }
 }
 
@@ -534,22 +581,21 @@ fn mean(values: &[f64]) -> Option<f64> {
 }
 
 fn aggregate_one(rows: &[&EvalMetricsSample], column: usize) -> MetricAgg {
-    let key = COLUMNS[column].0;
     let mut values = Vec::new();
     let mut tier = None;
     for r in rows {
         if let Some(v) = r.values()[column] {
             values.push(v);
-            tier = r.tier(key).or(tier);
+            tier = r.tiers.0[column].as_deref().or(tier);
         }
     }
     if values.is_empty() {
-        tier = rows.iter().find_map(|r| r.tier(key));
+        tier = rows.iter().find_map(|r| r.tiers.0[column].as_deref());
     }
     MetricAgg {
         mean: mean(&values),
         n: values.len(),
-        tier: tier.map_or_else(|| "needs_signal".to_owned(), js_string),
+        tier: tier.unwrap_or("needs_signal").to_owned(),
     }
 }
 
@@ -558,14 +604,11 @@ fn aggregate_one(rows: &[&EvalMetricsSample], column: usize) -> MetricAgg {
 pub fn aggregate_eval_metrics<'a>(
     rows: impl IntoIterator<Item = &'a EvalMetricsSample>,
 ) -> Vec<ModelEvalRollup> {
-    // ponytail: linear lookup, a ledger holds few models.
-    let mut models: Vec<(&str, Vec<&EvalMetricsSample>)> = Vec::new();
+    let mut by_model: Keyed<'_, Vec<&EvalMetricsSample>> = Keyed::new();
     for r in rows {
-        match models.iter_mut().find(|(m, _)| *m == r.model) {
-            Some((_, runs)) => runs.push(r),
-            None => models.push((&r.model, vec![r])),
-        }
+        by_model.entry(&r.model, Vec::new).push(r);
     }
+    let mut models = by_model.entries;
     models.sort_by_key(|(_, runs)| std::cmp::Reverse(runs.len()));
     models
         .into_iter()
@@ -787,13 +830,12 @@ pub fn rollup_latency<'a>(
     metric: LatencyMetric,
     hours: Hours,
 ) -> LatencyRollup {
-    struct Times<'a> {
-        model: &'a str,
+    #[derive(Default)]
+    struct Times {
         all: Vec<f64>,
-        by_hour: std::collections::BTreeMap<u8, Vec<f64>>,
+        by_hour: BTreeMap<u8, Vec<f64>>,
     }
-    // ponytail: linear lookup, a ledger holds few models.
-    let mut models: Vec<Times<'_>> = Vec::new();
+    let mut by_model: Keyed<'_, Times> = Keyed::new();
     for c in calls {
         let (hour, business) = hour_et(c.ts);
         if hours == Hours::Business && !business {
@@ -803,26 +845,17 @@ pub fn rollup_latency<'a>(
             LatencyMetric::Ttft => c.ttft_ms,
             LatencyMetric::Total => c.total_ms,
         };
-        let at = models
-            .iter()
-            .position(|m| m.model == c.model)
-            .unwrap_or_else(|| {
-                models.push(Times {
-                    model: &c.model,
-                    all: Vec::new(),
-                    by_hour: std::collections::BTreeMap::new(),
-                });
-                models.len() - 1
-            });
-        models[at].all.push(v);
-        models[at].by_hour.entry(hour).or_default().push(v);
+        let times = by_model.entry(&c.model, Times::default);
+        times.all.push(v);
+        times.by_hour.entry(hour).or_default().push(v);
     }
-    models.sort_by_key(|m| std::cmp::Reverse(m.all.len()));
+    let mut models = by_model.entries;
+    models.sort_by_key(|(_, m)| std::cmp::Reverse(m.all.len()));
     let at = |times: &[f64], p: f64| js_round(percentile(times, p));
     let models = models
         .into_iter()
-        .map(|m| ModelLatency {
-            model: m.model.to_owned(),
+        .map(|(model, m)| ModelLatency {
+            model: model.to_owned(),
             calls: m.all.len(),
             p50: at(&m.all, 50.0),
             p95: at(&m.all, 95.0),
@@ -878,11 +911,16 @@ pub fn compare_rollup(
             0.0
         }
     };
+    let before: HashMap<&str, &ModelLatency> = previous
+        .iter()
+        .flat_map(|r| &r.models)
+        .map(|p| (p.model.as_str(), p))
+        .collect();
     current
         .models
         .iter()
         .map(|m| {
-            let p = previous.and_then(|r| r.models.iter().find(|p| p.model == m.model));
+            let p = before.get(m.model.as_str());
             LatencyDelta {
                 model: m.model.clone(),
                 p50: m.p50,
@@ -894,14 +932,6 @@ pub fn compare_rollup(
             }
         })
         .collect()
-}
-
-fn fmt_ms(ms: f64) -> String {
-    if ms >= 1000.0 {
-        format!("{}s", js_num(round1(ms / 1000.0)))
-    } else {
-        format!("{}ms", js_num(ms))
-    }
 }
 
 /// The rollup as markdown: a chart of the median by hour per model, and a comparison when there is a period

@@ -38,7 +38,9 @@ const route = new Function(`const Date = { now: () => ${NOW} };\n${transpile(`fu
 
 const TEXTS = ["", "  ", "app.ts", "src/a.ts", "a|b\"c", "x\u00d7y\u2014z", "\ud83d\ude00 face", "line\nbreak", "bun test harness/", "cargo clippy", "npm run test", "tsc", "lint", "BUN TEST", "xbun test", "bun tests", "\u017fomething", "z".repeat(90), "deep/er/" + "n".repeat(40) + ".rs", "\ufeff\u00a0x\u0085", "trailing/"];
 const ANY: unknown[] = [null, true, false, 0, 1, 7, 2.5, -3, 0.049, 12.35, 1e21, 1e-7, 2147483648, "", "  ", "12", " 0x1A ", "1e3", "abc", "Infinity", "-5", [], [1], [null], ["3"], [1, 2], {}, { a: 1 }];
-const num = (): unknown => chance(85) ? pick([0, 1, 3, 10, 63, 140, 999, 1000, 1049, 1050, 2400, 16300, 200000, 1234567]) : pick(ANY);
+// Every spelling of a number that `Number()` reads, and near misses.
+const PREFIXED: unknown[] = ["0b101", "0B11", "0o17", "0O7", "0x+5", "0X1F", "0x", "0b2", "+0x1", "-0b1", " 0b1 ", "0x" + "f".repeat(20), "0x20000000000001", ["0b11"], [["0o7"]]];
+const num = (): unknown => chance(82) ? pick([0, 1, 3, 10, 63, 140, 999, 1000, 1049, 1050, 2400, 16300, 200000, 1234567]) : chance(75) ? pick(ANY) : pick(PREFIXED);
 const text = (): unknown => chance(80) ? pick(TEXTS) : pick(ANY);
 const put = (o: Record<string, unknown>, key: string, percent: number, value: () => unknown): void => { if (chance(percent)) o[key] = value(); };
 
@@ -73,8 +75,14 @@ function body(): unknown {
 }
 
 const line = (turn: ObservedTurn): string => JSON.stringify(evalMetricsToSample(evalMetricsForTurn(turn), NOW));
-const requests = Array.from({ length: 40 }, () => {
-  const text = JSON.stringify(chance(4) ? pick([[], 3, "x"]) : body());
+// Many distinct names, each more than once, so the order of first appearance shows.
+const manyNames = {
+  runId: "many", model: "m",
+  tools: Array.from({ length: 90 }, (_, i) => ({ name: `tool-${(i * 7) % 40}`, path: `dir/${(i * 11) % 50}.ts`, add: i, del: i % 3 })),
+  failures: Array.from({ length: 30 }, (_, i) => ({ tool: `tool-${(i * 13) % 55}`, reason: "r" })),
+};
+const requests = Array.from({ length: 40 }, (_, i) => {
+  const text = JSON.stringify(i === 0 ? manyNames : chance(4) ? pick([[], 3, "x"]) : body());
   const turn = route(JSON.parse(text));
   const { title, markdown } = renderTurnEvalReport(turn);
   return { body: text, title, markdown, line: line(turn) };
@@ -166,7 +174,10 @@ function metricsLine(ids: string[]): string {
     s.tiers = Object.fromEntries(VALUES.filter(() => chance(90)).map((k) => [k, chance(92) ? pick(["direct", "proxy", "needs_signal"]) : pick(["", 0, null, 5, true, [1, null, "a"], { b: 1 }, "@pair", 1e300])]));
     if (chance(4)) s.tiers = pick([[1, 2], [], {}, "x", null, { churnPct: "@sur" }, { "@sur": 1 }]);
   }
-  return wrap(raw(JSON.stringify(s)));
+  let out = raw(JSON.stringify(s));
+  // Half a surrogate pair outside `tiers`, and a field written twice: the last one counts.
+  if (chance(10)) out = out.slice(0, -1) + "," + pick(['"x\\ud800":1', '"note":"\\udc00"', '"tiers":{"churnPct":"direct"}', '"tiers":{"churnPct":"a\\ud800"}', '"tiers":{"\\udc00":1}', '"tiers":null', '"ti\\u0065rs":[]']) + "}";
+  return wrap(out);
 }
 
 function latencyLine(ids: string[]): string {
@@ -183,9 +194,9 @@ function latencyLine(ids: string[]): string {
   };
   if (chance(6)) s[pick(["ttftMs", "totalMs"])] = pick([-5, -3e9, 3e9, 2147483647, "1", null]);
   if (chance(3)) s.ok = pick(["yes", 1, null]);
-  put(s, "tokensIn", 25, () => chance(70) ? 4000 : pick([null, "12", "", "abc", 3e9, 2.9, [], [null], [1, 2], {}, true]));
-  put(s, "tokensOut", 25, () => chance(70) ? 500 : pick(["x", -2147483649, ["7"], { toString: 1 }]));
-  put(s, "costUsd", 25, () => chance(70) ? 0.5 : pick([null, "abc", 1e20, 1e19, 2147483648, {}, { toString: 1 }, "@negzero"]));
+  put(s, "tokensIn", 25, () => chance(60) ? 4000 : chance(50) ? pick(PREFIXED) : pick([null, "12", "", "abc", 3e9, 2.9, [], [null], [1, 2], {}, true]));
+  put(s, "tokensOut", 25, () => chance(70) ? 500 : pick(["x", -2147483649, ["7"], { toString: 1 }, "0b1", "0x+5"]));
+  put(s, "costUsd", 25, () => chance(70) ? 0.5 : pick([null, "abc", 1e20, 1e19, 2147483648, {}, { toString: 1 }, "@negzero", "0x" + "f".repeat(17), "0o17"]));
   put(s, "sessionId", 25, () => chance(70) ? "s1" : pick([null, 5, 5.5, true, 1e20, {}, [], ["a"]]));
   return wrap(raw(JSON.stringify(s)));
 }
@@ -193,12 +204,16 @@ function latencyLine(ids: string[]): string {
 const scratch = mkdtempSync(join(tmpdir(), "lucid-evals-fixture-"));
 const ledgers: unknown[] = [];
 try {
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i <= 30; i++) {
     const evalIds: string[] = [], latencyIds: string[] = [];
     const many_ = (make: (ids: string[]) => string, ids: string[]): string | null =>
       chance(8) ? null : Array.from({ length: below(16) }, () => make(ids)).join("\n") + (chance(80) ? "\n" : "");
-    const metrics = many_(metricsLine, evalIds);
-    const latency = many_(latencyLine, latencyIds);
+    // The last pair holds many models, each more than once.
+    const crowd = (make: (n: number) => object): string => Array.from({ length: 50 }, (_, n) => JSON.stringify(make(n))).join("\n");
+    const metrics = i < 30 ? many_(metricsLine, evalIds)
+      : crowd((n) => ({ runId: `c${n}`, model: `model-${(n * 7) % 35}`, ts: stamp(), grossAdd: n, grossDel: 0, netLoc: n, tiers: {} }));
+    const latency = i < 30 ? many_(latencyLine, latencyIds)
+      : crowd((n) => ({ id: `c${n}`, model: `model-${(n * 7) % 35}`, ts: Date.UTC(2026, 6, 15, 15) + n, ttftMs: n, totalMs: n, ok: true }));
     const metricsPath = join(scratch, `${i}.metrics.jsonl`), latencyPath = join(scratch, `${i}.latency.jsonl`);
     if (metrics != null) writeFileSync(metricsPath, metrics);
     if (latency != null) writeFileSync(latencyPath, latency);
@@ -213,7 +228,8 @@ try {
       );
       ledgers.push({
         metrics, latency, markdown, metricStats, latencyStats,
-        rows: (await readEvalMetricsRows(db)).map((r) => JSON.stringify(r)),
+        // Of a row's tiers the report reads the known names that are set, as text.
+        rows: (await readEvalMetricsRows(db)).map((r) => JSON.stringify({ ...r, tiers: Object.fromEntries(VALUES.flatMap((k) => r.tiers?.[k] ? [[k, [r.tiers[k]].join()]] : [])) })),
         calls: await readLatencyCalls(db, { includeFailed: true }),
       });
     } finally {
@@ -236,12 +252,14 @@ const hours = [
   ...Array.from({ length: 80 }, () => (below(2_000_000) - 1_000_000) * 3_600_000 + below(3_600_000)),
 ].map((ts) => [ts, hourEt(ts).hour]);
 
-const calls = (): ApiLatencyCall[] => Array.from({ length: below(30) }, () => ({
-  model: pick(["a", "b", "c"]), ts: stamp(), ttftMs: pick([0, 90, 200, 999, 1050, 5600]), totalMs: pick([500, 3000, 12345]), ok: true,
+const FEW = ["a", "b", "c"], MANY = Array.from({ length: 25 }, (_, i) => `model-${i}`);
+const calls = (models: string[]): ApiLatencyCall[] => Array.from({ length: below(30) + (models === MANY ? 40 : 0) }, () => ({
+  model: pick(models), ts: stamp(), ttftMs: pick([0, 90, 200, 999, 1050, 5600]), totalMs: pick([500, 3000, 12345]), ok: true,
 }));
-const comparisons = Array.from({ length: 16 }, () => {
-  const period = pick(["weekly", "monthly"] as const), metric = pick(["ttft", "total"] as const), businessOnly = chance(60);
-  const now = calls(), before = chance(80) ? calls() : null;
+const comparisons = Array.from({ length: 16 }, (_, i) => {
+  const period = pick(["weekly", "monthly"] as const), metric = pick(["ttft", "total"] as const), businessOnly = i > 0 && chance(60);
+  const models = i === 0 ? MANY : FEW;
+  const now = calls(models), before = i === 0 || chance(80) ? calls(models) : null;
   const roll = (c: ApiLatencyCall[]) => rollupLatency(c, { period, periodStart: 0, metric, businessOnly });
   return { period, metric, businessOnly, now, before, markdown: renderLatencyRollupMarkdown(roll(now), before ? roll(before) : undefined) };
 });

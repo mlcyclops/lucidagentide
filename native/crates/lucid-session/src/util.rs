@@ -181,38 +181,71 @@ pub fn js_number(v: &Value) -> f64 {
         Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
         Value::Null => 0.0,
         Value::Bool(b) => f64::from(u8::from(*b)),
-        Value::String(s) => {
-            let t = js_trim(s);
-            if t.is_empty() {
-                0.0
-            } else if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-                #[expect(
-                    clippy::as_conversions,
-                    clippy::cast_precision_loss,
-                    reason = "JS Number() rounds large hex literals to the nearest f64 too"
-                )]
-                let v = u64::from_str_radix(h, 16).map_or(f64::NAN, |x| x as f64);
-                v
-            } else if t
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
-            {
-                t.parse().unwrap_or(f64::NAN)
-            } else if matches!(t, "Infinity" | "+Infinity") {
-                f64::INFINITY
-            } else if t == "-Infinity" {
-                f64::NEG_INFINITY
-            } else {
-                f64::NAN
-            }
-        }
-        Value::Array(a) => match a.len() {
-            0 => 0.0,
-            1 => js_number(&Value::String(js_string(&a[0]))),
-            _ => f64::NAN,
-        },
+        Value::String(s) => text_number(s),
+        // `Number(array)` reads the array's text, in which a null element is empty.
+        Value::Array(_) => text_number(&js_string(v)),
         Value::Object(_) => f64::NAN,
     }
+}
+
+/// `Number(s)` of a string.
+fn text_number(s: &str) -> f64 {
+    let t = js_trim(s);
+    let bits = match t.get(..2) {
+        Some("0x" | "0X") => Some(4),
+        Some("0o" | "0O") => Some(3),
+        Some("0b" | "0B") => Some(1),
+        _ => None,
+    };
+    if let Some(bits) = bits {
+        return radix_number(&t[2..], bits);
+    }
+    match t {
+        "" => 0.0,
+        "Infinity" | "+Infinity" => f64::INFINITY,
+        "-Infinity" => f64::NEG_INFINITY,
+        // The filter keeps out the words Rust reads and JavaScript does not (`inf`, `nan`).
+        _ if t
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E')) =>
+        {
+            t.parse().unwrap_or(f64::NAN)
+        }
+        _ => f64::NAN,
+    }
+}
+
+/// The digits after `0x`, `0o` or `0b`, each `bits` wide, as the nearest f64 (ties to even), however many there
+/// are. NaN for no digit or a wrong one.
+fn radix_number(digits: &str, bits: u32) -> f64 {
+    if digits.is_empty() {
+        return f64::NAN;
+    }
+    // The first 64 significant bits, the power of two they are short by, and whether a later bit is set.
+    let (mut head, mut exponent, mut rest) = (0_u64, 0_i32, false);
+    for c in digits.chars() {
+        let Some(digit) = c.to_digit(1 << bits) else {
+            return f64::NAN;
+        };
+        for shift in (0..bits).rev() {
+            let bit = u64::from(digit >> shift & 1);
+            if head >> 63 == 0 {
+                head = head << 1 | bit;
+            } else {
+                exponent = exponent.saturating_add(1);
+                rest |= bit == 1;
+            }
+        }
+    }
+    // Bits were dropped only from a full head, whose lowest bit is far below the one that decides the rounding:
+    // setting it for them turns a false tie into "round up".
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "u64 to f64 rounds to nearest, ties to even, which is what Number() does"
+    )]
+    let head = (head | u64::from(rest)) as f64;
+    head * 2_f64.powi(exponent)
 }
 
 /// JS truthiness of a JSON value.
@@ -228,7 +261,45 @@ pub fn truthy(v: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::js_num;
+    use super::{js_num, js_number};
+    use serde_json::json;
+
+    #[test]
+    fn strings_and_arrays_read_as_number_does() {
+        let wide = format!("0x{}", "f".repeat(20));
+        for (value, want) in [
+            (json!("0b101"), 5.0),
+            (json!("0B101"), 5.0),
+            (json!("0o17"), 15.0),
+            (json!(" 0X1f\u{feff}"), 31.0),
+            (json!(wide), 1.208_925_819_614_629_2e24),
+            (json!("0x20000000000001"), 9_007_199_254_740_992.0),
+            (json!("0x20000000000003"), 9_007_199_254_740_996.0),
+            (json!(format!("0b1{}", "0".repeat(1100))), f64::INFINITY),
+            (json!("5."), 5.0),
+            (json!(".5"), 0.5),
+            (json!([null]), 0.0),
+            (json!([[["0x10"]]]), 16.0),
+            (json!([]), 0.0),
+        ] {
+            assert_eq!(js_number(&value).to_bits(), want.to_bits(), "{value}");
+        }
+        for value in [
+            json!("0x+5"),
+            json!("0x"),
+            json!("0b2"),
+            json!("+0x1"),
+            json!("-0b1"),
+            json!("e5"),
+            json!("1e"),
+            json!("infinity"),
+            json!([true]),
+            json!([1, 2]),
+            json!({}),
+        ] {
+            assert!(js_number(&value).is_nan(), "{value}");
+        }
+    }
 
     #[test]
     #[expect(

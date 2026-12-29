@@ -5,14 +5,14 @@
 //! `POST /api/eval/report` reads from its body. Pure.
 
 use lucid_base::number::to_fixed;
-use lucid_session::util::{js_num, js_string, js_trim};
+use lucid_session::util::{js_num, js_number, js_string, js_trim};
 use serde_json::Value;
 
 use super::metrics::{
     EvalMetrics, FileChange, FileTouch, Metric, MetricKey, MetricSource, MetricTier, RunRecord,
     Tokens, ToolFailure, ToolRecord, ToolStat, compute, tool_summary_line,
 };
-use super::{ascii, js_round, ktok, number_of, row, xychart};
+use super::{Keyed, ascii, fmt_ms, js_round, ktok, row, xychart};
 
 /// One tool call as the chat window saw it. A write carries a path and a line count.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,7 +60,7 @@ impl ObservedTurn {
         // `Number(x) || 0`
         let number = |key: &str| {
             body.get(key)
-                .map(number_of)
+                .map(js_number)
                 .filter(|n| !n.is_nan())
                 .unwrap_or(0.0)
         };
@@ -77,8 +77,8 @@ impl ObservedTurn {
                 Some(ObservedTool {
                     name: x.get("name")?.as_str()?.to_owned(),
                     path: present(x, "path").map(|v| js_string(&v)),
-                    add: present(x, "add").map(|v| number_of(&v)),
-                    del: present(x, "del").map(|v| number_of(&v)),
+                    add: present(x, "add").map(|v| js_number(&v)),
+                    del: present(x, "del").map(|v| js_number(&v)),
                     ..ObservedTool::default()
                 })
             })
@@ -126,7 +126,8 @@ fn filled(text: Option<&str>) -> Option<String> {
 /// the distinct files count as re-edits.
 #[must_use]
 pub fn build_run_record(turn: &ObservedTurn) -> RunRecord {
-    let mut files: Vec<FileChange> = Vec::new();
+    // Added and removed lines per path.
+    let mut lines: Keyed<'_, (f64, f64)> = Keyed::new();
     let mut writes: usize = 0;
     for x in &turn.tools {
         let Some(path) = x.path.as_deref().filter(|p| !p.is_empty()) else {
@@ -136,24 +137,21 @@ pub fn build_run_record(turn: &ObservedTurn) -> RunRecord {
             continue;
         }
         writes += 1;
-        let add = x.add.map_or(0.0, whole);
-        let del = x.del.map_or(0.0, whole);
-        // ponytail: linear lookup, a turn writes few files.
-        if let Some(file) = files.iter_mut().find(|f| f.path == path) {
-            file.add += add;
-            file.del += del;
-            file.ai_add = Some(file.add);
-            file.ai_del = Some(file.del);
-        } else {
-            files.push(FileChange {
-                path: path.to_owned(),
-                add,
-                del,
-                ai_add: Some(add),
-                ai_del: Some(del),
-            });
-        }
+        let file = lines.entry(path, || (0.0, 0.0));
+        file.0 += x.add.map_or(0.0, whole);
+        file.1 += x.del.map_or(0.0, whole);
     }
+    let files: Vec<FileChange> = lines
+        .entries
+        .into_iter()
+        .map(|(path, (add, del))| FileChange {
+            path: path.to_owned(),
+            add,
+            del,
+            ai_add: Some(add),
+            ai_del: Some(del),
+        })
+        .collect();
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     RunRecord {
         run_id: turn.run_id.clone(),
@@ -310,14 +308,6 @@ fn metric_table(lines: &mut Vec<String>, m: &EvalMetrics, rows: &[(MetricKey, &s
         lines.push(row(&[label, &value, tier.as_str(), source]));
     }
     lines.push(String::new());
-}
-
-fn fmt_ms(ms: f64) -> String {
-    if ms >= 1000.0 {
-        format!("{}s", js_num(super::round1(ms / 1000.0)))
-    } else {
-        format!("{}ms", js_num(ms))
-    }
 }
 
 fn signed(n: f64) -> String {
