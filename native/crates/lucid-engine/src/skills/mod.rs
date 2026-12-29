@@ -159,8 +159,9 @@ pub(crate) enum Answer {
     Status(StatusCode, String),
     /// The request has no route.
     NotFound,
-    /// The route depends on what the TypeScript engine cannot be asked, for this reason. Nothing was changed.
-    EngineDown(String),
+    /// The route depends on what the TypeScript engine was asked and did not say, for this reason. Nothing was
+    /// changed.
+    Unasked(String),
 }
 
 impl Answer {
@@ -318,7 +319,7 @@ impl Skills {
         };
         let answer = route(&routes, body);
         match around.unasked() {
-            Some(why) => Answer::EngineDown(why.to_owned()),
+            Some(why) => Answer::Unasked(why.to_owned()),
             None => answer.into(),
         }
     }

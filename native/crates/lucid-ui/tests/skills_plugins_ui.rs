@@ -611,6 +611,35 @@ fn a_codify_result_shows_after_the_studio_closed() {
     assert_eq!(t.tone, ToastTone::Warn);
 }
 
+/// A draft that got no verdict says why, and is not called flagged: no scan has seen it.
+#[test]
+fn a_draft_that_got_no_answer_says_why() {
+    const DOWN: &str = r#"{"ok":false,"error":"the TypeScript engine is not running: it is starting","code":"engine_down"}"#;
+    for (answer, why) in [
+        (
+            Some(DOWN),
+            "the TypeScript engine is not running: it is starting",
+        ),
+        (
+            None,
+            "engine call failed: no fixture for /api/skill-studio/draft",
+        ),
+    ] {
+        let e = FakeEngine::standard();
+        if let Some(body) = answer {
+            e.on(Method::Post, "/api/skill-studio/draft", body);
+        }
+        let mut h = codify_pending(&e);
+        e.release();
+        h.run();
+        let t = last_toast(&h);
+        assert_eq!(
+            (t.title.as_str(), t.desc.as_str()),
+            ("Not saved: triage-ci", why)
+        );
+    }
+}
+
 #[test]
 fn engine_down_is_honest() {
     let e = FakeEngine::default();

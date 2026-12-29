@@ -48,12 +48,12 @@ enum Msg {
     Remove(String, Option<Value>),
     Analyze(Option<Value>),
     /// A Codify answer for candidate `index` of analysis `run`. `name` is what was sent, so the
-    /// result can be shown after that analysis is gone.
+    /// result can be shown after that analysis is gone. `Err` says why there is no answer.
     Draft {
         run: u64,
         index: usize,
         name: String,
-        reply: Option<Value>,
+        reply: Result<Value, String>,
     },
 }
 
@@ -408,7 +408,7 @@ impl SkillsArea {
                 index,
                 name,
                 reply,
-            } => self.on_draft(run, index, &name, reply.as_ref(), ctx),
+            } => self.on_draft(run, index, &name, reply, ctx),
         }
     }
 
@@ -419,10 +419,12 @@ impl SkillsArea {
         run: u64,
         index: usize,
         name: &str,
-        v: Option<&Value>,
+        reply: Result<Value, String>,
         ctx: &AreaCtx<'_>,
     ) {
-        let ok = v.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true);
+        let ok = reply
+            .as_ref()
+            .is_ok_and(|v| v.get("ok").and_then(Value::as_bool) == Some(true));
         if let Some(Studio {
             body: StudioBody::Candidates(_, cands),
             run: shown,
@@ -444,13 +446,22 @@ impl SkillsArea {
             );
             self.refresh(ctx);
         } else {
-            let reason = v
-                .and_then(|v| v.get("reason"))
-                .and_then(Value::as_str)
-                .unwrap_or("flagged by the scanner - not saved.")
-                .to_owned();
+            // Only what the gate blocked is called flagged, and only an answer can say that it did.
+            let (title, why) = match reply {
+                Ok(v) => {
+                    let why = v.get("reason").and_then(Value::as_str);
+                    let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
+                    let unsaid = if blocked {
+                        "flagged by the scanner - not saved."
+                    } else {
+                        "not saved."
+                    };
+                    (format!("Blocked: {name}"), why.unwrap_or(unsaid).to_owned())
+                }
+                Err(why) => (format!("Not saved: {name}"), why),
+            };
             ctx.toast(
-                ToastOpts::new(format!("Blocked: {name}"), reason)
+                ToastOpts::new(title, why)
                     .tone(ToastTone::Warn)
                     .timeout(3800.0),
             );
@@ -595,7 +606,7 @@ impl SkillsArea {
                 run,
                 index: i,
                 name,
-                reply: data_of(r),
+                reply: answer_of(r),
             },
         );
     }
@@ -609,6 +620,16 @@ fn name_call(path: &str, name: &str) -> EngineCall {
 /// The renderer's `post()`: the envelope's `data`, `None` on any failure.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
     r.ok().and_then(|b| json::envelope_data(&b))
+}
+
+/// [`data_of`] with why there is none: the call's error, or what the engine says in place of data.
+fn answer_of(r: Result<String, EngineError>) -> Result<Value, String> {
+    let body = r.map_err(|e| e.to_string())?;
+    json::envelope_data(&body).ok_or_else(|| {
+        let said = serde_json::from_str::<Value>(&body).ok();
+        said.and_then(|v| v.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "the engine's answer could not be read".to_owned())
+    })
 }
 
 /// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`.

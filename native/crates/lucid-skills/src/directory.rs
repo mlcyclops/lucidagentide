@@ -486,11 +486,13 @@ impl Directory<'_> {
         let Some(target) = target else {
             return failed(Some(root), "unsafe skill path".into());
         };
-        let lock = Locks::of_home(self.home).writer(&locked, LOCK_WAIT);
-        let removed = lock.and_then(|_lock| match fs::remove_dir_all(&target) {
+        // Without the lock when it cannot be had: it lies where an agent can write, and the user's way to delete a
+        // skill such an agent planted must not depend on it.
+        let _lock = Locks::of_home(self.home).writer(&locked, LOCK_WAIT).ok();
+        let removed = match fs::remove_dir_all(&target) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             removed => removed,
-        });
+        };
         match removed {
             Ok(()) => Removal {
                 ok: true,
