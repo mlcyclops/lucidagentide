@@ -15,7 +15,7 @@ commit in the last column, the one that brought the port in. After `checked agai
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
-| `desktop/git_broker.ts` | `1ff346e65aca174c1acd45a59c90071d813b9940` | `128b049947` |
+| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | checked against `c7fbd4fe5` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
@@ -24,6 +24,9 @@ commit in the last column, the one that brought the port in. After `checked agai
 | `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `a2cdf62ea` |
 | `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `a2cdf62ea` |
 | `desktop/real_path.ts` | `1e24ff4b8d2ce62a3959b3515714d76f54049be7` | `630ee5871f` |
+| `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `c7fbd4fe5` |
+| `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `c7fbd4fe5` |
+| `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | `c7fbd4fe5` |
 
 `a2fed4c396` and `630ee5871f` are the heads of the changes for ADR-0846 (#1153) and ADR-0852 (#1169).
 `staging` does not hold ADR-0852: `agent_folder` follows it beside `staging`'s `desktop/agent_folder.ts`, and
@@ -87,7 +90,7 @@ Rust `ts_<module>_<snake_case_title>` per TS test (a `test.each` row is its own 
 | --- | --- | --- | --- | --- |
 | code_graph | desktop/code_graph.ts | 6b01fede | 3 | 7 |
 | design_doc | desktop/design_doc.ts | 99bb0cb2 | 6 | 6 |
-| git_broker | desktop/git_broker.ts | aefdafb2 | 59 | 14 |
+| git_broker | desktop/git_broker.ts | aefdafb2 | 59 | 16 |
 | update_progress | desktop/update_progress.ts | bd740ed2 | 27 | 8 |
 | update_schedule | desktop/update_schedule.ts | bd740ed2 | 19 | 7 |
 | workspace_setup | desktop/workspace_setup.ts | 908f5110 | 8 | 9 |
@@ -135,8 +138,8 @@ Not differentially checkable:
 
 ## Not ported
 
-- git_broker: `hold`/`Held` (Win32 `CreateFileW` via bun:ffi), `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `emptyHooksDir`, `runBrokeredGit` and `BrokerDeps`. They need Win32 FFI or the Bun runtime, and `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`).
-- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does.
+- git_broker: `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `runBrokeredGit` and `BrokerDeps`. `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`). `hold` and `emptyHooksDir` are in `host_git`.
+- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does. It takes config values through `refused_config_value` and lets git read borrowed objects only from inside, as `host_git` does.
 - symbol_graph: `loadTs`, `parseFile`, `refsOf` (the npm `typescript` compiler has no Rust equivalent). Ported: graph assembly from a parsed table, ingest/load persistence, the empty-graph fallback.
 
 ## Preserved quirks (tests pin them; keep them)
@@ -181,11 +184,34 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### repo_fs (desktop/repo_fs.ts)
 
-- 23 of 23 TS tests. `char_` tests: 6.
-- Added dependency: `libc` on unix, for `O_NONBLOCK`; `repo_collect` uses its `setrlimit`.
-- API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
-- Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- 23 of 23 TS tests. `char_` tests: 6, and 7 in `tests/ts_repo_fs_origin.rs` for `gitDirOf`, `aliasRule`, `readRepoOrigin` and `branchTips`, which the TS tests do not cover. Differential: views from a fixture, and in `tests/diff_repo_fs_origin.rs` (runs `bun` live) origins and branch tips of repositories made with real git, and alias rules.
+- Added dependency: `libc` on unix, for `O_NONBLOCK`; `repo_collect` uses its `setrlimit`, `host_git` its `kill`.
+- API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`, `git_dir_of(root)`, `alias_rule` / `alias_url(url, entries, Alias)`, `read_repo_origin(root, global_configs)`, `branch_tips(common)` (`Result<Vec<String>, UnreadRefs>`). Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`; `AliasRule` and `RepoOrigin` print no URL.
+- Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does. `AliasRule::len` counts bytes. `branch_tips` gives the ids in the order of the branch names (TS: the order the files were read), lists a linked folder once however many links lead to it (`char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file`).
+- `branch_tips` gives no tips, only `UnreadRefs` ("the branches could not be read"), when a ref folder lies outside the git dir or a part of the refs cannot be read; the TS answers with what it could read (`char_repo_fs_branch_tips_are_not_given_when_a_ref_folder_lies_outside_the_git_dir`; a difference the differential test states, `diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference`). **Whoever ports the report collector** says that the repository's branches could not be read, and does not show it as having none.
 - Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test. `key_of` folds case on Windows.
+
+### host_git (desktop/host_git.ts, `scrubChildEnv` of desktop/child_env.ts, `hold` and `emptyHooksDir` of desktop/git_broker.ts)
+
+- 16 of 16 TS tests of `host_git.test.ts` (each `test.each` is one Rust test), and the refusal test of `host_git_sites.test.ts` in `tests/ts_git_broker.rs`. `char_` tests: 14 in `tests/ts_host_git.rs`, 3 in the module (one runs on Windows only).
+- Differential (`tests/diff_host_git.rs`, unix, runs `bun` live with `native/fixtures/lucid-workspace/host_git_ts.ts`, no `node_modules` needed): hostile and damaged configs, worktrees, submodules, gitfiles, links, hooks and the environment they get, stdin and caps, `own_git`, on two equal sets of repositories made with real git; 6000 seeded key lists, 3000 ssh commands and 500 environments. `ok`, `code`, output, refusal, refused key and the markers hooks left are compared.
+- API: `HostGit { git, env, provider_names, data_root }` with `repo_paths(dir, timeout)`, `run(dir, args, &HostGitOptions)` and `own_git(git_dir, args, &OwnGitOptions)`; `host_refused_config_key(keys, Hooks)`, `batch_ssh`, `scrub_child_env(env, provider_names, keep)`, `empty_hooks_dir(data_root)`, and on Windows `hold(path, Hold)`. All calls block. `HostGit` prints no environment in `Debug`, `HostGitResult` no output.
+- **Whoever builds a `HostGit`**: `git` is what `hostGitPath` finds (a relative path is not started); `env` is the engine's environment at this call; `provider_names` is `liveProviderNames()` (`provider_config_envs()` and the saved keys' names), or the error that stopped reading them, which refuses every call; `data_root` is what `engine_data_root` gives.
+- Rust refuses more than the TypeScript. None of these is in a differential case.
+
+| Refused | Test (`char_host_git_`) |
+| --- | --- |
+| `extensions.refStorage` with a value other than `files` or `reftable` | `a_ref_format_other_than_gits_two_names_is_refused` |
+| a repository that borrows objects (`objects/info/alternates`) from outside its work tree and its own folder, as a `git clone --reference` or `--shared` one does, or from a folder that cannot be resolved; on Windows also a list that names a network share or a device | `objects_borrowed_from_outside_the_repository_are_refused`, `a_share_or_device_path_is_known_by_its_text` |
+| the same for the objects folder `own_git` is given: it may borrow only from its own repository | `own_git_reads_no_objects_borrowed_from_outside` |
+| a work tree whose own `.git` folder has a `commondir` file (git writes none there); linked worktrees and submodules are not affected | `a_git_folder_that_names_another_common_folder_is_refused` |
+| a password prompt while a missing object is downloaded (`lazy_fetch`): `SSH_ASKPASS` is dropped and `credential.interactive` is off | `a_lazy_fetch_asks_for_no_password` |
+| a `rev-parse` answer that is not three lines of UTF-8 (paths are taken as git prints them) | `a_folder_name_is_taken_as_git_prints_it` |
+| a git that is not given by its absolute path | `only_an_absolute_git_is_started` |
+
+- The config check reads the file it is given whatever lies around the folder git starts in (`char_host_git_the_config_check_does_not_depend_on_the_temporary_folder`).
+- Differences: `liveProviderNames` and its 5 s cache are the caller's. `hooks: Hooks::Repository` is the TS `repoHooks`. `hold` uses `std`'s share modes, not FFI. A hooks folder made beside the data folder or in the temp folder is not removed at the engine's end (it is empty). Git's pipes are read on threads; SIGKILL follows SIGTERM as soon as git has ended, at the latest after 1 s.
+- Untested on Windows: everything under `cfg(windows)` is type-checked only until the Windows CI row runs.
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 

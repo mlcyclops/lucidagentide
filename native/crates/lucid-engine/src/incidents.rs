@@ -7,27 +7,44 @@
 //!
 //! Every route needs the UI token. Without a data root outside `~/.omp` there is no incident folder: the list is
 //! empty and no report is found, as in the TypeScript engine.
+//!
+//! The front door records no incident, and a TypeScript engine without the group deletes none, so this program deletes
+//! what lies beyond the newest `INCIDENT_KEEP`: each time it gets the group, and before the list is answered.
+//!
+//! Several front doors can own the group at once, so whatever is changed or deleted here is changed or deleted under
+//! the lock `incidents-write` in the incident folder (`locks/incidents-write.lock`, which no reader of the folder takes
+//! for a record).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
+use lucid_base::common_lock::group_lock;
 use lucid_base::origin_guard::token_valid;
 use lucid_policy::incident_report::{IncidentEvent, IncidentOutcome, issue_url};
 use lucid_policy::incident_store::{
-    IncidentMeta, IncidentPatch, incident_dir, incident_report, list_incidents, mark_incident_seen,
-    update_incident,
+    INCIDENT_KEEP, IncidentMeta, IncidentPatch, incident_dir, incident_report, list_incidents,
+    mark_incident_seen, prune_incidents, update_incident,
 };
 use lucid_policy::json::Value as Body;
 use lucid_session::util::{js_trim, len_utf16};
 use serde::Serialize;
 use serde_json::json;
+use tokio::sync::watch;
+
+use crate::log::log;
+use crate::owner_switch::Guards;
+use crate::owners::{Owner, OwnerTable};
 
 /// The longest note of an update (`INCIDENT_NOTE_MAX`).
 const NOTE_MAX: usize = 300;
 
 const BAD_ID: &str = "id must be an incident id string";
+
+/// The lock under which an incident folder is changed, and how long a change waits for it before it is given up.
+const WRITE_LOCK: &str = "incidents-write";
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// The group's state: where the incidents lie and the token that opens the routes.
 #[derive(Debug)]
@@ -35,8 +52,9 @@ pub struct Incidents {
     dir: Option<PathBuf>,
     home: String,
     ui_token: String,
-    /// Held by each change to an incident: both read the record, change it and write it back, under one name for
-    /// the file in between.
+    /// Held, together with the folder's write lock, by each change to an incident, which reads the record and writes it
+    /// back, and while old incidents are deleted: one change is not lost to another, and none writes a deleted record
+    /// back.
     changing: Mutex<()>,
 }
 
@@ -157,6 +175,74 @@ impl Incidents {
         }
     }
 
+    /// Deletes the old incidents each time `served`, the owners that count, gives this program the group: at the start,
+    /// if it has the group, and at each change of owner that gives it. The group does not go while they are being
+    /// deleted, for which it takes a guard of `guards`. Returns when the sender of `served` is gone.
+    pub async fn prune_when_owned(
+        self: Arc<Self>,
+        mut served: watch::Receiver<OwnerTable>,
+        guards: Guards,
+    ) {
+        let mut owned = false;
+        // The owners are sent anew at every start of the engine, once the group's lock is taken, so the first change
+        // is the start of this program.
+        while served.changed().await.is_ok() {
+            let owns = served
+                .borrow_and_update()
+                .groups()
+                .any(|g| g.name() == "incidents" && g.owner() == Owner::Rust);
+            // Waited for while a change of owner is under way.
+            if owns
+                && !owned
+                && let Some(at_work) = guards.take(&served, "incidents", Duration::MAX).await
+            {
+                let incidents = Arc::clone(&self);
+                tokio::task::spawn_blocking(move || {
+                    let _at_work = at_work;
+                    drop(incidents.pruned());
+                });
+            }
+            owned = owns;
+        }
+    }
+
+    /// The incidents, newest first, after those beyond the newest `INCIDENT_KEEP` are deleted. When the folder cannot
+    /// be locked they stay on disk for the next time, and are not listed all the same.
+    fn pruned(&self) -> Vec<IncidentMeta> {
+        let mut listed = list_incidents(self.dir.as_deref());
+        if let Some(dir) = self.dir.as_deref().filter(|_| listed.len() > INCIDENT_KEEP) {
+            self.locked(dir, || prune_incidents(dir, &mut listed));
+            listed.truncate(INCIDENT_KEEP);
+        }
+        listed
+    }
+
+    /// Runs `change` on the incident folder `dir` while no other thread or program changes it. `None`, and `change`
+    /// does not run, without the folder or when its lock cannot be had within `LOCK_WAIT`.
+    fn locked<T>(&self, dir: &Path, change: impl FnOnce() -> T) -> Option<T> {
+        // A lock would make the folder, and without one there is nothing to change.
+        if !dir.is_dir() {
+            return None;
+        }
+        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = match group_lock(dir, WRITE_LOCK, LOCK_WAIT) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                log(format_args!(
+                    "the incidents stay as they are: another program writes them"
+                ));
+                return None;
+            }
+            Err(e) => {
+                log(format_args!(
+                    "the incidents stay as they are: their lock cannot be used: {e}"
+                ));
+                return None;
+            }
+        };
+        Some(change())
+    }
+
     /// Whether `token`, the request's `x-lucid-token`, opens the group's routes.
     pub(crate) fn opens(&self, token: Option<&str>) -> bool {
         token_valid(token, &self.ui_token)
@@ -181,7 +267,7 @@ impl Incidents {
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
         let dir = self.dir.as_deref();
         match plan {
-            Plan::List => Answer::data(&list_incidents(dir).iter().map(view).collect::<Vec<_>>()),
+            Plan::List => Answer::data(&self.pruned().iter().map(view).collect::<Vec<_>>()),
             Plan::Report(id) => {
                 let Some(id) = id.filter(|id| incident_id_shaped(id)) else {
                     return Answer::error(StatusCode::BAD_REQUEST, BAD_ID);
@@ -196,8 +282,8 @@ impl Incidents {
                 let Some(id) = body.as_ref().and_then(|b| is_incident_id(b.get("id")?)) else {
                     return Answer::error(StatusCode::BAD_REQUEST, BAD_ID);
                 };
-                let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
-                Answer::data(&json!({ "ok": mark_incident_seen(id, dir) }))
+                let seen = dir.and_then(|d| self.locked(d, || mark_incident_seen(id, dir)));
+                Answer::data(&json!({ "ok": seen.unwrap_or(false) }))
             }
             Plan::Update => match parse_update(body) {
                 Err(error) => Answer::error(StatusCode::BAD_REQUEST, error),
@@ -208,8 +294,9 @@ impl Incidents {
                         events,
                         summary: None,
                     };
-                    let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
-                    let meta = update_incident(&id, &patch, dir, &self.home);
+                    let meta = dir.and_then(|d| {
+                        self.locked(d, || update_incident(&id, &patch, dir, &self.home))?
+                    });
                     Answer::data(&meta.as_ref().map(view))
                 }
             },

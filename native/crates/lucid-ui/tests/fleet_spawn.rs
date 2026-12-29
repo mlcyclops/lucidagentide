@@ -617,7 +617,8 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     h.get_by_label("A GitHub, GitLab or Azure DevOps repository URL to clone")
         .focus();
     h.run();
-    for e in [
+    // Past the harness's queue, which gives every event a frame of its own.
+    h.input_mut().events.extend([
         egui::Event::Key {
             key: egui::Key::A,
             physical_key: None,
@@ -633,11 +634,13 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         },
-    ] {
-        h.event(e);
-    }
+    ]);
+    h.step();
     h.run();
-    // The token typed for github.com stays with that host.
+    // The token typed for github.com stays with that host: this Enter says so and sends nothing.
+    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
+    h.get_by_label("Token cleared: it was typed for github.com.");
+    click_spawn(&mut h);
     let body = &spawn_bodies(&h)[0];
     assert_eq!(body["repoUrl"], "https://gitlab.com/team/app.git");
     assert_eq!(body.get("pat"), None);
@@ -670,9 +673,36 @@ fn spawn_token_belongs_to_the_host_it_was_typed_for() {
             let pat = h.get_by_label(TOKEN_FIELD);
             assert_eq!(pat.value().as_deref(), Some(""), "{other}");
         }
+        h.get_by_label("Token cleared: it was typed for github.com.");
         click_spawn(&mut h);
         assert_eq!(spawn_bodies(&h)[0].get("pat"), None, "{other}");
     }
+}
+
+#[test]
+fn spawn_token_stays_while_the_host_is_typed_again() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, URL);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    // Half a host names no other one.
+    retype_url(&mut h, "https://github.c");
+    assert!(h.query_by_label_contains("Token cleared").is_none());
+    retype_url(&mut h, URL);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["pat"], PAT);
+}
+
+#[test]
+fn spawn_cleared_token_note_goes_when_one_is_typed_again() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, URL);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    retype_url(&mut h, "https://gitlab.com/team/app.git");
+    h.get_by_label("Token cleared: it was typed for github.com.");
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    assert!(h.query_by_label_contains("Token cleared").is_none());
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["patHost"], "gitlab.com");
 }
 
 #[test]
@@ -925,12 +955,89 @@ fn spawn_token_host_keeps_the_port() {
 
 #[test]
 fn spawn_token_is_sent_over_https_only() {
-    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
-    type_url(&mut h, "http://git.example.org/team/app.git");
-    type_into(&mut h, TOKEN_FIELD, PAT);
-    click_spawn(&mut h);
-    let body = &spawn_bodies(&h)[0];
-    assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
+    const PLAIN: &str = "http://git.example.org/team/app.git";
+    // Typed beside the http address, and typed for https before the address lost its s.
+    for typed_at in [PLAIN, "https://git.example.org/team/app.git"] {
+        let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+        type_url(&mut h, typed_at);
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        if typed_at != PLAIN {
+            retype_url(&mut h, PLAIN);
+        }
+        h.get_by_label("Tokens are sent only over https, so none goes to git.example.org.");
+        assert!(
+            h.query_by_label("Used for this clone only, not saved.")
+                .is_none()
+        );
+        click_spawn(&mut h);
+        assert_eq!(spawn_bodies(&h), Vec::<Value>::new(), "{typed_at}");
+        h.get_by_label("Tokens are sent only over https, so it was not sent to git.example.org.");
+        assert_eq!(h.get_by_label(TOKEN_FIELD).value().as_deref(), Some(""));
+        click_spawn(&mut h);
+        let body = &spawn_bodies(&h)[0];
+        assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
+    }
+}
+
+/// An http address with a typed token, after the first Spawn: both lines say no token goes there.
+#[test]
+fn spawn_http_token_stills() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        let name = format!("WORKSPACE-314-after-{theme_id}-wide");
+        let mut h = harness(theme_id, WIDE, WORKSPACE, None);
+        type_url(&mut h, "http://git.example.org/team/app.git");
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        click_spawn(&mut h);
+        h.get_by_label("LUCID Fleet").hover();
+        h.run();
+        let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+        h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{name}: {report:?}");
+        results.extend_harness(&mut h);
+    }
+}
+
+/// A token dropped because the address now names another host, said above the fold.
+#[test]
+fn spawn_token_cleared_stills() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        let name = format!("WORKSPACE-314-cleared-after-{theme_id}-wide");
+        let mut h = harness(theme_id, WIDE, WORKSPACE, None);
+        type_url(&mut h, URL);
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        retype_url(&mut h, "https://gitlab.com/team/app.git");
+        h.get_by_label("LUCID Fleet").hover();
+        h.run();
+        let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+        h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{name}: {report:?}");
+        results.extend_harness(&mut h);
+    }
+}
+
+#[test]
+fn spawn_repo_field_is_as_wide_as_the_form() {
+    for size in [WIDE, NARROW] {
+        let mut h = harness("lucid-dark", size, WORKSPACE, None);
+        type_url(&mut h, URL);
+        let left = h
+            .get_by_label("The folder this agent works in")
+            .rect()
+            .left();
+        let right = h.get_by_label("Browse").rect().right();
+        let field = h.get_by_label(REPO_FIELD).rect();
+        // `.fleet-spawn-more` insets its fields by 1 px of border and 8 of padding.
+        for inset in [field.left() - left, right - field.right()] {
+            assert!(
+                (inset - 9.0).abs() <= 1.0,
+                "{size}: {field} {left}..{right}"
+            );
+        }
+    }
 }
 
 /// The first fleet status arrives while the pointer is down on "+ Agent": the meters come into the
