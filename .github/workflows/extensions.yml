@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # buildPlugin starts a headless IDE, and Java draws no text without fontconfig and a font.
+      - name: Fonts for the headless IDE
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

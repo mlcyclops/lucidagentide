@@ -120,7 +120,7 @@ jobs:
 
       - name: Full harness test suite
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: bun test harness
+        run: bun test --timeout 30000 harness
 
       - name: "KEYSTONE 1 — fail-closed gate (sidecar dies → gate BLOCKS)"
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
@@ -144,7 +144,7 @@ jobs:
       - name: Desktop tests
         if: ${{ !cancelled() && steps.desktop_install.outcome == 'success' }}
         working-directory: desktop
-        run: bun test .
+        run: bun test --timeout 30000 .
 
       - name: Scanner sidecar (Python)
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
@@ -186,7 +186,8 @@ jobs:
           Before merging, skim the omp release notes for seam changes (compaction/context, eval, thinking, providers). Then merge to move the exact pin forward. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           EXIST=$(gh pr list --base master --head "$BR" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXIST" ]; then
-            gh pr edit "$EXIST" --body "$BODY"
+            # Not `gh pr edit`: the gh of Ubuntu 24.04 asks for a field GitHub no longer answers.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$EXIST" -f body="$BODY" --silent
           else
             gh pr create --base master --head "$BR" \
               --title "chore(deps): bump omp ${{ steps.ver.outputs.current }} to $V (compat probe green)" \

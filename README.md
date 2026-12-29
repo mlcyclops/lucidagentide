@@ -12,7 +12,6 @@ Build with the AI models you already use. Set approval rules, track costs,<br/>
 and see which model wrote each line of code.
 
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
-<a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
 <img src="https://img.shields.io/badge/tests-19%2C000%2B-46d27e?style=flat-square" alt="19,000+ tests" />
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-BUSL--1.1-555555?style=flat-square" alt="License BUSL-1.1" /></a>

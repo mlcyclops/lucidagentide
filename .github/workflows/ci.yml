@@ -1,7 +1,6 @@
 # Continuous integration: typecheck + the full test suite on a PR to master or staging/main that carries the label
 # ci-batch, on our own runners. staging/rust-integration has engine-tests.yml instead.
-# Gives PRs (e.g. from collaborators) a green/red signal before merge, and keeps the
-# README test badge honest.
+# Gives PRs (e.g. from collaborators) a green/red signal before merge.
 
 name: CI
 
@@ -60,8 +59,9 @@ jobs:
       - name: License headers (BUSL-1.1)
         run: bun run tools/license_headers.ts --check
 
+      # 30 s as in the gates below: a computing test takes past bun's 5 s default on our runners when they are busy.
       - name: Harness test suite
-        run: bun test harness
+        run: bun test --timeout 30000 harness
 
       # P-HOLDER.1 (ADR-0533/0534): the one Rust crate. The runner image ships rustup and cargo.
       - name: lucid-holder (Rust) tests

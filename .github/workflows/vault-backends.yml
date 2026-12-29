@@ -1,8 +1,8 @@
 # Real OS vault backends (ADR-0472 / ADR-0474) on macOS and Linux.
 #
 # The engine vault seals its master key with DPAPI on Windows, the login Keychain on macOS and the Secret
-# Service on Linux. The Windows backend is covered by the full test gate (ci.yml, windows-latest); the
-# other two were only covered through an injected store, and an Ubuntu runner with no keyring silently
+# Service on Linux. The Windows backend is covered by the full test gate (ci.yml, on Windows); the
+# other two were only covered through an injected store, and a Linux runner with no keyring silently
 # takes the plaintext-file fallback. This workflow runs the upgrade path against the REAL backend:
 # an older build's plaintext lucid-gui.json migrates on the first engine start, a SECOND engine process
 # (a fresh master-key read from the OS, as after a restart) reads every key back, and the safeStorage
