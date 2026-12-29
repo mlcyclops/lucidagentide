@@ -137,7 +137,8 @@ impl Daemons {
         }
         let kept: Vec<String> = self.covered(by).iter().map(|f| real_place(f)).collect();
         let outside = |dir: &&String| {
-            let real = real_place(dir);
+            // omp folds `..` in the text before it asks the disk, where a link would lead elsewhere.
+            let real = real_place(&join(&[dir.as_str()]));
             !dir.starts_with('/') || !kept.iter().any(|f| Path::new(&real).starts_with(f))
         };
         self.told.iter().find(outside).cloned()

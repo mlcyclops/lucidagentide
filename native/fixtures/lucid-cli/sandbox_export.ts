@@ -182,14 +182,15 @@ async function build(): Promise<string> {
   linked.push(planned({ name: "a path through a second name", ctx: { workspace: `${L}/ws`, home: second, startFolder: `${second}/start`, installRoots: [`${second}/src/lucid`] }, argv: ["/opt/omp", `${L}/disk-link/notes.md`] }, PROFILE_CAPS["trusted-local"]));
   // Homes whose env files and links decide, for both backends. Made on disk like the layout above, and left in place.
   const F = `${L}/files`;
-  const homes = ["root", "told", "state", "daemons-link", "omp-link"].map((n) => `${F}/${n}`);
-  for (const dir of ["lucid", "state/omp", "away", "root", "told/.omp", "state/.omp/profiles/work/agent", "daemons-link/.omp/run", "omp-link", "omp-there"]) mkdirSync(join(F, dir), { recursive: true });
+  const homes = ["root", "told", "state", "daemons-link", "omp-link", "fold"].map((n) => `${F}/${n}`);
+  for (const dir of ["lucid", "state/omp", "away", "root", "told/.omp", "state/.omp/profiles/work/agent", "daemons-link/.omp/run", "omp-link", "omp-there", "fold/.omp/run/daemon/sub"]) mkdirSync(join(F, dir), { recursive: true });
   for (const [at, text] of [
     ["root/.env", "PI_CONFIG_DIR=.pi\n"],
     ["told/.omp/.env", `OMP_DAEMON_DIR=${F}/told/.omp/run/contained/x\n`],
     ["state/.omp/profiles/work/agent/.env", `XDG_STATE_HOME=${F}/state\n`],
+    ["fold/.env", `OMP_DAEMON_DIR=${F}/fold/link/../x\n`],
   ]) writeFileSync(join(F, at!), text!);
-  for (const [to, at] of [["../../../away", "daemons-link/.omp/run/daemons"], ["../omp-there", "omp-link/.omp"]]) {
+  for (const [to, at] of [["../../../away", "daemons-link/.omp/run/daemons"], ["../omp-there", "omp-link/.omp"], [".omp/run/daemon/sub", "fold/link"]]) {
     try { symlinkSync(to!, join(F, at!)); } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
   }
   const files = [];

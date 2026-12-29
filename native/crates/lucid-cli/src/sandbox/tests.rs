@@ -1047,9 +1047,12 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
         "omp's daemon folder {home}/.omp/profiles/x/run/daemons is a link to another folder ({}), which cannot be hidden in its place: remove the link to start - refusing to start",
         super::folders::real_place(&gate)
     );
-    // Nothing is made through it.
+    // Nothing is made through it, nor through a linked folder above.
+    std::fs::create_dir_all(format!("{other}/profiles/y")).expect("folder");
+    symlink(&gate, format!("{other}/profiles/y/run")).expect("link");
     let _ = Daemons::find(&Env::new(), &home).prepare(Cover::Bwrap);
     assert_eq!(std::fs::read_dir(&gate).expect("folder").count(), 0);
+    std::fs::remove_dir_all(format!("{other}/profiles/y")).expect("remove");
     let [bwrap, seatbelt] = backends();
     let refused = SandboxDecision::Refuse { reason: said };
     assert_eq!(start(bwrap), refused);
@@ -1059,7 +1062,10 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
     let far = root.path("run/daemons");
     std::fs::create_dir_all(root.path("run")).expect("folder");
     symlink("/newroot/etc/x", &far).expect("link");
-    for to in ["/newroot/etc/x", "../../../gate/new", far.as_str()] {
+    // A folder of the same name is another one too, where it is not in a `run` folder.
+    let same_name = format!("{gate}/daemons");
+    let places = ["/newroot/etc/x", "../../../gate/new", &far, &same_name];
+    for to in places {
         std::fs::remove_file(&link).expect("remove");
         symlink(to, &link).expect("link");
         let [bwrap, _] = backends();
@@ -1075,6 +1081,52 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
     symlink(&gate, format!("{other}/run/collab-hosts")).expect("link");
     for backend in backends() {
         assert!(matches!(start(backend), SandboxDecision::Refuse { .. }));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_told_daemon_folder_is_judged_as_omp_spells_it_out() {
+    let root = Folder::new("daemon-spelled");
+    let home = root.path("home");
+    let of = |by, value: &str| {
+        let env = Env::from([("OMP_DAEMON_DIR".to_owned(), value.to_owned())]);
+        Daemons::find(&env, &home).elsewhere(by)
+    };
+    // A relative value is none, also where it leads to the usual place from here.
+    std::fs::create_dir_all(format!("{home}/.omp/run/daemon/sub")).expect("folder");
+    let usual = std::fs::canonicalize(format!("{home}/.omp/run/daemon")).expect("folder");
+    let relative = format!("{}{}", "../".repeat(64), &usual.to_string_lossy()[1..]);
+    assert!(std::path::Path::new(&relative).is_dir(), "{relative}");
+    // omp folds `..`, `//` and `.` in the text, and does not ask the disk where a link leads.
+    for (link, to) in [("L", "sub"), ("N", "none")] {
+        let to = format!("{home}/.omp/run/daemon/{to}");
+        std::os::unix::fs::symlink(to, format!("{home}/{link}")).expect("link");
+    }
+    let spelled = |below: &str| format!("{home}/{below}");
+    for by in [Cover::Bwrap, Cover::Seatbelt] {
+        assert_eq!(of(by, &relative), Some(relative.clone()));
+        for outside in [
+            "L/../x",
+            "L/../x/",
+            "N/../x",
+            "L//..//x",
+            ".omp/run/daemon/../x",
+            ".omp/run/daemon/../../../d/",
+        ] {
+            let value = spelled(outside);
+            assert_eq!(of(by, &value), Some(value), "{by:?}");
+        }
+        for inside in [
+            "L",
+            ".omp/run/daemon/",
+            ".omp//run/./daemon/x",
+            "d/../.omp/run/daemon",
+            "L/../.omp/run/daemon/",
+        ] {
+            let value = spelled(inside);
+            assert_eq!(of(by, &value), None, "{value} {by:?}");
+        }
     }
 }
 
