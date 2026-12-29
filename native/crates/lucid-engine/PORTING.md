@@ -88,8 +88,8 @@ passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without t
 everything.
 
 Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
-not start with it. A running front door then goes on with the last owners that worked. At its start, one without a start
-line falls back to the built-in table after two tries, and one with a start line ends with the reason.
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries.
 
 `bun native/crates/lucid-engine/tests/real_incidents.ts` (its first lines say how) shows an agent's death recorded, the
 four routes and the way back with the real engine.
