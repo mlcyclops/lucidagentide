@@ -71,6 +71,8 @@ struct Fake {
     stalled: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
     /// When set, a health check says it began and waits for a go.
     probe: Mutex<Option<Gate>>,
+    /// When set, a look at the specs says it began and waits for a go.
+    specs_gate: Mutex<Option<Gate>>,
     /// Whether the servers spawned from now on stay when asked to end.
     stubborn: AtomicBool,
     /// What ends each of those by force.
@@ -124,6 +126,7 @@ impl Fake {
             stall: Mutex::default(),
             stalled: Mutex::default(),
             probe: Mutex::default(),
+            specs_gate: Mutex::default(),
             stubborn: AtomicBool::new(false),
             forced: Mutex::default(),
         })
@@ -153,6 +156,14 @@ impl Fake {
         (began_rx, go)
     }
 
+    /// The next look at this machine's specs waits: gives what says it began, and what lets it go.
+    fn hold_specs(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (began, began_rx) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        *self.specs_gate.lock().expect("lock") = Some((began, go_rx));
+        (began_rx, go)
+    }
+
     /// The next download stands still: gives what says it began.
     fn hold_download(&self) -> std::sync::mpsc::Receiver<()> {
         let (began, began_rx) = std::sync::mpsc::channel();
@@ -171,6 +182,12 @@ async fn told(what: &str, from: std::sync::mpsc::Receiver<()>) {
 
 impl System for Fake {
     fn specs(&self) -> MachineSpecs {
+        let gate = self.specs_gate.lock().expect("lock").take();
+        if let Some((began, go)) = gate {
+            began.send(()).expect("told");
+            // A thread of the runtime waits here: its other work, the sockets included, goes to another one.
+            tokio::task::block_in_place(move || go.recv().expect("a go"));
+        }
         MachineSpecs {
             arch: "x64".to_owned(),
             platform: "linux".to_owned(),
@@ -1408,6 +1425,51 @@ async fn a_new_share_takes_the_look_over_and_one_look_without_an_answer_ends_not
 
     *engine.share.lock().expect("lock") = None;
     engine.a_minute().await;
+    stopped_when_idle(&fake).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_look_that_is_late_brings_nothing_for_a_share_that_has_ended() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    // What the gain does has looked at the machine by then.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let (began, go) = fake.hold_specs();
+    engine
+        .change(&front, "/api/collab/start", r#"{"allowEdit":true}"#)
+        .await;
+    told("the look at what the share needs", began).await;
+    engine.change(&front, "/api/collab/stop", "{}").await;
+    go.send(()).expect("sent");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fake.spawns(), 0);
+}
+
+#[tokio::test]
+async fn a_server_that_comes_up_long_after_its_share_has_ended_is_stopped_when_idle() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+
+    let (began, go) = fake.hold_spawn();
+    engine
+        .change(&front, "/api/collab/start", r#"{"allowEdit":true}"#)
+        .await;
+    told("the spawn", began).await;
+    engine.change(&front, "/api/collab/stop", "{}").await;
+    later(IDLE + Duration::from_secs(1)).await;
+    go.send(()).expect("sent");
+    until("the server", || fake.live() == 1).await;
     stopped_when_idle(&fake).await;
 }
 

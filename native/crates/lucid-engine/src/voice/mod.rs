@@ -662,16 +662,17 @@ impl Effects for Managed {
         answers.unwrap_or(false)
     }
 
-    async fn start(&self) {
+    async fn start(&self) -> bool {
         let core = Arc::clone(&self.0);
         let working = Arc::clone(&core.working).lock_owned().await;
         let started = tokio::task::spawn_blocking(move || {
             let _working = working;
-            core.start();
+            core.start()
         });
-        if let Err(e) = started.await {
+        started.await.unwrap_or_else(|e| {
             log(format_args!("voice: {e}"));
-        }
+            false
+        })
     }
 
     fn owned(&self) -> bool {
@@ -760,11 +761,12 @@ impl Core {
         (deps.health)(self.runtime.whisper_status(&deps).port)
     }
 
-    /// A start on demand. A clip that finds it failed says so itself; the reason goes to the log.
-    fn start(&self) {
+    /// A start on demand; `true` when it brought a server up. A clip that finds it failed says so itself; the reason
+    /// goes to the log.
+    fn start(&self) -> bool {
         // A start from the settings may have run while this one waited.
         if self.tenure() != Tenure::Ours || self.answers() {
-            return;
+            return false;
         }
         let refused = OnceCell::new();
         let deps = self.deps(&refused);
@@ -779,6 +781,7 @@ impl Core {
         if let Some(why) = refused.get().or(r.reason.as_ref().filter(|_| !r.ok)) {
             log(format_args!("voice: the server did not start: {why}"));
         }
+        r.ok
     }
 
     /// What `desktop/dev.ts` does when it starts with an idle time: the model the first clip needs is fetched.

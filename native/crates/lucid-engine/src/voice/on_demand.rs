@@ -25,10 +25,10 @@ pub(super) trait Effects: Send + Sync + 'static {
     fn wanted(&self) -> bool;
     /// Whether a server answers on the managed port, no matter who started it.
     fn healthy(&self) -> impl Future<Output = bool> + Send;
-    /// Starts the server; returns when it answers or has failed. Its future may be dropped at any await
+    /// Starts the server; returns when it answers (`true`) or has failed. Its future may be dropped at any await
     /// ([`WhisperOnDemand::released`], which then calls [`Self::stop`]): `stop` ends what the start has set going by
     /// then, also outside the future, and nothing of it starts a server afterwards.
-    fn start(&self) -> impl Future<Output = ()> + Send;
+    fn start(&self) -> impl Future<Output = bool> + Send;
     /// Whether this engine started the server that runs.
     fn owned(&self) -> bool;
     /// Ends the server this engine started, also one whose start is under way. Returns when it is let go of.
@@ -63,6 +63,8 @@ struct State {
     last_use: Instant,
     /// Whether a task waits to stop the idle server.
     watching: bool,
+    /// That task has stopped the server since the last start began.
+    idled: bool,
 }
 
 /// Whether a clip may start the server, and wait for a start.
@@ -117,6 +119,7 @@ impl<E: Effects> WhisperOnDemand<E> {
                     entered: false,
                     last_use: Instant::now(),
                     watching: false,
+                    idled: false,
                 }),
             }),
             start_wait: START_WAIT,
@@ -177,11 +180,17 @@ impl<E: Effects> WhisperOnDemand<E> {
         let task = tokio::spawn(async move {
             // Dropped with the task, however it ends.
             let _end = end;
-            if !inner.effects.healthy().await && inner.enter_start() {
-                inner.effects.start().await;
+            if !inner.effects.healthy().await && inner.enter_start() && inner.effects.start().await
+            {
+                // A start can outlast every clip and the wait for the idle stop, which found no server yet.
+                let mut state = inner.lock();
+                if !state.watching && !state.idled && state.using == 0 {
+                    inner.used(&mut state);
+                }
             }
         });
         state.entered = false;
+        state.idled = false;
         state.starting = Some(Starting {
             ended: ended.clone(),
             task,
@@ -280,6 +289,7 @@ impl<E: Effects> Inner<E> {
             at = state.last_use + self.idle;
             if at <= now {
                 state.watching = false;
+                state.idled = true;
                 self.effects.stop();
                 return;
             }
@@ -408,7 +418,7 @@ mod tests {
             answers
         }
 
-        async fn start(&self) {
+        async fn start(&self) -> bool {
             let (takes, comes_up, ended) = {
                 let mut world = self.call("start");
                 world.starts += 1;
@@ -426,6 +436,7 @@ mod tests {
                 world.up = comes_up;
                 world.spawned = comes_up;
             }
+            world.ended == ended && comes_up
         }
 
         fn owned(&self) -> bool {
@@ -633,11 +644,11 @@ mod tests {
             std::future::ready(false)
         }
 
-        async fn start(&self) {
+        async fn start(&self) -> bool {
             self.spawning.notify_one();
             std::thread::sleep(ms(2)); // the poll that an abort cannot interrupt
             self.runs.store(true, Ordering::SeqCst);
-            std::future::pending::<()>().await;
+            std::future::pending().await
         }
 
         fn owned(&self) -> bool {

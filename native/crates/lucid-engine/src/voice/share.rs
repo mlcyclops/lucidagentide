@@ -48,30 +48,39 @@ impl Voice {
         F: Future<Output = Option<bool>> + Send,
     {
         let voice = Arc::clone(self);
+        // Held until the new task is the current one, which it asks for.
+        let mut current = lock(&self.share);
         let task = tokio::spawn(async move {
             let mut brought = Needed::Nothing;
             loop {
-                match look().await {
-                    Some(true) => {
-                        let needed = voice.needed();
+                // Without an answer the share may still be on.
+                if let Some(on) = look().await {
+                    let needed = if on { voice.needed() } else { Needed::Nothing };
+                    {
+                        // `abort` ends a task at its next await only, and there is none since the answer: what a share
+                        // that began or ended meanwhile asks for is its own task's to say.
+                        let current = lock(&voice.share);
+                        if current.as_ref().is_none_or(|t| t.id() != tokio::task::id()) {
+                            return;
+                        }
                         voice.keep_up(needed == Needed::Server);
-                        // Once, and again only when the settings ask for something else.
-                        if std::mem::replace(&mut brought, needed) != needed {
-                            match needed {
-                                Needed::Server => drop(voice.server_for_clip().await),
-                                Needed::Whistle => voice.fetch_whistle().await,
-                                Needed::Nothing => {}
-                            }
+                    }
+                    if !on {
+                        return;
+                    }
+                    // Once, and again only when the settings ask for something else.
+                    if std::mem::replace(&mut brought, needed) != needed {
+                        match needed {
+                            Needed::Server => drop(voice.server_for_clip().await),
+                            Needed::Whistle => voice.fetch_whistle().await,
+                            Needed::Nothing => {}
                         }
                     }
-                    Some(false) => return voice.keep_up(false),
-                    // The share may still be on.
-                    None => {}
                 }
                 sleep(LOOK_AGAIN).await;
             }
         });
-        if let Some(before) = lock(&self.share).replace(task.abort_handle()) {
+        if let Some(before) = current.replace(task.abort_handle()) {
             before.abort();
         }
     }
