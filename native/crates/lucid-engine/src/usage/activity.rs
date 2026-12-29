@@ -230,8 +230,7 @@ impl Activity {
     }
 }
 
-/// `liveProviderNames`: the variables Settings > Providers configures and those of the keys in the settings file. A key
-/// that only the vault names is not known here.
+/// `liveProviderNames`: the variables Settings > Providers configures and those of the keys in the settings file.
 fn provider_names(home: &Path, env: &HashMap<String, String>) -> Result<Vec<String>, String> {
     let files = match env.get("LUCID_GUI_SETTINGS_FILE").filter(|f| !f.is_empty()) {
         Some(file) => vec![PathBuf::from(file)],

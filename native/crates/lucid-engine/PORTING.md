@@ -78,8 +78,8 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- The keys that keep their value out of git's environment are those of Settings > Providers and those the settings
-  file names. A key of another name that only the vault holds is not known here.
+- The key names kept out of git's environment are read from the settings file and from the list of Settings >
+  Providers.
 - Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
