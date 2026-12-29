@@ -482,8 +482,24 @@ test("main: bare `lucid` and non-subcommand args default to the gated TUI (ADR-0
   expect(await main([], {}, { tui: fakeTui })).toBe(0);
   expect(await main(["--model", "haiku", "-p", "hi"], {}, { tui: fakeTui })).toBe(0);
   expect(await main(["explain src/auth.ts"], {}, { tui: fakeTui })).toBe(0); // an initial prompt, not an unknown subcommand
-  expect(await main(["tui", "--continue"], {}, { tui: fakeTui })).toBe(0); // explicit alias strips the subcommand
-  expect(seen).toEqual([[], ["--model", "haiku", "-p", "hi"], ["explain src/auth.ts"], ["--continue"]]);
+  expect(await main(["tui", "--continue"], {}, { tui: fakeTui, stderr: () => {} })).toBe(0); // explicit alias strips the subcommand
+  expect(await main(["session", "--continue"], {}, { tui: fakeTui })).toBe(0);
+  expect(seen).toEqual([[], ["--model", "haiku", "-p", "hi"], ["explain src/auth.ts"], ["--continue"], ["--continue"]]);
+});
+
+test("main: `lucid tui` writes the notice about the word; bare and `session` do not; omp gets the same argv", async () => {
+  const spy = spawnSpy();
+  const said: string[] = [];
+  const tui = (o?: Parameters<typeof runTui>[0]) => runTui({ ...o, attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, sandbox: NOOP_SANDBOX, proxyStart: async () => null, stderr: () => {} });
+  for (const word of [[], ["session"], ["tui"]]) {
+    let notice = "";
+    expect(await main([...word, "-p", "hi"], {}, { tui, stderr: (s) => { notice += s; } })).toBe(0);
+    said.push(notice);
+  }
+  expect(said).toEqual(["", "", 'lucid: the word "tui" is going away; run lucid without it.\n']);
+  expect(spy.calls[1]!.args).toEqual(spy.calls[0]!.args);
+  expect(spy.calls[2]!.args).toEqual(spy.calls[0]!.args);
+  expect(spy.calls[0]!.args.slice(-2)).toEqual(["-p", "hi"]);
 });
 
 test("main: `acp` still routes to the ACP runner, never the TUI", async () => {
