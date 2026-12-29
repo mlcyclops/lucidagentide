@@ -8,8 +8,8 @@
 
 ### The AI coding agent leadership can actually approve.
 
-A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
-and proof of which model wrote every line. It works with the models your teams already pay for.
+Build with the AI models you already use. Set approval rules, track costs,<br/>
+and see which model wrote each line of code.
 
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/ci.yml?branch=master&label=CI&logo=github&logoColor=white&style=flat-square" alt="CI" /></a>
@@ -19,7 +19,7 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Download v2.8.2, the current stable release</b><br/>
+<b>Download LUCID for free</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Apple Silicon" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg"><img src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Intel" /></a>
@@ -35,6 +35,14 @@ and proof of which model wrote every line. It works with the models your teams a
 </div>
 
 ---
+
+## New in v2.8.2
+
+**v2.8.2 is the current stable release.** [All downloads and release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2)
+
+- **Automate weekly reports.** Schedule an agent, choose its model and get a report after each run.
+- **Review work in chat.** Open documents and play local video or audio without switching apps.
+- **Switch accounts without signing out.** Keep two subscriptions connected and choose when to switch.
 
 ## Why leadership says yes
 
@@ -98,15 +106,8 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
-## New in v2.8.2
-
-**v2.8.2 is the current stable release.** [Release notes and every download](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2). If you installed with Homebrew, run `brew upgrade --cask lucidagentide`.
-
-- **Open files from chat.** Click a linked document to preview it, or play a linked video or audio clip without leaving the conversation. For a local media export outside the workspace, check the path and choose **Play once**. This does not grant access to the folder.
-- **Keep Fleet cards side by side.** Side by side and Grid of four now use the available width even when display scaling leaves a fraction of a pixel. A narrow dock still stacks the cards for readability.
-- **Schedule an agent.** Pick its model, review the last 50 runs and have it write an HTML report.
-- **Switch accounts when you reach a usage limit.** Keep a second subscription signed in and decide when to switch. The model picker adds GPT-6.3 Astra, Claude Opus 5.6 and Sonnet 5.6.
-- **Windows and Fleet security.** The Windows installer includes signed native components for Smart App Control. Fleet agents run in the main session's sandbox, and administrator policies take precedence over automatic approvals.
+<details>
+<summary><b>Earlier releases and feature tours</b></summary>
 
 ## New in v2.8.1
 
@@ -292,6 +293,8 @@ Visualize draws your AI agents as characters and their work as streams of light.
 
 Also in 2.6: a Windows sandbox that names exactly what it needs, a Fleet button that always brings your agents back, and a notice when a sign-in expires. [2.6.1 release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.6.1).
 
+</details>
+
 ## Built for every seat at the table
 
 | | You get | Guide |
@@ -307,7 +310,7 @@ Also in 2.6: a Windows sandbox that names exactly what it needs, a Fleet button 
 | :-- | :-- | :-- |
 | **Windows** | [Installer](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe) · [Portable](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-portable.exe) | Built in. Installers are signed by TECHLEAD 187 LLC. |
 | **macOS** | [Apple Silicon](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg) · [Intel](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg) | Homebrew, below |
-| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb and .rpm](https://github.com/mlcyclops/lucidagentide/releases/latest) | Install the new file over the old one |
+| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2/lucidagentide-desktop_2.8.2_amd64.deb) · [.rpm](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2/lucidagentide-desktop-2.8.2.x86_64.rpm) | Install the new file over the old one |
 
 Nothing else to install: every build bundles what it needs and works offline. On macOS, Homebrew installs and updates LUCID with no security prompt:
 
