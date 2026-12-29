@@ -1547,7 +1547,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.restart_agent().await, Ok(()));
     assert_eq!(calls.current_session().await, Ok(None));
     assert_eq!(calls.reload_credentials().await, Ok(()));
-    assert_eq!(calls.record_block(&block).await, Ok("b1".to_owned()));
+    assert_eq!(calls.record_block(&block).await, Ok(()));
     let seen = lines(&done);
     assert_eq!(seen[..2], ["restart", "reload"]);
     let seen: Value = serde_json::from_str(&seen[2]).expect("JSON");
