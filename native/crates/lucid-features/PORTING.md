@@ -20,11 +20,26 @@ commit in the last column, the one that brought the port in.
 | `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
+| `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
+| `desktop/lane_channel.ts` | `2faac6513e3cc8315ffa7c9feb2df0504c070837` | `c7fbd4fe54` |
+| `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
+| `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
+| `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
+| `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
 | `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
 | `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
 | `desktop/vault_lifecycle.ts` | `c3fa4c999160c46523c0d2a53061d2fdf2fa28bf` | `6984c7b88c` |
+| `harness/brief/change_graph.ts` | `8d9de9147a59fdc598ccfcbf4d45caecd26bd78b` | `c7fbd4fe54` |
+| `harness/brief/compliance.ts` | `f09db337233f078e2d1d9c91239269e00dc4be34` | `c7fbd4fe54` |
+| `harness/brief/engineering_update.ts` | `16571bbb20e2938524b7836f96220f6f1f773f04` | `c7fbd4fe54` |
+| `harness/brief/eval_metrics_report.ts` | `9e680943be3d3c51455cfc403564936e7f286564` | `c7fbd4fe54` |
+| `harness/brief/eval_report.ts` | `0edcabf6b927ec5b6e750441ff0f893fb32973ae` | `c7fbd4fe54` |
+| `harness/brief/evals.ts` | `c363123d196dc729601ca8842ca42fa4e22c006a` | `c7fbd4fe54` |
+| `harness/memory/eval_metrics_ingest.ts` | `ada064a3e22b6bdf28684838c2909268e2b11148` | `c7fbd4fe54` |
+| `harness/memory/latency_ingest.ts` | `eca35611c0c5f8948e0632ba025f52182a7b2fd9` | `c7fbd4fe54` |
 | `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 
 ## Shared
@@ -33,6 +48,34 @@ commit in the last column, the one that brought the port in.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
 - `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
+
+## brief (`harness/brief/engineering_update.ts`, `compliance.ts`, `change_graph.ts`)
+
+The three are `src/brief/<name>.rs`, their ported tests `tests/brief_<name>.rs`. `tests/brief_differential.rs` runs the
+TypeScript live under Bun (`native/fixtures/lucid-features/brief_cases.ts`) on this repository's PROGRESS.md and
+DECISIONS.md and on seeded generated logs, records and git output: markdown, podcast script, CSV, CKL, speech and
+annexes byte-equal in every role and report period.
+
+- Log texts, git output, the label, the range and the period's start date are arguments; the module reads no file and no
+  clock. `render_ckl` takes its asset name (the TS default has no caller).
+- `UpdateItem`, `ActivityLine` and `EngineeringUpdate` are those of `lucid_workspace::repo_activity`, whose
+  `fold_activity` adds the measured activity.
+- `parse_git_changes` is here with each file's status and in git's order. `repo_activity` keeps a private one that has
+  only the line counts.
+- `lucid-ui`'s read-aloud has its own `speakable` (`areas/chat/voice/speech.rs`); the UI does not depend on this crate.
+- Not ported: `changeGraphSvg` and `schemaSvg`, and the one test line and SVG test that check them. Their only caller is
+  the page (`desktop/renderer/app.ts`), which draws them from the Mermaid text; `desktop/dev.ts` and `renderAnnexes` do
+  not use them.
+- `PodcastBackend` and `ScriptOnlyBackend` are the function `script_only`: the only other backends are TypeScript
+  (`tts_backend.ts`, `harness/voice/elevenlabs.ts`). The trait comes with the first one ported.
+- `AarLike` has only the fields the update reads. No caller of the engine passes one.
+- The empty branch for shipped ADRs in `buildEngineeringUpdate` does nothing and is not ported.
+- Kept: `recentWindow: 0` means every entry; a title cut inside a surrogate pair ends in U+FFFD (what the half pair
+  becomes in UTF-8); "In the last 1 days" in the podcast.
+- Counts are integers: a numstat figure beyond `u64` saturates where JavaScript keeps a float.
+
+Tests: the 26 of `engineering_update.test.ts`, the 8 of `compliance.test.ts`, 6 of the 7 of `change_graph.test.ts`, and
+the 6 differential ones.
 
 ## session_metrics (`tools/session_metrics.ts`, P-NVIM.3, ADR-0155)
 
@@ -178,6 +221,82 @@ Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
 
 Tests: all 3 of `eta_backtest.test.ts`.
 
+## lanes (`src/lanes/`)
+
+The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, and hold through a restart of the app.
+
+| file | TypeScript |
+| --- | --- |
+| `channel.rs` | `harness/omp/engine_channel.ts` (the engine's half), `harness/omp/engine_endpoint.ts`, `desktop/lane_channel.ts` |
+| `holder.rs` | `desktop/lane_holder.ts`: the link, the process identity, the records, the launch |
+| `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
+
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`.
+
+### Design
+
+**What a lane is.** One omp session of its own in one folder, with one model. Its omp is started by `lucid_models::omp_start` (the host gives a `Ready` per start, and is told when the omp runs already), its turns run on `lucid_session::agent_turn::Turns`, and what may run without a person is decided by the `Judge` the host gives for the lane. The lanes add nothing to either: no second start of omp, no second place that allows a tool.
+
+**State of a lane, and who owns it.**
+
+| state | owner | where |
+| --- | --- | --- |
+| id, folder, name, model, status, turn count, hub, staged prompts, promoted, the bounded transcript (40 turns), the turn in flight | `LaneManager`, one lock per lane | memory |
+| the questions that wait, the tool calls that are open, the clocks of a turn | the lane's `Turns` | memory |
+| auto mode and the session grants | the lane (`Flags`), read by its judge | memory, auto mode also in the record |
+| the omp process, its stdout spool, the endpoint | `lucid-holder`, one per lane | a process, and `<data root>/lane-holders/<holder id>.*` |
+| what brings the lane back: endpoint, attach token, channel key, pids with their start times, session, transcript, the handled offset, the turn in flight | `HolderPool` | `<data root>/lane-holders/<lane id>.lane.json`, 0600 in a 0700 folder, the exact text the TypeScript engine writes |
+| a lane that gave its omp back | `LaneManager` | `<data root>/lane-holders/<lane id>.parked.json`, 0600 |
+| the engine's port, for lanes an earlier engine started | `HolderPool::publish_endpoint` | `<data root>/lane-holders/engine-endpoint.json` |
+| the folder omp started in | `omp_start` (`Ready::connect_held`), named in the record, removed when that omp ended | `<own folder>/omp-start-<pid>-<n>` |
+| the ledger of lane sessions | the host (`LaneHost::record_lane_session`) | the host's file |
+
+**What is shared with the chat.** One of each, handed in, never made by the lanes: the `WriteClaims` (`LaneConfig::claims`; a lane's claims end with its turn), the `DurationHistory` (`LaneConfig::history`), and the checkout register, which reads the lanes through `LaneManager::sessions_view` and hears their completed writes through `LaneHost::on_write`. The engine builds the register's list of sessions from the main chat plus `sessions_view`, as `desktop/dev.ts` does.
+
+**What a lane costs.**
+
+| lane | processes | threads in the engine |
+| --- | --- | --- |
+| parked | none | none |
+| idle, held | its holder and its omp | one: the link's reader, asleep in `read` |
+| in a turn, held | the same | two more for the turn: the caller of `prompt`, and the turn's clock |
+| idle, not held (no holder program) | its omp | the four of `lucid_models::acp` per child |
+
+One more thread, for all lanes together, sleeps until the next idle lane is due to be parked and ends when none is. A turn that a reattach resumes has no caller, so it runs on a thread of its own until it ends. Nothing polls: a lane at rest wakes nobody. The times are in the pull request that brought this in; they were measured on one Linux machine.
+
+**Rest.** An idle lane gives its omp back after `LaneConfig::park_after` (a quarter of an hour by default, as long as a holder keeps an idle lane without an engine): holder and omp end, the parked record is written, the status stays. The next prompt starts an omp again: `session/load` when omp says it can, else a new session opened with the recorded conversation. A lane in a turn, with a question waiting, with staged prompts, or attached to the composer is not parked.
+
+**Over a restart.** `LaneManager::shutdown` lets go of held lanes (turn and waiting question included) and ends the others. `LaneManager::restore` takes back every lane with a holder record, replaying a turn in flight from the offset its prompt was sent at, with the requests already answered skipped, and brings every parked lane back parked. A lane whose record does not say `started` is started again at its next prompt, as in the original.
+
+### Differences
+
+- New: parking, and `parked` in the lane view (absent while the lane has its omp). A lane whose holder is gone at a restart, or whose omp ended while no engine was attached, comes back parked when it has a session, instead of being forgotten; what its holder left in the folder is removed.
+- Stricter than the original: a process that has ended and is not yet reaped does not count as a running holder (`process_start_id`, `SystemProbe::exists`).
+- Stricter than the original: auto mode and a session grant never allow a request the judge refuses or always asks about (`LaneJudge`). A remote lane's questions are refused: the pairing's policy (`desktop/controller/remote_policy.ts`) is not ported, and `spawn` offers no remote lane.
+- Stricter than the original: a holder record with a missing or mistyped field is not read; it is listed as unreadable and left, as one that names another endpoint is.
+- A question is the `Question` of `agent_turn`: `answer(question id, allow, scope)` picks its option that allows one call, `answer_question` takes any of its options. A question waits 10 minutes, as in the original.
+- As in the original, an answer names the open question and an allow counts from 500 ms after it opened (`LaneConfig::ask_settle`); `answer_question` holds the same rules. The next question of a lane opens when the one before it is gone.
+- `prompt`, `retry`, `drain`, `spawn`, `respawn`, `stop` and `remove` block until done; `stop` and `remove` answer once the end of the omp is confirmed or its holder ended.
+- Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
+- The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
+- A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
+- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
+- Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
+- As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
+- `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.
+- A card's summary is the question as the chat shows it, the command or code first and the agent's own words last, cut with the count of what is left out. The line about an allow without a person names the command or code, else omp's description, else the arguments.
+- A lane without `started` in its holder record is started again at its next prompt; this engine does not write `started`.
+- Not ported: the card does not follow a model omp moves to by itself (`config_option_update`), and a lane has no `webRead`: the route `/api/agent/web-read` is admitted on the channel and its host has to answer it.
+- Not ported: `heldLaneAlive` and `processStartIdAsync` of `lane_holder.ts`; `remoteRequest`, `planApproval` and `ASK_ALL_ARGS` of `tool_approval.ts` (the last belongs to omp's start, not to the lanes).
+- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
+- Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
+
+### TypeScript tests
+
+`lane_holder.test.ts` (26): ported as their own tests on the real holder in `tests/lanes.rs` are the turn in flight over a restart, stopping a lane, the holder that is alive but silent keeping its record (as the lane that is not started over it: `gone` and `unreached`), and the channel surviving its engine; in `tests/ts_lanes.rs` the five identity tests, the record that is not trusted, the squatter, the old holder and the socket's folder. Not ported: the two cases already in `lucid-models` (`acp`), the sandbox and install-folder cases (no lane runtime copy here), the keep-for running out, the cut-off client, the frame over the limit, the connection that never says hello, and the two Windows cases.
+
+`lane_channel.test.ts` (12): the pure rules are replayed from the TypeScript in `diff/cases_lanes.ts` (`authenticate`, `admits`, `round_trip`, `without_agent_token`, `routes`); the malformed key is `ts_lane_channel_a_malformed_key_...`. The tests that drive `engineFetch`, the lane's side, stay in TypeScript.
+
 ## vault_env (`desktop/vault_env.ts`)
 
 - `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
@@ -232,3 +351,19 @@ Tests: 2 `char_settings_vault_*`.
 - `lucidBinPath` is the caller's.
 
 Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.
+
+## evals (`harness/brief/evals.ts`, `eval_report.ts`, `eval_metrics_report.ts`, the two ledger readers, `desktop/eval_metrics_log.ts`)
+
+The evaluation report and its rollup, in `src/evals/`. Its tests are `tests/evals*.rs`; the differential reads `native/fixtures/lucid-features/evals.json`, written by `bun native/fixtures/lucid-features/evals.ts` (needs the repo's packages, for `DuckDB`). Nothing calls the module yet: the two routes are another unit.
+
+- The rollup loads the ledgers in memory, without `DuckDB`. A line is left out where the insert would fail: a time after the year 9999 or before the first JavaScript date, a count outside 32 bits, a whole number outside 64 bits in a number column, half a surrogate pair inside `tiers`, a `sessionId` that is a list or an object, a token count that is no 32 bit number. The first of two rows with one id wins.
+- `ORDER BY ts` leaves rows of equal time in no fixed order in `DuckDB`. Here they keep their position in the ledger.
+- A ledger line or request body that `serde_json` cannot hold (a number past a double such as `1e999`, nesting past 127) is left out, or the request refused; `JSON.parse` reads `Infinity`.
+- A lone surrogate in a request body or a model name becomes U+FFFD (the TS report file gets the same on disk). Two file paths that differ only there merge.
+- A value with its own `toString` key where text or a number is read is taken as `[object Object]`: in a request body, where the TS route throws, and in a row's `tiers`, where the TS rollup throws. In `tokensIn`, `tokensOut` and `costUsd` such an object leaves the row out in both; a list that holds one (`costUsd:[{"toString":1}]`) is stored here and left out by the TS.
+- Of a row's `tiers` only the ten stored metrics are kept, as the text the report shows. A key repeated inside `tiers` whose earlier value holds half a surrogate pair leaves the row out; `JSON.parse` keeps the later value.
+- Functions take the ledger texts, the body and the time. The route saves the report and holds the ledger paths. A ledger file is read as UTF-8 with replacement, as `readFileSync` does, by the caller.
+- `subagents` of a turn and `periodStart` of a latency rollup are not carried: nothing shows them. `rollupLatency`'s zone is always `America/New_York`; New York's offset comes from `jiff` (new dependency, already in the workspace).
+- The `latency_rollup` view and the table readers' `Db` are not ported.
+
+Tests: all 18 of `evals.test.ts`, all 8 of `eval_report.test.ts`, all 6 of `eval_metrics_report.test.ts`, all 6 of `eval_metrics_ingest.test.ts`, 8 of `latency_ingest.test.ts` (the migration test is "a new ledger holds no rows", the view test "the rollup counts successful calls only") and the 3 of `eval_metrics_log.test.ts` (the non-finite time cannot be typed), plus body coercion and row order.

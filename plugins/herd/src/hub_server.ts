@@ -31,7 +31,7 @@
 // this process. The human-only keys (a, i, y, s, d) act only through an attached client's keystrokes,
 // never through /cmd, whose parser has no op for them and whose send-keys reaches agent composers only.
 
-import { discoveryDir } from "../../../desktop/engine_discovery.ts";
+import { engineDataDir } from "../../../desktop/engine_discovery.ts";
 import { startHubControl, type HubClientSocket, type HubControl } from "../../../harness/launcher/hub_control.ts";
 import { HubOpError, Spaces, type PaneDeck } from "../../../harness/launcher/hub_spaces.ts";
 import { parseHubCommand } from "../../../harness/launcher/hub_tmux_verbs.ts";
@@ -387,7 +387,7 @@ async function serveLocked(env: Env, data: string, name: string): Promise<number
   if (env.LUCID_HUB_FORCED_COLOR === "1") { delete engineEnv.FORCE_COLOR; delete engineEnv.LUCID_HUB_FORCED_COLOR; }
   const attached = await attachOrSpawnEngine(engineEnv, env.LUCID_HERD_REPO || null);
   if (!attached) return fail({ error: "no_engine", message: env.LUCID_HERD_REPO ? "none running, and spawning one failed (port busy or missing deps); try `bun desktop/dev.ts` to see why" : "the LUCID IDE is not running. Open the LUCID IDE, then try again." });
-  const hub = startHubServer({ data, classic: discoveryDir(env), name, attached });
+  const hub = startHubServer({ data, classic: engineDataDir(env), name, attached });
   const quit = () => hub.stop();
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, quit);
   process.stdout.write(JSON.stringify({ herd: "ready", name, pid: process.pid, port: hub.control.discovery.port, engine: attached.engine.port, spawnedEngine: attached.spawned }) + "\n");

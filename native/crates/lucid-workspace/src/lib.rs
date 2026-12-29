@@ -14,7 +14,7 @@ pub mod fleet_boards;
 /// Sustained-pressure lane admission (port of `desktop/fleet_resources.ts`).
 pub mod fleet_resources;
 /// Bounded file reads.
-mod fsread;
+pub mod fsread;
 /// Git broker port.
 pub mod git_broker;
 /// Sweeping git commands in a shared checkout (port of `desktop/git_sweep.ts`).

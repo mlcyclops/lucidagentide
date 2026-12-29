@@ -214,6 +214,31 @@ impl<'a> Judge<'a> {
     }
 }
 
+/// Whether the organization's denied list holds `address`, a text as a resolver writes an address, or the IPv4 address
+/// it carries. A list with at least one address or block holds the unspecified addresses too, as dialing one reaches
+/// this machine. A list that cannot be read holds every address, and so does a list with entries for a text that is not
+/// an address.
+pub(crate) fn org_denies(managed: &ManagedEgressPolicy, address: &str) -> bool {
+    let Some(denied) = managed_entries(&managed.denied_hosts) else {
+        return true;
+    };
+    if denied.is_empty() {
+        return false;
+    }
+    let bare = address.split('%').next().unwrap_or(address);
+    let Some(a) = extract_host(bare).filter(|_| bare.parse::<IpAddr>().is_ok()) else {
+        return true;
+    };
+    let by_address = denied
+        .iter()
+        .any(|e| e.cidr.is_some() || is_ip_literal(&e.host));
+    let covers = |x: &str| {
+        denied.iter().any(|e| entry_covers(e, x, true))
+            || (by_address && blocked_address(x) == Some("an unspecified address"))
+    };
+    covers(&a) || embedded_ipv4(&a).is_some_and(|x| covers(&x))
+}
+
 fn is_loopback(a: &str) -> bool {
     a == "::1" || match_ip("127.0.0.0/8", a)
 }
