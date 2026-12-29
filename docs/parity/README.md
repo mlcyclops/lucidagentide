@@ -180,8 +180,9 @@ groups. One that does not is from another release: it is not used, and the log s
 **Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
 TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
 ([internal-calls.md](internal-calls.md)) in `x-lucid-internal`; for everybody else it is refused like the rest of the group.
-All other checks stay, so the request also carries the token of the one who sent it. A lent route only reads, or only
-checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
+All other checks stay, so the request also carries the token of the one who sent it. A lent route writes no file of a
+group its engine does not own, and `mustOwn` refuses that. It may write files of its engine's own groups and call out to
+the network.
 
 **Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
 counts before the table, at the start and again for each line `owners` on standard input. The TypeScript engine ends as a
