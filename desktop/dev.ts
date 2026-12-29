@@ -142,7 +142,7 @@ import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
-import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
+import { CheckoutRegistry, GATE_BODY_MAX, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
 import { WRITE_WAIT_MAX_MS, writeRefusal, type WaitView } from "./write_claims.ts"; // P-WAIT.1: file-scoped write waits
 import { browserProcesses, setBrowserProcessSource, type ProcessView } from "./process_view.ts"; // P-INTERJECT.1: the /api/processes shape + wave-2 browser seam
 import { completeBrowserCommand, drainBrowserCommands, enqueueBrowserCommand, failAllBrowserCommands, getBrowserStatus, lastBrowserActivityAt, latestBrowserShot, setBrowserStatus, setLatestBrowserShot, waitBrowserResult } from "./browser_control.ts"; // P-BROWSER.1 (wave 2): agent-browser mailbox + status
@@ -1431,9 +1431,9 @@ const USAGE_REPORT_MAX = 64 * 1024;
 
 /** Read a JSON body of at most `max` bytes. A declared length past it is refused before any read, and an undeclared
  *  (chunked) body stops being read once it passes `max`, so a caller never buffers more than the cap. */
-async function readJsonCapped(req: Request, max: number): Promise<{ ok: true; body: unknown; bytes: number } | { ok: false; error: string }> {
+async function readJsonCapped(req: Request, max: number): Promise<{ ok: true; body: unknown; bytes: number } | { ok: false; error: string; over?: true }> {
   const limit = max >= 1024 * 1024 ? `${Math.round(max / (1024 * 1024))} MB` : `${Math.round(max / 1024)} KB`;
-  const over = { ok: false as const, error: `That request is over the ${limit} limit.` };
+  const over = { ok: false as const, error: `That request is over the ${limit} limit.`, over: true as const };
   if (Number(req.headers.get("content-length") ?? "0") > max) return over;
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -8168,11 +8168,20 @@ return Bun.serve({
         if (!target) return json({ ok: false, error: "target required" });
         return json({ ok: true, data: await checkouts.peers(target, cwd) });
       }
-      if (p === "/api/checkout/gate" && req.method === "GET") {
+      if (p === "/api/checkout/gate" && (req.method === "POST" || req.method === "GET")) {
         const target = String(url.searchParams.get("target") ?? "").trim();
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
-        const command = String(url.searchParams.get("command") ?? "");
         if (!target) return json({ ok: false, error: "target required" });
+        // The command is POSTed as `{ command }`; the GET with `&command=` is what a held lane started before that
+        // still sends (a lane outlives its engine).
+        let command: unknown = url.searchParams.get("command") ?? "";
+        if (req.method === "POST") {
+          const read = await readJsonCapped(req, GATE_BODY_MAX);
+          if (!read.ok && read.over) return Response.json({ ok: false, error: read.error }, { status: 413 });
+          command = read.ok && read.body && typeof read.body === "object" && "command" in read.body ? read.body.command : null;
+        }
+        // Anything but a verdict lets the hook run the command, so a body without one is refused as a verdict.
+        if (typeof command !== "string") return json({ ok: true, data: { block: true, reason: "the engine could not read the command in this request." } });
         const d = await checkouts.gate(target, cwd, command);
         if (d.block) emitSecurityEvent({ category: "exec", type: "checkout_gate", decision: "block", severity: "low", tool: "git", reason: (d.reason ?? "").slice(0, 200) });
         return json({ ok: true, data: d });
