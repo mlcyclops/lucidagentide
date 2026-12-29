@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Port of `desktop/repo_fs.ts` (P-PERF.IDLE1): a repo's identity (top-level folder, branch, HEAD,
-//! push target) read straight from the files git keeps on disk, with no child process.
+//! push target, origin, branch tips) read straight from the files git keeps on disk, with no child
+//! process.
 //!
 //! Known limits: `[include]` / `[includeIf]` files are not followed, the system config
 //! is not read, `core.worktree`, `GIT_DIR` and `.git/remotes` files are ignored, and a reftable repo
-//! reports no branch or head. The calls block on file I/O.
+//! reports no branch, head or tips. The calls block on file I/O.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::fsread::read_text;
@@ -35,7 +38,7 @@ fn read(p: &Path) -> Option<String> {
 
 /// `path.resolve(base, p)`: absolute and lexically normalized (`.` and `..` removed). An empty path is
 /// the current folder.
-fn resolve(base: &Path, p: impl AsRef<Path>) -> PathBuf {
+pub(crate) fn resolve(base: &Path, p: impl AsRef<Path>) -> PathBuf {
     let joined = base.join(p);
     // `absolute` refuses only an empty path.
     let joined = std::path::absolute(&joined)
@@ -112,7 +115,7 @@ fn is_blank(c: u8) -> bool {
 }
 
 /// Every delimiter of the config grammar is ASCII, so multi-byte text is copied whole.
-fn text_of(bytes: Vec<u8>) -> String {
+pub(crate) fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
@@ -341,10 +344,46 @@ pub fn push_config_z(entries: &[GitConfigEntry]) -> String {
     out
 }
 
-/// Rewrites `url` by the longest matching prefix among `url.<base>.<variable>` entries. On a tie the
-/// first one read wins, as in git's `remote.c`.
-fn alias_url(url: &str, entries: &[GitConfigEntry], variable: &str) -> Option<String> {
-    let mut best: Option<(&str, &str)> = None;
+/// Which of git's two URL rewrites applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "git has these two")]
+pub enum Alias {
+    /// `url.<base>.insteadOf`.
+    InsteadOf,
+    /// `url.<base>.pushInsteadOf`.
+    PushInsteadOf,
+}
+
+/// A rewrite that applies to a URL. `Debug` prints no URL.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS record")]
+pub struct AliasRule<'a> {
+    /// What replaces the prefix.
+    pub base: &'a str,
+    /// The bytes of the URL that `base` replaces.
+    pub len: usize,
+}
+
+impl fmt::Debug for AliasRule<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AliasRule")
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The `url.<base>.<variable>` entry git applies to `url`: the longest matching prefix, and on a tie
+/// the first one read, as in git's `remote.c`.
+pub fn alias_rule<'a>(
+    url: &str,
+    entries: &'a [GitConfigEntry],
+    alias: Alias,
+) -> Option<AliasRule<'a>> {
+    let variable = match alias {
+        Alias::InsteadOf => "insteadof",
+        Alias::PushInsteadOf => "pushinsteadof",
+    };
+    let mut best: Option<AliasRule<'a>> = None;
     for e in entries {
         if e.section != "url" || e.name != variable {
             continue;
@@ -352,13 +391,20 @@ fn alias_url(url: &str, entries: &[GitConfigEntry], variable: &str) -> Option<St
         let (Some(base), Some(prefix)) = (&e.sub, &e.value) else {
             continue;
         };
-        if let Some(rest) = url.strip_prefix(prefix.as_str())
-            && best.is_none_or(|(_, r)| rest.len() < r.len())
-        {
-            best = Some((base, rest));
+        if url.starts_with(prefix.as_str()) && best.is_none_or(|b| prefix.len() > b.len) {
+            best = Some(AliasRule {
+                base,
+                len: prefix.len(),
+            });
         }
     }
-    best.map(|(base, rest)| format!("{base}{rest}"))
+    best
+}
+
+/// `url` rewritten by [`alias_rule`], or `None` when nothing matches. The result can hold a token.
+pub fn alias_url(url: &str, entries: &[GitConfigEntry], alias: Alias) -> Option<String> {
+    let rule = alias_rule(url, entries, alias)?;
+    Some(format!("{}{}", rule.base, url.get(rule.len..)?))
 }
 
 /// The URL `git remote get-url --push <remote>` prints: the first pushurl (`insteadOf` applied);
@@ -374,12 +420,12 @@ pub fn push_url_of(entries: &[GitConfigEntry], remote: &str) -> String {
             .filter_map(|e| e.value.as_deref().filter(|v| !v.is_empty()))
     };
     let rewritten =
-        |url: &str| alias_url(url, entries, "insteadof").unwrap_or_else(|| url.to_owned());
+        |url: &str| alias_url(url, entries, Alias::InsteadOf).unwrap_or_else(|| url.to_owned());
     if let Some(push_url) = values("pushurl").next() {
         return rewritten(push_url);
     }
     values("url")
-        .find_map(|u| alias_url(u, entries, "pushinsteadof"))
+        .find_map(|u| alias_url(u, entries, Alias::PushInsteadOf))
         .or_else(|| values("url").next().map(rewritten))
         .unwrap_or_default()
 }
@@ -461,8 +507,8 @@ fn resolve_ref(git_dir: &Path, common: &Path, name: &str) -> String {
 // ---------------------------------------------------------------------------------------- view
 
 /// The git dir for a work tree root: the `.git` folder, or the target of a `.git` file's `gitdir:`
-/// line (a relative path resolves against the folder holding the file).
-fn git_dir_of(root: &Path) -> Option<PathBuf> {
+/// line (a relative path resolves against the folder holding the file). `None` when there is neither.
+pub fn git_dir_of(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.metadata().ok()?.is_dir() {
         return Some(dot_git);
@@ -473,17 +519,151 @@ fn git_dir_of(root: &Path) -> Option<PathBuf> {
         .then(|| resolve(root, target))
 }
 
+/// The common git dir of `git_dir`: where its `commondir` file points, else itself.
+fn common_dir_of(git_dir: &Path) -> PathBuf {
+    read(&git_dir.join("commondir"))
+        .as_deref()
+        .map(js_trim)
+        .filter(|c| !c.is_empty())
+        .map_or_else(|| git_dir.to_path_buf(), |c| resolve(git_dir, c))
+}
+
+/// What the Reports panel and the report read of a repository's settings without starting git.
+/// `Debug` prints no URL.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS record")]
+pub struct RepoOrigin {
+    /// The common git dir (where `objects`, the branches and `shallow` live).
+    pub common: PathBuf,
+    /// The `remote.origin.url` git fetches from (the first one; an empty value drops those before
+    /// it), as the repository writes it; "" without one.
+    pub raw_url: String,
+    /// `raw_url` with the user's own (global) `insteadOf` applied, included files left out. An
+    /// `insteadOf` of the repository's is never applied.
+    pub url: String,
+    /// Its objects are SHA-256.
+    pub sha256: bool,
+    /// The branches are kept in the binary reftable format, which [`branch_tips`] does not read.
+    pub reftable: bool,
+    /// A partial clone: some of its objects are only at its remote.
+    pub partial: bool,
+}
+
+impl fmt::Debug for RepoOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RepoOrigin")
+            .field("common", &self.common)
+            .field("sha256", &self.sha256)
+            .field("reftable", &self.reftable)
+            .field("partial", &self.partial)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The origin of the repository at `root` (its own `.git`, never a parent's), or `None` when there is
+/// none to read. `global_configs` as in [`read_repo_view`].
+pub fn read_repo_origin(root: &Path, global_configs: &[PathBuf]) -> Option<RepoOrigin> {
+    let common = common_dir_of(&git_dir_of(root)?);
+    let local = parse_git_config(&read(&common.join("config"))?);
+    let urls = local
+        .iter()
+        .filter(|e| e.section == "remote" && e.sub.as_deref() == Some("origin") && e.name == "url")
+        .filter_map(|e| e.value.as_deref());
+    // The first url after the last empty one.
+    let raw_url = urls
+        .fold("", |first, url| {
+            if url.is_empty() || first.is_empty() {
+                url
+            } else {
+                first
+            }
+        })
+        .to_owned();
+    let user: Vec<GitConfigEntry> = global_configs
+        .iter()
+        .filter_map(|p| read(p))
+        .flat_map(|t| parse_git_config(&t))
+        .collect();
+    let extension = |name: &str, wanted: &str| {
+        local
+            .iter()
+            .rfind(|e| e.section == "extensions" && e.sub.is_none() && e.name == name)
+            .and_then(|e| e.value.as_deref())
+            .is_some_and(|v| v.to_lowercase() == wanted)
+    };
+    Some(RepoOrigin {
+        url: alias_url(&raw_url, &user, Alias::InsteadOf).unwrap_or_else(|| raw_url.clone()),
+        sha256: extension("objectformat", "sha256"),
+        reftable: extension("refstorage", "reftable"),
+        partial: local.iter().any(|e| {
+            (e.section == "extensions" && e.name == "partialclone")
+                || (e.section == "remote" && e.name == "promisor")
+        }),
+        raw_url,
+        common,
+    })
+}
+
+/// A line of `packed-refs` for a local or remote-tracking branch: `(name, id)`.
+fn packed_branch(line: &str) -> Option<(&str, &str)> {
+    let (id, name) = line.strip_suffix('\r').unwrap_or(line).split_once(' ')?;
+    let branch = name
+        .strip_prefix("refs/heads/")
+        .or_else(|| name.strip_prefix("refs/remotes/"))?;
+    (is_sha(id) && !branch.is_empty() && !name.contains(['\r', '\u{2028}', '\u{2029}']))
+        .then_some((name, id))
+}
+
+/// The commit of every local and remote-tracking branch, from the loose ref files and `packed-refs`
+/// (not for a reftable repository), each once, in the order of the branch names. Only regular files
+/// are read, and only object ids are returned.
+pub fn branch_tips(common: &Path) -> Vec<String> {
+    let mut tips: BTreeMap<String, String> = read(&common.join("packed-refs"))
+        .unwrap_or_default()
+        .split('\n')
+        .filter_map(packed_branch)
+        .map(|(name, id)| (name.to_owned(), id.to_owned()))
+        .collect();
+    let refs = common.join("refs");
+    // A linked folder is listed once however many links lead to it, so a loop of links ends.
+    let mut listed = BTreeSet::new();
+    let mut folders = vec![
+        (refs.join("heads"), "refs/heads".to_owned()),
+        (refs.join("remotes"), "refs/remotes".to_owned()),
+    ];
+    while let Some((folder, name)) = folders.pop() {
+        if !fs::canonicalize(&folder).is_ok_and(|real| listed.insert(real)) {
+            continue;
+        }
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            let name = format!("{name}/{}", entry.file_name().to_string_lossy());
+            if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+                folders.push((path, name));
+            } else if kind.is_file()
+                && let Some(text) = read(&path)
+                && is_sha(js_trim(&text))
+            {
+                tips.insert(name, js_trim(&text).to_owned());
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    tips.into_values()
+        .filter(|id| seen.insert(id.clone()))
+        .collect()
+}
+
 /// A repo's view from its files alone. `None` when `root` is not a work tree root with a readable
 /// HEAD. `global_configs` are read before the repo's own config; pass
 /// [`global_config_paths`] outside tests.
 pub fn read_repo_view(root: &Path, global_configs: &[PathBuf]) -> Option<RepoView> {
     let git_dir = git_dir_of(root)?;
     let head_text = read(&git_dir.join("HEAD"))?;
-    let common = read(&git_dir.join("commondir"))
-        .as_deref()
-        .map(js_trim)
-        .filter(|c| !c.is_empty())
-        .map_or_else(|| git_dir.clone(), |c| resolve(&git_dir, c));
+    let common = common_dir_of(&git_dir);
     let worktree = key_of(&resolve(&git_dir, "").to_string_lossy())
         != key_of(&resolve(&common, "").to_string_lossy());
 
