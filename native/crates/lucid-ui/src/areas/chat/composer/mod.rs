@@ -30,7 +30,7 @@ use self::attachments::{
     prompt_image_blocks, thumb_tip,
 };
 use self::kinds::StagedAttachment;
-use self::slash::{Prepared, Slash};
+use self::slash::{Prepared, SkillChip, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
 use crate::areas::settings::form::clicked_once;
@@ -511,6 +511,19 @@ impl Composer {
         }
     }
 
+    /// The skill the engine holds, by its name.
+    pub(in super::super) fn active_skill(&self) -> Option<&str> {
+        self.slash.as_ref()?.active_skill()
+    }
+
+    /// Where a skill asked for outside the prompt bar is told to it.
+    pub(in super::super) fn skill_chip(&self) -> SkillChip {
+        self.slash
+            .as_ref()
+            .map(Slash::skill_chip)
+            .unwrap_or_default()
+    }
+
     /// Runs the "/" commands of a prompt about to be sent.
     pub(in super::super) fn prepare(&mut self, text: &str, ctx: &AreaCtx<'_>) -> Prepared {
         let atts = self.draft_atts();
@@ -525,6 +538,11 @@ impl Composer {
         if let Some(s) = &mut self.slash {
             s.stop_waiting();
         }
+    }
+
+    /// A prompt in the field waits for the engine's answers ([`Self::prepare`]).
+    pub(in super::super) fn awaits_engine(&self) -> bool {
+        self.slash.as_ref().is_some_and(Slash::is_waiting)
     }
 
     /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).

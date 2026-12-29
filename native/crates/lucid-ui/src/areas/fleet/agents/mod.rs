@@ -7,7 +7,8 @@
 //!
 //! Data: lanes come from the Fleet area's own status poll; Main's folder and the recents from
 //! `GET /api/workspace`, Main's busy flag from `GET /api/session/busy`, both every 2.5 s while
-//! the rail shows Agents. The list lives in egui memory under the TS storage key.
+//! the rail shows Agents, every 15 s while no turn runs. The list lives in egui memory under the
+//! TS storage key.
 
 mod art;
 mod geom;
@@ -21,7 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{Context, Id};
 use serde_json::Value as Json;
 
-use super::super::{AreaCtx, EngineCall};
+use super::super::seen::Seen;
+use super::super::{AreaCtx, EngineCall, ShellEvent};
+use super::MainMoved;
 use super::activate::folder::{FolderForm, FolderMode, FolderOutcome};
 use super::activate::takeover::{
     ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
@@ -29,6 +32,7 @@ use super::activate::takeover::{
 use super::wire::FleetStatus;
 use crate::areas::lucid_art::Suit;
 use crate::areas::settings::security::perf_tier::{PerfTier, base_tier, tier_of};
+use crate::shell::signals;
 use lucid_ui_kit::look::reduced_motion;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentRecord, AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
@@ -74,6 +78,8 @@ pub(super) fn suit_of(ctx: &Context, folder: &str) -> Suit {
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
 const POLL_S: f64 = 2.5;
+/// The same while no turn runs.
+const REST_S: f64 = 15.0;
 /// `stopMainTurn`: the time between two busy reads.
 const STOP_READ_S: f64 = 0.25;
 /// `stopMainTurn`: the busy reads before it gives up.
@@ -223,6 +229,8 @@ pub(super) struct Agents {
     memo: Option<HashMap<String, LaneMemo>>,
     working: HashSet<String>,
     polled_at: Option<f64>,
+    /// A turn ran in the conversation last frame ([`signals::turn_runs`]).
+    turn: Option<bool>,
     rings: HashMap<String, f64>,
     module: Option<Module>,
     /// Tile hovered and since when.
@@ -302,17 +310,31 @@ impl Agents {
         self.load(ui.ctx());
         // A queued take over waits for Main's turn to end, with the rail hidden too.
         if self.shown || self.queued.pending().is_some() {
-            self.poll(now, ctx);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
+            // Main's folder and turn change with what this window does; a queued take over is waited for.
+            let turn = signals::turn_runs(ui.ctx());
+            if std::mem::replace(&mut self.turn, turn) != turn {
+                self.polled_at = None;
+            }
+            let queued = self.queued.pending().is_some();
+            let seen = if queued { Seen::Front } else { Seen::of(ui) };
+            let rests = turn == Some(false) && !queued;
+            let every = if rests { REST_S } else { POLL_S };
+            if seen.due(ui, self.polled_at, every) {
+                self.poll(now, ctx);
+            }
         }
         self.land(ui.ctx(), ctx, status, now);
-        crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
+        signals::set_agents_view(ui.ctx(), self.shown);
         let tier = tier_of(ctx.prefs());
         let reduced = reduced_motion(ui.ctx());
         self.motion.still = reduced || tier == PerfTier::Minimal;
         self.motion.glances = !reduced && base_tier(tier) == PerfTier::Full;
         view::draw(ui, ctx, self, now);
+    }
+
+    /// Main may work in another folder now.
+    pub(super) fn main_moved(&mut self) {
+        self.polled_at = None;
     }
 
     /// The lane an Activate just started, once (`revealFleetLane`).
@@ -369,7 +391,7 @@ impl Agents {
     }
 
     fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
-        if lock(&self.inbox).pending > 0 || self.polled_at.is_some_and(|t| now - t < POLL_S) {
+        if lock(&self.inbox).pending > 0 {
             return;
         }
         self.polled_at = Some(now);
@@ -648,13 +670,22 @@ impl Agents {
             }
             form.toast(ctx);
             if let FolderOutcome::Changed { path, mode } = out {
-                self.relocate(egui_ctx, &id, &path, mode);
+                self.relocate(egui_ctx, ctx, &id, &path, mode);
             }
         }
     }
 
     /// Agent `id` now uses the folder `path` (`runFold`'s `relocateAgent`).
-    fn relocate(&mut self, egui_ctx: &Context, id: &str, path: &str, mode: FolderMode) {
+    fn relocate(
+        &mut self,
+        egui_ctx: &Context,
+        ctx: &AreaCtx<'_>,
+        id: &str,
+        path: &str,
+        mode: FolderMode,
+    ) {
+        // Main may have worked in that folder.
+        ctx.raise(ShellEvent::of(MainMoved));
         let how = match mode {
             FolderMode::Copy => Relocate::Copy,
             FolderMode::Move => Relocate::Move,
@@ -723,6 +754,9 @@ impl Agents {
     fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, out: Outcome) {
         let reason = match out {
             Ok(lane) => {
+                if kind == Activate::Takeover {
+                    ctx.raise(ShellEvent::of(MainMoved));
+                }
                 // The Fleet shows the new lane (`revealFleetLane`).
                 self.reveal = lane;
                 return;

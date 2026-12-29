@@ -10,6 +10,8 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
 commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
 date from).
+commit in the last column, the one that brought the port in. After `checked against` it is the source that
+`staging` holds at that commit, compared with the port.
 
 | TypeScript source | blob | as of |
 |---|---|---|
@@ -22,9 +24,17 @@ date from).
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
 | `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `c7fbd4fe54` |
+| `desktop/git_sweep.ts` | `5e359a6f1554cbbccb03af36e8b43384ba8889a4` | checked against `a2cdf62ea` |
+| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `a2cdf62ea` |
+| `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `a2cdf62ea` |
+| `desktop/real_path.ts` | `1e24ff4b8d2ce62a3959b3515714d76f54049be7` | `630ee5871f` |
 | `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `c7fbd4fe5` |
 | `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `c7fbd4fe5` |
 | `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | `c7fbd4fe5` |
+
+`a2fed4c396` and `630ee5871f` are the heads of the changes for ADR-0846 (#1153) and ADR-0852 (#1169).
+`staging` does not hold ADR-0852: `agent_folder` follows it beside `staging`'s `desktop/agent_folder.ts`, and
+`desktop/real_path.ts` is not in `staging`, so `tools/port_drift.ts` names it as deleted.
 
 ## Dependencies
 
@@ -34,6 +44,8 @@ date from).
 | serde_json (`float_roundtrip`) | read/write those files; `float_roundtrip` so f64 values in the fixture round-trip bit-exactly |
 | serde_json `preserve_order` | `workspace_setup` lists `package.json` scripts in file order (`Object.keys`); without it serde_json sorts keys. Pulls in `indexmap` |
 | regex | `git_broker` config allowlist, `code_graph` specifier scan: regex patterns |
+| url | `clone_token`: the host a token goes to is the one the URL parser reads (TS: `new URL`) |
+| base64 | `clone_token`: the Basic auth header git sends |
 
 Dev: none (temp dirs are hand-rolled in `tests/common/mod.rs`).
 
@@ -259,19 +271,21 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - `Owner` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the type there.
 - Command lines:
   - Redirections (`2>&1`, `>f`, `&>f`), comments and a backslash at the end of a line are read as the shell reads them (`char_git_sweep_a_redirection_is_no_path_and_no_argument`, `..._a_comment_is_not_read`, `..._a_continued_line_is_one_line`).
-  - `sweep_decision` quotes the refused command only when it is plain words, flags and paths, else it names the kind of sweep (`char_git_sweep_the_refusal_quotes_only_plain_commands`). `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
-- A command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) is an ordinary program name.
+  - `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
+- A refusal names git and the subcommand, as the source does (ADR-0851).
+- Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
 - `tests/ts_git_sweep.rs` pins which command lines count as a sweep.
 
-### agent_folder (desktop/agent_folder.ts)
+### agent_folder (desktop/agent_folder.ts, desktop/real_path.ts; ADR-0806, ADR-0852)
 
-- 42 of 45 TS tests. The other three test `rekeySessions` (`desktop/sessions.ts`) and `relocateLaneLedger` (`desktop/timeline.ts`), which are not ported yet; the host trait takes both. On Linux the TS suite passes 43 of 45: two tests expect backslash spellings of a POSIX folder, which only a Windows folder gets. Their Rust ports expect them on Windows only.
-- `char_` tests: 22, and 47 in `tests/agent_folder_steps.rs`. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
+- `agent_folder.test.ts`: the tests of `rekeySessions` (`desktop/sessions.ts`) and `relocateLaneLedger` (`desktop/timeline.ts`) belong to modules that are not ported; the host trait takes both. The other tests have `ts_agent_folder_` counterparts, or the ones in the table below. `agent_folder_paths.test.ts`: `ts_agent_folder_paths_` or the table below.
+- `char_` tests: 27, and 47 in `tests/agent_folder_steps.rs`; 3 unit tests in the module. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
 - API: `FolderChanges::{run, progress, cancel}`, `recover_folder_change`, the `FolderHost` and `FolderJob` traits (everything outside the folder: lanes, Main, settings, jobs, sessions, ledger, journal, audit), `check_folder_change`, `unsafe_folder` with `Places`, the path helpers, `agent_files`, `rewrite_agent_files`, `tree_diff`, the journal functions. `CLONE_ROOT` is a constant here (`desktop/workspace.ts` is not ported).
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
 - **Whoever implements `FolderHost`**:
-  - `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither.
+  - `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither. When it cannot say that nothing was stored (a save sent to the settings' owner and not confirmed), it answers `SaveError::Unconfirmed`: the folder then stays where the settings may name it, the journal stays, and Point at or the next start finishes the change.
   - `lock` is `lock_folder_changes(&folder_lock_path(data_root))`: one file beside the journal.
+  - `job_folders` gives the folders the scheduled jobs target, read before the disk changes, and `set_journal_aside` moves an unreadable record beside the journal (`set_folder_journal_aside`).
   - The journal is `folder_journal_path(data_root)`. `old_journal_notice(home)` says where an earlier version left one; it is shown and never acted on.
   - What `recover_folder_change` answers (`Recovered::done`) must be shown to the user, not only logged: it names every folder, worktree and file that was left behind or could not be changed. Then call `recovery_shown`: until then the answer comes again at every start, and no copy or move runs. When recovery waits for a drive, it says so at every start until the drive is back.
   - `worktrees_left`, `stage_left`, `leftover` and `unchanged` of a finished change must be shown too; no UI knows the first two yet.
@@ -280,7 +294,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 
-Refusals:
+Rules that Rust tests pin beside the source's own (most are in ADR-0852 too):
 
 | Rust does | Tests (`char_agent_folder_`) |
 | --- | --- |
@@ -289,6 +303,7 @@ Refusals:
 | unknown home or system folders refuse every change; a temp folder exempts only when it is a full path, not a root, and does not hold the home folder; `..` is normalized before judging | `unknown_home_or_system_folders_refuse_every_change`, `a_protected_folder_variable_that_is_not_text_is_unknown`, `a_temp_folder_that_is_not_one_gives_no_exemption` |
 | a folder that cannot be looked at or listed refuses; recovery keeps its journal | `a_folder_that_cannot_be_looked_at_is_refused`, `recovery_keeps_the_journal_when_it_cannot_tell` |
 | a `.git` that is neither folder nor file is not copied | `a_copy_is_refused_when_what_git_is_there_cannot_be_told` |
+| a move by copy is refused when the folder holds another volume or a mount point; new folders of a copy start private | `ts_agent_folder_paths_a_mount_point_below_the_folder_is_found_in_the_mount_table` |
 | copied folders keep their mode (unix) | `a_copy_keeps_a_private_folder_private` |
 | a move by copy keeps an old folder in which anything changed, or a lane started, after the copy; it is renamed aside, checked there, then deleted | `a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check`, `steps_the_old_folder_is_kept_when_anything_in_it_changed`, `steps_the_old_folder_is_kept_when_a_lane_starts_in_it_during_the_copy` |
 | before the old folder goes the new one is compared with what was copied, and each old entry is deleted only while its copy is there; what is not in the list stays. While the new folder is not whole, no message asks for the old one to be deleted | `steps_the_old_folder_stays_while_the_new_one_is_not_whole`, `steps_a_file_written_into_the_old_folder_after_its_check_is_kept`, `steps_a_stopped_recovery_asks_for_no_folder_to_be_deleted` |
@@ -302,7 +317,7 @@ Refusals:
 | after a failed state write LUCID stays on the original; the copy is taken back into the stage before it is deleted, and named if it stays | `steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original`, `steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used` |
 | recovery finishes a move by copy only while the copy still matches the original (times may differ by 2 s, the step some drives store them in); it names what is left and what it could not change | `steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at`, `steps_a_drive_with_coarse_times_still_holds_the_same_copy`, `steps_recovery_names_the_worktrees_and_files_it_could_not_change`, `steps_a_stop_anywhere_...` |
 | a folder recovery needs and does not find may be on a drive that is not connected: nothing is changed, the journal stays and the user is told | `steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away`, `steps_a_folder_that_is_gone_for_good_does_not_block_changes_forever`, `steps_an_interrupted_undo_does_not_wait_for_folders_it_removed` |
-| a journal that cannot be read, or that this version does not know, stops a copy or a move and is told; it is not forgotten | `char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told` |
+| a journal that cannot be read, or that this version does not know, stops a copy or a move and is told; it is not forgotten, and a Point at moves it beside itself | `char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told` |
 | a folder that is itself a link is not moved, and a link is not taken as the new folder | `steps_a_link_is_not_moved_in_place_of_its_folder`, `steps_a_link_is_not_taken_as_the_new_folder` |
 | after a move git's worktrees are tied to their new places without running git: those of the folder and of every repository in it, submodules' and bare ones included, and only where the worktree and its record name each other. The folders of the others are in `worktrees_left`, one that is not there now included | `steps_a_worktree_record_that_names_another_folder_writes_nothing_there`, `steps_a_moved_worktree_changes_only_a_record_that_names_it`, `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired`, `steps_worktrees_deeper_in_a_moved_folder_are_repaired`, `steps_a_worktree_with_an_odd_name_is_repaired`, `steps_a_worktree_that_is_away_during_a_move_is_named` |
 | a submodule is not moved out of its repository alone | `steps_a_submodule_moves_and_copies_with_its_repository_but_not_alone` |
@@ -313,8 +328,54 @@ Refusals:
 | read-only folders in a copy, or in the old folder of a move, do not stop their removal | `steps_a_copy_that_cannot_land_is_removed_read_only_folders_included`, `steps_a_move_by_copy_removes_read_only_folders_too` |
 | in a move by copy every file and folder is synced to disk before the old folder goes | none: a lost write cannot be staged here |
 
+**TS tests without a counterpart of the same name**
+
+| TS test (of both files) | Rust |
+| --- | --- |
+| a folder under `/private/tmp` is the user's, as one under `/tmp` is | differs: written as `/private/tmp` it is refused when the temp folder is elsewhere, as `staging`'s `agent_folder.ts` does; a folder written under `/tmp` is the user's (`char_agent_folder_private_tmp_as_written_is_refused_when_the_temp_folder_is_elsewhere`) |
+| paths compare case-folded on macOS; a folder spelled in another case | none: the source injects the platform; here macOS folds in the comparison of resolved paths, compiled for macOS only |
+| a link is resolved and the part that does not exist yet is appended; a link that leads nowhere has no real path | `agent_folder::tests::a_link_is_resolved_and_one_that_leads_nowhere_has_no_real_path` |
+| the stage folder starts at 0700 whatever the umask | `steps_the_folder_a_copy_is_built_in_is_private` (the mode is set, so the umask cannot open it) |
+| one change at a time; a second change on other folders waits | `ts_agent_folder_one_change_at_a_time_per_folder`, `steps_a_second_change_of_other_folders_waits_its_turn` |
+| a folder already where the stage goes is left alone and never journaled | `char_agent_folder_a_stage_folder_already_there_is_refused_and_left_alone` |
+| recovery removes a stage only when it carries this change's mark; without an id nothing is deleted | `steps_recovery_keeps_a_stage_folder_lucid_did_not_make`, `steps_a_stage_without_its_mark_is_named_whatever_the_step`, `ts_agent_folder_a_copy_in_progress_only_the_stage_named_for_the_new_folder_is_removed` |
+| a copy that cannot be undone leaves the original in charge | `steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used` |
+| settings whose save is not confirmed; a jobs write that fails and settings that are not known to be set back | `ts_agent_folder_settings_whose_save_is_not_confirmed_leave_the_folder_and_the_journal`: the host answers both with `SaveError::Unconfirmed` |
+| a copy with read-only folders is removed whole when it is undone | `steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original`, `steps_a_copy_that_cannot_land_is_removed_read_only_folders_included` |
+| the git worktree record tests (not this repository, no `.git`, does not point back, another `commondir`, every record repaired, a place outside or in a submodule) | `steps_a_worktree_record_that_names_another_folder_writes_nothing_there`, `steps_a_moved_worktree_changes_only_a_record_that_names_it`, `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired`: Rust runs no git, and writes only a pair of files that name each other |
+| a linked worktree inside the moved folder moves with it by copy | `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired` |
+| a move of a folder that is a link is refused and names the real folder | `steps_a_link_is_not_moved_in_place_of_its_folder` |
+| a link in a user folder to a protected folder; a new folder through a link into the old one | `char_agent_folder_a_link_into_an_owned_folder_is_judged_by_where_it_leads`, `char_agent_folder_the_same_or_a_nested_folder_reached_through_a_link_is_refused` |
+| a Fleet lane or Main working through a link holds the change | `char_agent_folder_a_lane_or_main_working_through_a_link_counts`, `ts_agent_folder_paths_mains_folder_saved_through_a_link_follows_a_move_named_by_the_real_path` (Main is stopped) |
+| a move by copy removes the folder it checked when a parent is swapped for a link | `char_agent_folder_a_link_that_leads_elsewhere_after_the_checks_changes_nothing`; the change holds real paths |
+| a temp folder at the root or holding the home folder exempts nothing | `char_agent_folder_a_temp_folder_that_is_not_one_gives_no_exemption` |
+| a parent that cannot be read, or a `.git` that cannot be read, is refused | `char_agent_folder_a_folder_that_cannot_be_looked_at_is_refused`, `char_agent_folder_a_copy_is_refused_when_what_git_is_there_cannot_be_told` |
+| each folder and file keeps its mode, a link stays a link | `char_agent_folder_a_copy_keeps_links_modes_and_times` |
+| a file written or changed in the old folder after the check keeps it | `steps_a_file_written_into_the_old_folder_after_its_check_is_kept`, `char_agent_folder_a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check` |
+| a file missing at the new place stops the delete | `agent_folder::tests::an_original_goes_only_while_its_copy_is_there`, `steps_the_old_folder_stays_while_the_new_one_is_not_whole` |
+| a file of the user's at the temp name is never deleted | none: the temp name here carries the change's id, not a process id, so only this change and its recovery use it |
+| a file swapped for a link after the listing is not copied | `agent_folder::tests::a_file_swapped_after_the_listing_is_not_copied` |
+| a folder sync the file system does not support is not a failure | `agent_folder::tests::a_folder_sync_the_file_system_does_not_support_is_not_a_failure` |
+| a file sync error is a failure; every folder up to the first that existed is flushed; a copy that cannot be flushed keeps the old folder; on Windows every file is flushed as it is copied | none: a failing or a performed sync cannot be observed here. The code flushes each file of a move as it is copied, then the folders up to the first that existed, and on an error keeps the old folder |
+| a finished move is told in plain words | `ts_agent_folder_a_move_whose_rename_happened_before_the_kill_gets_state_and_paths_written` |
+| the journal is cleared when the copy stops before its stage exists | `ts_agent_folder_stop_as_the_copy_starts_made_folders_are_removed_old_and_state_untouched` |
+| the journal lives in the data root; an old one in `~/.omp` is only named | `ts_agent_folder_paths_the_journal_lives_in_the_data_root_and_an_old_one_is_only_named` |
+| a change waits while a journal is there; Point at on that Agent settles it | `ts_agent_folder_paths_point_at_on_that_agent_settles_an_unfinished_change_and_later_changes_run` |
+| an unreadable journal is named at start, kept, and not overwritten | `char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told`, `ts_agent_folder_paths_point_at_is_the_way_out_of_a_journal_lucid_cannot_read` |
+| a Point at that is refused leaves the record; one on the Agent's own folder that is gone settles nothing | `ts_agent_folder_paths_a_point_at_that_is_refused_leaves_the_record` |
+| recovery: a copy stopped after saving, a move stopped while deleting, a new folder that cannot be found, a copy stopped while saving, a repoint file left, a running engine | `steps_recovery_names_the_worktrees_and_files_it_could_not_change`, `steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at`, `steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away`, `steps_recovery_removes_the_temp_files_of_a_stopped_rewrite`, `steps_the_change_of_a_process_that_still_runs_is_left_alone` |
+| a move stopped before its copy was journaled names a stage folder that is there | none: here the journal says `copying` before a stage is made, so none can be there under `renaming` |
+| a move stopped while renaming, with both folders or neither there, names both | `steps_a_move_that_may_have_happened_names_both_folders`, `char_agent_folder_recovery_keeps_the_journal_when_it_cannot_tell` |
+| the journal says committed as soon as the state is saved | `ts_agent_folder_move_on_one_volume_one_rename_the_old_folder_is_gone` (the phases in order) |
+| a repository that names its work folder by a full path is not copied | `steps_a_copy_whose_git_would_work_elsewhere_is_refused` |
+| the owner of a journal: another start time, a start time that matches, none | `ts_agent_folder_paths_a_journal_from_before_this_machine_started_has_no_running_owner`, `steps_the_change_of_a_process_that_still_runs_is_left_alone`, `ts_agent_folder_paths_a_change_another_lucid_still_runs_is_not_settled_from_here` |
+| when the owner cannot be told: nothing changes and the user is told; Point at goes through | none: a process whose start time cannot be read cannot be staged here; only a change known to run is refused to Point at |
+| a worktree the user made in the copy keeps its record | `steps_a_worktree_made_in_the_new_folder_survives_recovery` |
+
 Other differences:
 
+- A Point at or a move follows each recorded folder once. The TypeScript of ADR-0852 follows it once per spelling, so a Point at a subfolder through a link moves a scheduled job twice there (`char_agent_folder_a_point_at_a_subfolder_through_a_link_moves_a_job_once`).
+- A folder holding a file with the name of LUCID's stage marker is copied: the copy sits in a folder of its own inside the stage.
 - Files are copied one at a time (TS: 32 at once).
 - The worktree repair needs no git, so a move with no git installed goes through with it.
 - The answer to a second change is `Another folder change is running. Wait for it to finish.` whatever its folder.
@@ -324,7 +385,7 @@ Other differences:
 - A move to another volume and a copy make new files: hard links between files become separate files, and extended attributes and access lists are not carried over. After any move a link that names the old folder by a full path leads nowhere.
 - A folder that may not be moved for want of rights says so; the message about a program that has it open is for Windows (`steps_a_folder_that_may_not_be_moved_says_which_rights_are_missing`).
 
-Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix; the Windows CI row runs `tests/ts_agent_folder.rs`); the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`), a real drive with coarse times (the tests change the times of the copy).
+Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix; the Windows CI row runs `tests/ts_agent_folder.rs`), and the start of the machine, which is not read there, so a journal without a start time is judged by its pid; a real mount below a folder (the table parser is tested); the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`), a real drive with coarse times (the tests change the times of the copy).
 
 ### repo_activity (harness/brief/repo_activity.ts)
 
@@ -370,3 +431,17 @@ Other differences:
 - Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
 
 Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.
+
+### clone_token (the token rules of desktop/workspace.ts; ADR-0846)
+
+- `clone_token.test` files of ADR-0846: `ts_workspace_token_host_`, `ts_workspace_host_decision_`, `ts_workspace_clone_redirect_`, `ts_saved_token_host_`, `ts_clone_token_round3_`; the tests of `workspace.test.ts` about tokens: `ts_workspace_`. Differential: 1000 `patHost`, 1000 chosen tokens, 300 clone commands, 80 stderr texts (`tests/diff_clone_token.rs`).
+- `char_` tests: 5.
+- API: `typed_clone_token`, `general_token_host`, `host_token_for_url`, `saved_token_note`, `resolve_clone_token`, `check_clone_address`, `clone_token`, `clone_command`, `git_saw_redirect`, `follow_same_origin`, `redact`, `clone_error_hint`.
+- **Whoever ports the clone**: see the module doc. `follow_same_origin` takes the HTTP request as a function; it must not follow redirects itself.
+- The clone runner of `desktop/workspace.ts` is not ported, so the tests that run a clone assert on the command and on real git against local servers; `an address without .git is tried again by git with .git` belongs to the runner.
+
+| TS test without a counterpart of the same name | Rust |
+| --- | --- |
+| keeps host names and still replaces the token; keeps the saved host in the entry metadata; a new value without a host drops the old host; is passed to the engine beside the token | none: the vault (`lucid-vault`) and its environment planning are not ported for this |
+| a label whose host gives another vault name is not a host | `ts_clone_token_round3_a_label_that_names_no_host_is_not_a_host` (the reading of a label; the planning is the vault's) |
+| the renderer's `clone_token_host` tests | none: the form's state lives in `lucid-ui`; `patHost` itself is covered by the differential test and `lucid-ui/tests/fleet_spawn.rs` |

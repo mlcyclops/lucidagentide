@@ -5,6 +5,7 @@
 //! lockdown setting is known, no model is allowed.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use serde_json::Value as Json;
 
@@ -196,6 +197,13 @@ fn claude_authed(d: Option<&Json>) -> bool {
         })
 }
 
+/// More than `secs` went by on the computer's clock between `last` and `now`. A clock that was set
+/// back says no.
+pub(crate) fn long_since(last: Option<SystemTime>, now: SystemTime, secs: f64) -> bool {
+    last.and_then(|t| now.duration_since(t).ok())
+        .is_some_and(|d| d.as_secs_f64() > secs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +218,20 @@ mod tests {
         assert!(p.allows("anthropic/claude-opus-5-5"), "known, lockdown off");
         p.reset();
         assert!(!p.allows("anthropic/claude-opus-5-5"), "read again");
+    }
+
+    #[test]
+    fn a_night_asleep_is_a_gap_and_a_frame_later_is_none() {
+        use std::time::Duration;
+        let t = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+        let later = |d: Duration| t + d;
+        assert!(!long_since(None, t, 5.0), "first frame");
+        assert!(!long_since(Some(t), later(Duration::from_secs(1)), 5.0));
+        assert!(long_since(Some(t), later(Duration::from_hours(8)), 5.0));
+        assert!(
+            !long_since(Some(later(Duration::from_mins(1))), t, 5.0),
+            "clock set back"
+        );
     }
 
     #[test]
