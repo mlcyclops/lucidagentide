@@ -23,11 +23,11 @@ use tokio::time::{Instant, sleep};
 
 pub use crate::health::Identity;
 use crate::health::{self, Asked};
-use crate::internal::InternalCalls;
+use crate::internal::{EndNow, InternalCalls};
 use crate::link::{Place, SocketFolder};
 use crate::log::{self, log, tell};
 use crate::old_engine::{InTheWay, OldEngine};
-use crate::owner_switch::{NextStart, OwnerSwitch};
+use crate::owner_switch::{Hold, NextStart, OwnerSwitch};
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
 use crate::start_line::{self, Told};
@@ -225,7 +225,7 @@ const RAN_WELL: Duration = Duration::from_secs(60);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long a start waits for the end of an earlier engine on the same data folder. That one ends by itself soon after
 /// the program that started it.
-const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
 /// How long requests may take to end before the engine is ended because a group changes its owner. Streams go on longer.
 const SWITCH_WAIT: Duration = Duration::from_secs(3);
 /// After this time a start without an end is worth a line in the log.
@@ -274,6 +274,9 @@ pub async fn supervise(
         .map(|token| InternalCalls::new(state.subscribe(), what.public_port, token));
     let mut was_up = false;
     let mut pause = FIRST_PAUSE;
+    // Held over a change of owner, from before the engine is ended until it is up again or the program goes on without
+    // it: no request of this program is at work meanwhile.
+    let mut hold = None;
     loop {
         let began = Instant::now();
         state.send_replace(EngineState::Down("it is starting".to_owned()));
@@ -285,19 +288,11 @@ pub async fn supervise(
         let free = waited.is_ok();
         let settled = match waited {
             Ok(()) => tokio::select! {
-                settled = owners.settle() => settled,
+                settled = next_owners(owners, old, &mut hold) => settled,
                 () = &mut stop => return Ok(()),
             },
             Err(reason) => Err(reason),
         };
-        if let Ok(table) = &settled {
-            // What this program gives up with these owners ends before the engine starts, and before their locks go.
-            tokio::select! {
-                () = old.starting(table) => {}
-                () = &mut stop => return Ok(()),
-            }
-            owners.left();
-        }
         let started = settled.map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
             let apart = old.not_shared();
@@ -321,6 +316,7 @@ pub async fn supervise(
                     &socket,
                     old,
                     owners,
+                    &mut hold,
                     calls.as_ref(),
                     &state,
                     &mut stop,
@@ -328,6 +324,8 @@ pub async fn supervise(
                 .await;
                 old.ended();
                 let _ = std::fs::remove_file(&socket);
+                // One that is ended for a change of owner ran, so a later failure does not end this program.
+                was_up |= matches!(ended, Ended::Switch);
                 match ended {
                     Ended::Down {
                         reason,
@@ -352,6 +350,10 @@ pub async fn supervise(
             ));
             continue;
         }
+        if next == NextStart::Same {
+            // No other owners will be tried, so nothing waits for this engine any longer.
+            hold = None;
+        }
         if next == NextStart::Same && !was_up && first == FirstStart::GiveUp {
             return Err(reason);
         }
@@ -367,6 +369,19 @@ pub async fn supervise(
         }
         pause = (pause * 2).min(LONGEST_PAUSE);
     }
+}
+
+/// The owners of the next start of the engine. What this program gives up with them has ended when this returns, and
+/// only then are the locks of those groups let go.
+async fn next_owners(
+    owners: &mut OwnerSwitch,
+    old: &mut impl OldEngine,
+    hold: &mut Option<Hold>,
+) -> Result<OwnerTable, String> {
+    let table = owners.settle(hold).await?;
+    old.starting(&table).await;
+    owners.left();
+    Ok(table)
 }
 
 /// Waits until no other engine is in the way, or gives the reason why it stopped waiting.
@@ -456,6 +471,7 @@ async fn run(
     socket: &Path,
     old: &mut impl OldEngine,
     owners: &mut OwnerSwitch,
+    hold: &mut Option<Hold>,
     calls: Option<&InternalCalls>,
     state: &watch::Sender<EngineState>,
     stop: &mut (impl Future<Output = ()> + Unpin),
@@ -472,12 +488,8 @@ async fn run(
     tokio::pin!(proven);
     let keep_shut = owners.keep_shut();
     tokio::pin!(keep_shut);
-    // Without calls nobody can ask it that.
     let calls = calls.cloned();
-    let busy = || {
-        let calls = calls.clone();
-        async move { calls?.why_not_end().await }
-    };
+    let busy = || end_now(calls.clone());
     let say = |text: String| tell(&text);
     let due = owners.due(&busy, say);
     tokio::pin!(due);
@@ -505,12 +517,15 @@ async fn run(
                 end(child).await;
                 return Ended::Stopped;
             }
-            () = &mut due => {
+            change = &mut due => {
+                // Without one the engine cannot say whether it is busy: what waits for it ends with it.
+                *hold = hold.take().or(change);
                 state.send_replace(EngineState::Down(SWITCHING.to_owned()));
                 if let Some(line) = &mut lifeline {
                     line.finish(SWITCH_WAIT).await;
                     if !owners.wants_others() {
                         // Taken back in the meantime.
+                        *hold = None;
                         let (engine, again) = Engine::with_users(socket, pid, who.clone(), Arc::clone(&line.users));
                         *line = again;
                         state.send_replace(EngineState::Up(engine));
@@ -533,6 +548,9 @@ async fn run(
                     state.send_replace(EngineState::Up(engine));
                     log(format_args!("the TypeScript engine is up"));
                     owners.worked();
+                    *hold = None;
+                    // A wish that was put off for this engine counts now.
+                    due.set(owners.due(&busy, say));
                     continue;
                 }
                 Err(reason) => reason,
@@ -544,6 +562,7 @@ async fn run(
                     "the TypeScript engine runs for {} s and does not answer yet",
                     LONG_START.as_secs()
                 ));
+                state.send_replace(EngineState::Down(OVERDUE.to_owned()));
                 continue;
             }
             Some(yes) = asked => {
@@ -558,6 +577,14 @@ async fn run(
         drop(lifeline);
         end(child).await;
         return ended(reason, !proving);
+    }
+}
+
+/// Whether the engine can be ended now. Without calls nobody can ask it that.
+async fn end_now(calls: Option<InternalCalls>) -> EndNow {
+    match calls {
+        Some(calls) => calls.why_not_end().await,
+        None => EndNow::Free,
     }
 }
 
@@ -599,6 +626,9 @@ const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and th
      from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.
+/// Why the engine is down once its start is overdue ([`LONG_START`]): who waits for it gives up then.
+pub(crate) const OVERDUE: &str = "it does not answer yet";
+
 const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.
