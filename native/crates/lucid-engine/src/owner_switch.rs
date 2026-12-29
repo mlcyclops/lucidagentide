@@ -476,12 +476,13 @@ async fn lock_within(
     }
 }
 
-/// Whether an engine of a front door that is gone still holds the lock of its port.
+/// Whether an engine of a front door that is gone still holds the lock of its port. The lock of the front door is
+/// waited for like any other: another front door that asks the same holds it for a moment.
 fn orphan(folder: &Path) -> bool {
     let Ok(files) = std::fs::read_dir(folder.join("locks")) else {
         return false;
     };
-    let lock = |name: String| group_lock(folder, &name, Duration::ZERO);
+    let lock = |name: String, wait| group_lock(folder, &name, wait);
     files.flatten().any(|file| {
         let name = file.file_name();
         let port = name.to_str().and_then(|n| {
@@ -490,8 +491,8 @@ fn orphan(folder: &Path) -> bool {
         });
         port.is_some_and(|port| {
             file.path().is_file()
-                && matches!(lock(format!("engine-{port}")), Ok(None))
-                && matches!(lock(format!("front-door-{port}")), Ok(Some(_)))
+                && matches!(lock(format!("engine-{port}"), Duration::ZERO), Ok(None))
+                && matches!(lock(format!("front-door-{port}"), MOMENT), Ok(Some(_)))
         })
     })
 }
@@ -578,6 +579,26 @@ mod tests {
         assert_eq!(heard.len(), 1, "{heard:?}");
         assert_eq!(heard[0].0, LONG_WAIT.as_secs());
         assert!(heard[0].1.contains("because a test runs"), "{heard:?}");
+    }
+
+    #[test]
+    fn an_orphan_shows_while_another_front_door_looks_at_its_port() {
+        let folder = std::env::temp_dir().join(format!("lor-{}", std::process::id()));
+        let hold = |name: &str| {
+            let lock = group_lock(&folder, name, Duration::ZERO).expect("a lock");
+            lock.expect("free")
+        };
+        let engine = hold("engine-9");
+        let door = hold("front-door-9");
+        assert!(!orphan(&folder), "its front door runs");
+        let looker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(door);
+        });
+        assert!(orphan(&folder));
+        looker.join().expect("it let go");
+        drop(engine);
+        std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
     #[cfg(unix)]
