@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use super::daemon::{Cover, Daemons};
 #[cfg(unix)]
 use super::lookup::{Asker, out_of_reach, search, system_program};
 use super::*;
@@ -52,8 +53,7 @@ fn ctx() -> SandboxCtx {
         install_roots: Vec::new(),
         read_only: Vec::new(),
         hidden: Vec::new(),
-        daemon_folders: Vec::new(),
-        daemon_elsewhere: None,
+        daemons: Daemons::default(),
         daemon_dir: None,
     }
 }
@@ -961,7 +961,7 @@ fn the_daemon_folders_are_those_below_omps_roots_and_their_profiles_whichever_so
             .chain(vars)
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        daemon::folders(&env, &home)
+        Daemons::find(&env, &home).covered(Cover::Bwrap)
     };
     let own = run_folders(&omp);
     assert_eq!(of(&[]), own);
@@ -1021,7 +1021,7 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
     symlink(&other, format!("{home}/.omp")).expect("link");
     let start = |backend| {
         let ctx = SandboxCtx {
-            daemon_folders: daemon::folders(&Env::new(), &home),
+            daemons: Daemons::find(&Env::new(), &home),
             home: home.clone(),
             ..ctx()
         };
@@ -1041,20 +1041,19 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
     for backend in backends() {
         assert!(matches!(start(backend), SandboxDecision::Spawn { .. }));
     }
+    // Seatbelt's list has no `run/daemons` folder: a link for one refuses under bubblewrap alone.
     symlink(&gate, format!("{other}/profiles/x/run/daemons")).expect("link");
     let said = format!(
         "omp's daemon folder {home}/.omp/profiles/x/run/daemons is a link to another folder ({}), which cannot be hidden in its place: remove the link to start - refusing to start",
         super::folders::real_place(&gate)
     );
     // Nothing is made through it.
-    daemon::prepare(&Env::new(), &home, "linux");
+    let _ = Daemons::find(&Env::new(), &home).prepare(Cover::Bwrap);
     assert_eq!(std::fs::read_dir(&gate).expect("folder").count(), 0);
-    for backend in backends() {
-        let refused = SandboxDecision::Refuse {
-            reason: said.clone(),
-        };
-        assert_eq!(start(backend), refused);
-    }
+    let [bwrap, seatbelt] = backends();
+    let refused = SandboxDecision::Refuse { reason: said };
+    assert_eq!(start(bwrap), refused);
+    assert!(matches!(start(seatbelt), SandboxDecision::Spawn { .. }));
     // A link to nothing counts by the place it names, also through another one.
     let link = format!("{other}/profiles/x/run/daemons");
     let far = root.path("run/daemons");
@@ -1063,12 +1062,19 @@ fn a_daemon_folder_that_is_a_link_to_another_folder_refuses_the_start_a_linked_r
     for to in ["/newroot/etc/x", "../../../gate/new", far.as_str()] {
         std::fs::remove_file(&link).expect("remove");
         symlink(to, &link).expect("link");
-        for backend in backends() {
-            assert!(
-                matches!(start(backend), SandboxDecision::Refuse { .. }),
-                "{to}"
-            );
-        }
+        let [bwrap, _] = backends();
+        assert!(
+            matches!(start(bwrap), SandboxDecision::Refuse { .. }),
+            "{to}"
+        );
+    }
+    // A folder on both lists refuses under both.
+    std::fs::remove_file(&link).expect("remove");
+    let _ = std::fs::remove_dir_all(format!("{other}/run"));
+    std::fs::create_dir_all(format!("{other}/run")).expect("folder");
+    symlink(&gate, format!("{other}/run/collab-hosts")).expect("link");
+    for backend in backends() {
+        assert!(matches!(start(backend), SandboxDecision::Refuse { .. }));
     }
 }
 
@@ -1078,10 +1084,11 @@ fn a_daemon_folder_outside_the_hidden_ones_is_refused_whichever_source_sets_it()
     let root = Folder::new("daemon-elsewhere");
     let home = root.path("home");
     std::fs::create_dir_all(format!("{home}/.omp/profiles/work")).expect("folder");
-    let of = |name: &str, value: &str| {
+    let of = |by, name: &str, value: &str| {
         let env = Env::from([(name.to_owned(), value.to_owned())]);
-        daemon::elsewhere(&env, &home)
+        Daemons::find(&env, &home).elsewhere(by)
     };
+    let both_lists = [Cover::Bwrap, Cover::Seatbelt];
     for name in ["OMP_DAEMON_DIR", "PI_DAEMON_DIR"] {
         for value in [
             format!("{home}/d"),
@@ -1090,30 +1097,45 @@ fn a_daemon_folder_outside_the_hidden_ones_is_refused_whichever_source_sets_it()
             "relative".to_owned(),
             format!("{home}/.omp/agent"),
         ] {
-            assert_eq!(of(name, &value).as_deref(), Some(value.as_str()), "{name}");
+            for by in both_lists {
+                let said = of(by, name, &value);
+                assert_eq!(said.as_deref(), Some(value.as_str()), "{name} {by:?}");
+            }
         }
         // Its usual place, as a session inside a session has it.
-        for usual in [".omp/run/daemon", ".omp/run/contained/1-a"] {
-            assert_eq!(of(name, &format!("{home}/{usual}")), None, "{name} {usual}");
+        let usual = format!("{home}/.omp/run/daemon");
+        for by in both_lists {
+            assert_eq!(of(by, name, &usual), None, "{name} {by:?}");
+        }
+        // The folder of the sessions' own is on Seatbelt's list, the `run/daemons` ones on bubblewrap's.
+        for (on, off, below) in [
+            (Cover::Seatbelt, Cover::Bwrap, ".omp/run/contained/1-a"),
+            (Cover::Bwrap, Cover::Seatbelt, ".omp/run/daemons/x"),
+        ] {
+            let value = format!("{home}/{below}");
+            assert_eq!(of(on, name, &value), None, "{name} {below}");
+            assert_eq!(of(off, name, &value), Some(value.clone()), "{name} {below}");
         }
     }
     let both = Env::from([
         ("PI_DAEMON_DIR".to_owned(), "/srv/pi".to_owned()),
         ("OMP_DAEMON_DIR".to_owned(), "/srv/omp".to_owned()),
     ]);
-    assert_eq!(daemon::elsewhere(&both, &home).as_deref(), Some("/srv/omp"));
+    let said = Daemons::find(&both, &home).elsewhere(Cover::Bwrap);
+    assert_eq!(said.as_deref(), Some("/srv/omp"));
     for file in [".env", ".omp/.env", ".omp/profiles/work/.env"] {
         let path = format!("{home}/{file}");
         std::fs::write(&path, format!("OMP_DAEMON_DIR={path}.d\n")).expect("write");
         assert_eq!(
-            daemon::elsewhere(&Env::new(), &home),
+            Daemons::find(&Env::new(), &home).elsewhere(Cover::Bwrap),
             Some(format!("{path}.d")),
             "{file}"
         );
         std::fs::remove_file(path).expect("remove");
     }
+    let env = Env::from([("OMP_DAEMON_DIR".to_owned(), "/srv/d".to_owned())]);
     let ctx = SandboxCtx {
-        daemon_elsewhere: Some("/srv/d".to_owned()),
+        daemons: Daemons::find(&env, &home),
         ..ctx()
     };
     let caps = ProfileCaps::TRUSTED_LOCAL;
@@ -1132,6 +1154,111 @@ fn a_daemon_folder_outside_the_hidden_ones_is_refused_whichever_source_sets_it()
         matches!(decision, SandboxDecision::Spawn { .. }),
         "{decision:?}"
     );
+}
+
+/// Whether `plan` keeps `folder` from the child: an empty folder over it or above it, or a deny that no later
+/// rule takes back.
+#[cfg(unix)]
+fn covers(by: Cover, plan: &SandboxPlan, folder: &str) -> bool {
+    let holds = |above: &str| std::path::Path::new(folder).starts_with(above);
+    match by {
+        Cover::Bwrap => {
+            let args = &plan.args;
+            let end = args.iter().position(|a| a == "--").expect("a program");
+            let mut mounts = (0..end).filter_map(|i| match args[i].as_str() {
+                "--tmpfs" => Some((true, &args[i + 1])),
+                "--bind" | "--bind-try" | "--ro-bind" | "--ro-bind-try" => {
+                    Some((false, &args[i + 2]))
+                }
+                _ => None,
+            });
+            mounts.rfind(|(_, at)| holds(at)).is_some_and(|m| m.0)
+        }
+        Cover::Seatbelt => {
+            let mut rules = plan.args[1].lines().filter_map(|line| {
+                let deny = line.starts_with("(deny file* (subpath ");
+                let head = if deny { "deny" } else { "allow" };
+                let head = format!("({head} file* (subpath ");
+                let quoted = line.strip_prefix(&head)?.strip_suffix("))")?;
+                let at: String = serde_json::from_str(quoted).expect("a quoted path");
+                holds(&at).then_some(deny)
+            });
+            rules.next_back() == Some(true)
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_a_daemon_is_told_to_use_is_covered_by_the_plan_or_the_start_is_refused() {
+    for (by, backend) in [
+        (Cover::Bwrap, Backend::Bwrap(BWRAP_BIN.to_owned())),
+        (Cover::Seatbelt, Backend::Seatbelt(SEATBELT_BIN.to_owned())),
+    ] {
+        let root = Folder::new(&format!("one-list-{by:?}"));
+        let home = root.path("home");
+        let run = format!("{home}/.omp/run");
+        for below in [
+            "contained/x",
+            "daemons/x",
+            "session-owners",
+            "../profiles/work/run/daemons/x",
+        ] {
+            std::fs::create_dir_all(format!("{home}/.omp/run/{below}")).expect("folder");
+        }
+        let names = [
+            "daemon",
+            "daemon/x",
+            "daemons",
+            "daemons/x",
+            "contained",
+            "contained/x",
+            "contained/1-b",
+            "collab-hosts",
+            "session-owners",
+            "daemon-contained",
+        ];
+        let mut told: Vec<String> = names.iter().map(|n| format!("{run}/{n}")).collect();
+        told.extend([
+            run.clone(),
+            format!("{home}/.omp"),
+            format!("{home}/.omp/profiles/work/run/daemons/x"),
+            format!("{home}/.pi/run/daemon"),
+            format!("{home}/d"),
+        ]);
+        let resolution = contained(backend);
+        let mut covered = 0;
+        for folder in &told {
+            for source in ["environment", ".env", ".omp/.env"] {
+                let mut env = Env::new();
+                if source == "environment" {
+                    env.insert("OMP_DAEMON_DIR".to_owned(), folder.clone());
+                } else {
+                    let line = format!("OMP_DAEMON_DIR={folder}\n");
+                    std::fs::write(format!("{home}/{source}"), line).expect("write");
+                }
+                let ctx = SandboxCtx {
+                    home: home.clone(),
+                    daemons: Daemons::find(&env, &home),
+                    daemon_dir: Some(format!("{run}/contained/1-a")),
+                    proxy: Some(proxy(None)),
+                    ..ctx()
+                };
+                let caps = ProfileCaps::TRUSTED_LOCAL;
+                if let SandboxDecision::Spawn { plan, .. } =
+                    wrap_for_profile(&argv(), caps, &ctx, &resolution)
+                {
+                    covered += 1;
+                    let said = format!("{by:?}: {folder} ({source}) is accepted and not covered");
+                    assert!(covers(by, &plan, folder), "{said}");
+                }
+                if source != "environment" {
+                    std::fs::remove_file(format!("{home}/{source}")).expect("remove");
+                }
+            }
+        }
+        assert!(covered >= 6, "{by:?}: {covered}");
+    }
 }
 
 #[cfg(unix)]
@@ -1186,7 +1313,7 @@ fn seatbelt_hides_omps_daemon_folders_and_allows_the_sessions_own() {
     let home = "/nonexistent/u";
     let without = SandboxCtx {
         home: home.to_owned(),
-        daemon_folders: daemon::folders(&Env::new(), home),
+        daemons: Daemons::find(&Env::new(), home),
         ..ctx()
     };
     let denied = [
@@ -1254,21 +1381,22 @@ fn prepare_makes_the_folders_a_contained_start_needs_and_sweeps_those_of_ended_s
     let home = root.path("home");
 
     let env = Env::new();
-    assert_eq!(daemon::prepare(&env, &home, "linux"), None);
-    for folder in daemon::folders(&env, &home) {
+    let prepare = |home: &str, by| Daemons::find(&env, home).prepare(by);
+    assert_eq!(prepare(&home, Cover::Bwrap), None);
+    for folder in Daemons::find(&env, &home).covered(Cover::Bwrap) {
         assert_eq!(mode(&folder), 0o700, "{folder}");
     }
 
     // macOS: the folders it denies, and not the `run/daemons` ones.
     let mac = root.path("mac");
-    assert!(daemon::prepare(&env, &mac, "darwin").is_some());
+    assert!(prepare(&mac, Cover::Seatbelt).is_some());
     for (folder, there) in [("daemon", true), ("collab-hosts", true), ("daemons", false)] {
         let folder = format!("{mac}/.omp/run/{folder}");
         assert_eq!(std::path::Path::new(&folder).is_dir(), there, "{folder}");
     }
 
-    let first = daemon::prepare(&env, &home, "darwin").expect("a folder");
-    let second = daemon::prepare(&env, &home, "darwin").expect("a folder");
+    let first = prepare(&home, Cover::Seatbelt).expect("a folder");
+    let second = prepare(&home, Cover::Seatbelt).expect("a folder");
     assert_ne!(first, second);
     let all = format!("{home}/.omp/run/contained");
     for own in [&first, &second] {
@@ -1296,17 +1424,29 @@ fn prepare_makes_the_folders_a_contained_start_needs_and_sweeps_those_of_ended_s
         entry(format!("{running}-old"), Some(week_old)),
         entry("other".to_owned(), Some(week_old)),
     ];
-    daemon::prepare(&env, &home, "darwin").expect("a folder");
+    prepare(&home, Cover::Seatbelt).expect("a folder");
     assert!(!gone.exists(), "{gone:?}");
     for path in kept {
         assert!(path.exists(), "{path:?}");
     }
 
+    // Through a link nothing is made or removed.
+    let (linked, there) = (root.path("linked"), root.path("there"));
+    let old = format!("{there}/{ended}-old");
+    std::fs::create_dir_all(&old).expect("folder");
+    let folder = std::fs::File::open(&old).expect("open");
+    folder.set_modified(week_old).expect("time");
+    std::fs::create_dir_all(format!("{linked}/.omp/run")).expect("folder");
+    std::os::unix::fs::symlink(&there, format!("{linked}/.omp/run/contained")).expect("link");
+    assert_eq!(prepare(&linked, Cover::Seatbelt), None);
+    let left = std::fs::read_dir(&there).expect("folder").flatten();
+    let left: Vec<_> = left.map(|e| e.path()).collect();
+    assert_eq!(left, [std::path::PathBuf::from(old)]);
+
     let file = root.program("a-file", 0o600);
-    assert_eq!(daemon::prepare(&env, &file, "darwin"), None);
-    let none = root.path("none");
-    assert_eq!(daemon::prepare(&env, &none, "win32"), None);
-    assert!(!std::path::Path::new(&none).exists());
+    assert_eq!(prepare(&file, Cover::Seatbelt), None);
+    // Nothing known: nothing is made.
+    assert_eq!(Daemons::default().prepare(Cover::Seatbelt), None);
 }
 
 // -- wrap_for_profile: the decision --
@@ -1472,8 +1612,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
             install_roots: c.get("installRoots").map(list).unwrap_or_default(),
             read_only: Vec::new(),
             hidden: Vec::new(),
-            daemon_folders: daemon::folders(&env_of(case), &text(&c["home"])),
-            daemon_elsewhere: daemon::elsewhere(&env_of(case), &text(&c["home"])),
+            daemons: Daemons::find(&env_of(case), &text(&c["home"])),
             daemon_dir: c.get("daemonDir").map(text),
         };
         let caps = ProfileCaps {
@@ -1514,7 +1653,7 @@ fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let elsewhere = &refusals[2];
     let home = text(&elsewhere["ctx"]["home"]);
     let ctx = SandboxCtx {
-        daemon_elsewhere: daemon::elsewhere(&env_of(elsewhere), &home),
+        daemons: Daemons::find(&env_of(elsewhere), &home),
         home,
         ..ctx()
     };

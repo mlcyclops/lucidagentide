@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use super::daemon::Cover;
 use super::folders::{OwnFolders, bwrap_host_binds, mount_names, read_only_roots, real_or, unique};
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, daemon_env, kept_read_only, proxy_child_env};
 
@@ -83,12 +84,9 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     ];
     // LUCID's folders as the TypeScript has them, and with the folders only this program adds.
     let (ts_after_home, _) = read_only_roots(&ctx.install_roots, home, workspace, &[]);
-    let (mut after_home, after_workspace) = read_only_roots(
-        &kept_read_only(argv, ctx),
-        home,
-        workspace,
-        &ctx.daemon_folders,
-    );
+    let daemon_folders = ctx.daemons.covered(Cover::Bwrap);
+    let (mut after_home, after_workspace) =
+        read_only_roots(&kept_read_only(argv, ctx), home, workspace, &daemon_folders);
     // The arguments as written plus the real path of the program, so a link that leads outside the mounts is
     // still visible. A path that is not on this host is not an error.
     let mut host_paths = argv.to_vec();
@@ -157,11 +155,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     // After every mount that could show them.
     opts.extend(hide(&opts, &ctx.hidden));
     // An empty folder over each of omp's daemon folders, at every name a mount shows it under.
-    let daemons = unique(
-        ctx.daemon_folders
-            .iter()
-            .flat_map(|d| mount_names(&opts, d)),
-    );
+    let daemons = unique(daemon_folders.iter().flat_map(|d| mount_names(&opts, d)));
     opts.extend(
         daemons
             .into_iter()

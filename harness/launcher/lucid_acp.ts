@@ -36,7 +36,7 @@ import { formatStats, rateLimits, sessionStats } from "../../tools/session_metri
 // .node package - `bun build --compile` (compile-lucid) chases those statically and the release
 // build dies resolving other-OS binaries. The dynamic import keeps the compiled launcher lean;
 // `lucid kb` still works wherever node_modules exists (the packaged app + dev checkouts).
-import { installFolders, prepareOmpDaemon, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
+import { installFolders, ompFolderUnmade, prepareOmpDaemon, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
 import { ensureEgressProxy } from "../runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { caps } from "../runs/profiles.ts";
@@ -334,6 +334,8 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
   let daemonDir: string | undefined;
   if (o.sandbox.ok && o.sandbox.backend.isolates) {
     daemonDir = prepareOmpDaemon(homedir());
+    const unmade = o.sandbox.backend.name === "bwrap" ? ompFolderUnmade(homedir()) : undefined;
+    if (unmade) { o.err(`[${o.label}] omp's folder ${unmade} cannot be made, and a contained session needs it - refusing to start\n`); return 1; }
     if (!daemonDir && process.platform === "darwin") o.err(`[${o.label}] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n`);
   }
   // P-SEC.STARTFOLDER1 (ADR-0858): omp starts on LUCID's Bun (ADR-0838) in LUCID's start folder and goes to the project by --cwd.
