@@ -136,6 +136,8 @@ impl Root {
                 let text =
                     if path.ends_with("artifact.json") || path.ends_with(".lucid-registry.json") {
                         without_added_fields(&text)
+                    } else if path.ends_with("lucid-skill-scans.jsonl") {
+                        text.lines().map(without_added_fields).collect()
                     } else {
                         text
                     };
@@ -160,11 +162,12 @@ impl Root {
     }
 }
 
-/// A registry file without the signature and the file list that only the Rust writes.
+/// A record without what only the Rust writes into it: a signature and a file list in the registry files, the
+/// content's hash in the scan ledger.
 fn without_added_fields(text: &str) -> String {
     let mut file: Value = serde_json::from_str(text).expect("JSON");
     let fields = file.as_object_mut().expect("an object");
-    fields.retain(|key, _| !matches!(key.as_str(), "manifestSignature" | "files"));
+    fields.retain(|key, _| !matches!(key.as_str(), "manifestSignature" | "files" | "sha256"));
     file.to_string()
 }
 

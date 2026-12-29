@@ -173,7 +173,7 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 - A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
 - The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
 
-Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. The overrides and draft routes are answered by a booted `desktop/dev.ts`. 100 folders are committed; 1,000 folders (3,162 calls) gave the expected answers on Linux (`LUCID_SKILL_ROUTES_CASES`). `tests/studio.rs` covers what a draft refuses (a link, a file, two at once, the name in another folder) and which content a verdict stands for.
+Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. The overrides and draft routes are answered by a booted `desktop/dev.ts`. 100 folders are committed; 1,000 folders (3,182 calls) gave the expected answers on Linux (`LUCID_SKILL_ROUTES_CASES`). `tests/studio.rs` covers what a draft refuses (a link, a file, two at once, the name in another folder) and which content a verdict stands for.
 
 ## Differences
 
