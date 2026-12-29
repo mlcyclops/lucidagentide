@@ -51,9 +51,11 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
+use lucid_engine::workspace::settings_file;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -195,6 +197,10 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one place that puts the program together"
+)]
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
@@ -226,7 +232,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let (switch, served) = OwnerSwitch::new(&folder, wanted);
     let mut door = FrontDoor::new(port, engine, served, limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
-    let mut _whisper = None;
+    let mut whisper = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
@@ -249,13 +255,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
             let incidents = Incidents::new(&group.home, data_root, told.main_token.clone());
-            let voice = Arc::new(Voice::new(voice::Config::new(
+            let config = voice::Config::new(
                 group.home.clone(),
                 &command.folder,
                 group.env.clone(),
                 told.main_token.clone(),
-            )));
-            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            );
+            let token = told.settings_token.as_deref().ok_or("no settings token")?;
+            let voice = voice_group(config, token, state.subscribe());
+            whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -283,7 +291,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(file) = owners_file {
                 tokio::spawn(watch_owners(file, want));
             }
-            let old = DataFolder::new(&folder, port, &nonce);
+            let mut old = DataFolder::new(&folder, port, &nonce);
+            if let Some(StopWhisper(voice)) = &whisper {
+                old = old.with_voice(Arc::clone(voice));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -291,7 +302,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
-            supervise(command, first, what, sockets, old, switch, state, stop).await?;
+            let ended = supervise(command, first, what, sockets, old, switch, state, stop).await;
+            // Waits for the downloads under way to take their part files with them, as long as that goes quickly.
+            if let Some(StopWhisper(voice)) = &whisper {
+                let _ = tokio::time::timeout(LAST_DOWNLOADS, voice.release()).await;
+            }
+            ended?;
         }
     }
     if let Some(helpers) = helpers.take() {
@@ -319,6 +335,18 @@ fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>>
         told.settings_token = Some(random_hex::<32>()?);
     }
     Ok((first, told))
+}
+
+/// The group `voice`, which reads its settings from the file of the engine that `engine` names and changes them there
+/// with the settings `token`.
+fn voice_group(
+    config: voice::Config,
+    token: &str,
+    engine: watch::Receiver<EngineState>,
+) -> Arc<Voice> {
+    let file = settings_file(&config.home, &config.folder, |name| std::env::var_os(name));
+    let settings = SettingsLink::new(engine, token, file);
+    Arc::new(Voice::new(config).with_settings(settings))
 }
 
 /// Reads `file` again for each line `owners` on standard input.
@@ -354,6 +382,9 @@ fn environment() -> HashMap<String, String> {
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
+
+/// How long the end of this program waits for the downloads of the group `voice`.
+const LAST_DOWNLOADS: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

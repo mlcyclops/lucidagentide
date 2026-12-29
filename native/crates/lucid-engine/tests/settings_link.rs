@@ -20,7 +20,8 @@ use common::{
     AGAIN, ENGINE, Folder, SmallEngine, connect_when_up, free_port, header, prove, repo, soon, who,
 };
 use lucid_engine::engine::{Engine, EngineState};
-use lucid_engine::settings_link::{ChangeError, SettingsLink, settings_file};
+use lucid_engine::settings_link::{ChangeError, SettingsLink};
+use lucid_engine::workspace::settings_file;
 use lucid_settings::change::Object;
 use lucid_settings::sender::NotSaved;
 use serde_json::{Value, json};
@@ -156,7 +157,7 @@ fn the_settings_file_is_where_the_engine_has_it() {
     let at = |vars: &[(&str, &Path)]| {
         settings_file(&home, &folder, |name| {
             let value = vars.iter().find(|(n, _)| *n == name)?.1;
-            Some(value.to_str().expect("UTF-8").to_owned())
+            Some(value.as_os_str().to_owned())
         })
     };
     assert_eq!(at(&[]), legacy);
@@ -460,7 +461,7 @@ mod real {
             ));
             let path = settings_file(&home, &repo(), |name| {
                 let value = &vars.iter().find(|(n, _)| *n == name)?.1;
-                value.clone().into_string().ok()
+                Some(value.clone())
             });
             assert_eq!(path, file, "the file the engine has");
             let mut up = seen.clone();

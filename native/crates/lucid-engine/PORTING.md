@@ -51,25 +51,38 @@ Answered here when the table gives `voice` to this program: `/api/whisper/status
 `start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`.
 `/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
 
-The group cannot move yet, because of the server. The TypeScript engine starts a whisper-server for a lent
-`/api/transcribe` although it gave the group up (`whisperOnDemand` in `desktop/dev.ts`; `mustOwn` guards the download
-of a model there, not the start of the server), and `stop` here does not reach that server.
+Nothing calls `Voice::with_server` yet: the front door does not do it for a lent `/api/transcribe`, and the
+TypeScript engine starts no server while this program owns `voice` (its start line has no `whisperIdleMs`). The group
+cannot move before the front door does.
 
 | Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|
 | `GET /api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
 
-What a start does not do here, and the TypeScript engine does:
+Before each start of the TypeScript engine `Voice` is told whose the group is (`OldEngine::starting`):
 
-- It does not point the STT at the server (`setSttUrl`): that is a write of `lucid-gui.json`. The log says so.
-- The server is not started at this program's start, nor for the first clip and stopped when idle
-  (`docs/parity/lean-start.md`): both belong to `/api/transcribe`.
+- **The group comes to this program:** the servers that ended engines left are ended, and the model a clip will need is
+  fetched, as `desktop/dev.ts` does when its start line has an idle time.
+- **It goes to the other engine, or this program ends:** the server this program started is stopped, and starts and
+  downloads under way are ended, before that engine starts. A server that was found on the port is left alone.
+- The port is the one the TypeScript engine is given: `LUCID_WHISPER_PORT` of this program, or a free one while another
+  LUCID has that port.
 
-The server this program started ends with it, on a stop signal, the end of its parent or an error; a start under way
-then is waited for and ended, and no new one begins. A relative `LUCID_WHISPER_BIN` is read from the TypeScript
-engine's folder, its working folder. Downloads use the system `curl` (HTTPS only, `~/.curlrc` not read), and memory
-comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
-413 and one that stands still with 408, as for requests that are passed on.
+A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
+already, and answers with the reason when their owner does not confirm. Without `LUCID_RESOURCES` the bundled Whisper
+is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
+the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
+`GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for
+requests that are passed on.
+
+Where this differs from `desktop/dev.ts`:
+
+- One install or start runs at a time, so two never write one part file. A later one waits.
+- While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
+  changing.
+- The server is this program's, so it stays when the TypeScript engine alone starts again.
+- A settings file that cannot be read asks for no server.
+- A share that may edit (`Voice::keep_up`) is not carried over to a group that comes back: the restart ends the share.
 
 ## Differences
 
@@ -102,7 +115,7 @@ generated files and compares answers and files byte for byte.
 
 `src/voice/on_demand.rs` has two inputs that `WhisperOnDemand` in the TypeScript does not: `keep_up(true)` holds off
 the idle stop while a share that may edit is active, and `released()`, for the group going to the other engine, ends a
-start under way, lets no new one begin and disarms the idle stop, for good.
+start under way, lets no new one begin and disarms the idle stop, for good. A group that comes back gets a new one.
 
 Its test compares every call with the TypeScript's and the time of it. Clips that one start lets go on at the same
 moment are compared without regard to their order, which the two runtimes do not share.

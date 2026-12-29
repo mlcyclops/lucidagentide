@@ -1075,18 +1075,34 @@ async fn the_whisper_server_it_started_ends_with_it() {
         &["--owners", owners.to_str().expect("UTF-8")],
     );
     program.until_up().await;
-    let mut client = connect_when_up(program.addr).await;
-    let (code, _, body) = soon(
-        "the start",
-        client.ask(format!(
-            "POST /api/whisper/start HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\
-             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-            program.addr
-        )),
-    )
-    .await;
-    let answer: Value = serde_json::from_slice(&body).expect("JSON");
-    assert_eq!((code, &answer["ok"]), (200, &Value::Bool(true)), "{answer}");
+    let start = || async {
+        let mut client = connect_when_up(program.addr).await;
+        let (code, _, body) = soon(
+            "the start",
+            client.ask(format!(
+                "POST /api/whisper/start HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\
+                 Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+                program.addr
+            )),
+        )
+        .await;
+        assert_eq!(code, 200);
+        serde_json::from_slice::<Value>(&body).expect("JSON")
+    };
+    // The stand-in engine does not take a change of the settings.
+    let refused = start().await;
+    assert_eq!(
+        refused["error"],
+        "LUCID could not confirm that the setting was saved. Check the current value."
+    );
+    // With the STT pointed at the server nothing is left to change.
+    let settings = serde_json::json!({
+        "sttProvider": "whisper",
+        "sttUrl": format!("http://127.0.0.1:{port}"),
+    });
+    std::fs::write(data.0.join("lucid-gui.json"), settings.to_string()).expect("written");
+    let answer = start().await;
+    assert_eq!(answer["ok"], Value::Bool(true), "{answer}");
     let pid: i32 = std::fs::read_to_string(&pid_file)
         .expect("the server says its process id")
         .trim()
@@ -1106,4 +1122,48 @@ async fn the_whisper_server_it_started_ends_with_it() {
         }
     })
     .await;
+}
+
+/// The dictation port another LUCID has: the server of this program's `voice` is on the port its engine was given, and
+/// that engine gets no idle time for a server of its own.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_dictation_port_another_lucid_holds_is_not_this_program_s() {
+    let (data, other) = (Folder::new(), Folder::new());
+    let first = Program::start_told(&data.0, LINE, &[]);
+    let (holds, _) = first.until_up().await;
+    assert!(holds["line"]["whisperIdleMs"].is_u64(), "{}", holds["line"]);
+    let owners = other.0.join("owners.json");
+    std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
+    // The same user, another data folder.
+    let home = data.0.join("home");
+    // The model is there, so that the gain of the group fetches none.
+    std::fs::create_dir_all(home.join(".omp/whisper")).expect("made");
+    std::fs::write(home.join(".omp/whisper/ggml-tiny.en.bin"), "w").expect("written");
+    let second = Program::start_told_with(
+        &other.0,
+        LINE,
+        &[("HOME", home.to_str().expect("UTF-8"))],
+        &["--owners", owners.to_str().expect("UTF-8")],
+    );
+    let (given, _) = second.until_up().await;
+    assert_eq!(given["line"]["whisperIdleMs"], Value::Null);
+    let port = given["env"]["LUCID_WHISPER_PORT"]
+        .as_str()
+        .expect("a port of its own");
+    let mut client = connect_when_up(second.addr).await;
+    let (code, _, body) = soon(
+        "the status",
+        client.ask(format!(
+            "GET /api/whisper/status HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\r\n",
+            second.addr
+        )),
+    )
+    .await;
+    let status: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(
+        (code, status["data"]["port"].to_string().as_str()),
+        (200, port),
+        "{status}"
+    );
 }

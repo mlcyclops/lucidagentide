@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use lucid_base::exe_path::{is_executable, program_path, system_tool, system32_exe};
@@ -43,12 +44,38 @@ pub(super) fn arch() -> &'static str {
 pub struct Machine {
     env: HashMap<String, String>,
     platform: String,
+    downloads: Downloads,
+}
+
+/// The `curl` processes whose answers are being read, so that they can be ended.
+#[derive(Debug, Default)]
+struct Downloads(Mutex<Vec<Weak<Mutex<Child>>>>);
+
+impl Downloads {
+    fn add(&self, curl: &Arc<Mutex<Child>>) {
+        let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        running.retain(|c| c.strong_count() > 0);
+        running.push(Arc::downgrade(curl));
+    }
+
+    /// Kills them: the read of each body ends in an error.
+    fn end(&self) {
+        let running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for curl in running.iter().filter_map(Weak::upgrade) {
+            // It may have ended by itself.
+            let _ = curl.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        }
+    }
 }
 
 impl Machine {
     /// The machine with the environment programs are looked up in.
     pub fn new(env: HashMap<String, String>, platform: String) -> Self {
-        Self { env, platform }
+        Self {
+            env,
+            platform,
+            downloads: Downloads::default(),
+        }
     }
 
     fn tool(&self, name: &str) -> Result<String, String> {
@@ -81,7 +108,11 @@ impl System for Machine {
     }
 
     fn fetch(&self, url: &str) -> Result<HttpResponse, String> {
-        curl(&self.tool("curl")?, url)
+        curl(&self.tool("curl")?, url, &self.downloads)
+    }
+
+    fn cancel_downloads(&self) {
+        self.downloads.end();
     }
 
     fn spawn(&self, bin: &str, args: &[String]) -> WhisperProc {
@@ -95,6 +126,12 @@ impl System for Machine {
     fn reap_port(&self, port: u16) {
         // Best effort: the caller asks the port again.
         let _ = self.reap(port);
+    }
+
+    fn reap_left_servers(&self) {
+        for pid in left_whisper_servers() {
+            terminate(pid);
+        }
     }
 
     fn which(&self, name: &str) -> Option<String> {
@@ -292,7 +329,7 @@ pub(super) fn read_head(path: &str, n: usize) -> Result<Vec<u8>, String> {
 ///
 /// ponytail: the system `curl` stands in for an HTTP client with TLS, which no crate of the workspace has yet; it also
 /// takes the proxy of the environment. A client crate replaces it once the engine needs more than these downloads.
-fn curl(curl: &str, url: &str) -> Result<HttpResponse, String> {
+fn curl(curl: &str, url: &str, downloads: &Downloads) -> Result<HttpResponse, String> {
     let mut child = Command::new(curl)
         .args([
             // First, or curl reads the user's `~/.curlrc`, which can add text to the body.
@@ -317,9 +354,19 @@ fn curl(curl: &str, url: &str) -> Result<HttpResponse, String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     let mut out = BufReader::new(child.stdout.take().ok_or("curl has no output")?);
+    let errors = child.stderr.take();
+    let child = Arc::new(Mutex::new(child));
+    downloads.add(&child);
+    // Dropped on every way out, which ends and reaps it.
+    let mut running = Running {
+        child,
+        errors,
+        done: false,
+    };
     loop {
         let Some(head) = head(&mut out).map_err(|e| e.to_string())? else {
-            return Err(finish(&mut child)
+            return Err(running
+                .finish()
                 .err()
                 .unwrap_or_else(|| "no answer".to_owned()));
         };
@@ -330,10 +377,7 @@ fn curl(curl: &str, url: &str) -> Result<HttpResponse, String> {
             ok: (200..300).contains(&head.status),
             status: head.status,
             content_length: head.length,
-            body: Some(Box::new(Body {
-                out,
-                child: Some(child),
-            })),
+            body: Some(Box::new(Body { out, running })),
         });
     }
 }
@@ -387,54 +431,99 @@ fn head(out: &mut impl BufRead) -> io::Result<Option<Head>> {
     }
 }
 
-/// Waits for curl; its message when it failed.
-fn finish(child: &mut Child) -> Result<(), String> {
-    let mut stderr = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut stderr);
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    if status.success() {
-        return Ok(());
-    }
-    let message = stderr.trim();
-    Err(if message.is_empty() {
-        format!("curl ended with {status}")
-    } else {
-        message.chars().take(300).collect()
-    })
+/// One `curl` process until it has been waited for.
+struct Running {
+    child: Arc<Mutex<Child>>,
+    errors: Option<ChildStderr>,
+    done: bool,
 }
 
-/// The body of an answer; its end is an error when curl failed on the way.
-struct Body {
-    out: BufReader<ChildStdout>,
-    child: Option<Child>,
-}
-
-impl Read for Body {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.out.read(buf)?;
-        if n == 0
-            && let Some(mut child) = self.child.take()
-        {
-            finish(&mut child).map_err(io::Error::other)?;
+impl Running {
+    /// Waits for curl; its message when it failed.
+    fn finish(&mut self) -> Result<(), String> {
+        let mut stderr = String::new();
+        // Read without the lock, so that it can still be killed meanwhile.
+        if let Some(mut e) = self.errors.take() {
+            let _ = e.read_to_string(&mut stderr);
         }
-        Ok(n)
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let status = child.wait().map_err(|e| e.to_string())?;
+        self.done = true;
+        if status.success() {
+            return Ok(());
+        }
+        let message = stderr.trim();
+        Err(if message.is_empty() {
+            format!("curl ended with {status}")
+        } else {
+            message.chars().take(300).collect()
+        })
     }
 }
 
-impl Drop for Body {
+impl Drop for Running {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
+        if !self.done {
+            let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 }
 
+/// The body of an answer; its end is an error when curl failed on the way.
+struct Body {
+    out: BufReader<ChildStdout>,
+    running: Running,
+}
+
+impl Read for Body {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.out.read(buf)?;
+        if n == 0 && !self.running.done {
+            self.running.finish().map_err(io::Error::other)?;
+        }
+        Ok(n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Head, head, windows_listeners};
+    use super::{Downloads, Head, head, windows_listeners};
+
+    /// A download whose server stalls after some bytes ends when the downloads are ended, and reads as failed.
+    #[cfg(unix)]
+    #[test]
+    fn ending_the_downloads_ends_a_body_that_stands_still() {
+        use std::io::Read as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("voice-curl-ended-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        let curl = dir.join("curl");
+        // `exec`: the process that is killed is the one that holds the output.
+        std::fs::write(
+            &curl,
+            "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhe'\nexec sleep 60\n",
+        )
+        .expect("written");
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+        let downloads = Downloads::default();
+        let res = super::curl(
+            curl.to_str().expect("UTF-8"),
+            "https://example.invalid/m.bin",
+            &downloads,
+        )
+        .expect("an answer");
+        let mut body = res.body.expect("a body");
+        let mut first = [0; 2];
+        body.read_exact(&mut first).expect("the first bytes");
+        let began = std::time::Instant::now();
+        downloads.end();
+        let rest = body.read_to_end(&mut Vec::new());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rest.is_err(), "{rest:?}");
+        assert!(began.elapsed().as_secs() < 30);
+    }
 
     #[test]
     fn a_redirect_with_a_length_is_followed_to_the_answer() {
@@ -475,6 +564,7 @@ mod tests {
         let res = super::curl(
             curl.to_str().expect("UTF-8"),
             "https://example.invalid/m.bin",
+            &Downloads::default(),
         )
         .expect("an answer");
         let mut body = String::new();

@@ -449,7 +449,7 @@ None new.
 
 ## whisper_runtime
 
-TS: `desktop/whisper_runtime.ts`, sha `b9eec438d430ccef03b97440cebb852e36c305c2`.
+TS: `desktop/whisper_runtime.ts`, sha `2673c9d9a7e7c808a4915439d96055f868764643`.
 
 | TS export | Rust |
 |---|---|
@@ -470,6 +470,8 @@ TS: `desktop/whisper_runtime.ts`, sha `b9eec438d430ccef03b97440cebb852e36c305c2`
 | `removeWhisperModel(deps, tier)` | `WhisperRuntime::remove_whisper_model(&self, &WhisperRuntimeDeps, WhisperTier) -> WhisperActionResult` |
 | `shouldAutostartWhisper(status, voice)` | `should_autostart_whisper(&WhisperStatusView, &AutostartVoice { stt_provider, stt_url }) -> bool` |
 | `whisperModelFiles()` | `whisper_model_files() -> Vec<&'static str>` |
+| `whisperOwned()` | `WhisperRuntime::whisper_owned(&self) -> bool` |
+| (none: `DEFAULT_PORT` is read at load) | `WhisperRuntime::set_default_port(&self, u16)`, for a port decided later |
 
 | TS test | Rust test |
 |---|---|

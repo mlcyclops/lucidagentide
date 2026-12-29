@@ -2,21 +2,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The group `voice` behind the front door: the managed Whisper is answered here with the answers of `desktop/dev.ts`,
-//! the rest of the group goes on to the TypeScript engine. The machine is a stand-in, so nothing is downloaded or
-//! started.
+//! the rest of the group goes on to the TypeScript engine, and the server lives and ends with the group. The machine is a
+//! stand-in, so nothing is downloaded or started.
 
 mod common;
 
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use common::{Conn, Folder, SmallEngine, repo, soon, up};
+use common::{AGAIN, Conn, Folder, SmallEngine, prove, repo, soon, up, who};
+use lucid_engine::engine::{Engine, EngineState};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::voice::{Config, System, Voice};
 use lucid_media::whisper_capability::{Accel, MachineSpecs};
 use lucid_media::whisper_manager::HttpResponse;
@@ -52,8 +55,35 @@ struct Fake {
     /// Whether a server answers on the port.
     serving: Arc<AtomicBool>,
     kills: Arc<AtomicUsize>,
+    /// How many servers run, and how many ran at once at most.
+    live: Arc<AtomicUsize>,
+    most: AtomicUsize,
+    /// How often the servers of ended engines were ended.
+    reaped: AtomicUsize,
     /// When set, a spawn says it began and waits for a go.
     gate: Mutex<Option<Gate>>,
+    /// When set, the next fetch gives a body that says it began and then stands still.
+    stall: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// What lets go of the bodies that stand still.
+    stalled: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
+}
+
+/// A body that gives some bytes and then nothing until the downloads are ended.
+struct Stalled {
+    began: Option<std::sync::mpsc::Sender<()>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for Stalled {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(began) = self.began.take() {
+            began.send(()).expect("told");
+            buf[0] = 0;
+            return Ok(1);
+        }
+        let _ = self.ended.recv_timeout(common::HANG);
+        Err(io::Error::other("the download was ended"))
+    }
 }
 
 /// Where a spawn says that it began, and where it waits for its go.
@@ -68,9 +98,45 @@ impl Fake {
             spawned: Mutex::default(),
             serving: Arc::default(),
             kills: Arc::default(),
+            live: Arc::default(),
+            most: AtomicUsize::new(0),
+            reaped: AtomicUsize::new(0),
             gate: Mutex::default(),
+            stall: Mutex::default(),
+            stalled: Mutex::default(),
         })
     }
+
+    fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    fn spawns(&self) -> usize {
+        self.spawned.lock().expect("lock").len()
+    }
+
+    /// The next spawn waits: gives what says it began, and what lets it go.
+    fn hold_spawn(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (began, began_rx) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        *self.gate.lock().expect("lock") = Some((began, go_rx));
+        (began_rx, go)
+    }
+
+    /// The next download stands still: gives what says it began.
+    fn hold_download(&self) -> std::sync::mpsc::Receiver<()> {
+        let (began, began_rx) = std::sync::mpsc::channel();
+        *self.stall.lock().expect("lock") = Some(began);
+        began_rx
+    }
+}
+
+/// Waits for a message of another thread.
+async fn told(what: &str, from: std::sync::mpsc::Receiver<()>) {
+    soon(what, tokio::task::spawn_blocking(move || from.recv()))
+        .await
+        .expect("joined")
+        .expect("told");
 }
 
 impl System for Fake {
@@ -86,11 +152,22 @@ impl System for Fake {
 
     fn fetch(&self, url: &str) -> Result<HttpResponse, String> {
         self.fetched.lock().expect("lock").push(url.to_owned());
+        let body: Box<dyn Read> = match self.stall.lock().expect("lock").take() {
+            Some(began) => {
+                let (end, ended) = std::sync::mpsc::channel();
+                self.stalled.lock().expect("lock").push(end);
+                Box::new(Stalled {
+                    began: Some(began),
+                    ended,
+                })
+            }
+            None => Box::new(Cursor::new(vec![0_u8; self.bytes])),
+        };
         Ok(HttpResponse {
             ok: (200..300).contains(&self.status),
             status: self.status,
             content_length: Some(self.bytes.to_string()),
-            body: Some(Box::new(Cursor::new(vec![0_u8; self.bytes]))),
+            body: Some(body),
         })
     }
 
@@ -104,12 +181,16 @@ impl System for Fake {
             .expect("lock")
             .push((bin.to_owned(), args.to_vec()));
         self.serving.store(true, Ordering::SeqCst);
+        let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
         let (serving, kills) = (Arc::clone(&self.serving), Arc::clone(&self.kills));
+        let live = Arc::clone(&self.live);
         WhisperProc {
             pid: 4242,
             kill: Box::new(move || {
                 serving.store(false, Ordering::SeqCst);
                 kills.fetch_add(1, Ordering::SeqCst);
+                live.fetch_sub(1, Ordering::SeqCst);
             }),
             failure: None,
         }
@@ -120,6 +201,14 @@ impl System for Fake {
     }
 
     fn reap_port(&self, _port: u16) {}
+
+    fn reap_left_servers(&self) {
+        self.reaped.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn cancel_downloads(&self) {
+        self.stalled.lock().expect("lock").clear();
+    }
 
     fn which(&self, _name: &str) -> Option<String> {
         None
@@ -591,4 +680,311 @@ async fn a_relative_whisper_bin_is_the_engines_folder_s() {
     );
     let spawned = fake.spawned.lock().expect("lock").clone();
     assert_eq!(Path::new(&spawned[0].0), folder.join("bin/whisper-server"));
+}
+
+/// The model of the default tier in `home`, so that a start and a gain fetch nothing.
+fn with_model(home: &Path) {
+    std::fs::create_dir_all(home.join(".omp/whisper")).expect("made");
+    std::fs::write(home.join(".omp/whisper").join(TINY), "w").expect("written");
+}
+
+/// Tells `voice` that an engine of the TypeScript starts, with the group owned by `owner`.
+async fn engine_starts(voice: &Voice, owner: &str, port: Option<&str>) {
+    soon(owner, voice.engine_starts(&table(owner), port)).await;
+}
+
+const CHANGING: &str = "LUCID is changing the engine of voice, try again";
+
+#[tokio::test]
+async fn the_group_goes_there_and_back_with_never_two_servers_and_none_left() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    let start = || front.ask("POST", "/api/whisper/start", "{}");
+
+    engine_starts(&voice, "rust", None).await;
+    assert_eq!(
+        fake.reaped.load(Ordering::SeqCst),
+        1,
+        "what was left is ended"
+    );
+    assert_eq!(start().await["ok"], json!(true));
+    // The engine starts again, the group stays.
+    engine_starts(&voice, "rust", None).await;
+    assert_eq!((fake.live(), fake.reaped.load(Ordering::SeqCst)), (1, 1));
+
+    for _ in 0..2 {
+        engine_starts(&voice, "typescript", None).await;
+        assert_eq!(fake.live(), 0, "ended before that engine starts");
+    }
+    assert_eq!(
+        start().await,
+        json!({ "ok": false, "data": { "ok": false, "reason": CHANGING }, "error": CHANGING })
+    );
+    let status = front.ask("GET", "/api/whisper/status", "").await;
+    assert_eq!(status["data"]["running"], json!(false));
+
+    engine_starts(&voice, "rust", None).await;
+    assert_eq!(fake.reaped.load(Ordering::SeqCst), 2);
+    assert_eq!(start().await["ok"], json!(true));
+    assert_eq!((fake.spawns(), fake.live()), (2, 1));
+    voice.stop_whisper();
+    assert_eq!((fake.live(), fake.most.load(Ordering::SeqCst)), (0, 1));
+}
+
+#[tokio::test]
+async fn the_port_the_engine_is_given_is_the_server_s() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", Some("9200")).await;
+    let status = front.ask("GET", "/api/whisper/status", "").await;
+    assert_eq!(status["data"]["port"], json!(9200));
+    front.ask("POST", "/api/whisper/start", "{}").await;
+    let args = fake.spawned.lock().expect("lock")[0].1.clone();
+    assert_eq!(args.last().map(String::as_str), Some("9200"), "{args:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_under_way_ends_with_the_change_of_owner() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+
+    let (began, go) = fake.hold_spawn();
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    told("the spawn", began).await;
+    let leaving = Arc::clone(&voice);
+    let release = tokio::spawn(async move { engine_starts(&leaving, "typescript", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!release.is_finished(), "it waits for the start");
+    go.send(()).expect("sent");
+    soon("the release", release).await.expect("released");
+    assert_eq!((fake.spawns(), fake.live()), (1, 0));
+    soon("the start", start).await.expect("answered");
+}
+
+#[tokio::test]
+async fn a_download_under_way_ends_with_the_change_of_owner() {
+    let home = Folder::new();
+    // Half of the expected size passes the gate.
+    let fake = Fake::new(200, 41 * 1024 * 1024);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    let model = home.0.join(".omp/whisper").join(TINY);
+    let part = home.0.join(".omp/whisper").join(format!("{TINY}.part"));
+
+    // A start from the settings, and a clip that comes meanwhile.
+    let began = fake.hold_download();
+    let asking = Arc::clone(&front);
+    let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
+    told("the download", began).await;
+    assert!(part.exists());
+    let clips = Arc::clone(&voice);
+    let clip = tokio::spawn(async move { clips.with_server(async {}).await });
+    engine_starts(&voice, "typescript", None).await;
+    assert!(
+        !part.exists() && !model.exists(),
+        "nothing is left to write"
+    );
+    let answer = soon("the start", start).await.expect("answered");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    soon("the clip", clip).await.expect("the clip ran");
+    assert_eq!(fake.spawns(), 0);
+
+    // The model a gain fetches.
+    let began = fake.hold_download();
+    engine_starts(&voice, "rust", None).await;
+    told("the fetch of the gain", began).await;
+    engine_starts(&voice, "typescript", None).await;
+    assert!(!part.exists() && !model.exists());
+
+    // The group that comes back fetches it again.
+    engine_starts(&voice, "rust", None).await;
+    soon("the model", async {
+        while !model.exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert_eq!(fake.fetched.lock().expect("lock").len(), 3);
+    assert_eq!(fake.spawns(), 0, "a gain starts no server");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clip_during_the_change_leaves_no_server_and_one_after_it_starts_one() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let clip = || {
+        let (voice, fake) = (Arc::clone(&voice), Arc::clone(&fake));
+        tokio::spawn(async move { voice.with_server(async { fake.live() }).await })
+    };
+    engine_starts(&voice, "rust", None).await;
+
+    let (began, go) = fake.hold_spawn();
+    let waiting = clip();
+    told("the spawn", began).await;
+    let leaving = Arc::clone(&voice);
+    let release = tokio::spawn(async move { engine_starts(&leaving, "typescript", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    go.send(()).expect("sent");
+    soon("the release", release).await.expect("released");
+    assert_eq!((fake.spawns(), fake.live()), (1, 0));
+    soon("the clip", waiting).await.expect("the clip ran");
+
+    let without = soon("a clip", clip()).await.expect("the clip ran");
+    assert_eq!((without, fake.spawns()), (0, 1), "the other engine's now");
+
+    engine_starts(&voice, "rust", None).await;
+    let with = soon("a clip", clip()).await.expect("the clip ran");
+    assert_eq!((with, fake.spawns()), (1, 2));
+    engine_starts(&voice, "typescript", None).await;
+    assert_eq!((fake.live(), fake.most.load(Ordering::SeqCst)), (0, 1));
+}
+
+/// A stand-in for the engine that owns the settings file, on a socket file: it writes what it is sent into the file, or
+/// refuses it.
+struct Owner {
+    link: SettingsLink,
+    file: std::path::PathBuf,
+    /// The changes it was sent.
+    got: mpsc::UnboundedReceiver<Value>,
+    refuses: Arc<AtomicBool>,
+    _served: SmallEngine,
+}
+
+fn owner(folder: &Path, settings: &Value) -> Owner {
+    let (file, socket) = (folder.join("gui.json"), folder.join("s.sock"));
+    std::fs::write(&file, settings.to_string()).expect("written");
+    let identity = who();
+    let (taken, got) = mpsc::unbounded_channel();
+    let refuses = Arc::new(AtomicBool::new(false));
+    let served = SmallEngine::on_file(&socket, {
+        let (identity, refuses, file) = (identity.clone(), Arc::clone(&refuses), file.clone());
+        move |mut c| {
+            let (identity, refuses, file, taken) = (
+                identity.clone(),
+                Arc::clone(&refuses),
+                file.clone(),
+                taken.clone(),
+            );
+            async move {
+                if !prove(&mut c, &identity).await {
+                    return;
+                }
+                let Some(head) = c.head().await else {
+                    return;
+                };
+                let body: Value = serde_json::from_slice(&c.body(&head).await).expect("JSON");
+                let (status, result) = if refuses.load(Ordering::SeqCst) {
+                    ("400 Bad Request", "invalid")
+                } else {
+                    let text = std::fs::read(&file).expect("read");
+                    let mut now: Value = serde_json::from_slice(&text).expect("JSON");
+                    for change in body["changes"].as_array().expect("changes") {
+                        let key = change["path"][0].as_str().expect("a key");
+                        now[key] = change["to"].clone();
+                    }
+                    std::fs::write(&file, now.to_string()).expect("written");
+                    ("200 OK", "done")
+                };
+                let _ = taken.send(body["changes"].clone());
+                let answer = json!({ "v": 1, "result": result }).to_string();
+                let length = answer.len();
+                c.send(format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{answer}"
+                ))
+                .await;
+            }
+        }
+    });
+    let (engine, mut lifeline) = Engine::started(&socket, std::process::id(), identity);
+    tokio::spawn(async move {
+        while let Some(yes) = lifeline.asked().await {
+            let _ = yes.send(());
+        }
+    });
+    let (state, engine) = watch::channel(EngineState::Up(engine));
+    // Kept up: the link reads where the engine is from the last value.
+    drop(state);
+    Owner {
+        link: SettingsLink::new(
+            engine,
+            "settings-token-of-this-test-0123456789",
+            file.clone(),
+        ),
+        file,
+        got,
+        refuses,
+        _served: served,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says_a_refusal() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let mut owner = owner(&home.0, &json!({ "theme": "start" }));
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let voice = Arc::into_inner(voice).expect("its own");
+    let voice = Arc::new(voice.with_settings(owner.link.clone()));
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    let start = || front.ask("POST", "/api/whisper/start", "{}");
+
+    assert_eq!(start().await["ok"], json!(true));
+    let changes = owner.got.try_recv().expect("sent");
+    assert_eq!(changes.as_array().map(Vec::len), Some(2), "{changes}");
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(&owner.file).expect("read")).expect("JSON");
+    assert_eq!(
+        settings,
+        json!({ "theme": "start", "sttProvider": "whisper", "sttUrl": "http://127.0.0.1:9111" })
+    );
+    assert_eq!(start().await["ok"], json!(true));
+    owner.got.try_recv().expect_err("nothing differs");
+
+    owner.refuses.store(true, Ordering::SeqCst);
+    engine_starts(&voice, "rust", Some("9200")).await;
+    let refused = "The setting was not saved: LUCID refused the change.";
+    assert_eq!(
+        start().await,
+        json!({ "ok": false, "data": { "ok": false, "reason": refused }, "error": refused })
+    );
+    owner.got.try_recv().expect("sent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_that_ask_for_another_stt_fetch_and_start_nothing() {
+    for settings in [
+        json!({ "sttProvider": "elevenlabs" }),
+        json!({ "sttUrl": "http://stt.example:9000" }),
+    ] {
+        let home = Folder::new();
+        let owner = owner(&home.0, &settings);
+        let fake = Fake::new(200, 0);
+        let voice = voice(&home.0, Bin::Given, &fake);
+        let voice = Arc::into_inner(voice).expect("its own");
+        let voice = voice.with_settings(owner.link.clone());
+        engine_starts(&voice, "rust", None).await;
+        soon("a clip", voice.with_server(async {})).await;
+        engine_starts(&voice, "typescript", None).await;
+        assert_eq!(fake.spawns(), 0, "{settings}");
+        assert!(fake.fetched.lock().expect("lock").is_empty(), "{settings}");
+    }
 }

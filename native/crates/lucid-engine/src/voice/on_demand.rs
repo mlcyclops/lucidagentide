@@ -5,16 +5,8 @@
 //! (`docs/parity/lean-start.md`): a port of `IdleStop` and `WhisperOnDemand` of `desktop/lean_start.ts`, with two
 //! inputs of its own, [`WhisperOnDemand::keep_up`] and [`WhisperOnDemand::released`].
 //!
-//! What is done with the server is [`Effects`]. The time is tokio's clock, which a test pauses. Everything here runs
-//! in a tokio runtime, and a start and the wait for the idle stop are tasks of it.
-
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "not wired in yet: the unit VoiceLifecycle does that"
-    )
-)]
+//! What is done with the server is [`Effects`]. The time is tokio's clock, which a test pauses. A start and the wait
+//! for the idle stop are tasks of a tokio runtime, which every call but [`WhisperOnDemand::new`] therefore needs.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -131,7 +123,8 @@ impl<E: Effects> WhisperOnDemand<E> {
     }
 
     /// How long a clip waits for a start, in place of [`START_WAIT`].
-    pub(super) fn start_wait(mut self, wait: Duration) -> Self {
+    #[cfg(test)]
+    fn start_wait(mut self, wait: Duration) -> Self {
         self.start_wait = wait;
         self
     }

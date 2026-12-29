@@ -14,6 +14,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock};
@@ -22,6 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
+use crate::owners::OwnerTable;
+use crate::voice::Voice;
 
 /// Why no engine may start now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +51,17 @@ pub trait OldEngine: Send {
         Vec::new()
     }
 
+    /// An engine is about to start with the owners in `owners` and the variables of [`Self::not_shared`] in `apart`. It
+    /// starts when this has returned.
+    fn starting(
+        &mut self,
+        owners: &OwnerTable,
+        apart: &[(&'static str, String)],
+    ) -> impl Future<Output = ()> + Send {
+        let _ = (owners, apart);
+        std::future::ready(())
+    }
+
     /// An engine has started and listens on `socket`.
     ///
     /// # Errors
@@ -63,6 +77,8 @@ const HOLDERS: &str = "lane-holders";
 /// The port of the dictation server without `LUCID_WHISPER_PORT` (`desktop/whisper_runtime.ts`). An engine expects no
 /// other server there.
 const WHISPER_PORT: u16 = 9111;
+/// The variable that names the dictation server's port.
+const PORT: &str = "LUCID_WHISPER_PORT";
 const ANSWER: Duration = Duration::from_secs(1);
 
 /// The data folder of this front door's engines.
@@ -75,6 +91,8 @@ pub struct DataFolder {
     /// The dictation server's port when another LUCID has the usual one. It stays for the run: the next engine finds and
     /// ends the server of one that was killed.
     whisper_port: Option<u16>,
+    /// The group `voice` of this program, which is told before each start whose it is.
+    voice: Option<Arc<Voice>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -107,10 +125,19 @@ impl DataFolder {
             holders: None,
             whisper: None,
             whisper_port: None,
+            voice: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
         }
+    }
+
+    /// Tells `voice` before each start of an engine whose the group is and which port the engine got for the dictation
+    /// server.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
+        self.voice = Some(voice);
+        self
     }
 
     fn reason(&self, why: &str) -> String {
@@ -183,7 +210,6 @@ impl OldEngine for DataFolder {
     }
 
     fn not_shared(&mut self) -> Vec<(&'static str, String)> {
-        const PORT: &str = "LUCID_WHISPER_PORT";
         let mut env = Vec::new();
         let holders = self
             .holders
@@ -210,6 +236,22 @@ impl OldEngine for DataFolder {
             env.push((PORT, port.to_string()));
         }
         env
+    }
+
+    fn starting(
+        &mut self,
+        owners: &OwnerTable,
+        apart: &[(&'static str, String)],
+    ) -> impl Future<Output = ()> + Send {
+        let voice = self.voice.clone();
+        let owners = owners.clone();
+        let port = apart.iter().find(|(name, _)| *name == PORT);
+        let port = port.map(|(_, port)| port.clone());
+        async move {
+            if let Some(voice) = voice {
+                voice.engine_starts(&owners, port.as_deref()).await;
+            }
+        }
     }
 
     fn started(&mut self, socket: &Path) -> io::Result<()> {

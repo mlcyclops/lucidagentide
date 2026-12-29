@@ -9,6 +9,7 @@
 //! must never hold its lock while calling into the deps or into a `WhisperProc`.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,7 @@ struct RuntimeState {
 
 /// The single managed whisper-server and its install progress.
 pub struct WhisperRuntime {
-    default_port: u16,
+    default_port: AtomicU16,
     state: Mutex<RuntimeState>,
 }
 
@@ -294,7 +295,7 @@ impl WhisperRuntime {
     /// A fresh runtime: nothing running, port = `default_port`, install phase idle.
     pub fn new(default_port: u16) -> Self {
         Self {
-            default_port,
+            default_port: AtomicU16::new(default_port),
             state: Mutex::new(RuntimeState {
                 proc: None,
                 port: default_port,
@@ -315,6 +316,21 @@ impl WhisperRuntime {
     pub fn from_env() -> Self {
         let raw = std::env::var("LUCID_WHISPER_PORT").ok();
         Self::new(default_port_from_env(raw.as_deref()))
+    }
+
+    /// The default port of the starts from now on, for a process that learns its port after this runtime is made. Status
+    /// names it at once when no server runs.
+    pub fn set_default_port(&self, port: u16) {
+        self.default_port.store(port, Ordering::Relaxed);
+        let mut state = lock(&self.state);
+        if state.proc.is_none() && !state.adopted {
+            state.port = port;
+        }
+    }
+
+    /// Whether this runtime started the server that runs, not one it found on the port (TS `whisperOwned`).
+    pub fn whisper_owned(&self) -> bool {
+        lock(&self.state).proc.is_some()
     }
 
     /// The current download/start progress.
@@ -526,7 +542,7 @@ impl WhisperRuntime {
         if lock(&self.state).proc.is_some() {
             self.stop_whisper(None);
         }
-        let port = port.unwrap_or(self.default_port);
+        let port = port.unwrap_or_else(|| self.default_port.load(Ordering::Relaxed));
         // P-STT.5: reclaim a squatted port first; adopt the squatter if it survives (never double-spawn).
         if (deps.health)(port) {
             if let Some(reap) = &deps.reap_port {
@@ -681,4 +697,86 @@ fn url_hostname(input: &str) -> Option<String> {
         .host_str()
         .map(str::to_owned)
         .or_else(|| Some(String::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::whisper_capability::Accel;
+
+    /// A machine with a model and a server, where nothing answers on a port until something is spawned.
+    fn deps(spawned: &Mutex<Vec<Vec<String>>>) -> WhisperRuntimeDeps<'_> {
+        WhisperRuntimeDeps {
+            specs: Box::new(|| MachineSpecs {
+                arch: "x64".to_owned(),
+                platform: "linux".to_owned(),
+                total_ram_gb: 32.0,
+                cpu_cores: 8,
+                accel: Some(Accel::Cpu),
+            }),
+            model_dir: "/models".to_owned(),
+            list_models: Box::new(|| vec!["ggml-tiny.en.bin".to_owned()]),
+            resolve_bin: Box::new(|| {
+                Some(ResolvedBin {
+                    path: "/bin/whisper-server".to_owned(),
+                    source: BinSource::Env,
+                })
+            }),
+            download: Box::new(|_, _, _| unreachable!("the model is there")),
+            spawn: Box::new(|_, args| {
+                lock(spawned).push(args.to_vec());
+                Ok(WhisperProc {
+                    pid: 1,
+                    kill: Box::new(|| {}),
+                    failure: None,
+                })
+            }),
+            health: Box::new(|_| !lock(spawned).is_empty()),
+            set_stt_url: Box::new(|_| {}),
+            sleep: Box::new(|_| {}),
+            reap_port: None,
+            remove_model: None,
+            model_size_mb: None,
+        }
+    }
+
+    #[test]
+    fn a_server_it_started_is_owned_until_it_is_stopped() {
+        let spawned = Mutex::default();
+        let runtime = WhisperRuntime::new(DEFAULT_WHISPER_PORT);
+        assert!(!runtime.whisper_owned());
+        let deps = deps(&spawned);
+        assert!(runtime.start_whisper(&deps, StartOptions::default()).ok);
+        assert!(runtime.whisper_owned());
+        runtime.stop_whisper(Some(&deps));
+        assert!(!runtime.whisper_owned());
+    }
+
+    #[test]
+    fn a_server_it_found_on_the_port_is_not_owned() {
+        let spawned = Mutex::new(vec![Vec::new()]);
+        let runtime = WhisperRuntime::new(DEFAULT_WHISPER_PORT);
+        let deps = deps(&spawned);
+        assert!(runtime.start_whisper(&deps, StartOptions::default()).ok);
+        assert!(runtime.whisper_status(&deps).running);
+        assert!(!runtime.whisper_owned());
+    }
+
+    #[test]
+    fn a_later_default_port_counts_for_the_status_and_the_next_start() {
+        let spawned = Mutex::default();
+        let runtime = WhisperRuntime::new(DEFAULT_WHISPER_PORT);
+        let deps = deps(&spawned);
+        runtime.set_default_port(9200);
+        assert_eq!(runtime.whisper_status(&deps).port, 9200);
+        assert!(runtime.start_whisper(&deps, StartOptions::default()).ok);
+        assert_eq!(
+            lock(&spawned)[0].last().map(String::as_str),
+            Some("9200"),
+            "{spawned:?}"
+        );
+        // A server that runs keeps its port.
+        runtime.set_default_port(9300);
+        assert_eq!(runtime.whisper_status(&deps).port, 9200);
+    }
 }

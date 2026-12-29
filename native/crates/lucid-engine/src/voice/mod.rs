@@ -2,29 +2,29 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The group `voice` of the owner table, the part this program answers: the managed offline Whisper
-//! (`/api/whisper/status`, `install`, `start`, `stop`, `remove`), with the answers of `desktop/dev.ts` and its files
-//! under `~/.omp/whisper`.
+//! (`/api/whisper/status`, `install`, `start`, `stop`, `remove`), with the answers of `desktop/dev.ts`, its files under
+//! `~/.omp/whisper` and the life of its server.
 //!
-//! The rest of the group stays with the TypeScript engine (`Plan::Pass`), because it rests on what only that engine
-//! holds:
+//! The rest of the group stays with the TypeScript engine (`Plan::Pass`): `/api/voices`, `/api/tts/speak` and
+//! `/api/transcribe` need the stored keys of the providers, the sign-ins of `agent.db`, the CUI lockdown with its audit,
+//! and for Whistle a model that runs in the engine.
 //!
-//! - `/api/voice-settings`, `/api/voice/endpoints*` write the voice settings, which are in `lucid-gui.json`, a file of
-//!   the group `settings`. `/api/voice/endpoints` writes as well: it imports what the handoff folder holds.
-//! - `/api/voices`, `/api/tts/speak` and `/api/transcribe` need the stored keys of the providers, the sign-ins of
-//!   `agent.db`, the CUI lockdown with its audit, and for Whistle a model that runs in the engine.
-//!
-//! A start points the STT at the server in the TypeScript engine; here it does not, since that is a write of
-//! `lucid-gui.json`. This program does not start the server at its own start or for the first clip either: both are
-//! part of `/api/transcribe`.
+//! Before each start of the TypeScript engine [`Voice::engine_starts`] says whose the group is. While it is this
+//! program's, the servers that ended engines left are ended, the model a clip will need is fetched, the server starts
+//! for the first clip ([`Voice::with_server`]) and stops when idle (`docs/parity/lean-start.md`). When the group goes
+//! to the other engine, the server and the downloads are ended before that engine starts. A start points the STT at the
+//! server through the settings link.
 
 mod on_demand;
 mod system;
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use hyper::body::Bytes;
 use lucid_base::origin_guard::token_valid;
@@ -35,15 +35,26 @@ use lucid_media::whisper_manager::{
     resolve_whisper_bin,
 };
 use lucid_media::whisper_runtime::{
-    BIN_HINT, StartOptions, WhisperActionResult, WhisperProc, WhisperRuntime, WhisperRuntimeDeps,
-    default_port_from_env,
+    AutostartVoice, BIN_HINT, StartOptions, WhisperActionResult, WhisperProc, WhisperRuntime,
+    WhisperRuntimeDeps, WhisperStatusView, default_port_from_env, should_autostart_whisper,
 };
+use lucid_settings::change::Object;
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 
+use self::on_demand::{Effects, WhisperOnDemand};
 use crate::log::log;
+use crate::owners::{Group, Owner, OwnerTable};
+use crate::settings_link::SettingsLink;
+use crate::start_line::IDLE_STOP_MS;
 use crate::usage::Asked;
 
 pub use system::Machine;
+
+/// What a request is told that arrives while the group goes from one engine to the other.
+const CHANGING: &str = "LUCID is changing the engine of voice, try again";
+/// Between two times the downloads are ended while the starts and installs under way come to their end.
+const CANCEL_AGAIN: Duration = Duration::from_millis(50);
 
 /// What the group needs from the machine; [`Machine`] is the real one.
 pub trait System: Send + Sync + fmt::Debug {
@@ -60,6 +71,10 @@ pub trait System: Send + Sync + fmt::Debug {
     fn health(&self, port: u16) -> bool;
     /// Ends whatever listens on this port.
     fn reap_port(&self, port: u16);
+    /// Ends the whisper-servers that engines which have ended left running.
+    fn reap_left_servers(&self);
+    /// Ends the fetches under way: the read of each body fails.
+    fn cancel_downloads(&self);
     /// A program on `PATH`.
     fn which(&self, name: &str) -> Option<String>;
     /// Waits.
@@ -74,7 +89,7 @@ pub struct Config {
     pub home: PathBuf,
     /// The TypeScript engine's folder, its working folder: a relative `LUCID_WHISPER_BIN` is read from there.
     pub folder: PathBuf,
-    /// Where a packaged app keeps `whisper/whisper-server` (`LUCID_RESOURCES`, else the engine's folder).
+    /// Where a packaged app keeps `whisper/whisper-server` (`LUCID_RESOURCES`, else `desktop` in the engine's folder).
     pub resources: PathBuf,
     /// The environment of this program.
     pub env: HashMap<String, String>,
@@ -97,7 +112,7 @@ impl Config {
         let resources = env
             .get("LUCID_RESOURCES")
             .filter(|r| !r.is_empty())
-            .map_or_else(|| folder.to_owned(), PathBuf::from);
+            .map_or_else(|| folder.join("desktop"), PathBuf::from);
         Self {
             home,
             folder: folder.to_owned(),
@@ -138,25 +153,65 @@ pub(crate) enum Plan {
     Answer(Action),
 }
 
+/// Whether `owners` gives the group `voice` to this program.
+pub(crate) fn owned(owners: &OwnerTable) -> bool {
+    let mine = |g: &Group| g.name() == "voice" && g.owner() == Owner::Rust;
+    owners.groups().any(mine)
+}
+
 /// The group's state: the one managed server.
 #[derive(Debug)]
 pub struct Voice {
+    core: Arc<Core>,
+    /// The server while it is needed; `None` once the group is the other engine's.
+    on_demand: Mutex<Option<Arc<WhisperOnDemand<Managed>>>>,
+}
+
+/// What the routes and the server on demand work with.
+#[derive(Debug)]
+struct Core {
     config: Config,
     model_dir: PathBuf,
     runtime: WhisperRuntime,
     system: Arc<dyn System>,
-    /// Held while a server is spawned, so that the end of this program waits for it.
+    settings: OnceLock<SettingsLink>,
+    /// The tier the user started last.
+    tier: Mutex<Option<WhisperTier>>,
+    /// Held for the whole of an install or a start: one runs at a time, and who gives the group up waits for it.
+    working: Arc<tokio::sync::Mutex<()>>,
+    /// Held while a server is spawned, so that who ends it waits for the spawn.
     life: Mutex<Life>,
 }
 
-/// Whether this program is ending, and the way to end the server spawned last.
+/// Who may start a server, and the way to end the one spawned last.
 #[derive(Debug, Default)]
 struct Life {
-    ending: bool,
+    tenure: Tenure,
+    /// How often the server on demand was stopped: a start of it that began before spawns nothing.
+    stops: u64,
     last: Option<Arc<KillOnce>>,
 }
 
-/// Ends one server, once, whoever asks first: the runtime on a stop, or the end of this program.
+/// Whose the group is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Tenure {
+    /// Nobody has said it: a front door without a supervisor answers the group as its own.
+    #[default]
+    Untold,
+    Ours,
+    Theirs,
+    /// This program ends.
+    Over,
+}
+
+impl Tenure {
+    /// Whether this program may start servers and write the group's files.
+    fn open(self) -> bool {
+        matches!(self, Self::Untold | Self::Ours)
+    }
+}
+
+/// Ends one server, once, whoever asks first: the runtime on a stop, or whoever ends the last one.
 struct KillOnce {
     done: AtomicBool,
     kill: Mutex<Box<dyn Fn() + Send>>,
@@ -173,9 +228,13 @@ impl fmt::Debug for KillOnce {
 impl KillOnce {
     fn run(&self) {
         if !self.done.swap(true, Ordering::SeqCst) {
-            (self.kill.lock().unwrap_or_else(PoisonError::into_inner))();
+            (lock(&self.kill))();
         }
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Voice {
@@ -188,13 +247,125 @@ impl Voice {
     /// The group on a machine that `system` stands for.
     pub fn with_system(config: Config, system: Arc<dyn System>) -> Self {
         let port = default_port_from_env(config.env.get("LUCID_WHISPER_PORT").map(String::as_str));
-        Self {
+        let core = Arc::new(Core {
             model_dir: config.home.join(".omp").join("whisper"),
             runtime: WhisperRuntime::new(port),
             config,
             system,
+            settings: OnceLock::new(),
+            tier: Mutex::default(),
+            working: Arc::default(),
             life: Mutex::default(),
+        });
+        Self {
+            on_demand: Mutex::new(Some(on_demand(&core))),
+            core,
         }
+    }
+
+    /// Reads and writes the voice settings over `settings`. Without it they count as their defaults and a start leaves
+    /// them as they are.
+    #[must_use]
+    pub fn with_settings(self, settings: SettingsLink) -> Self {
+        // The first one counts.
+        let _ = self.core.settings.set(settings);
+        self
+    }
+
+    /// Before an engine of the TypeScript starts with the owners in `owners`: `port` is the port it is given for the
+    /// dictation server in place of the one of this program's environment. The engine starts when this has returned: by
+    /// then a group that is not this program's has no server and no download here.
+    pub async fn engine_starts(&self, owners: &OwnerTable, port: Option<&str>) {
+        if !owned(owners) {
+            return self.release().await;
+        }
+        let core = &self.core;
+        if matches!(core.tenure(), Tenure::Ours | Tenure::Over) {
+            return;
+        }
+        let own = core
+            .config
+            .env
+            .get("LUCID_WHISPER_PORT")
+            .map(String::as_str);
+        core.runtime
+            .set_default_port(default_port_from_env(port.or(own)));
+        lock(&self.on_demand).get_or_insert_with(|| on_demand(core));
+        {
+            let mut life = lock(&core.life);
+            if life.tenure != Tenure::Over {
+                life.tenure = Tenure::Ours;
+            }
+        }
+        // One that a crashed engine left would be used by the first clip and never stopped.
+        let reaping = Arc::clone(core);
+        if let Err(e) =
+            tokio::task::spawn_blocking(move || reaping.system.reap_left_servers()).await
+        {
+            log(format_args!("voice: {e}"));
+        }
+        // The engine does not wait for the download.
+        let core = Arc::clone(core);
+        tokio::spawn(async move {
+            let working = Arc::clone(&core.working).lock_owned().await;
+            tokio::task::spawn_blocking(move || {
+                let _working = working;
+                core.fetch_model();
+            });
+        });
+    }
+
+    /// The group goes to the other engine: nothing new starts, and when this returns the server this program started is
+    /// stopped, and its starts and downloads have ended. [`Self::engine_starts`] can give the group back.
+    pub async fn release(&self) {
+        {
+            let mut life = lock(&self.core.life);
+            if life.tenure != Tenure::Over {
+                life.tenure = Tenure::Theirs;
+            }
+        }
+        let on_demand = lock(&self.on_demand).take();
+        if let Some(on_demand) = on_demand {
+            on_demand.released().await;
+        }
+        // A start that waits for its server ends with the server.
+        self.core.end_server();
+        let free = self.core.working.lock();
+        tokio::pin!(free);
+        loop {
+            self.core.system.cancel_downloads();
+            if tokio::time::timeout(CANCEL_AGAIN, &mut free).await.is_ok() {
+                break;
+            }
+        }
+        // What a start stored after the server was ended.
+        self.core.end_server();
+    }
+
+    /// Runs `transcribe`, the clip's transcription, with the server up, if the group is this program's and the settings
+    /// ask for the managed server. The server counts as used until it returns. Needs the tokio runtime.
+    pub async fn with_server<T>(&self, transcribe: impl Future<Output = T>) -> T {
+        let on_demand = self.on_demand();
+        match on_demand {
+            Some(on_demand) => on_demand.with_server(transcribe).await,
+            None => transcribe.await,
+        }
+    }
+
+    /// While `on`, a share that may edit is active and the server is not stopped for being idle. Needs the tokio
+    /// runtime.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the state of the share, which the caller has as a flag"
+    )]
+    pub fn keep_up(&self, on: bool) {
+        if let Some(on_demand) = self.on_demand() {
+            on_demand.keep_up(on);
+        }
+    }
+
+    fn on_demand(&self) -> Option<Arc<WhisperOnDemand<Managed>>> {
+        lock(&self.on_demand).clone()
     }
 
     pub(crate) fn plan(&self, asked: Asked<'_>) -> Plan {
@@ -207,7 +378,7 @@ impl Voice {
             "/api/whisper/remove" if post => Action::Remove,
             _ => return Plan::Pass,
         };
-        if token_valid(asked.token, &self.config.ui_token) {
+        if token_valid(asked.token, &self.core.config.ui_token) {
             Plan::Answer(action)
         } else {
             Plan::Refuse
@@ -216,8 +387,18 @@ impl Voice {
 
     /// The answer to `action`, with the body of the request. It may take long: a download, a start.
     pub(crate) async fn answer(self: &Arc<Self>, action: Action, body: Bytes) -> Bytes {
+        let working = match action {
+            Action::Install | Action::Start => {
+                Some(Arc::clone(&self.core.working).lock_owned().await)
+            }
+            Action::Status | Action::Stop | Action::Remove => None,
+        };
         let voice = Arc::clone(self);
-        let done = tokio::task::spawn_blocking(move || voice.answer_now(action, &body)).await;
+        let done = tokio::task::spawn_blocking(move || {
+            let _working = working;
+            voice.answer_now(action, &body)
+        })
+        .await;
         done.unwrap_or_else(|e| {
             log(format_args!("voice: {e}"));
             Bytes::from_static(br#"{"ok":false,"error":"internal error"}"#)
@@ -236,19 +417,26 @@ impl Voice {
         } else {
             None
         };
-        let deps = self.deps();
+        let core = &self.core;
+        // These write the group's files or start a server.
+        let writes = matches!(action, Action::Install | Action::Start | Action::Remove);
+        if writes && !core.tenure().open() {
+            return Bytes::from(result(&fail(CHANGING)).to_string());
+        }
+        let refused = OnceCell::new();
+        let deps = core.deps(&refused, None);
         let reply = match action {
-            Action::Status => json!({ "ok": true, "data": self.runtime.whisper_status(&deps) }),
-            Action::Install => self.staged(&deps).unwrap_or_else(|| {
+            Action::Status => json!({ "ok": true, "data": core.runtime.whisper_status(&deps) }),
+            Action::Install => core.staged(&deps).unwrap_or_else(|| {
                 let r = match parse(tier.as_deref()) {
-                    Ok(tier) => self.runtime.install_whisper(&deps, tier, &mut |_| {}),
-                    Err(tier) => Self::unoffered(&deps, tier),
+                    Ok(tier) => core.runtime.install_whisper(&deps, tier, &mut |_| {}),
+                    Err(tier) => Core::unoffered(&deps, tier),
                 };
                 result(&r)
             }),
-            Action::Start => self.staged(&deps).unwrap_or_else(|| {
+            Action::Start => core.staged(&deps).unwrap_or_else(|| {
                 let r = match parse(tier.as_deref()) {
-                    Ok(tier) => self.runtime.start_whisper(
+                    Ok(tier) => core.runtime.start_whisper(
                         &deps,
                         StartOptions {
                             tier,
@@ -256,18 +444,31 @@ impl Voice {
                         },
                     ),
                     Err(_) if (deps.resolve_bin)().is_none() => fail(BIN_HINT),
-                    Err(tier) => Self::unoffered(&deps, tier),
+                    Err(tier) => Core::unoffered(&deps, tier),
                 };
+                // `setSttUrl` threw.
+                if let Some(why) = refused.get() {
+                    return result(&fail(why.clone()));
+                }
+                if r.ok {
+                    *lock(&core.tier) = r.tier;
+                    if let Some(on_demand) = self.on_demand() {
+                        on_demand.switched(true);
+                    }
+                }
                 result(&r)
             }),
             Action::Stop => {
-                let r = self.runtime.stop_whisper(Some(&deps));
+                if let Some(on_demand) = self.on_demand() {
+                    on_demand.switched(false);
+                }
+                let r = core.runtime.stop_whisper(Some(&deps));
                 json!({ "ok": r.ok, "data": r })
             }
             Action::Remove => {
                 let name = tier.unwrap_or_default();
                 let r = match parse(Some(&name)) {
-                    Ok(Some(tier)) => self.runtime.remove_whisper_model(&deps, tier),
+                    Ok(Some(tier)) => core.runtime.remove_whisper_model(&deps, tier),
                     _ => fail(format!("unknown model tier: {name}")),
                 };
                 result(&r)
@@ -276,25 +477,90 @@ impl Voice {
         Bytes::from(reply.to_string())
     }
 
-    /// Ends the server this program started, also one whose start is under way, and refuses new starts. Not one it
-    /// found on the port: as in the TypeScript engine, the port is reaped only when the user stops it.
+    /// The end of this program: ends the server it started, also one whose start is under way, and its downloads, and
+    /// refuses new starts. Not a server it found on the port: as in the TypeScript engine, the port is reaped only when
+    /// the user stops it.
     pub fn stop_whisper(&self) {
-        let last = {
-            let mut life = self.life.lock().unwrap_or_else(PoisonError::into_inner);
-            life.ending = true;
-            life.last.take()
-        };
+        // Set under the lock, so that it waits for a spawn under way.
+        lock(&self.core.life).tenure = Tenure::Over;
+        self.core.system.cancel_downloads();
+        self.core.end_server();
+    }
+}
+
+fn on_demand(core: &Arc<Core>) -> Arc<WhisperOnDemand<Managed>> {
+    let idle = Duration::from_millis(u64::from(IDLE_STOP_MS));
+    Arc::new(WhisperOnDemand::new(Managed(Arc::clone(core)), idle))
+}
+
+/// The managed server as the server on demand sees it.
+#[derive(Debug)]
+struct Managed(Arc<Core>);
+
+impl Effects for Managed {
+    fn wanted(&self) -> bool {
+        let refused = OnceCell::new();
+        let deps = self.0.deps(&refused, None);
+        let mut status = self.0.runtime.whisper_status(&deps);
+        status.running = false;
+        self.0.autostarts(&status)
+    }
+
+    async fn healthy(&self) -> bool {
+        let core = Arc::clone(&self.0);
+        let answers = tokio::task::spawn_blocking(move || core.answers()).await;
+        answers.unwrap_or(false)
+    }
+
+    async fn start(&self) {
+        // Read before the first await, so that a `stop` from then on ends this start too.
+        let stops = lock(&self.0.life).stops;
+        let core = Arc::clone(&self.0);
+        let working = Arc::clone(&core.working).lock_owned().await;
+        let started = tokio::task::spawn_blocking(move || {
+            let _working = working;
+            core.start(stops);
+        });
+        if let Err(e) = started.await {
+            log(format_args!("voice: {e}"));
+        }
+    }
+
+    fn owned(&self) -> bool {
+        self.0.runtime.whisper_owned()
+    }
+
+    fn stop(&self) {
+        lock(&self.0.life).stops += 1;
+        self.0.end_server();
+    }
+}
+
+impl Core {
+    fn tenure(&self) -> Tenure {
+        lock(&self.life).tenure
+    }
+
+    /// Ends the server this program started, also one that is just being spawned.
+    fn end_server(&self) {
+        let last = lock(&self.life).last.take();
         if let Some(last) = last {
             last.run();
         }
         self.runtime.stop_whisper(None);
     }
 
-    /// Spawns a server unless this program is ending, with the lock held so that its end waits for the spawn.
-    fn spawn(&self, bin: &str, args: &[String]) -> Result<WhisperProc, String> {
-        let mut life = self.life.lock().unwrap_or_else(PoisonError::into_inner);
-        if life.ending {
-            return Err("LUCID is ending".to_owned());
+    /// Spawns a server if the group is open and, for a start on demand, none was stopped since it began (`stops`). The
+    /// lock is held, so that who ends the server waits for the spawn.
+    fn spawn(&self, bin: &str, args: &[String], stops: Option<u64>) -> Result<WhisperProc, String> {
+        let mut life = lock(&self.life);
+        match life.tenure {
+            Tenure::Over => return Err("LUCID is ending".to_owned()),
+            Tenure::Theirs => return Err(CHANGING.to_owned()),
+            Tenure::Untold | Tenure::Ours => {}
+        }
+        if stops.is_some_and(|began| began != life.stops) {
+            return Err("the start was stopped".to_owned());
         }
         let proc = self.system.spawn(bin, args);
         let once = Arc::new(KillOnce {
@@ -307,6 +573,101 @@ impl Voice {
             kill: Box::new(move || once.run()),
             failure: proc.failure,
         })
+    }
+
+    /// Whether a server answers on the managed port, no matter who started it.
+    fn answers(&self) -> bool {
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused, None);
+        (deps.health)(self.runtime.whisper_status(&deps).port)
+    }
+
+    /// A start on demand, which began when the server had been stopped `stops` times. A clip that finds it failed says
+    /// so itself; the reason goes to the log.
+    fn start(&self, stops: u64) {
+        // A start from the settings may have run while this one waited.
+        if !self.tenure().open() || self.answers() {
+            return;
+        }
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused, Some(stops));
+        let tier = *lock(&self.tier);
+        let r = self.runtime.start_whisper(
+            &deps,
+            StartOptions {
+                tier,
+                ..StartOptions::default()
+            },
+        );
+        if let Some(why) = refused.get().or(r.reason.as_ref().filter(|_| !r.ok)) {
+            log(format_args!("voice: the server did not start: {why}"));
+        }
+    }
+
+    /// What `desktop/dev.ts` does when it starts with an idle time: the model the first clip needs is fetched.
+    fn fetch_model(&self) {
+        if !self.tenure().open() {
+            return;
+        }
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused, None);
+        if !self.autostarts(&self.runtime.whisper_status(&deps)) {
+            return;
+        }
+        let r = self.runtime.install_whisper(&deps, None, &mut |_| {});
+        if let Some(why) = r.reason.filter(|_| !r.ok) {
+            log(format_args!("voice: the model was not fetched: {why}"));
+        }
+    }
+
+    /// `shouldAutostartWhisper(status, voiceSettings())`.
+    fn autostarts(&self, status: &WhisperStatusView) -> bool {
+        let values = match self.settings.get().map(SettingsLink::values) {
+            Some(Ok(values)) => values,
+            Some(Err(e)) => {
+                log(format_args!("voice: the settings cannot be read: {e}"));
+                return false;
+            }
+            None => Object::new(),
+        };
+        let text = |key: &str| {
+            values
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+        };
+        // `voiceSettings()`: a provider it does not know is whisper.
+        let stt_provider = text("sttProvider")
+            .filter(|p| ["elevenlabs", "whistle"].contains(p))
+            .unwrap_or("whisper");
+        let env = self.config.env.get("LUCID_STT_URL").map(String::as_str);
+        let stt_url = text("sttUrl")
+            .or(env.filter(|v| !v.is_empty()))
+            .unwrap_or("http://localhost:9000");
+        let voice = AutostartVoice {
+            stt_provider: stt_provider.to_owned(),
+            stt_url: stt_url.to_owned(),
+        };
+        should_autostart_whisper(status, &voice)
+    }
+
+    /// `setSttUrl`: the STT is pointed at `url` when the settings say something else, and this returns when their owner
+    /// has confirmed that. Blocks a thread of the runtime that may block.
+    fn point_stt(&self, url: &str) -> Result<(), String> {
+        let Some(settings) = self.settings.get() else {
+            return Ok(());
+        };
+        if !self.tenure().open() {
+            return Err(CHANGING.to_owned());
+        }
+        let url = url.to_owned();
+        let change = settings.change(move |values| {
+            values.insert("sttProvider".to_owned(), "whisper".into());
+            values.insert("sttUrl".to_owned(), url.into());
+        });
+        Handle::current()
+            .block_on(change)
+            .map_err(|e| e.to_string())
     }
 
     /// TS `ensureWhisperBinary`: when no whisper-server resolves, the pinned one is staged in `~/.omp/whisper/bin`.
@@ -354,10 +715,16 @@ impl Voice {
     }
 
     /// TS `whisperDeps()`.
-    fn deps(&self) -> WhisperRuntimeDeps<'_> {
+    fn deps<'a>(
+        &'a self,
+        refused: &'a OnceCell<String>,
+        stops: Option<u64>,
+    ) -> WhisperRuntimeDeps<'a> {
         let dir = &self.model_dir;
-        // Best effort, as in the TypeScript engine.
-        let _ = std::fs::create_dir_all(dir);
+        // Best effort, as in the TypeScript engine, and only for the owner of the group.
+        if self.tenure().open() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         let system = &self.system;
         WhisperRuntimeDeps {
             specs: Box::new(|| system.specs()),
@@ -385,13 +752,13 @@ impl Voice {
                 };
                 download_whisper_model(model, dest, &io, Some(progress))
             }),
-            spawn: Box::new(|bin, args| self.spawn(bin, args)),
+            spawn: Box::new(move |bin, args| self.spawn(bin, args, stops)),
             health: Box::new(|port| system.health(port)),
-            set_stt_url: Box::new(|url| {
-                log(format_args!(
-                    "voice: the STT is not pointed at {url}: that is a write of lucid-gui.json, which the group \
-                     settings owns"
-                ));
+            set_stt_url: Box::new(move |url| {
+                if let Err(why) = self.point_stt(url) {
+                    // One start points it once.
+                    let _ = refused.set(why);
+                }
             }),
             sleep: Box::new(|ms| system.sleep(ms)),
             reap_port: Some(Box::new(|port| system.reap_port(port))),
