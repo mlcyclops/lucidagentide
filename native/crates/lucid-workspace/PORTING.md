@@ -8,17 +8,20 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
-commit in the last column, the one that brought the port in.
+commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
+date from).
 
 | TypeScript source | blob | as of |
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
-| `desktop/git_broker.ts` | `1ff346e65aca174c1acd45a59c90071d813b9940` | `128b049947` |
+| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | checked against `c7fbd4fe5` |
+| `desktop/repo_collect.ts` | `c229784402e2f9baf8b214b13c20f4d5aaa3dff6` | `6984c7b88c` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
+| `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `c7fbd4fe54` |
 | `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `c7fbd4fe5` |
 | `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `c7fbd4fe5` |
 | `desktop/repo_fs.ts` | `f453b5545d5de1bb368228c229a7d2ff71d9b8fa` | `c7fbd4fe5` |
@@ -80,7 +83,7 @@ Rust `ts_<module>_<snake_case_title>` per TS test (a `test.each` row is its own 
 | --- | --- | --- | --- | --- |
 | code_graph | desktop/code_graph.ts | 6b01fede | 3 | 7 |
 | design_doc | desktop/design_doc.ts | 99bb0cb2 | 6 | 6 |
-| git_broker | desktop/git_broker.ts | aefdafb2 | 59 | 14 |
+| git_broker | desktop/git_broker.ts | aefdafb2 | 59 | 16 |
 | update_progress | desktop/update_progress.ts | bd740ed2 | 27 | 8 |
 | update_schedule | desktop/update_schedule.ts | bd740ed2 | 19 | 7 |
 | workspace_setup | desktop/workspace_setup.ts | 908f5110 | 8 | 9 |
@@ -129,7 +132,7 @@ Not differentially checkable:
 ## Not ported
 
 - git_broker: `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `runBrokeredGit` and `BrokerDeps`. `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`). `hold` and `emptyHooksDir` are in `host_git`.
-- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does.
+- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does. It takes config values through `refused_config_value` and lets git read borrowed objects only from inside, as `host_git` does.
 - symbol_graph: `loadTs`, `parseFile`, `refsOf` (the npm `typescript` compiler has no Rust equivalent). Ported: graph assembly from a parsed table, ingest/load persistence, the empty-graph fallback.
 
 ## Preserved quirks (tests pin them; keep them)
@@ -174,19 +177,30 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### repo_fs (desktop/repo_fs.ts)
 
-- 23 of 23 TS tests. `char_` tests: 6, and 6 in `tests/ts_repo_fs_origin.rs` for `gitDirOf`, `aliasRule`, `readRepoOrigin` and `branchTips`, which the TS tests do not cover. Differential: views from a fixture, and in `tests/diff_repo_fs_origin.rs` (runs `bun` live) origins and branch tips of repositories made with real git, and alias rules.
+- 23 of 23 TS tests. `char_` tests: 6, and 7 in `tests/ts_repo_fs_origin.rs` for `gitDirOf`, `aliasRule`, `readRepoOrigin` and `branchTips`, which the TS tests do not cover. Differential: views from a fixture, and in `tests/diff_repo_fs_origin.rs` (runs `bun` live) origins and branch tips of repositories made with real git, and alias rules.
 - Added dependency: `libc` on unix, for `O_NONBLOCK`; `repo_collect` uses its `setrlimit`, `host_git` its `kill`.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`, `git_dir_of(root)`, `alias_rule` / `alias_url(url, entries, Alias)`, `read_repo_origin(root, global_configs)`, `branch_tips(common)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`; `AliasRule` and `RepoOrigin` print no URL.
 - Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does. `AliasRule::len` counts bytes. `branch_tips` gives the ids in the order of the branch names (TS: the order the files were read), lists a linked folder once however many links lead to it (`char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file`), and keeps the other folders' refs when one cannot be listed.
+- Rust reads less: `branch_tips` reads only ref folders that lie in the git dir, so a `refs` folder that is a link to outside it gives its packed tips alone (`char_repo_fs_branch_tips_come_only_from_folders_in_the_git_dir`; a difference the differential test states, `diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference`).
 - Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test. `key_of` folds case on Windows.
 
 ### host_git (desktop/host_git.ts, `scrubChildEnv` of desktop/child_env.ts, `hold` and `emptyHooksDir` of desktop/git_broker.ts)
 
-- 16 of 16 TS tests of `host_git.test.ts` (each `test.each` is one Rust test). `char_` tests: 7 in `tests/ts_host_git.rs`, 3 in the module (one runs on Windows only).
+- 16 of 16 TS tests of `host_git.test.ts` (each `test.each` is one Rust test), and the refusal test of `host_git_sites.test.ts` in `tests/ts_git_broker.rs`. `char_` tests: 12 in `tests/ts_host_git.rs`, 2 in the module (one runs on Windows only).
 - Differential (`tests/diff_host_git.rs`, unix, runs `bun` live with `native/fixtures/lucid-workspace/host_git_ts.ts`, no `node_modules` needed): hostile and damaged configs, worktrees, submodules, gitfiles, links, hooks and the environment they get, stdin and caps, `own_git`, on two equal sets of repositories made with real git; 6000 seeded key lists, 3000 ssh commands and 500 environments. `ok`, `code`, output, refusal, refused key and the markers hooks left are compared.
 - API: `HostGit { git, env, provider_names, data_root }` with `repo_paths(dir, timeout)`, `run(dir, args, &HostGitOptions)` and `own_git(git_dir, args, &OwnGitOptions)`; `host_refused_config_key(keys, Hooks)`, `batch_ssh`, `scrub_child_env(env, provider_names, keep)`, `empty_hooks_dir(data_root)`, and on Windows `hold(path, Hold)`. All calls block. `HostGit` prints no environment in `Debug`, `HostGitResult` no output.
 - **Whoever builds a `HostGit`**: `git` is what `hostGitPath` finds (a relative path is not started); `env` is the engine's environment at this call; `provider_names` is `liveProviderNames()` (`provider_config_envs()` and the saved keys' names), or the error that stopped reading them, which refuses every call; `data_root` is what `engine_data_root` gives.
-- Refusals beside the TS tests': paths are taken as git prints them, one a line; an answer that is not three lines of UTF-8 runs nothing (`char_host_git_a_folder_name_is_taken_as_git_prints_it`).
+- Rust refuses more than the TypeScript. None of these is in a differential case.
+
+| Refused | Test (`char_host_git_`) |
+| --- | --- |
+| `extensions.refStorage` with a value other than `files` or `reftable` | `a_ref_format_other_than_gits_two_names_is_refused` |
+| a repository that borrows objects (`objects/info/alternates`) from outside its work tree and its own folder, as a `git clone --reference` or `--shared` one does, or from a folder that cannot be resolved | `objects_borrowed_from_outside_the_repository_are_refused` |
+| a password prompt while a missing object is downloaded (`lazy_fetch`): `SSH_ASKPASS` is dropped and `credential.interactive` is off | `a_lazy_fetch_asks_for_no_password` |
+| a `rev-parse` answer that is not three lines of UTF-8 (paths are taken as git prints them) | `a_folder_name_is_taken_as_git_prints_it` |
+| a git that is not given by its absolute path | `only_an_absolute_git_is_started` |
+
+- The config check reads the file it is given whatever lies around the folder git starts in (`char_host_git_the_config_check_does_not_depend_on_the_temporary_folder`).
 - Differences: `liveProviderNames` and its 5 s cache are the caller's. `hooks: Hooks::Repository` is the TS `repoHooks`. `hold` uses `std`'s share modes, not FFI. A hooks folder made beside the data folder or in the temp folder is not removed at the engine's end (it is empty). Git's pipes are read on threads; SIGKILL follows SIGTERM as soon as git has ended, at the latest after 1 s.
 - Untested on Windows: everything under `cfg(windows)` is type-checked only until the Windows CI row runs.
 
@@ -322,11 +336,10 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 
 ### repo_activity (harness/brief/repo_activity.ts)
 
-- 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
-- API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
-- `RepoRaw::unread` and `RepoActivity::unread` name what could not be read; the annex says so and then makes no claim that there is no remote or no commit. Left out of the JSON when empty.
-- Tests `char_repo_activity_*`: the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
-- Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
+- 30 of 30 TS tests (the `test.each` rows are one Rust test), and the tests of `desktop/report_copy.test.ts` about `remoteAddress`, `plainReason` and unread parts, fed by hand where the TS collects from a repository. Assertions on `renderEngineeringBrief` belong to `engineering_update.ts`, which is not ported; the Rust tests check the folded records instead. `char_` tests: 6. Differential: `parseRemoteUrl`, `remoteAddress`, `plainReason`, `clean`, `cleanCode`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
+- API: `parse_remote_url`, `remote_address`, `plain_reason`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `clean_code`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
+- `RemoteAddress::address` borrows from the input, and its `Debug` does not print it.
+- Differences: `build_repo_activity` also drops user info, query and fragment from the URL it is given, where the TS leaves that to its caller (`char_repo_activity_a_remote_url_is_kept_without_user_info_or_query`). `plain_reason` puts `shown` in literally, a `$` in it included (`char_repo_activity_a_reason_takes_the_shown_address_as_it_is`). A PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
 ### repo_collect (desktop/repo_collect.ts)
 
@@ -361,6 +374,7 @@ Other differences:
 - A SHA-256 repository is reported (`a_sha256_repo_is_reported`).
 - The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
 - With no git, an entry says `git is not installed`.
+- The TS collector has moved on since the copied blob (`bun tools/port_drift.ts` lists the commits). Where the two now differ for the report: a folder that is no repository, or with no git, is a fetch reason and not `not_read`; a part that could not be read is a gap without git's reason; `remote_address` and `plain_reason` are not used; and the annex's "into a copy LUCID keeps" is the TS wording, while this collector removes its repository after each repo.
 - Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
 
 Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.

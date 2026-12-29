@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
-import { BwrapBackend, installFolders, seatbeltProfile, type SandboxCtx } from "./sandbox_exec.ts";
+import { BwrapBackend, installFolders, prepareOmpDaemon, seatbeltProfile, type SandboxCtx } from "./sandbox_exec.ts";
 
 const CAPS: ProfileCaps = { canWrite: true, canExec: true, canNetwork: false, isolation: "none" };
 let root = "";
@@ -26,6 +26,7 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
     folder("home/data/lane-runtime/k1/repo"); folder("home/data/lane-runtime/k1/runtimes");
     folder("opt/lucid/harness");
     symlinkSync(at("home"), at("home-link")); symlinkSync(at("home/src"), at("src-link"));
+    prepareOmpDaemon(at("home")); // as the launcher does before a start: the real bwrap rows bind above its daemon folders
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -71,7 +72,9 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
   test("the folders above it keep their name: mounts of their own, and a rule on macOS", () => {
     const c = ctx("home", "home/ws", "home/apps/Lucid/resources/repo");
     const { args } = new BwrapBackend(() => true, () => true).wrap(["/usr/bin/true"], CAPS, c);
-    expect(args.join(" ")).toContain(`--bind ${at("home/apps")} ${at("home/apps")} --ro-bind ${at("home/apps/Lucid")} ${at("home/apps/Lucid")}`);
+    // The folders on the way to LUCID's and to omp's daemon folders, then LUCID's own.
+    const own = ["home/apps", "home/.omp", "home/.omp/run"].map((d) => `--bind ${at(d)} ${at(d)}`);
+    expect(args.join(" ")).toContain(`${own.join(" ")} --ro-bind ${at("home/apps/Lucid")} ${at("home/apps/Lucid")}`);
     expect(seatbeltProfile(CAPS, c)).toContain(`(deny file-write-unlink (literal "${at("home/apps")}"))`);
   });
 

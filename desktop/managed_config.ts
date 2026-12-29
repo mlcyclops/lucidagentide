@@ -264,7 +264,7 @@ export interface UpdatePolicy {
 // ── The type and the strictest value of every setting (P-POLICY.5, ADR-0844) ─────────────────────
 
 /** Matches no program, host, relay, model or email domain (RFC 2606 reserves .invalid). */
-const NO_MATCH = "policy-unreadable.invalid";
+export const NO_MATCH = "policy-unreadable.invalid";
 /** The `denylist` entry that stands for every program (exec_policy.ts). */
 export const EVERY_PROGRAM = "*";
 
