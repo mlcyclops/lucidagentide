@@ -19,7 +19,7 @@ use common::{AGAIN, Conn, Folder, connect_when_up, door, repo, soon, up};
 use lucid_base::common_lock::group_lock;
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{
-    Block, CallError, CommandEvent, InternalCalls, Reachout, ReachoutKind,
+    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
 };
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
@@ -71,6 +71,7 @@ const calls = {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
     if (how === "refuse") throw new Error("this test refuses the answer");
     while (how === "hang") Bun.sleepSync(1000);
+    if (how === "long") return "x".repeat(65536);
     return how === null ? null : "a test is running";
   },
   cloneRepo: async (url) => {
@@ -589,7 +590,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
             Err(CallError::Refused("status 403".to_owned()))
         );
         assert!(calls.clone_repository("good").await.is_err());
-        assert_eq!(calls.record_reachout(&REACHOUT).await, refused);
+        let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+        assert_eq!(fetch.await, refused);
         assert_eq!(calls.command_event(CREATED).await, refused);
         assert!(calls.discover_skills(&project).await.is_err());
     }
@@ -662,28 +664,21 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
 }
 
-const REACHOUT: Reachout<'static> = Reachout {
-    kind: ReachoutKind::ReportFetch,
-    tool: "git",
-    reason: "report: git fetch host.invalid (ok)",
-};
+const FETCHED: &str = "report: git fetch host.invalid (ok)";
 const CREATED: CommandEvent<'static> = CommandEvent::Created {
     name: "fix",
-    mode: "send",
+    mode: CommandMode::Send,
 };
 
 /// The calls that only write something down, each as the engine's functions get it.
 async fn events_are_noted(calls: &InternalCalls, done: &Path) {
     let before = lines(done).len();
-    assert_eq!(calls.record_reachout(&REACHOUT).await, Ok(()), "a fetch");
+    let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+    assert_eq!(fetch.await, Ok(()), "a fetch");
     let long = "x".repeat(301);
-    let listed = Reachout {
-        kind: ReachoutKind::ReportPrList,
-        tool: "gh",
-        reason: &long,
-    };
+    let listed = calls.record_reachout(ReachoutKind::ReportPrList, &long);
     let refused = Err(CallError::Refused("not a security event".to_owned()));
-    assert_eq!(calls.record_reachout(&listed).await, refused, "too long");
+    assert_eq!(listed.await, refused, "too long");
     assert_eq!(calls.command_event(CREATED).await, Ok(()), "created");
     let rejected = CommandEvent::Rejected {
         name: "",
@@ -732,6 +727,11 @@ async fn skills_are_found(calls: &InternalCalls, data: &Path) {
     assert_eq!(large.map(|s| s.len()), Ok(1000), "about 1 MiB");
     let huge = calls.discover_skills(&data.join("huge")).await;
     assert!(matches!(huge, Err(CallError::NoAnswer(_))), "{huge:?}");
+    // The larger limit is for this list alone.
+    std::fs::write(data.join("busy"), "long").expect("written");
+    let busy = calls.busy().await;
+    assert!(matches!(busy, Err(CallError::NoAnswer(_))), "{busy:?}");
+    std::fs::remove_file(data.join("busy")).expect("removed");
     let relative = calls.discover_skills(Path::new("project")).await;
     assert_eq!(
         relative,

@@ -80,16 +80,15 @@ pub enum ReachoutKind {
     ReportPrList,
 }
 
-/// A report's reach-out to the network, for the audit.
-#[derive(Debug, Clone, Serialize)]
-pub struct Reachout<'a> {
-    /// What it did.
-    #[serde(rename = "type")]
-    pub kind: ReachoutKind,
-    /// The program that did it, such as `git`.
-    pub tool: &'a str,
-    /// Where to and how it went, at most 300 characters (UTF-16 units). A longer one is refused.
-    pub reason: &'a str,
+/// How a `/` command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CommandMode {
+    /// Its text is sent as a chat turn.
+    Send,
+    /// Its text is applied as a skill.
+    Skill,
 }
 
 /// What became of a drafted `/` command, for the telemetry. Never its text.
@@ -102,15 +101,15 @@ pub enum CommandEvent<'a> {
     Created {
         /// The command's name.
         name: &'a str,
-        /// `send` or `skill`.
-        mode: &'a str,
+        /// How it runs.
+        mode: CommandMode,
     },
     /// It was not saved.
     #[serde(rename = "command_rejected")]
     Rejected {
         /// The command's name, empty when the draft was not valid.
         name: &'a str,
-        /// Why.
+        /// Why, 1 to 300 characters (UTF-16 units). Anything else is refused.
         reason: &'a str,
     },
 }
@@ -226,12 +225,25 @@ impl InternalCalls {
         recorded.map(|r| r.id).ok_or_else(no_data)
     }
 
-    /// Puts a report's reach-out to the network into the audit.
+    /// Puts a report's reach-out to the network into the audit. `reason` says where to and how it went, in 1 to 300
+    /// characters (UTF-16 units); anything else is refused.
     ///
     /// # Errors
     /// See [`CallError`].
-    pub async fn record_reachout(&self, reachout: &Reachout<'_>) -> Result<(), CallError> {
-        self.done("/internal/security/event", reachout).await
+    pub async fn record_reachout(&self, kind: ReachoutKind, reason: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Reachout<'a> {
+            #[serde(rename = "type")]
+            kind: ReachoutKind,
+            tool: &'static str,
+            reason: &'a str,
+        }
+        let tool = match kind {
+            ReachoutKind::ReportFetch => "git",
+            ReachoutKind::ReportPrList => "gh",
+        };
+        let body = Reachout { kind, tool, reason };
+        self.done("/internal/security/event", &body).await
     }
 
     /// Writes down what became of a drafted `/` command.

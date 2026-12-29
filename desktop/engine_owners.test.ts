@@ -557,7 +557,7 @@ describe("internal calls", () => {
     expect((await quarantined()).length).toBe(1);
 
     expect(audited()).toEqual([]);
-    for (const bad of [{}, { ...reachout, type: "scanner_block" }, { ...reachout, type: undefined }, { ...reachout, tool: "" }, { ...reachout, tool: 1 }, { ...reachout, reason: 1 }, { ...reachout, reason: "x".repeat(301) }]) expect((await call(SECURITY_EVENT, bad)).status).toBe(400);
+    for (const bad of [{}, { ...reachout, type: "scanner_block" }, { ...reachout, type: undefined }, { ...reachout, tool: "" }, { ...reachout, tool: 1 }, { ...reachout, tool: "gh" }, { ...reachout, type: "report_pr_list" }, { ...reachout, tool: "x".repeat(60_000) }, { ...reachout, reason: 1 }, { ...reachout, reason: "" }, { ...reachout, reason: "x".repeat(301) }]) expect((await call(SECURITY_EVENT, bad)).status).toBe(400);
     expect(audited()).toEqual([]);
     expect((await call(SECURITY_EVENT, { ...reachout, severity: "critical", category: "scanner" })).json).toEqual({ ok: true, data: null });
     expect((await call(SECURITY_EVENT, { type: "report_pr_list", tool: "gh", reason: "x".repeat(300) })).json).toEqual({ ok: true, data: null });
@@ -566,7 +566,8 @@ describe("internal calls", () => {
       observables: [{ name: "tool", type: "Resource", value: r.tool }], unmapped: expect.objectContaining({ category: "egress", decision: "allow" }),
     })));
 
-    for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, mode: undefined }, { event: "command_rejected", name: "fix", mode: "send" }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
+    const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
+    for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
     expect(commandEvents()).toEqual([]);
     expect((await call(COMMAND_EVENT, { ...created, body: "never written" })).json).toEqual({ ok: true, data: null });
     expect((await call(COMMAND_EVENT, { event: "command_rejected", name: "", reason: "invalid" })).json).toEqual({ ok: true, data: null });

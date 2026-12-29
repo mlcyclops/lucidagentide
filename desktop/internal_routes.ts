@@ -7,6 +7,7 @@
 // do not open them, and the program on the public port passes no /internal/ path on.
 
 import { isAbsolute } from "node:path";
+import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/commands/spec.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
 
@@ -51,19 +52,22 @@ function blockOf(b: Record<string, unknown>): InternalBlock | null {
   return { tool, severity, findings, reason, ...(sessionId === undefined ? {} : { sessionId }) };
 }
 
+const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
+
 /** What a report's reach-out to the network is audited as, or null. Nothing else can be put into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, reason } = b;
-  if ((type !== "report_fetch" && type !== "report_pr_list") || typeof tool !== "string" || !tool || typeof reason !== "string" || reason.length > REASON_MAX) return null;
+  if (type !== "report_fetch" && type !== "report_pr_list") return null;
+  if (tool !== (type === "report_fetch" ? "git" : "gh") || !isReason(reason)) return null;
   return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
 }
 
-/** Only the fields that are metadata of a command, never its text. */
+/** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
 function commandEvent(calls: InternalCalls, b: Record<string, unknown>): Response {
   const { event, name, mode, reason } = b;
-  if (typeof name !== "string") return bad("not a command event");
-  if (event === "command_created" && typeof mode === "string") calls.commandEvent(event, { name, mode });
-  else if (event === "command_rejected" && typeof reason === "string") calls.commandEvent(event, { name, reason });
+  if (typeof name !== "string" || (name !== "" && !COMMAND_NAME_RE.test(name))) return bad("not a command event");
+  if (event === "command_created" && name && COMMAND_MODES.includes(mode as CommandMode)) calls.commandEvent(event, { name, mode });
+  else if (event === "command_rejected" && isReason(reason)) calls.commandEvent(event, { name, reason });
   else return bad("not a command event");
   return done();
 }
