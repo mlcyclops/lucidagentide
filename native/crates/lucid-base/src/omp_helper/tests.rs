@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::short_folder::ShortFolder;
 
 const WAIT: Patience = Patience {
     looks: 20,
@@ -19,7 +20,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 
 /// A helper with a board of units, that serves one connection.
 struct Fake {
-    folder: PathBuf,
+    folder: ShortFolder,
     board: Arc<Mutex<Vec<Value>>>,
     /// The units it was asked to stop.
     stopped: Arc<Mutex<Vec<String>>>,
@@ -62,10 +63,9 @@ fn listen(folder: &Path) -> impl FnOnce() -> Stream + Send + use<> {
 }
 
 impl Fake {
-    fn new(name: &str, board: Vec<Value>) -> Self {
-        let folder = std::env::temp_dir().join(format!("omp-helper-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("a folder");
-        std::fs::write(folder.join("token"), format!("{TOKEN}\n")).expect("the token");
+    fn new(board: Vec<Value>) -> Self {
+        let folder = ShortFolder::new().expect("a folder");
+        std::fs::write(folder.path().join("token"), format!("{TOKEN}\n")).expect("the token");
         let fake = Self {
             folder,
             board: Arc::new(Mutex::new(board)),
@@ -74,7 +74,7 @@ impl Fake {
         };
         let (board, stopped) = (Arc::clone(&fake.board), Arc::clone(&fake.stopped));
         let slow = Arc::clone(&fake.slow);
-        let accept = listen(&fake.folder);
+        let accept = listen(fake.folder.path());
         thread::spawn(move || serve(accept(), &board, &stopped, &slow));
         fake
     }
@@ -96,15 +96,9 @@ impl Fake {
     }
 
     fn look(&self) -> OmpHelpers {
-        let seen = OmpHelpers::look(vec![self.folder.clone()]);
+        let seen = OmpHelpers::look(vec![self.folder.path().to_owned()]);
         assert_eq!(seen.0.len(), 1, "it answers");
         seen
-    }
-}
-
-impl Drop for Fake {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -156,7 +150,7 @@ fn only_what_lost_its_last_user_in_the_close_is_stopped() {
         unit("to-stay", "persist", 1),
         unit("service", "detached", 0),
     ];
-    let fake = Fake::new("ours", board);
+    let fake = Fake::new(board);
     let seen = fake.look();
     fake.leases("ours", 0);
     fake.leases("shared", 1);
@@ -175,7 +169,7 @@ fn what_is_told_to_stay_during_the_close_stays() {
         unit("kept", "leases", 1),
         unit("let-go", "leases", 1),
     ];
-    let fake = Fake::new("kept", board);
+    let fake = Fake::new(board);
     let seen = fake.look();
     fake.hold("kept", "persist");
     fake.hold("let-go", "detached");
@@ -191,7 +185,7 @@ fn what_is_told_to_stay_during_the_close_stays() {
 
 #[test]
 fn a_user_that_leaves_late_is_waited_for_and_then_nothing_more() {
-    let fake = Fake::new("late", vec![unit("ours", "leases", 1)]);
+    let fake = Fake::new(vec![unit("ours", "leases", 1)]);
     let seen = fake.look();
     let began = Instant::now();
     thread::scope(|s| {
@@ -214,7 +208,7 @@ fn a_user_that_leaves_late_is_waited_for_and_then_nothing_more() {
 
 #[test]
 fn a_slow_helper_gets_as_many_looks_as_a_quick_one() {
-    let fake = Fake::new("slow", vec![unit("ours", "leases", 1)]);
+    let fake = Fake::new(vec![unit("ours", "leases", 1)]);
     let seen = fake.look();
     *fake.slow.lock().expect("the time") = Duration::from_millis(100);
     thread::scope(|s| {
@@ -229,7 +223,7 @@ fn a_slow_helper_gets_as_many_looks_as_a_quick_one() {
 
 #[test]
 fn a_close_that_does_not_come_leaves_everything() {
-    let fake = Fake::new("dropped", vec![unit("ours", "leases", 1)]);
+    let fake = Fake::new(vec![unit("ours", "leases", 1)]);
     let seen = fake.look();
     fake.leases("ours", 0);
     drop(seen);
@@ -239,7 +233,8 @@ fn a_close_that_does_not_come_leaves_everything() {
 
 #[test]
 fn nobody_there_or_nobody_answering_holds_up_no_close() {
-    let folder = std::env::temp_dir().join(format!("omp-helper-mute-{}", std::process::id()));
+    let short = ShortFolder::new().expect("a folder");
+    let folder = short.path().join("daemon");
     let began = Instant::now();
     OmpHelpers::look(vec![folder.clone()]).settle(LONG);
     assert!(began.elapsed() < LOOK, "no helper, no wait");
@@ -248,21 +243,35 @@ fn nobody_there_or_nobody_answering_holds_up_no_close() {
     std::fs::write(folder.join("token"), TOKEN).expect("the token");
     let accept = listen(&folder);
     let began = Instant::now();
-    let seen = OmpHelpers::look(vec![folder.clone()]);
+    let seen = OmpHelpers::look(vec![folder]);
     let looked = began.elapsed();
     seen.settle(LONG);
     assert!(looked >= LOOK, "it was asked: {looked:?}");
     assert!(began.elapsed() < Duration::from_secs(20), "and given up");
     drop(accept);
-    std::fs::remove_dir_all(folder).expect("removed");
+}
+
+/// omp's helper listens elsewhere when its folder's path is too long for a socket file.
+#[cfg(unix)]
+#[test]
+fn a_folder_with_a_long_path_holds_up_no_close() {
+    let short = ShortFolder::new().expect("a folder");
+    let folder = short.path().join("d".repeat(SUN_PATH_MAX));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("token"), TOKEN).expect("the token");
+    let at = endpoint(&folder).expect("a name");
+    assert!(at.len() < SUN_PATH_MAX, "{at}");
+    let began = Instant::now();
+    OmpHelpers::look(vec![folder]).settle(LONG);
+    assert!(began.elapsed() < LOOK, "no helper, no wait");
 }
 
 /// The token is a regular file with 64 hexadecimal characters. Without one the helper is not connected to.
 #[cfg(unix)]
 #[test]
 fn a_helper_is_asked_only_with_a_token_of_omps_form() {
-    let folder = std::env::temp_dir().join(format!("omp-helper-token-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
+    let short = ShortFolder::new().expect("a folder");
+    let folder = short.path().to_owned();
     let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
     let listener = listener.expect("free");
     listener.set_nonblocking(true).expect("it can be asked");
@@ -289,14 +298,15 @@ fn a_helper_is_asked_only_with_a_token_of_omps_form() {
     let made = std::process::Command::new("mkfifo").arg(&token).status();
     assert!(made.expect("mkfifo runs").success());
     nobody_asks("a pipe");
-    std::fs::remove_dir_all(folder).expect("removed");
 }
 
 #[cfg(unix)]
 #[test]
 fn a_helper_belongs_to_the_same_user() {
-    let fake = Fake::new("user", Vec::new());
-    let at = endpoint(&fake.folder).expect("a name");
+    let folder = ShortFolder::new().expect("a folder");
+    let at = endpoint(folder.path()).expect("a name");
+    // Kept to the end: both connections wait in its queue, and a stand-in that serves one would be gone for the second.
+    let _listener = std::os::unix::net::UnixListener::bind(&at).expect("free");
     let me = user();
     let other = connect(&at, me + 1).expect_err("another user's");
     assert_eq!(other.kind(), io::ErrorKind::PermissionDenied);

@@ -9,9 +9,10 @@ use std::borrow::Cow;
 
 use egui::{RichText, Ui};
 use lucid_ui_kit::theme::THEMES;
-use lucid_ui_kit::widgets::one_line_label;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label};
 
 use crate::areas::AreaCtx;
+use crate::old_window::{Place, button_to};
 
 mod agents;
 mod appearance;
@@ -48,6 +49,17 @@ mod workspace;
 
 pub(super) use settings_layout::draw as settings_layout;
 
+/// Keeps a choice the original keeps in localStorage; says so when it could not be written.
+pub(in crate::areas::settings) fn keep(ctx: &AreaCtx<'_>, key: &str, value: &str) {
+    if let Err(why) = ctx.prefs().set(key, value) {
+        ctx.toast(
+            ToastOpts::new("Could not save the setting", why.to_string())
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+        );
+    }
+}
+
 /// What a card may ask of the Settings area while it draws.
 #[derive(Debug, Default)]
 pub(in crate::areas::settings) struct CardReq {
@@ -81,9 +93,8 @@ pub(in crate::areas::settings) trait Card: std::fmt::Debug {
     /// to be on screen.
     fn background(&mut self, _ctx: &AreaCtx<'_>) {}
 
-    /// Settings was opened again. `false` drops the card, so it re-reads the engine. A card with
-    /// choices the original keeps in localStorage (no prefs store here yet), or with a save still
-    /// in flight, returns `true` and keeps them for the window's life.
+    /// Settings was opened again. `false` drops the card, so it re-reads the engine; a card with a
+    /// call still under way, or with something typed that stays, returns `true`.
     fn reopen(&mut self) -> bool {
         false
     }
@@ -135,7 +146,17 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
 }
 
 /// The body of a card that is not ported yet.
-pub(super) fn not_ported(ui: &mut Ui) {
+pub(super) fn not_ported(ui: &mut Ui, ctx: &AreaCtx<'_>, title: &str, sec: &str) {
+    if ctx.old_window() {
+        one_line_label(ui, "This card opens in the old window.");
+        button_to(
+            ui,
+            ctx,
+            &format!("Open {title}"),
+            Place::setting(title, sec),
+        );
+        return;
+    }
     one_line_label(ui, "This card is not ported to the Rust app yet.");
     ui.label(RichText::new("Use the Electron app to change it.").weak());
 }

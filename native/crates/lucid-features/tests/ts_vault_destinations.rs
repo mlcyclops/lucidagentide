@@ -442,11 +442,19 @@ fn ts_dest_without_the_addon_every_call_is_refused_and_a_backup_says_so() {
 
 #[test]
 fn ts_dest_each_burst_of_new_secrets_is_one_push_to_the_destinations_that_want_it() {
-    let b = Bench::new();
-    b.save(&json!({"autoBackup": true}));
-    b.save(&json!({"name": "Manual", "config": {"vaultName": "lucid-manual-kv", "cloud": "public", "auth": "azure-cli"}}));
-    b.engine.put("key:LUCID_DEST_T_ONE", ONE);
-    b.engine.put("key:LUCID_DEST_T_TWO", TWO);
+    let burst = || {
+        let b = Bench::new();
+        b.save(&json!({"autoBackup": true}));
+        b.save(&json!({"name": "Manual", "config": {"vaultName": "lucid-manual-kv", "cloud": "public", "auth": "azure-cli"}}));
+        let start = std::time::Instant::now();
+        b.engine.put("key:LUCID_DEST_T_ONE", ONE);
+        b.engine.put("key:LUCID_DEST_T_TWO", TWO);
+        // A push waits 250 ms for more. Two secrets further apart, on a loaded machine, are no burst.
+        (start.elapsed() < Duration::from_millis(200)).then_some(b)
+    };
+    let b = (0..50)
+        .find_map(|_| burst())
+        .expect("two secrets in 200 ms");
     b.d.flush_auto_backup();
     assert_eq!(b.verbs(), ["put"]);
     let request = b.request(0);

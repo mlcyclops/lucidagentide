@@ -9,11 +9,13 @@
 use std::cell::RefCell;
 
 use egui::Vec2;
+use egui::accesskit::Role;
+use egui_kittest::kittest::By;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::nav::SettingsLayout;
 use lucid_ui::areas::settings::{SettingsArea, drawn_cards};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
 };
 use lucid_ui_kit::audit::{audit_harness, report_card};
 use lucid_ui_kit::theme::Palette;
@@ -94,6 +96,11 @@ impl FakeEngine {
         self
     }
 
+    /// How many held calls wait for [`FakeEngine::release`].
+    pub(crate) fn waiting(&self) -> usize {
+        self.parked.borrow().0.len()
+    }
+
     /// Answers every held call, oldest first.
     pub(crate) fn release(&self) {
         let parked = std::mem::take(&mut self.parked.borrow_mut().0);
@@ -155,6 +162,10 @@ pub(crate) struct St {
     pub(crate) engine: FakeEngine,
     /// Skip drawing the area, as the shell does while the overlay is closed.
     pub(crate) closed: bool,
+    /// The UI preferences, as they stay on disk over a restart.
+    pub(crate) prefs: MemPrefs,
+    /// Frames in which the area left an Escape for the shell's overlay, which closes on it.
+    pub(crate) escapes_left: usize,
 }
 
 /// A harness drawing the area like the shell's overlay does.
@@ -175,6 +186,18 @@ pub(crate) fn harness_at(
     dt: f32,
     setup: impl FnOnce(&mut SettingsArea),
 ) -> Harness<'static, St> {
+    harness_kept(palette, size, engine, dt, MemPrefs::default(), setup)
+}
+
+/// [`harness_at`] over the preferences an earlier run kept.
+pub(crate) fn harness_kept(
+    palette: &'static Palette,
+    size: Vec2,
+    engine: FakeEngine,
+    dt: f32,
+    prefs: MemPrefs,
+    setup: impl FnOnce(&mut SettingsArea),
+) -> Harness<'static, St> {
     let mut area = SettingsArea::default();
     setup(&mut area);
     let st = St {
@@ -183,6 +206,8 @@ pub(crate) fn harness_at(
         requests: Requests::default(),
         engine,
         closed: false,
+        prefs,
+        escapes_left: 0,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -197,12 +222,17 @@ pub(crate) fn harness_at(
                 }
                 lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
                 let time = ui.input(|i| i.time);
-                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine).with_time(time);
+                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine)
+                    .with_time(time)
+                    .with_prefs(&st.prefs);
                 st.area.background(&ctx);
                 if st.closed {
                     return;
                 }
                 st.area.ui(ui, &ctx);
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    st.escapes_left += 1;
+                }
             },
             st,
         );
@@ -285,4 +315,14 @@ pub(crate) fn fixture(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+/// The buttons that say `verb`, alone or before the name of their entry ("Remove Linear").
+pub(crate) fn saying(verb: &'static str) -> By<'static> {
+    By::new().role(Role::Button).predicate(move |n| {
+        let label = n.label().unwrap_or_default();
+        label
+            .strip_prefix(verb)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
 }

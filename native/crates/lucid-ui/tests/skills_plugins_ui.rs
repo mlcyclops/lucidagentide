@@ -15,7 +15,8 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::skills_plugins::{self, SkillsArea};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method,
+    Requests, UiPrefs,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
@@ -160,6 +161,7 @@ struct Rig {
     hidden: bool,
     requests: Requests,
     engine: FakeEngine,
+    prefs: MemPrefs,
     toasts: Vec<ToastOpts>,
 }
 
@@ -170,6 +172,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
         hidden: false,
         requests: Requests::default(),
         engine,
+        prefs: MemPrefs::default(),
         toasts: Vec::new(),
     };
     // Bundled descriptions hold glyphs (`→`) egui's default fonts lack; the kit loads no app font
@@ -183,7 +186,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
                 if r.hidden {
                     return;
                 }
-                let ctx = AreaCtx::new(palette, &r.requests, &r.engine);
+                let ctx = AreaCtx::new(palette, &r.requests, &r.engine).with_prefs(&r.prefs);
                 egui::CentralPanel::default().show(ui, |ui| r.area.ui(ui, &ctx));
                 r.toasts.extend(r.requests.take_toasts());
             },
@@ -320,6 +323,22 @@ fn a_built_in_switch_is_refused_so_the_other_disabled_skills_survive() {
         "LUCID cannot read which built-in skills are turned off, so changing one here could turn the others back on. Nothing was changed."
     );
     assert_eq!(t.tone, ToastTone::Warn);
+}
+
+#[test]
+fn a_switch_is_kept_where_the_slash_list_reads_it() {
+    let mut h = rig(FakeEngine::standard(), "lucid-dark", TALL);
+    h.run();
+    let kept = |h: &Harness<'_, Rig>| h.state().prefs.get("lucid.skill-enabled");
+    h.get_by_label("On: code-review").click();
+    h.run();
+    assert_eq!(
+        kept(&h).as_deref(),
+        Some(r#"{"bundled:code-review":false}"#)
+    );
+    h.get_by_label("Off: code-review").click();
+    h.run();
+    assert_eq!(kept(&h).as_deref(), Some("{}"), "only OFF is stored");
 }
 
 #[test]
@@ -818,5 +837,163 @@ fn the_overlay_switches_between_skills_and_plugins() {
     assert!(
         h.query_by_label("Draft skills from recent work").is_some(),
         "back on skills"
+    );
+}
+
+const LEFT_OUT: &str = r#"{"ok":true,"data":{"items":[
+    {"kind":"extension","path":"/home/ada/projects/a-long-folder-name-for-the-sample-project/.omp/extensions/house-style.ts"},
+    {"kind":"command","path":"/home/ada/projects/sample/.omp/commands/release-notes"},
+    {"kind":"tool","path":"/home/ada/.omp/agent/tools/ticket.ts"}
+],"note":"LUCID runs only its own program code in the agent, so it does not use these 3 files made for omp: house-style.ts (extension), release-notes (command), ticket.ts (tool). In omp itself they work as before."}}"#;
+
+/// The whole window on the chat, with an engine that has files to name.
+fn left_out_shell(theme_id: &str, size: Vec2) -> (FakeEngine, Harness<'static, Shell>) {
+    let e = FakeEngine::standard();
+    e.on(Method::Get, "/api/left-out", LEFT_OUT);
+    e.on(Method::Post, "/api/left-out", r#"{"ok":true,"data":{}}"#);
+    let mut shell = Shell::new(Box::new(e.clone()));
+    shell.set_theme(theme_id);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(4);
+    (e, h)
+}
+
+#[test]
+fn files_made_for_omp_are_named_once_and_listed() {
+    for (theme_id, size) in [
+        ("lucid-dark", WIDE),
+        ("lucid-light", WIDE),
+        ("lucid-dark", NARROW),
+        ("lucid-light", NARROW),
+    ] {
+        let (e, mut h) = left_out_shell(theme_id, size);
+        assert!(h.query_by_label_contains("house-style.ts").is_some());
+        assert_eq!(e.posts_to("/api/left-out"), ["{}"], "the user was told");
+        assert_eq!(h.state().nav().overlay(), None, "it opens nothing itself");
+
+        h.get_by_label("Show the list").click();
+        h.run_steps(6);
+        assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+        // The first row, not the heading: the note has the same title while it fades.
+        let first = h.get_by_label("house-style.ts").rect();
+        assert!(
+            first.min.y > 0.0 && first.max.y < size.y,
+            "the list is in view: {first:?}"
+        );
+        scroll_to(&mut h, "ticket.ts");
+        for name in ["Not used in LUCID", "release-notes", "Custom tool"] {
+            assert!(h.query_all_by_label(name).next().is_some(), "{name}");
+        }
+        let line = h.get_by_label("ticket.ts").rect();
+        assert!(line.height() < 24.0 && line.max.x <= size.x, "{line:?}");
+    }
+}
+
+#[test]
+fn an_engine_that_is_not_ready_is_asked_again() {
+    let e = FakeEngine::standard();
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, s: &mut Shell| s.ui(ui),
+            Shell::new(Box::new(e.clone())),
+        );
+    let asked = |e: &FakeEngine| {
+        e.calls()
+            .iter()
+            .filter(|c| c.path == "/api/left-out")
+            .count()
+    };
+    h.run_steps(4);
+    assert_eq!(asked(&e), 1);
+    e.on(Method::Get, "/api/left-out", LEFT_OUT);
+    h.input_mut().time = Some(10.0);
+    h.run_steps(4);
+    assert!(h.query_by_label("Show the list").is_some(), "the note");
+}
+
+/// The rail's button named `label`: the leftmost, since the overlay has a Skills | Plugins switch of the same names.
+fn rail_press(h: &mut Harness<'_, Shell>, label: &str) {
+    let at = h
+        .get_all_by_label(label)
+        .map(|n| n.rect())
+        .min_by(|a, b| a.min.x.total_cmp(&b.min.x))
+        .expect("rail button");
+    h.event(egui::Event::PointerMoved(at.center()));
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+#[test]
+fn the_rails_plugins_button_opens_the_plugins_drawer() {
+    let mut shell = Shell::new(Box::new(FakeEngine::standard()));
+    shell.set_theme("lucid-dark");
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_max_steps(20)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run();
+    // While the overlay shows, its backdrop takes rail presses: close it between presses.
+    let shows = |h: &mut Harness<'_, Shell>, button: &str| {
+        rail_press(h, button);
+        h.run();
+        assert_eq!(
+            h.state().nav().overlay(),
+            Some(AreaId::SkillsPlugins),
+            "{button}"
+        );
+        let plugins = h.query_by_label("Search plugins").is_some();
+        let nav = h.state().nav().back();
+        h.state_mut().set_nav(nav);
+        h.run();
+        plugins
+    };
+    assert!(shows(&mut h, "Plugins"), "Plugins from a fresh start");
+    assert!(!shows(&mut h, "Skills"), "Skills after Plugins");
+    assert!(shows(&mut h, "Plugins"), "Plugins after Skills");
+    assert!(shows(&mut h, "Plugins"), "Plugins again");
+    assert!(!shows(&mut h, "Skills"), "Skills after Plugins again");
+}
+
+#[test]
+fn an_open_from_elsewhere_shows_the_skills_after_the_rails_plugins() {
+    // The composer's "+" Skills row and Ask Lucid's skills card open the overlay with no surface named.
+    let mut shell = Shell::new(Box::new(FakeEngine::standard()));
+    shell.set_theme("lucid-dark");
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_max_steps(20)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run();
+    rail_press(&mut h, "Plugins");
+    h.run();
+    assert!(
+        h.query_by_label("Search plugins").is_some(),
+        "Plugins first"
+    );
+    let nav = h.state().nav().back();
+    h.state_mut().set_nav(nav);
+    h.run();
+    let nav = h.state().nav().open(AreaId::SkillsPlugins);
+    h.state_mut().set_nav(nav);
+    h.run();
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+    assert!(
+        h.query_by_label("Search plugins").is_none(),
+        "an open that names no surface shows the skills"
     );
 }

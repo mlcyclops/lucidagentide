@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 //! Port of `desktop/exec_policy.test.ts`, one test per TS `test(...)` call (a TS corpus loop is one test here), then
-//! `char_` tests for what the TS does not cover (malformed policy, the store file).
+//! `char_` tests (malformed policy, the store file).
 
 use lucid_policy::exec_policy::*;
 use lucid_policy::json::Value;
@@ -1152,5 +1152,35 @@ fn char_exec_policy_the_store_file_round_trips_and_an_unusable_one_prompts() {
         std::fs::write(&path, bad).expect("write");
         assert_eq!(load_exec(&path), ExecStore::default(), "{bad}");
     }
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+/// Changes of the store from several threads at once all end up in the file.
+#[test]
+fn changes_of_the_store_file_at_once_keep_each_other() {
+    let dir = std::env::temp_dir().join(format!("lucid-exec-at-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("lucid-exec.json");
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let path = &path;
+            scope.spawn(move || {
+                for n in 0..20 {
+                    update_exec(path, |store| {
+                        let mut next = store.clone();
+                        next.allow_programs.push(format!("p{thread}-{n}"));
+                        next
+                    });
+                }
+            });
+        }
+    });
+    let mut programs = load_exec(&path).allow_programs;
+    programs.sort();
+    let mut all: Vec<String> = (0..8)
+        .flat_map(|thread| (0..20).map(move |n| format!("p{thread}-{n}")))
+        .collect();
+    all.sort();
+    assert_eq!(programs, all);
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }

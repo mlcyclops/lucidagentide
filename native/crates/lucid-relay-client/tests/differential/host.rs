@@ -106,13 +106,21 @@ impl HostHooks for Hooks {
     fn guest_fleet_stop(&self, l: &str, g: &Participant) {
         self.0.push(json!(["fleet-stop", who(g), l]));
     }
-    fn guest_fleet_answer(&self, l: &str, allow: bool, s: Option<AnswerScope>, g: &Participant) {
+    fn guest_fleet_answer(
+        &self,
+        l: &str,
+        ask: &str,
+        allow: bool,
+        s: Option<AnswerScope>,
+        g: &Participant,
+    ) -> Option<String> {
         let scope = s.map(|s| match s {
             AnswerScope::Once => "once",
             AnswerScope::Session => "session",
         });
         self.0
-            .push(json!(["fleet-answer", who(g), l, allow, scope]));
+            .push(json!(["fleet-answer", who(g), l, ask, allow, scope]));
+        (ask == "gone").then(|| "changed".to_owned())
     }
     fn guest_interject(&self, t: &str, x: &str, g: &Participant) {
         self.0.push(json!(["interject", who(g), t, x]));

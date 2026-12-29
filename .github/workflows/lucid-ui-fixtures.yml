@@ -7,28 +7,23 @@ name: lucid-ui fixtures
 # Runs on GitHub's runners; fork pull requests do not run it.
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &fixture-paths
-      - "desktop/**"
-      - "native/fixtures/lucid-ui/**"
-      - "native/crates/lucid-ui/**"
-      - ".github/workflows/lucid-ui-fixtures.yml"
-  push:
-    branches: [staging/rust-integration]
-    paths: *fixture-paths
+    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: lucid-ui-fixtures-${{ github.ref }}
+  group: lucid-ui-fixtures-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   drift:
     name: generated fixtures match the TS spec
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

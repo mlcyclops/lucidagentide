@@ -1,26 +1,35 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The Editor panel, read-only (`desktop/renderer/ide_panel.ts`): a right-edge drawer that shows a
-//! chat code snippet with syntect highlighting (ADR-R003). Editing and Save stay in Monaco.
+//! The Editor panel (`desktop/renderer/ide_panel.ts`): a right-edge drawer that shows a chat
+//! snippet or a file with syntect highlighting (ADR-R003), edits it, and saves it through the
+//! engine's gated route. Unsaved text is kept in the preferences until it is saved or discarded.
 //!
 //! The shell draws the drawer through [`Area::floating_rect`] / [`Area::floating_ui`] whatever
 //! area fills the window; the rail's Editor page is only its empty state.
 
-mod highlight;
+pub(crate) mod highlight;
+mod io;
 mod lang;
+mod session;
 mod theme;
 mod viewer;
+
+use std::fmt;
 
 use egui::{
     Align, CursorIcon, Id, Key, Layout, Modifiers, Rect, RichText, Sense, Ui, ViewportBuilder,
     ViewportId, pos2, vec2,
 };
-use lucid_ui_kit::widgets::{ToastOpts, button, icon_button};
+use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
+use lucid_ui_kit::widgets::{ToastOpts, button, icon_button, text_field};
 
 use super::chat::parts::send_to_chat::SendToChat;
 use super::{Area, AreaCtx, AreaId, ShellEvent};
-use viewer::Viewer;
+use session::{Session, Write};
+use viewer::Status;
+
+pub(crate) use session::{OpenDesign, OpenStep};
 
 /// `localStorage` key of the panel width (`ide_panel.ts:192`).
 const WIDTH_KEY: &str = "lucid.ide-w";
@@ -32,6 +41,8 @@ const MIN_W: f32 = 360.0;
 const KEEP_W: f32 = 120.0;
 /// Room kept for the language label beside a long title.
 const LANG_W: f32 = 80.0;
+/// Room kept for the unsaved dot beside a long title.
+const DOT_W: f32 = 16.0;
 /// Width of the drag handle (`.ide-resize`).
 const HANDLE_W: f32 = 6.0;
 
@@ -48,18 +59,35 @@ fn clamp_width(w: f32, window_w: f32) -> f32 {
         .min((window_w * 0.92).floor())
 }
 
+/// `.ide-dot`: the unsaved-changes mark beside the title.
+fn dirty_dot(ui: &mut Ui) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, "Unsaved changes")
+    });
+    ui.painter()
+        .circle_filled(rect.center(), 3.5, ui.visuals().selection.stroke.color);
+    resp.on_hover_text("Unsaved changes");
+}
+
 /// A detached copy in its own window (`popOut`). Edits there go nowhere.
-#[derive(Debug)]
 struct Popout {
     title: String,
     lang: String,
     text: String,
 }
 
+impl fmt::Debug for Popout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Popout")
+            .field("len", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Default)]
 struct IdeArea {
-    viewer: Option<Viewer>,
-    open: bool,
+    session: Session,
     /// Width in force; read from the preferences on first use.
     width: Option<f32>,
     /// Window the drawer was last placed in.
@@ -68,38 +96,51 @@ struct IdeArea {
 }
 
 impl IdeArea {
-    fn open_snippet(&mut self, title: &str, code: &str, language: &str) {
-        let viewer = self.viewer.get_or_insert_with(Viewer::new);
-        viewer.open(title, code, language);
-        self.open = true;
-    }
-
     fn head(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let Some(viewer) = self.viewer.as_mut() else {
+        let saving = self.session.is_saving();
+        let s = &mut self.session;
+        let Some(doc) = s.doc.as_mut() else {
             return;
         };
-        let mut send = false;
-        let mut pop = false;
+        let (mut send, mut pop, mut close, mut toggle, mut save) =
+            (false, false, false, false, false);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, "\u{d7}", "Close (Esc)").clicked() {
-                    self.open = false;
+                close = icon_button(ui, "close", "Close (Esc)").clicked();
+                pop = icon_button(ui, "expand", "Pop out|Pop out a detached copy").clicked();
+                send = icon_button(
+                    ui,
+                    "send",
+                    "Send to chat|Send this code to the chat composer",
+                )
+                .clicked();
+                if doc.editing() {
+                    save = ui
+                        .add_enabled(
+                            doc.dirty() && !saving,
+                            Button::new("Save")
+                                .icon("download")
+                                .tip("Save - scanned by the security gate before it writes"),
+                        )
+                        .clicked();
+                    toggle = ui.add(Button::new("View").icon("eye")).clicked();
+                } else {
+                    toggle = ui
+                        .add(Button::new("Edit").icon("sliders").tip("Edit this file"))
+                        .clicked();
                 }
-                pop = button(ui, "Pop out")
-                    .on_hover_text("Pop out a detached copy")
-                    .clicked();
-                send = button(ui, "Send to chat")
-                    .on_hover_text("Send this code to the chat composer")
-                    .clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let lang = (viewer.lang() != "plaintext").then(|| viewer.lang().to_uppercase());
-                    // The title gives way first; the language keeps its width.
+                    let lang = (doc.lang() != "plaintext").then(|| doc.lang().to_uppercase());
+                    // The title gives way first; the dot and the language keep their width.
                     ui.scope(|ui| {
-                        if lang.is_some() {
-                            ui.set_max_width((ui.available_width() - LANG_W).max(0.0));
-                        }
-                        lucid_ui_kit::widgets::one_line_label(ui, viewer.title());
+                        let keep = if lang.is_some() { LANG_W } else { 0.0 }
+                            + if doc.dirty() { DOT_W } else { 0.0 };
+                        ui.set_max_width((ui.available_width() - keep).max(0.0));
+                        lucid_ui_kit::widgets::one_line_label(ui, doc.title());
                     });
+                    if doc.dirty() {
+                        dirty_dot(ui);
+                    }
                     if let Some(lang) = lang {
                         ui.label(RichText::new(lang).small().weak());
                     }
@@ -107,16 +148,94 @@ impl IdeArea {
             });
         });
         if send {
-            ctx.raise(ShellEvent::of(SendToChat(viewer.fenced())));
-            viewer.set_status("Sent to chat");
-            ui.ctx().request_repaint();
+            ctx.raise(ShellEvent::of(SendToChat(doc.fenced())));
+            doc.set_status(Status::Sent);
         }
         if pop {
             self.popouts.push(Popout {
-                title: viewer.title().to_owned(),
-                lang: viewer.lang().to_owned(),
-                text: viewer.text().to_owned(),
+                title: doc.title().to_owned(),
+                lang: doc.lang().to_owned(),
+                text: doc.text().to_owned(),
             });
+        }
+        if toggle {
+            doc.toggle_editing();
+        }
+        if save {
+            self.session.save(Write::Checked, ctx);
+        }
+        if close {
+            self.session.request_close();
+        }
+        if send || pop || toggle {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn banner(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let s = &mut self.session;
+        let Some(banner) = s.banner.as_ref() else {
+            return;
+        };
+        let text = banner.message().to_owned();
+        let actions = banner.actions();
+        let tone = if banner.is_danger() {
+            ui.visuals().error_fg_color
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        let mut chosen = None;
+        egui::Frame::new()
+            .fill(tone.gamma_multiply(0.14))
+            .inner_margin(vec2(8.0, 6.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(text).wrap());
+                ui.horizontal_wrapped(|ui| {
+                    for (label, action) in actions {
+                        let kind = if action.is_destructive() {
+                            ButtonKind::Danger
+                        } else {
+                            ButtonKind::Default
+                        };
+                        if ui.add(Button::new(label).kind(kind)).clicked() {
+                            chosen = Some(*action);
+                        }
+                    }
+                });
+            });
+        if let Some(action) = chosen {
+            self.session.act(action, ctx);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The "Save as" name prompt that follows the folder choice.
+    fn name_prompt(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let s = &mut self.session;
+        let Some((_, name)) = s.naming.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let (mut ok, mut cancel) = (false, false);
+        Dialog::new(Id::unique("ide-save-as"), "Save as").show(ui.ctx(), &mut open, |ui| {
+            ui.heading("Save as");
+            let field = text_field(ui, name, "File name");
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.horizontal(|ui| {
+                ok = button(ui, "OK").clicked() || enter;
+                cancel = button(ui, "Cancel").clicked();
+            });
+        });
+        if ok {
+            self.session.name_chosen(ctx);
+        } else if cancel || !open {
+            self.session.naming = None;
+        }
+        if ok || cancel || !open {
             ui.ctx().request_repaint();
         }
     }
@@ -158,34 +277,44 @@ impl Area for IdeArea {
         AreaId::Ide
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::OpenInIde {
                 title,
                 code,
                 language,
-            } => self.open_snippet(title, code, language),
-            ShellEvent::RightSurfaceOpened => self.open = false,
-            _ => {}
+            } => self.session.request_open(title, code, language),
+            ShellEvent::RightSurfaceOpened => self.session.open = false,
+            _ => {
+                if let Some(step) = event.get::<OpenStep>() {
+                    self.session.open_step(step, ctx);
+                } else if event.get::<OpenDesign>().is_some() {
+                    self.session.open_design(ctx);
+                }
+            }
         }
+    }
+
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.session.background(ctx);
     }
 
     /// The rail page: nothing to edit on its own, so it says how a snippet gets here.
     fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
         ui.heading(AreaId::Ide.title());
-        if self.viewer.is_none() {
+        if self.session.doc.is_none() {
             ui.label("Nothing open yet. Press View in IDE on a code block in the conversation.");
             return;
         }
         ui.label("The last snippet stays here after you close it.");
-        if !self.open && button(ui, "Show snippet").clicked() {
-            self.open = true;
+        if !self.session.open && button(ui, "Show snippet").clicked() {
+            self.session.open = true;
             ui.ctx().request_repaint();
         }
     }
 
     fn floating_rect(&mut self, window: Rect, ctx: &AreaCtx<'_>) -> Option<Rect> {
-        if !self.open {
+        if !self.session.open {
             return None;
         }
         let want = *self.width.get_or_insert_with(|| {
@@ -206,27 +335,42 @@ impl Area for IdeArea {
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
         let panel = ui.max_rect();
         ui.set_min_size(panel.size());
-        // An open popup owns its Escape.
-        if !egui::Popup::is_any_open(ui.ctx())
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            self.open = false;
+        // An open popup or the name prompt owns its Escape.
+        if self.session.naming.is_none() && !egui::Popup::is_any_open(ui.ctx()) {
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.session.request_close();
+                ui.ctx().request_repaint();
+            }
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+                self.session.save(Write::Checked, ctx);
+            }
         }
         // Keep the content clear of the drag strip.
         let body = panel.with_min_x(panel.min.x + HANDLE_W + 2.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             self.head(ui, ctx);
             ui.separator();
-            if let Some(viewer) = self.viewer.as_mut() {
-                viewer.show(ui, ctx.palette());
+            self.banner(ui, ctx);
+            let now = ui.input(|i| i.time);
+            if let Some(doc) = self.session.doc.as_mut()
+                && doc.show(ui, ctx.palette(), &highlight::SHARED)
+            {
+                self.session.edited(now);
             }
         });
+        self.name_prompt(ui, ctx);
         self.resize_handle(ui, ctx, panel);
-        !self.open
+        !self.session.open
     }
 
-    /// Detached copies live on after the drawer closes; this slot runs every frame with a `Ui`.
+    /// Detached copies live on after the drawer closes; this slot runs every frame with a `Ui`,
+    /// so it also wakes the window when a draft write or a save time-out is due.
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
+        if let Some(due) = self.session.next_wake() {
+            let wait = (due - ui.input(|i| i.time)).max(0.0);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
         let mut n = 0_usize;
         self.popouts.retain_mut(|p| {
             n += 1;

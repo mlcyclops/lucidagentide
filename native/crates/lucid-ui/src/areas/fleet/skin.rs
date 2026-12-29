@@ -234,7 +234,8 @@ pub(super) fn flow(items: &[f32], gap: f32, room: f32, grow: usize) -> Vec<Spot>
 }
 
 /// A child of `ui` in `rect` whose ids hang on `key`, so an item that comes or goes beside it never moves
-/// its focus.
+/// its focus or a press held on it. An id salt alone does not do this: egui mixes in how many children
+/// `ui` has made so far (see `lucid_ui_kit::parts::keyed`).
 pub(super) fn at<R>(
     ui: &mut Ui,
     rect: Rect,
@@ -242,7 +243,7 @@ pub(super) fn at<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let b = UiBuilder::new()
-        .id_salt(key)
+        .scope_id(ui.scope_id().with(key))
         .max_rect(rect)
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     // Laid over what is allocated already: the cursor of `ui` stays where it is.

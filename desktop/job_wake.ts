@@ -63,7 +63,9 @@ export function snapshotState(job: ScheduledJob): SnapshotState {
 export function armSnapshot(job: ScheduledJob): string {
   const t = job.target;
   // The id is signed too, so a snapshot (and nonce) copied onto another job entry does not verify there.
-  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
+  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true,
+    // P-SCHED.MODEL1 (ADR-0860): signed only when set, so every job armed before these fields existed still verifies.
+    ...(job.model || job.report ? [job.model ?? "", job.report === true] : [])]);
   return createHmac("sha256", armKey()).update(canon).digest("hex");
 }
 

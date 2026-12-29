@@ -147,6 +147,8 @@ pub(super) struct CuiSession {
     /// Reads and changes of the mode share these numbers.
     mode_calls: Repeat,
     mode: Option<Mode>,
+    /// The session [`Self::mode`] was read for; empty until the engine named one.
+    session: String,
     /// Answers to calls before this number say nothing about the mode now.
     mode_from: u64,
     /// The mode has to be read as soon as no change is out.
@@ -185,6 +187,7 @@ impl CuiSession {
 
     pub(super) fn session_changed(&mut self) {
         self.mode = None;
+        self.session.clear();
         self.mode_from = self.mode_calls.latest + 1;
         self.mode_calls.answered();
         self.stale_mode = true;
@@ -240,7 +243,13 @@ impl CuiSession {
         self.mode_calls.answered();
         self.mode_from = n;
         self.changes.push((n, now + ANSWER_WITHIN));
-        let body = json!({ "mode": mode.wire() }).to_string();
+        // Named, so that the change stays with this session if another one opens before it arrives.
+        let body = if self.session.is_empty() {
+            json!({ "mode": mode.wire() })
+        } else {
+            json!({ "mode": mode.wire(), "id": self.session })
+        }
+        .to_string();
         let call = EngineCall::post("/api/session-mode", body);
         send(ctx, &self.inbox, Tag::Set(n, mode), call, keep_all);
     }
@@ -282,6 +291,8 @@ impl CuiSession {
                     match r.as_ref().ok().and_then(Mode::of) {
                         Some(mode) => {
                             self.mode = Some(mode);
+                            let id = r.as_ref().ok().and_then(|d| d.get("id")?.as_str());
+                            id.unwrap_or_default().clone_into(&mut self.session);
                             self.mode_from = n + 1;
                             if newest {
                                 self.mode_calls.answered();
@@ -677,6 +688,8 @@ pub fn banner(ui: &mut Ui, p: &Palette) {
 mod tests {
     use std::cell::RefCell;
 
+    use serde_json::{Value, json};
+
     use super::{CuiSession, Mode};
     use crate::areas::{AreaCtx, Engine, EngineCall, EngineReply, Method, Requests};
 
@@ -684,6 +697,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         parked: RefCell<Vec<EngineReply>>,
+        posts: RefCell<Vec<String>>,
         mode: RefCell<&'static str>,
     }
 
@@ -696,6 +710,7 @@ mod tests {
     impl Engine for Fake {
         fn call(&self, call: EngineCall, reply: EngineReply) {
             if call.method == Method::Post {
+                self.posts.borrow_mut().push(call.body.unwrap_or_default());
                 self.parked.borrow_mut().push(reply);
                 return;
             }
@@ -713,6 +728,21 @@ mod tests {
 
     fn answer(mode: &str) -> String {
         format!(r#"{{"ok":true,"data":{{"id":"s","mode":"{mode}"}}}}"#)
+    }
+
+    #[test]
+    fn a_change_names_the_session_whose_mode_was_read() {
+        let fake = Fake::default();
+        *fake.mode.borrow_mut() = "cui";
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &fake);
+        let egui = egui::Context::default();
+        let mut cui = CuiSession::default();
+        cui.pump(&ctx, &egui);
+        cui.pump(&ctx, &egui);
+        cui.set_mode(&ctx, 0.0, Mode::Search);
+        let sent: Value = serde_json::from_str(&fake.posts.borrow()[0]).expect("json");
+        assert_eq!(sent, json!({ "id": "s", "mode": "search" }));
     }
 
     #[test]

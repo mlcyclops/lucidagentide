@@ -125,6 +125,20 @@ export function processStartId(pid: number): string | null {
   return null;
 }
 
+/** processStartId without blocking the event loop: on macOS the `ps` runs as an awaited child (the sync form stalls
+ *  every request for its duration); Linux and Windows read it in-process and return at once. P-TUI.1 (ADR-0868). */
+export async function processStartIdAsync(pid: number): Promise<string | null> {
+  if (process.platform !== "darwin") return processStartId(pid);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const child = spawn("ps", ["-o", "lstart=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 });
+  let out = "";
+  child.stdout.on("data", (d) => { out += String(d); });
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  child.on("close", resolve);
+  child.on("error", () => resolve(null));
+  return (await promise) === 0 ? out.trim() || null : null;
+}
+
 /** The pids a holder's handshake reported, with the start times sampled while that connection was open. */
 export interface HolderIdentity { pid: number; childPid: number; start: string | null; childStart: string | null }
 
@@ -156,6 +170,14 @@ export function holderProcessAlive(pid: number, start: string | null, deps: Pick
   if (!Number.isInteger(pid) || pid <= 0) return false;
   const now = start === null ? null : deps.startOf(pid);
   return now !== null ? now === start : deps.exists(pid);
+}
+
+/** Whether the holder record of `laneId` in the pool folder `dir` names a holder or agent that still runs. For an
+ *  engine whose own holders are off: it cannot take such a lane back, and must not start it a second time. */
+export function heldLaneAlive(dir: string, laneId: string): boolean {
+  let r: HeldLaneRecord;
+  try { r = JSON.parse(readFileSync(join(dir, `${laneId}.lane.json`), "utf8")) as HeldLaneRecord; } catch { return false; }
+  return holderProcessAlive(r.pid, r.start ?? null) || holderProcessAlive(r.childPid, r.childStart ?? null);
 }
 
 /** LH-05: the last resort when a holder did not confirm a KILL. Ending the holder ends the agent's tree on Windows
@@ -387,6 +409,8 @@ export interface HeldLaneRecord {
   cwd: string;
   model: string;
   sessionId: string | null;
+  /** The session's extensions reported to the engine that opened it (session_start.ts). */
+  started?: boolean;
   canLoadSession: boolean;
   turns: number;
   transcript: LaneTurnRecord[];

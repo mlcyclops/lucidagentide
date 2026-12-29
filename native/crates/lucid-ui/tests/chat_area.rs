@@ -72,12 +72,14 @@ impl Engine for FakeEngine {
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
-        // Nor the shell's own reads (the bell, What's new, startup recovery, the frame, the sessions sidebar), which
-        // get no answer here.
+        // Nor the shell's own reads (the voice settings, the bell, What's new, startup recovery, the
+        // frame, the sessions sidebar, the share), which get no answer here.
         if [
             "/api/attention?names=app",
             "/api/build-info",
+            "/api/left-out",
             "/api/settings",
+            "/api/voice-settings",
             "/api/auth",
             "/api/config",
             "/api/memory",
@@ -88,6 +90,7 @@ impl Engine for FakeEngine {
             // The vault area asks for a waiting secret request on every screen.
             "/api/secret/pending",
             "/api/recovery/state",
+            "/api/collab/status",
             "/api/asksage",
             "/api/managed",
         ]
@@ -376,6 +379,34 @@ fn transcript_links_go_through_open_external() {
     assert!(
         h.state().requests.take_external().is_empty(),
         "javascript refused"
+    );
+}
+
+#[test]
+fn a_part_that_did_not_load_is_named_in_a_toast() {
+    const LEFT_OUT: &str = "{\"type\":\"extension-left-out\",\"name\":\"the second opinion on answers (judgment_extension)\"}\n{\"type\":\"done\",\"text\":\"ok\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LEFT_OUT),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "hi");
+
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "A part of LUCID did not load");
+    assert_eq!(
+        toasts[0].desc,
+        "Not available in this session: the second opinion on answers (judgment_extension). Everything that protects the session is. Reinstall LUCID to repair it."
     );
 }
 

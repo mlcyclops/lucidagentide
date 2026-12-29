@@ -29,7 +29,8 @@ const MAX_READ: usize = 128 * 1024;
 /// The most candidates looked at in one place.
 const MAX_CANDIDATES: usize = 32;
 
-/// The form in which a program is compared with the managed denylist: no path, no Windows suffix, lower case.
+/// The form in which a program is compared with the managed denylist: no path, no Windows suffix, lower case. Every
+/// suffix at the end goes (`build.exe.cmd` is `build`), so a name that went through this once comes out as it went in.
 pub(super) fn program_name(word: &str) -> String {
     let word = js_trim(word);
     let name = word.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -38,10 +39,14 @@ pub(super) fn program_name(word: &str) -> String {
         kept => kept,
     }
     .to_lowercase();
-    [".exe", ".cmd", ".bat", ".com", ".ps1"]
+    let mut stem = name.as_str();
+    while let Some(shorter) = [".exe", ".cmd", ".bat", ".com", ".ps1"]
         .iter()
-        .find_map(|suffix| name.strip_suffix(suffix))
-        .map_or_else(|| name.clone(), str::to_owned)
+        .find_map(|suffix| stem.strip_suffix(suffix))
+    {
+        stem = shorter;
+    }
+    stem.to_owned()
 }
 
 // ---- programs that start others -----------------------------------------------------------------

@@ -3,10 +3,8 @@
 
 // harness/omp/security_extension.ts
 //
-// Load this into a real omp session to put the Lucid Agent IDE security gate in
-// front of every tool call:
-//
-//   omp -e harness/omp/security_extension.ts --model <model> "..."
+// The security gate in front of every tool call of an omp session. LUCID starts omp with it through
+// harness/launcher/omp_start.ts; in a terminal, `lucid tui` does the same.
 //
 // It scans every string in each tool_call (bash command, write content, custom
 // tool args, …) through the Python Unicode scanner and BLOCKS the call when the
@@ -24,6 +22,8 @@ import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
 import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
+import { webReadGate } from "./web_read_gate.ts"; // P-EGRESS.3 (ADR-0864)
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
@@ -187,12 +187,15 @@ async function recordEditLoc(event: any): Promise<void> {
 
 // omp extensions are `(pi) => void` and register handlers via pi.on(...).
 export default function securityExtension(pi: any): void {
-  pi.on("tool_call", async (event: any) => {
+  pi.on("tool_call", async (event: any, ctx: any) => {
     const toolName: string = event?.toolName ?? "tool";
     const text = collectStrings(event);
     const decision = await scanAndDecide(scanner, text, TOOL_POLICY);
     const isTask = toolName === "task"; // omp's subagent-spawn tool — gate + bind it to lineage
     if (!decision.block) {
+      // P-EGRESS.3: omp opens a web address given as a path without asking anybody.
+      const web = await webReadGate(toolName, event?.input, ctx);
+      if (web) return web;
       if (isTask) void recordTaskDispatch(decision); // dispatched: subagent run + sandbox profile
       if (text.trim()) void rememberActivity(toolName, text); // allow + remember (provenance/memory)
       return;
@@ -244,4 +247,5 @@ export default function securityExtension(pi: any): void {
       /* best-effort memory gating; never affects the tool result */
     }
   });
+  markLoaded(pi, "security_extension");
 }

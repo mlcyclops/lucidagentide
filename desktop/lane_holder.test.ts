@@ -172,6 +172,7 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     let parked = false;
     for (let i = 0; i < 400 && !parked; i++) { parked = (await statusOf(b, id)) === "needs-approval"; if (!parked) await Bun.sleep(25); }
     expect(parked).toBe(true);
+    const leftOpen = (await b.status()).lanes.find((l) => l.id === id)!.pendingApproval?.id;
     b.stopAll(); // the open ask goes with engine B unanswered: no deny reaches the agent
 
     // Engine C runs with fleet auto ON, but the lane had auto off when B went: the replayed ask must still reach a
@@ -182,7 +183,10 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     let asked = false;
     for (let i = 0; i < 400 && !asked; i++) { asked = (await statusOf(c, id)) === "needs-approval"; if (!asked) await Bun.sleep(25); }
     expect(asked).toBe(true); // asked again, of the engine that is here now
-    expect(c.answer(id, true).ok).toBe(true);
+    const open = (await c.status()).lanes.find((l) => l.id === id)!.pendingApproval!;
+    expect(c.answer(id, leftOpen!, true).ok).toBe(false); // engine B's id for the same request
+    await Bun.sleep(600); // an allow counts 500 ms after the request opened and after a `changed` refusal
+    expect(c.answer(id, open.id, true).ok).toBe(true);
     await until(() => c.laneRunning(id) === false, "the turn to settle after the answer");
     expect(lastReply(c, id)).toContain(`"optionId":"allow"`);
   }, TIMEOUT);
@@ -301,6 +305,32 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     await until(() => h.link.offset + more >= total, "the rest of the output to replay", 1200);
     expect(h.link.offset + more).toBe(total);
     expect(await again.kill()).toBe(true);
+  }, TIMEOUT);
+
+  // An engine restart right after a prompt: the old client has let go, the new one attaches before the holder has
+  // read everything the old one sent. Before the fix those frames were dropped, and the turn never ended.
+  test.skipIf(process.platform === "win32")("what a client sent before it let go reaches the agent, though the next client attaches before the holder read it", async () => {
+    const pool = holderFolder();
+    const go = join(temp("go"), "go");
+    // The agent reads stdin only once the go file exists: the first line fills the pipe, so the holder is still
+    // writing it, and has not read the second, when the next client attaches.
+    const h = await pool.launch("lane-0d0c0b0a", "sh", ["-c", 'while [ ! -e "$0" ]; do sleep 0.02; done; exec cat', go], temp("ws"), { ...process.env });
+    h.link.resume();
+    h.link.write(`${"x".repeat(1 << 20)}\n`);
+    h.link.write("the prompt\n");
+    h.link.detach();
+    const next = HolderLink.connect(h.endpoint, h.token, 0);
+    await Bun.sleep(300); // nothing to observe: time for the holder to take the next client, if it would not wait
+    writeFileSync(go, "");
+    const again = await next;
+    try {
+      let out = "";
+      again.onStdout = (chunk) => { out += chunk.toString(); };
+      again.resume();
+      await until(() => out.endsWith("the prompt\n"), "the line sent before the detach to reach the agent", 200);
+    } finally {
+      await again.kill();
+    }
   }, TIMEOUT);
 
   test("kill() on a link the holder already closed sends the KILL on a new connection; with no holder left it is not confirmed", async () => {

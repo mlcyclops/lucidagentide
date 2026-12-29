@@ -17,7 +17,7 @@ import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils";
 import { extensionIdForPath as ompExtensionIdForPath } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
 import { writeRelayNativeHost } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host-manifest";
 import {
-  autoRegisterRelayHost, browserManifestFiles, defaultExtensionDir, extensionIdForPath, hostDir, installArgv, installRelayHost,
+  autoRegisterRelayHost, BESIDE, browserManifestFiles, defaultExtensionDir, extensionIdForPath, hostDir, installArgv, installRelayHost,
   launcherGated, launcherText, lucidHostDir, lucidLauncherCommand, manifestText, parseLauncher, parseManifest, parseRegDefault, RelayInstallRefused,
   relayHostStatus, RELAY_HOST_NAME, RELAY_REG_KEY, unpackedExtensionId, type RelayHostDeps, type RunResult,
 } from "./browser_relay_host.ts";
@@ -355,6 +355,22 @@ describe("the managed policy gate", () => {
 });
 
 describe("auto registration", () => {
+  test("an install beside the installed LUCID registers no host, repairs none and offers none", async () => {
+    const f = fake();
+    const beside = { ...f.deps, beside: true };
+    expect(await autoRegisterRelayHost(beside, AUTO)).toEqual({ ran: false, reason: "left to the installed LUCID" });
+    await installRelayHost(f.deps, USER); // the installed LUCID did
+    await f.deps.run([f.omp, "browser-relay", "install", "--dir", defaultExtensionDir(f.deps)]); // and the host now needs a repair
+    const [runs, writes] = [f.runs.length, f.writes.length];
+    for (const policy of [USER, AUTO]) {
+      expect((await autoRegisterRelayHost(beside, policy)).ran).toBe(false);
+      await expect(installRelayHost(beside, policy)).rejects.toThrow(BESIDE);
+      expect(await relayHostStatus(beside, policy)).toMatchObject({ supported: false, state: "unsupported", note: BESIDE });
+    }
+    expect([f.runs.length, f.writes.length]).toEqual([runs, writes]);
+    expect((await autoRegisterRelayHost(f.deps, USER)).ran).toBe(true); // the installed LUCID still repairs it
+  });
+
   test("registers once, then is idempotent: no child process and no write the second time", async () => {
     const f = fake();
     const first = await autoRegisterRelayHost(f.deps, AUTO);

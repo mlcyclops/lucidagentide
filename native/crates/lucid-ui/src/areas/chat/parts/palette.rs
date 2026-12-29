@@ -25,7 +25,9 @@ impl ChatPart for Part {
                 description,
                 hint,
             }) => {
-                chat.composer.set_text(format!("/{name} "));
+                // What was typed stays, behind the command.
+                let draft = chat.composer.text().trim_start().to_owned();
+                chat.composer.set_text(format!("/{name} {draft}"));
                 let what = if description.is_empty() {
                     "omp command"
                 } else {
@@ -49,7 +51,7 @@ impl ChatPart for Part {
                 let gap = if draft.is_empty() { "" } else { "\n\n" };
                 chat.composer
                     .set_text(format!("{draft}{gap}{}", task_proforma(3)));
-                // Telemetry, as the original sends it (metadata only, nothing waits on it).
+                // Telemetry (metadata only, nothing waits on it).
                 let body = r#"{"command":"task","name":"/task","source":"task"}"#;
                 ctx.engine().call(
                     EngineCall::post("/api/skill/activated", body),

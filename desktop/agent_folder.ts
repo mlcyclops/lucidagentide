@@ -35,9 +35,9 @@
 
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { hostGit } from "./host_git.ts";
 import { CLONE_ROOT } from "./workspace.ts";
 
 export type FolderMode = "point" | "copy" | "move";
@@ -449,12 +449,9 @@ async function renameInto(from: string, to: string, top: string | null, doRename
   }
 }
 
-/** `git worktree repair` in `cwd`, async. False when git failed (the folder moved; git can still be repaired by hand). */
-function gitRepair(git: string, cwd: string): Promise<boolean> {
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  execFile(git, ["worktree", "repair"], { cwd, timeout: 20_000, windowsHide: true }, (err) => resolve(!err));
-  return promise;
-}
+/** `git worktree repair` in `cwd`, through host_git.ts. False when git failed or was not run on this repository (the
+ *  folder moved; git can still be repaired by hand). */
+const gitRepair = async (cwd: string): Promise<boolean> => (await hostGit(cwd, ["worktree", "repair"], { timeoutMs: 20_000, top: true })).ok;
 
 // ── LUCID's own state ────────────────────────────────────────────────────────────────────────────────────
 
@@ -539,8 +536,6 @@ export interface FolderLane { name: string; cwd: string; status: string }
 /** Everything outside the folder a change touches, injected so the route, the start-up recovery and the tests share
  *  one path. */
 export interface FolderRunDeps<S extends FolderState = FolderState, J extends JobLike = JobLike> {
-  /** The git executable (sandbox_exec.gitExe in production). */
-  git(): string;
   /** The live Fleet lanes. */
   lanes(): Promise<readonly FolderLane[]>;
   main: {
@@ -571,18 +566,34 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
 
 type StateMoved = { mainMoved: boolean; jobsMoved: number; sessionsMoved: number };
 
+/** The settings may name the new folder and are not known to be set back: their save was not confirmed, or the jobs
+ *  could not be saved and the way back for the settings was not confirmed. */
+class SettingsNotSetBack extends Error {}
+
 /** Write LUCID's state for a change whose disk part has happened. Throws only before anything is half written: a
- *  failed jobs write puts the settings back. Sessions and the ledger are best effort (a session left behind is still
- *  on disk, under the old folder). Idempotent: run again, nothing more moves. */
+ *  failed jobs write puts the settings back and waits until that is on disk; when it is not, or when the save of the
+ *  settings itself is not confirmed, it throws SettingsNotSetBack and the caller leaves the folder where the settings
+ *  may name it. Sessions and the ledger are best
+ *  effort (a session left behind is still on disk, under the old folder). Idempotent: run again, nothing more moves. */
 async function commitState<S extends FolderState, J extends JobLike>(from: string, to: string, mode: FolderMode, deps: FolderRunDeps<S, J>): Promise<StateMoved> {
   const fromGone = !existsSync(from);
   const prev = deps.settings.load();
   const next = repointState(prev, deps.jobs.load(), from, to, mode, fromGone);
-  if (mode !== "copy") { deps.settings.save(next.settings); if (deps.settings.saved) await deps.settings.saved(); }
+  if (mode !== "copy") {
+    deps.settings.save(next.settings); // throws: nothing was written
+    try { if (deps.settings.saved) await deps.settings.saved(); } catch (e) {
+      throw new SettingsNotSetBack(errCode(e) ?? (e instanceof Error ? e.message : String(e)), { cause: e });
+    }
+  }
   const { jobs, jobsMoved } = repointState(prev, deps.jobs.load(), from, to, mode, fromGone); // read after the wait: others change jobs too
   if (jobsMoved) {
     try { deps.jobs.save(jobs); } catch (e) {
-      if (mode !== "copy") { try { if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev); } catch { /* the error below is what the user sees */ } }
+      if (mode !== "copy") {
+        try {
+          if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev);
+          if (deps.settings.saved) await deps.settings.saved();
+        } catch { throw new SettingsNotSetBack(errCode(e) ?? (e instanceof Error ? e.message : String(e)), { cause: e }); }
+      }
       throw e;
     }
   }
@@ -650,8 +661,12 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   if (how) note({ ...base, phase: "commit", how, at: Date.now() });
   let moved: StateMoved;
   try { moved = await commitState(from, to, mode, deps); } catch (e) {
+    // The settings may still name the new folder: it stays there, and so does the journal.
+    if (e instanceof SettingsNotSetBack) throw new FolderError(`LUCID could not save the Agent's new folder (${e.message}) and could not set its settings back. The folder is at ${to}: choose Point at to use it there.`);
     const back = undo ? await undo().then(() => true, () => false) : true;
-    if (back) note(null); // else the journal stays: the next start writes the state for where the folder is
+    // Else the journal stays: the next start writes the state for where the folder is. A change that wrote none
+    // (Point at) leaves the one an earlier change left.
+    if (back && how) note(null);
     const why = errCode(e) ?? (e instanceof Error ? e.message : String(e));
     throw new FolderError(back
       ? `LUCID could not save the Agent's new folder (${why}), so the change was undone. Nothing changed.`
@@ -662,7 +677,7 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   prog.phase = "repointing";
   let worktrees: FolderChangeResult["worktrees"] = null;
   if (mode === "copy" && hasWorktrees(to)) worktrees = await rm(join(to, ".git", "worktrees"), { recursive: true, force: true }).then(() => "dropped" as const, () => null);
-  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(deps.git(), to)) worktrees = "repaired";
+  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(to)) worktrees = "repaired";
   const files = req.rewrite ? await rewriteAgentFiles(to, from, to) : { changed: [], failed: [] };
   let leftover: string | undefined;
   if (mode === "move" && how === "copy") {
@@ -708,7 +723,9 @@ export class FolderChanges {
       if (live.ctl.signal.aborted) return { ok: false, error: STOPPED_EARLY_MSG };
       const work = (): Promise<FolderChangeView> => applyChange(req, from, to, deps, live);
       const data = req.mode === "move" && within(deps.main.folder(), from) ? await deps.main.hold(work) : await work();
-      if (data.mainMoved) deps.main.restart();
+      // Point at a folder the settings already name, after a move whose state was not confirmed: Main still runs
+      // in the folder that is gone.
+      if (data.mainMoved || (req.mode === "point" && !existsSync(from) && within(deps.main.folder(), to))) deps.main.restart();
       deps.audit({ mode: req.mode, ok: true, reason: `${req.mode}: ${data.files.length} agent files repointed${data.unchanged.length ? `, ${data.unchanged.length} not writable` : ""}, ${data.jobsMoved} jobs and ${data.sessionsMoved} sessions followed${data.removedOld ? ", old folder removed" : ""}` });
       return { ok: true, data };
     } catch (e) {

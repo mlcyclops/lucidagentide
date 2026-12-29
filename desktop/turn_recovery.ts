@@ -18,6 +18,7 @@ export interface TurnSnapshot extends TurnStatus {
 
 export type TurnRecoveryEvent =
   | { type: "turn-snapshot"; snapshot: TurnSnapshot }
+  | { type: "permission-resolved"; id: string }
   | ({ type: "done"; text: string } & TurnEnd);
 
 /** P-ACCT.2 (ADR-0831): how a turn ended. `model`: the model it ran on (the engine's, not the picker's).
@@ -97,7 +98,10 @@ export class LiveTurn<E extends { type: string; id?: string }> {
     for (const observer of this.observers) observer(event);
   }
 
-  resolvePermission(id: string): void { this.permissions.delete(id); }
+  /** `tell`: two windows show this turn (LUCID_COMPANION), so the one that did not answer takes the question away. */
+  resolvePermission(id: string, tell = false): void {
+    if (this.permissions.delete(id) && tell) for (const observer of this.observers) observer({ type: "permission-resolved", id });
+  }
 
   /** `end`: P-ACCT.2 (ADR-0831), how the turn ended, carried on `done` (and on a late attach's `done`): the model
    *  it ran on and whether it died of a usage limit AFTER it streamed output, so the renderer can offer another

@@ -23,6 +23,7 @@ import judgmentExtension from "../../harness/omp/judgment_extension.ts";
 import { parseJudgmentReport } from "../../harness/judgment/trace_schema.ts";
 import { jevConsulted, judgmentPurpose, type JudgmentReport } from "../../harness/judgment/trace.ts";
 import { backend } from "../acp_backend.ts";
+import { chatSession } from "../../harness/launcher/omp_start.ts";
 import { jevActive } from "../judgment_policy.ts";
 
 // The store resolves LUCID_GUI_SETTINGS_FILE per call (P-TEST.W1 seam), so setting it after the static
@@ -117,7 +118,7 @@ try {
   check("dev.ts serves the token'd /api/judgment/trace route through the parse boundary", dev.includes('"/api/judgment/trace"') && dev.includes("parseJudgmentReport(await readBody"));
   check("GET /api/judgment now answers `configured` (the idle-note gate)", dev.includes("configured: jevActive(r.effective, typesafeKeySet())"));
   const acp = readFileSync(join(DESKTOP, "acp_backend.ts"), "utf8");
-  check("the master omp child loads the judgment extension", acp.includes('repoAsset("harness", "omp", "judgment_extension.ts")') && acp.includes("...judgmentArgs"));
+  check("the master omp child loads the judgment extension", chatSession({ codeGraph: false }).convenience.includes("judgment_extension") && acp.includes("chatSession("));
   const bundle = readFileSync(join(DESKTOP, "renderer", "app.bundle.js"), "utf8");
   const css = readFileSync(join(DESKTOP, "renderer", "styles.css"), "utf8");
   for (const marker of ["Jev consulted", "Jev not consulted this turn", "jd-table", "judgmentIdleNote", ".type === \"judgment\"", "judgments = createJudgments()"]) {

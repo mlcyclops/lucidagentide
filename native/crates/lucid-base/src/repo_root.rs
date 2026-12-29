@@ -108,6 +108,11 @@ pub fn resolved_repo() -> &'static RepoResolution {
     })
 }
 
+/// Node's `path.join` of this platform, for a path that is shown or sent as text.
+pub fn join_path(parts: &[&str]) -> String {
+    host::join(parts)
+}
+
 /// Absolute path to a first-party asset under this repo.
 pub fn repo_asset(parts: &[&str]) -> String {
     let all: Vec<&str> = std::iter::once(resolved_repo().root.as_str())

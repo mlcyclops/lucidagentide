@@ -176,8 +176,10 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 ### Deliberate differences (PRs 3 to 6)
 
 - No add-on price is drawn anywhere (owner rule). `price_label` is ported and golden-tested only. The Premium intro drops its clause about prices on the cards.
-- Posters are painted tiles (glyph letter on the tone color), not the bundled webp loops.
-- Installed cards sit in one full-width column.
+- Cards show the bundled webp posters (compiled in); the video loops do not play.
+- A `GET /api/plugins` without a list says so and keeps the last rows; stricter than the original.
+- Install from file uses the app's file picker (PLUGINS-117, 127 to 133); the success toast has no Open button.
+- The tier tabs stand 6 px apart (3 in the CSS) for the kit's box audit.
 - `localeCompare` is a small comparator that matches every golden vector, not full ICU.
 - `market.rs` has a minimal URL parser (no `url` dependency): no IDNA, no path percent-encoding.
 - Footer buttons carry the card name in their accessible name ("Sign in to buy: Patron Class").

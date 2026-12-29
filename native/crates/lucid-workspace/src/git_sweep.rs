@@ -74,8 +74,8 @@ fn dq_escapable(c: char) -> bool {
 }
 
 /// Splits a command line into simple-command segments on unquoted `&&`, `||`, `|`, `;`, `&`,
-/// newlines, parentheses and backticks, so a `;` inside a commit message does not split. Stricter than
-/// the original: a comment is dropped, and the `&` or `|` of a redirection (`2>&1`, `&>f`, `>|f`) does
+/// newlines, parentheses and backticks, so a `;` inside a commit message does not split. A comment is
+/// dropped, and the `&` or `|` of a redirection (`2>&1`, `&>f`, `>|f`) does
 /// not split.
 fn split_segments(command: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -194,8 +194,8 @@ fn is_descriptor(word: &str) -> bool {
         || name.is_some_and(|name| is_assignment(&format!("{name}=")))
 }
 
-/// Whitespace tokenizer that strips quotes and resolves backslash escapes. Stricter than the original:
-/// redirections are no words, and a backslash before a line's end joins the two lines.
+/// Whitespace tokenizer that strips quotes and resolves backslash escapes. Redirections are no words, and a
+/// backslash before a line's end joins the two lines.
 fn tokenize(segment: &str) -> Vec<String> {
     let mut words = Words::default();
     let mut quote = None;
@@ -511,7 +511,7 @@ pub struct DirtyFile {
     pub owner: Option<Owner>,
 }
 
-/// The command as the refusal quotes it. Stricter than the original: anything but plain words, flags
+/// The command as the refusal quotes it. Anything but plain words, flags
 /// and paths is named by the kind of sweep instead, so no value in it travels with the text.
 fn quoted(sweep: &GitSweep) -> &str {
     let plain = sweep

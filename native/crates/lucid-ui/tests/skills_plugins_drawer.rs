@@ -14,7 +14,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::skills_plugins::catalog::{self, DrawerTab, PLUGIN_LICENSE_URL};
 use lucid_ui::areas::skills_plugins::plugins::{PluginsDrawer, STORE_TITLE, TABS_TITLE};
-use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
+use lucid_ui::areas::{
+    AreaCtx, Engine, EngineCall, EngineError, EngineReply, FileDialog, FileDialogResult, Method,
+    Requests,
+};
 use lucid_ui::shell::MIN_SIZE;
 use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
 use lucid_ui_kit::theme;
@@ -153,6 +156,9 @@ struct Rig {
     engine: FakeEngine,
     toasts: Vec<ToastOpts>,
     external: Vec<String>,
+    /// What the file picker answers, in order; the titles it was opened with.
+    picks: VecDeque<FileDialogResult>,
+    picked: Vec<FileDialog>,
 }
 
 fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> {
@@ -165,6 +171,8 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
         engine,
         toasts: Vec::new(),
         external: Vec::new(),
+        picks: VecDeque::new(),
+        picked: Vec::new(),
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -176,6 +184,13 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
                 egui::CentralPanel::default().show(ui, |ui| r.drawer.ui(ui, &ctx));
                 r.toasts.extend(r.requests.take_toasts());
                 r.external.extend(r.requests.take_external());
+                for (ticket, dialog) in r.requests.take_dialogs() {
+                    r.picked.push(dialog);
+                    if let Some(result) = r.picks.pop_front() {
+                        r.requests.deliver_dialog(ticket, result);
+                        ui.ctx().request_repaint();
+                    }
+                }
             },
             state,
         );
@@ -563,7 +578,7 @@ fn addon_not_in_this_build_explains() {
     assert!(has(&h, "Free, not included in this copy"));
     assert!(has(
         &h,
-        "This copy of LUCID does not include the signed Herd package. To install it from a package file, use the LUCID desktop app."
+        "This copy of LUCID does not include the signed Herd package. If you have the package file, install it here."
     ));
 }
 
@@ -1055,4 +1070,107 @@ fn the_running_sheet_does_not_claim_a_preview_tab() {
     press(&mut h, "Open: Herd");
     assert!(has(&h, "Herd is running"));
     assert!(h.query_by_label_contains("Preview tab.").is_none());
+}
+
+const UNSIGNED: &str = r#"{"ok":true,"data":{"ok":true,"id":"acme-notes","name":"Acme Notes","version":"2.0.0","publisher":"Acme","kind":"web","permissions":["network:internet","fs:plugin-data"],"hasMcp":true,"signed":false,"sha256":"abc123","replaces":"1.0.0"}}"#;
+
+/// The Installed tab with a picked file waiting in the fake picker.
+fn picking(e: FakeEngine) -> Harness<'static, Rig> {
+    let mut h = rig(e, "lucid-dark", TALL);
+    press(&mut h, "Installed");
+    h.state_mut().picks.push_back(FileDialogResult::Picked(
+        "/tmp/a \"b\"/notes.lplugin.zip".into(),
+    ));
+    press(&mut h, "Install from file");
+    h.run();
+    h
+}
+
+#[test]
+fn an_unsigned_package_installs_only_after_the_box_is_ticked() {
+    let e = FakeEngine::with_list(reply!("list_offered.json"));
+    e.on(Method::Post, "/api/plugins/inspect-file", UNSIGNED);
+    e.on(
+        Method::Post,
+        "/api/plugins/install-file",
+        r#"{"ok":true,"data":{"ok":true,"id":"acme-notes","version":"2.0.0","signed":false}}"#,
+    );
+    let mut h = picking(e.clone());
+    assert!(matches!(
+        h.state().picked.as_slice(),
+        [FileDialog::PickFile { title, .. }] if title == "Choose a LUCID plugin package (.lplugin.zip)"
+    ));
+    assert_eq!(
+        e.posts_to("/api/plugins/inspect-file"),
+        [r#"{"path":"/tmp/a \"b\"/notes.lplugin.zip"}"#]
+    );
+    for text in [
+        "Install Acme Notes 2.0.0",
+        "This plugin is not signed.",
+        "Plugin id: acme-notes",
+        "Publisher: Acme (not verified)",
+        "Web app, adds tools the agent can call while it runs",
+        "Replaces the installed version 1.0.0; its data folder is kept.",
+        "Reach the internet",
+        "Keep its own data folder",
+    ] {
+        assert!(has(&h, text), "{text:?} shows");
+    }
+    press(&mut h, "Install");
+    assert_eq!(
+        e.posts_to("/api/plugins/install-file"),
+        Vec::<String>::new()
+    );
+    press(
+        &mut h,
+        "I understand this plugin is unsigned and want to install it.",
+    );
+    press(&mut h, "Install");
+    assert_eq!(
+        e.posts_to("/api/plugins/install-file"),
+        [r#"{"path":"/tmp/a \"b\"/notes.lplugin.zip","sha256":"abc123","acceptUnsigned":true}"#]
+    );
+    assert_eq!(last_toast(&h).title, "Acme Notes is installed");
+}
+
+#[test]
+fn a_refused_or_unanswered_check_opens_no_sheet() {
+    for (reply, title) in [
+        (
+            Some(r#"{"ok":true,"data":{"ok":false,"gate":"signature","reason":"bad signature"}}"#),
+            "This plugin cannot be installed",
+        ),
+        // No `signed` fact: not an answer the sheet can be built from.
+        (
+            Some(
+                r#"{"ok":true,"data":{"ok":true,"id":"x","name":"X","version":"1","permissions":[],"sha256":"a"}}"#,
+            ),
+            "The plugin was not checked",
+        ),
+        (None, "The plugin was not checked"),
+    ] {
+        let e = FakeEngine::with_list(reply!("list_offered.json"));
+        if let Some(r) = reply {
+            e.on(Method::Post, "/api/plugins/inspect-file", r);
+        }
+        let h = picking(e.clone());
+        assert_eq!(last_toast(&h).title, title);
+        assert!(!has(&h, "Install"), "no review sheet for {reply:?}");
+        assert_eq!(
+            e.posts_to("/api/plugins/install-file"),
+            Vec::<String>::new()
+        );
+    }
+}
+
+#[test]
+fn a_list_that_does_not_come_is_not_an_empty_list() {
+    let e = FakeEngine::default();
+    let mut h = rig(e, "lucid-dark", TALL);
+    press(&mut h, "Installed");
+    assert!(has(
+        &h,
+        "Could not read the installed plugins. The install service did not answer."
+    ));
+    assert!(!has(&h, "No plugins are installed yet."));
 }

@@ -11,6 +11,7 @@
 // sidecar are present; otherwise the interview advances but NOTHING unscanned is ever stored (inv #3/#5).
 
 import { join } from "node:path";
+import { mustOwn } from "./engine_owners.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { TrainerStore, type AddUnitInput, type KnowledgeUnitRow } from "../harness/trainer/store.ts";
 import { WMO_OBJECTIVES, WMO_PACK_ID } from "../harness/trainer/wmo_pack.ts";
@@ -27,7 +28,7 @@ function activeRole(): ActiveRole | null {
   try { const j = JSON.parse(readFileSync(join(personalBaseDir(), "trainer-active.json"), "utf8")) as Partial<ActiveRole>; if (typeof j.packId === "string" && j.packId) return { packId: j.packId, label: typeof j.label === "string" ? j.label : j.packId }; } catch { /* none yet -> role selection */ }
   return null;
 }
-function setActiveRole(r: ActiveRole): void { try { writeFileSync(join(personalBaseDir(), "trainer-active.json"), JSON.stringify(r)); } catch { /* best-effort */ } }
+function setActiveRole(r: ActiveRole): void { try { mustOwn("extras"); writeFileSync(join(personalBaseDir(), "trainer-active.json"), JSON.stringify(r)); } catch { /* best-effort */ } }
 
 interface SeedUnit { objectiveId: string; kind: AddUnitInput["kind"]; title: string; steps?: string[]; trigger?: string; resolution?: string }
 // Authored confirmed reference units for the WMO SAMPLE pack only, seeded exclusively by useDemoPack() so

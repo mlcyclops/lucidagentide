@@ -9,6 +9,7 @@ use lucid_ui_kit::widgets::CommandPalette;
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
+use super::memory::figures::pretty_model;
 use crate::areas::context_meter::{GateBlocked, LiveUsage};
 use crate::areas::providers::model_info::model_ctx;
 use crate::areas::providers::picker::{
@@ -83,8 +84,10 @@ pub(super) struct Frame {
     model: Fetch,
     /// The model config of the last launch, or the one last kept.
     kept_model: Option<ModelConfig>,
-    memory: Fetch,
+    pub(super) memory: Fetch,
     pub(super) security: Fetch,
+    /// Counts the refresh beats, for a panel that reads more on the same one.
+    beat: u64,
     /// Read off the replies when they land, not every frame: the model's id and its name on the
     /// chip, and what waits in the Security panel (`#railBadge`).
     chip: (String, String),
@@ -131,6 +134,7 @@ impl Default for Frame {
             kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
+            beat: 0,
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
@@ -256,6 +260,7 @@ impl Frame {
             if seen.due(ui, self.last_poll, every) {
                 self.last_poll = Some(now);
                 self.owed.dashboards = true;
+                self.beat += 1;
             }
             if self.owed.dashboards && !self.memory.pending() && !self.security.pending() {
                 self.owed.dashboards = false;
@@ -348,6 +353,41 @@ impl Frame {
         (&self.chip.0, &self.chip.1)
     }
 
+    /// Which refresh beat the figures are from.
+    pub(super) fn beat(&self) -> u64 {
+        self.beat
+    }
+
+    /// The name of the model `value` (`modelLabel`), or its id while the list does not have it.
+    pub(super) fn model_label(&self, value: &str) -> String {
+        let listed = data(&self.model)
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().find(|c| c["id"] == "model"))
+            .and_then(|m| m["options"].as_array())
+            .and_then(|o| o.iter().find(|o| o["value"] == value))
+            .and_then(|o| o["name"].as_str());
+        let kept = self
+            .kept_model
+            .iter()
+            .flat_map(|m| &m.options)
+            .find(|o| o.value == value)
+            .map(|o| o.name.as_str());
+        listed
+            .or(kept)
+            .map_or_else(|| pretty_model(value), clean_model_name)
+            .to_owned()
+    }
+
+    /// Puts freshly read budgets into the memory snapshot (`state.memory.budgets = budgets`). A
+    /// snapshot already on its way still lands.
+    pub(super) fn set_budgets(&mut self, budgets: Value) {
+        self.memory.amend(|v| {
+            if let Some(d) = v.get_mut("data").and_then(Value::as_object_mut) {
+                d.insert("budgets".to_owned(), budgets);
+            }
+        });
+    }
+
     /// The metric tiles of the collapsed inspector (`renderMetricsRail`).
     pub(super) fn tiles(&self) -> Vec<Tile> {
         let session = data(&self.memory).and_then(|d| d.get("session"));
@@ -416,13 +456,15 @@ impl Frame {
         }
         match event {
             // Another session's figures, or a finished turn: read again now.
-            ShellEvent::SessionOpened { .. } | ShellEvent::SessionReset => {
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => {
                 self.live = None;
                 self.memory = Fetch::new("/api/memory");
                 self.refresh_now();
             }
-            // omp may have moved to another model by itself; another folder starts another session.
-            ShellEvent::TurnEnded | ShellEvent::WorkspaceOpened(_) => self.refresh_now(),
+            // omp may have moved to another model by itself.
+            ShellEvent::TurnEnded => self.refresh_now(),
             _ => {}
         }
     }
@@ -458,7 +500,7 @@ fn again(read: &mut Fetch, ctx: &AreaCtx<'_>) {
 /// The selected model's id, and its name on the chip (`modelLabel`).
 fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
     let config = match read.state() {
-        Load::Failed(_) => fallback_models(),
+        Load::Failed(_) => kept.cloned().unwrap_or_else(fallback_models),
         _ => data(read)
             .map(ModelConfig::from_json)
             .or_else(|| kept.cloned())
@@ -560,6 +602,27 @@ mod tests {
         assert!(!again.sidebar.open);
         assert_eq!(again.sidebar.width, 300.0);
         assert_eq!(again.zoom(), 1.1);
+    }
+
+    #[test]
+    fn another_folder_drops_the_running_turns_figure() {
+        let mut f = Frame::default();
+        f.on_event(&ShellEvent::of(LiveUsage::new(420_000.0, 1_000_000.0)));
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
+        assert!(!f.context_is_live(), "it was the old folder's session");
+    }
+
+    #[test]
+    fn another_folder_starts_the_context_figure_over() {
+        let mut f = Frame {
+            live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),
+            ..Frame::default()
+        };
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/w/other".into()));
+        assert!(!f.context_is_live());
+        assert_eq!(f.context_fill(), None);
     }
 
     #[test]

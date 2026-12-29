@@ -55,14 +55,21 @@ impl Program {
     fn start_told(data: &Path, line: &str, env: &[(&str, &str)]) -> Self {
         let watch = repo().join("desktop");
         let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
-        Self::spawn(free_port(), data, data, &engine, env, Some(line)).read()
+        Self::spawn(free_port(), data, data, &engine, env, Some(line), &[]).read()
+    }
+
+    /// One the app starts, with `args` before the engine's folder.
+    fn start_told_with(data: &Path, line: &str, env: &[(&str, &str)], args: &[&str]) -> Self {
+        let watch = repo().join("desktop");
+        let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
+        Self::spawn(free_port(), data, data, &engine, env, Some(line), args).read()
     }
 
     /// One on this port. Its engine runs in a folder that is there, which `data` need not be.
     fn start_on(port: u16, data: &Path, line: Option<&str>, env: &[(&str, &str)]) -> Self {
         let (watch, folder) = (repo().join("desktop"), std::env::temp_dir());
         let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
-        Self::spawn(port, data, &folder, &engine, env, line).read()
+        Self::spawn(port, data, &folder, &engine, env, line, &[]).read()
     }
 
     fn start_with(data: &Path, folder: &Path, engine: &[&str], env: &[(&str, &str)]) -> Self {
@@ -78,7 +85,7 @@ impl Program {
 
     /// With pipes for its output that nobody reads.
     fn start_unread(data: &Path, folder: &Path, engine: &[&str], env: &[(&str, &str)]) -> Self {
-        Self::spawn(free_port(), data, folder, engine, env, None)
+        Self::spawn(free_port(), data, folder, engine, env, None, &[])
     }
 
     fn spawn(
@@ -88,6 +95,7 @@ impl Program {
         engine: &[&str],
         env: &[(&str, &str)],
         line: Option<&str>,
+        args: &[&str],
     ) -> Self {
         common::limit_run();
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
@@ -112,7 +120,9 @@ impl Program {
                 .stdin(Stdio::piped());
         }
         child
-            .args(["--port", &addr.port().to_string(), "--engine-folder"])
+            .args(["--port", &addr.port().to_string()])
+            .args(args)
+            .arg("--engine-folder")
             .arg(folder)
             .arg("--")
             .args(engine)
@@ -381,6 +391,41 @@ async fn the_engine_runs_in_its_own_folder() {
     assert_ne!(cwd, real(&own), "not the folder the front door runs in");
 }
 
+/// The group `bundled` comes from `desktop/` in the engine's folder, for the UI token of the start line.
+#[tokio::test]
+async fn the_guides_come_from_the_desktop_folder_of_the_engine() {
+    let (data, install) = (Folder::new(), Folder::new());
+    let guide = install.0.join("desktop/renderer/guides/openai_plans.html");
+    std::fs::create_dir_all(guide.parent().expect("a folder")).expect("a folder");
+    std::fs::write(&guide, "guide").expect("written");
+    let watch = repo().join("desktop");
+    let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
+    let program = Program::spawn(
+        free_port(),
+        &data.0,
+        &install.0,
+        &engine,
+        &[],
+        Some(LINE),
+        &[],
+    )
+    .read();
+    program.until_up().await;
+    let mut client = Conn::open(program.addr).await;
+    let ask = |token: &str| {
+        format!(
+            "GET /api/guides HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {token}\r\n\r\n",
+            program.addr
+        )
+    };
+    let (code, _, body) = client.ask(ask("SECRET-main-token-of-this-start-0")).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(code, 200, "{body}");
+    let path = body["data"]["openai"].as_str().expect("the guide");
+    assert_eq!(Path::new(path), guide);
+    assert_eq!(client.ask(ask("SECRET-header")).await.0, 403);
+}
+
 #[tokio::test]
 async fn the_engine_ends_with_a_killed_front_door_and_the_next_one_waits_for_that() {
     let data = Folder::new();
@@ -593,6 +638,19 @@ async fn an_engine_without_the_nonce_or_the_secret_of_its_start_gets_nothing() {
 }
 
 #[tokio::test]
+async fn an_engine_that_does_not_hold_its_groups_gets_nothing() {
+    let data = Folder::new();
+    let _held = lucid_base::common_lock::group_lock(&data.0, "center", Duration::ZERO)
+        .expect("a lock")
+        .expect("free");
+    let program = Program::start(&data.0, &[("TEST_NO_LOCKS", "1")]);
+    let (body, _) = program
+        .until(|code, error| code == 200 || error.contains("from different releases"))
+        .await;
+    assert_eq!(body["code"], "engine_down", "{body}");
+}
+
+#[tokio::test]
 async fn an_engine_that_cannot_start_is_named_as_the_reason() {
     let data = Folder::new();
     let program = Program::start_with(&data.0, &data.0, &["lucid-no-such-program"], &[]);
@@ -722,7 +780,20 @@ async fn an_app_is_told_when_the_first_start_fails() {
     let mut program = Program::start_told(&data.0, LINE, &[("TEST_FAIL", "1")]);
     let (code, log) = gives_up(&mut program).await;
     assert_eq!(code, Some(1), "{log}");
-    assert!(log.contains("a reason of its own"), "{log}");
+    // What the engine wrote is on the standard output, and the standard error holds the front door's own lines only.
+    let said = "a reason of its own";
+    let out = soon("the engine's line", async {
+        loop {
+            let out = String::from_utf8_lossy(&program.out.lock().await).into_owned();
+            if out.contains(said) {
+                return out;
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert!(!log.contains(said), "{out}\n{log}");
+    assert!(log.lines().all(|l| l.starts_with("[front-door] ")), "{log}");
     assert!(
         log.contains("cannot start: it ended with") && log.contains('3'),
         "{log}"
@@ -960,4 +1031,79 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
         }
         let _ = program.child.kill().await;
     }
+}
+
+/// A whisper-server it started ends with it. The server is a stand-in on a free port, so nothing that runs here is reaped.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_whisper_server_it_started_ends_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let data = Folder::new();
+    let whisper = data.0.join("home/.omp/whisper");
+    std::fs::create_dir_all(&whisper).expect("made");
+    std::fs::write(whisper.join("ggml-tiny.en.bin"), "w").expect("written");
+    let (script, pid_file) = (data.0.join("server.ts"), data.0.join("server.pid"));
+    std::fs::write(
+        &script,
+        r#"const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+           Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json({ status: "ok" }) });"#,
+    )
+    .expect("written");
+    let server = data.0.join("whisper-server");
+    std::fs::write(
+        &server,
+        format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec bun '{}' \"$@\"\n",
+            pid_file.display(),
+            script.display()
+        ),
+    )
+    .expect("written");
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755))
+        .expect("made runnable");
+    let owners = data.0.join("owners.json");
+    std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
+    let port = free_port().to_string();
+    let env = [
+        ("LUCID_WHISPER_BIN", server.to_str().expect("UTF-8")),
+        ("LUCID_WHISPER_PORT", port.as_str()),
+    ];
+    let mut program = Program::start_told_with(
+        &data.0,
+        LINE,
+        &env,
+        &["--owners", owners.to_str().expect("UTF-8")],
+    );
+    program.until_up().await;
+    let mut client = connect_when_up(program.addr).await;
+    let (code, _, body) = soon(
+        "the start",
+        client.ask(format!(
+            "POST /api/whisper/start HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\
+             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+            program.addr
+        )),
+    )
+    .await;
+    let answer: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!((code, &answer["ok"]), (200, &Value::Bool(true)), "{answer}");
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .expect("the server says its process id")
+        .trim()
+        .parse()
+        .expect("a number");
+    let alive = || {
+        rustix::process::test_kill_process(
+            rustix::process::Pid::from_raw(pid).expect("a process id"),
+        )
+        .is_ok()
+    };
+    assert!(alive(), "the server runs");
+    program.stop().await;
+    soon("the end of the server", async {
+        while alive() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
 }

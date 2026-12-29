@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use lucid_base::short_folder::ShortFolder;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proof::{CHALLENGE_HEADER, Secret};
@@ -202,6 +203,14 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const last = process.env.LUCID_DATA_ROOT + "/last-pid";
 const beside = existsSync(last) && alive(Number(readFileSync(last, "utf8")));
 writeFileSync(last, String(process.pid));
+// An engine of a release that knows no owners takes no locks.
+let owns = null;
+if (!process.env.TEST_NO_LOCKS) {
+  const owners = await import(process.argv.at(-1) + "/engine_owners.ts");
+  owners.takeOwners(line.owners, owners.readOwnerTable(process.argv.at(-1) + "/.."));
+  await owners.takeGroups(process.env.LUCID_DATA_ROOT, line.publicPort, 5000);
+  owns = owners.takenGroups();
+}
 const watch = parentWatchConfig(process.env, process.pid);
 const timer = setInterval(() => {
   if (parentAlive(watch.pid, (pid) => process.kill(pid, 0))) return;
@@ -222,8 +231,9 @@ Bun.serve({ unix: engineSocket, fetch(req) {
   if (req.headers.get("host") !== "127.0.0.1:" + publicPort) return new Response("forbidden", { status: 403 });
   const path = new URL(req.url).pathname;
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE,
-    proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
+    owns, proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
   if (path === "/die") process.exit(7);
+  if (path === "/say") { console.error("a line of its own\n[front-door] the TypeScript engine z"); return Response.json({}); }
   if (path === "/count") { // Every request that arrives is written down before it is answered.
     appendFileSync(process.env.LUCID_DATA_ROOT + "/arrived", new URL(req.url).search + "\n");
     return Bun.sleep(5).then(() => Response.json({ pid: process.pid }));
@@ -262,23 +272,19 @@ pub(crate) fn is_free(port: u16) -> bool {
     std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
-/// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and is
-/// short: on macOS the folder for temporary files takes half of what a socket file's path may have.
-pub(crate) struct Folder(pub(crate) PathBuf);
+/// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and its
+/// path is short: the folder for temporary files can take all that a socket file's path may have.
+pub(crate) struct Folder(
+    pub(crate) PathBuf,
+    #[expect(dead_code, reason = "removes it")] ShortFolder,
+);
 
 impl Folder {
     pub(crate) fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("té{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("a temporary folder");
-        Self(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let short = ShortFolder::new().expect("a temporary folder");
+        let path = short.path().join("té");
+        std::fs::create_dir(&path).expect("a temporary folder");
+        Self(path, short)
     }
 }
 
@@ -464,12 +470,23 @@ pub(crate) struct Door {
 }
 
 pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits) -> Door {
+    door_with(engine, owners, limits, |door| door).await
+}
+
+/// A front door in this process, made ready by `ready`.
+pub(crate) async fn door_with(
+    engine: EngineState,
+    owners: OwnerTable,
+    limits: Limits,
+    ready: impl FnOnce(FrontDoor) -> FrontDoor,
+) -> Door {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (engine, state) = watch::channel(engine);
-    tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
+    let (_, owners) = watch::channel(owners);
+    tokio::spawn(ready(FrontDoor::new(addr.port(), state, owners, limits)).serve(listener));
     Door {
         addr,
         host: addr.to_string(),

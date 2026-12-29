@@ -759,9 +759,21 @@ pub fn exec_store() -> ExecStore {
     )
 }
 
-/// Persists the user's choice (`recordExec`).
+/// Held by [`update_exec`] from its load to its write.
+static ONE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Changes the store at `path`: it is loaded, changed by `change` and saved as one step within this process, or two
+/// changes at once each drop the other's. Every change of the file goes through here. Another process is not kept out.
+pub fn update_exec(path: &Path, change: impl FnOnce(&ExecStore) -> ExecStore) {
+    let _one = ONE_CHANGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    save_exec(path, &change(&load_exec(path)));
+}
+
+/// Persists the user's choice (`recordExec`) with [`update_exec`].
 pub fn record_exec(cls: &ExecClass, choice: ExecChoice) {
     if let Some(path) = default_exec_path() {
-        save_exec(&path, &apply_exec_choice(&load_exec(&path), cls, choice));
+        update_exec(&path, |store| apply_exec_choice(store, cls, choice));
     }
 }
