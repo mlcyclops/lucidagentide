@@ -404,8 +404,14 @@ fn a_load_during_publishes_gives_one_publish_whole() {
     let publisher = LocalRegistryPublisher::new(dir.0.clone());
     assert!(publisher.publish(&both[0]).ok);
     let (mut broken, mut loads) = (0, 0);
+    // By time, not by count: a publish waits for the disk, on a Mac so long that 1500 rounds took half an hour.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
     std::thread::scope(|s| {
-        let writer = s.spawn(|| (0..1500).all(|_| both.iter().all(|a| publisher.publish(a).ok)));
+        let writer = s.spawn(|| {
+            (0..1500)
+                .take_while(|_| std::time::Instant::now() < end)
+                .all(|_| both.iter().all(|a| publisher.publish(a).ok))
+        });
         while !writer.is_finished() {
             let whole = load_from_local_registry("t", None, &dir.0).is_some_and(|l| {
                 l.resources.len() == 4 && l.resources.iter().all(|r| r.content == l.content)

@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { ACPClient, type HeldIO } from "./acp.ts";
 import { FleetLaneManager } from "./fleet_lanes.ts";
-import { endHolderProcess, HolderLink, HolderPool, holderBinary, holderProcessAlive, holderProof, MAX_FRAME, processStartId, socketFolderProblem } from "./lane_holder.ts";
+import { endHolderProcess, heldLaneAlive, heldSessionIn, HolderLink, HolderPool, holderBinary, holderProcessAlive, holderProof, MAX_FRAME, processStartId, socketFolderProblem } from "./lane_holder.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 
 const FAKE = join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_acp_agent.ts");
@@ -307,6 +307,32 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(await again.kill()).toBe(true);
   }, TIMEOUT);
 
+  // An engine restart right after a prompt: the old client has let go, the new one attaches before the holder has
+  // read everything the old one sent. Before the fix those frames were dropped, and the turn never ended.
+  test.skipIf(process.platform === "win32")("what a client sent before it let go reaches the agent, though the next client attaches before the holder read it", async () => {
+    const pool = holderFolder();
+    const go = join(temp("go"), "go");
+    // The agent reads stdin only once the go file exists: the first line fills the pipe, so the holder is still
+    // writing it, and has not read the second, when the next client attaches.
+    const h = await pool.launch("lane-0d0c0b0a", "sh", ["-c", 'while [ ! -e "$0" ]; do sleep 0.02; done; exec cat', go], temp("ws"), { ...process.env });
+    h.link.resume();
+    h.link.write(`${"x".repeat(1 << 20)}\n`);
+    h.link.write("the prompt\n");
+    h.link.detach();
+    const next = HolderLink.connect(h.endpoint, h.token, 0);
+    await Bun.sleep(300); // nothing to observe: time for the holder to take the next client, if it would not wait
+    writeFileSync(go, "");
+    const again = await next;
+    try {
+      let out = "";
+      again.onStdout = (chunk) => { out += chunk.toString(); };
+      again.resume();
+      await until(() => out.endsWith("the prompt\n"), "the line sent before the detach to reach the agent", 200);
+    } finally {
+      await again.kill();
+    }
+  }, TIMEOUT);
+
   test("kill() on a link the holder already closed sends the KILL on a new connection; with no holder left it is not confirmed", async () => {
     const pool = holderFolder();
     const h = await pool.launch("lane-0e0d0c0b", "bun", [FAKE], temp("ws"), { ...process.env });
@@ -462,6 +488,33 @@ describe("LH-07: the last-resort kill signals only the processes the holder repo
     await p.exited;
     expect(processStartId(p.pid)).toBeNull();
   });
+});
+
+// Windows records no start time for the agent, and the holder's job object ends it with the holder.
+test.each([["linux", true], ["win32", false]] as const)("on %s, a record of an ended holder whose agent pid some process has is alive: %p", async (platform, alive) => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-held-alive-"));
+  const ended = Bun.spawn([process.execPath, "-e", ""]);
+  await ended.exited;
+  try {
+    writeFileSync(join(dir, "lane-a.lane.json"), JSON.stringify({ pid: ended.pid, start: null, childPid: process.pid, childStart: null }));
+    expect(heldLaneAlive(dir, "lane-a", platform)).toBe(alive);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a held lane's session is found only in a readable record whose holder runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-held-session-"));
+  const ended = Bun.spawn([process.execPath, "-e", ""]);
+  await ended.exited;
+  try {
+    const record = (lane: string, pid: number, sessionId: string) => writeFileSync(join(dir, `${lane}.lane.json`), JSON.stringify({ pid, start: null, childPid: 0, childStart: null, sessionId }));
+    record("lane-a", ended.pid, "session-ended");
+    writeFileSync(join(dir, "lane-b.lane.json"), "{");
+    writeFileSync(join(dir, "lane-c.lane.json"), "null");
+    record("lane-d", process.pid, "session-running");
+    expect(heldSessionIn(dir, new Set(["session-running"]))).toBe(true);
+    expect(heldSessionIn(dir, new Set(["session-ended", "session-other"]))).toBe(false);
+    expect(heldSessionIn(join(dir, "absent"), new Set(["session-running"]))).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 describe("handshake v2: whoever answers on the endpoint must prove it holds the token", () => {

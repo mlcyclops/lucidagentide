@@ -37,6 +37,7 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -243,6 +244,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
+            let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+            let incidents = Incidents::new(&group.home, data_root, told.main_token.clone());
             let voice = Arc::new(Voice::new(voice::Config::new(
                 group.home.clone(),
                 &command.folder,
@@ -252,7 +255,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             _whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
-                .with_voice(voice);
+                .with_voice(voice)
+                .with_incidents(Arc::new(incidents));
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));

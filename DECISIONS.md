@@ -30827,3 +30827,107 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Consequences.** Bun keeps shipping for omp, the launcher and the kept pages. The TypeScript engine runs until the last group flips, then starts only for kept pages (ADR-R010 b). The `agent` group is created in the first pull request after `master` with PR #1301 is merged into staging, since `tools/engine_owners.ts` checks the table against the source.
 
 Relates to ADR-R001 amendment 3, ADR-R008, ADR-R010, ADR-0544, ADR-0724, ADR-0789, ADR-0868.
+
+## ADR-R012 -- The terminal launcher `lucid` is ported to Rust; ADR-R010 item 4 is replaced (2026-12-27)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-27), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** Alexander Blackwell uses LUCID from a terminal only and asked on 2026-12-25 and 2026-12-26 for that program to be Rust. ADR-R010 item 4 kept `harness/launcher/` with today's code, and ADR-R011 point 2 starts omp through it. `bin/lucid` is a Bun-compiled build of `harness/launcher/lucid_acp.ts`. That file never runs omp in its own process: it checks the scanner and the gate file, builds an argv, wraps it in the sandbox and spawns omp with the terminal's standard streams (`lucid_acp.ts:346`). LUCID's hooks and tools are `.ts` files omp loads by absolute path (`harness/launcher/omp_start.ts:42-60`).
+
+**Decision.**
+1. **The launcher is ported.** A crate `native/crates/lucid-cli/` builds the program `lucid`, which takes the place of `bin/lucid` on Linux and macOS. Windows keeps today's program until someone ports the AppContainer wrap.
+2. **omp stays a child process, started with the same argv and environment.** For every mode a test compares what the Rust program hands omp with golden files written by the TypeScript launcher at the same commit. LUCID's hooks and tools stay TypeScript and on disk beside the program (ADR-R010 item 3 holds), so the gate stays a `pre` hook inside omp and invariants 1 and 4 hold as written.
+3. **The prompt bytes do not change.** The appended policy and the `--config` overlays (`cache_config.yml` and the others) are byte-equal to today's; nothing per session or per host is added before the cache breakpoint. The policy text is copied into the crate, and a test reads `harness/prompt/assembler.ts` and fails when the copy differs.
+4. **Ported:** the session (bare `lucid`), `acp`, `--mode rpc`, `check`, `stats` (on `lucid_features::session_metrics`), `job wake`, the help text; the scanner preflight; the sandbox wrap (bubblewrap, Seatbelt) with today's rules; the mediated egress proxy, unattended by default; the attach to an engine (`POST` and `DELETE /api/tui/attach`) and the start of a headless engine when none answers or the route is missing.
+5. **Passed on to Bun, unchanged:** `browser-relay native-host` (omp's native host runs inside the launcher's Bun process and re-enters the launcher file), `agent-firewall` (it runs the gate and prompt assembly in process, both "Moves last"), `kb` (DuckDB through `tools/kb_cli.ts`) and `herd` (the plugin manifest check has no Rust port). The Rust program starts `harness/launcher/lucid_acp.ts` on Bun for these four and returns its exit code.
+6. **The scanner preflight asks the Python sidecar.** ADR-R008 has the Rust scanner run beside the Python one, which decides, and the gate inside omp uses the Python one. A preflight on another scanner could pass while the session's gate fails. The preflight moves to `native/lucid-scanner` in the change that makes that scanner decide for the gate.
+7. **No Bun, no start.** The TypeScript launcher falls back to the Bun it runs on. The Rust program has none: without `LUCID_BUN_BIN`, a bundled runtime or `bun` on `PATH` it refuses with a line that says so, and it never starts itself as the engine.
+8. **The egress proxy follows this branch's rules.** `lucid-policy`'s proxy follows the rules of an older commit (`native/crates/lucid-policy/PORTING.md`). It is brought to the rules of `harness/runs/egress_proxy.ts` and `desktop/egress_policy.ts` at this branch, with their tests, before the session and `acp` stop going through the TypeScript launcher.
+9. **Order.** A skeleton lands first in which every mode is passed on to the TypeScript launcher, so the program is complete from its first merge. Each later slice (arguments and policy, start folder and omp launch, preflight, sandbox, engine attach, egress rules) is a library module with the TypeScript tests of its source ported first; the last slice joins them and removes the passing on for the modes of point 4.
+
+10. **Names.** The program is "the lucid CLI"; the word TUI is no longer used for it (Alexander Blackwell, 2026-12-27). Bare `lucid` is the session. Its explicit spelling is `lucid session`: recommended because it names what starts and reads well before omp's own arguments (`lucid session -p "..."`). The old subcommand word stays accepted and undocumented until the callers outside this repository are moved, then a follow-up pull request removes it. No crate, module, type, function, file, test or new environment variable of the Rust program carries the old word. The TypeScript files this port deletes are not renamed. What survives is renamed in the slice that ports it, both ends in one pull request:
+
+| Today | New name | Slice |
+| --- | --- | --- |
+| `POST` and `DELETE /api/tui/attach` (engine route, `docs/parity/engine-owners.json`, `desktop/dev.ts`) | `/api/cli/attach`; the engine answers both paths until the TypeScript launcher is gone | E |
+| `desktop/tui_attach.ts`, `tui_attach_route.test.ts`, `tuiClients`, `TuiClients`, `tuiAttachRequestOk`, `TUI_DROPPED_ENV` (engine side) | `cli_attach.ts`, `cli_attach_route.test.ts`, `cliClients`, `CliClients`, `cliAttachRequestOk`, `CLI_DROPPED_ENV` | E |
+| `tuiMasterSession` in `desktop/master_extensions.ts` | `cliMasterSession` | A |
+| the client id `tui-<random>` (`LUCID_INTERJECT_TARGET`) | `cli-<random>` | E |
+| `LUCID_TUI_ENGINE` (off switch for the attach) | `LUCID_CLI_ENGINE`; the old name is read too until the callers are moved | E |
+| `LUCID_TUI_SPAWNED` (set for the engine the program starts) | `LUCID_CLI_SPAWNED`, engine and program in one change | E |
+| `harness/omp/lucid_tui.config.yml` | `harness/omp/lucid_cli.config.yml` | A |
+| the stderr prefix `[lucid tui]` | `[lucid]` | F |
+| `make demo-P-TUI.1`, `desktop/scripts/demo_p_tui_1.ts`, `demo_p_tui_1_cache.ts`, `LUCID_TUI_CACHE_DEMO` | `make demo-P-CLI.1`, `demo_p_cli_1.ts`, `demo_p_cli_1_cache.ts`, `LUCID_CLI_CACHE_DEMO`; the old make target stays as an alias for one release | F |
+| "lucid tui" in `docs/` and in ADR-0868 | "lucid in a terminal" in `docs/`; ADRs already written keep their text, as a record | F |
+
+The increment ids `P-TUI.0` to `P-TUI.6` in `PROGRESS.md` and earlier ADRs are history and stay.
+
+**What this replaces.**
+- ADR-R010 item 4 for `lucid_acp.ts`, `omp_start.ts`, `tui_attach.ts`, `job_cli.ts`, `launch_env.ts` and the data root of `herd_cli.ts`. The hub files (`hub_*.ts`) stay unported: the hub was removed (ADR-0803), and only its engine lookup is used, which `lucid-models` already has.
+- ADR-R011 point 2 where it names `bun harness/launcher/lucid_acp.ts`: the Rust engine starts omp with the argv rules of `lucid-cli` once they are merged. The argv, the extension list and `MASTER_ENGINE_ENV` are unchanged.
+- ADR-R011 point 6: the terminal that attaches is the Rust program. The route and its checks are unchanged.
+
+**Unchanged.** Every invariant of `AGENTS.md`. omp is not ported and not forked. `/api/tui/attach` is answered by the TypeScript engine until the group `agent` flips (ADR-R011 point 5).
+
+**Consequences.** Bun, `node_modules`, `harness/omp/` and the scanner sidecar keep shipping beside the program. The Rust package stops asserting that it ships no launcher (`native/xtask/src/package.rs`). The demo of the terminal session (`desktop/scripts/demo_p_tui_1.ts`) gets a switch that names the launcher program.
+
+Relates to ADR-R008, ADR-R010, ADR-R011, ADR-0150, ADR-0724, ADR-0803, ADR-0868.
+
+## ADR-R013 -- A contained session has an omp daemon of its own (2026-12-28)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-28), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** omp 19 runs what outlives one tool call in a daemon: services started by name, the completion and notify lines of those services, language servers, tool servers (MCP), the shared browser, the small-model workers, the file-touch channel of shell commands, session leases and the messages between omp instances. A client finds it through a folder: `OMP_DAEMON_DIR`, else `run/daemon` below omp's folder in the home folder, which holds the socket and the token a client has to show. The first omp that needs the daemon starts it, detached, and it serves every omp that can read the folder. Background jobs of the shell (`cmd &`), subagents and evaluation cells run in the omp process and need no daemon.
+
+**Decision.**
+1. The sandbox plan covers the daemon folders, in both launchers and for every session the engine contains with bubblewrap or Seatbelt. The plan does it, so no caller can leave it out. Covered are the run folders below every root omp can have: `~/.omp` with its profiles, `PI_CONFIG_DIR` with its profiles, `XDG_STATE_HOME/omp` and `~/.local/state/omp` when they are there, whether the environment or one of omp's env files names them, at every name a mount of the plan shows them under. These folders have fixed names, and a start is refused where one is a link to a folder of another name, so a cover never lies on anything else. `OMP_DAEMON_DIR` can name any folder: one outside these places can be neither hidden safely nor left open, so a contained start is refused, with a sentence that names the value. Each backend has one list of the folders it covers, and the plan, the preparation on disk and these refusals all read that list: a folder is accepted only where the plan covers it.
+2. Linux: an empty folder in memory lies over `run/daemon`, `run/daemons` (the browser's profile, also those of omp profiles) and `run/collab-hosts` (shared sessions) for the length of the session. omp starts a daemon there as it always does, inside the session's sandbox. The folders above are mounts of their own, so they keep their names. The session gets a user namespace of its own wherever the host allows one, also with a set-uid bubblewrap.
+3. macOS has no mounts. The profile denies reading, writing and connecting to the daemon folder and to the folders of other sessions, and the launcher makes a folder for this start (`~/.omp/run/contained/<pid>-<random>`, mode 0700) that `OMP_DAEMON_DIR` names. A later start removes one that is a week old and whose launcher has ended.
+4. `OMP_DAEMON_DIR` always names the covered folder (or the session's own) and `OMP_DAEMON_TCP` is a blank: omp fills an empty variable from the env files, these it keeps. Without a folder of its own a session on macOS has no daemon, and omp refuses a service with its own sentence. On Linux a start whose mount cannot be made does not start; the launchers name the folder of omp that is missing.
+5. Windows keeps ADR-0825 item 1: `~/.omp/run/daemon-contained`, one folder for the contained sessions of the user.
+
+**What changes for a user.** Services, `proc://`, `wait`, notify lines and the headless browser work as before inside one session. These no longer cross from one contained session to another, or to an omp outside:
+- `omp ps` in another terminal does not list a contained session's services.
+- A service with `launch.persist`, or one left by `-p`, `acp` or `--mode rpc`, runs on after the session, contained as before and without the session's proxy. It ends by its process id.
+- `agent://peers` shows only instances of the same session.
+- omp's check that a session file is open in another omp sees only the same session: the same session resumed twice at once is not refused.
+- omp's shared limit on parallel requests to one local model counts one session.
+- A language server or tool server runs once per session, and what omp's daemon keeps in its folder starts empty. A daemon with a folder named by variable leaves two hourly clean-ups (CPU samples, judgment cache) to the user's own.
+- On macOS the browser profile is still one per project, so the second session that opens the browser in the same project gets omp's sentence that the profile is in use.
+- With `OMP_DAEMON_DIR` set to a place of one's own, contained sessions do not start until it is removed.
+- On Linux a browser window (not headless) has no display inside the sandbox.
+
+**Rejected.** Refusing services in contained sessions: agents depend on them. Laying an empty folder over any place `OMP_DAEMON_DIR` names: it could be a folder the session or its checks need. Covering only the daemon's token there: a token made after the start, or a socket put in the place of the daemon's, would still get in. Refusing a home folder where `~/.omp` is a link: people keep it in a dotfiles folder. One daemon shared by all contained sessions: a session would reach what another one started. A process namespace per session: omp and LUCID compare process ids across sessions. Passing only `OMP_DAEMON_DIR`: the shared folder would stay readable.
+
+**Checks.** `harness/runs/sandbox_omp_daemon.test.ts` runs a real omp in a real bubblewrap; `native/crates/lucid-cli/tests/sandbox_bwrap.rs` runs the Rust plan; the differential test compares the plans byte by byte. `ompDaemonFolders` is compared with omp's own functions, so an omp that moves the folder fails a test.
+
+Relates to ADR-0157, ADR-0166, ADR-0168, ADR-0825, ADR-R012.
+
+## ADR-R014 -- The engine's token files lie in one folder of their own, `~/.lucid-engine`, that no contained session reaches (2026-12-28)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-28), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** An engine publishes `engine-discovery-<port>.json` with its port, its nonce and the UI token (ADR-0419), and `engine-nonce-<port>.json` without the token (ADR-0503). A user has several data folders: the desktop app's, one per instance, `~/.omp`. Every client had to know them all to find the files. A sandbox plan is made once, at the start of a session, and is simplest with one folder that exists before every start.
+
+**Decision.**
+1. **One folder.** Every engine of the user publishes both files in `~/.lucid-engine/<key>/`, on Linux, macOS and Windows alike. `~/.lucid-engine` has mode 0700, the token file 0600. It lies directly in the home folder, which a sandbox mounts whole, so there is no folder on the way that a session could rename. `LUCID_DISCOVERY_NONCE_DIR` still names another place for the nonce record.
+2. **The key** is the first 16 hex digits of the SHA-256 of the data folder's real path (`/` for `\` on Windows, lower case on Windows and macOS). It keeps what the data folder told before: which install an engine belongs to. The clients search the same data folders in the same order as before, each through its key. A test holds TypeScript and Rust to the same keys.
+3. **Every contained start covers the folder.** Before a bubblewrap or Seatbelt start the program that builds the plan makes `~/.lucid-engine`. bubblewrap mounts an empty read-only folder over it, at every name a mount of the plan shows it under. Seatbelt denies every file operation on it. On Windows a container is given folders one by one, and a start whose workspace or granted folder is, holds or lies in `~/.lucid-engine` is refused. When the folder cannot be made, or something else has its name, the contained start is refused with a sentence. This holds for the lucid CLI in both languages and for every agent the engine starts in a sandbox; an agent whose start is refused for this folder is not started. Where nothing contains a session, nothing is covered, and the start says so as before. On Windows the user is the folder's only entry, with inheritance off, and it cannot be given to the sandbox as a user's folder.
+4. **The old place is not read any more, from this change on.** No client looks for a token file in a data folder or in `~/.omp`, and no engine writes one there.
+   - New CLI, old engine: the CLI does not see it and starts a headless engine of its own on the same data folder, as it does for an engine without the attach route. The session has the engine's tools; the browser tools and `request_secret` come back when the desktop app is updated. `lucid job wake` starts its own engine too: on the usual port, as always, and when that is held by something it cannot join, on a free one. Wakes share one engine per data folder, by a lock. The claim on a job keeps two engines from running it twice.
+   - An engine that the lucid CLI started for itself, and a wake's engine on a free port, have no lane holders: they write no `engine-endpoint.json` and take no held lane back, so the lanes of the app's engine stay with that engine. A lane that a holder of another engine runs counts as busy there, and its session is not opened by such an engine. A job on it waits; if the holder outlives the job's grace time, that run is skipped, as for any busy lane. A wake's engine on the usual port has lane holders, as before, unless `engine-endpoint.json` names another engine that runs, or another running engine lists the session of a held lane: the app moves to another port when the usual one is taken at its start, and stays there.
+   - Before a job brings its lane back, the scheduler looks at the sessions other running engines list (ADR-0517). One that is open there, in a lane that is not stopped, counts as busy, so an app without lane holders keeps its lanes too. The job waits, and the app's own scheduler may run it.
+   - Old CLI, new engine: the old CLI starts an engine of its own version, which this change cannot alter. Two things do not work then. That engine takes the held lanes of the data folder to itself, away from the app's engine, and writes `engine-endpoint.json` with its own port, so those lanes call a port that is gone after the session, until the app is started again. And the old `lucid job wake` takes the default port: while the app has it, the wake exits with 1 and the job waits for the app or the next wake. Update the lucid CLI before the app or together with it.
+   - What stays beside a running app of an older version, because its code cannot be changed. It lists the session of a new lane only at its next beat, up to 30 seconds later, and a version from before ADR-0517 lists none. A list older than 90 seconds does not count, as right after the computer wakes from sleep. If the app has no lane holders, a wake in that time opens the session a second time. If it has them, runs on another port and is from before `engine-endpoint.json` (2.8.2-beta.2), a wake in that time takes its held lanes. And the old app looks at nobody's list: a prompt or a job of its own can open a session that a wake's engine has open. Once the app is updated, a wake joins the app's engine, and none of this arises between the two.
+   - Herd carries its own copy of the lookup. Version 0.2.3 looks in the new place; the app offers it as an update.
+   - As long as engines from before this change may run, the Rust CLI keeps hiding their token files as it did.
+5. **An engine that the lucid CLI or `lucid job wake` started for itself ends when it cannot publish its file.** Nobody could join it, and the command would wait 45 seconds. The Rust CLI looks before it starts one. In both languages the session then starts without the engine's tools, after one line; that is what a session inside a session gets.
+
+**Not adopted.**
+- The runtime folder of the system (`/run/user/<uid>`): it is not there under cron, in many containers, on macOS or on Windows, and it goes at logout while an engine may run on. Two places would need a rule for which one counts.
+- A token folder in each data folder: a plan would need to know every data folder at the start.
+- Writing to both places for a while, or reading the old place as a second choice: two places need a rule for which one counts, and the change-over has no end.
+
+**Consequences.** End all sessions before you remove `~/.lucid-engine` by hand; engines and sessions make it again. `lucid herd machine add <name> --dir` keeps taking the engine's data folder. A controller client of the same user that read the nonce record from the data folder reads it from the new place. For one that runs as another user the operator has to set `LUCID_DISCOVERY_NONCE_DIR` beside `LUCID_DISCOVERY_NONCE_GROUP`, since `~/.lucid-engine` is open to its owner only. The engine's locks, the hub's files and the agent priorities stay in the data folder. A workspace that holds the home folder no longer starts in a Windows container from the lucid CLI; the desktop app refuses it already (ADR-0827).
+
+Relates to ADR-0419, ADR-0483, ADR-0503, ADR-0827, ADR-R012, ADR-R013.

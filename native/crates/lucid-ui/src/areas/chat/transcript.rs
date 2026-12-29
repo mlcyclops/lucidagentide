@@ -8,6 +8,7 @@
 //! Each assistant turn caches its parsed markdown with the generation it was parsed at. A token
 //! bumps only the live turn's generation, so settled turns are never parsed or laid out again.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::{
@@ -860,6 +861,9 @@ pub enum Slot<'a> {
     AfterText(usize, &'a AssistantTurn),
     /// Under its text, delegations and windows.
     AfterAnswer(usize, &'a AssistantTurn),
+    /// The top right of a finished reply, drawn in this rect: the hook draws its own buttons from
+    /// the right edge and adds the width they take; Copy and Save go left of them.
+    Actions(usize, &'a AssistantTurn, Rect, &'a Cell<f32>),
     /// Under the whole message, at the thread's own edge.
     AfterMessage(usize),
     /// After every entry.
@@ -918,7 +922,7 @@ fn entry_ui(
                     sent_images_ui(ui, images);
                 });
             });
-            return actions_ui(ui, id, row.response.rect, text);
+            return actions_ui(ui, id, row.response.rect, 0.0, text);
         }
         Entry::Assistant(t) => {
             let row = ui.scope(|ui| {
@@ -926,9 +930,16 @@ fn entry_ui(
                     turn_ui(ui, at, t, after, now, hook);
                 });
             });
+            // `.msg` is as wide as the thread, so three buttons stay clear of a short reply.
+            let mut row = row.response.rect;
+            row.max.x = row.max.x.max(ui.max_rect().right());
             // app.ts: a reply still streaming has nothing to copy yet.
             let out = (!t.live)
-                .then(|| actions_ui(ui, id, row.response.rect, &t.text))
+                .then(|| {
+                    let taken = Cell::new(0.0);
+                    hook(ui, Slot::Actions(at.i, t, row, &taken));
+                    actions_ui(ui, id, row, taken.get(), &t.text)
+                })
                 .flatten();
             hook(ui, Slot::AfterMessage(at.i));
             return out;
@@ -1034,8 +1045,9 @@ fn scroll_keys(ui: &Ui) {
 }
 
 /// `.msg-actions`: Copy markdown and Save as .md at the message's top right, seen while the pointer
-/// is over the message or one of them has the focus. Returns a pressed Save.
-fn actions_ui(ui: &mut Ui, id: Id, row: Rect, markdown: &str) -> Option<Download> {
+/// is over the message or one of them has the focus; `taken` of the right edge is another's.
+/// Returns a pressed Save.
+fn actions_ui(ui: &mut Ui, id: Id, row: Rect, taken: f32, markdown: &str) -> Option<Download> {
     const SIZE: f32 = 27.0;
     const GAP: f32 = 6.0;
     let md = markdown.trim();
@@ -1045,7 +1057,7 @@ fn actions_ui(ui: &mut Ui, id: Id, row: Rect, markdown: &str) -> Option<Download
     let l = look(ui.ctx());
     let at = |from_right: f32| {
         Rect::from_min_size(
-            pos2(row.right() - from_right, row.top() - 3.0),
+            pos2(row.right() - taken - from_right, row.top() - 3.0),
             Vec2::splat(SIZE),
         )
     };
