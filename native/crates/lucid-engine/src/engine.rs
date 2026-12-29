@@ -278,7 +278,14 @@ pub async fn supervise(
         };
         // What stands in the way of every start says nothing about the owners.
         let free = waited.is_ok();
-        let started = waited.and_then(|()| owners.settle()).map(|table| {
+        let settled = match waited {
+            Ok(()) => tokio::select! {
+                settled = owners.settle() => settled,
+                () = &mut stop => return Ok(()),
+            },
+            Err(reason) => Err(reason),
+        };
+        let started = settled.map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
             let apart = old.not_shared();
             let child = start(&command, &what, &socket, &secret, &table, apart)?;

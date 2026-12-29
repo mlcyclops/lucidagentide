@@ -120,6 +120,11 @@ Differences from the TypeScript engine, beside those in the `PORTING.md` of `luc
   one is refused (`reports` passes the request on). After a good read the copy read last counts while the file is
   damaged, where the TypeScript engine takes `.bak`, or without one the default workspace. The file is not copied out of
   `~/.omp` here; the app and the TypeScript engine do that at start.
+- The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
+  `GET /api/incidents` answers. The TypeScript engine deletes only when it records one, which this program never does.
+- `seen`, `update` and that deleting run under the lock `incidents-write` in the incident folder, since several front
+  doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
+  deleted.
 
 ## Comparing before a switch
 

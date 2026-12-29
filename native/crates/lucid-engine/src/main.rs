@@ -195,6 +195,20 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }
 
+/// The switch for the data folder `folder`, and the owners the front door goes by: those the switch has made real. For
+/// an engine that is only attached to nothing is locked or settled, so there the wish counts as it is.
+fn owner_switch(
+    folder: &Path,
+    target: &Target,
+    wanted: watch::Receiver<OwnerTable>,
+) -> (OwnerSwitch, watch::Receiver<OwnerTable>) {
+    let (switch, served) = OwnerSwitch::new(folder, wanted.clone());
+    match target {
+        Target::Attach(_) => (switch, wanted),
+        Target::Start(..) => (switch, served),
+    }
+}
+
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
@@ -223,8 +237,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = OwnerSwitch::new(&folder, wanted);
-    let mut door = FrontDoor::new(port, engine, served, limits);
+    let (switch, served) = owner_switch(&folder, &target, wanted);
+    let mut door = FrontDoor::new(port, engine, served.clone(), limits);
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
     let start = match target {
@@ -247,8 +261,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
-            let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
-            let incidents = Incidents::new(&group.home, data_root, told.main_token.clone());
+            let incidents = incidents(&group, told.main_token.clone(), served);
             let voice = Arc::new(Voice::new(voice::Config::new(
                 group.home.clone(),
                 &command.folder,
@@ -259,7 +272,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
-                .with_incidents(Arc::new(incidents));
+                .with_incidents(incidents);
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
@@ -302,6 +315,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
+/// the start does not wait for that.
+fn incidents(group: &Config, token: String, served: watch::Receiver<OwnerTable>) -> Arc<Incidents> {
+    let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+    let incidents = Arc::new(Incidents::new(&group.home, data_root, token));
+    tokio::spawn(Arc::clone(&incidents).prune_when_owned(served));
+    incidents
 }
 
 /// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
