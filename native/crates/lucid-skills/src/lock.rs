@@ -10,6 +10,10 @@ use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock};
 
+/// The lock of one write of the skill stores. Its name is not the group's: an engine that owns `skills` holds
+/// `locks/skills.lock` for its whole run, and a folder written here may be that engine's data folder.
+pub(crate) const SKILLS_WRITE: &str = "skills-write";
+
 /// The writer lock `group` beside the files in `folder`.
 ///
 /// # Errors

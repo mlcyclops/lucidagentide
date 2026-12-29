@@ -242,7 +242,7 @@ impl OldEngine for DataFolder {
     }
 }
 
-/// The data folder as the engine finds it (`discoveryDir`, `desktop/engine_discovery.ts`).
+/// The data folder as the engine finds it (`engineDataDir`, `desktop/engine_discovery.ts`).
 pub fn data_folder() -> Option<PathBuf> {
     let named = std::env::var_os("LUCID_DATA_ROOT").filter(|v| !v.is_empty());
     named

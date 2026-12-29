@@ -112,7 +112,7 @@ fn write(workspace: &Path, slug: &str, content: &str) -> io::Result<()> {
     let workspace = real_file::real_path(workspace)?;
     let folder = real_folder(&workspace, &[".omp", "skills", slug])
         .map_err(|_| io::Error::other("the workspace's .omp/skills is not a real folder"))?;
-    let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
+    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
     replace_file(&folder.join("SKILL.md"), content.as_bytes())
 }
 
