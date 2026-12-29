@@ -14,8 +14,13 @@
 //! for the first clip ([`Voice::with_server`]) and stops when idle (`docs/parity/lean-start.md`). When the group goes
 //! to the other engine, the server and the downloads are ended before that engine starts. A start points the STT at the
 //! server through the settings link.
+//!
+//! The engine neither starts the server nor fetches Whistle's files then, so the front door sees to it before it passes
+//! a request on that needs them (`Prepare`): a clip, the routes that run Whistle, and the start and stop of a share,
+//! whose guests' clips reach the engine without passing this program.
 
 mod on_demand;
+mod share;
 mod system;
 
 use std::cell::OnceCell;
@@ -27,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyper::body::Bytes;
+use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::origin_guard::token_valid;
 use lucid_media::whisper_binary_stage::{StageIo, StageResult, stage_whisper_binary};
 use lucid_media::whisper_capability::{MachineSpecs, WhisperTier, whisper_capability};
@@ -38,17 +44,22 @@ use lucid_media::whisper_runtime::{
     AutostartVoice, BIN_HINT, StartOptions, WhisperActionResult, WhisperProc, WhisperRuntime,
     WhisperRuntimeDeps, WhisperStatusView, default_port_from_env, should_autostart_whisper,
 };
+use lucid_media::whistle_assets::{WHISTLE_ASSETS, WhistleDirIo, resolve_whistle_dir};
+use lucid_media::whistle_stage::stage_whistle_assets;
+use lucid_policy::creator_registry::{CREATOR_PROVIDER_IDS, CreatorProviderId};
 use lucid_settings::change::Object;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
+use tokio::task::AbortHandle;
 
-use self::on_demand::{Effects, WhisperOnDemand};
+use self::on_demand::{Clip, Effects, WhisperOnDemand};
 use crate::log::log;
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::settings_link::SettingsLink;
 use crate::start_line::IDLE_STOP_MS;
 use crate::usage::Asked;
 
+pub(crate) use share::guests_drive;
 pub use system::Machine;
 
 /// What a request is told that arrives while the group goes from one engine to the other.
@@ -159,12 +170,46 @@ pub(crate) fn owned(owners: &OwnerTable) -> bool {
     owners.groups().any(mine)
 }
 
+/// What the front door does for a request before, or after, it passes it on to the engine while the group is this
+/// program's ([`Voice::prepare`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Prepare {
+    /// A clip to transcribe: [`Voice::server_for_clip`] before, in use until the answer is through.
+    Clip,
+    /// The engine runs Whistle for it: [`Voice::fetch_whistle`] before.
+    Whistle,
+    /// A probe: [`Voice::fetch_whistle`] before, if it [`probes_whistle`].
+    Probe,
+    /// A share starts or stops: [`Voice::follow_share`] after the answer.
+    Share,
+}
+
+/// Whether `POST /api/creator/probe` with this body probes Whistle (`desktop/dev.ts`): it is the provider the body
+/// names, or the body names none that is known and all are probed. A body that is not JSON probes nothing.
+pub(crate) fn probes_whistle(body: &[u8]) -> bool {
+    match lucid_base::json::from_slice::<Value>(body) {
+        Ok(Value::Null) | Err(_) => false,
+        Ok(body) => body["providerId"].as_str().is_none_or(|named| {
+            named == CreatorProviderId::Whistle.as_str()
+                || CREATOR_PROVIDER_IDS.iter().all(|p| p.as_str() != named)
+        }),
+    }
+}
+
+/// A clip in use: the managed server counts as used until this is dropped.
+#[derive(Debug)]
+pub(crate) struct InUse {
+    _clip: Option<Clip<Managed>>,
+}
+
 /// The group's state: the one managed server.
 #[derive(Debug)]
 pub struct Voice {
     core: Arc<Core>,
     /// The server while it is needed; `None` once the group is the other engine's.
     on_demand: Mutex<Option<Arc<WhisperOnDemand<Managed>>>>,
+    /// The task that looks at the share started or stopped last.
+    share: Mutex<Option<AbortHandle>>,
 }
 
 /// What the routes and the server on demand work with.
@@ -179,6 +224,8 @@ struct Core {
     tier: Mutex<Option<WhisperTier>>,
     /// Held for the whole of an install or a start: one runs at a time, and who gives the group up waits for it.
     working: Arc<tokio::sync::Mutex<()>>,
+    /// The same for a fetch of Whistle's files.
+    whistling: Arc<tokio::sync::Mutex<()>>,
     /// Held while a server is spawned, so that who ends it waits for the spawn.
     life: Mutex<Life>,
 }
@@ -255,11 +302,13 @@ impl Voice {
             settings: OnceLock::new(),
             tier: Mutex::default(),
             working: Arc::default(),
+            whistling: Arc::default(),
             life: Mutex::default(),
         });
         Self {
             on_demand: Mutex::new(Some(on_demand(&core))),
             core,
+            share: Mutex::default(),
         }
     }
 
@@ -330,7 +379,10 @@ impl Voice {
         }
         // A start that waits for its server ends with the server.
         self.core.end_server();
-        let free = self.core.working.lock();
+        let free = async {
+            let _working = self.core.working.lock().await;
+            let _whistling = self.core.whistling.lock().await;
+        };
         tokio::pin!(free);
         loop {
             self.core.system.cancel_downloads();
@@ -342,14 +394,61 @@ impl Voice {
         self.core.end_server();
     }
 
-    /// Runs `transcribe`, the clip's transcription, with the server up, if the group is this program's and the settings
-    /// ask for the managed server. The server counts as used until it returns. Needs the tokio runtime.
+    /// Runs `transcribe`, the clip's transcription, with what it needs: the server up, when the settings ask for the
+    /// managed one, or Whistle's files, when they ask for that. A server that does not come up and files that cannot be
+    /// fetched are not told here: who transcribes says what is wrong. The server counts as used until `transcribe`
+    /// returns. Needs the tokio runtime.
     pub async fn with_server<T>(&self, transcribe: impl Future<Output = T>) -> T {
-        let on_demand = self.on_demand();
-        match on_demand {
-            Some(on_demand) => on_demand.with_server(transcribe).await,
-            None => transcribe.await,
+        let _clip = self.server_for_clip().await;
+        transcribe.await
+    }
+
+    /// [`Self::with_server`] for a clip that the caller is not one future with: the server counts as used until what
+    /// this returns is dropped.
+    pub(crate) async fn server_for_clip(&self) -> InUse {
+        if self.core.provider() == Some("whistle") {
+            self.fetch_whistle().await;
         }
+        let clip = match self.on_demand() {
+            Some(on_demand) => Some(on_demand.clip().await),
+            None => None,
+        };
+        InUse { _clip: clip }
+    }
+
+    /// Fetches Whistle's files into `~/.omp/whistle` when no folder the engine looks in has them: it cannot while the
+    /// group is this program's.
+    pub(crate) async fn fetch_whistle(&self) {
+        let whistling = Arc::clone(&self.core.whistling).lock_owned().await;
+        let core = Arc::clone(&self.core);
+        let fetched = tokio::task::spawn_blocking(move || {
+            let _whistling = whistling;
+            core.fetch_whistle();
+        });
+        if let Err(e) = fetched.await {
+            log(format_args!("voice: {e}"));
+        }
+    }
+
+    /// What this program does for a request that goes on to the engine while the group is this program's. `None`:
+    /// nothing, also for one without the UI token, which the engine refuses.
+    pub(crate) fn prepare(&self, asked: Asked<'_>) -> Option<Prepare> {
+        if asked.method != "POST" {
+            return None;
+        }
+        // The engine of the standard build refuses the routes of the Creator one.
+        let creator = || {
+            let flavor = resolve_build_flavor(Some(&self.core.config.env), None);
+            flavor_info(flavor).creator_build
+        };
+        let what = match asked.path {
+            "/api/transcribe" => Prepare::Clip,
+            "/api/creator/align" if creator() => Prepare::Whistle,
+            "/api/creator/probe" if creator() => Prepare::Probe,
+            "/api/collab/start" | "/api/collab/stop" => Prepare::Share,
+            _ => return None,
+        };
+        token_valid(asked.token, &self.core.config.ui_token).then_some(what)
     }
 
     /// While `on`, a share that may edit is active and the server is not stopped for being idle. Needs the tokio
@@ -620,35 +719,65 @@ impl Core {
         }
     }
 
-    /// `shouldAutostartWhisper(status, voiceSettings())`.
-    fn autostarts(&self, status: &WhisperStatusView) -> bool {
-        let values = match self.settings.get().map(SettingsLink::values) {
-            Some(Ok(values)) => values,
+    /// The settings; `None` when they cannot be read.
+    fn settings(&self) -> Option<Object> {
+        match self.settings.get().map(SettingsLink::values) {
+            Some(Ok(values)) => Some(values),
             Some(Err(e)) => {
                 log(format_args!("voice: the settings cannot be read: {e}"));
-                return false;
+                None
             }
-            None => Object::new(),
+            None => Some(Object::new()),
+        }
+    }
+
+    /// The STT provider the settings name.
+    fn provider(&self) -> Option<&'static str> {
+        self.settings().map(|values| stt_provider(&values))
+    }
+
+    /// `shouldAutostartWhisper(status, voiceSettings())`.
+    fn autostarts(&self, status: &WhisperStatusView) -> bool {
+        let Some(values) = self.settings() else {
+            return false;
         };
-        let text = |key: &str| {
-            values
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-        };
-        // `voiceSettings()`: a provider it does not know is whisper.
-        let stt_provider = text("sttProvider")
-            .filter(|p| ["elevenlabs", "whistle"].contains(p))
-            .unwrap_or("whisper");
         let env = self.config.env.get("LUCID_STT_URL").map(String::as_str);
-        let stt_url = text("sttUrl")
+        let stt_url = text(&values, "sttUrl")
             .or(env.filter(|v| !v.is_empty()))
             .unwrap_or("http://localhost:9000");
         let voice = AutostartVoice {
-            stt_provider: stt_provider.to_owned(),
+            stt_provider: stt_provider(&values).to_owned(),
             stt_url: stt_url.to_owned(),
         };
         should_autostart_whisper(status, &voice)
+    }
+
+    /// `ensureWhistleDir` without the worker: the pinned files are fetched when no folder has them. A failed fetch is
+    /// tried again by the next request.
+    fn fetch_whistle(&self) {
+        if !self.tenure().open() {
+            return;
+        }
+        let staged = self.config.home.join(".omp").join("whistle");
+        let resources = self.config.resources.to_string_lossy();
+        let found = resolve_whistle_dir(&WhistleDirIo {
+            env: &self.config.env,
+            resources_path: Some(&resources),
+            staged_dir: Some(&staged.to_string_lossy()),
+            // A relative folder is the engine's folder's.
+            exists: &|p| self.config.folder.join(p).exists(),
+        });
+        if found.is_some() {
+            return;
+        }
+        let fetch = |url: &str| self.system.fetch(url);
+        match stage_whistle_assets(&fetch, &staged, &WHISTLE_ASSETS) {
+            Ok(_) => log(format_args!(
+                "voice: staged Whistle in {}",
+                staged.display()
+            )),
+            Err(why) => log(format_args!("voice: Whistle was not fetched: {why}")),
+        }
     }
 
     /// `setSttUrl`: the STT is pointed at `url` when the settings say something else, and this returns when their owner
@@ -795,6 +924,23 @@ impl Core {
             bin.path = folder.join(&bin.path).to_string_lossy().into_owned();
         }
         Some(bin)
+    }
+}
+
+/// A setting that is a text and not empty.
+fn text<'a>(values: &'a Object, key: &str) -> Option<&'a str> {
+    values
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+}
+
+/// `voiceSettings().sttProvider`: one it does not know is whisper.
+fn stt_provider(values: &Object) -> &'static str {
+    match text(values, "sttProvider") {
+        Some("elevenlabs") => "elevenlabs",
+        Some("whistle") => "whistle",
+        _ => "whisper",
     }
 }
 

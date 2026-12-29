@@ -6,6 +6,9 @@
 //! Each request gets its own task (`Delivery`) and has a connection to the engine to itself, a kept one or a new one
 //! (`line.rs`). The reply holds a line to that task: read to its end, the connection is kept for the next request;
 //! when the client leaves before, the task closes it. No request is sent twice.
+//!
+//! While the group `voice` is this program's, a request that needs its server or its files waits here until they are
+//! there ([`crate::voice`]).
 
 use std::error::Error as _;
 use std::io;
@@ -18,6 +21,7 @@ use std::time::Duration;
 use http_body_util::{BodyExt as _, Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::http::request::Parts as RequestParts;
 use hyper::{Method, Request, Response, StatusCode, Version, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
@@ -40,7 +44,7 @@ use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::usage::{self, Asked, Plan, Read, Usage};
-use crate::voice::{self, Action, Voice};
+use crate::voice::{self, Action, InUse, Prepare, Voice};
 
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
 /// leave without waiting for the answer.
@@ -60,6 +64,8 @@ const MAX_HEADERS: usize = 200;
 const LOGGED_PATH: usize = 200;
 /// The largest reply of the engine that is read whole, for a comparison.
 const COMPARED_MAX: usize = 16 * 1024 * 1024;
+/// The largest body of a probe of the Creator providers that is read to see what it probes.
+const PROBE_MAX: u64 = 4 * 1024;
 
 /// The front door's own limits. None of them bounds how long the engine may take or be silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,7 +421,7 @@ impl FrontDoor {
                 Plan::Answer(read) => {
                     return self.answer(usage, &request, read, label).map(Started::Own);
                 }
-                Plan::Record if small(&request) => {
+                Plan::Record if small(&request, usage::REPORT_MAX) => {
                     return self
                         .record(Arc::clone(usage), request, label)
                         .map(Started::Own);
@@ -427,7 +433,7 @@ impl FrontDoor {
         } else if let Some(compare) = self.compare.as_ref().filter(|_| is_usage) {
             let second = compare.peek();
             match second.plan(asked(&request, &path)) {
-                Plan::Record if small(&request) => {
+                Plan::Record if small(&request, usage::REPORT_MAX) => {
                     return self
                         .record(Arc::new(second), request, label)
                         .map(Started::Own);
@@ -439,7 +445,100 @@ impl FrontDoor {
                 _ => {}
             }
         }
+        if let Some((voice, what)) = self.to_prepare(&request, &path) {
+            return self.prepared(voice, what, request, label, talk);
+        }
         self.pass(request, label, talk).map(Started::Passed)
+    }
+
+    /// The group `voice` and what a request needs of it, while the group is this program's.
+    fn to_prepare(&self, request: &Request<Incoming>, path: &str) -> Option<(Arc<Voice>, Prepare)> {
+        let voice = self.voice.as_ref()?;
+        if !voice::owned(&self.owners.borrow()) {
+            return None;
+        }
+        Some((Arc::clone(voice), voice.prepare(asked(request, path))?))
+    }
+
+    /// Passes a request on that needs something of the group `voice` which the engine does not bring while the group
+    /// is this program's.
+    fn prepared(
+        &self,
+        voice: Arc<Voice>,
+        what: Prepare,
+        request: Request<Incoming>,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        if what == Prepare::Probe {
+            // One that is large or of unknown length goes on unread: the engine refuses or takes it.
+            return if small(&request, PROBE_MAX) {
+                Ok(Started::Own(self.probe(voice, request, label)))
+            } else {
+                self.pass(request, label, talk).map(Started::Passed)
+            };
+        }
+        // Nothing is brought for a request that cannot go on.
+        self.delivery(label)?;
+        let mut delivery = self.delivery_later(label);
+        let look = (what == Prepare::Share).then(|| self.share_look(request.headers(), label));
+        let request = self.outgoing(request, talk);
+        Ok(Started::Own(tokio::spawn(async move {
+            let clip = match what {
+                Prepare::Clip => Some(voice.server_for_clip().await),
+                Prepare::Whistle => {
+                    voice.fetch_whistle().await;
+                    None
+                }
+                Prepare::Probe | Prepare::Share => None,
+            };
+            let mut response = delivery()?.send(request).reply().await?;
+            if let Some(look) = look {
+                voice.follow_share(look);
+            }
+            if let Either::Right(passed) = response.body_mut() {
+                passed.clip = clip;
+            }
+            Ok(response)
+        })))
+    }
+
+    /// A probe of the Creator providers, whose body says whether Whistle is one of them.
+    fn probe(&self, voice: Arc<Voice>, request: Request<Incoming>, label: &Arc<str>) -> Own {
+        let delivery = self.delivery_later(label);
+        let wait = self.limits.body_wait;
+        let (mut parts, body) = request.into_parts();
+        parts.version = Version::HTTP_11;
+        drop_connection_headers(&mut parts.headers);
+        tokio::spawn(async move {
+            let body = read_small(body, PROBE_MAX, wait).await?;
+            if voice::probes_whistle(&body) {
+                voice.fetch_whistle().await;
+            }
+            ask_engine(delivery, parts, body).await
+        })
+    }
+
+    /// The question whether guests may drive the share, asked of the engine each time as the app that sent `headers`.
+    fn share_look(
+        &self,
+        headers: &HeaderMap,
+        label: &Arc<str>,
+    ) -> impl FnMut() -> Pin<Box<dyn Future<Output = Option<bool>> + Send>> + Send + use<> {
+        let mut delivery = self.delivery_later(label);
+        let port = self.public_port;
+        let headers = app_request(port, "/api/collab/status", headers)
+            .into_parts()
+            .0
+            .headers;
+        move || {
+            let way = delivery();
+            let question = app_request(port, "/api/collab/status", &headers);
+            Box::pin(async move {
+                let reply = way.ok()?.ask_whole(question).await.ok()?;
+                voice::guests_drive(reply.status(), reply.body())
+            })
+        }
     }
 
     /// A way to the engine, when it is up.
@@ -447,11 +546,12 @@ impl FrontDoor {
         self.delivery_later(label)()
     }
 
-    /// A way to the engine that is looked up when the answer is called, for a request that may not need the engine.
+    /// A way to the engine that is looked up when the answer is called, for a request that may not need the engine or
+    /// not yet.
     fn delivery_later(
         &self,
         label: &Arc<str>,
-    ) -> impl FnOnce() -> Result<Delivery, Refusal> + Send + use<> {
+    ) -> impl FnMut() -> Result<Delivery, Refusal> + Send + use<> {
         let mut state = self.engine.clone();
         let limits = self.limits;
         let label = Arc::clone(label);
@@ -464,13 +564,13 @@ impl FrontDoor {
             };
             Ok(Delivery {
                 engine,
-                state,
+                state: state.clone(),
                 connect_wait: limits.connect_wait,
                 proof_wait: limits.proof_wait,
                 body_limit: limits.body,
-                label,
-                late,
-                kept,
+                label: Arc::clone(&label),
+                late: Arc::clone(&late),
+                kept: Arc::clone(&kept),
             })
         }
     }
@@ -483,6 +583,11 @@ impl FrontDoor {
         talk: &Talk,
     ) -> Result<Exchange, Refusal> {
         let delivery = self.delivery(label)?;
+        Ok(delivery.send(self.outgoing(request, talk)))
+    }
+
+    /// A request as it goes to the engine: without the headers of the client's connection, its body watched.
+    fn outgoing(&self, request: Request<Incoming>, talk: &Talk) -> Request<Upload> {
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
@@ -497,10 +602,7 @@ impl FrontDoor {
             pause: None,
             sent,
         };
-        let (reply, answer) = oneshot::channel();
-        let (line, left) = oneshot::channel();
-        tokio::spawn(delivery.run(Request::from_parts(parts, body), reply, left));
-        Ok(Exchange { answer, line })
+        Request::from_parts(parts, body)
     }
 
     /// This program's own answer to a read of the group `usage`.
@@ -516,7 +618,7 @@ impl FrontDoor {
             .then(|| {
                 Ok::<_, Refusal>((
                     self.delivery(label)?,
-                    self.session_request(request.headers()),
+                    app_request(self.public_port, "/api/session/busy", request.headers()),
                 ))
             })
             .transpose()?;
@@ -605,22 +707,6 @@ impl FrontDoor {
         })
     }
 
-    /// The request that asks the engine which session is open, with what the client sent to say who it is: to the
-    /// engine it is a request of the app, as the one it stands for.
-    fn session_request(&self, headers: &HeaderMap) -> Request<Full<Bytes>> {
-        let mut request = Request::new(Full::new(Bytes::new()));
-        *request.uri_mut() = "/api/session/busy".parse().expect("a path");
-        let sent = request.headers_mut();
-        let host = format!("127.0.0.1:{}", self.public_port);
-        sent.insert(header::HOST, HeaderValue::try_from(host).expect("ASCII"));
-        for name in ["x-lucid-token", "x-lucid-client"] {
-            if let Some(value) = headers.get(name) {
-                sent.insert(name, value.clone());
-            }
-        }
-        request
-    }
-
     /// Passes a report of rate-limit headers to the engine, which checks who sends it, and keeps the reading in `usage`
     /// when the engine took it. Both messages stay as they were.
     fn record(
@@ -667,12 +753,7 @@ impl FrontDoor {
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
         tokio::spawn(async move {
-            let limit = usize::try_from(reports::CHANGE_MAX).unwrap_or(usize::MAX);
-            let body = timeout(wait, Limited::new(body, limit).collect())
-                .await
-                .map_err(|_| Refusal::Stalled)?
-                .map_err(|_| Refusal::ClientLeft)?
-                .to_bytes();
+            let body = read_small(body, reports::CHANGE_MAX, wait).await?;
             let held = body.clone();
             let answer = tokio::task::spawn_blocking(move || reports.change(change, &held))
                 .await
@@ -680,11 +761,7 @@ impl FrontDoor {
             if let Some(answer) = answer {
                 return Ok(data_reply(answer));
             }
-            let request = Request::from_parts(parts, Full::new(body));
-            let (mut parts, reply) = delivery()?.ask_whole(request).await?.into_parts();
-            parts.version = Version::HTTP_11;
-            drop_connection_headers(&mut parts.headers);
-            Ok(Response::from_parts(parts, Either::Left(Full::new(reply))))
+            ask_engine(delivery, parts, body).await
         })
     }
 
@@ -711,7 +788,7 @@ impl FrontDoor {
         for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING] {
             again.headers_mut().remove(name);
         }
-        let session = self.session_request(request.headers());
+        let session = app_request(self.public_port, "/api/session/busy", request.headers());
         let what = Arc::clone(label);
         tokio::spawn(async move {
             // The copies are made before the engine is asked, so both start from the same files.
@@ -740,6 +817,44 @@ enum Started {
 
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 
+/// A `GET` of this program's own, with what the client sent to say who it is: to the engine it is a request of the
+/// app, as the one it stands for.
+fn app_request(public_port: u16, path: &'static str, headers: &HeaderMap) -> Request<Full<Bytes>> {
+    let mut request = Request::new(Full::new(Bytes::new()));
+    *request.uri_mut() = path.parse().expect("a path");
+    let sent = request.headers_mut();
+    let host = format!("127.0.0.1:{public_port}");
+    sent.insert(header::HOST, HeaderValue::try_from(host).expect("ASCII"));
+    for name in ["x-lucid-token", "x-lucid-client"] {
+        if let Some(value) = headers.get(name) {
+            sent.insert(name, value.clone());
+        }
+    }
+    request
+}
+
+/// A body of at most `max` bytes, read whole, to see what it asks for.
+async fn read_small(body: Incoming, max: u64, wait: Duration) -> Result<Bytes, Refusal> {
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let read = timeout(wait, Limited::new(body, max).collect())
+        .await
+        .map_err(|_| Refusal::Stalled)?;
+    Ok(read.map_err(|_| Refusal::ClientLeft)?.to_bytes())
+}
+
+/// Sends a request on to the engine with its body as read, and gives the reply.
+async fn ask_engine(
+    mut delivery: impl FnMut() -> Result<Delivery, Refusal>,
+    parts: RequestParts,
+    body: Bytes,
+) -> Result<Response<Reply>, Refusal> {
+    let request = Request::from_parts(parts, Full::new(body));
+    let (mut parts, reply) = delivery()?.ask_whole(request).await?.into_parts();
+    parts.version = Version::HTTP_11;
+    drop_connection_headers(&mut parts.headers);
+    Ok(Response::from_parts(parts, Either::Left(Full::new(reply))))
+}
+
 /// This program's answer to a read of the group `reports`.
 fn answer_report(reports: Arc<Reports>, read: reports::Read) -> Own {
     tokio::spawn(async move {
@@ -762,13 +877,8 @@ fn report_plan(reports: &Reports, request: &Request<Incoming>, path: &str) -> re
             .get("x-lucid-token")
             .and_then(|v| v.to_str().ok()),
     };
-    let small = request
-        .body()
-        .size_hint()
-        .exact()
-        .is_some_and(|n| n <= reports::CHANGE_MAX);
     match reports.plan(asked) {
-        reports::Plan::Change(_) if !small => reports::Plan::Pass,
+        reports::Plan::Change(_) if !small(request, reports::CHANGE_MAX) => reports::Plan::Pass,
         plan => plan,
     }
 }
@@ -801,13 +911,9 @@ fn asked<'a, B>(request: &'a Request<B>, path: &'a str) -> Asked<'a> {
     }
 }
 
-/// A body whose length is told and small enough to hold.
-fn small<B: Body>(request: &Request<B>) -> bool {
-    request
-        .body()
-        .size_hint()
-        .exact()
-        .is_some_and(|n| n <= usage::REPORT_MAX)
+/// Whether the length of the body is told and at most `max`, small enough to hold.
+fn small<B: Body>(request: &Request<B>, max: u64) -> bool {
+    request.body().size_hint().exact().is_some_and(|n| n <= max)
 }
 
 /// Whether the engine says that it kept the reading.
@@ -849,6 +955,7 @@ impl Exchange {
             Either::Right(Passed {
                 body,
                 line: Some(self.line),
+                clip: None,
             }),
         ))
     }
@@ -1136,6 +1243,14 @@ struct Delivery {
 }
 
 impl Delivery {
+    /// Sets a task on its way with the request.
+    fn send(self, request: Request<Upload>) -> Exchange {
+        let (reply, answer) = oneshot::channel();
+        let (line, left) = oneshot::channel();
+        tokio::spawn(self.run(request, reply, left));
+        Exchange { answer, line }
+    }
+
     /// `left` resolves when nobody waits for the reply or reads it any more, with a word when it was read to its end. The
     /// connection is then kept for another request or, once the request itself has gone out, closed.
     async fn run(
@@ -1491,6 +1606,8 @@ type Reply = Either<Full<Bytes>, Passed>;
 struct Passed {
     body: Incoming,
     line: Option<oneshot::Sender<()>>,
+    /// The clip this reply answers, in use until the reply is through.
+    clip: Option<InUse>,
 }
 
 impl Passed {

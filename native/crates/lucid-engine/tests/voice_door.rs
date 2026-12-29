@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The group `voice` behind the front door: the managed Whisper is answered here with the answers of `desktop/dev.ts`,
-//! the rest of the group goes on to the TypeScript engine, and the server lives and ends with the group. The machine is a
+//! the rest of the group goes on to the TypeScript engine, and the server lives and ends with the group. Before a
+//! request goes on, the server and the files it needs are brought, which the engine does not do then. The machine is a
 //! stand-in, so nothing is downloaded or started.
 
 mod common;
@@ -54,6 +55,8 @@ struct Fake {
     spawned: Mutex<Vec<(String, Vec<String>)>>,
     /// Whether a server answers on the port.
     serving: Arc<AtomicBool>,
+    /// A spawned server never answers.
+    dead: AtomicBool,
     kills: Arc<AtomicUsize>,
     /// How many servers run, and how many ran at once at most.
     live: Arc<AtomicUsize>,
@@ -97,6 +100,7 @@ impl Fake {
             fetched: Mutex::default(),
             spawned: Mutex::default(),
             serving: Arc::default(),
+            dead: AtomicBool::new(false),
             kills: Arc::default(),
             live: Arc::default(),
             most: AtomicUsize::new(0),
@@ -180,7 +184,8 @@ impl System for Fake {
             .lock()
             .expect("lock")
             .push((bin.to_owned(), args.to_vec()));
-        self.serving.store(true, Ordering::SeqCst);
+        self.serving
+            .store(!self.dead.load(Ordering::SeqCst), Ordering::SeqCst);
         let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(now, Ordering::SeqCst);
         let (serving, kills) = (Arc::clone(&self.serving), Arc::clone(&self.kills));
@@ -226,7 +231,15 @@ enum Bin {
 
 /// The group in `home`.
 fn voice(home: &Path, bin: Bin, fake: &Arc<Fake>) -> Arc<Voice> {
-    let mut env = HashMap::new();
+    voice_with(home, bin, fake, &[])
+}
+
+/// The group in `home`, with `vars` in its environment.
+fn voice_with(home: &Path, bin: Bin, fake: &Arc<Fake>, vars: &[(&str, &str)]) -> Arc<Voice> {
+    let mut env: HashMap<String, String> = vars
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
     if bin == Bin::Given {
         let server = home.join("whisper-server");
         std::fs::write(&server, "").expect("written");
@@ -242,7 +255,7 @@ fn voice(home: &Path, bin: Bin, fake: &Arc<Fake>) -> Arc<Voice> {
     Arc::new(Voice::with_system(config, system))
 }
 
-/// What the engine got: the head of each request.
+/// What the engine got: the head of each request, with its body after it.
 type Got = mpsc::UnboundedReceiver<String>;
 
 /// An engine that answers each request with `engine`.
@@ -251,8 +264,9 @@ async fn engine() -> (SmallEngine, Got) {
     let engine = SmallEngine::start(move |mut c| {
         let seen = seen.clone();
         async move {
-            while let Some(head) = c.head().await {
-                let _ = c.body(&head).await;
+            while let Some(mut head) = c.head().await {
+                let body = c.body(&head).await;
+                head.push_str(&String::from_utf8_lossy(&body));
                 let _ = seen.send(head);
                 c.send(
                     "HTTP/1.1 200 X\r\nX-Lucid-Channel-Proof: p\r\nContent-Length: 6\r\n\r\nengine",
@@ -297,22 +311,8 @@ impl Front {
 
     async fn send(&self, method: &str, target: &str, token: &str, body: &str) -> (u16, Vec<u8>) {
         let mut client = Conn::open(self.addr).await;
-        let length = if method == "POST" {
-            format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
-                body.len()
-            )
-        } else {
-            String::new()
-        };
-        let (status, _, body) = soon(
-            target,
-            client.ask(format!(
-                "{method} {target} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {token}\r\n{length}\r\n{body}",
-                self.addr
-            )),
-        )
-        .await;
+        let asked = request(self.addr, method, target, token, body);
+        let (status, _, body) = soon(target, client.ask(asked)).await;
         (status, body)
     }
 
@@ -322,6 +322,21 @@ impl Front {
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
         serde_json::from_slice(&reply).expect("JSON")
     }
+}
+
+/// A request as a client of `addr` sends it.
+fn request(addr: SocketAddr, method: &str, target: &str, token: &str, body: &str) -> String {
+    let length = if method == "POST" {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{method} {target} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {token}\r\n{length}\r\n{body}"
+    )
 }
 
 #[tokio::test]
@@ -967,6 +982,339 @@ async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says
         json!({ "ok": false, "data": { "ok": false, "reason": refused }, "error": refused })
     );
     owner.got.try_recv().expect("sent");
+}
+
+/// The idle time of the server.
+const IDLE: Duration = Duration::from_mins(10);
+
+/// Moves tokio's clock on by `by` and lets what that wakes run.
+async fn later(by: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(by).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+/// Lets idle times pass until the server is stopped.
+async fn stopped_when_idle(fake: &Fake) {
+    // Some, for what has to happen first on a loaded machine.
+    for _ in 0..50 {
+        later(IDLE + Duration::from_secs(1)).await;
+        if fake.live() == 0 {
+            return;
+        }
+    }
+    panic!("the server is still up");
+}
+
+#[tokio::test]
+async fn a_lent_clip_finds_the_server_up_and_uses_it_until_its_answer_is_through() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let rest = Arc::new(tokio::sync::Notify::new());
+    let (arrived, mut got) = mpsc::unbounded_channel();
+    let engine = SmallEngine::start({
+        let (fake, rest) = (Arc::clone(&fake), Arc::clone(&rest));
+        move |mut c| {
+            let (fake, rest, arrived) = (Arc::clone(&fake), Arc::clone(&rest), arrived.clone());
+            async move {
+                let Some(head) = c.head().await else {
+                    return;
+                };
+                let body = c.body(&head).await;
+                let _ = arrived.send((fake.live(), body));
+                c.send("HTTP/1.1 200 X\r\nContent-Length: 10\r\n\r\nthe w")
+                    .await;
+                rest.notified().await;
+                c.send("ords.").await;
+                c.head().await;
+            }
+        }
+    })
+    .await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+
+    let clip = r#"{"audioB64":"UklGRg==","mime":"audio/wav"}"#;
+    let mut client = Conn::open(front.addr).await;
+    client
+        .send(request(front.addr, "POST", "/api/transcribe", TOKEN, clip))
+        .await;
+    let head = soon("a reply", client.head()).await.expect("a reply");
+    assert_eq!(common::status(&head), 200);
+    assert_eq!(soon("the start", client.exactly(5)).await, b"the w");
+    assert_eq!(
+        got.try_recv().ok(),
+        Some((1, clip.as_bytes().to_vec())),
+        "the server was up when the clip went on"
+    );
+    later(IDLE * 2).await;
+    assert_eq!(
+        fake.kills.load(Ordering::SeqCst),
+        0,
+        "in use while the answer is not through"
+    );
+    rest.notify_one();
+    assert_eq!(soon("the end", client.exactly(5)).await, b"ords.");
+    stopped_when_idle(&fake).await;
+    assert_eq!(fake.spawns(), 1);
+}
+
+#[tokio::test]
+async fn a_clip_goes_on_when_the_server_does_not_come_up() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    fake.dead.store(true, Ordering::SeqCst);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let (status, body) = front.send("POST", "/api/transcribe", TOKEN, "{}").await;
+    assert_eq!((status, &body[..]), (200, &b"engine"[..]));
+    assert_eq!((fake.spawns(), fake.live()), (1, 0));
+}
+
+#[tokio::test]
+async fn nothing_is_brought_for_what_the_engine_refuses_or_sees_to_itself() {
+    for (owner, token) in [("rust", ""), ("rust", "no"), ("typescript", TOKEN)] {
+        let home = Folder::new();
+        with_model(&home.0);
+        let fake = Fake::new(200, 0);
+        let (engine, mut got) = engine().await;
+        let creator = [("LUCID_BUILD_FLAVOR", "creator")];
+        let voice = voice_with(&home.0, Bin::Given, &fake, &creator);
+        let front = Front::start(&engine, owner, Arc::clone(&voice)).await;
+        engine_starts(&voice, owner, None).await;
+        for (target, body) in [
+            ("/api/transcribe", "{}"),
+            ("/api/creator/align", "{}"),
+            ("/api/creator/probe", "{}"),
+            ("/api/collab/start", r#"{"allowEdit":true}"#),
+        ] {
+            let (status, reply) = front.send("POST", target, token, body).await;
+            assert_eq!((status, &reply[..]), (200, &b"engine"[..]), "{target}");
+            soon("the request", got.recv()).await.expect("a request");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        got.try_recv().expect_err("the share is not looked at");
+        assert_eq!(fake.spawns(), 0, "{owner} {token:?}");
+        assert!(fake.fetched.lock().expect("lock").is_empty(), "{owner}");
+    }
+}
+
+/// An engine that has a share: whether guests may drive it, `None` while none is on.
+struct Sharing {
+    engine: SmallEngine,
+    share: Arc<Mutex<Option<bool>>>,
+    /// The method and path of each request.
+    got: Got,
+}
+
+async fn sharing() -> Sharing {
+    let share = Arc::new(Mutex::new(None));
+    let (seen, got) = mpsc::unbounded_channel();
+    let engine = SmallEngine::start({
+        let share = Arc::clone(&share);
+        move |mut c| {
+            let (share, seen) = (Arc::clone(&share), seen.clone());
+            async move {
+                while let Some(head) = c.head().await {
+                    let body = c.body(&head).await;
+                    let line = head.split(" HTTP/").next().expect("a request line");
+                    let data = {
+                        let mut share = share.lock().expect("lock");
+                        match line {
+                            "POST /api/collab/start" => {
+                                let body: Value = serde_json::from_slice(&body).expect("JSON");
+                                *share = Some(body["allowEdit"] == true);
+                            }
+                            "POST /api/collab/stop" => *share = None,
+                            _ => {}
+                        }
+                        json!({ "ok": true, "data": {
+                            "active": share.is_some(), "allowEdit": *share == Some(true)
+                        } })
+                        .to_string()
+                    };
+                    let _ = seen.send(line.to_owned());
+                    let length = data.len();
+                    c.send(format!(
+                        "HTTP/1.1 200 X\r\nContent-Length: {length}\r\n\r\n{data}"
+                    ))
+                    .await;
+                }
+            }
+        }
+    })
+    .await;
+    Sharing { engine, share, got }
+}
+
+impl Sharing {
+    /// Sends a change of the share through `front` and waits for the look at it that follows.
+    async fn change(&mut self, front: &Front, target: &str, body: &str) {
+        while self.got.try_recv().is_ok() {}
+        let (status, _) = front.send("POST", target, TOKEN, body).await;
+        assert_eq!(status, 200, "{target}");
+        soon("the look", async {
+            while self.got.recv().await.expect("a request") != "GET /api/collab/status" {}
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Waits until `what` is so.
+async fn until(what: &str, so: impl Fn() -> bool) {
+    soon(what, async {
+        while !so() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_share_that_guests_may_drive_keeps_the_server_up_until_it_ends() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let start = "/api/collab/start";
+
+    engine.change(&front, start, r#"{"allowEdit":false}"#).await;
+    assert_eq!(fake.spawns(), 0, "guests who only watch send no clips");
+
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    until("the server", || fake.live() == 1).await;
+    for _ in 0..2 {
+        later(IDLE * 2).await;
+        assert_eq!(fake.kills.load(Ordering::SeqCst), 0, "up while shared");
+    }
+    engine.change(&front, "/api/collab/stop", "{}").await;
+    stopped_when_idle(&fake).await;
+
+    // One that ends by itself is seen by the look once a minute.
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    until("the server again", || fake.live() == 1).await;
+    while engine.got.try_recv().is_ok() {}
+    *engine.share.lock().expect("lock") = None;
+    later(Duration::from_secs(61)).await;
+    let look = soon("the look", engine.got.recv()).await;
+    assert_eq!(look.as_deref(), Some("GET /api/collab/status"));
+    stopped_when_idle(&fake).await;
+    assert_eq!(fake.spawns(), 2);
+}
+
+/// Whistle's files as a fetch leaves them.
+fn with_whistle(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("made");
+    for name in ["needle.js", "needle.wasm", "whistle.cact"] {
+        std::fs::write(dir.join(name), "w").expect("written");
+    }
+}
+
+#[tokio::test]
+async fn whistle_s_files_are_fetched_before_a_request_that_runs_it_goes_on() {
+    let home = Folder::new();
+    let settings = owner(&home.0, &json!({ "sttProvider": "whistle" }));
+    let fake = Fake::new(200, 0);
+    let (engine, mut got) = engine().await;
+    let creator = [("LUCID_BUILD_FLAVOR", "creator")];
+    let group = voice_with(&home.0, Bin::Given, &fake, &creator);
+    let group = Arc::into_inner(group).expect("its own");
+    let voice = Arc::new(group.with_settings(settings.link.clone()));
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+    let fetched = || fake.fetched.lock().expect("lock").clone();
+
+    let runs_whistle = [
+        ("/api/transcribe", "{}"),
+        ("/api/creator/align", r#"{"trackId":"x"}"#),
+        ("/api/creator/probe", r#"{"providerId":"whistle"}"#),
+        ("/api/creator/probe", "{}"),
+        ("/api/creator/probe", r#"{"providerId":"nobody"}"#),
+    ];
+    for (target, body) in runs_whistle {
+        let began = fake.hold_download();
+        let asking = Arc::clone(&front);
+        let answer = tokio::spawn(async move { asking.send("POST", target, TOKEN, body).await });
+        told("the download", began).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        got.try_recv().expect_err("not before the files");
+        // It fails, and the next request tries again.
+        fake.cancel_downloads();
+        let answer = soon(target, answer).await.expect("answered");
+        assert_eq!((answer.0, &answer.1[..]), (200, &b"engine"[..]), "{target}");
+        let arrived = soon("the request", got.recv()).await.expect("a request");
+        assert!(arrived.starts_with(&format!("POST {target} ")), "{arrived}");
+        assert!(arrived.ends_with(body), "{arrived}");
+    }
+    assert_eq!(fetched().len(), runs_whistle.len());
+    assert!(fetched().iter().all(|url| url.ends_with("/needle.js")));
+    assert_eq!(fake.spawns(), 0, "no server for Whistle");
+
+    let other = r#"{"providerId":"comfyui"}"#;
+    front.send("POST", "/api/creator/probe", TOKEN, other).await;
+    assert_eq!(fetched().len(), runs_whistle.len(), "not probed");
+
+    // A guest's clips do not pass this program: the files are fetched at the start of the share.
+    let mut shared = sharing().await;
+    let other_front = Front::start(&shared.engine, "rust", Arc::clone(&voice)).await;
+    let before = fetched().len();
+    shared
+        .change(&other_front, "/api/collab/start", r#"{"allowEdit":true}"#)
+        .await;
+    until("the fetch for the share", || fetched().len() > before).await;
+    shared.change(&other_front, "/api/collab/stop", "{}").await;
+
+    with_whistle(&home.0.join(".omp/whistle"));
+    let before = fetched().len();
+    for (target, body) in runs_whistle {
+        front.send("POST", target, TOKEN, body).await;
+    }
+    assert_eq!(fetched().len(), before, "they are there");
+}
+
+#[tokio::test]
+async fn whistle_s_files_are_found_where_the_engine_looks_and_the_creator_routes_fetch_in_that_build()
+ {
+    let home = Folder::new();
+    let settings = owner(&home.0, &json!({ "sttProvider": "whistle" }));
+    with_whistle(&home.0.join("named"));
+    let creator = ("LUCID_BUILD_FLAVOR", "creator");
+    // A relative folder is read from the engine's folder, which is `home` here.
+    let named: &[(&str, &str)] = &[creator, ("LUCID_WHISTLE_DIR", "named")];
+    let standard: &[(&str, &str)] = &[];
+    for (vars, targets) in [
+        (
+            named,
+            &[
+                "/api/transcribe",
+                "/api/creator/align",
+                "/api/creator/probe",
+            ][..],
+        ),
+        (standard, &["/api/creator/align", "/api/creator/probe"][..]),
+    ] {
+        let fake = Fake::new(200, 0);
+        let (engine, _got) = engine().await;
+        let group = voice_with(&home.0, Bin::Given, &fake, vars);
+        let group = Arc::into_inner(group).expect("its own");
+        let voice = Arc::new(group.with_settings(settings.link.clone()));
+        let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+        engine_starts(&voice, "rust", None).await;
+        for &target in targets {
+            front.send("POST", target, TOKEN, "{}").await;
+        }
+        assert!(fake.fetched.lock().expect("lock").is_empty(), "{vars:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

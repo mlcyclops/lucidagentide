@@ -91,9 +91,10 @@ impl Starting {
 }
 
 /// One clip in use, until it is dropped: with its answer, or with a request that was given up.
-struct Clip<'a, E: Effects>(&'a Arc<Inner<E>>);
+#[derive(Debug)]
+pub(super) struct Clip<E: Effects>(Arc<Inner<E>>);
 
-impl<E: Effects> Drop for Clip<'_, E> {
+impl<E: Effects> Drop for Clip<E> {
     fn drop(&mut self) {
         let mut state = self.0.lock();
         state.using -= 1;
@@ -129,13 +130,20 @@ impl<E: Effects> WhisperOnDemand<E> {
         self
     }
 
-    /// Runs `transcribe` with the server up (TS `use`). If it cannot be started, `transcribe` runs all the same and says
-    /// so.
-    pub(super) async fn with_server<T>(&self, transcribe: impl Future<Output = T>) -> T {
-        self.inner.lock().using += 1;
-        let _clip = Clip(&self.inner);
-        self.ready().await;
+    /// Runs `transcribe` with a [`Self::clip`] in use.
+    #[cfg(test)]
+    async fn with_server<T>(&self, transcribe: impl Future<Output = T>) -> T {
+        let _clip = self.clip().await;
         transcribe.await
+    }
+
+    /// A clip is in use until what this returns is dropped, and the server is up for it when this returns (TS `use`).
+    /// If it cannot be started, this returns all the same, and who transcribes says so.
+    pub(super) async fn clip(&self) -> Clip<E> {
+        self.inner.lock().using += 1;
+        let clip = Clip(Arc::clone(&self.inner));
+        self.ready().await;
+        clip
     }
 
     async fn ready(&self) {
