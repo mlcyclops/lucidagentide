@@ -310,13 +310,11 @@ pub fn skills_registry_install(routes: &SkillsRoutes, body: &[u8]) -> Answer {
 #[must_use]
 pub fn skills_publish(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     routes.named(body, |d, name| {
-        let skill = d
-            .file_for_publish(name, routes.host.as_ref())
-            .filter(|(_, content)| !js_trim(content).is_empty());
-        let Some((name, content)) = skill else {
-            return ok(
-                json!({ "ok": false, "receipts": [], "reason": "skill not found or empty" }),
-            );
+        let (name, content) = match d.file_for_publish(name, routes.host.as_ref()) {
+            Ok(skill) => skill,
+            Err(reason) => {
+                return ok(json!({ "ok": false, "receipts": [], "reason": reason }));
+            }
         };
         let b = read(body);
         let version = b

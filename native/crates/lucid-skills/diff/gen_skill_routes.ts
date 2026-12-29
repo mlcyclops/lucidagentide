@@ -306,6 +306,9 @@ async function child(w: number, count: number, out: string): Promise<void> {
     const receipts = await dispatcher.publish(publish.buildSkillArtifact({ name: insp.name, version: version || "1.0.0", content: insp.body }), targets);
     call("publish", { name: s.name, ...(version ? { version } : {}), ...(targets ? { targets } : {}) }, { ok: receipts.some((r) => r.ok), receipts });
   }
+  // A skill omp does not have: publishing says what inspecting it says, as dev.ts answers.
+  const gone = await data.inspectSkill("no-such-skill", ws);
+  call("publish", { name: "no-such-skill" }, { ok: false, receipts: [], reason: gone.reason ?? "skill not found or empty" });
 
   for (const [i, s] of first.entries()) {
     if (i % 4 === 1) call("remove", { name: s.name }, await data.removeSkill(s.name, ws));

@@ -298,15 +298,25 @@ impl Directory<'_> {
         }
     }
 
-    /// The whole `SKILL.md` of one skill for publishing, never the capped body.
-    #[must_use]
-    pub fn file_for_publish(&self, name: &str, host: &dyn SkillsHost) -> Option<(String, String)> {
+    /// The name and the whole `SKILL.md` of one skill for publishing, never the capped body.
+    ///
+    /// # Errors
+    /// Why there is nothing to publish, in the words of [`Directory::inspect`] when that says no.
+    pub fn file_for_publish(
+        &self,
+        name: &str,
+        host: &dyn SkillsHost,
+    ) -> Result<(String, String), &'static str> {
         let _reading = self.reading();
-        let (skill, _) = self.find(name, host)?;
-        let file = real_file::real_path(&within(&skill.base_dir, &skill.file_path)?).ok()?;
+        let (skill, _) = self.find(name, host).ok_or("skill not found")?;
+        let file = within(&skill.base_dir, &skill.file_path).ok_or("unsafe skill path")?;
         let max = u64::try_from(MAX_TEXT_BYTES).unwrap_or(u64::MAX);
-        let bytes = capped(&file, max)?;
-        Some((skill.name, String::from_utf8_lossy(&bytes).into_owned()))
+        real_file::real_path(&file)
+            .ok()
+            .and_then(|f| capped(&f, max))
+            .filter(|bytes| !bytes.is_empty())
+            .map(|bytes| (skill.name, String::from_utf8_lossy(&bytes).into_owned()))
+            .ok_or("skill not found or empty")
     }
 
     fn provenance(&self, root: SkillRoot, name: &str, base: &Path) -> Option<String> {

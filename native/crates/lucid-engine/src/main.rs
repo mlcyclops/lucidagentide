@@ -48,9 +48,12 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
+use lucid_engine::workspace::settings_file;
+use lucid_policy::managed_config::PolicySources;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -261,7 +264,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let internal = random_hex::<32>()?;
-            door = door.with_internal(InternalCalls::new(state.subscribe(), port, &internal));
+            let calls = InternalCalls::new(state.subscribe(), port, &internal);
+            let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            door = door.with_internal(calls).with_skills(skills);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -339,6 +344,24 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// The group `skills`, for the engine installed in `folder`.
+fn skills_group(
+    group: &Config,
+    folder: &Path,
+    ui_token: &str,
+    calls: InternalCalls,
+) -> Arc<Skills> {
+    let config = skills::Config {
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
+        env: group.env.clone(),
+        policy: PolicySources::from_process(),
+        ui_token: ui_token.to_owned(),
+    };
+    Arc::new(Skills::new(config, calls))
 }
 
 /// The environment as text; a variable that is none is of no use to the group.

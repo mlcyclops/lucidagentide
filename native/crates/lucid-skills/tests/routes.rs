@@ -378,9 +378,20 @@ fn publish_sends_the_whole_skill_md_and_obeys_the_policy() {
     let loaded =
         load_from_local_registry("big", Some("2"), &e.dir.0.join("registry")).expect("published");
     assert_eq!(loaded.content, body);
+    // What `inspect` says of a skill omp does not have; an empty file has nothing to publish, one of blanks does.
     assert_eq!(
         e.call(skills_publish, &json!({ "name": "none" })),
+        json!({ "ok": false, "receipts": [], "reason": "skill not found" })
+    );
+    e.skill("ws/.omp/skills/empty", "empty", "");
+    assert_eq!(
+        e.call(skills_publish, &json!({ "name": "empty" })),
         json!({ "ok": false, "receipts": [], "reason": "skill not found or empty" })
+    );
+    e.skill("ws/.omp/skills/blank", "blank", " \n");
+    assert_eq!(
+        e.call(skills_publish, &json!({ "name": "blank" }))["ok"],
+        true
     );
     e.routes.policy = Arc::new(|| Some("off".into()));
     let r = e.call(
@@ -462,6 +473,13 @@ fn user_commands_are_checked_saved_listed_and_deleted() {
         .filter_map(|c| c["name"].as_str())
         .collect();
     assert_eq!(names, ["pr", "licensing", "providers"]);
+    // The keys as the TypeScript has them: a shipped command is written with its body last.
+    let keys = |i: usize| -> Vec<&str> {
+        let command = list[i].as_object().expect("a command");
+        command.keys().map(String::as_str).collect()
+    };
+    assert_eq!(keys(0)[2..4], ["body", "mode"]);
+    assert_eq!(keys(1).last(), Some(&"body"));
     assert_eq!(
         e.call(usercommand_delete, &json!({ "name": "../pr" })),
         json!({ "deleted": false })

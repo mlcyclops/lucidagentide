@@ -2,7 +2,7 @@
 
 The front door itself is new code. `src/usage/` is a port: the routes of the group `usage`
 (`docs/parity/engine-owners.json`) and what they read. `src/voice/` answers the managed Whisper of the group `voice`
-with `lucid_media`'s `whisper_*` modules.
+with `lucid_media`'s `whisper_*` modules, and `src/skills/` the group `skills` with `lucid_skills::routes`.
 
 ## Sources
 
@@ -18,7 +18,8 @@ Sources that a module header or a file name points to and that this crate does n
 
 | TypeScript source | |
 |---|---|
-| `desktop/dev.ts` | not ported as a module: `src/usage/` and `src/voice/` answer their groups' routes only, the rest is passed on |
+| `desktop/dev.ts` | not ported as a module: `src/usage/`, `src/voice/` and `src/skills/` answer their groups' routes only, the rest is passed on |
+| `desktop/collab/host.ts` | not ported: `src/skills/host.rs` is new code that shares the name |
 | `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it |
 | `desktop/parent_watch.ts` | not ported here: `src/parent.rs` calls the rule in `lucid_base::parent_watch` |
 | `desktop/collab/link.ts` | not ported: `src/link.rs` is new code that shares the name |
@@ -70,6 +71,39 @@ engine's folder, its working folder. Downloads use the system `curl` (HTTPS only
 comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An upload over the limit is answered with
 413 and one that stands still with 408, as for requests that are passed on.
 
+## The group `skills`
+
+Answered here when the table gives `skills` to this program: its 13 routes, the Skill Studio draft among them, with
+the answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/skills/` gives them what is around them.
+The UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
+`center` and stay with the TypeScript engine.
+
+The gate is asked here: the same Python scanner, through `lucid_base::scanner_sidecar`. The rest is asked of the
+TypeScript engine:
+
+| What | How, and without an answer |
+|---|---|
+| The skills omp would load | `/internal/skills/discover`; the list is empty |
+| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine; the refusal stands and the log names the tool only |
+| What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; logged |
+| Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
+| Whether a chat turn runs | `GET /api/chat/status` with the UI token; a turn counts as running |
+
+The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
+has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
+starting (503, `engine_down`).
+
+Differences from the TypeScript engine, beside those in the `PORTING.md` of `lucid-skills`:
+
+- A turn can start between the question about it and the restart of the agent. In the TypeScript engine they are one
+  step.
+- The organization's policy is read at each publish; the TypeScript engine reads it once.
+- A remote publisher that the private add-on registers inside the TypeScript process is not known here, so its target
+  answers that no publisher is configured.
+- One scanner process answers every route, one text at a time; the TypeScript engine starts one in each module that
+  scans.
+- Settings that are damaged and have no copy answer `internal error`; the TypeScript engine goes on with defaults.
+
 ## Differences
 
 - There is no file watcher. The session folder is walked at most every 15 seconds, and between walks the files written
@@ -105,5 +139,6 @@ the same owners.
 
 ## Tests
 
-`cargo test -p lucid-engine` needs `bun` and `git` on the PATH and no installed packages: the tests that run
-TypeScript replace the DuckDB module with an empty one.
+`cargo test -p lucid-engine` needs `bun`, `git` and `python3` on the PATH and no installed packages: the tests that run
+TypeScript replace the DuckDB module with an empty one. `tests/skills_live.rs` compares the group `skills` with the real
+`desktop/dev.ts` and runs by hand (its head says how).
