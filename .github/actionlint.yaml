@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [r630-win]
+  labels: [r630-win, release-linux, release-linux-arm64, release-macos, release-windows]
