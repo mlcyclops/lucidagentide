@@ -79,3 +79,44 @@ pub(crate) fn set_dock_pill(ctx: &Context, minimized: bool) {
 pub(super) fn is_dock_pill(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(dock_pill())).unwrap_or(false)
 }
+
+fn turn() -> Id {
+    Id::unique("lucid-turn-runs")
+}
+
+/// Whether a turn runs in the conversation: only then can its agent ask the user for something.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+pub(crate) fn set_turn(ctx: &Context, runs: bool) {
+    if turn_runs(ctx) != Some(runs) {
+        ctx.data_mut(|d| d.insert_temp(turn(), runs));
+        ctx.request_repaint();
+    }
+}
+
+/// `None` before the conversation said.
+pub(crate) fn turn_runs(ctx: &Context) -> Option<bool> {
+    ctx.data(|d| d.get_temp(turn()))
+}
+
+fn restore() -> Id {
+    Id::unique("lucid-restoring")
+}
+
+/// Whether LUCID still looks for the session of the last run, or brings it back.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+pub(crate) fn set_restoring(ctx: &Context, on: bool) {
+    if restoring(ctx) != on {
+        ctx.data_mut(|d| d.insert_temp(restore(), on));
+        ctx.request_repaint();
+    }
+}
+
+pub(crate) fn restoring(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(restore())).unwrap_or(false)
+}
