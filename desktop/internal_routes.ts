@@ -58,9 +58,10 @@ const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" 
 
 /** What a report's reach-out to the network is audited as, or null. Nothing else can be put into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
-  const { type, tool, reason } = b;
+  const { type, reason } = b;
   if (type !== "report_fetch" && type !== "report_pr_list") return null;
-  if (tool !== (type === "report_fetch" ? "git" : "gh") || !isReason(reason)) return null;
+  const tool = type === "report_fetch" ? "git" : "gh";
+  if (b.tool !== tool || !isReason(reason)) return null;
   return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
 }
 
