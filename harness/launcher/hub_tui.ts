@@ -2023,9 +2023,10 @@ export function fitHint(hint: string, max: number): string {
 
 // ---- entry -------------------------------------------------------------------------------------
 
-/** Find and PROVE an engine via the discovery seam; null when none verifies (fail-closed). */
-export async function findEngine(env: Readonly<Record<string, string | undefined>>): Promise<EngineDiscovery | null> {
-  for (const { path, discovery } of listDiscoveries(discoveryDir(env))) {
+/** Find and PROVE an engine via the discovery seam; null when none verifies (fail-closed). `home`: the home folder of
+ *  that engine when it is not this process's (a demo starts one on a scratch home). */
+export async function findEngine(env: Readonly<Record<string, string | undefined>>, home?: string): Promise<EngineDiscovery | null> {
+  for (const { path, discovery } of listDiscoveries(discoveryDir(env, home))) {
     if (await verifyDiscovery(discovery)) return discovery;
     pruneStaleDiscovery(path, discovery); // a killed engine's file goes once its process is gone
   }

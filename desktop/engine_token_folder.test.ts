@@ -5,15 +5,18 @@
 // its data folder, both go when it ends, and an engine that cannot publish them ends only when the lucid CLI started it
 // for itself. The page at GET / of an engine the lucid CLI started holds no token. An engine the lucid CLI started has
 // no lane holders: the endpoint file of the data folder stays with the engine that has them. A `lucid job wake` engine
-// has them unless LUCID_LANE_HOLDERS=0, and a data folder has one such engine. Home and data folder are temporary.
+// has them unless LUCID_LANE_HOLDERS=0, that file names another engine that runs, or another engine lists the session
+// of a held lane, and a data folder has one such engine. Home and data folder are temporary.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { endpointPath, ENDPOINT_ENV, readEnginePort } from "../harness/omp/engine_endpoint.ts";
 import { discoveryDir, discoveryPath, engineFilesDir, listDiscoveries, readDiscovery } from "./engine_discovery.ts";
-import { isolatedHome, POSIX_MODES, POSIX_SIGNALS } from "./scripts/demo_fake_omp.ts";
+import { holderBinary, type HeldLaneRecord } from "./lane_holder.ts";
+import { otherEnginesSessions } from "./live_sessions.ts";
+import { buildFakeOmp, isolatedHome, POSIX_MODES, POSIX_SIGNALS } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
 const cleanup: (() => unknown)[] = [];
@@ -35,10 +38,11 @@ function boot(h: Home, more: Record<string, string> = {}) {
   const port = probe.port!;
   probe.stop(true);
   Object.assign(env, isolatedHome(h.home), { PORT: String(port), LUCID_DATA_ROOT: h.data, LUCID_OMP_BIN: join(h.root, "no-omp"), LUCID_JOB_OS_TASKS: "0", ...more });
-  const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   cleanup.push(async () => { proc.kill("SIGKILL"); await proc.exited; });
   let err = "";
   const drained = (async () => { const d = new TextDecoder(); for await (const c of proc.stderr) err += d.decode(c, { stream: true }); })();
+  const out = new Response(proc.stdout).text();
   const up = async (): Promise<void> => {
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && proc.exitCode === null) {
@@ -47,7 +51,7 @@ function boot(h: Home, more: Record<string, string> = {}) {
     }
     throw new Error(`the engine did not come up (exit=${proc.exitCode}):\n${err.slice(-2000)}`);
   };
-  return { proc, port, up, err: async () => { if (proc.exitCode !== null) await drained; return err; } };
+  return { proc, port, up, out, err: async () => { if (proc.exitCode !== null) await drained; return err; } };
 }
 
 /** The UI token of the engine on `port`, from its discovery file. */
@@ -140,6 +144,57 @@ test.each([["1", true], ["0", false]])("a wake engine started with LUCID_LANE_HO
   await e.up();
   expect(readEnginePort(endpointPath(join(h.data, "lane-holders")))).toBe(writes ? e.port : null);
 }, 90_000);
+
+test("a wake engine leaves the endpoint file of another engine that runs; once that one is killed, the next wake engine writes its own port", async () => {
+  const h = newHome();
+  const holders = { LUCID_HOLDER_BIN: process.execPath }; // any existing file turns lane holders on; no lane starts here
+  const other = boot(h, holders);
+  await other.up();
+  const file = endpointPath(join(h.data, "lane-holders"));
+  expect(readEnginePort(file)).toBe(other.port);
+  const wake = { ...holders, LUCID_ENGINE_WAKE_SPAWNED: "1" };
+  const beside = boot(h, wake);
+  await beside.up();
+  expect(readEnginePort(file)).toBe(other.port);
+  beside.proc.kill("SIGTERM");
+  await beside.proc.exited;
+  expect(readEnginePort(file)).toBe(other.port);
+  other.proc.kill("SIGKILL");
+  await other.proc.exited;
+  const next = boot(h, wake);
+  await next.up();
+  expect(readEnginePort(file)).toBe(next.port);
+}, 180_000);
+
+const HOLDER = holderBinary();
+
+test.skipIf(!HOLDER)("a wake engine has no lane holders while another engine lists a held lane's session, endpoint file or not", async () => {
+  const h = newHome();
+  const bin = join(h.root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // a stand-in, so the fake omp can read bun and this checkout
+  const holders = { LUCID_HOLDER_BIN: HOLDER!, LUCID_OMP_BIN: buildFakeOmp(join(h.root, "shim"), REPO), PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter) };
+  const other = boot(h, holders);
+  await other.up();
+  const spawned = await fetch(`http://127.0.0.1:${other.port}/api/fleet/spawn`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": uiToken(h, other.port) }, body: JSON.stringify({ cwd: h.root, name: "held" }) });
+  const reply: { data: { lane: { id: string } } } = await spawned.json();
+  const file = join(h.data, "lane-holders", `${reply.data.lane.id}.lane.json`);
+  const held = (): HeldLaneRecord => JSON.parse(readFileSync(file, "utf8"));
+  // The holder outlives its engine by design: end this test's own one and its agent.
+  cleanup.push(() => { for (const pid of [held().pid, held().childPid]) try { process.kill(pid, "SIGKILL"); } catch { /* ended */ } });
+  rmSync(endpointPath(join(h.data, "lane-holders"))); // as an engine that writes none
+  // The engine publishes its sessions at its next beat, in another process: there is no event to await.
+  const listed = () => otherEnginesSessions(join(h.home, ".omp", "agent", "lucid-live-sessions")).has(held().sessionId!);
+  for (const deadline = Date.now() + 35_000; !listed() && Date.now() < deadline; ) await Bun.sleep(200);
+  expect(listed()).toBe(true);
+  const before = readFileSync(file, "utf8");
+  const wake = boot(h, { ...holders, LUCID_ENGINE_WAKE_SPAWNED: "1" });
+  await wake.up();
+  wake.proc.kill("SIGKILL");
+  expect(await wake.out).toContain("[fleet] lane holders off (another engine runs the held lanes)");
+  expect(readFileSync(file, "utf8")).toBe(before);
+  expect(existsSync(endpointPath(join(h.data, "lane-holders")))).toBe(false);
+}, 180_000);
 
 /** Resolves true once `e` has published its token file, false once it has ended without. */
 async function published(h: Home, e: ReturnType<typeof boot>): Promise<boolean> {
