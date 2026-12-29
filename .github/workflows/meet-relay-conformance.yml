@@ -1,32 +1,30 @@
-# ADR-0820: public jobs test only this repository on hosted runners.
+# ADR-0820: public jobs test only this repository, never a fork's pull request.
 # A relay test pass is not paired acceptance. Run that gate separately on trusted inputs.
 name: Meet relay checks
 
 on:
-  push:
-    branches: [master]
-    paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    branches: [master]
-    paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
+    types: [labeled]
+    branches: [master, "staging/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: meet-conformance-${{ github.ref }}
-  cancel-in-progress: true
+  group: meet-conformance-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   release-check:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(matrix.os == 'Windows' && '["self-hosted","windows","r630-win"]' || '["self-hosted","Linux","X64"]') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [Linux, Windows]
         profile: [standard, high]
     defaults:
       run:
@@ -36,6 +34,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # AWS-LC FIPS is generated with Go; the deploy script tests lint with ShellCheck where they find it.
+      - name: Go and ShellCheck
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends golang-go shellcheck
       - name: Build and inspect production relay
         env:
           LUCID_RELEASE_ARTIFACTS: target/release
@@ -70,7 +72,7 @@ jobs:
           fi
           python -B deploy/test_meet_release.py --binary "$binary" --profile "$PROFILE" --revision "$GITHUB_SHA" "${deps[@]}"
       - name: Exercise disposable Meet installer hosts
-        if: matrix.os == 'ubuntu-latest' && matrix.profile == 'standard'
+        if: runner.os == 'Linux' && matrix.profile == 'standard'
         run: cargo test --locked --test deploy_scripts -- meet_linux_ meet_install_ meet_release_ high_from_release_media docker_install_marker docker_adopts_ bash_parses_every_served_script
       - name: Check that each production guard fails for the expected reason
         if: matrix.profile == 'standard'
@@ -78,7 +80,8 @@ jobs:
 
   relay-tests:
     name: Meet relay unit tests and development build
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
     defaults:
       run:
@@ -87,6 +90,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      # The console's script tests run in Node.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The deploy script tests lint the served scripts where they find ShellCheck.
+      - name: ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
       # Every test target: the binary's unit tests, tests/ (console assets, deploy scripts, release scans).
       - run: cargo test --locked
       # The release tool's offline checks (the native drill needs a release build and runs in release-check).

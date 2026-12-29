@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 
-# harness/scripts/appcontainer_smoke.ps1 - P-SANDBOX.10 (ADR-0387). Runs on a windows-latest runner.
+# harness/scripts/appcontainer_smoke.ps1 - P-SANDBOX.10 (ADR-0387). Runs on a Windows runner.
 # Fails unless (1) a contained child's stdout reaches us and (2) the real omp boots inside the
 # AppContainer with the engine's grants, on the bundled bun version. Every probe is time-bounded.
 $ErrorActionPreference = "Stop"
