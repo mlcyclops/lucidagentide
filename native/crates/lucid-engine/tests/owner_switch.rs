@@ -1050,8 +1050,8 @@ for raw in sys.stdin:
     print(json.dumps(answer), flush=True)
 "#;
 
-/// Two front doors own `skills` at once, and every write of the group waits for the writer lock beside the file it
-/// changes. This test's process holds that lock, as another LUCID does during a write of its own.
+/// Two front doors own `skills` at once, and every write of the group waits for the write lock of the folder it
+/// changes, in `~/.omp/locks`. This test's process holds that lock, as another LUCID does during a write of its own.
 #[tokio::test]
 async fn two_front_doors_own_skills_together_and_each_write_waits_for_the_others() {
     let data = Folder::new();
