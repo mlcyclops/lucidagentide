@@ -193,7 +193,12 @@ fn child() {
         match (line.as_str(), mode) {
             ("go", "group" | "shared") => match take(dir, value, wait) {
                 Ok(got) => {
-                    say(if got.is_some() { "primary" } else { "held" });
+                    say(match &got {
+                        // A sharer that found another one.
+                        Some(lock) if lock.joined() => "joined",
+                        Some(_) => "primary",
+                        None => "held",
+                    });
                     group = got;
                 }
                 Err(e) => say(&format!("error {e}")),
@@ -864,7 +869,7 @@ fn a_shared_group_is_held_until_its_last_holder_is_gone() {
     let (mut first, got) = share();
     assert_eq!(got, "primary");
     let (second, got) = share();
-    assert_eq!(got, "primary", "beside the first");
+    assert_eq!(got, "joined", "beside the first");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -876,7 +881,7 @@ fn a_shared_group_is_held_until_its_last_holder_is_gone() {
     assert_eq!(first.hear(), "released");
     alone(&dir.0, "held", "while the second shares it");
     first.say("go");
-    assert_eq!(first.hear(), "primary", "beside the second");
+    assert_eq!(first.hear(), "joined", "beside the second");
     second.kill();
     alone(&dir.0, "held", "after the second was killed");
     first.kill();
@@ -897,6 +902,48 @@ fn a_group_somebody_holds_alone_is_not_shared() {
         assert_eq!(holder.hear(), "released");
         sharer.say("go");
         assert_eq!(sharer.hear(), "primary", "{r:?}");
+    }
+}
+
+/// A try of `desktop/common_lock.ts` holds `SQLite`'s shared lock on the way to the one it wants, which a sharer does
+/// not take for another sharer.
+#[test]
+fn a_typescript_reader_is_not_taken_for_a_sharer() {
+    // The lock that stays: a transaction that has read.
+    const SCRIPT: &str = "const bun = !!process.versions.bun; \
+        const m = await import(bun ? 'bun:sqlite' : 'node:sqlite'); \
+        const db = new (bun ? m.Database : m.DatabaseSync)(process.env.FILE); \
+        db.exec('BEGIN; SELECT count(*) FROM sqlite_schema'); \
+        console.log('reading'); \
+        process.stdin.once('data', () => process.exit(0));";
+    for &r in &RUNTIMES[1..] {
+        let dir = Dir::new();
+        std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+        let mut c = if r == Runtime::Bun {
+            Command::new("bun")
+        } else {
+            let mut c = Command::new("node");
+            c.arg("--input-type=module").stderr(Stdio::null());
+            c
+        };
+        let mut reader = c
+            .args(["-e", SCRIPT])
+            .env("FILE", dir.0.join("locks/usage.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("runs");
+        let mut said = String::new();
+        BufReader::new(reader.stdout.take().expect("piped"))
+            .read_line(&mut said)
+            .expect("a line");
+        assert_eq!(said.trim(), "reading", "{r:?}");
+        let (_p, got) = Proc::ask(Runtime::Rust, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(got, "held", "{r:?} holds a lock");
+        let (_p, got) = Proc::ask(Runtime::Rust, "shared", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(got, "primary", "{r:?} is no sharer");
+        reader.kill().expect("our own child");
+        reader.wait().expect("reaped");
     }
 }
 

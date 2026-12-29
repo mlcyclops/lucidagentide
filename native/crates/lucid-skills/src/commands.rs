@@ -213,7 +213,7 @@ pub fn delete_user_command(name: &str, workspace: &Path) -> bool {
     if !is_command_name(name) {
         return false;
     }
-    let Ok(_lock) = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT) else {
+    let Ok(_lock) = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT) else {
         return false;
     };
     fs::remove_file(folder(workspace).join(format!("{name}.json"))).is_ok()
@@ -224,7 +224,7 @@ fn save(workspace: &Path, command: &UserCommand) -> io::Result<()> {
     let workspace = real_file::real_path(workspace)?;
     let folder = real_folder(&workspace, &[".omp", "commands"])
         .map_err(|_| io::Error::other("the workspace's .omp/commands is not a real folder"))?;
-    let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
+    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
     let json = serde_json::to_vec_pretty(command)?;
     replace_file(&folder.join(format!("{}.json", command.name)), &json)
 }

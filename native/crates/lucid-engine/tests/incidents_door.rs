@@ -6,17 +6,23 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use common::{Conn, Folder, SmallEngine, header, repo, up};
+use common::{AGAIN, Conn, ENGINE, Folder, SmallEngine, bun, free_port, header, repo, soon, up};
+use lucid_base::common_lock::group_lock;
 use lucid_engine::engine::EngineState;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_policy::incident_report::{IncidentEvent, IncidentInput, IncidentKind, IncidentOutcome};
-use lucid_policy::incident_store::{incident_report, list_incidents, record_incident};
+use lucid_policy::incident_store::{
+    INCIDENT_KEEP, incident_report, list_incidents, prune_incidents, record_incident,
+};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -86,6 +92,46 @@ impl Place {
             .expect("recorded")
             .id
     }
+
+    /// Records `count` incidents from `first`, a second apart, in a TypeScript engine that does not own the group and
+    /// so deletes none; their ids, oldest first.
+    fn record_without_the_group(&self, count: usize, first: i64) -> Vec<String> {
+        let ids = bun(
+            RECORD_WITHOUT_THE_GROUP,
+            &json!({ "dir": self.dir(), "count": count, "first": first }),
+        );
+        serde_json::from_value(ids).expect("the ids")
+    }
+
+    /// Whether the two files of the incident `id` are there; a half of the pair fails the test.
+    fn has(&self, id: &str) -> bool {
+        let [record, report] =
+            ["json", "md"].map(|ext| self.dir().join(format!("{id}.{ext}")).exists());
+        assert_eq!(record, report, "{id}");
+        record
+    }
+}
+
+const RECORD_WITHOUT_THE_GROUP: &str = r#"
+const { takeOwners } = await import("./desktop/engine_owners.ts");
+const { recordIncident } = await import("./desktop/incident_store.ts");
+const { dir, count, first } = await Bun.stdin.json();
+const table = await Bun.file("docs/parity/engine-owners.json").text();
+takeOwners(Object.fromEntries(JSON.parse(table).groups.map((g) => [g.name, g.name === "incidents" ? "rust" : "typescript"])), table);
+const input = { kind: "unclean-shutdown", outcome: "pending", product: "LucidAgent", version: "2.3.0-beta.8", platform: "win32", arch: "x64", summary: "The previous run exited without a clean shutdown.", events: [] };
+console.log(JSON.stringify(Array.from({ length: count }, (_, n) => recordIncident(input, dir, first + n * 1000).id)));
+"#;
+
+/// The ids of the list the front door answers, in its order.
+async fn listed(front: &Front) -> Vec<String> {
+    let (status, list) = front.json("GET", "/api/incidents", "").await;
+    assert_eq!(status, 200, "{list}");
+    list["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|v| v["id"].as_str().expect("an id").to_owned())
+        .collect()
 }
 
 struct Front {
@@ -246,6 +292,242 @@ async fn the_list_is_newest_first_with_the_view_the_window_gets() {
             .starts_with("https://github.com/mlcyclops/lucidagentide/issues/new?title=")
     );
     assert_eq!(first["seen"], false);
+}
+
+#[tokio::test]
+async fn the_list_deletes_what_is_beyond_the_newest_and_nothing_else() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    assert!(ids.iter().all(|id| place.has(id)), "nothing deleted yet");
+    // Older than every record, and none of them an incident.
+    let foreign = [
+        "notes.txt",
+        "20200101T000000Z-aaaa.md",
+        "20200101T000000Z-bbbb.json",
+        "20200101T000000Z-bbbb.md",
+    ]
+    .map(|name| place.dir().join(name));
+    for file in &foreign {
+        std::fs::write(file, "{}").expect("written");
+    }
+    let front = Front::start("rust", Some(place.incidents())).await;
+    let newest: Vec<String> = ids.iter().rev().take(INCIDENT_KEEP).cloned().collect();
+
+    assert_eq!(listed(&front).await, newest);
+    let (old, kept) = ids.split_at(5);
+    assert!(old.iter().all(|id| !place.has(id)));
+    assert!(kept.iter().all(|id| place.has(id)));
+    assert!(foreign.iter().all(|file| file.exists()));
+
+    let later = place
+        .record_without_the_group(1, 1_790_000_100_000)
+        .remove(0);
+    let now = listed(&front).await;
+    assert_eq!(now[0], later);
+    assert_eq!(now[1..], newest[..INCIDENT_KEEP - 1]);
+    assert!(place.has(&later) && !place.has(&kept[0]));
+}
+
+#[test]
+fn a_record_another_process_writes_after_the_folder_was_read_stays() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    let mut read = list_incidents(Some(&place.dir()));
+    let meanwhile = place
+        .record_without_the_group(1, 1_790_000_100_000)
+        .remove(0);
+
+    prune_incidents(&place.dir(), &mut read);
+
+    assert_eq!(read.len(), INCIDENT_KEEP);
+    assert!(place.has(&meanwhile));
+    let (old, kept) = ids.split_at(5);
+    assert!(old.iter().all(|id| !place.has(id)));
+    assert!(kept.iter().all(|id| place.has(id)));
+}
+
+#[tokio::test]
+async fn a_start_with_the_group_deletes_the_old_ones_unasked() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    let owners = place.home.join("owners.json");
+    std::fs::write(&owners, r#"{"incidents":"rust"}"#).expect("written");
+    let watch = repo().join("desktop");
+    let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
+    for name in [
+        "LUCID_MAIN_PID",
+        "LUCID_PARENT_WATCH_MS",
+        "LUCID_ENGINE_NONCE",
+        "LUCID_MAIN_TOKEN",
+        "LUCID_VAULT_MAIN_TOKEN",
+        "LUCID_SETTINGS_TOKEN",
+        "LUCID_ENGINE_HANDOFF",
+        "LUCID_WHISPER_PORT",
+        "LUCID_LANE_HOLDERS",
+    ] {
+        program.env_remove(name);
+    }
+    let mut program = program
+        .args(["--port", &free_port().to_string(), "--owners"])
+        .arg(&owners)
+        .arg("--engine-folder")
+        .arg(&place.home)
+        .args(["--", "bun", "-e", ENGINE])
+        .arg(&watch)
+        .env("LUCID_DATA_ROOT", &place.root)
+        // Never the helper or the files of whoever runs the tests.
+        .env("OMP_DAEMON_DIR", &place.root)
+        .env("HOME", &place.home)
+        .env("USERPROFILE", &place.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("the program starts");
+    let (old, kept) = ids.split_at(5);
+    soon("the old incidents go", async {
+        while old.iter().any(|id| {
+            ["json", "md"]
+                .iter()
+                .any(|ext| place.dir().join(format!("{id}.{ext}")).exists())
+        }) {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert!(kept.iter().all(|id| place.has(id)));
+    program.kill().await.expect("it can be killed");
+}
+
+#[tokio::test]
+async fn each_change_of_owner_that_gives_the_group_deletes_the_old_ones() {
+    let place = Place::new();
+    let (owners, served) = watch::channel(table("typescript"));
+    let task = tokio::spawn(place.incidents().prune_when_owned(served));
+    let beyond = |first| place.record_without_the_group(INCIDENT_KEEP + 1, first);
+    let gone = |id: &str| {
+        let id = id.to_owned();
+        let file = place.dir().join(format!("{id}.md"));
+        soon("the oldest goes", async move {
+            while file.exists() {
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+    };
+
+    for first in [1_790_000_000_000, 1_790_000_100_000] {
+        let ids = beyond(first);
+        owners.send_replace(table("typescript"));
+        tokio::time::sleep(AGAIN).await;
+        assert!(place.has(&ids[0]), "not this program's group");
+        owners.send_replace(table("rust"));
+        gone(&ids[0]).await;
+    }
+    drop(owners);
+    soon("the task ends", task).await.expect("no panic");
+}
+
+/// The rounds in which two front doors write the same incident at once.
+const ROUNDS: usize = 50;
+
+/// In each round, adds a note of `who` to the incident `id` at the moment `other` adds its own; both tell in `meet`
+/// that they are there.
+async fn add_notes(front: &Front, meet: &Path, id: &str, who: &str, other: &str) {
+    for round in 0..ROUNDS {
+        std::fs::write(meet.join(format!("{who}-{round}")), "").expect("written");
+        let there = meet.join(format!("{other}-{round}"));
+        let since = Instant::now();
+        while !there.exists() {
+            assert!(
+                since.elapsed() < Duration::from_secs(30),
+                "{other} is not in round {round}"
+            );
+            std::thread::yield_now();
+        }
+        let body = json!({ "id": id, "outcome": "pending", "note": format!("{who} {round}") });
+        let (status, answer) = front
+            .json("POST", "/api/incidents/update", &body.to_string())
+            .await;
+        assert_eq!(
+            (status, &answer["data"]["id"]),
+            (200, &json!(id)),
+            "{who} {round}"
+        );
+    }
+}
+
+/// The second writer of the next test, in a process of its own.
+#[tokio::test]
+#[ignore = "started by two_front_doors_lose_no_note"]
+async fn the_other_front_door() {
+    let Ok(id) = std::env::var("NOTES_ID") else {
+        return;
+    };
+    let path = |name| PathBuf::from(std::env::var_os(name).expect("set by the test"));
+    let (home, root) = (path("NOTES_HOME"), path("NOTES_ROOT"));
+    let incidents = Incidents::new(&home, root.to_str(), TOKEN.to_owned());
+    let front = Front::start("rust", Some(Arc::new(incidents))).await;
+    add_notes(&front, &root.join("meet"), &id, "second", "first").await;
+}
+
+#[tokio::test]
+async fn two_front_doors_lose_no_note() {
+    let place = Place::new();
+    let id = place.record(IncidentKind::UncleanShutdown, 1_790_000_000_000);
+    let meet = place.root.join("meet");
+    std::fs::create_dir_all(&meet).expect("made");
+    let mut other = tokio::process::Command::new(std::env::current_exe().expect("a path"))
+        .args(["--exact", "the_other_front_door", "--ignored"])
+        .env("NOTES_ID", &id)
+        .env("NOTES_HOME", &place.home)
+        .env("NOTES_ROOT", &place.root)
+        .stdout(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("it starts");
+    let front = Front::start("rust", Some(place.incidents())).await;
+    add_notes(&front, &meet, &id, "first", "second").await;
+    assert!(other.wait().await.expect("it ends").success());
+
+    let meta = &list_incidents(Some(&place.dir()))[0];
+    let notes: BTreeSet<&str> = meta.input.events.iter().map(|e| e.what.as_str()).collect();
+    let lost: Vec<String> = ["first", "second"]
+        .iter()
+        .flat_map(|who| (0..ROUNDS).map(move |round| format!("{who} {round}")))
+        .filter(|note| !notes.contains(note.as_str()))
+        .collect();
+    assert_eq!(lost, [""; 0]);
+}
+
+#[tokio::test]
+async fn while_another_writes_nothing_is_changed_or_deleted() {
+    let place = Place::new();
+    let ids = place.record_without_the_group(INCIDENT_KEEP + 5, 1_790_000_000_000);
+    let front = Front::start("rust", Some(place.incidents())).await;
+    let held = group_lock(&place.dir(), "incidents-write", Duration::ZERO)
+        .expect("a lock file")
+        .expect("free");
+
+    let id = &ids[ids.len() - 1];
+    let (_, answer) = front
+        .json(
+            "POST",
+            "/api/incidents/seen",
+            &json!({ "id": id }).to_string(),
+        )
+        .await;
+    assert_eq!(answer, json!({ "ok": true, "data": { "ok": false } }));
+    let body = json!({ "id": id, "outcome": "recovered" }).to_string();
+    let (_, answer) = front.json("POST", "/api/incidents/update", &body).await;
+    assert_eq!(answer, json!({ "ok": true, "data": null }));
+    let newest: Vec<String> = ids.iter().rev().take(INCIDENT_KEEP).cloned().collect();
+    assert_eq!(listed(&front).await, newest);
+    assert!(ids.iter().all(|id| place.has(id)));
+
+    drop(held);
+    assert_eq!(listed(&front).await, newest);
+    assert!(ids[..5].iter().all(|id| !place.has(id)));
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@
 use lucid_jobs::report_store::{BriefStore, MAX_BRIEF_BYTES, Shelf};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A store in a fresh temp folder, removed on drop.
@@ -380,4 +380,32 @@ fn char_the_brief_store_follows_a_linked_home_and_omp_folder() {
     symlink(&outside, omp.join("lucid-briefs").join("2-a.md")).expect("link");
     assert!(mine.store.read("2-a.md", Shelf::Active).is_err());
     assert_eq!(mine.store.list(50, Shelf::Active), []);
+}
+
+/// On macOS a move that gives the file a second name can, beside a listing, leave the old name resolving: the move
+/// back then finds it taken.
+#[test]
+fn char_a_brief_moved_while_it_is_listed_can_always_be_moved_back() {
+    let s = Scratch::new();
+    s.put("a-r.md", "# T\n", 1);
+    let stop = AtomicBool::new(false);
+    let moved = std::thread::scope(|scope| {
+        for which in [Shelf::Active, Shelf::Archived] {
+            let (store, stop) = (&s.store, &stop);
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    store.list(50, which);
+                }
+            });
+        }
+        let moved = (0..50_000).try_for_each(|round| {
+            let archived = s.store.archive("a-r.md");
+            archived
+                .and_then(|()| s.store.restore("a-r.md"))
+                .map_err(|e| (round, e))
+        });
+        stop.store(true, Ordering::Relaxed);
+        moved
+    });
+    assert!(moved.is_ok(), "{moved:?}");
 }

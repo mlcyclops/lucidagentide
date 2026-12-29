@@ -283,7 +283,14 @@ pub async fn supervise(
         };
         // What stands in the way of every start says nothing about the owners.
         let free = waited.is_ok();
-        let settled = match waited.and_then(|()| owners.settle()) {
+        let settled = match waited {
+            Ok(()) => tokio::select! {
+                settled = owners.settle() => settled,
+                () = &mut stop => return Ok(()),
+            },
+            Err(reason) => Err(reason),
+        };
+        let settled = match settled {
             Ok(table) => {
                 let apart = old.not_shared();
                 // What this program gives up with these owners ends before the engine starts.

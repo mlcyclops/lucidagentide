@@ -94,12 +94,17 @@ Where this differs from `desktop/dev.ts`:
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
+- Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The workspace is read without repairing. At the first read a damaged settings file counts as its `.bak`, and without
   one is refused (`reports` passes the request on). After a good read the copy read last counts while the file is
   damaged, where the TypeScript engine takes `.bak`, or without one the default workspace. The file is not copied out of
   `~/.omp` here; the app and the TypeScript engine do that at start.
+- The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
+  `GET /api/incidents` answers. The TypeScript engine deletes only when it records one, which this program never does.
+- `seen`, `update` and that deleting run under the lock `incidents-write` in the incident folder, since several front
+  doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
+  deleted.
 
 ## Comparing before a switch
 

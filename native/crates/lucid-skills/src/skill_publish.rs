@@ -570,7 +570,7 @@ impl LocalRegistryPublisher {
         create_private_dirs(root)?;
         // The lock lies beside the registry folder: inside it, `locks` would be a skill name.
         let beside = root.parent().unwrap_or(root);
-        let _lock = lock::writer(beside, "skills", LOCK_WAIT)?;
+        let _lock = lock::writer(beside, lock::SKILLS_WRITE, LOCK_WAIT)?;
         let skill = Folder::root(root)
             .and_then(|r| r.walk(Path::new(&a.name), Missing::Create))
             .map_err(|_| linked())?;
@@ -780,7 +780,7 @@ pub fn load_from_local_registry(
     let beside = root.parent().unwrap_or(&root);
     let _lock = root
         .is_dir()
-        .then(|| lock::writer(beside, "skills", LOCK_WAIT).ok())
+        .then(|| lock::writer(beside, lock::SKILLS_WRITE, LOCK_WAIT).ok())
         .flatten();
     let skill = Folder::root(&root)
         .ok()?
@@ -1036,7 +1036,7 @@ mod tests {
         let a = build_skill_artifact("s", "1.0.0", "body", Vec::new(), None);
         assert!(publisher.publish(&a).ok);
         // Another engine is between its two renames: the version is aside, under its lock.
-        let held = lock::writer(&base, "skills", LOCK_WAIT).unwrap();
+        let held = lock::writer(&base, lock::SKILLS_WRITE, LOCK_WAIT).unwrap();
         let dir = root.join("s").join("1.0.0");
         let aside = root.join("s").join(".1.0.0.x.old");
         fs::rename(&dir, &aside).unwrap();
