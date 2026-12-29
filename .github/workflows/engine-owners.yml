@@ -6,8 +6,13 @@ name: Engine owners
 
 on:
   # Any base branch: port pull requests are stacked on each other.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &owner-paths
+    types: [labeled]
+  push:
+    # `windows/**`: a run by hand, as in rust-app.yml.
+    branches: ["windows/**"]
+    paths:
       - "desktop/**/*.ts"
       - "!desktop/renderer/**"
       - "desktop/package.json"
@@ -16,21 +21,19 @@ on:
       - "tools/memory_data.ts"
       - "docs/parity/engine-owners.json"
       - ".github/workflows/engine-owners.yml"
-  push:
-    # `windows/**`: a run by hand, as in rust-app.yml.
-    branches: [staging/rust-integration, "windows/**"]
-    paths: *owner-paths
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: engine-owners-${{ github.ref }}
+  group: engine-owners-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Engine owners (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
