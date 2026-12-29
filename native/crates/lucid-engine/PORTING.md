@@ -81,10 +81,10 @@ The built-in table gives it to this program. It answers `/api/whisper/status`, `
 `~/.omp/whistle`. `/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write
 `lucid-gui.json`.
 
-Every front door on a data folder may own the group at once, each with a server and a port of its own. They share the
-two folders: the pinned server is staged into `~/.omp/whisper` under the lock `whisper-server` of that folder and a
-model is downloaded under `whisper-model`, so of two that want one file the second waits and then finds it whole. A
-Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
+Every front door on a data folder may own the group at once, each with a server and a port of its own. Those on one
+data folder share the setting `sttUrl`. They also share the two folders: the pinned server is staged into
+`~/.omp/whisper` under the lock `whisper-server` of that folder and a model is downloaded under `whisper-model`, so of
+two that want one file the second waits and then finds it whole. A Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
 leaves the group to its own engine for that run. In the other order, a TypeScript engine that was given no owners (the
 Electron app) and starts while a front door runs on the folder does not start: its message says to quit every LUCID
 that uses the folder.
@@ -123,7 +123,7 @@ door passes its routes on.
 
 A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
 already, and answers with the reason when their owner does not confirm. The server is then up all the same, until it is
-idle, and a clip asks for the change again. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
+idle. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
 is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
 the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
 `GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for
@@ -152,10 +152,13 @@ with a message and does not start: its engine finds a group in use that this pro
 Where this differs from `desktop/dev.ts`:
 
 - One install or start runs at a time, so two never write one part file. A later one waits, also for the download or
-  staging of another front door, and gives the wait up when the group goes to the other engine.
+  staging of another front door, for 10 minutes at most, and gives the wait up when the group goes to the other engine.
 - A TypeScript engine on another data folder, such as the Electron app's, fetches into `~/.omp` without these locks, as
   two such engines do among themselves.
-- After a change of the settings that was not confirmed, the next clip that finds the server asks for it again.
+- A clip, and a share that guests may drive, point the STT at this program's server only where the settings name none,
+  or one on this computer that accepts no connection within 200 ms; any other address stays, and no server is started
+  for it. `dev.ts` points it at each start of its server, also away from a server of the user's on this computer when
+  nothing answers on the managed port, and leaves a server that is up where it is.
 - While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
   changing.
 - The server is this program's, so it stays when the TypeScript engine alone starts again.
@@ -171,10 +174,18 @@ Where this differs from `desktop/dev.ts`:
 
 ## The group `skills`
 
-Answered here when the table gives `skills` to this program: its 13 routes, the Skill Studio draft among them, with
-the answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/skills/` gives them what is around them.
-The UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
+The built-in table gives it to this program. It answers its 13 routes, the Skill Studio draft among them, with the
+answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/skills/` gives them what is around them. The
+UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
 `center` and stay with the TypeScript engine.
+
+Every front door on a data folder may own the group at once: each write of it (the switches, a skill's folder, a
+command, a line of the scan ledger, a version in the publish folder) is made under a write lock in `~/.omp/locks`, one
+per folder written to (`docs/parity/common-lock.md`), so the writes of several front doors take turns
+(`tests/owner_switch.rs` shows it with two processes).
+One that starts while a TypeScript engine of somebody else runs leaves the group to its own engine for that run. In
+the other order, a TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on
+the folder does not start: its message says to quit every LUCID that uses the folder.
 
 A request takes a guard (`owner_switch::Guards`) once its body is in and holds it until its work is done, so a change
 of owner waits for it. One whose body ends while a change is made waits for that change, and is refused when the group
@@ -185,12 +196,12 @@ TypeScript engine:
 
 | What | How, and without an answer |
 |---|---|
-| The skills omp would load | `/internal/skills/discover`; the list is empty |
-| The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; the draft is refused |
+| The skills omp would load | `/internal/skills/discover`; 503 `engine_down` when the engine cannot be asked, an empty list when it refuses |
+| The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; 503 `engine_down` when the engine cannot be asked, the draft is refused when it refuses |
 | A refusal, for the Security panel | `/internal/security/block`, with `reason` and `findings` cut to 4,000 characters; one that did not reach the engine is kept and sent once an engine is up (`docs/parity/internal-calls.md`, "Once"); one request waits 30 s for all its records; the refusal stands and the log names the tool only |
 | What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; kept in the same way; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
-| Whether a chat turn runs | `GET /api/chat/status` with the UI token; no answer counts as a running turn |
+| Whether a chat turn runs | `GET /api/chat/status` with the UI token; 503 `engine_down` without an answer, and an answer that says neither counts as a running turn |
 
 The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
 has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
@@ -206,6 +217,31 @@ Differences from the TypeScript engine, beside those in the `PORTING.md` of `luc
 - One scanner process answers every route, one text at a time; the TypeScript engine starts one in each module that
   scans.
 - Settings that are damaged and have no copy answer `internal error`; the TypeScript engine goes on with defaults.
+- A TypeScript engine on another data folder, such as the Electron app's, writes the files under `~/.omp` and in a
+  workspace's `.omp` without the write locks, as two such engines do among themselves.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- Every route of the group gets 409 `not_owner`.
+- An agent start still reads the switches and writes its own overlay file, which is not of the group.
+- The agent's `slash_command_create` call still reaches the window, which saves the command with
+  `POST /api/usercommand`.
+- omp and the agent's file tools write `.omp/skills` themselves, as before.
+
+Way back: `--owners` with `{"skills": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything. One thing does not carry over to this program: a `trusted` verdict that the TypeScript engine wrote to the
+scan ledger names no content. The skill is listed `untrusted` here, with `scanAgain`, until it is scanned again.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends
+with a message and does not start: its engine finds a group in use that this program holds.
+
+`bun native/crates/lucid-engine/tests/real_skills.ts` (its first lines say how) shows the routes, what the TypeScript
+engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
+`LUCID_ENGINE_DIRECT`.
 
 ## The group `incidents`
 
