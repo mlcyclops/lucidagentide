@@ -122,8 +122,9 @@ impl ScanLog {
     }
 
     /// The recorded verdicts. One of this engine holds only until the ledger has a later one of its skill, which
-    /// another engine can write at any time. A later line does not lift a restriction of this engine, though,
-    /// unless it trusts other content: an agent writes where the ledger lies, and any time into a line.
+    /// another engine can write at any time. A restriction of this engine gives way only to a later one in the
+    /// ledger or to a scan here: an agent writes where the ledger lies, and any time into a line. So a clean
+    /// scan in a second LUCID shows here after a scan here or a restart.
     #[must_use]
     pub fn verdicts(&self) -> HashMap<String, ScanVerdict> {
         let mut verdicts = fold_verdicts(&tail(&self.path).unwrap_or_default());
@@ -131,13 +132,7 @@ impl ScanLog {
         for (key, own) in session.iter() {
             let ledger_counts = verdicts.get(key).is_some_and(|theirs| {
                 // Both times are ISO times of the same shape, which sort as text.
-                let later = theirs.at >= own.at;
-                let lifts = !own.trust.enableable()
-                    && theirs.trust.enableable()
-                    && !(theirs.trust == TrustLabel::Trusted
-                        && theirs.sha256.is_some()
-                        && theirs.sha256 != own.sha256);
-                later && !lifts
+                theirs.at >= own.at && (own.trust.enableable() || !theirs.trust.enableable())
             });
             if !ledger_counts {
                 verdicts.insert(key.clone(), own.clone());
@@ -270,7 +265,7 @@ mod tests {
 
     /// An agent writes where the ledger lies, and any time into a line.
     #[test]
-    fn a_line_that_trusts_the_same_content_lifts_no_restriction() {
+    fn only_a_scan_here_lifts_a_restriction_of_this_run() {
         let base = std::env::temp_dir().join(format!(
             "lucid-scanlog-{}",
             crate::skill_publish::tag().unwrap()
@@ -300,9 +295,14 @@ mod tests {
                 "{trust} {sha:?}"
             );
         }
-        // A scan of other content, as another engine records one.
+        // A line that names other content.
         let clean = sha256_hex(b"clean");
-        assert_eq!(plant("trusted", Some(&clean)), TrustLabel::Trusted);
+        assert_eq!(plant("trusted", Some(&clean)), TrustLabel::Quarantined);
+        // A restriction recorded without content.
+        log.record("k", TrustLabel::Quarantined, 1, None);
+        assert_eq!(plant("trusted", Some(&clean)), TrustLabel::Quarantined);
+        log.record("k", TrustLabel::Trusted, 0, Some(b"clean"));
+        assert_eq!(log.verdicts()["k"].trust, TrustLabel::Trusted);
         let _ = fs::remove_dir_all(&base);
     }
 }
