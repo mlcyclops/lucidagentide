@@ -9,8 +9,8 @@
 // the key and sign (ADR-0483, 2026-12-21 addendum). Derived, not stored: it never shows up as an entry in the
 // user's vault list.
 //
-// A vault holding sealed data that cannot be read right now throws: falling back would switch keys under the same
-// job store. Otherwise, with no usable OS vault, the key falls back to a 0600 file in the vault directory, the
+// A vault holding sealed data, or a master key record, that cannot be read right now throws: falling back would switch
+// keys under the same job store. Otherwise, with no usable OS vault, the key falls back to a 0600 file in the vault directory, the
 // same custody rule settings_store.ts uses for saved keys. That key is NOT sealed, so `sealed: false`, and dev.ts
 // refuses external wake (an unattended run with LUCID closed) on such a host; in-app firing still works, as it did
 // before P-WAKE.1.
@@ -42,6 +42,11 @@ export function loadJobArmKey(vaultDir: string): JobArmKey {
   // sign under a different key. Throw; nothing arms or fires until it reads. (A switch that still happens, for one a
   // backend that answers `unavailable` at one start and `ok` at the next, is caught by the key id, armKeyId.)
   if (status.state === "unreadable") throw new Error(`the vault cannot be read right now (${status.detail ?? "unreadable"}), so the scheduled jobs arm key is unavailable`);
+  // Nor is a master key record that exists but cannot be read (review of #771, N3). The vault directory sits inside an
+  // agent's grant, so a writer could corrupt the DPAPI blob, delete the secrets file and plant job-arm.key: the
+  // fallback would then adopt the writer's key, and the writer could re-sign an edited job for in-app fires. The file
+  // key is only for a host whose backend is missing or cannot be reached, which a file write cannot cause.
+  if (status.masterMiss === "unreadable") throw new Error(`the vault master key cannot be read right now (${status.detail ?? "unreadable"}), so the scheduled jobs arm key is unavailable`);
   const file = join(vaultDir, JOB_ARM_KEY_FILE);
   mkdirSync(vaultDir, { recursive: true, mode: 0o700 });
   // `wx`: two engines racing at first start agree on whichever key was written first.

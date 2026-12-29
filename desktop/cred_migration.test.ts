@@ -411,6 +411,46 @@ describe("engine-side env resolution", () => {
     expect((await quiet(async () => applyVaultEnv())).localProviders).toEqual([]);
     expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBeUndefined();
   });
+
+  // Review of #892 on master, item 1: the rebind happens while the vault cannot be read. The application that follows
+  // the save takes the early return, and the old key must not survive it under the name the new host reads.
+  test("a rebind while the vault is unreadable clears the old LUCID_LP_* value, the vault's or main's", async () => {
+    const base = { id: "dgx1", name: "DGX Vienna", ompProvider: "dgx-vienna", api: "openai-completions", authKind: "bearer", zone: "internal", models: [{ id: "llama-3.1-70b" }], enabled: true, createdAt: T0, updatedAt: T0 } as const;
+    const bind = (baseUrl: string, vaultRef: string, confirm: boolean): void => {
+      const origin = new URL(baseUrl).origin;
+      upsertLocalProvider({ ...base, models: [...base.models], baseUrl, vaultRef }, confirm ? { confirmOrigin: origin, confirmVaultRef: vaultRef } : undefined);
+    };
+    const breakVault = (root: string): void => { writeFileSync(join(engineVaultDir(join(root, "lucid-gui.json")), SECRETS_FILE), "{}"); };
+
+    // The value came from the vault (this module set it).
+    let { root } = scratch();
+    useFakeStore();
+    vaultPut({ ref: "cred_dgx", value: "sk-OLD-FROM-THE-VAULT-0003", kind: "apikey", source: "typed" });
+    bind("https://10.20.30.40:8000/v1", "cred_dgx", true);
+    _resetVaultEnvForTest();
+    await quiet(async () => applyVaultEnv());
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBe("sk-OLD-FROM-THE-VAULT-0003");
+    breakVault(root);
+    bind("http://127.0.0.1:9000/v1", "FRESH_NAME_KEY", true);
+    expect((await quiet(async () => applyVaultEnv())).problem).toBeTruthy();
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBeUndefined();
+
+    // Main injected it at spawn and it was adopted for its own binding.
+    ({ root } = scratch());
+    useFakeStore();
+    vaultPut({ ref: "figma_pat", value: "figd_UNRELATED_KEEPS_VAULT_OK", kind: "apikey", source: "typed" });
+    bind("https://10.20.30.40:8000/v1", "cred_dgx", false);
+    process.env.LUCID_LP_DGX_VIENNA_KEY = "sk-OLD-MAIN-INJECTED-0004";
+    _resetVaultEnvForTest();
+    await quiet(async () => applyVaultEnv());
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBe("sk-OLD-MAIN-INJECTED-0004");
+    breakVault(root);
+    expect((await quiet(async () => applyVaultEnv())).problem).toBeTruthy();
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBe("sk-OLD-MAIN-INJECTED-0004"); // no rebind: an unreadable vault changes nothing
+    bind("http://127.0.0.1:9000/v1", "FRESH_NAME_KEY", true);
+    expect((await quiet(async () => applyVaultEnv())).problem).toBeTruthy();
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBeUndefined();
+  });
 });
 
 describe("bridge cred* through the main-only routes", () => {

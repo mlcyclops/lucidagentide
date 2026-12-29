@@ -7308,3 +7308,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
 - **stubbed:** nothing.
 - **next:** verify the signed installers, update feed, sites and Tahiti package.
+## P-WAKE.1 and P-LOCAL.8 follow-ups: no planted arm key, a wake asks every engine, a rebind clears the old provider key (ADR-0483 addendum 2, ADR-0832 amendment 1)
+- **shipped (2026-12-21):** `loadJobArmKey` refuses the file key when a master key record exists but cannot be read; `lucid job wake` passes a `signed-elsewhere` or `external-wake-disabled` answer on to the next engine, then starts the app's engine; `applyVaultEnv` clears a rebound provider's old `LUCID_LP_*` value even while the vault is unreadable. Unit tests with revert checks.
+- **stubbed:** none.
+- **next:** a real Windows wake with the Creator open and the Agent closed (the #771 manual run).
