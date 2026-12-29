@@ -74,6 +74,20 @@ test("a daemon folder that OMP_DAEMON_DIR puts elsewhere cannot be hidden: the c
   }
   process.env.OMP_DAEMON_DIR = join(home, ".omp/run/daemon"); // its usual place, as a session inside a session has it
   try { for (const b of backends) expect(start(b).action).toBe("spawn"); } finally { delete process.env.OMP_DAEMON_DIR; }
+  // A relative value is refused also where it leads to the usual place from here. omp folds `..`, `//` and `.` in the
+  // text, and does not ask the disk where a link leads.
+  mkdirSync(join(home, ".omp/run/daemon/sub"), { recursive: true });
+  for (const [link, to] of [["L", "sub"], ["N", "none"]] as const) symlinkSync(join(home, ".omp/run/daemon", to), join(home, link));
+  const relative = `${"../".repeat(64)}${join(home, ".omp/run/daemon").slice(1)}`;
+  expect(existsSync(relative)).toBe(true);
+  for (const v of [relative, ...["L/../x", "L/../x/", "N/../x", "L//..//x", ".omp/run/daemon/../x", ".omp/run/daemon/../../../d/"].map((b) => `${home}/${b}`)]) {
+    process.env.OMP_DAEMON_DIR = v;
+    try { refused(v); } finally { delete process.env.OMP_DAEMON_DIR; }
+  }
+  for (const v of ["L", ".omp/run/daemon/", ".omp//run/./daemon/x", "d/../.omp/run/daemon", "L/../.omp/run/daemon/"]) {
+    process.env.OMP_DAEMON_DIR = `${home}/${v}`;
+    try { for (const b of backends) expect(start(b).action, v).toBe("spawn"); } finally { delete process.env.OMP_DAEMON_DIR; }
+  }
   mkdirSync(join(home, ".omp/profiles/work"), { recursive: true });
   for (const f of [".env", ".omp/.env", ".omp/profiles/work/.env"]) {
     writeFileSync(join(home, f), `OMP_DAEMON_DIR=${home}/${f}.d\n`);
