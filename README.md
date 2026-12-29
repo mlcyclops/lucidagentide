@@ -19,14 +19,7 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.6">v2.8.2-beta.6</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.6/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.6/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.6">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.6">Linux x64 / arm64</a><br/>
-<sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
-
-<b>Download v2.8.1, the current stable release</b><br/>
+<b>Download v2.8.2, the current stable release</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Apple Silicon" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg"><img src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Intel" /></a>
@@ -35,7 +28,7 @@ and proof of which model wrote every line. It works with the models your teams a
 <a href="https://lucid-agents.com"><b>Website</b></a> ·
 <a href="https://docs.lucid-agents.com"><b>Docs</b></a> ·
 <a href="https://store.lucid-agents.com"><b>Store</b></a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1"><b>Release notes</b></a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2"><b>Release notes</b></a> ·
 <a href="docs/guides/README.md"><b>Guides</b></a> ·
 <a href="docs/SUPPORT.md"><b>Support</b></a>
 
@@ -105,9 +98,19 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
+## New in v2.8.2
+
+**v2.8.2 is the current stable release.** [Release notes and every download](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2). If you installed with Homebrew, run `brew upgrade --cask lucidagentide`.
+
+- **Open files from chat.** Click a linked document to preview it, or play a linked video or audio clip without leaving the conversation. For a local media export outside the workspace, check the path and choose **Play once**. This does not grant access to the folder.
+- **Keep Fleet cards side by side.** Side by side and Grid of four now use the available width even when display scaling leaves a fraction of a pixel. A narrow dock still stacks the cards for readability.
+- **Schedule an agent.** Pick its model, review the last 50 runs and have it write an HTML report.
+- **Switch accounts when you reach a usage limit.** Keep a second subscription signed in and decide when to switch. The model picker adds GPT-6.3 Astra, Claude Opus 5.6 and Sonnet 5.6.
+- **Windows and Fleet security.** The Windows installer includes signed native components for Smart App Control. Fleet agents run in the main session's sandbox, and administrator policies take precedence over automatic approvals.
+
 ## New in v2.8.1
 
-**v2.8.1 is the current stable release.** [Release notes and every download](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1). It brings everything from the seven 2.7.2 test builds (betas) to everyone, plus two fixes. If you already run LUCID, it updates itself; on a Mac, run `brew upgrade --cask lucidagentide`.
+[Release notes and downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1). This release brought together the seven 2.7.2 test builds and two fixes.
 
 **The short version.** LUCID can now draw pictures of how your code works, sign in with the Google AI plan you already pay for, and let you walk through everything it has learned as a small world you can explore. Installers are smaller, and seventy Agent Worlds are now in the store. Every screenshot below is a capture of the real application.
 

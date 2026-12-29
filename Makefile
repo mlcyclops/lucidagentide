@@ -1299,6 +1299,9 @@ demo-P-RELEASE.7: ## P-RELEASE.7 (ADR-0450): every RELEASED Windows build is sig
 .PHONY: demo-P-RELEASE.10
 demo-P-RELEASE.10: ## P-RELEASE.10 (ADR-0870): a signed Windows build leaves no unsigned .dll/.node/.pyd and keeps vendor signatures - Smart App Control blocked the unsigned pi_natives.win32-x64.node and the agent could not start; both Windows configs (electron-builder's own getConfig) carry the signUnsignedImages afterSign hook exactly when a signer is configured; the hook over a staged app of real files signs only the unsigned images, leaves Microsoft's and the PSF's files byte for byte and never touches resources/mxc (#735); no PE image in the packed trees has another extension; CI's verify-win-signatures.ps1 fails on an unsigned addon and on an MXC file not signed by Microsoft
 	$(BUN) run desktop/scripts/demo_p_release_10.ts
+.PHONY: demo-P-RELEASE.11
+demo-P-RELEASE.11: demo-P-CHATFLEET.1 ## Stable release metadata, chat links and Fleet layouts
+	$(BUN) test $(TEST_IGNORES) desktop/about.test.ts desktop/build/release_identity.test.ts desktop/renderer/release_notes.test.ts desktop/renderer/whats_new.test.ts tools/readme_images.test.ts
 .PHONY: demo-office
 demo-office: ## P-OFFICE.1 (ADR-0306): Word/Excel/PowerPoint through the pinned OfficeCLI binary as a GATED skill - the skill is version-pinned and forbids the piped `curl | bash` installer (which exec_policy independently classifies T4 always-prompt), exec_policy grades officecli by subcommand (view/get safe T0, create/add/set/remove/close T1, install/watch T2, an unknown verb fail-closed T3), and the live create -> add -> view outline -> view html -> close round-trip runs wherever the pinned binary is installed and prints a VISIBLE skip where it is not
 	$(BUN) run desktop/scripts/demo_office.ts

@@ -929,4 +929,6 @@
 //            Lucid no longer covers a dialog's buttons; staged prompts stay with their agent; a locked vault no
 //            longer blocks Disarm (ADR-0483); lucid job wake stops the engine it started. Quiet in What's new.
 //            PRERELEASE: never marked Latest; stable stays on 2.8.1.
-export const APP_VERSION = "2.8.2-beta.6";
+// v2.8.2 = all six 2.8.2 betas plus #1372: play local media from chat, asking once for an export
+//            outside the workspace, and keep Fleet cards in their columns at fractional zoom.
+export const APP_VERSION = "2.8.2";

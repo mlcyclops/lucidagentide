@@ -80,10 +80,11 @@ export async function verifyChatLinks(page, base, shots) {
     return { x, y, top: !!hit && n.contains(hit) };
   }, sel, text);
   const click = async (sel, text) => { const p = await at(sel, text); if (p) await page.mouse.click(p.x, p.y); return !!p; };
+  const onboarding = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip]";
   await pause(1500);
-  for (let quiet = 0, tries = 0; quiet < 12; await pause(350)) { // the work e-mail question comes some seconds late
+  for (let quiet = 0, tries = 0; quiet < 24; await pause(350)) { // the work e-mail question comes some seconds late
     assert(++tries < 60, "a first-run question does not close");
-    quiet = await click("#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], #toasts .toast .h button") ? 0 : quiet + 1;
+    quiet = await click(`${onboarding}, #toasts .toast .h button`) ? 0 : quiet + 1;
   }
   const seen = () => page.evaluate(() => ({
     preview: document.querySelector("#prevPath")?.getBoundingClientRect().width > 0 ? document.querySelector("#prevPath").value : "",
@@ -97,8 +98,12 @@ export async function verifyChatLinks(page, base, shots) {
     let p = await at(LINK, text);
     assert(p, `no link "${text}" in the answer`);
     for (let was = null; !was || was.x !== p.x || was.y !== p.y;) { was = p; await pause(250); p = await at(LINK, text); } // a panel slides in
-    if (!p.top && await click("#emailGateSkip")) {
-      await until(async () => (await at(LINK, text))?.top, "late e-mail prompt closes");
+    if (!p.top && await click(onboarding)) {
+      await until(async () => {
+        if ((await at(LINK, text))?.top) return true;
+        await click(onboarding);
+        return false;
+      }, "late first-run questions close");
       p = await at(LINK, text);
     }
     assert(p.top, `the link "${text}" is covered`);
