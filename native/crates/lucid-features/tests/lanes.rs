@@ -28,7 +28,8 @@ use lucid_features::lanes::manager::{
     Force, LaneConfig, LaneHost, LaneManager, LaneRef, Sink, SpawnOptions, Towards,
 };
 use lucid_features::lanes::view::{
-    ApprovalScope, LaneEvent, LaneSessionRecord, LaneStatus, Staged, StagedPrompt,
+    Answered, ApprovalScope, LaneEvent, LaneSessionRecord, LaneStatus, PendingApproval, Staged,
+    StagedPrompt,
 };
 use lucid_features::turn_progress::DurationHistory;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
@@ -78,7 +79,21 @@ const PROMPTS: &str = r#"{
   "ask": [{ "ask": "run it" }, { "chunk": "ran" }],
   "again": [{ "chunk": "back" }],
   "twice": [{ "ask": "first" }, { "chunk": "a " }, { "file": "go" }, { "ask": "second" }, { "chunk": "b" }],
-  "hang": [{ "hang": true }]
+  "hang": [{ "hang": true }],
+  "bash": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "command": "ls" } } }],
+  "eval": [{ "permission": { "name": "eval", "kind": "execute", "rawInput": { "code": "1" } } }],
+  "server": [{ "permission": { "name": "mcp__notes__add", "kind": "other", "rawInput": { "text": "a" } } }],
+  "folder": [{ "permission": { "name": "sandbox_grant_dir", "kind": "other", "rawInput": { "path": "/srv/sample", "mode": "ro" } } }],
+  "intent": [{ "permission": { "title": "Count the lines", "kind": "execute", "rawInput": { "command": "wc -l notes.txt", "i": "Count the lines" } } }],
+  "bash-other": [{ "permission": { "name": "bash", "kind": "other", "rawInput": { "command": "ls" } } }],
+  "two-commands": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "cmd": "echo aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa", "command": "wc -l notes.txt" } } }],
+  "forms": [
+    { "form": "Use the shorter title for the report?", "options": ["Approve", "Deny"] },
+    { "form": "Allow tool: sample notes\nText: a", "options": ["Approve", "Deny"] },
+    { "form": "Allow tool: bash\nCommand: ls", "options": ["Yes", "No"] }
+  ],
+  "tool-form": [{ "form": "Allow tool: eval\nCode: 1", "options": ["Approve", "Deny"] }],
+  "long": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "command": "echo aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa; ls build" } } }]
 }"#;
 
 /// A folder with a scripted omp in it.
@@ -127,6 +142,8 @@ struct Host {
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
     cap: Option<usize>,
+    /// Refuse every start of an omp that does not run already.
+    no_new_start: AtomicBool,
     main_session: Mutex<Option<String>>,
     ledger: Mutex<Vec<LaneSessionRecord>>,
 }
@@ -138,6 +155,7 @@ impl Host {
             ask: Arc::new(AtomicBool::new(false)),
             always: Arc::new(AtomicBool::new(false)),
             cap: None,
+            no_new_start: AtomicBool::new(false),
             main_session: Mutex::new(None),
             ledger: Mutex::new(Vec::new()),
         })
@@ -153,7 +171,10 @@ impl Host {
 }
 
 impl LaneHost for Host {
-    fn ready(&self, lane: &LaneRef) -> Result<Ready, String> {
+    fn ready(&self, lane: &LaneRef, running: bool) -> Result<Ready, String> {
+        if !running && self.no_new_start.load(Ordering::SeqCst) {
+            return Err("no new start now".into());
+        }
         let chat = Session::Chat {
             instructions: "Be brief.".into(),
             code_graph: false,
@@ -197,12 +218,23 @@ struct Fleet {
 
 /// A manager over `root`. `held`: lanes run under the real holder.
 fn fleet_with(root: &Path, host: Arc<Host>, held: bool, park_after: Option<Duration>) -> Fleet {
+    fleet_settling(root, host, held, park_after, Duration::ZERO)
+}
+
+fn fleet_settling(
+    root: &Path,
+    host: Arc<Host>,
+    held: bool,
+    park_after: Option<Duration>,
+    ask_settle: Duration,
+) -> Fleet {
     let holders =
         held.then(|| HolderPool::new(root.join("lane-holders"), holder_bin()).expect("pool"));
     let claims = Arc::new(WriteClaims::new());
     let history = Arc::new(Mutex::new(DurationHistory::default()));
     let mut config = LaneConfig::new(holders, Arc::clone(&claims), history);
     config.park_after = park_after;
+    config.ask_settle = ask_settle;
     let dynamic: Arc<dyn LaneHost> = Arc::<Host>::clone(&host);
     let manager = LaneManager::new(dynamic, config);
     let running = manager.clone();
@@ -231,6 +263,20 @@ impl Fleet {
             .spawn(SpawnOptions::in_folder(self.ws()))
             .expect("a lane")
             .id
+    }
+
+    /// The id of the question the lane `id` shows; empty when none waits.
+    fn open_question(&self, id: &str) -> String {
+        let views = self.manager.lane_views();
+        let view = views.iter().find(|v| v.id == id).expect("the lane");
+        let asked = view.pending_approval.as_ref();
+        asked.map(|q| q.id.clone()).unwrap_or_default()
+    }
+
+    /// Answer the question the lane shows; whether omp was given the answer.
+    fn answer(&self, id: &str, allow: bool, scope: ApprovalScope) -> bool {
+        let question = self.open_question(id);
+        self.manager.answer(id, &question, allow, scope) == Answered::Sent
     }
 
     fn signal(&self, name: &str) {
@@ -484,7 +530,7 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
     until("the question", || asked().is_some());
     assert_eq!(fleet.status(&id), LaneStatus::NeedsApproval);
     assert_eq!(asked().expect("asked").kind, "execute");
-    assert!(m.answer(&id, false, ApprovalScope::Session));
+    assert!(fleet.answer(&id, false, ApprovalScope::Session));
     turn.join().expect("turn");
     assert_eq!(text_of(&heard), "ran");
     assert_eq!(
@@ -493,14 +539,14 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
         "a refusal records nothing"
     );
     assert!(
-        !m.answer(&id, true, ApprovalScope::Once),
+        !fleet.answer(&id, true, ApprovalScope::Once),
         "no question waits"
     );
 
     // Allowed for the session: the next question of the kind is not asked.
     let (turn, _) = start(&fleet, &id, "ask");
     until("the question", || asked().is_some());
-    assert!(m.answer(&id, true, ApprovalScope::Session));
+    assert!(fleet.answer(&id, true, ApprovalScope::Session));
     turn.join().expect("turn");
     assert_eq!(m.lane_views()[0].session_allow, ["execute"]);
     let heard = say(&fleet, &id, "ask");
@@ -554,10 +600,265 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
         m.lane_views()[1].pending_approval.is_some(),
         "auto mode does not answer it"
     );
-    assert!(m.answer(&other, false, ApprovalScope::Once));
+    assert!(fleet.answer(&other, false, ApprovalScope::Once));
     turn.join().expect("turn");
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn an_answer_names_the_open_question_and_an_allow_counts_after_a_moment() {
+    let root = bench("settle");
+    let host = Host::new(&root);
+    host.ask.store(true, Ordering::SeqCst);
+    let settle = Duration::from_secs(2);
+    let fleet = fleet_settling(&root, host, false, None, settle);
+    let id = fleet.open();
+    let m = &fleet.manager;
+    let (turn, _) = start(&fleet, &id, "ask");
+    until("the question", || !fleet.open_question(&id).is_empty());
+    let open = fleet.open_question(&id);
+    let shown = m.lane_views()[0].pending_approval.clone().expect("asked");
+    let changed = Answered::Changed(shown);
+    let allow = |question: &str| m.answer(&id, question, true, ApprovalScope::Session);
+    let choice = m.questions(&id)[0].choices[0].id.clone();
+
+    assert_eq!(allow(&open), changed, "just opened");
+    assert_eq!(
+        m.answer_question(&id, &open, Some(&choice)),
+        changed,
+        "just opened, by its option"
+    );
+    thread::sleep(settle);
+    assert_eq!(allow("perm_other"), changed, "another question");
+    assert_eq!(allow(&open), changed, "right after that");
+    assert_eq!(
+        m.answer(&id, "perm_other", false, ApprovalScope::Once),
+        changed,
+        "a refusal of another question"
+    );
+    assert_eq!(m.lane_views()[0].session_allow, Vec::<String>::new());
+    assert_eq!(fleet.status(&id), LaneStatus::NeedsApproval);
+    thread::sleep(settle);
+    assert_eq!(allow(&open), Answered::Sent);
+    turn.join().expect("turn");
+    assert_eq!(allow(&open), Answered::Nothing, "no question waits");
+
+    // A refusal counts at once.
+    let other = fleet.open();
+    let (turn, _) = start(&fleet, &other, "ask");
+    until("the question", || !fleet.open_question(&other).is_empty());
+    assert!(fleet.answer(&other, false, ApprovalScope::Once));
+    turn.join().expect("turn");
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// The question a turn on `text` puts to a person, refused after it was read. Panics when the turn
+/// ends without one.
+fn asked_by(fleet: &Fleet, id: &str, text: &'static str) -> PendingApproval {
+    let (turn, _) = start(fleet, id, text);
+    until("the question or the end of the turn", || {
+        !fleet.open_question(id).is_empty() || turn.is_finished()
+    });
+    let views = fleet.manager.lane_views();
+    let view = views.iter().find(|v| v.id == id).expect("the lane");
+    let asked = view.pending_approval.clone().expect("a person is asked");
+    assert!(
+        fleet.answer(id, false, ApprovalScope::Once),
+        "the question is open to a refusal"
+    );
+    turn.join().expect("turn");
+    asked
+}
+
+#[test]
+fn a_grant_for_the_lane_covers_one_tool_and_no_other() {
+    let fleet = fleet("grants", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+    let granted = |text: &'static str| {
+        let (turn, _) = start(&fleet, &id, text);
+        until("the question", || !fleet.open_question(&id).is_empty());
+        assert!(fleet.answer(&id, true, ApprovalScope::Session));
+        turn.join().expect("turn");
+    };
+
+    granted("bash");
+    let heard = say(&fleet, &id, "bash");
+    assert!(
+        heard.lock().expect("heard").iter().any(|event| matches!(
+            event,
+            LaneEvent::AutoApproved {
+                mode: "session",
+                ..
+            }
+        )),
+        "the same tool is not asked again"
+    );
+    assert_eq!(asked_by(&fleet, &id, "eval").kind, "eval");
+    granted("server");
+    // The same tool in another kind of call is asked about, and listed once.
+    granted("bash-other");
+    assert_eq!(asked_by(&fleet, &id, "folder").kind, "sandbox_grant_dir");
+    assert_eq!(
+        fleet.manager.lane_views()[0].session_allow,
+        ["bash", "mcp__notes__add"]
+    );
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn a_card_shows_what_runs_before_what_the_agent_calls_it() {
+    let fleet = fleet("cards", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+
+    let summary = asked_by(&fleet, &id, "intent").summary;
+    let runs = summary.find("wc -l notes.txt").expect(&summary);
+    assert!(
+        summary
+            .find("Count the lines")
+            .is_none_or(|said| said > runs),
+        "{summary}"
+    );
+
+    // The command comes first, also beside a long argument that says what runs.
+    let summary = asked_by(&fleet, &id, "two-commands").summary;
+    assert!(summary.contains("wc -l notes.txt"), "{summary}");
+
+    // Told of a call that nobody is asked about: what runs, not what the call is called.
+    fleet.manager.set_auto(&id, true).expect("auto");
+    let heard = say(&fleet, &id, "intent");
+    let heard = heard.lock().expect("heard");
+    assert!(
+        heard.iter().any(|event| matches!(
+            event,
+            LaneEvent::AutoApproved { summary, mode: "auto" } if summary == "wc -l notes.txt"
+        )),
+        "{heard:?}"
+    );
+    drop(heard);
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// Write `started: true` into the lane's record, as the TypeScript engine does.
+fn mark_started(root: &Path, id: &str) {
+    let path = root.join("lane-holders").join(format!("{id}.lane.json"));
+    let text = fs::read_to_string(&path).expect("record");
+    let mut record: Value = serde_json::from_str(&text).expect("JSON");
+    record["started"] = json!(true);
+    fs::write(&path, record.to_string()).expect("record");
+}
+
+#[test]
+fn a_card_that_is_cut_says_that_something_is_left_out() {
+    let fleet = fleet("cut", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+    let summary = asked_by(&fleet, &id, "long").summary;
+    assert!(summary.encode_utf16().count() <= 300, "{summary}");
+    assert!(
+        summary.ends_with("more characters, not shown here)"),
+        "{summary}"
+    );
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn a_form_that_approves_no_tool_call_is_declined() {
+    let fleet = fleet("forms", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+    let replies = |answer: &str| {
+        let trace = fs::read_to_string(fleet.root.join("trace")).expect("trace");
+        trace.matches(&format!(r#""action":"{answer}""#)).count()
+    };
+
+    // Auto mode does not answer it, and no person is asked.
+    fleet.manager.set_auto(&id, true).expect("auto");
+    let heard = say(&fleet, &id, "forms");
+    assert_eq!((replies("decline"), replies("accept")), (3, 0));
+    assert!(!heard.lock().expect("heard").iter().any(|event| matches!(
+        event,
+        LaneEvent::AutoApproved { .. } | LaneEvent::Permission { .. }
+    )));
+    say(&fleet, &id, "tool-form");
+    assert_eq!(replies("accept"), 1, "a tool approval is one");
+
+    fleet.manager.set_auto(&id, false).expect("a switch");
+    assert_eq!(asked_by(&fleet, &id, "tool-form").kind, "eval");
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// The omps the scripted omp has seen start.
+fn starts(root: &Path) -> usize {
+    let trace = fs::read_to_string(root.join("trace")).expect("trace");
+    trace.matches("\"start\"").count()
+}
+
+/// A lane with one turn, in an engine that has let go of it.
+fn left_behind(name: &str) -> (PathBuf, String) {
+    let root = bench(name);
+    let first = fleet_with(&root, Host::new(&root), true, None);
+    let id = first.open();
+    say(&first, &id, "hello");
+    first.manager.shutdown();
+    (root, id)
+}
+
+#[test]
+fn an_omp_that_runs_is_taken_back_also_while_a_new_start_is_refused() {
+    let (root, id) = left_behind("refused");
+    let host = Host::new(&root);
+    host.no_new_start.store(true, Ordering::SeqCst);
+    let second = fleet_with(&root, host, true, None);
+    second.manager.restore()[0].1.as_ref().expect("came back");
+    assert!(
+        second
+            .manager
+            .spawn(SpawnOptions::in_folder(second.ws()))
+            .is_err()
+    );
+    second.manager.remove(&id, Force::No).expect("removed");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_omp_taken_back_is_started_again_unless_its_record_has_started() {
+    let (root, id) = left_behind("reported");
+    let path = root.join("lane-holders").join(format!("{id}.lane.json"));
+    let record = || -> Value {
+        let text = fs::read_to_string(&path).expect("record");
+        serde_json::from_str(&text).expect("JSON")
+    };
+    assert!(
+        record().get("started").is_none(),
+        "this engine does not write it"
+    );
+    let second = fleet_with(&root, Host::new(&root), true, None);
+    second.manager.restore()[0].1.as_ref().expect("came back");
+    let before = starts(&root);
+    assert_eq!(text_of(&say(&second, &id, "hello")), "hi");
+    assert_eq!(starts(&root), before + 1, "started again");
+    assert_eq!(text_of(&say(&second, &id, "hello")), "hi");
+    assert_eq!(starts(&root), before + 1, "once");
+    second.manager.shutdown();
+    drop(second);
+
+    mark_started(&root, &id);
+    let third = fleet_with(&root, Host::new(&root), true, None);
+    third.manager.restore()[0].1.as_ref().expect("came back");
+    let before = starts(&root);
+    assert_eq!(text_of(&say(&third, &id, "hello")), "hi");
+    assert_eq!(starts(&root), before, "the omp that runs is prompted");
+    assert_eq!(record()["started"], json!(true));
+    third.manager.remove(&id, Force::No).expect("removed");
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -796,6 +1097,10 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
     );
     drop(first);
 
+    // With `started`, the omps that run are the ones prompted.
+    for id in [&idle, &busy] {
+        mark_started(&root, id);
+    }
     let second = fleet_with(&root, Host::new(&root), true, None);
     let back = second.manager.restore();
     let mut ids: Vec<&str> = back
@@ -871,15 +1176,16 @@ fn an_answer_given_before_the_engine_went_is_not_asked_again_and_an_open_questio
     let asked = |fleet: &Fleet| fleet.manager.lane_views()[0].pending_approval.clone();
     let (turn, heard) = start(&first, &id, "twice");
     until("the first question", || asked(&first).is_some());
-    assert_eq!(asked(&first).expect("asked").summary, "first");
-    assert!(first.manager.answer(&id, true, ApprovalScope::Once));
+    let summary = asked(&first).expect("asked").summary;
+    assert!(summary.ends_with(": first"), "{summary}");
+    assert!(first.answer(&id, true, ApprovalScope::Once));
     until("the first piece", || text_of(&heard) == "a ");
     // The record is written again in the middle of the turn: what was handled by now is further
     // than where the turn began, and the next engine still replays the whole turn.
     first.manager.set_auto(&id, false).expect("a switch");
     first.signal("go");
     until("the second question", || {
-        asked(&first).is_some_and(|q| q.summary == "second")
+        asked(&first).is_some_and(|q| q.summary.ends_with(": second"))
     });
     first.manager.shutdown();
     turn.join().expect("the turn's caller is let go");
@@ -890,13 +1196,13 @@ fn an_answer_given_before_the_engine_went_is_not_asked_again_and_an_open_questio
     let second = fleet_with(&root, second_host, true, None);
     second.manager.restore()[0].1.as_ref().expect("came back");
     until("the open question again", || asked(&second).is_some());
-    assert_eq!(
-        asked(&second).expect("asked").summary,
-        "second",
-        "the first has its answer"
+    let summary = asked(&second).expect("asked").summary;
+    assert!(
+        summary.ends_with(": second"),
+        "the first has its answer: {summary}"
     );
     assert_eq!(second.manager.questions(&id).len(), 1);
-    assert!(second.manager.answer(&id, true, ApprovalScope::Once));
+    assert!(second.answer(&id, true, ApprovalScope::Once));
     assert!(second.manager.join_resumed(&id));
     assert_eq!(
         second

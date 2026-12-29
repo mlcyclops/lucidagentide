@@ -63,15 +63,18 @@ use super::holder::{
     holder_identity, holder_process_alive,
 };
 use super::view::{
-    ApprovalScope, FleetStatus, LaneEvent, LaneImage, LaneSession, LaneSessionRecord, LaneStatus,
-    LaneView, LiveTurn, PendingApproval, Promoted, QueuedView, Resources, Staged, StagedPrompt,
-    ToolStatus, UsageView,
+    Answered, ApprovalScope, FleetStatus, LaneEvent, LaneImage, LaneSession, LaneSessionRecord,
+    LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView, Resources, Staged,
+    StagedPrompt, ToolStatus, UsageView,
 };
 use crate::aos::AosLaneInput;
 use crate::turn_progress::DurationHistory;
 
 /// A question nobody answered is refused after this long.
 const APPROVAL_TIMEOUT: Duration = Duration::from_mins(10);
+/// An allow counts from this long after its question opened, and after an answer on the lane named
+/// another one: the second press of a double click lands on what was just painted.
+const ASK_SETTLE: Duration = Duration::from_millis(500);
 /// The bound of each request of the handshake.
 const HANDSHAKE: Duration = Duration::from_secs(30);
 /// How long the check of the folder may wait for the filesystem.
@@ -171,11 +174,13 @@ pub struct LaneRef {
 /// What the engine gives the lanes. One object, so that a lane and the chat are told the same.
 pub trait LaneHost: Send + Sync {
     /// The start of omp for this lane, complete and in its sandbox
-    /// ([`lucid_models::omp_start::Launch`]). A new one for every start.
+    /// ([`lucid_models::omp_start::Launch`]). A new one for every start. `running`: the lane's omp
+    /// runs already, under the holder an earlier engine started it in; what only a new start waits
+    /// for (a key store that is not ready) must not refuse it.
     ///
     /// # Errors
     /// Why nothing may start, in words for the card.
-    fn ready(&self, lane: &LaneRef) -> Result<Ready, String>;
+    fn ready(&self, lane: &LaneRef, running: bool) -> Result<Ready, String>;
     /// Who decides what this lane's tools may do without a person.
     fn judge(&self, lane: &LaneRef) -> Box<dyn Judge>;
     /// The main session's model, the default of a new lane.
@@ -229,6 +234,8 @@ pub struct LaneConfig {
     pub history: Arc<Mutex<DurationHistory>>,
     /// How long a lane may idle before it gives its omp back; `None`: never.
     pub park_after: Option<Duration>,
+    /// How long a question is open before an allow counts. A refusal counts at once.
+    pub ask_settle: Duration,
 }
 
 impl LaneConfig {
@@ -244,6 +251,7 @@ impl LaneConfig {
             claims,
             history,
             park_after: Some(HELD_IDLE_KEEP),
+            ask_settle: ASK_SETTLE,
         }
     }
 }
@@ -324,7 +332,7 @@ struct ParkedRecord {
 struct Flags {
     auto: AtomicBool,
     remote: AtomicBool,
-    session_allow: Mutex<Vec<String>>,
+    session_allow: Mutex<Vec<Grant>>,
     /// Where an allow without a person is told.
     told: OnceLock<(Weak<Inner>, Weak<Lane>)>,
 }
@@ -336,8 +344,72 @@ struct LaneJudge {
     flags: Arc<Flags>,
 }
 
-fn kind_of(tool: Option<&str>, kind: Option<&str>) -> String {
-    head16(kind.or(tool).unwrap_or("action"), 80).to_owned()
+/// What a grant for the lane's lifetime covers: one tool, as omp names it, and one kind of call.
+#[derive(PartialEq, Eq)]
+struct Grant {
+    tool: Option<String>,
+    kind: String,
+}
+
+impl Grant {
+    fn of(tool: Option<&str>, kind: Option<&str>) -> Self {
+        Self {
+            tool: tool.map(str::to_owned),
+            kind: head16(kind.or(tool).unwrap_or("action"), 80).to_owned(),
+        }
+    }
+
+    /// The tool, or the kind when omp names none: what a card and the view call it.
+    fn name(&self) -> &str {
+        self.tool.as_deref().unwrap_or(&self.kind)
+    }
+}
+
+/// Whether an `elicitation/create` is omp's approval of one tool call, as `toolApproval` of
+/// `desktop/tool_approval.ts` reads it: the tool's name on the first line and an option that
+/// approves this call. A lane answers no other form.
+fn approves_a_tool(params: &Value) -> bool {
+    let first = params["message"]
+        .as_str()
+        .and_then(|message| message.strip_prefix("Allow tool: "))
+        .map(|rest| rest.split_once('\n').map_or(rest, |(first, _)| first));
+    let named = first.is_some_and(|name| {
+        !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c == '\u{feff}')
+    });
+    let options = params["requestedSchema"]["properties"]["value"]["enum"].as_array();
+    named
+        && options.is_some_and(|options| {
+            options
+                .iter()
+                .any(|o| matches!(o.as_str(), Some("Approve" | "Approve Once")))
+        })
+}
+
+/// `text` in at most `max` UTF-16 units. One that is cut says so and by how much: what is left out
+/// may be the part that matters to the person who answers.
+fn shown_part(text: &str, max: usize) -> String {
+    let units = |text: &str| text.encode_utf16().count();
+    let length = units(text);
+    if length <= max {
+        return text.to_owned();
+    }
+    let mark = |left: usize| format!(" \u{2026} ({left} more characters, not shown here)");
+    let head = head16(text, max.saturating_sub(units(&mark(length))));
+    format!("{head}{}", mark(length - units(head)))
+}
+
+/// What a request runs, for the line that tells of it: the command or the code, else omp's own
+/// words, else the arguments. The title stands only when omp gives nothing else.
+fn told_of(request: &Request<'_>) -> String {
+    let argument = |key| request.arguments?.get(key)?.as_str();
+    let text = argument("command")
+        .or_else(|| argument("code"))
+        .or(request.description)
+        .map(str::to_owned)
+        .or_else(|| request.arguments.map(Value::to_string));
+    let text = text.as_deref().or(request.agents_title);
+    let text = text.or(request.kind).or(request.tool);
+    shown_part(text.unwrap_or("a privileged action"), 300)
 }
 
 impl Judge for LaneJudge {
@@ -356,10 +428,10 @@ impl Judge for LaneJudge {
         if always {
             return verdict;
         }
-        let kind = kind_of(request.tool, request.kind);
+        let asked = Grant::of(request.tool, request.kind);
         let mode = if self.flags.auto.load(Ordering::SeqCst) {
             "auto"
-        } else if locked(&self.flags.session_allow).contains(&kind) {
+        } else if locked(&self.flags.session_allow).contains(&asked) {
             "session"
         } else {
             return verdict;
@@ -367,8 +439,7 @@ impl Judge for LaneJudge {
         if let Some((inner, lane)) = self.flags.told.get()
             && let (Some(inner), Some(lane)) = (inner.upgrade(), lane.upgrade())
         {
-            let summary = request.agents_title.or(request.kind).or(request.tool);
-            let summary = head16(summary.unwrap_or("a privileged action"), 300).to_owned();
+            let summary = told_of(&request);
             inner.emit(&lane, &LaneEvent::AutoApproved { summary, mode });
         }
         Verdict::Allow {
@@ -435,6 +506,14 @@ struct State {
     stage_ids: Vec<String>,
     turn_started_at: Option<i64>,
     waiting: Option<WaitView>,
+    /// The record's `started` for the omp an earlier engine opened; written back as it was.
+    started: Option<bool>,
+    /// That omp was taken back without `started`: the next prompt starts it again.
+    unchecked: bool,
+    /// The question the lane shows as open, and since when.
+    open_ask: Option<(String, Instant)>,
+    /// When an answer was last refused because it named another question.
+    refused_at: Option<Instant>,
     last_usage: Option<UsageView>,
     held: Option<Held>,
     worktree: Option<Value>,
@@ -516,6 +595,7 @@ struct Inner {
     claims: Arc<WriteClaims>,
     history: Arc<Mutex<DurationHistory>>,
     park_after: Option<Duration>,
+    ask_settle: Duration,
     lanes: Mutex<Vec<Arc<Lane>>>,
     observers: Mutex<Vec<(u64, Observer)>>,
     unreached: Mutex<HashMap<String, String>>,
@@ -682,6 +762,7 @@ impl Inner {
                 cwd: lane.cwd.clone(),
                 model: state.model.clone(),
                 session_id: state.session_id.clone(),
+                started: state.started,
                 can_load_session: state.can_load_session,
                 turns: state.turns,
                 transcript: state.transcript.clone(),
@@ -844,9 +925,11 @@ impl Inner {
         lane: &Arc<Lane>,
         answered: Vec<Value>,
     ) -> Result<(Omp, Option<PathBuf>), StartError> {
+        // Only a reattach connects a lane that has its holder already.
+        let running = lane.state().held.is_some();
         let ready = self
             .host
-            .ready(&lane.reference())
+            .ready(&lane.reference(), running)
             .map_err(StartError::Refused)?;
         let generation = {
             let mut state = lane.state();
@@ -866,6 +949,14 @@ impl Inner {
                 inner.answered(&lane, generation, id);
             }
         });
+        let turns_requests = handlers.on_request;
+        handlers.on_request = Box::new(move |method, params, responder| {
+            if method == "elicitation/create" && !approves_a_tool(params) {
+                responder.respond(json!({ "action": "decline" }));
+            } else {
+                turns_requests(method, params, responder);
+            }
+        });
         // An answer omp already has must not be given twice when a reattach replays the turn.
         handlers.skip_request = Box::new(move |id| answered.contains(id));
         let log = self.host.acp_log();
@@ -883,6 +974,10 @@ impl Inner {
 
     /// Start an omp for `lane` and open (or load) its session on it.
     fn start_agent(self: &Arc<Self>, lane: &Arc<Lane>, resume: bool) -> Result<(), StartError> {
+        {
+            let mut state = lane.state();
+            (state.started, state.unchecked) = (None, false);
+        }
         let (omp, folder) = self.connect(lane, Vec::new())?;
         let client = omp.client();
         if let Some(pool) = &self.holders {
@@ -1514,9 +1609,12 @@ impl Inner {
             }
             TurnEvent::Question(question) => {
                 self.set_status(lane, LaneStatus::NeedsApproval);
+                if let Some(open) = lane.turns.waiting().first() {
+                    Self::opened(lane, &open.id);
+                }
                 let approval = approval_of(question);
                 Some(LaneEvent::Permission {
-                    id: question.id.clone(),
+                    id: approval.id,
                     summary: approval.summary,
                     kind: approval.kind,
                 })
@@ -1532,9 +1630,52 @@ impl Inner {
         }
     }
 
-    /// A question was answered or is gone: the light goes back when none waits.
+    /// Since when the question `id` is the one the lane shows as open; from now, if it was not.
+    fn opened(lane: &Lane, id: &str) -> Instant {
+        let mut state = lane.state();
+        match &state.open_ask {
+            Some((open, since)) if open == id => *since,
+            _ => {
+                let now = Instant::now();
+                state.open_ask = Some((id.to_owned(), now));
+                now
+            }
+        }
+    }
+
+    /// The lane's open question, when `question_id` names it and an answer to it may count now.
+    fn open_question(
+        &self,
+        lane: &Lane,
+        question_id: &str,
+        allows: impl FnOnce(&Question) -> bool,
+    ) -> Result<Question, Answered> {
+        let Some(question) = lane.turns.waiting().into_iter().next() else {
+            return Err(Answered::Nothing);
+        };
+        if question.id != question_id {
+            lane.state().refused_at = Some(Instant::now());
+            return Err(Answered::Changed(approval_of(&question)));
+        }
+        if !allows(&question) {
+            return Ok(question);
+        }
+        if lane.flags.remote.load(Ordering::SeqCst) {
+            return Err(Answered::Nothing);
+        }
+        let opened = Self::opened(lane, &question.id);
+        let from = lane.state().refused_at.map_or(opened, |at| at.max(opened));
+        if from.elapsed() < self.ask_settle {
+            return Err(Answered::Changed(approval_of(&question)));
+        }
+        Ok(question)
+    }
+
+    /// A question was answered or is gone: the next one is open now, and the light goes back when
+    /// none waits.
     fn after_answer(&self, lane: &Lane) {
-        if !lane.turns.waiting().is_empty() {
+        if let Some(open) = lane.turns.waiting().first() {
+            Self::opened(lane, &open.id);
             return;
         }
         let back = {
@@ -1550,25 +1691,6 @@ impl Inner {
         if let Some(back) = back {
             self.set_status(lane, back);
         }
-    }
-
-    /// Answer the first waiting question with an option that allows this call only, or refuse it.
-    fn answer_first(&self, lane: &Lane, allow: bool) -> Option<Question> {
-        let question = lane.turns.waiting().into_iter().next()?;
-        let choice = if allow {
-            let pick = |meaning| question.choices.iter().find(|c| c.meaning == meaning);
-            Some(
-                pick(Meaning::Once)
-                    .or_else(|| pick(Meaning::Turn))?
-                    .id
-                    .clone(),
-            )
-        } else {
-            None
-        };
-        let sent = lane.turns.answer(&question.id, choice.as_deref());
-        self.after_answer(lane);
-        sent.then_some(question)
     }
 
     // ── Parking ────────────────────────────────────────────────────────────────────────────────
@@ -1670,7 +1792,16 @@ impl Inner {
                 })
                 .collect(),
             auto_approve: lane.flags.auto.load(Ordering::SeqCst),
-            session_allow: locked(&lane.flags.session_allow).clone(),
+            session_allow: {
+                let granted = locked(&lane.flags.session_allow);
+                let mut names: Vec<String> = Vec::with_capacity(granted.len());
+                for name in granted.iter().map(Grant::name) {
+                    if !names.iter().any(|known| known == name) {
+                        names.push(name.to_owned());
+                    }
+                }
+                names
+            },
             promoted: state.promoted,
             open_calls: state.open_calls,
             usage: state.last_usage.clone(),
@@ -1726,23 +1857,37 @@ fn park_loop(inner: &Weak<Inner>) {
     }
 }
 
+/// Arguments that say what runs or where; the card shows them before the others, in this order.
+const SHOWN_FIRST: [&str; 8] = [
+    "command", "cmd", "script", "code", "cells", "path", "url", "query",
+];
+
+/// The waiting question as its card shows it: the question as the chat shows it, so what runs
+/// comes first and the agent's own words last, marked as not checked.
 fn approval_of(question: &Question) -> PendingApproval {
-    let said = question.said.first().map(|text| text.whole().to_owned());
-    let summary = said
-        .or_else(|| question.kind.clone())
-        .or_else(|| question.tool.clone())
-        .unwrap_or_else(|| "a privileged action".to_owned());
-    let always = question
-        .command
-        .as_ref()
-        .filter(|command| command.always_ask);
+    let mut shown = question.clone();
+    shown.command = None;
+    if let Some(arguments) = &mut shown.arguments {
+        arguments.sort_by_key(|a| {
+            let place = SHOWN_FIRST.iter().position(|name| *name == a.name);
+            place.unwrap_or(SHOWN_FIRST.len())
+        });
+    }
+    let text = shown.to_string();
+    let always = question.command.as_ref().filter(|c| c.always_ask);
     let summary = match always {
-        Some(command) => format!("{summary} (always asks: {})", command.reason),
-        None => summary,
+        Some(command) => {
+            let text = shown_part(&text, 200);
+            let whole = format!("{text} (always asks: {})", command.reason);
+            head16(&whole, 300).to_owned()
+        }
+        None => shown_part(&text, 300),
     };
+    let grant = Grant::of(question.tool.as_deref(), question.kind.as_deref());
     PendingApproval {
-        summary: head16(&summary, 300).to_owned(),
-        kind: kind_of(question.tool.as_deref(), question.kind.as_deref()),
+        id: question.id.clone(),
+        summary,
+        kind: grant.name().to_owned(),
     }
 }
 
@@ -1850,6 +1995,7 @@ impl LaneManager {
                 claims: config.claims,
                 history: config.history,
                 park_after: config.park_after,
+                ask_settle: config.ask_settle,
                 lanes: Mutex::default(),
                 observers: Mutex::default(),
                 unreached: Mutex::default(),
@@ -1906,6 +2052,10 @@ impl LaneManager {
             stage_ids: Vec::new(),
             turn_started_at: None,
             waiting: None,
+            started: None,
+            unchecked: false,
+            open_ask: None,
+            refused_at: None,
             last_usage: None,
             held: None,
             worktree: None,
@@ -2201,6 +2351,8 @@ impl LaneManager {
         state.created_at = record.created_at;
         state.turns = record.turns;
         state.session_id = record.session_id;
+        state.started = record.started;
+        state.unchecked = record.started != Some(true);
         state.hub_session_id = record.hub_session_id;
         state.can_load_session = record.can_load_session;
         state.supervised = record.supervised;
@@ -2311,6 +2463,7 @@ impl LaneManager {
                 Err("agent is stopped - respawn it to continue")
             } else {
                 Ok(state.recovering
+                    || state.unchecked
                     || state.status == LaneStatus::Error
                     || state.session_id.is_none()
                     || state.omp.as_ref().is_none_or(|omp| omp.client().is_dead()))
@@ -2547,28 +2700,48 @@ impl LaneManager {
         Ok(Inner::view(&lane))
     }
 
-    /// Answer the lane's waiting question: allow this call, or refuse it. With
-    /// [`ApprovalScope::Session`] an allow also remembers the question's kind for the lane's
-    /// lifetime; a refusal records nothing. False when no question waits, when it offers no option
-    /// that allows one call, or for an allow on a remote lane.
-    pub fn answer(&self, lane_id: &str, allow: bool, scope: ApprovalScope) -> bool {
+    /// Answer the lane's open question, named by the id its view carries: allow this call, or
+    /// refuse it. With [`ApprovalScope::Session`] an allow also remembers the question's kind for
+    /// the lane's lifetime; a refusal records nothing. An answer that names another question, and an
+    /// allow that comes too soon (`LaneConfig::ask_settle`), change nothing and get the open one
+    /// back. [`Answered::Nothing`] when no question waits, when it offers no option that allows one
+    /// call, or for an allow on a remote lane.
+    pub fn answer(
+        &self,
+        lane_id: &str,
+        question_id: &str,
+        allow: bool,
+        scope: ApprovalScope,
+    ) -> Answered {
         let Some(lane) = self.inner.lane(lane_id) else {
-            return false;
+            return Answered::Nothing;
         };
-        if allow && lane.flags.remote.load(Ordering::SeqCst) {
-            return false;
+        let question = match self.inner.open_question(&lane, question_id, |_| allow) {
+            Ok(question) => question,
+            Err(answered) => return answered,
+        };
+        let choice = if allow {
+            let pick = |meaning| question.choices.iter().find(|c| c.meaning == meaning);
+            let Some(choice) = pick(Meaning::Once).or_else(|| pick(Meaning::Turn)) else {
+                return Answered::Nothing;
+            };
+            Some(choice.id.as_str())
+        } else {
+            None
+        };
+        let sent = lane.turns.answer(&question.id, choice);
+        self.inner.after_answer(&lane);
+        if !sent {
+            return Answered::Nothing;
         }
-        let Some(question) = self.inner.answer_first(&lane, allow) else {
-            return false;
-        };
         if allow && scope == ApprovalScope::Session {
-            let kind = kind_of(question.tool.as_deref(), question.kind.as_deref());
-            let mut kinds = locked(&lane.flags.session_allow);
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
+            let grant = Grant::of(question.tool.as_deref(), question.kind.as_deref());
+            let mut granted = locked(&lane.flags.session_allow);
+            if !granted.contains(&grant) {
+                granted.push(grant);
             }
         }
-        true
+        Answered::Sent
     }
 
     /// The questions that wait on a lane, whole, for a window that shows their options.
@@ -2579,17 +2752,35 @@ impl LaneManager {
             .unwrap_or_default()
     }
 
-    /// Answer the question `question_id` of a lane with one of its options; `None` refuses.
-    pub fn answer_question(&self, lane_id: &str, question_id: &str, choice: Option<&str>) -> bool {
+    /// Answer the lane's open question with one of its options; `None` refuses. The rules of
+    /// [`LaneManager::answer`] hold for every option but one that refuses.
+    pub fn answer_question(
+        &self,
+        lane_id: &str,
+        question_id: &str,
+        choice: Option<&str>,
+    ) -> Answered {
         let Some(lane) = self.inner.lane(lane_id) else {
-            return false;
+            return Answered::Nothing;
         };
-        if choice.is_some() && lane.flags.remote.load(Ordering::SeqCst) {
-            return false;
-        }
-        let sent = lane.turns.answer(question_id, choice);
+        let allows = |question: &Question| {
+            let chosen = question
+                .choices
+                .iter()
+                .find(|c| Some(c.id.as_str()) == choice);
+            chosen.is_some_and(|c| c.meaning != Meaning::Refuse)
+        };
+        let question = match self.inner.open_question(&lane, question_id, allows) {
+            Ok(question) => question,
+            Err(answered) => return answered,
+        };
+        let sent = lane.turns.answer(&question.id, choice);
         self.inner.after_answer(&lane);
-        sent
+        if sent {
+            Answered::Sent
+        } else {
+            Answered::Nothing
+        }
     }
 
     /// Turn one lane's auto mode on or off. Turning it on allows a waiting question too, unless it

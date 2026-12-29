@@ -21,9 +21,10 @@ commit in the last column, the one that brought the port in.
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
-| `desktop/fleet_lanes.ts` | `28dcbb54aa41f53704c9113ebc6ab3e4862088ce` | `f815fbedb3` |
-| `desktop/lane_channel.ts` | `be98f513615a6907b87482bfc96117a021ba7763` | `8a4e9cf4e0` |
-| `desktop/lane_holder.ts` | `dd0922e050d30dbbd7c323862b554b72e2f3c064` | `8a4e9cf4e0` |
+| `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
+| `desktop/lane_channel.ts` | `2faac6513e3cc8315ffa7c9feb2df0504c070837` | `c7fbd4fe54` |
+| `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
+| `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
 | `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
 | `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
@@ -191,13 +192,13 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | --- | --- |
 | `channel.rs` | `harness/omp/engine_channel.ts` (the engine's half), `harness/omp/engine_endpoint.ts`, `desktop/lane_channel.ts` |
 | `holder.rs` | `desktop/lane_holder.ts`: the link, the process identity, the records, the launch |
-| `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts` |
+| `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
 
 Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`.
 
 ### Design
 
-**What a lane is.** One omp session of its own in one folder, with one model. Its omp is started by `lucid_models::omp_start` (the host gives a `Ready` per start), its turns run on `lucid_session::agent_turn::Turns`, and what may run without a person is decided by the `Judge` the host gives for the lane. The lanes add nothing to either: no second start of omp, no second place that allows a tool.
+**What a lane is.** One omp session of its own in one folder, with one model. Its omp is started by `lucid_models::omp_start` (the host gives a `Ready` per start, and is told when the omp runs already), its turns run on `lucid_session::agent_turn::Turns`, and what may run without a person is decided by the `Judge` the host gives for the lane. The lanes add nothing to either: no second start of omp, no second place that allows a tool.
 
 **State of a lane, and who owns it.**
 
@@ -228,7 +229,7 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 
 **Rest.** An idle lane gives its omp back after `LaneConfig::park_after` (a quarter of an hour by default, as long as a holder keeps an idle lane without an engine): holder and omp end, the parked record is written, the status stays. The next prompt starts an omp again: `session/load` when omp says it can, else a new session opened with the recorded conversation. A lane in a turn, with a question waiting, with staged prompts, or attached to the composer is not parked.
 
-**Over a restart.** `LaneManager::shutdown` lets go of held lanes (turn and waiting question included) and ends the others. `LaneManager::restore` takes back every lane with a holder record, replaying a turn in flight from the offset its prompt was sent at, with the requests already answered skipped, and brings every parked lane back parked.
+**Over a restart.** `LaneManager::shutdown` lets go of held lanes (turn and waiting question included) and ends the others. `LaneManager::restore` takes back every lane with a holder record, replaying a turn in flight from the offset its prompt was sent at, with the requests already answered skipped, and brings every parked lane back parked. A lane whose record does not say `started` is started again at its next prompt, as in the original.
 
 ### Differences
 
@@ -236,12 +237,20 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - Stricter than the original: a process that has ended and is not yet reaped does not count as a running holder (`process_start_id`, `SystemProbe::exists`).
 - Stricter than the original: auto mode and a session grant never allow a request the judge refuses or always asks about (`LaneJudge`). A remote lane's questions are refused: the pairing's policy (`desktop/controller/remote_policy.ts`) is not ported, and `spawn` offers no remote lane.
 - Stricter than the original: a holder record with a missing or mistyped field is not read; it is listed as unreadable and left, as one that names another endpoint is.
-- A question is the `Question` of `agent_turn`: `answer(allow, scope)` picks its option that allows one call, `answer_question` takes any of its options. A question waits 10 minutes, as in the original.
+- A question is the `Question` of `agent_turn`: `answer(question id, allow, scope)` picks its option that allows one call, `answer_question` takes any of its options. A question waits 10 minutes, as in the original.
+- As in the original, an answer names the open question and an allow counts from 500 ms after it opened (`LaneConfig::ask_settle`); `answer_question` holds the same rules. The next question of a lane opens when the one before it is gone.
 - `prompt`, `retry`, `drain`, `spawn`, `respawn`, `stop` and `remove` block until done; `stop` and `remove` answer once the end of the omp is confirmed or its holder ended.
 - Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
 - The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
+- Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
+- As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
+- `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.
+- A card's summary is the question as the chat shows it, the command or code first and the agent's own words last, cut with the count of what is left out. The line about an allow without a person names the command or code, else omp's description, else the arguments.
+- A lane without `started` in its holder record is started again at its next prompt; this engine does not write `started`.
+- Not ported: the card does not follow a model omp moves to by itself (`config_option_update`), and a lane has no `webRead`: the route `/api/agent/web-read` is admitted on the channel and its host has to answer it.
+- Not ported: `heldLaneAlive` and `processStartIdAsync` of `lane_holder.ts`; `remoteRequest`, `planApproval` and `ASK_ALL_ARGS` of `tool_approval.ts` (the last belongs to omp's start, not to the lanes).
 - Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
 - Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
 

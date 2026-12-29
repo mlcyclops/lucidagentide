@@ -972,6 +972,10 @@ pub struct HeldLaneRecord {
     pub model: String,
     /// Its omp session.
     pub session_id: Option<String>,
+    /// A lane without `started` is started again at its next prompt. This engine reads it and
+    /// writes it back for the same omp; it does not set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<bool>,
     /// Whether the agent advertised `session/load`.
     pub can_load_session: bool,
     /// Completed turns.

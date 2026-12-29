@@ -37,7 +37,7 @@ function request(s: Signed, headers: Record<string, string | null> = {}): Reques
 const RECORD: HeldLaneRecord = {
   v: 1, laneId: "lane-0123abcd", holderId: "lane-0123abcd-9f3a", endpoint: "/data/lane-holders/lane-0123abcd-9f3a.sock", token: "t".repeat(64),
   pid: 4242, childPid: 4243, start: "8812345", childStart: "8812399", channel: KEY_A, name: "docs \u2713", cwd: "/home/u/work tree", model: "p/chat",
-  sessionId: "s-1", canLoadSession: true, turns: 3,
+  sessionId: "s-1", started: true, canLoadSession: true, turns: 3,
   transcript: [
     { role: "user", text: "fix \"it\"\n[attached 1 image]" },
     { role: "assistant", text: "[ran: bash]\ndone \u{1F600}", thinking: "hm", tools: [{ id: "c1", name: "execute", detail: "bash", input: "{\"command\":\"ls\"}", ok: true, elapsedMs: 12 }], error: "late" },
@@ -46,7 +46,7 @@ const RECORD: HeldLaneRecord = {
   inFlight: { requestId: 7, offset: 8000, text: "go on", at: NOW - 100, answered: [1, "ask-2"] }, runtime: null, worktree: null,
 };
 const IDLE: HeldLaneRecord = {
-  ...RECORD, laneId: "lane-ffffffff", holderId: "lane-ffffffff-0000", start: null, childStart: null, sessionId: null, canLoadSession: false, turns: 0, transcript: [],
+  ...RECORD, laneId: "lane-ffffffff", holderId: "lane-ffffffff-0000", start: null, childStart: null, sessionId: null, started: false, canLoadSession: false, turns: 0, transcript: [],
   supervised: true, autoApprove: false, remote: { approvalMs: 7_200_000, offTask: true }, hubSessionId: null, inFlight: null, runtime: "1.2.3-abc",
   worktree: { path: "/w/t", branch: "lane/x", gitdir: "/repo/.git/worktrees/x" } as HeldLaneRecord["worktree"],
 };

@@ -72,6 +72,19 @@ pub enum ApprovalScope {
     Session,
 }
 
+/// What an answer to a lane's question did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Answered {
+    /// omp was given it.
+    Sent,
+    /// Nothing was answered.
+    Nothing,
+    /// Nothing was answered: it named another question than the open one, which this is, or it
+    /// allowed one too soon after it opened.
+    Changed(PendingApproval),
+}
+
 /// How a tool call stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -241,9 +254,9 @@ impl LaneEvent {
             }
             Self::Permission { id, summary, kind } => {
                 put("type", json!("permission"));
+                put("id", json!(id));
                 put("summary", json!(summary));
                 put("kind", json!(kind));
-                put("id", json!(id));
             }
             Self::AutoApproved { summary, mode } => {
                 put("type", json!("auto-approved"));
@@ -303,6 +316,8 @@ pub struct QueuedView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct PendingApproval {
+    /// The question's id, new for every question; an answer sends it back.
+    pub id: String,
     /// What it is about.
     pub summary: String,
     /// The kind of the tool.
