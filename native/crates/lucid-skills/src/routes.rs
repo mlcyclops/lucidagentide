@@ -20,6 +20,7 @@ use crate::commands::{create_user_command, delete_user_command, list_user_comman
 use crate::directory::Directory;
 use crate::host::SkillsHost;
 use crate::import::{Import, import_skill};
+use crate::lock::Locks;
 use crate::registry_install::{TrustedKey, install_registry_skill};
 use crate::scan_log::ScanLog;
 use crate::skill_publish::{
@@ -113,6 +114,10 @@ fn with_body(body: &[u8], with: impl FnOnce(&Value) -> Answer) -> Answer {
 }
 
 impl SkillsRoutes {
+    fn locks(&self) -> Locks {
+        Locks::of_home(&self.home)
+    }
+
     fn in_workspace<T>(&self, with: impl FnOnce(&Directory<'_>) -> T) -> T {
         with(&Directory {
             workspace: &self.workspace,
@@ -204,7 +209,7 @@ pub fn skills_set(routes: &SkillsRoutes, body: &[u8]) -> Answer {
                 &json!({ "ok": false, "error": "Stop the active turn before changing native skills." }),
             );
         }
-        match set_overrides(&routes.state_dir, &wanted) {
+        match set_overrides(&routes.locks(), &routes.state_dir, &wanted) {
             Ok(changed) => {
                 if changed {
                     routes.host.restart_backend();
@@ -236,7 +241,13 @@ pub fn skills_import(routes: &SkillsRoutes, body: &[u8]) -> Answer {
                     };
                 }
                 let name = given.map_or_else(|| "skill.md".into(), |n| text(Some(n)));
-                import_skill(&name, &content, &routes.workspace, routes.host.as_ref())
+                import_skill(
+                    &name,
+                    &content,
+                    &routes.workspace,
+                    &routes.locks(),
+                    routes.host.as_ref(),
+                )
             })
             .collect();
         ok(json!({ "results": results }))
@@ -260,7 +271,7 @@ pub fn skill_studio_draft(routes: &SkillsRoutes, body: &[u8]) -> Answer {
         let Some(candidate) = candidate else {
             return ok(json!({ "ok": false, "name": "", "reason": "invalid candidate" }));
         };
-        ok(candidate.codify(&routes.workspace, routes.host.as_ref()))
+        ok(candidate.codify(&routes.workspace, &routes.locks(), routes.host.as_ref()))
     })
 }
 
@@ -301,6 +312,7 @@ pub fn skills_registry_install(routes: &SkillsRoutes, body: &[u8]) -> Answer {
         ok(install_registry_skill(
             artifact,
             &routes.workspace,
+            &routes.locks(),
             &(routes.trusted_keys)(),
             routes.host.as_ref(),
         ))
@@ -330,7 +342,12 @@ pub fn skills_publish(routes: &SkillsRoutes, body: &[u8]) -> Answer {
             .and_then(Value::as_array)
             .map(|t| t.iter().filter_map(Value::as_str).collect());
         let config = (routes.registry)();
-        let publishers = publishers_for(config.as_ref(), &routes.remotes, &routes.policy);
+        let publishers = publishers_for(
+            config.as_ref(),
+            &routes.remotes,
+            &routes.policy,
+            &routes.locks(),
+        );
         let dispatcher = PublishDispatcher::new(publishers).with_policy(Arc::clone(&routes.policy));
         let artifact = build_skill_artifact(&name, version, &content, Vec::new(), None);
         let receipts = dispatcher.publish(&artifact, targets.as_deref());
@@ -352,6 +369,7 @@ pub fn usercommand_create(routes: &SkillsRoutes, body: &[u8]) -> Answer {
         ok(create_user_command(
             b.get("command"),
             &routes.workspace,
+            &routes.locks(),
             routes.host.as_ref(),
         ))
     })
@@ -361,7 +379,7 @@ pub fn usercommand_create(routes: &SkillsRoutes, body: &[u8]) -> Answer {
 #[must_use]
 pub fn usercommand_delete(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
-        let deleted = delete_user_command(&text(b.get("name")), &routes.workspace);
+        let deleted = delete_user_command(&text(b.get("name")), &routes.workspace, &routes.locks());
         ok(json!({ "deleted": deleted }))
     })
 }

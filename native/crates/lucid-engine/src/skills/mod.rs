@@ -21,6 +21,7 @@ use lucid_base::origin_guard::token_valid;
 use lucid_policy::json::Value;
 use lucid_policy::managed_config::{Policy, PolicySources, load_policy};
 use lucid_skills::host::SkillsHost as Around;
+use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::{TrustedKey, trusted_keys};
 use lucid_skills::routes::{
     Companion, SkillsRoutes, skill_studio_draft, skills_import, skills_inspect, skills_list,
@@ -158,6 +159,9 @@ pub(crate) enum Answer {
     Status(StatusCode, String),
     /// The request has no route.
     NotFound,
+    /// The route depends on what the TypeScript engine was asked and did not say, for this reason. Nothing was
+    /// changed.
+    Unasked(String),
 }
 
 impl Answer {
@@ -219,7 +223,7 @@ impl Skills {
             home: home.clone(),
             builtin_dir: folder.join("skills").join("builtin"),
             state_dir,
-            verdicts: Arc::new(ScanLog::new(scans)),
+            verdicts: Arc::new(ScanLog::new(scans, Locks::of_home(&home))),
             registry: registry(policy.clone(), omp.join("skill-registry"), folder.clone()),
             remotes: Arc::new(RemotePublishers::default()),
             policy: publish_policy(policy),
@@ -293,7 +297,8 @@ impl Skills {
             PathBuf::new()
         };
         let around = Arc::new(RequestHost::new(Arc::clone(&self.host)));
-        let routes = self.shared.routes(workspace, around);
+        let host: Arc<dyn Around> = Arc::<RequestHost>::clone(&around);
+        let routes = self.shared.routes(workspace, host);
         let route: fn(&SkillsRoutes, &[u8]) -> lucid_skills::routes::Answer = match plan {
             Plan::Overrides => {
                 let off = skills_overrides(&routes, self.companion);
@@ -312,7 +317,11 @@ impl Skills {
             Plan::Create => usercommand_create,
             Plan::Delete => usercommand_delete,
         };
-        route(&routes, body).into()
+        let answer = route(&routes, body);
+        match around.unasked() {
+            Some(why) => Answer::Unasked(why.to_owned()),
+            None => answer.into(),
+        }
     }
 }
 
