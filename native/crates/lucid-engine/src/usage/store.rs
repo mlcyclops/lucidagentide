@@ -13,18 +13,19 @@ use lucid_base::common_lock::group_lock;
 
 use crate::log::log;
 
-/// The group's name in the owner table, which is also the name of its lock.
-pub(crate) const GROUP: &str = "usage";
+/// The lock of one write. Its name is not the group's: an engine that owns `usage` holds `locks/usage.lock` for
+/// its whole run, and the files may lie in its data folder.
+const WRITE_LOCK: &str = "usage-write";
 /// How long a write waits for another writer before it is given up; the next change writes again.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// Replaces `path` with `data`, under the lock beside it (`<its folder>/locks/usage.lock`).
+/// Replaces `path` with `data`, under the lock beside it (`<its folder>/locks/usage-write.lock`).
 ///
 /// # Errors
 /// `WouldBlock` when another process held the lock all the time; else what the writing says.
 pub(crate) fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let _lock = group_lock(folder, GROUP, LOCK_WAIT)?.ok_or(io::ErrorKind::WouldBlock)?;
+    let _lock = group_lock(folder, WRITE_LOCK, LOCK_WAIT)?.ok_or(io::ErrorKind::WouldBlock)?;
     write_atomic(path, data).map(|_| ())
 }
 
@@ -51,13 +52,13 @@ mod tests {
     use crate::usage::testing::Folder;
 
     #[test]
-    fn nothing_is_written_while_another_holds_the_group_lock() {
+    fn nothing_is_written_while_another_holds_the_write_lock() {
         let dir = Folder::new();
         let file = dir.0.join("ledger.json");
         fs::write(&file, "old").expect("written");
         fs::create_dir_all(dir.0.join("locks")).expect("made");
         // As another writer of this process or any other holds it.
-        let held = FileLock::try_acquire(&dir.0.join("locks/usage.lock"))
+        let held = FileLock::try_acquire(&dir.0.join("locks/usage-write.lock"))
             .expect("usable")
             .expect("free");
         let err = replace(&file, b"new").expect_err("held");
@@ -133,6 +134,21 @@ mod tests {
             unfinished > 0,
             "no round killed the writer in the middle of a write"
         );
+    }
+
+    /// An engine that owns the group holds its lock for its whole run, and the data folder may be the files' folder.
+    #[test]
+    fn a_write_goes_through_beside_the_run_lock_of_the_group() {
+        let dir = Folder::new();
+        let _run = group_lock(&dir.0, "usage", Duration::ZERO)
+            .expect("usable")
+            .expect("free");
+        let file = dir.0.join("ledger.json");
+        let start = Instant::now();
+        replace(&file, b"new").expect("no wait");
+        remember(&file, b"newer");
+        assert!(start.elapsed() < LOCK_WAIT, "it waited");
+        assert_eq!(fs::read(&file).expect("there"), b"newer");
     }
 
     #[test]
