@@ -36,3 +36,9 @@ https://github.com/a?b/c	github.com|https|GitHub|a||Private repo? A GitHub perso
 ssh://git@ssh.dev.azure.com/v3/org/project/repo	ssh.dev.azure.com|ssh|Azure DevOps|repo|v3/org/project|SSH: authenticated by the ssh keys already on this machine - no token needed.
 git@a.b:12	a.b|ssh|Git|12||SSH: authenticated by the ssh keys already on this machine - no token needed.
 git@a.b:12:	a.b|ssh|Git|12:||SSH: authenticated by the ssh keys already on this machine - no token needed.
+https://evil.example\@github.com/a/b	null
+https://evil.example?@github.com/a/b	null
+https://evil.example#@github.com/a/b	null
+https://github.com./a/b	null
+https://127.1/a/b	null
+https://github.com/a/b?tab=readme#x	github.com|https|GitHub|b|a|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).

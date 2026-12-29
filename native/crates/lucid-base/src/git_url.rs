@@ -200,14 +200,66 @@ fn provider_of(host: &str) -> GitProvider {
     GitProvider::Other
 }
 
+/// The `host[:port]` of an http(s) address as the URL parser reads it, lower case (the default port
+/// dropped), and whether it is https. `None` for anything else.
+pub fn web_host(address: &str) -> Option<(String, bool)> {
+    let url = url::Url::parse(js_trim(address)).ok()?;
+    let https = match url.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => return None,
+    };
+    let host = url.host_str().filter(|h| !h.is_empty())?.to_lowercase();
+    let host = url
+        .port()
+        .map_or_else(|| host.clone(), |port| format!("{host}:{port}"));
+    Some((host, https))
+}
+
+/// The https `host[:port]` of an address: the host a token may be sent to (TS `tokenHost`,
+/// ADR-0846). `None` for ssh, a bad address or none.
+pub fn token_host(address: &str) -> Option<String> {
+    web_host(address).and_then(|(host, https)| https.then_some(host))
+}
+
+/// JavaScript `\s`, a backslash or a control character.
+fn breaks_address(c: char) -> bool {
+    c == '\\'
+        || c <= '\u{1f}'
+        || c == '\u{7f}'
+        || c == '\u{feff}'
+        || (c.is_whitespace() && c != '\u{85}')
+}
+
 /// Parse a clone URL, or None when it is not one. Never retains credentials.
+///
+/// One host for every reader (ADR-0846): a backslash, white space, a control character or a trailing
+/// dot in the host is not a remote, and an http(s) address is one only when the URL parser reads the
+/// same host and no `?` or `#` stands before the first path slash.
 pub fn parse_git_remote(raw: &str) -> Option<GitRemote> {
     let url = js_trim(raw);
-    if url.is_empty() {
+    if url.is_empty() || url.contains(breaks_address) {
         return None;
     }
     let (scheme, host, rest) =
         if let Some((h, r)) = url_form(url, "https://").or_else(|| url_form(url, "http://")) {
+            let after = url.split_once("://").map_or("", |(_, rest)| rest);
+            if after
+                .split('/')
+                .next()
+                .unwrap_or_default()
+                .contains(['?', '#'])
+            {
+                return None;
+            }
+            let parsed = url::Url::parse(url).ok()?;
+            if !parsed
+                .host_str()
+                .unwrap_or_default()
+                .eq_ignore_ascii_case(h)
+            {
+                return None;
+            }
             (GitScheme::Https, h, r)
         } else if let Some((h, r)) = url_form(url, "ssh://") {
             (GitScheme::Ssh, h, r)
@@ -216,6 +268,9 @@ pub fn parse_git_remote(raw: &str) -> Option<GitRemote> {
         } else {
             return None;
         };
+    if host.ends_with('.') {
+        return None; // a trailing dot is a second spelling of the same host
+    }
     let path = rest.split(['?', '#']).next().unwrap_or("");
     let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     let last = segs.last().copied().unwrap_or("");
@@ -265,12 +320,7 @@ pub fn git_cred_ref(host: &str) -> String {
 
 /// The env var the vault token is injected as: `LUCID_GIT_PAT_GITHUB_COM`. "" for an unusable host.
 pub fn git_token_env_name(host: &str) -> String {
-    let slug = git_host_slug(host);
-    if slug.is_empty() {
-        String::new()
-    } else {
-        format!("LUCID_GIT_PAT_{}", slug.to_uppercase())
-    }
+    host_env_name("LUCID_GIT_PAT_", host)
 }
 
 /// Inverse: a stored vault ref back to its env var name; None when it is not a host-scoped credential.
