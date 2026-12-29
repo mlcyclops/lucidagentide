@@ -51,8 +51,9 @@
 #   - .NET 8 runtime (the Azure signing library).
 #   - For signing, outbound HTTPS also to powershellgallery.com (the TrustedSigning module), api.nuget.org,
 #     login.microsoftonline.com, eus.codesigning.azure.net and timestamp.acs.microsoft.com.
-#   - NSIS and signtool are downloaded during the build; nothing to install. The TrustedSigning module and
-#     tools stay in the runner account's profile between runs.
+#   - NSIS and signtool are downloaded during the build; nothing to install. The TrustedSigning module stays
+#     in the runner account's profile; its tools are staged afresh by every build.
+#   - One runner on the machine: builds share the signing tools folder and the Program Files test folder.
 #
 # WHY Creator releases are never marked "latest"
 #   electron-updater's GitHub provider resolves its tag from GET /<owner>/<repo>/releases/latest, the

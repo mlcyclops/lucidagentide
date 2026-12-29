@@ -9,13 +9,14 @@
 # THE BUILD MACHINES (self-hosted). They hold the signing secrets while a job runs, so they are not the
 # machines that run pull request jobs. Register each with the labels `self-hosted` and its release label
 # only, without the default OS and arch labels, so no other job lands on it. A run queues until a machine
-# with its label is online.
+# with its label is online, and GitHub cancels a job that has waited 24 hours. All four must exist: the jobs
+# after `build` need every row of it (see release-linux-arm64).
 #
 # Every machine:
 #   - GitHub Actions runner 2.327.1 or newer (the actions here run on node24).
 #   - git, bash, curl, tar.
 #   - Node.js 22.12 or newer as `node` (version stamp, electron-builder).
-#   - gh, the GitHub CLI (test build version stamp, cask pin, rolling release).
+#   - gh, the GitHub CLI (test build version stamp, "Latest" mark, cask pin, rolling release).
 #   - Rust stable through rustup, `cargo` on PATH (lucid-holder is built from source).
 #   - Bun is NOT needed: setup-bundled-bun installs the pinned version (it unpacks with `unzip` on Linux
 #     and macOS).
@@ -23,7 +24,7 @@
 #     static.crates.io, huggingface.co, and GitHub's artifact storage.
 #   - About 30 GB free disk (estimate).
 #
-# release-linux (also runs the two release jobs):
+# release-linux (also runs the three release jobs):
 #   - Ubuntu 24.04 x64. Not 26.04: its tmpfs /tmp fails rpm packaging (ADR-0459).
 #   - build-essential (compiler, linker, binutils), xz-utils, unzip, dpkg, sha256sum, sed.
 #   - Passwordless sudo for apt-get (the job installs `rpm`, which brings rpmbuild).
@@ -31,7 +32,10 @@
 #
 # release-linux-arm64:
 #   - The same on Ubuntu 24.04 arm64. It builds the AppImage only.
-#   - No such machine exists. To build this row on release-linux instead, the build scripts would have to
+#   - No such machine exists. Without it this job waits 24 hours and is cancelled, and then the "Latest"
+#     mark, the Homebrew cask pin and the rolling release are all skipped. The cheapest way to have one is
+#     an Ubuntu arm64 virtual machine on an Apple silicon Mac.
+#   - To build this row on release-linux instead, the build scripts would have to
 #     cross-build: a linker for aarch64 and `rustup target add aarch64-unknown-linux-gnu` for lucid-holder;
 #     `--target=bun-linux-arm64` for compile-lucid and compile-engine; RUNTIME_ARCH and WHISPER_ARCH=arm64
 #     and copy-natives `--arch=arm64`; the linux-arm64 addon packages installed from bun.lock and packed in
@@ -58,7 +62,9 @@
 #   - For signing, outbound HTTPS also to powershellgallery.com (the TrustedSigning module), api.nuget.org,
 #     login.microsoftonline.com, eus.codesigning.azure.net and timestamp.acs.microsoft.com.
 #   - NSIS, WiX, makeappx and signtool are downloaded during the build; nothing to install. The
-#     TrustedSigning module and tools stay in the runner account's profile between runs.
+#     TrustedSigning module stays in the runner account's profile; its tools are staged afresh by every
+#     build.
+#   - One runner on the machine: builds share the signing tools folder and the Program Files test folder.
 #
 # (macOS ships .zip, not .dmg: the default DMG layout drives a Finder/AppleScript
 #  background pass that is fragile on headless Apple-Silicon runners. The .zip is a
@@ -67,7 +73,7 @@
 # Triggers:
 #   - Manual:  Actions -> "Build desktop installers" -> Run workflow.
 #   - On tag:  push a tag like v0.1.0 and the installers are attached to the
-#              GitHub Release for that tag.
+#              GitHub Release for that tag. A stable release is marked "Latest" once every build is done.
 #
 # Output: downloadable artifacts on every run; release assets on tag builds.
 # Windows bytes are Authenticode-signed by TECHLEAD 187 LLC through Azure Artifact Signing
@@ -437,7 +443,8 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.stamp.outputs.version) }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ (inputs.beta_release || contains(github.ref_name, '-')) && 'true' || 'false' }}
-          make_latest: ${{ (inputs.beta_release || contains(github.ref_name, '-')) && 'false' || 'true' }}
+          # Never here: builds finish at different times. `mark-latest` does it for a stable tag.
+          make_latest: "false"
           # Installers + the electron-updater feed (latest*.yml + .blockmap) so
           # in-app auto-update can find new versions.
           files: |
@@ -454,6 +461,21 @@ jobs:
             desktop/release/*.blockmap
             desktop/release/latest*.yml
 
+  # /releases/latest must not serve a release that still lacks a platform's installers or update feed, so a
+  # stable tag's release is marked "Latest" here, once every build has attached its files. A beta never is.
+  mark-latest:
+    name: Mark the stable release as Latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: [self-hosted, release-linux]
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the tag's release as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest
+
   # Homebrew ships from THIS repo's Casks/lucidagentide.rb (the repo doubles as the tap:
   # `brew tap mlcyclops/lucid https://github.com/mlcyclops/lucidagentide`). The cask is PINNED
   # per release (version + per-arch sha256) because the in-app updater cannot install updates
@@ -468,10 +490,9 @@ jobs:
   # rolling "latest" release, which tag builds never refresh, so `brew install` served a
   # weeks-old build - see ADR-0258).
   # Stable tags only: a beta tag (`v2.3.0-beta.1`) must not move every `brew upgrade` user onto the beta.
-  # Token: a PR pushed with the workflow's own GITHUB_TOKEN gets NO CI runs (GitHub never triggers
-  # workflows from that token), so it cannot satisfy the required checks and needs an admin merge.
-  # Add a fine-grained PAT (contents + pull-requests: write) as the CASK_PR_TOKEN secret and the
-  # PR gets CI like any other and merges normally; without it the job still opens the PR and says so.
+  # CI on the pin PR starts when a person puts the label ci-batch on it, as on any PR.
+  # Token: the CASK_PR_TOKEN secret (fine-grained PAT, contents + pull-requests: write) when it is set, else
+  # the workflow's own GITHUB_TOKEN.
   update-cask:
     name: Pin the Homebrew cask to this release
     needs: build
@@ -489,7 +510,6 @@ jobs:
       - name: Rewrite Casks/lucidagentide.rb from the release assets and open the pin PR
         env:
           GH_TOKEN: ${{ secrets.CASK_PR_TOKEN || github.token }}
-          HAS_PAT: ${{ secrets.CASK_PR_TOKEN != '' }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
@@ -538,14 +558,9 @@ jobs:
           if [ -n "$EXISTING" ]; then
             echo "pin PR already open: #${EXISTING}"; exit 0
           fi
-          if [ "$HAS_PAT" = "true" ]; then
-            NOTE="Opened with CASK_PR_TOKEN, so CI runs on it; merge when green."
-          else
-            NOTE="Opened with the workflow's GITHUB_TOKEN, which never triggers CI, so the required checks will not appear: merge with \`gh pr merge --admin --merge\`, or add a CASK_PR_TOKEN secret (fine-grained PAT, contents + pull-requests: write) so future pin PRs get CI."
-          fi
           gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$BRANCH" \
             --title "chore(brew): pin cask to ${TAG}" \
-            --body "Automated by the update-cask job of build-desktop.yml for the ${TAG} release: version ${V}, per-arch sha256 from the release assets' API digests. ${NOTE}"
+            --body "Automated by the update-cask job of build-desktop.yml for the ${TAG} release: version ${V}, per-arch sha256 from the release assets' API digests. Add the label ci-batch to run CI, then merge when green."
 
   # Rolling "latest" release — every successful build (both platforms) publishes the newest
   # installers to a single `latest`-tagged release, so the README download buttons
