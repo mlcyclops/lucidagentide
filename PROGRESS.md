@@ -7287,3 +7287,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** P-CHATFLEET.1: play media links in chat, with a one-time choice for local exports outside the workspace. Fleet Side by side and Grid of four use both columns when space permits.
 - **stubbed:** nothing.
 - **next:** include both fixes in the next desktop build.
+
+## Release cut: v2.8.2 (stable)
+- **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
+- **stubbed:** nothing.
+- **next:** verify the signed installers, update feed, sites and Tahiti package.
