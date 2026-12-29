@@ -55,8 +55,30 @@ for raw in sys.stdin:
         send(id="s0", findings=[], scanner_version="fake")
     else:
         send(id=rid, findings=[], scanner_version="fake")
-    if text == "early":
-        send(id="s" + str(int(rid[1:]) + 1), findings=[], scanner_version="fake")
+"#;
+
+/// A sidecar that answers its first request and then writes clean answers for the one to come, under the ids
+/// it can guess, more of them than a client reads ahead. It reads nothing more.
+const WRITES_AHEAD: &str = r#"
+import json, sys, time
+rid = json.loads(sys.stdin.readline())["id"]
+
+def clean(i):
+    return json.dumps({"id": i, "findings": [], "scanner_version": "fake"}) + "\n"
+
+# The next count, alone and with the rest of the first id.
+guesses = clean("s2") + clean("s2" + rid[2:])
+sys.stdout.write(clean(rid) + guesses * 100)
+sys.stdout.flush()
+time.sleep(3600)
+"#;
+
+/// A sidecar that writes a clean answer for a first request at once and reads nothing.
+const ANSWERS_UNASKED: &str = r#"
+import json, sys, time
+sys.stdout.write(json.dumps({"id": "s1", "findings": [], "scanner_version": "fake"}) + "\n")
+sys.stdout.flush()
+time.sleep(3600)
 "#;
 
 /// A sidecar whose first process never answers; every later one answers clean.
@@ -64,7 +86,8 @@ const HUNG_ONCE: &str = r#"
 import json, os, sys, time
 marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hung-once")
 if not os.path.exists(marker):
-    open(marker, "w").close()
+    with open(marker, "w") as f:
+        f.write(str(os.getpid()))
     time.sleep(3600)
 for raw in sys.stdin:
     req = json.loads(raw)
@@ -262,7 +285,12 @@ fn ts_scanner_client_a_hung_sidecar_is_killed_on_a_scan_timeout_and_replaced_by_
         unscanned(&decide(&client, "benign")),
         "scan timeout after 3000ms"
     );
-    assert_eq!(client.running_pid(), None, "the hung sidecar is killed");
+    #[cfg(unix)]
+    {
+        let hung = std::fs::read_to_string(dir.0.join("hung-once")).expect("its pid");
+        let hung = pid(hung.parse().expect("pid"));
+        until(|| rustix::process::test_kill_process(hung) == Err(rustix::io::Errno::SRCH));
+    }
     assert_eq!(
         unscanned(&decide(&client, "benign")),
         "scanner not running (last exit: no response within 3000ms, killed; restart pending)"
@@ -422,14 +450,23 @@ fn every_answer_that_is_not_one_for_the_request_blocks() {
 
 #[test]
 fn an_answer_written_before_its_request_is_not_taken_for_it() {
-    let dir = Scratch::with_server("early", STAND_IN);
-    let client = patient(dir.env());
-    clean(&decide(&client, "early"));
-    // The sidecar has also written a clean answer with the next request's id.
+    let dir = Scratch::with_server("ahead", WRITES_AHEAD);
+    let client = scanner(dir.env(), Duration::from_secs(10));
+    clean(&decide(&client, "benign"));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        unscanned(&decide(&client, "error")),
-        "scanner error: scan-failed: ValueError: boom"
+        unscanned(&decide(&client, &format!("edit{ZWSP}file"))),
+        "scan timeout after 10000ms"
+    );
+}
+
+#[test]
+fn an_answer_written_before_the_first_request_is_not_taken_for_it() {
+    let dir = Scratch::with_server("unasked", ANSWERS_UNASKED);
+    let client = scanner(dir.env(), Duration::from_secs(3));
+    assert_eq!(
+        unscanned(&decide(&client, &format!("edit{ZWSP}file"))),
+        "scan timeout after 3000ms"
     );
 }
 
@@ -540,6 +577,63 @@ fn the_sidecar_ends_with_its_engine() {
     let id = std::fs::read_to_string(&pid_file).expect("the engine scanned");
     let id = pid(id.parse().expect("pid"));
     until(|| rustix::process::test_kill_process(id) == Err(rustix::io::Errno::SRCH));
+}
+
+/// The engine of [`a_thread_that_cannot_be_started_blocks_and_leaves_no_sidecar_behind`]: no thread of it can
+/// be started, as in a passing shortage.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by a_thread_that_cannot_be_started_blocks_and_leaves_no_sidecar_behind"]
+fn an_engine_without_threads() {
+    let Ok(folder) = std::env::var("LUCID_TEST_SIDECAR_DIR") else {
+        return;
+    };
+    let mut env = env();
+    env.insert("LUCID_SCANNER_DIR".to_owned(), folder);
+    let client = patient(env);
+    let no_child = || {
+        let waited = rustix::process::waitpid(None, rustix::process::WaitOptions::NOHANG);
+        assert_eq!(
+            waited.err(),
+            Some(rustix::io::Errno::CHILD),
+            "a sidecar is left"
+        );
+    };
+    let refused = "scanner stdin not writable";
+    assert_eq!(unscanned(&decide(&client, "benign")), refused);
+    no_child();
+    let waiting = unscanned(&decide(&client, "benign")).to_owned();
+    assert!(
+        waiting.starts_with("scanner not running (last exit: spawn error: "),
+        "{waiting}"
+    );
+    std::thread::sleep(AFTER_FIRST_PAUSE);
+    assert_eq!(unscanned(&decide(&client, "benign")), refused);
+    no_child();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_thread_that_cannot_be_started_blocks_and_leaves_no_sidecar_behind() {
+    let dir = Scratch::with_server("threads", STAND_IN);
+    let out = Command::new(std::env::current_exe().expect("this test program"))
+        .args([
+            "--exact",
+            "an_engine_without_threads",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("LUCID_TEST_SIDECAR_DIR", dir.path())
+        // No thread gets a stack this big; the test program then runs its test on the main thread.
+        .env("RUST_MIN_STACK", (1_u64 << 50).to_string())
+        .output()
+        .expect("the engine runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Runs the TypeScript gate on `steps` (`{text, at, demote}` or `{sleep}`) with one `ScannerClient` and

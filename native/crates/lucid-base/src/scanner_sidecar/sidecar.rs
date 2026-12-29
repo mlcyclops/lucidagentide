@@ -79,12 +79,24 @@ impl Sidecar {
             unreachable!("both pipes were asked for");
         };
         let ended = Arc::new(OnceLock::new());
-        Ok(Self {
-            child,
-            requests: write_requests(stdin),
-            lines: read_lines(stdout, max_line, Arc::clone(&ended)),
-            ended,
-        })
+        let pipes = write_requests(stdin).and_then(|requests| {
+            let lines = read_lines(stdout, max_line, Arc::clone(&ended))?;
+            Ok((requests, lines))
+        });
+        match pipes {
+            Ok((requests, lines)) => Ok(Self {
+                child,
+                requests,
+                lines,
+                ended,
+            }),
+            Err(e) => {
+                // As in `drop`: there is no sidecar without both threads.
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(e)
+            }
+        }
     }
 
     pub(super) fn pid(&self) -> u32 {
@@ -112,8 +124,6 @@ impl Sidecar {
         };
         let mut line = serde_json::to_vec(&request).expect("strings serialize");
         line.push(b'\n');
-        // What was written before this request answers nothing.
-        while Instant::now() < deadline && self.lines.try_recv().is_ok() {}
         // A sidecar that is gone takes no request. Its exit is the reason, read below.
         let _ = self.requests.send(line);
         loop {
@@ -146,9 +156,9 @@ impl Sidecar {
     }
 }
 
-fn write_requests(mut stdin: ChildStdin) -> Sender<Vec<u8>> {
+fn write_requests(mut stdin: ChildStdin) -> std::io::Result<Sender<Vec<u8>>> {
     let (tx, rx) = channel::<Vec<u8>>();
-    std::thread::spawn(move || {
+    std::thread::Builder::new().spawn(move || {
         for request in rx {
             if stdin
                 .write_all(&request)
@@ -158,8 +168,8 @@ fn write_requests(mut stdin: ChildStdin) -> Sender<Vec<u8>> {
                 return;
             }
         }
-    });
-    tx
+    })?;
+    Ok(tx)
 }
 
 /// The sidecar's output, line by line. A line over `max_line` bytes and a last one without an end are
@@ -168,9 +178,9 @@ fn read_lines(
     stdout: ChildStdout,
     max_line: u64,
     ended: Arc<OnceLock<Instant>>,
-) -> Receiver<String> {
+) -> std::io::Result<Receiver<String>> {
     let (tx, rx) = sync_channel(LINES_WAITING);
-    std::thread::spawn(move || {
+    std::thread::Builder::new().spawn(move || {
         let mut out = BufReader::new(stdout);
         let mut line = Vec::new();
         let mut too_long = false;
@@ -195,8 +205,8 @@ fn read_lines(
         // Set before the channel closes, so whoever sees it closed finds the time.
         let _ = ended.set(Instant::now());
         drop(tx);
-    });
-    rx
+    })?;
+    Ok(rx)
 }
 
 /// What one line of the sidecar means for the request `id`: `None` when it is not an answer to it (empty,
