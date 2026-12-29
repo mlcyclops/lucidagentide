@@ -138,7 +138,7 @@ import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, lan
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { heldLaneAlive, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { endpointPath, namesAnotherEngine } from "../harness/omp/engine_endpoint.ts";
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
@@ -2053,7 +2053,8 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 // An engine the lucid CLI started for itself has none either: the held lanes of the data folder, and the endpoint
 // file they find their engine by, stay with the engine that runs them (ADR-R014). The engine of `lucid job wake` has
-// them unless the wake turns them off, or that file names another engine that runs (a desktop app on another port).
+// them unless the wake turns them off, or another engine runs the held lanes: that file names one (a desktop app on
+// another port), or one lists the session of a held lane (an engine that writes no such file).
 // An engine the lucid CLI started for itself (LUCID_CLI_SPAWNED=1) lives while its clients do: it stops when the last
 // one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
 // stops if none attaches within CLI_FIRST_ATTACH_MS. Another session attached to it keeps it running. An engine with a GUI
@@ -2062,8 +2063,9 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_TUI_SPAWNED === "1") && !HAS_MAIN;
 delete process.env.LUCID_CLI_SPAWNED;
 delete process.env.LUCID_TUI_SPAWNED;
+const wakeHolderDir = WAKE_SPAWNED && process.env.LUCID_DATA_ROOT ? join(process.env.LUCID_DATA_ROOT, "lane-holders") : null;
 const holdersOff = CLI_SPAWNED ? "the lucid CLI started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0"
-  : WAKE_SPAWNED && process.env.LUCID_DATA_ROOT && await namesAnotherEngine(endpointPath(join(process.env.LUCID_DATA_ROOT, "lane-holders")), pidAlive) ? "another engine runs the held lanes" : null;
+  : wakeHolderDir && (heldSessionIn(wakeHolderDir, otherEnginesSessions()) || await namesAnotherEngine(endpointPath(wakeHolderDir), pidAlive)) ? "another engine runs the held lanes" : null;
 const laneHolders = holdersOff ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
 // Holders off: a lane whose agent another engine's holder still runs is left to it, not started or resumed again.
