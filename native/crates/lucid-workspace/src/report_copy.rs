@@ -34,6 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::fs;
+use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -462,7 +463,15 @@ impl ReportCopies {
         }
         let head = dir.join("HEAD");
         if !head.exists() {
-            fs::write(&head, "ref: refs/heads/none\n")?;
+            // Renamed into place: git of another process never finds it half written, also when two first starts
+            // make the empty repository, which no lock guards. `fs::write` gives the access rights the TypeScript's
+            // file has.
+            let tag = RandomState::new().build_hasher().finish();
+            let new = dir.join(format!("HEAD.{tag:016x}"));
+            fs::write(&new, "ref: refs/heads/none\n")?;
+            fs::rename(&new, &head).inspect_err(|_| {
+                let _ = fs::remove_file(&new);
+            })?;
         }
         let mut config = format_text(format).to_owned();
         push_settings(&mut config, more);
@@ -756,6 +765,8 @@ fn is_shallow_list(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     #[test]
@@ -775,6 +786,40 @@ mod tests {
             "fatal: could not read Username: terminal prompts disabled",
         ] {
             assert!(!is_broken_copy(err), "{err}");
+        }
+    }
+
+    #[test]
+    fn char_report_copy_two_first_starts_never_show_a_half_written_head() {
+        const HEAD: &str = "ref: refs/heads/none\n";
+        let data = std::env::temp_dir().join(format!("lw-first-{}", std::process::id()));
+        let head = data.join("report-copies/empty.git/HEAD");
+        // Two instances share nothing, as two processes on one data folder.
+        let make = || ReportCopies::new(None, &data).empty_repo().map(drop);
+        for round in 0..200 {
+            let done = AtomicBool::new(false);
+            let half = std::thread::scope(|scope| {
+                // What git of the other one can find there.
+                let reader = scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        if let Ok(text) = fs::read_to_string(&head)
+                            && text != HEAD
+                        {
+                            return Some(text);
+                        }
+                    }
+                    None
+                });
+                let second = scope.spawn(make);
+                let first = make();
+                let second = second.join();
+                done.store(true, Ordering::Relaxed);
+                first.expect("made");
+                second.expect("no panic").expect("made");
+                reader.join().expect("no panic")
+            });
+            assert_eq!(half, None, "round {round}");
+            fs::remove_dir_all(&data).expect("it is ours");
         }
     }
 

@@ -139,7 +139,10 @@ await L.run(async () => {
 
   console.log("\nwhat the TypeScript engine does with the group's modules");
   check("a chat turn, which reads the voice settings", (await (await ask("POST", "/api/chat", { text: "hello" })).text()).includes('"done"'));
-  await engine("POST", "/api/brief/audio", { provider: "local-tts" });
+  // The brief's audio is the front door's own, as `reports` is, and it has the engine speak each turn.
+  const audio = await ask("POST", "/api/brief/audio", { provider: "local-tts" });
+  const said = await audio.json() as Answer; // the front door's own answer; the check reads it
+  check("the brief's audio is spoken by the engine for the front door", !audio.headers.has("date") && said.error?.includes("Kokoro") === true, said);
   const music = await engine("POST", "/api/kgw/music", { prompt: "a slow waltz" });
   check("music asks for its key", music.error?.includes("ElevenLabs") === true, music);
   await engine("POST", "/api/creator/avatar/render", {});

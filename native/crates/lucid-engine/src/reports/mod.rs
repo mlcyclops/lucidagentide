@@ -13,6 +13,9 @@
 //!
 //! What a report needs of the engine that runs beside this program it asks over that engine's socket file: the names of
 //! the saved keys, the speech of the podcast, a clone, the audit record of each reach-out and a changed setting.
+//!
+//! The built-in table gives the group to this program, and every front door on a data folder may own it at once: each
+//! write here is a rename, a removal, an appended line or made under a report copy's own lock.
 
 mod audio;
 mod brief;

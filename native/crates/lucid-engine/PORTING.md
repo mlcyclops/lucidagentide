@@ -238,8 +238,9 @@ four routes and the way back with the real engine.
 
 ## The group `reports`
 
-Answered here when the table gives `reports` to this program: its 14 routes, with the answers of `desktop/dev.ts`.
-`HEAD` and a request without the UI token are answered here too. The table lends the rest:
+The built-in table gives it to this program. It answers the group's 14 routes but the lent ones, with the answers of
+`desktop/dev.ts`, `HEAD` and a request without the UI token among them, and is the writer of `~/.omp/lucid-briefs`,
+`report-copies` in the data folder and `~/.omp/lucid-eval-metrics.jsonl`. The table lends the rest:
 
 | Request | Why the TypeScript engine answers it |
 |---|---|
@@ -265,6 +266,42 @@ A route that runs git or writes a file takes a guard (`owner_switch::Guards`) on
 of its work, and so does each look at the copies. A change of owner is made only when no guard is out, with the
 TypeScript engine running until then. The collector's git runs are not ended for it, so a change waits for a long
 collection to end.
+
+Every front door on a data folder may own the group at once, since each of its writes is safe beside the same one of
+another program: a brief is written beside its place and renamed; an archive or restore is one rename that never
+replaces a file (on Windows, and where a file system has no such call, a hard link and a removal); a delete is one
+removal; a report copy is written under its own lock, the picker's empty repository, which has none, file by file into
+place; the eval ledger gets one appended line. Two that save a brief of one role in the same millisecond keep one of the
+two. The list of report repositories is a setting, which the engine of each front door stores. One that starts while a
+TypeScript engine of somebody else runs leaves the group to its own engine for that run. In the other order, a
+TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on the folder does not
+start: its message says to quit every LUCID that uses the folder.
+
+The group's lock is `locks/reports.lock` in the data folder, and each copy's one lies in `report-copies/locks`. None is
+in a repository or a workspace.
+
+What goes on in the TypeScript engine while it does not own the group:
+
+- Every request of the group but the lent ones gets 409 `not_owner`.
+- At its start it cleans no report copy and removes no old one; this program does both.
+- `/api/report/to-kg`, a route of the group `personal`, reads a brief and writes none.
+- The GitHub repository list and the clone of a lane ask whether `gh` is signed in (`ghAvailable`), which writes
+  nothing. Each engine keeps its own answer for a minute.
+- `/api/goal/reports`, and the start's repair of a report move that stopped half way, work on `.omp/loops`, which is
+  `center`'s.
+- `bun tools/compliance/evidence.ts` is a program of its own and reads what `GET /api/compliance/report` does.
+
+Way back: `--owners` with `{"reports": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote; this program
+forgets the last brief, so the exports and the audio then describe the workspace until the next one. The Rust app passes
+no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends
+with a message and does not start: its engine finds a group in use that this program holds.
+
+`bun native/crates/lucid-engine/tests/real_reports.ts` (its first lines say how) shows all of this with the real engine.
 
 Differences from the TypeScript engine, beside those of `lucid-workspace`, `lucid-features` and `lucid-media`:
 

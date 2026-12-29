@@ -144,8 +144,8 @@ const KNOWLEDGE: &str = "knowledge";
 /// A write of it.
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
-/// It in Rust and the two shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript", "knowledge": "rust" }"#;
+/// It in Rust and the shared groups in TypeScript.
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript", "reports": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
@@ -459,8 +459,7 @@ const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
 /// The way back for the group `usage`.
 const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// All shared groups in TypeScript.
-const BOTH_BACK: &str =
-    r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript" }"#;
+const BOTH_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "voice": "typescript", "reports": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -850,6 +849,52 @@ async fn a_typescript_engine_and_a_front_door_never_own_usage_together() {
         engines_gone(&data.0, &[port]).await;
     }
     println!("(the engine owns, the front door's usage): {outcomes:?}");
+}
+
+/// The built-in table gives `reports` to both, and both move the same briefs at once: each move is made once, and no
+/// brief is lost or copied.
+#[tokio::test]
+async fn two_front_doors_own_reports_together_and_each_move_of_a_brief_is_made_once() {
+    let data = Folder::new();
+    let shelf = data.0.join("home/.omp/lucid-briefs");
+    let archive = shelf.join("archived");
+    std::fs::create_dir_all(&archive).expect("made");
+    let names: Vec<String> = (0..40).map(|i| format!("{i}-manager.md")).collect();
+    for name in &names {
+        std::fs::write(shelf.join(name), name).expect("written");
+    }
+    let mut a = Front::start(&data.0, "a", free_port(), "{}").await;
+    a.up(1).await;
+    let mut b = Front::start(&data.0, "b", free_port(), "{}").await;
+    b.up(1).await;
+    assert!(!free(&data.0, "reports"), "held");
+    let mut clients = [connect_when_up(a.addr).await, connect_when_up(b.addr).await];
+    for (verb, made, from, to) in [
+        ("archive", "archived", &shelf, &archive),
+        ("restore", "restored", &archive, &shelf),
+    ] {
+        for name in &names {
+            let body = json!({ "kind": "brief", "rel": name }).to_string();
+            let path = format!("/api/report/{verb}");
+            let [one, two] = &mut clients;
+            let (one, two) = tokio::join!(
+                one.ask(post(&a, &path, &body)),
+                two.ask(post(&b, &path, &body))
+            );
+            let done = [one, two].map(|(code, _, answer)| {
+                let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+                assert_eq!(code, 200, "{answer}");
+                answer["data"][made].as_bool().expect("says whether")
+            });
+            assert_ne!(done[0], done[1], "{verb} {name}: one of the two");
+            assert!(!from.join(name).exists(), "{verb} {name}");
+            let kept = std::fs::read_to_string(to.join(name)).expect("there");
+            assert_eq!(&kept, name, "{verb}");
+        }
+    }
+    a.stop().await;
+    b.stop().await;
+    assert!(free(&data.0, "reports"), "nobody is left");
 }
 
 /// A group that another front door has does not take the shared one with it: the second comes up with `knowledge` in
@@ -1282,7 +1327,7 @@ async fn the_group_stays_until_answered(
     mut client: Conn,
     end: impl FnOnce(),
 ) {
-    front.give("a", "{}").await;
+    front.give("a", r#"{ "reports": "typescript" }"#).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(
         get(front, WRITE).await,
