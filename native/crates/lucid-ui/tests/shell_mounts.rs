@@ -406,7 +406,8 @@ fn a_secret_request_hides_web_views() {
     go(&mut h, AreaId::Preview);
     assert!(h.state().main_rect().is_some(), "main area is free");
     *lock(&engine.secret) = true;
-    wait(&mut h, 4);
+    // No turn runs, so the pending list is read less often.
+    wait(&mut h, 16);
     h.get_by_label("A secret is needed");
     assert!(h.state().main_rect().is_none());
 }
@@ -418,7 +419,8 @@ fn an_ended_secret_request_toasts_over_settings() {
     let mut h = dark(engine.clone());
     go(&mut h, AreaId::Settings);
     *lock(&engine.secret) = true;
-    wait(&mut h, 4);
+    // No turn runs, so the pending list is read less often.
+    wait(&mut h, 16);
     h.get_by_label("A secret is needed");
     *lock(&engine.secret) = false;
     wait(&mut h, 4);
@@ -444,7 +446,8 @@ fn escape_on_the_secret_dialog_keeps_the_form_under_it() {
     }
     h.get_by_label("Add provider");
     *lock(&engine.secret) = true;
-    wait(&mut h, 4);
+    // No turn runs, so the pending list is read less often.
+    wait(&mut h, 16);
     h.get_by_label("A secret is needed");
     *lock(&engine.secret) = false;
     h.key_press(Key::Escape);

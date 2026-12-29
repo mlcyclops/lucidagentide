@@ -1,0 +1,21 @@
+{
+ "id": "C06",
+ "title": "Goal loop form, first guided step",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-GOAL-MODAL",
+  "upto": 4
+ },
+ "new": {
+  "steps": [
+   { "type": { "role": "MultilineTextInput" }, "text": "/goal" },
+   { "key": "Enter" }
+  ]
+ },
+ "elements": [
+  { "name": "goal.field", "old": { "css": "#goalGoal" }, "new": { "role": "MultilineTextInput", "label": "Goal" } },
+  { "name": "goal.next", "old": { "css": "#goalNext" }, "new": { "role": "Button", "label": "Next" } },
+  { "name": "goal.cancel", "old": { "css": "#goalCancel" }, "new": { "role": "Button", "label": "Cancel" } },
+  { "name": "goal.preflight", "old": { "css": "#goalPreflight" }, "new": { "role": "Button", "contains": "Pre-Flight Audit" } }
+ ]
+}
