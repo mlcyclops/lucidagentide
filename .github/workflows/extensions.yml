@@ -7,31 +7,32 @@
 name: Extensions
 
 on:
-  push:
-    paths:
-      - "extensions/**"
-      - "harness/launcher/**"
-      - ".github/workflows/extensions.yml"
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    branches: [master]
-    paths:
-      - "extensions/**"
-      - "harness/launcher/**"
+    types: [labeled]
+    branches: [master, staging/main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ext-${{ github.ref }}
-  cancel-in-progress: true
+  group: ext-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   jetbrains:
     name: JetBrains plugin (Kotlin · gradle)
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # buildPlugin starts a headless IDE, and Java draws no text without fontconfig and a font.
+      - name: Fonts for the headless IDE
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -53,10 +54,18 @@ jobs:
 
   vscode:
     name: VS Code extension (esbuild · vsce)
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # vsce runs the vscode:prepublish script with npm.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Install
         working-directory: extensions/vscode
         run: bun install
@@ -78,9 +87,13 @@ jobs:
 
   neovim:
     name: Neovim plugin (headless nvim helpers)
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
