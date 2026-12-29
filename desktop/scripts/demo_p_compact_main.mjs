@@ -71,15 +71,23 @@ try {
   const inspectorMetrics = await page.$eval("#inspector", el => el.classList.contains("rail"));
   assert(sidebar > 150);
 
-  for (const [w, h] of [[940, 600], [939, 600], [940, 599], [540, 768], [432, 600], [420, 340]]) {
+  for (const [w, h] of [[940, 600], [939, 600], [940, 599], [540, 768], [432, 600], [420, 340], [400, 600], [384, 340]]) {
     await page.setViewport({ width: w, height: h });
     const isCompact = w < 940 || h < 600;
     await compact(isCompact);
     if (!isCompact) continue;
-    await page.waitForFunction(() => getComputedStyle(document.querySelector(".composer-wrap")).paddingLeft === "8px");
+    const narrow = w < 420;
+    const pad = narrow ? "6px" : "8px";
+    await page.waitForFunction(expected => getComputedStyle(document.querySelector(".composer-wrap")).paddingLeft === expected, { timeout: 3000 }, pad);
     await open("left", false);
     await open("right", false);
-    assert.deepEqual(await gutter(), ["8px", "8px"], `composer gutters at ${w}x${h}`);
+    assert.deepEqual(await gutter(), [pad, pad], `composer gutters at ${w}x${h}`);
+    if (narrow) {
+      const promptWidth = await page.$eval(".composer-row", el => el.getBoundingClientRect().width);
+      assert(Math.abs(promptWidth - (w - 12)) <= 1, `prompt width at ${w}x${h}: ${promptWidth}`);
+      const thread = await page.$eval("#thread", el => [getComputedStyle(el).paddingLeft, getComputedStyle(el).paddingRight]);
+      assert.deepEqual(thread, [pad, pad], `chat gutters at ${w}x${h}`);
+    }
     assert(Math.abs(await width() - w) <= 2, `rails still occupy the ${w}px canvas`);
     if (w > 540) continue;
     await page.mouse.move(1, 200);
@@ -128,7 +136,7 @@ try {
   assert.equal(await page.$eval("#inspector", el => el.classList.contains("rail")), inspectorMetrics);
   assert.equal(await page.$eval("#sidebar", el => el.classList.contains("collapsed")), false);
   assert.deepEqual(await gutter(), ["12px", "12px"]);
-  console.log("PASS: live composer at 540×768, 432×600 and 420×340; boundaries, both drawers, hit targets, spacing and desktop restoration");
+  console.log("PASS: live composer at 540×768, 432×600, 420×340, 400×600 and 384×340; boundaries, both drawers, hit targets, spacing and desktop restoration");
 } finally {
   await browser.close();
 }

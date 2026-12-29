@@ -1184,6 +1184,11 @@ button{font-family:inherit}
   #app-inner.compact-main .statusbar{gap:6px;padding-inline:8px;overflow:hidden}
   #app-inner.compact-main .statusbar :is(.right,.seg-mid){gap:6px}
 }
+/* At laptop split widths, give the thread and composer the same narrow gutter. */
+@media (width < 420px){
+  #app-inner.compact-main>.body>.center{--main-composer-gutter:6px}
+  #app-inner.compact-main>.body>.center>.chat>.thread{max-width:none;padding-inline:var(--main-composer-gutter)}
+}
 @media (prefers-reduced-motion:reduce){
   #app-inner.compact-main :is(#activityRail,#sidebar,#inspector){transition:none}
 }
