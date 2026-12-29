@@ -58,6 +58,31 @@ fn plain_http_host(address: &str) -> Option<String> {
     web_host(address).and_then(|(host, https)| (!https).then_some(host))
 }
 
+/// Whether a token typed for `host` stays beside `address` (TS `onAddressChanged`): the address names
+/// that host, or its host is still being typed. No address and an ssh remote name none.
+fn keeps_token(address: &str, host: &str) -> bool {
+    let address = address.trim();
+    // A host counts once "/" and at least one more character follow it.
+    let whole = address.split_once("://").is_some_and(|(_, rest)| {
+        rest.split_once('/')
+            .is_some_and(|(name, path)| !name.is_empty() && !path.is_empty())
+    });
+    if let Some((named, _)) = web_host(address).filter(|_| whole) {
+        return named == host;
+    }
+    let ssh = address
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("ssh://"));
+    // `user@host:path`.
+    let scp = address.split_once(':').is_some_and(|(head, _)| {
+        !head.contains('/')
+            && head
+                .split_once('@')
+                .is_some_and(|(user, name)| !user.is_empty() && !name.is_empty())
+    });
+    !(address.is_empty() || ssh || scp)
+}
+
 /// A spawn asked for: its body.
 #[derive(Default)]
 struct Pending {
@@ -144,6 +169,8 @@ pub(crate) struct SpawnForm {
     pat: String,
     /// The `host[:port]` `pat` was typed for (`patHost`); it is dropped when the URL names another.
     pat_host: String,
+    /// Why the typed token was dropped, until another one is typed.
+    pat_note: Option<String>,
     /// Forms closed and reopened while their spawn was on its way; they still finish it.
     unfinished: Vec<SpawnForm>,
     /// `/api/workspace` reads wanted, sent, and the newest one applied.
@@ -427,12 +454,15 @@ impl SpawnForm {
         }
     }
 
-    /// A token belongs to the host it was typed for: without that https host, it is dropped.
-    fn keep_token(&mut self, remote: Option<&GitRemote>) {
-        let same = remote.is_some_and(|rm| rm.scheme == GitScheme::Https)
-            && web_host(&self.repo).is_some_and(|(host, _)| host == self.pat_host);
-        if !same {
+    /// A token belongs to the host it was typed for: an address that names another, or none, drops
+    /// it and says so (ADR-0846).
+    fn keep_token(&mut self) {
+        if !self.pat.is_empty() && !keeps_token(&self.repo, &self.pat_host) {
             self.pat.clear();
+            self.pat_note = Some(format!(
+                "Token cleared: it was typed for {}.",
+                self.pat_host
+            ));
         }
     }
 
@@ -450,6 +480,7 @@ impl SpawnForm {
         );
         if r.changed() {
             self.pat_host = web_host(&self.repo).map_or_else(String::new, |(host, _)| host);
+            self.pat_note = None;
         }
         ui.add_space(GAP);
         match plain_http_host(&self.repo) {
@@ -604,7 +635,6 @@ impl SpawnForm {
                 self.cwd = path;
                 self.repo.clear();
                 self.gh_pick = None;
-                self.pat.clear();
                 self.picked_name = name;
             }
             Pick::Github {
@@ -616,7 +646,6 @@ impl SpawnForm {
                 self.cwd.clone_from(&self.workspace);
                 // Main may have moved since the form opened.
                 self.ws_wanted += 1;
-                self.pat.clear();
                 self.repo.clone_from(&clone_url);
                 self.gh_pick = Some(GhPick {
                     url: clone_url,
@@ -627,6 +656,9 @@ impl SpawnForm {
                 self.picked_name = name;
             }
         }
+        // A token typed for another host is dropped and said so; a picked repo takes none.
+        self.keep_token();
+        self.pat.clear();
     }
 
     #[expect(
@@ -680,7 +712,7 @@ impl SpawnForm {
             ui.ctx().request_repaint();
         }
         ui.add_space(GAP);
-        self.keep_token(remote.as_ref());
+        self.keep_token();
         let signed_in = self
             .gh_pick
             .as_ref()
@@ -695,6 +727,11 @@ impl SpawnForm {
         if let Some((text, ink)) = hint {
             // `.fleet-spawn-note`: a wrapping block, so the credential hint at its end is read in full.
             NOTE.label(ui, &text, ink);
+            ui.add_space(GAP);
+        }
+        // `[data-spawn-pat-note]`: above the fold, so it shows when the token row is gone.
+        if let Some(note) = &self.pat_note {
+            NOTE.label(ui, note, l.amber);
             ui.add_space(GAP);
         }
         if let Some(r) = self.clone_url(ui) {
@@ -890,26 +927,29 @@ impl SpawnForm {
         // the one the clone uses.
         let parsed = parse_git_remote(&self.repo);
         let remote = parsed.as_ref();
-        self.keep_token(remote);
-        let cwd = self.cwd.trim();
-        let repo = self.repo.trim();
-        if !repo.is_empty() && remote.is_none() {
+        if !self.repo.trim().is_empty() && remote.is_none() {
             self.err = Some(BAD_URL_ERR.to_owned());
             return;
         }
-        if repo.is_empty() && cwd.is_empty() {
+        if self.repo.trim().is_empty() && self.cwd.trim().is_empty() {
             self.err = Some(NO_FOLDER_ERR.to_owned());
             return;
         }
-        // TS `tokenForSubmit`: over http this Spawn drops the token and says so; the next one goes
-        // without it.
-        if let Some(host) = plain_http_host(repo).filter(|_| !self.pat.is_empty()) {
+        // TS `tokenForSubmit`: a Spawn that would leave the typed token behind says why and stops;
+        // the next one goes without it.
+        let typed = !self.pat.is_empty();
+        self.keep_token();
+        if let Some(host) = plain_http_host(&self.repo).filter(|_| !self.pat.is_empty()) {
             self.pat.clear();
-            self.err = Some(format!(
+            self.pat_note = Some(format!(
                 "Tokens are sent only over https, so it was not sent to {host}."
             ));
+        }
+        if typed && self.pat.is_empty() {
             return;
         }
+        let cwd = self.cwd.trim();
+        let repo = self.repo.trim();
         self.err = None;
         let mut b = Map::new();
         b.insert("cwd".into(), cwd.into());

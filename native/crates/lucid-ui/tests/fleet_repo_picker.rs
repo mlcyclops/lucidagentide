@@ -470,6 +470,7 @@ fn a_local_pick_drops_the_typed_token() {
     type_into(&mut h, TOKEN, "ghp_not_real");
     search(&mut h, &[LOCAL_BOX]);
     click(&mut h, DEMO_ROW);
+    h.get_by_label("Token cleared: it was typed for github.com.");
     type_into(&mut h, REPO_URL, URL);
     assert_eq!(value(&h, TOKEN), "");
 }
