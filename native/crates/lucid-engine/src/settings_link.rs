@@ -23,6 +23,7 @@ use lucid_settings::FileError;
 use lucid_settings::change::Object;
 use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{ROUTE, TOKEN_HEADER};
+use lucid_settings::registry::NOTES;
 use lucid_settings::sender::{Delivery, NotSaved, Reader, Sender, Transport};
 use lucid_settings::settings::SaveError;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
@@ -46,6 +47,9 @@ pub enum ChangeError {
     /// Nothing was sent.
     #[error(transparent)]
     NotSent(#[from] SaveError),
+    /// The edit touches a setting of [`NOTES`], which the owner confirms to nobody. Nothing was sent.
+    #[error("the setting was not saved: `{0}` is a note that nobody confirms")]
+    Note(&'static str),
 }
 
 /// The settings, as the groups of this program change them. Its clones are one link: they share the sender.
@@ -104,7 +108,8 @@ impl SettingsLink {
     /// Makes `edit` on the settings as they are in the file, sends the owner what that changed and waits until it has
     /// confirmed it. Only then may a caller act on a security setting, or say that it is saved. An `edit` that changes
     /// nothing sends nothing. One change runs at a time, so each builds on the one before. A caller that stops waiting
-    /// does not stop its change. The runtime needs worker threads.
+    /// while its change still waits for the one before makes none; once its change has begun, it goes on without the
+    /// caller. The runtime needs worker threads.
     ///
     /// # Errors
     /// The setting was not saved, or that is not known.
@@ -133,7 +138,17 @@ impl SettingsLink {
                 ),
             };
             let mut settings = sender.load().map_err(SaveError::from)?;
+            let notes: Vec<_> = NOTES
+                .iter()
+                .map(|key| settings.values.get(*key).cloned())
+                .collect();
             edit(&mut settings.values);
+            // The sender would queue a note and confirm it to nobody.
+            for (key, before) in NOTES.iter().zip(notes) {
+                if settings.values.get(*key) != before.as_ref() {
+                    return Err(ChangeError::Note(key));
+                }
+            }
             Ok(sender.save(settings)?.wait()?)
         });
         done.await
