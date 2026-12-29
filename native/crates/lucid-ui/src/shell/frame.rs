@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::memory::figures::pretty_model;
 use crate::areas::context_meter::{GateBlocked, LiveUsage};
+use crate::areas::fleet::MainMoved;
 use crate::areas::providers::model_info::model_ctx;
 use crate::areas::providers::picker::{
     CONFIG_CACHE_KEY, ModelConfig, clean_model_name, fallback_models, parse_cached,
@@ -22,6 +23,7 @@ use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
 use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
+use crate::old_window::Returned;
 
 const SIDEBAR_KEY: &str = "lucid.sidebar-collapsed";
 const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
@@ -448,6 +450,10 @@ impl Frame {
         }
         if event.get::<GateBlocked>().is_some() {
             self.last_poll = None;
+        }
+        // The old window, or a move of the Agents rail, can leave Main on another model.
+        if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
+            self.refresh_now();
         }
         match event {
             // Another session's figures, or a finished turn: read again now.

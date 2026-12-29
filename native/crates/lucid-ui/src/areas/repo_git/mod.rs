@@ -35,8 +35,10 @@ use self::sessions::{Listing, model_names, reply_data};
 use self::setup::SetupOffer;
 use self::switch::Switcher;
 use self::transfer::Transfer;
+use super::fleet::MainMoved;
 use super::seen::Seen;
 use super::{Area, AreaCtx, AreaId, EngineCall, FloatingDialog, ShellEvent};
+use crate::old_window::Returned;
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
 const CACHE_KEY: &str = "lucid.sessions";
@@ -486,6 +488,11 @@ impl Area for RepoGitArea {
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get() == Some(&crate::areas::palette::NewSession) {
             self.switcher.new_session(ctx);
+        }
+        // Main may have moved without a folder being opened here.
+        if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
+            self.refresh();
+            self.repo.refresh();
         }
         match event {
             ShellEvent::SessionSwitching => self.switcher.on_switching(ctx),

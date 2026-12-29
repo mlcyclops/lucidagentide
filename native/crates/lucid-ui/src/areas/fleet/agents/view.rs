@@ -182,7 +182,7 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
         FolderOutcome::Closed => {}
         // `runFold`: relocate the record, then reopen on the new folder's tile with the result.
         FolderOutcome::Changed { path, mode } => {
-            s.relocate(ui.ctx(), &id, &path, mode);
+            s.relocate(ui.ctx(), ctx, &id, &path, mode);
             s.folder = Some((norm_folder(&path), form));
         }
         _ => s.folder = Some((id, form)),

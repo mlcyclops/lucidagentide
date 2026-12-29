@@ -182,6 +182,8 @@ pub struct Shell {
     ahead: Vec<egui::Event>,
     /// When the user last typed.
     typed_at: Option<f64>,
+    /// A text field of an area had the focus and the user has not left it ([`Shell::field_keeps_typing`]).
+    in_field: bool,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     omp_needed: omp_needed::OmpNeeded,
@@ -280,6 +282,7 @@ impl Shell {
             opener: None,
             ahead: Vec::new(),
             typed_at: None,
+            in_field: false,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             omp_needed: omp_needed::OmpNeeded::default(),
@@ -492,6 +495,28 @@ impl Shell {
         ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
     }
 
+    /// Whether the typing of this frame still belongs to a text field of an area. egui also drops the
+    /// focus of a field that is disabled or no longer drawn, and that is not the user leaving it: he
+    /// does that with a press, Escape, Tab or Enter. The frame with that key or press still counts.
+    fn field_keeps_typing(&mut self, ui: &Ui) -> bool {
+        let keeps = self.in_field || other_field(ui);
+        let leaves = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::PointerButton { pressed: true, .. }
+                        | egui::Event::Key {
+                            key: egui::Key::Escape | egui::Key::Tab | egui::Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                )
+            })
+        });
+        self.in_field = keeps && !leaves;
+        keeps
+    }
+
     /// Text typed while no control has the focus goes to the message box: at the start nobody has
     /// clicked into it yet, and a dialog that closed leaves nothing focused.
     fn typing(&mut self, ui: &Ui) {
@@ -504,14 +529,21 @@ impl Shell {
         if typed {
             self.typed_at = Some(ui.input(|i| i.time));
         }
-        // A field that has the focus keeps its keys.
-        let elsewhere = other_field(ui);
+        // A field that has the focus keeps its keys, and nothing else gets them until the user left it.
+        if self.field_keeps_typing(ui) {
+            // Nor when the program has put the focus into the message box meanwhile.
+            if ui.memory(egui::Memory::focused) == Some(areas::chat::message_box()) {
+                ui.input_mut(|i| i.events.retain(|e| !is_typing(e)));
+            }
+            return;
+        }
         // All of it, so that Backspace takes away what it was typed after. Enter never waits: it
         // stays with what is on the screen.
         let kept = |e: &mut egui::Event| is_typing(e) && !is_enter(e);
         if self.mounts.about.is_open() {
             // What's new opened by itself and has no text field: the box gets the typing once it closes.
-            if !elsewhere {
+            // A request dialog above the popup keeps what is typed for it.
+            if !areas::vault::intake::request_open(ui.ctx()) {
                 ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
             }
             return;
@@ -527,7 +559,7 @@ impl Shell {
             || form(self.nav.main()) == Form::Full
             || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
             || ui.memory(egui::Memory::top_modal_layer).is_some();
-        if covered || elsewhere {
+        if covered {
             return;
         }
         let field = areas::chat::message_box();

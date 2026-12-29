@@ -23,7 +23,8 @@ use egui::{Context, Id};
 use serde_json::Value as Json;
 
 use super::super::seen::Seen;
-use super::super::{AreaCtx, EngineCall};
+use super::super::{AreaCtx, EngineCall, ShellEvent};
+use super::MainMoved;
 use super::activate::folder::{FolderForm, FolderMode, FolderOutcome};
 use super::activate::takeover::{
     ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
@@ -669,13 +670,22 @@ impl Agents {
             }
             form.toast(ctx);
             if let FolderOutcome::Changed { path, mode } = out {
-                self.relocate(egui_ctx, &id, &path, mode);
+                self.relocate(egui_ctx, ctx, &id, &path, mode);
             }
         }
     }
 
     /// Agent `id` now uses the folder `path` (`runFold`'s `relocateAgent`).
-    fn relocate(&mut self, egui_ctx: &Context, id: &str, path: &str, mode: FolderMode) {
+    fn relocate(
+        &mut self,
+        egui_ctx: &Context,
+        ctx: &AreaCtx<'_>,
+        id: &str,
+        path: &str,
+        mode: FolderMode,
+    ) {
+        // Main may have worked in that folder.
+        ctx.raise(ShellEvent::of(MainMoved));
         let how = match mode {
             FolderMode::Copy => Relocate::Copy,
             FolderMode::Move => Relocate::Move,
@@ -744,6 +754,9 @@ impl Agents {
     fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, out: Outcome) {
         let reason = match out {
             Ok(lane) => {
+                if kind == Activate::Takeover {
+                    ctx.raise(ShellEvent::of(MainMoved));
+                }
                 // The Fleet shows the new lane (`revealFleetLane`).
                 self.reveal = lane;
                 return;

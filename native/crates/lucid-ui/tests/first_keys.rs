@@ -19,7 +19,7 @@ use lucid_ui::areas::{
     AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
 };
 use lucid_ui::shell::{Nav, Shell};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const TEXT: &str = "Please read the notes and tell me what changed since last week.";
 
@@ -35,6 +35,10 @@ struct State {
     upgraded: Cell<bool>,
     /// A first start: no role chosen yet.
     fresh: Cell<bool>,
+    /// A secret request is pending.
+    secret: Cell<bool>,
+    /// The status of the one Fleet agent; `None` lists none.
+    lane: Cell<Option<&'static str>>,
     /// Every path asked for.
     asked: RefCell<Vec<String>>,
 }
@@ -101,7 +105,29 @@ impl Late {
                 "/api/managed" => json!({ "managed": false, "asksageOnly": false }),
                 "/api/asksage" => json!({ "configured": false, "only": false }),
                 "/api/local-providers" => json!([]),
+                "/api/secret/pending" if self.0.secret.get() => json!({ "requests": [{
+                    "id": "req-1", "requester": "Main agent", "name": "OpenAI API key",
+                    "kind": "apikey", "purpose": "A job.", "envName": "OPENAI_API_KEY",
+                    "workspace": "w", "ref": "ws:a1b2:OPENAI_API_KEY", "replaces": false,
+                    "replacesLabel": null, "createdAt": 1_797_000_000_000_u64,
+                    "expiresAt": 4_000_000_000_000_u64
+                }] }),
                 "/api/secret/pending" => json!({ "requests": [] }),
+                "/api/fleet/status" => {
+                    let mut v: Value = serde_json::from_str(include_str!(
+                        "../../../fixtures/lucid-ui/fleet/status_empty.json"
+                    ))
+                    .expect("json");
+                    if let Some(status) = self.0.lane.get() {
+                        v["data"]["lanes"] = json!([{
+                            "id": "l1", "name": "helper", "cwd": "/w", "model": "p/one",
+                            "status": status, "turns": 0, "respawns": 0, "queued": [],
+                            "promoted": false, "lastActivityAt": 1_766_300_500_000_u64,
+                        }]);
+                    }
+                    reply(Ok(v.to_string()));
+                    continue;
+                }
                 "/api/auth" | "/api/memory" | "/api/security" => json!({}),
                 "/api/config" => json!([{ "id": "model", "currentValue": "p/one",
                     "options": [{ "value": "p/one", "name": "One" }] }]),
@@ -613,4 +639,155 @@ fn the_fleet_reads_the_lockdown_rules_again_after_a_gap_without_frames() {
         step(&mut h, &engine);
     }
     assert_eq!(asked(&engine, "/api/local-providers"), 0);
+}
+
+/// Longer than the slowest of the reads that take a field away.
+const GONE: usize = 400;
+
+/// The agent's request dialog comes up and takes the keys.
+fn open_request(h: &mut Harness<'_, Shell>, engine: &Late) {
+    engine.0.secret.set(true);
+    steps(h, engine, GONE);
+    h.get_by_label("A secret is needed");
+}
+
+#[test]
+fn typing_goes_on_nowhere_after_a_dialog_closed_by_itself() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut h = window(&engine);
+    steps(&mut h, &engine, 30);
+    open_request(&mut h, &engine);
+    type_in(&mut h, &engine, "first part ");
+    engine.0.secret.set(false);
+    steps(&mut h, &engine, GONE);
+    assert!(h.query_by_label("A secret is needed").is_none(), "it ended");
+    type_in(&mut h, &engine, "second part");
+    h.event(Event::Paste("pasted".to_owned()));
+    steps(&mut h, &engine, 2);
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 40);
+    assert_eq!(message_box(&h), "");
+    nothing_sent(&engine, "after the dialog");
+    // With that Enter the user has left the field.
+    type_in(&mut h, &engine, "next");
+    assert_eq!(message_box(&h), "next");
+}
+
+#[test]
+fn what_is_typed_for_a_dialog_above_whats_new_does_not_wait_for_the_box() {
+    let engine = Late::default();
+    let mut h = whats_new(&engine);
+    open_request(&mut h, &engine);
+    type_in(&mut h, &engine, "one");
+    // The save is refused; the focus goes to the other way of giving the value.
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 10);
+    type_in(&mut h, &engine, "again");
+    engine.0.secret.set(false);
+    steps(&mut h, &engine, GONE);
+    key(&h, Key::Escape, None);
+    steps(&mut h, &engine, 10);
+    assert_eq!(message_box(&h), "");
+    nothing_sent(&engine, "a dialog above What's new");
+}
+
+#[test]
+fn what_is_typed_to_an_agent_that_stops_does_not_reach_main() {
+    for after in [Some("stopped"), None] {
+        let engine = Late::default();
+        engine.0.up.set(true);
+        engine.0.lane.set(Some("awaiting-input"));
+        let mut shell = Shell::new(Box::new(engine.clone()));
+        shell.set_nav(Nav::default().open(AreaId::Fleet));
+        let mut h = Harness::builder()
+            .with_size(vec2(1320.0, 860.0))
+            .with_step_dt(0.05)
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        steps(&mut h, &engine, 60);
+        h.get_by_label("Prompt this agent").focus();
+        step(&mut h, &engine);
+        type_in(&mut h, &engine, "delete the ");
+        engine.0.lane.set(after);
+        steps(&mut h, &engine, GONE);
+        type_in(&mut h, &engine, "build folder");
+        key(&h, Key::Enter, None);
+        steps(&mut h, &engine, 40);
+        nothing_sent(&engine, "an agent that stopped");
+        let boxed = h
+            .get_all_by_role(Role::MultilineTextInput)
+            .filter_map(|n| n.accesskit_node().value())
+            .any(|v| v.contains("build folder"));
+        assert!(!boxed, "{after:?}");
+    }
+}
+
+/// A turn runs, HELD is queued and Stop holds it.
+fn held_by_stop(engine: &Late) -> Harness<'static, Shell> {
+    engine.0.up.set(true);
+    let mut h = window(engine);
+    steps(&mut h, engine, 30);
+    click(&mut h, engine);
+    type_in(&mut h, engine, "first");
+    key(&h, Key::Enter, None);
+    steps(&mut h, engine, 20);
+    type_in(&mut h, engine, "HELD");
+    key(&h, Key::Enter, None);
+    steps(&mut h, engine, 5);
+    h.get_by_label("Queue for next turn").click();
+    steps(&mut h, engine, 20);
+    h.get_by_label("Stop").click();
+    steps(&mut h, engine, 5);
+    let sink = engine.0.sinks.borrow_mut().pop().expect("a turn");
+    sink.push(lucid_api::ChatEvent::Done {
+        text: Some("done".to_owned()),
+        model: None,
+        usage_limit: None,
+    });
+    sink.finish(Ok(()));
+    steps(&mut h, engine, 20);
+    assert_eq!(engine.0.sent.borrow().len(), 1, "HELD waits");
+    engine.0.sent.borrow_mut().clear();
+    h
+}
+
+#[test]
+fn the_message_that_waited_for_the_engine_goes_and_not_one_that_stop_holds() {
+    for removed in [false, true] {
+        let engine = Late::default();
+        let mut h = held_by_stop(&engine);
+        engine.0.up.set(false);
+        click(&mut h, &engine);
+        type_in(&mut h, &engine, "NEW");
+        key(&h, Key::Enter, None);
+        steps(&mut h, &engine, 10);
+        if removed {
+            let last = h
+                .get_all_by_label("Remove staged prompt")
+                .last()
+                .expect("the new message");
+            last.click();
+            steps(&mut h, &engine, 5);
+        }
+        engine.0.up.set(true);
+        steps(&mut h, &engine, 60);
+        let sent = engine.0.sent.borrow();
+        if removed {
+            assert!(sent.is_empty(), "{sent:?}");
+        } else {
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert!(sent[0].contains("NEW"), "{sent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_waiting_message_with_a_command_is_not_promised_to_go_out() {
+    let engine = Late::default();
+    let mut h = window(&engine);
+    type_in(&mut h, &engine, "please /review the notes");
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 10);
+    h.get_by_label_contains("it comes back into the box");
+    assert!(h.query_by_label_contains("goes out as soon as").is_none());
 }

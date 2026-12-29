@@ -236,8 +236,8 @@ pub struct ChatArea {
     moves: u64,
     /// A turn ran at the last composer draw.
     was_running: bool,
-    /// A prompt was sent before the engine was up: the first staged one goes when it is.
-    sends_when_up: bool,
+    /// The staged prompts that were sent before the engine was up, oldest first.
+    waits_for_engine: Vec<QueueEntry>,
     /// The height of what the last frame drew under the docked approvals.
     under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
@@ -306,7 +306,7 @@ impl Default for ChatArea {
             came_along: Vec::new(),
             moves: 0,
             was_running: false,
-            sends_when_up: false,
+            waits_for_engine: Vec::new(),
             under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
@@ -1478,6 +1478,8 @@ impl Area for ChatArea {
                 match intent {
                     StopIntent::Stop => {
                         self.stop_holds = true;
+                        // Stop holds what waited for the engine too.
+                        self.waits_for_engine.clear();
                         self.stop();
                     }
                     StopIntent::Send => self.open_chooser(ctx),
@@ -1550,17 +1552,28 @@ impl ChatArea {
 
     /// Holds a message above the box, to send it once when the engine is there.
     fn wait_for_engine(&mut self, text: String, ctx: &AreaCtx<'_>) {
-        self.stage(text, ctx);
-        self.sends_when_up = true;
-        ctx.toast(ToastOpts::new(
-            "The engine is not ready yet",
-            "Your message waits above the box and goes out as soon as it is.",
-        ));
+        // A command in it needs the saved commands, which the engine may answer only later.
+        let desc = if text.contains('/') {
+            "Your message waits above the box for the engine. If a /command in it cannot be read then, it comes back into the box."
+        } else {
+            "Your message waits above the box and goes out as soon as it is."
+        };
+        if let Some(q) = self.stage(text, ctx) {
+            self.waits_for_engine.push(q);
+            ctx.toast(ToastOpts::new("The engine is not ready yet", desc));
+        }
+    }
+
+    /// The prompts that wait for the engine and are still staged.
+    fn take_waiting(&mut self) -> Vec<QueueEntry> {
+        let mut waiting = std::mem::take(&mut self.waits_for_engine);
+        waiting.retain(|w| self.staged.iter().any(|q| Arc::ptr_eq(q, w)));
+        waiting
     }
 
     /// Sends what [`Self::wait_for_engine`] holds, when it can go.
     fn send_waiting(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
-        if self.sends_when_up
+        if !self.waits_for_engine.is_empty()
             && !self.transcript.is_running()
             && ctx.engine().is_running()
             && self.composer.draft_atts() == 0
@@ -1568,27 +1581,32 @@ impl ChatArea {
             && !crate::shell::signals::restoring(ui.ctx())
             && !self.composer.is_paused()
         {
-            self.sends_when_up = false;
-            self.send_next(ctx, now);
+            // Later ones are ordinary staged prompts: they follow at the end of this turn.
+            if let Some(next) = self.take_waiting().into_iter().next() {
+                self.staged.retain(|q| !Arc::ptr_eq(q, &next));
+                self.send_item(&next, ctx, now);
+            }
         }
     }
 
-    /// Another conversation opened while a message waited for the engine: it was not written for that
-    /// one, so it goes back into the box, ahead of a draft typed since.
+    /// Another conversation opened while messages waited for the engine: they were not written for that
+    /// one, so they go back into the box, ahead of a draft typed since.
     fn unstage_waiting(&mut self, ctx: &AreaCtx<'_>) {
-        if !std::mem::take(&mut self.sends_when_up) {
+        let waiting = self.take_waiting();
+        if waiting.is_empty() {
             return;
         }
-        if let Some((q, rest)) = next_hold(&self.staged) {
-            self.staged = rest;
+        // Newest first: each goes in front of what the box holds.
+        for q in waiting.iter().rev() {
+            self.staged.retain(|s| !Arc::ptr_eq(s, q));
             self.composer.put_back_text(q.text.clone());
             self.composer.put_back_images(q.atts.clone());
             self.composer.tray_mut().restore(&q.files);
-            ctx.toast(ToastOpts::new(
-                "Your message is back in the box",
-                "Another session opened before it could go out. Send it when you are ready.",
-            ));
         }
+        ctx.toast(ToastOpts::new(
+            "Your message is back in the box",
+            "Another session opened before it could go out. Send it when you are ready.",
+        ));
     }
 
     /// Sends the first "next turn" item.

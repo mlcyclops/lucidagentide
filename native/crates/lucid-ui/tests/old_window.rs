@@ -547,3 +547,43 @@ fn what_waits_for_the_message_box_is_still_there_after_the_old_window() {
             .value();
     assert_eq!(value.as_deref(), Some("typed early"));
 }
+
+/// An engine that has a folder and a model, and names no session.
+#[derive(Debug, Clone, Default)]
+struct Folder(Arc<Mutex<Vec<String>>>);
+
+impl Engine for Folder {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.0.lock().expect("calls").push(call.path.clone());
+        let body = match call.path.as_str() {
+            "/api/workspace" => r#"{"ok":true,"data":{"current":"/w","name":"w","isGit":true}}"#,
+            "/api/session/busy" => r#"{"ok":true,"data":{"busy":null,"sessionId":null}}"#,
+            "/api/config" => {
+                r#"{"ok":true,"data":[{"id":"model","currentValue":"p/one","options":[{"value":"p/one","name":"One"}]}]}"#
+            }
+            _ => return reply(Err(EngineError::NotStarted)),
+        };
+        reply(Ok(body.to_owned()));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// The old window can open another folder or pick another model, and no event of this window says so.
+#[test]
+fn the_folder_the_session_and_the_model_are_read_again_after_the_old_window() {
+    let engine = Folder::default();
+    let mut w = window_with(Box::new(engine.clone()));
+    w.h.run_steps(8);
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    engine.0.lock().expect("calls").clear();
+    w.says(id, &leave("", ""));
+    w.h.run_steps(4);
+    let calls = engine.0.lock().expect("calls").clone();
+    for path in ["/api/workspace", "/api/session/busy", "/api/config"] {
+        assert!(calls.iter().any(|c| c == path), "{path}: {calls:?}");
+    }
+}

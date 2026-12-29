@@ -44,6 +44,8 @@ use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
+use crate::old_window::Returned;
+
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);
 /// After this long (s) without the dock being drawn the lockdown rules are read again. Longer than
@@ -224,6 +226,9 @@ impl Area for FleetArea {
         if event.get::<ModelsRefreshed>().is_some() {
             self.fleet.card_models.reread();
         }
+        if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
+            self.agents.main_moved();
+        }
         if event.get::<ShowDock>().is_some() {
             dock::show(&mut self.fleet);
         }
@@ -329,6 +334,11 @@ impl Area for FleetArea {
         }
     }
 }
+
+/// Main may work in another folder, on another session and model now: a takeover or a folder change
+/// of the Agents rail went through.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MainMoved;
 
 /// The Fleet was asked for: a minimized dock comes back ([`model::dock::FleetButtonAction::RestoreGrid`]).
 #[derive(Debug, PartialEq, Eq)]
