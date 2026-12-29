@@ -1,8 +1,8 @@
 # Real OS vault backends (ADR-0472 / ADR-0474) on macOS and Linux.
 #
 # The engine vault seals its master key with DPAPI on Windows, the login Keychain on macOS and the Secret
-# Service on Linux. The Windows backend is covered by the full test gate (ci.yml, windows-latest); the
-# other two were only covered through an injected store, and an Ubuntu runner with no keyring silently
+# Service on Linux. The Windows backend is covered by the full test gate (ci.yml, on Windows); the
+# other two were only covered through an injected store, and a Linux runner with no keyring silently
 # takes the plaintext-file fallback. This workflow runs the upgrade path against the REAL backend:
 # an older build's plaintext lucid-gui.json migrates on the first engine start, a SECOND engine process
 # (a fresh master-key read from the OS, as after a restart) reads every key back, and the safeStorage
@@ -12,42 +12,70 @@
 name: Vault backends
 
 on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    branches: [master]
-    paths:
-      - "desktop/engine_vault.ts"
-      - "desktop/settings_store.ts"
-      - "desktop/vault_*.ts"
-      - "desktop/cred_*.ts"
-      - "harness/crypto/**"
-      - "desktop/scripts/demo_p_vault_*.ts"
-      - ".github/workflows/vault-backends.yml"
+    types: [labeled]
+    branches: [master, staging/main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: vault-backends-${{ github.ref }}
-  cancel-in-progress: true
+  group: vault-backends-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   macos:
     name: Engine vault on the macOS Keychain
-    runs-on: macos-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # A real Node: the demo runs the vault under Node too. Without one, `bun run` puts itself on PATH as `node`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Install
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install && (cd desktop && bun install)
+      # The Mac is a machine that stays. macOS keeps a user's default keychain and search list under
+      # $HOME/Library/Preferences, so this step and every test step run with a HOME in RUNNER_TEMP: they write to a
+      # throwaway keychain, and the login keychain and the user's own settings are left alone.
+      - name: Throwaway keychain
+        run: |
+          set -euo pipefail
+          # `security` fails when the user has no keychain yet, as in a runner's own HOME. Then nothing is put back.
+          security default-keychain -d user > "$RUNNER_TEMP/default-keychain.before" || true
+          security list-keychains -d user > "$RUNNER_TEMP/keychains.before" || true
+          export HOME="$RUNNER_TEMP/keychain-home"
+          mkdir -p "$HOME/Library/Preferences"
+          keychain="$RUNNER_TEMP/lucid-ci.keychain-db"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          security default-keychain -d user | grep -F lucid-ci.keychain
       - name: Upgrade migration through the real Keychain (P-VAULT-KEYS.1)
         env:
+          HOME: ${{ runner.temp }}/keychain-home
           LUCID_REQUIRE_OS_VAULT: "1"
         run: bun run desktop/scripts/demo_p_vault_keys_1.ts
+      # Without a keychain, or with a locked one, macOS answers some of these with a window that nobody closes.
       - name: Keychain diagnostics (on failure)
         if: failure()
+        timeout-minutes: 2
+        env:
+          HOME: ${{ runner.temp }}/keychain-home
         run: |
           set +e -x
+          [ -f "$RUNNER_TEMP/lucid-ci.keychain-db" ] || exit 0
           security list-keychains -d user
           security default-keychain -d user
           security show-keychain-info "$(security default-keychain -d user | tr -d ' "')"
@@ -55,16 +83,40 @@ jobs:
           security find-generic-password -s "LUCID CI Probe" -a probe -w; echo "find exit=$?"
           security delete-generic-password -s "LUCID CI Probe" -a probe >/dev/null 2>&1 || true
       - name: Vault v2 and the safeStorage drain (P-VAULT-V2.1)
+        env:
+          HOME: ${{ runner.temp }}/keychain-home
         run: bun run desktop/scripts/demo_p_vault_v2_1.ts
       - name: Vault unit suites
+        env:
+          HOME: ${{ runner.temp }}/keychain-home
         run: bun test desktop/engine_vault.test.ts desktop/settings_vault.test.ts desktop/vault_v2.test.ts desktop/cred_migration.test.ts
+      - name: Remove the throwaway keychain
+        if: always()
+        run: |
+          HOME="$RUNNER_TEMP/keychain-home" security delete-keychain "$RUNNER_TEMP/lucid-ci.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/keychain-home"
+          # The user's own settings never name it. Should they, put back what the job found and fail.
+          if { security default-keychain -d user; security list-keychains -d user; } | grep -qF lucid-ci.keychain; then
+            sed 's/^ *"//; s/"$//' "$RUNNER_TEMP/keychains.before" | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
+            security default-keychain -d user -s "$(sed 's/^ *"//; s/"$//' "$RUNNER_TEMP/default-keychain.before")"
+            echo "::error::the throwaway keychain was in the user's keychain settings"
+            exit 1
+          fi
 
   linux:
     name: Engine vault on the Linux Secret Service
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # A real Node: the demo runs the vault under Node too. Without one, `bun run` puts itself on PATH as `node`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Install
         run: |
           sudo apt-get update
