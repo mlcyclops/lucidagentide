@@ -209,6 +209,10 @@ fn owner_switch(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one place that puts the program together"
+)]
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let Args {
         port,
@@ -237,7 +241,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
-    let (switch, served) = owner_switch(&folder, &target, wanted);
+    let (mut switch, served) = owner_switch(&folder, &target, wanted);
     let mut door =
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
@@ -297,7 +301,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(file) = owners_file {
                 tokio::spawn(watch_owners(file, want));
             }
-            let old = DataFolder::new(&folder, port, &nonce);
+            let mut old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -305,7 +309,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 internal_token: Some(internal),
             };
             let sockets = SocketFolder::new(&folder, port)?;
-            supervise(command, first, what, sockets, old, switch, state, stop).await?;
+            let ended = supervise(
+                command,
+                first,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await;
+            // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
+            // end of the process, which is when the system lets go of them.
+            std::mem::forget((old, switch));
+            ended?;
         }
     }
     if let Some(helpers) = helpers.take() {
