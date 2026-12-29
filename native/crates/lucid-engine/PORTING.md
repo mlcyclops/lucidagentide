@@ -82,11 +82,9 @@ The built-in table gives it to this program. It answers `/api/whisper/status`, `
 `lucid-gui.json`.
 
 Every front door on a data folder may own the group at once, each with a server and a port of its own. Those on one
-data folder share the setting `sttUrl`: it names the server of the last start, until a clip of another one's points it
-at that one's. They also share the
-two folders: the pinned server is staged into `~/.omp/whisper` under the lock `whisper-server` of that folder and a
-model is downloaded under `whisper-model`, so of two that want one file the second waits and then finds it whole. A
-Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
+data folder share the setting `sttUrl`. They also share the two folders: the pinned server is staged into
+`~/.omp/whisper` under the lock `whisper-server` of that folder and a model is downloaded under `whisper-model`, so of
+two that want one file the second waits and then finds it whole. A Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
 leaves the group to its own engine for that run. In the other order, a TypeScript engine that was given no owners (the
 Electron app) and starts while a front door runs on the folder does not start: its message says to quit every LUCID
 that uses the folder.
@@ -157,10 +155,10 @@ Where this differs from `desktop/dev.ts`:
   staging of another front door, for 10 minutes at most, and gives the wait up when the group goes to the other engine.
 - A TypeScript engine on another data folder, such as the Electron app's, fetches into `~/.omp` without these locks, as
   two such engines do among themselves.
-- A clip that finds the server up points the STT at it, and so does the look once a minute at a share that guests may
-  drive; `dev.ts` points it at a start only. So a clip reaches this program's server after another LUCID on the data
-  folder has moved the setting, after a change that was not confirmed, and when a server somebody else started is on the
-  port.
+- A clip, and a share that guests may drive, point the STT at this program's server only where the settings name none,
+  or one on this computer that accepts no connection within 200 ms; any other address stays, and no server is started
+  for it. `dev.ts` points it at each start of its server, also away from a server of the user's on this computer when
+  nothing answers on the managed port, and leaves a server that is up where it is.
 - While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
   changing.
 - The server is this program's, so it stays when the TypeScript engine alone starts again.

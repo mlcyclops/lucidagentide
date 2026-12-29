@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -19,6 +19,8 @@ use super::System;
 
 /// How long a health check may take (`AbortSignal.timeout(2000)`).
 const HEALTH_WAIT: Duration = Duration::from_secs(2);
+/// How long a server on this computer may take to accept a connection.
+const ACCEPT_WAIT: Duration = Duration::from_millis(200);
 
 /// Node's `process.platform`.
 pub(super) fn platform() -> &'static str {
@@ -121,6 +123,13 @@ impl System for Machine {
 
     fn health(&self, port: u16) -> bool {
         health(port).unwrap_or(false)
+    }
+
+    fn accepts(&self, host: &str, port: u16) -> bool {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        (host, port).to_socket_addrs().is_ok_and(|mut addresses| {
+            addresses.any(|a| TcpStream::connect_timeout(&a, ACCEPT_WAIT).is_ok())
+        })
     }
 
     fn reap_port(&self, port: u16) {

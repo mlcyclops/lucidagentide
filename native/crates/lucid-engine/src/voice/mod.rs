@@ -16,8 +16,9 @@
 //! Before each start of the TypeScript engine [`Voice::engine_starts`] says whose the group is. While it is this
 //! program's, the servers that ended engines left are ended, the model a clip will need is fetched, the server starts
 //! for the first clip and stops when idle (`docs/parity/lean-start.md`). When the group goes
-//! to the other engine, the server and the downloads are ended before that engine starts. A start, and each clip that
-//! finds the server up, points the STT at the server through the settings link.
+//! to the other engine, the server and the downloads are ended before that engine starts. A start by the user points
+//! the STT at the server through the settings link; a clip and a share do so only where the settings name no server, or
+//! one on this computer that accepts no connection, and start none for a server of the user's.
 //!
 //! The engine neither starts the server nor fetches Whistle's files then, so the front door sees to it before it passes
 //! a request on that needs them (`Prepare`): a clip, the routes that run Whistle, and the start and stop of a share,
@@ -100,6 +101,8 @@ pub trait System: Send + Sync + fmt::Debug {
     fn spawn(&self, bin: &str, args: &[String]) -> WhisperProc;
     /// Whether a whisper-server answers on this port.
     fn health(&self, port: u16) -> bool;
+    /// Whether something accepts a connection at `host`, a name or address of this computer, and `port` within 200 ms.
+    fn accepts(&self, host: &str, port: u16) -> bool;
     /// Ends whatever listens on this port.
     fn reap_port(&self, port: u16);
     /// Ends the whisper-servers that engines which have ended left running.
@@ -222,6 +225,18 @@ pub(crate) fn probes_whistle(body: &[u8]) -> bool {
 #[derive(Debug)]
 pub(crate) struct InUse {
     _clip: Option<Clip<Managed>>,
+}
+
+/// Whose the STT server is that the settings name, as a clip sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// This program's.
+    Ours,
+    /// Nobody's: none is named, or one on this computer that accepts no connection. A clip points the STT at this
+    /// program's.
+    Nobody,
+    /// Somebody else's, here or elsewhere. It stays.
+    Theirs,
 }
 
 /// The group's state: the one managed server.
@@ -775,16 +790,51 @@ impl Core {
         (deps.health)(self.runtime.whisper_status(&deps).port)
     }
 
-    /// Whether a server answers on the managed port; the STT is then pointed at it, also when this program did not just
-    /// start it. Another LUCID shares that setting and can have pointed it at its own server, and a change of a start
-    /// may not have been confirmed.
+    /// The port of the managed server.
+    fn port(&self) -> u16 {
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused);
+        self.runtime.whisper_status(&deps).port
+    }
+
+    /// Whose the server is that the settings name. Asks it for a connection when it is another one on this computer.
+    fn named(&self) -> Named {
+        // Settings that cannot be read do not say that the address is free.
+        let Some(values) = self.settings() else {
+            return Named::Theirs;
+        };
+        let Some(url) = self.given_stt_url(&values) else {
+            return Named::Nobody;
+        };
+        let Ok(url) = url::Url::parse(url) else {
+            return Named::Nobody;
+        };
+        // The hosts that `should_autostart_whisper` takes for this computer.
+        let host = url
+            .host_str()
+            .filter(|h| matches!(*h, "127.0.0.1" | "localhost" | "[::1]"));
+        match (host, url.port_or_known_default()) {
+            (Some(_), Some(port)) if port == self.port() => Named::Ours,
+            (Some(host), Some(port)) if !self.system.accepts(host, port) => Named::Nobody,
+            _ => Named::Theirs,
+        }
+    }
+
+    /// The STT server the user gave: the setting, else `LUCID_STT_URL`.
+    fn given_stt_url<'a>(&'a self, values: &'a Object) -> Option<&'a str> {
+        let env = self.config.env.get("LUCID_STT_URL").map(String::as_str);
+        text(values, "sttUrl").or(env.filter(|v| !v.is_empty()))
+    }
+
+    /// Whether a server answers on the managed port, no matter who started it. The STT is then pointed at it if the
+    /// server the settings name is nobody's: that of a LUCID that has ended, or one whose change was not confirmed.
     async fn find_server(self: Arc<Self>) -> bool {
         let found = tokio::task::spawn_blocking(move || {
             let answers = self.answers();
-            if answers {
+            if answers && self.named() == Named::Nobody {
                 let refused = OnceCell::new();
                 let deps = self.deps(&refused);
-                (deps.set_stt_url)(&whisper_serve_url(self.runtime.whisper_status(&deps).port));
+                (deps.set_stt_url)(&whisper_serve_url(self.port()));
                 if let Some(why) = refused.get() {
                     log(format_args!(
                         "voice: the STT was not pointed at the server: {why}"
@@ -845,8 +895,9 @@ impl Core {
     /// A start on demand; `true` when it brought a server up. A clip that finds it failed says so itself; the reason
     /// goes to the log.
     fn start(&self) -> bool {
-        // A start from the settings may have run while this one waited.
-        if self.tenure() != Tenure::Ours || self.answers() {
+        // A start from the settings may have run while this one waited. A server of the user's needs none of ours,
+        // and a start would point the STT away from it.
+        if self.tenure() != Tenure::Ours || self.answers() || self.named() == Named::Theirs {
             return false;
         }
         // Not while another front door copies the server in: half of it is not one.
@@ -914,9 +965,8 @@ impl Core {
         let Some(values) = self.settings() else {
             return false;
         };
-        let env = self.config.env.get("LUCID_STT_URL").map(String::as_str);
-        let stt_url = text(&values, "sttUrl")
-            .or(env.filter(|v| !v.is_empty()))
+        let stt_url = self
+            .given_stt_url(&values)
             .unwrap_or("http://localhost:9000");
         let voice = AutostartVoice {
             stt_provider: stt_provider(&values).to_owned(),

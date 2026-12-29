@@ -12,7 +12,7 @@ use hyper::StatusCode;
 use serde_json::Value;
 use tokio::time::sleep;
 
-use super::{Voice, lock};
+use super::{Named, Voice, lock};
 
 /// Between two looks at a share.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
@@ -42,8 +42,8 @@ impl Voice {
     /// A share was started or stopped. `look` asks the engine whether guests may drive one ([`guests_drive`]), now and
     /// then once a minute while they may. Meanwhile what a clip needs is brought, and the server is kept up while the
     /// settings ask for it. A start or a fetch is tried once for a share, not at each look: after one that failed, the
-    /// next clip through the front door tries again. A later look only points the STT at the server that is up, which
-    /// another LUCID can have moved. A later call takes over from this one. Needs the tokio runtime.
+    /// next clip through the front door tries again. A later look only points the STT at the server that is up, where a
+    /// clip would ([`Named::Nobody`]). A later call takes over from this one. Needs the tokio runtime.
     pub(crate) fn follow_share<F>(self: &Arc<Self>, mut look: impl FnMut() -> F + Send + 'static)
     where
         F: Future<Output = Option<bool>> + Send,
@@ -91,7 +91,7 @@ impl Voice {
     fn needed(&self) -> Needed {
         if self.core.provider() == Some("whistle") {
             Needed::Whistle
-        } else if self.core.wants_server() {
+        } else if self.core.wants_server() && self.core.named() != Named::Theirs {
             Needed::Server
         } else {
             Needed::Nothing
