@@ -41,6 +41,32 @@ fn saved(host: &str, at: &str) -> BTreeMap<String, String> {
     out
 }
 
+#[test]
+fn char_clone_token_a_refused_address_still_says_the_typed_token_was_not_used() {
+    let why = clone_token("https://github.com/", Some("tok1"), None, &env(&[])).unwrap_err();
+    assert!(
+        why.starts_with("The typed token was not used: the request did not say which host"),
+        "{why}"
+    );
+    assert!(why.contains("not a plain repository address"), "{why}");
+}
+
+#[test]
+fn char_clone_token_both_the_typed_and_the_saved_token_note_are_said() {
+    let stored = saved("github.com", "github.com:8443");
+    let note = clone_token(
+        "https://github.com/acme/widget",
+        Some("tok2"),
+        None,
+        &stored,
+    )
+    .unwrap()
+    .note
+    .unwrap();
+    assert!(note.starts_with("The typed token was not used"), "{note}");
+    assert!(note.contains("is for github.com:8443"), "{note}");
+}
+
 // ── workspace_token_host.test.ts ────────────────────────────────────────────────────────────────
 
 fn typed(url: &str, pat_host: Option<&str>) -> TypedToken {

@@ -610,6 +610,20 @@ fn ts_agent_folder_the_home_folders_children_temp_and_lucids_own_clones_are_the_
     matches(at("/home/me/.omp/lucid-workspaces"), "LUCID or the system");
 }
 
+#[test]
+fn char_agent_folder_private_tmp_as_written_is_refused_when_the_temp_folder_is_elsewhere() {
+    let elsewhere = Places {
+        temp: "/var/folders/x/T".to_owned(),
+        protect: ["/home/me", "/private", "/var"].map(str::to_owned).to_vec(),
+        ..places()
+    };
+    matches(
+        unsafe_folder("/private/tmp/app", &elsewhere),
+        "LUCID or the system",
+    );
+    assert_eq!(unsafe_folder("/tmp/app", &elsewhere), None);
+}
+
 // ── copy, move and point on real folders ──────────────────────────────────
 
 /// A folder whose instruction files name it in several spellings, plus files that must not change.
@@ -2026,13 +2040,6 @@ fn ts_agent_folder_paths_windows_temp_folder_under_appdata_stays_the_temp_folder
 
 #[cfg(unix)]
 #[test]
-fn ts_agent_folder_paths_a_folder_under_private_tmp_is_the_users_as_one_under_tmp_is() {
-    let places = posix_places("/home/me/t", &["/private"]);
-    assert_eq!(unsafe_folder("/private/tmp/work", &places), None);
-}
-
-#[cfg(unix)]
-#[test]
 fn ts_agent_folder_paths_the_rest_of_private_and_private_tmp_themselves_stay_refused() {
     let places = posix_places("/home/me/t", &["/private"]);
     for p in [
@@ -2421,6 +2428,39 @@ fn unfinished_move(tmp: &Tmp) -> (String, String, FolderJournal) {
     put(&new, "AGENTS.md", "x");
     let j = journal(&old, &new, FolderMode::Move, JournalPhase::Renaming);
     (old, new, j)
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_a_point_at_that_cannot_be_saved_leaves_a_journal_lucid_cannot_read() {
+    let t = tmp();
+    let (old, new, j) = unfinished_move(&t);
+    let mut host = Fake::default().journal(j.clone());
+    host.faults = vec![Fault::JournalUnreadable, Fault::StateWrite];
+    matches(
+        run(&old, &new, FolderMode::Point, &host).err(),
+        "Nothing changed",
+    );
+    assert_eq!(host.seen().journal, Some(j));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_a_point_at_a_subfolder_through_a_link_moves_a_job_once() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (a, link) = (join(&r, "a"), join(&r, "link"));
+    put(&a, "sub/AGENTS.md", "x");
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    for recorded in [&link, &a] {
+        let host = Fake::default()
+            .main_in(&link)
+            .jobs(vec![job("j", recorded, "J", None)]);
+        let done = run(&link, &join(&link, "sub"), FolderMode::Point, &host).unwrap();
+        assert_eq!(done.jobs_moved, 1, "{recorded}");
+        let under = if recorded == &link { &link } else { &a };
+        assert_eq!(host.seen().jobs[0].cwd, join(under, "sub"), "{recorded}");
+    }
 }
 
 #[cfg(unix)]

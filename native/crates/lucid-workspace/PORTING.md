@@ -302,6 +302,7 @@ Rules that Rust tests pin beside the source's own (most are in ADR-0852 too):
 
 | TS test (of both files) | Rust |
 | --- | --- |
+| a folder under `/private/tmp` is the user's, as one under `/tmp` is | differs: written as `/private/tmp` it is refused when the temp folder is elsewhere, as `staging`'s `agent_folder.ts` does; a folder written under `/tmp` is the user's (`char_agent_folder_private_tmp_as_written_is_refused_when_the_temp_folder_is_elsewhere`) |
 | paths compare case-folded on macOS; a folder spelled in another case | none: the source injects the platform; here macOS folds in the comparison of resolved paths, compiled for macOS only |
 | a link is resolved and the part that does not exist yet is appended; a link that leads nowhere has no real path | `agent_folder::tests::a_link_is_resolved_and_one_that_leads_nowhere_has_no_real_path` |
 | the stage folder starts at 0700 whatever the umask | `steps_the_folder_a_copy_is_built_in_is_private` (the mode is set, so the umask cannot open it) |
@@ -343,6 +344,7 @@ Rules that Rust tests pin beside the source's own (most are in ADR-0852 too):
 
 Other differences:
 
+- A Point at or a move follows each recorded folder once. The TypeScript of ADR-0852 follows it once per spelling, so a Point at a subfolder through a link moves a scheduled job twice there (`char_agent_folder_a_point_at_a_subfolder_through_a_link_moves_a_job_once`).
 - A folder holding a file with the name of LUCID's stage marker is copied: the copy sits in a folder of its own inside the stage.
 - Files are copied one at a time (TS: 32 at once).
 - The worktree repair needs no git, so a move with no git installed goes through with it.

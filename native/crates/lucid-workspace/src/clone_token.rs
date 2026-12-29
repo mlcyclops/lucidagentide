@@ -312,15 +312,20 @@ pub fn clone_token(
     if let Some(refuse) = typed.refuse {
         return Err(refuse);
     }
-    check_clone_address(url)?;
+    check_clone_address(url).map_err(|why| match typed.note {
+        Some(note) => format!("{note} {why}"),
+        None => why.to_owned(),
+    })?;
     let token = resolve_clone_token(url, typed.token.as_deref(), env);
-    let note = typed.note.map(str::to_owned).or_else(|| {
-        typed
-            .token
-            .is_none()
-            .then(|| saved_token_note(url, env))
-            .flatten()
-    });
+    let saved = typed
+        .token
+        .is_none()
+        .then(|| saved_token_note(url, env))
+        .flatten();
+    let note = match (typed.note, saved) {
+        (Some(typed), Some(saved)) => Some(format!("{typed} {saved}")),
+        (typed, saved) => typed.map(str::to_owned).or(saved),
+    };
     Ok(CloneToken { token, note })
 }
 

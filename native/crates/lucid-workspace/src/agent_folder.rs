@@ -528,8 +528,10 @@ fn refusal(p: &str, places: &Places, pass: Pass) -> Option<String> {
                 return Some("your home folder itself".to_owned());
             }
         } else if within(&p, x, rules) {
-            // On macOS /tmp is /private/tmp: a folder there is the user's, as one under /tmp is.
-            if rules == PathRules::Posix
+            // On macOS /tmp is /private/tmp: a folder written under /tmp that leads there is the
+            // user's. Written as /private/tmp it is protected.
+            if pass == Pass::Resolved
+                && rules == PathRules::Posix
                 && key(x) == key("/private")
                 && within(&p, "/private/tmp", rules)
                 && key(&p) != key("/private/tmp")
@@ -2056,6 +2058,37 @@ pub fn repoint_state<J: FolderJob>(
     rules: PathRules,
     real: &dyn Fn(&str) -> Option<String>,
 ) -> Repointed<J> {
+    repoint_names(state, jobs, &[(from, to)], mode, origin, rules, real)
+}
+
+/// Where `p` lies after the folder changed, or `None` when it was not in it. `names` are the old folder
+/// and the new one in every spelling, the real paths last. A record is followed once: under the first
+/// spelling that holds it as written, else by where it leads.
+fn followed(
+    p: &str,
+    names: &[(&str, &str)],
+    rules: PathRules,
+    real: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if let Some((from, to)) = names.iter().find(|(from, _)| within(p, from, rules)) {
+        return Some(rebase(p, from, to, rules));
+    }
+    let (from, to) = names.last()?;
+    real(p)
+        .filter(|r| within(r, from, rules))
+        .map(|r| rebase(&r, from, to, rules))
+}
+
+/// [`repoint_state`] for a folder named by several spellings.
+fn repoint_names<J: FolderJob>(
+    state: &FolderState,
+    jobs: &[J],
+    names: &[(&str, &str)],
+    mode: FolderMode,
+    origin: Origin,
+    rules: PathRules,
+    real: &dyn Fn(&str) -> Option<String>,
+) -> Repointed<J> {
     let mut out = Repointed {
         settings: state.clone(),
         jobs: jobs.to_vec(),
@@ -2065,15 +2098,8 @@ pub fn repoint_state<J: FolderJob>(
     if mode == FolderMode::Copy {
         return out;
     }
-    // The record as written when it names the folder, else its real path when that does.
-    let hit = |p: &str| -> Option<String> {
-        if within(p, from, rules) {
-            Some(p.to_owned())
-        } else {
-            real(p).filter(|r| within(r, from, rules))
-        }
-    };
-    let map = |p: &str| hit(p).map_or_else(|| p.to_owned(), |h| rebase(&h, from, to, rules));
+    let hit = |p: &str| followed(p, names, rules, real);
+    let map = |p: &str| hit(p).unwrap_or_else(|| p.to_owned());
     let follow_all = |list: &mut Option<Vec<String>>| {
         if let Some(list) = list {
             let mut seen = std::collections::HashSet::new();
@@ -2088,9 +2114,9 @@ pub fn repoint_state<J: FolderJob>(
         let s = &mut out.settings;
         if let Some(workspace) = s.workspace.as_mut()
             && !workspace.is_empty()
-            && hit(workspace).is_some()
+            && let Some(moved) = hit(workspace)
         {
-            *workspace = map(workspace);
+            *workspace = moved;
             out.main_moved = true;
         }
         follow_all(&mut s.recent_workspaces);
@@ -2103,9 +2129,8 @@ pub fn repoint_state<J: FolderJob>(
         }
     }
     for job in &mut out.jobs {
-        if hit(job.cwd()).is_some() {
+        if let Some(cwd) = hit(job.cwd()) {
             out.jobs_moved += 1;
-            let cwd = map(job.cwd());
             job.move_to(cwd);
         }
     }
@@ -2795,7 +2820,7 @@ fn commit_state<H: FolderHost>(
         jobs: 0,
         sessions: 0,
     };
-    let Some(&(from, to)) = names.last().filter(|_| mode != FolderMode::Copy) else {
+    let Some(&(from, _)) = names.last().filter(|_| mode != FolderMode::Copy) else {
         return Ok(moved);
     };
     let rules = PathRules::HOST;
@@ -2810,32 +2835,12 @@ fn commit_state<H: FolderHost>(
         None => real_path(p).ok(),
     };
     host.update_state(&mut |settings, jobs| {
-        (moved.main, moved.jobs) = (false, 0);
-        for (at, (from, to)) in names.iter().enumerate() {
-            // Only the pass for the real paths judges a record by where it leads.
-            let real: &dyn Fn(&str) -> Option<String> = if at + 1 == names.len() {
-                &real
-            } else {
-                &|_| None
-            };
-            let next = repoint_state(settings, jobs, from, to, mode, origin, rules, real);
-            moved.main |= next.main_moved;
-            moved.jobs += next.jobs_moved;
-            (*settings, *jobs) = (next.settings, next.jobs);
-        }
+        let next = repoint_names(settings, jobs, names, mode, origin, rules, &real);
+        (moved.main, moved.jobs) = (next.main_moved, next.jobs_moved);
+        (*settings, *jobs) = (next.settings, next.jobs);
     })?;
     if mode == FolderMode::Move || origin == Origin::Gone {
-        let map = |p: &str| {
-            names
-                .iter()
-                .find(|(from, _)| within(p, from, rules))
-                .map(|(from, to)| rebase(p, from, to, rules))
-                .or_else(|| {
-                    real(p)
-                        .filter(|r| within(r, from, rules))
-                        .map(|r| rebase(&r, from, to, rules))
-                })
-        };
+        let map = |p: &str| followed(p, names, rules, &real);
         // A session left behind is still on disk, under the old folder.
         moved.sessions = host.rekey_sessions(&map).unwrap_or(0);
         // Fail-quiet, like every ledger write.
@@ -3185,8 +3190,11 @@ impl<H: FolderHost> Change<'_, H> {
             }
             Some(DiskChange::Copied(landed)) => self.take_copy_back(landed),
         };
-        // The original is where it was and LUCID uses it, whatever became of the copy.
-        self.nothing_left();
+        // The original is where it was and LUCID uses it, whatever became of the copy. A point wrote
+        // no journal and made no folder: it leaves the journal an earlier change left.
+        if change.is_some() {
+            self.nothing_left();
+        }
         Fail::Said(match undone {
             Ok(()) => format!(
                 "LUCID could not save the Agent's new folder ({why}), so the change was undone. Nothing changed."
