@@ -15,9 +15,10 @@ use serde::Serialize;
 
 use crate::gov::TrustLabel;
 use crate::host::{Block, SkillsHost};
+use crate::lock::Locks;
+use crate::real_file;
 use crate::registry_install::real_folder;
 use crate::skill_publish::{LOCK_WAIT, tag};
-use crate::{lock, real_file};
 
 /// How one import went (`SkillImportResult`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -117,12 +118,18 @@ pub(crate) enum Existing {
 }
 
 /// Writes `<workspace>/.omp/skills/<slug>/SKILL.md`. `false`: the folder is there and `existing` keeps it.
-fn write(workspace: &Path, slug: &str, content: &str, existing: Existing) -> io::Result<bool> {
+fn write(
+    workspace: &Path,
+    locks: &Locks,
+    slug: &str,
+    content: &str,
+    existing: Existing,
+) -> io::Result<bool> {
     let not_real = |_| io::Error::other("the workspace's .omp/skills is not a real folder");
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
     let skills = real_folder(&workspace, &[".omp", "skills"]).map_err(not_real)?;
-    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
+    let _lock = locks.writer(&workspace.join(".omp"), LOCK_WAIT)?;
     let folder = skills.join(slug);
     if existing == Existing::Keep {
         // Making it is the check: whatever is there, a link or a file too, and whoever made it, is kept.
@@ -155,10 +162,11 @@ pub fn import_skill(
     filename: &str,
     content: &str,
     workspace: &Path,
+    locks: &Locks,
     host: &dyn SkillsHost,
 ) -> Import {
     let slug = slugify(&frontmatter_name(content).unwrap_or_else(|| filename.to_owned()));
-    gated_import(slug, content, workspace, host, Existing::Replace)
+    gated_import(slug, content, workspace, locks, host, Existing::Replace)
 }
 
 /// [`import_skill`] into the folder `slug`, with the choice of what one that is there means.
@@ -166,6 +174,7 @@ pub(crate) fn gated_import(
     slug: String,
     content: &str,
     workspace: &Path,
+    locks: &Locks,
     host: &dyn SkillsHost,
     existing: Existing,
 ) -> Import {
@@ -216,7 +225,7 @@ pub(crate) fn gated_import(
             ..result
         };
     }
-    match write(workspace, &slug, content, existing) {
+    match write(workspace, locks, &slug, content, existing) {
         Ok(true) => {}
         Ok(false) => return taken(slug),
         Err(e) => {

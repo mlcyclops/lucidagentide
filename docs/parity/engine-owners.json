@@ -61,7 +61,7 @@
     {
       "name": "skills",
       "step": 1,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/skill-studio/draft",
         "ANY /api/skills",
