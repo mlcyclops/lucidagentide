@@ -16,7 +16,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +30,9 @@ const CLIENT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 const HANDSHAKE_MAX: usize = 4096;
 /// How long a connection may take to finish the handshake; one that stalls is closed (LH-04).
 const HANDSHAKE_TIME: Duration = Duration::from_secs(5);
+/// How long a new client waits for the one before it to leave (it has let go already when its engine restarts).
+/// Below the engine's 10 s connect limit.
+const HANDOVER_TIME: Duration = Duration::from_secs(2);
 /// LH-08: the most agent output the spool keeps at once. A turn that writes more loses its oldest output (only a
 /// client that comes back from before the cut misses it, and it is told so); the disk use stays bounded.
 const SPOOL_CAP: u64 = 128 * 1024 * 1024;
@@ -64,6 +67,8 @@ struct Shared {
     exited: Option<i32>,
     client: Option<Client>,
     next_gen: u64,
+    /// Disconnects once the newest client's reader is done: every frame it was sent has been handled.
+    reading: Option<Receiver<()>>,
     /// Since when no client has been attached.
     detached_since: Option<Instant>,
     orphan: Duration,
@@ -149,6 +154,7 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             exited: None,
             client: None,
             next_gen: 1,
+            reading: None,
             detached_since: Some(Instant::now()),
             orphan: cfg.orphan,
             exit_seen_by: None,
@@ -355,6 +361,15 @@ fn attach(h: &Holder, stream: Stream) {
     }
     let Some(from) = from else { return };
 
+    // An engine that restarts lets go and attaches again at once: what it sent last (the prompt of the turn in
+    // flight) may still be unread, and a replaced client's frames are dropped. So its reader finishes first.
+    let before = h.shared.lock().reading.take();
+    if let Some(before) = before {
+        let _ = before.recv_timeout(HANDOVER_TIME);
+    }
+    // Held until this function returns, which the next client's wait above sees.
+    let (_done, reading) = channel::<()>();
+
     let gen = {
         let mut sh = h.shared.lock();
         // LH-08: bytes the spool cap dropped (not ones a client trimmed) are gone for good; a client that comes back
@@ -390,6 +405,7 @@ fn attach(h: &Holder, stream: Stream) {
         let exited = sh.exited;
         let gen = sh.next_gen;
         sh.next_gen += 1;
+        sh.reading = Some(reading);
         if exited.is_some() {
             sh.exit_seen_by = Some(gen);
         }
@@ -424,8 +440,8 @@ fn attach(h: &Holder, stream: Stream) {
         if frame.0 == KILL {
             shutdown(h);
         }
-        let current = h.shared.lock().client.as_ref().map(|c| c.gen) == Some(gen);
-        if !current {
+        // Not `client`: that is also empty once a write to a client that left failed, with its frames still unread.
+        if h.shared.lock().next_gen != gen + 1 {
             return; // replaced by a newer attach: this connection no longer speaks for the engine
         }
         match frame {

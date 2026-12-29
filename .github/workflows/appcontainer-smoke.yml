@@ -12,15 +12,17 @@ on:
     types: [labeled]
 jobs:
   smoke:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: windows-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-bundled-bun
       - name: Build the helper
+        # copyfile: Bun links to its cache where it can, and a linked file does not take over the rights that the
+        # helper grants on the folder.
         run: |
-          bun install
+          bun install --backend=copyfile
           bun build tools/appcontainer/lucid_appcontainer.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile bin/lucid-appcontainer.exe
       - name: Contained omp must boot
         shell: pwsh
