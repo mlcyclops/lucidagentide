@@ -3,7 +3,7 @@
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It passes every request on except those of a group the owner table gives to
-//! it. The built-in table gives it `bundled`, `usage`, `incidents` and `skills`.
+//! it. The built-in table gives it `bundled`, `usage`, `incidents`, `skills`, `voice` and `reports`.
 //!
 //! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`]
 //! passes requests on, over connections it keeps, and [`engine`] starts the TypeScript engine and starts it again when
