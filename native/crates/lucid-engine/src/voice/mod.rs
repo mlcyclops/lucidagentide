@@ -17,6 +17,7 @@
 //! `lucid-gui.json`. This program does not start the server at its own start or for the first clip either: both are
 //! part of `/api/transcribe`.
 
+mod on_demand;
 mod system;
 
 use std::collections::HashMap;
