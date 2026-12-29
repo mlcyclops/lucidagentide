@@ -469,7 +469,11 @@ impl Real {
             .await
             .expect("a port");
         let public = listener.local_addr().expect("bound").port();
-        let (want, wanted) = watch::channel(OwnerTable::embedded());
+        // The engine compared with owns the group, so it answers it.
+        let theirs = OwnerTable::embedded()
+            .with_owners(r#"{ "skills": "typescript" }"#)
+            .expect("a group");
+        let (want, wanted) = watch::channel(theirs);
         let (mut switch, served) = OwnerSwitch::new(&data, wanted);
         let (state, mut engine) = watch::channel(EngineState::Down("not yet".to_owned()));
         let passing = FrontDoor::new(public, engine.clone(), served, Limits::default());

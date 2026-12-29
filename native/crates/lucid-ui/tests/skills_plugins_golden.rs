@@ -114,6 +114,7 @@ fn dir_sig() {
                 enableable: r.enableable,
                 file_backed: r.file_backed,
                 findings: r.findings,
+                scan_again: false,
             })
             .collect();
         assert_eq!(dir::dir_sig(&rows), want);

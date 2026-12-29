@@ -29,6 +29,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::Told;
 use lucid_policy::incident_report::{IncidentInput, IncidentKind, IncidentOutcome};
 use lucid_policy::incident_store::{INCIDENT_KEEP, list_incidents, record_incident};
+use lucid_skills::lock::Locks;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpListener;
@@ -71,10 +72,13 @@ const calls = {
   // The folder asked for decides how long the list is.
   discoverSkills: async (workspace) => {
     const one = { name: "one", description: "", source: "native:project", filePath: workspace + "/SKILL.md", baseDir: workspace };
+    const skill = workspace + "/.omp/skills/a";
+    if (existsSync(skill)) return [{ ...one, name: "a", filePath: skill + "/SKILL.md", baseDir: skill }];
     if (workspace.endsWith("large")) return Array(1000).fill({ ...one, description: "x".repeat(1000) });
     if (workspace.endsWith("huge")) return Array(5000).fill({ ...one, description: "x".repeat(1000) });
     return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
   },
+  skillNames: async () => ["one"],
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
@@ -106,6 +110,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   }
   const refused = owners.refusedRequest(req.method, path);
   if (refused) return owners.notOwnerReply(refused);
+  if (path === "/api/chat/status") return Response.json({ ok: true, data: null });
   if (req.method === "GET") return Response.json({ ok: true, by: "typescript" });
   const id = await req.text();
   await Bun.sleep(id === "slow" ? 1000 : 25); // as a write that takes its time
@@ -138,9 +143,8 @@ const KNOWLEDGE: &str = "knowledge";
 /// A write of it.
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
-/// It in Rust and the two shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str =
-    r#"{ "incidents": "typescript", "usage": "typescript", "knowledge": "rust" }"#;
+/// It in Rust and the shared groups in TypeScript.
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
@@ -415,9 +419,9 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
 #[tokio::test]
 async fn two_on_one_folder_share_it_until_a_group_moves() {
     let data = Folder::new();
-    let first = Running::start(&data, BOTH_BACK).await;
+    let first = Running::start(&data, SHARED_BACK).await;
     first.up().await;
-    let second = Running::start(&data, BOTH_BACK).await;
+    let second = Running::start(&data, SHARED_BACK).await;
     second.up().await;
     let starts = data.0.join("starts");
     assert_eq!(lines(&starts).len(), 2);
@@ -435,7 +439,7 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
 
     first.wish(KNOWLEDGE_ALONE);
     first.owned_by(Owner::Rust).await;
-    let second = Running::start(&data, BOTH_BACK).await;
+    let second = Running::start(&data, SHARED_BACK).await;
     let mut state = second.engine.clone();
     let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
     drop(soon("a reason", down).await.expect("supervised"));
@@ -453,8 +457,11 @@ const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
 const INCIDENTS_BACK: &str = r#"{ "incidents": "typescript" }"#;
 /// The way back for the group `usage`.
 const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
-/// Both of them.
-const BOTH_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript" }"#;
+/// The way back for the group `skills`.
+const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
+/// All shared groups in TypeScript.
+const SHARED_BACK: &str =
+    r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -510,6 +517,9 @@ impl Front {
             .args(engine())
             .env("LUCID_DATA_ROOT", data)
             .env("LUCID_ENGINE_HANDOFF", "stdin")
+            // The trusted keys of the skills registry, when a test writes them.
+            .env("LUCID_SKILL_REGISTRY_KEYS_PATH", data.join("keys.json"))
+            .env_remove("LUCID_SKILL_REGISTRY_KEYS")
             .env("PATH", path)
             // Never the files or the helper of whoever runs the tests.
             .env("HOME", &home)
@@ -1040,6 +1050,86 @@ for raw in sys.stdin:
     print(json.dumps(answer), flush=True)
 "#;
 
+/// Two front doors own `skills` at once, and every write of the group waits for the write lock of the folder it
+/// changes, in `~/.omp/locks`. This test's process holds that lock, as another LUCID does during a write of its own.
+#[tokio::test]
+async fn two_front_doors_own_skills_together_and_each_write_waits_for_the_others() {
+    let data = Folder::new();
+    let ws = workspace(&data.0);
+    let scanner = data.0.join("scanner-sidecar");
+    std::fs::create_dir_all(&scanner).expect("made");
+    std::fs::write(scanner.join("server.py"), SLOW_SCANNER).expect("written");
+    std::fs::write(scanner.join("go"), "").expect("written");
+    let content = "---\nname: notes\n---\nWrite the notes.\n";
+    let made = common::bun(common::SIGN, &json!({ "text": content }));
+    let keys = made["keys"].as_str().expect("keys");
+    std::fs::write(data.0.join("keys.json"), keys).expect("written");
+    let artifact = json!({ "artifact": {
+        "name": "notes", "version": "1.0.0", "content": content, "signature": made["signature"],
+    } });
+    let artifact = artifact.to_string();
+
+    let mut fronts = Vec::new();
+    for name in ["a", "b"] {
+        let front = Front::start(&data.0, name, free_port(), "{}").await;
+        front.up(1).await;
+        fronts.push(front);
+    }
+    assert!(!free(&data.0, "skills"), "both hold it");
+
+    let (in_ws, in_home) = (ws.join(".omp"), data.0.join("home/.omp"));
+    let skill = in_ws.join("skills/a/SKILL.md");
+    let command = in_ws.join("commands/retro.json");
+    let ledger = in_home.join("lucid-skill-scans.jsonl");
+    // Beside `~/.omp/lucid-gui.json` when nothing names a settings file, wherever the settings are.
+    let switches = in_home.join("lucid-skill-enabled.json");
+    let installed = in_ws.join("skills/notes/SKILL.md");
+    let registry = in_home.join("skill-registry");
+    let published = registry.join("a/1.0.0/SKILL.md");
+    let drafted = in_ws.join("skills/plan/SKILL.md");
+    let plan = r#"{"candidate":{"name":"plan","description":"d","body":"Plan it."}}"#;
+    let off = r#"{"overrides":{"builtin:lucid-sketch":false}}"#;
+    let draft =
+        r#"{"command":{"name":"retro","description":"d","body":"Look back.","mode":"send"}}"#;
+    let (a, retro) = (r#"{"name":"a"}"#, r#"{"name":"retro"}"#);
+    // Path, body, the folder whose lock the write takes, the file it changes and whether that file is there after it.
+    let writes: [(&str, &str, &Path, &Path, bool); 9] = [
+        ("/api/skill-studio/draft", plan, &in_ws, &drafted, true),
+        ("/api/skills", off, &in_home, &switches, true),
+        ("/api/skills/import", IMPORT, &in_ws, &skill, true),
+        ("/api/usercommand", draft, &in_ws, &command, true),
+        ("/api/usercommand/delete", retro, &in_ws, &command, false),
+        (
+            "/api/skills/registry/install",
+            &artifact,
+            &in_ws,
+            &installed,
+            true,
+        ),
+        ("/api/skills/rescan", a, &in_home, &ledger, true),
+        ("/api/skills/publish", a, &registry, &published, true),
+        ("/api/skills/remove", a, &in_ws, &skill, false),
+    ];
+    let locks = Locks::of_home(&data.0.join("home"));
+    for (i, (path, body, folder, file, there)) in writes.into_iter().enumerate() {
+        let other = locks.writer(folder, Duration::ZERO).expect("free");
+        let front = &fronts[i % 2];
+        let mut client = connect_when_up(front.addr).await;
+        client.send(post(front, path, body)).await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(file.exists(), !there, "{path} waits: {}", front.log());
+        drop(other);
+        let head = soon("the answer", client.head()).await.expect("answered");
+        let answer = client.body(&head).await;
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(answer.starts_with(r#"{"ok":true"#), "{path}: {answer}");
+        assert_eq!(file.exists(), there, "{path}: {answer}");
+    }
+    for front in &mut fronts {
+        front.stop().await;
+    }
+}
+
 /// An import whose scan runs when its group is wanted elsewhere ends first, the write included.
 #[tokio::test]
 async fn an_import_under_way_ends_before_its_group_goes() {
@@ -1060,7 +1150,7 @@ async fn an_import_under_way_ends_before_its_group_goes() {
         }
     })
     .await;
-    front.give("a", "{}").await;
+    front.give("a", SKILLS_BACK).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!free(&data.0, "skills"), "the group stays meanwhile");
     assert!(!front.log().contains(ENDS), "and so does the engine");
@@ -1107,7 +1197,7 @@ async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
         under_way.push((path, client, last.to_owned()));
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    front.give("a", BOTH_BACK).await;
+    front.give("a", SHARED_BACK).await;
     front.up(2).await;
     for (path, mut client, last) in under_way {
         let (code, _, body) = client.ask(last).await;

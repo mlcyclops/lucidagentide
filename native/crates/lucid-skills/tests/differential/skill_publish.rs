@@ -1,6 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
+use lucid_skills::lock::Locks;
 use lucid_skills::skill_publish::{
     LocalRegistryPublisher, RegistryPublisher, SkillResource, SkillSignature, build_skill_artifact,
     load_from_local_registry, safe_resource_path,
@@ -63,7 +64,9 @@ pub(crate) fn run(m: &Value) {
             resources,
             (input["signed"] == true).then_some(&sign),
         );
-        let mut receipt = LocalRegistryPublisher::new(root.clone()).publish(&artifact);
+        let locks = Locks::of_home(&root);
+        let mut receipt =
+            LocalRegistryPublisher::new(root.clone(), locks.clone()).publish(&artifact);
         let location = receipt.location.take();
         let manifest = location.map(|dir| {
             let path = std::path::Path::new(&dir).join("artifact.json");
@@ -71,7 +74,7 @@ pub(crate) fn run(m: &Value) {
         });
         let loaded = receipt
             .ok
-            .then(|| load_from_local_registry(&artifact.name, None, &root))
+            .then(|| load_from_local_registry(&artifact.name, None, &root, &locks))
             .flatten()
             .map(|a| {
                 let resources: Vec<Value> = a
