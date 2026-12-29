@@ -492,14 +492,14 @@ describe("secrets", () => {
     const file = scratch({ mcpServers: [] });
     const owner = await child("owner", file);
     const bodies: string[] = [];
+    let told = 0; // answers to "keys changed": the request that changes a key may not wait for this one
     const tap = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
       const body = await req.text(); bodies.push(body);
       const { promise, resolve } = Promise.withResolvers<Response>();
-      const up = request({ host: "127.0.0.1", port: owner.port, path: "/internal/settings/change", method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN, "content-type": "application/json" } }, (res) => { let t = ""; res.on("data", (d) => { t += d; }); res.on("end", () => resolve(new Response(t, { status: res.statusCode }))); });
+      const up = request({ host: "127.0.0.1", port: owner.port, path: "/internal/settings/change", method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN, "content-type": "application/json" } }, (res) => { let t = ""; res.on("data", (d) => { t += d; }); res.on("end", () => { if (body.includes('"credentials":true')) told++; resolve(new Response(t, { status: res.statusCode })); }); });
       up.end(body);
       return promise;
     } });
-    cleanup.push(() => tap.stop(true));
     cleanup.push(() => tap.stop(true));
     asSender(tap.port!);
     cleanup.push(() => { delete process.env.SP_TEST_KEY; });
@@ -519,7 +519,9 @@ describe("secrets", () => {
     removeMcpServer(mcp.id);
     setKey("SP_TEST_KEY", "");
     await settingsSaved();
-    await owner.tell("effects");
+    // Outside a request nothing waits for that message. It has to be through before the owner is killed.
+    await until(() => told === 2);
+    expect(await owner.tell("effects")).toContain("credentials+restart");
     expect(secretsIn(file)).toEqual({});
     expect(bodies.length).toBeGreaterThan(3);
     expect(bodies.filter((b) => /secret-/.test(b))).toEqual([]);
