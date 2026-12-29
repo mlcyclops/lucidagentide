@@ -50,7 +50,7 @@ Notes:
 
 ### Where `FilePrefs` keeps its file
 
-`$LUCID_DATA_ROOT/lucid-native-ui-prefs.json`, else `~/.omp/lucid-native-ui-prefs.json`, the same folder rule as `discoveryDir` (desktop/engine_discovery.ts:57). Electron keeps `localStorage` in Chromium's own store under userData; the Rust app has no Chromium, so this is new state. The name collides with nothing the app writes there: the engine's files are `lucid-gui.json` (settings_store.ts:44), `lucid-last-session-<port>.json`, `lucid-*.jsonl` logs, `lucid-briefs/`, `engine-discovery-<port>.json`, `run-state.json`, `incidents/`, `secrets.lock`. Writes go to a temp file in the same folder, are synced, then renamed over the file.
+`$LUCID_DATA_ROOT/lucid-native-ui-prefs.json`, else `~/.omp/lucid-native-ui-prefs.json`, the same folder rule as `engineDataDir` (desktop/engine_discovery.ts:63). Electron keeps `localStorage` in Chromium's own store under userData; the Rust app has no Chromium, so this is new state. The name collides with nothing the app writes there: the engine's files are `lucid-gui.json` (settings_store.ts:44), `lucid-last-session-<port>.json`, `lucid-*.jsonl` logs, `lucid-briefs/`, `run-state.json`, `incidents/`, `secrets.lock`. Writes go to a temp file in the same folder, are synced, then renamed over the file.
 
 Quirk kept for later: keys in `desktop/renderer/ui_pref_keys.ts` are mirrored to the engine (`/api/ui/prefs`, ui_prefs_store.ts, ADR-0697) with the engine as source of truth. `FilePrefs` is only the local mirror; syncing those keys with the engine is the engine unit's work.
 
@@ -123,6 +123,13 @@ Line numbers point at the key constant unless a get/set line is given.
   ssh remote or a picked repo drops it (`tests/fleet_spawn.rs`
   `spawn_token_belongs_to_the_host_it_was_typed_for`, `tests/fleet_repo_picker.rs`
   `a_local_pick_drops_the_typed_token`).
+- ADR-0846: the request names the host the token was typed for (`patHost`, host and port) and a
+  token is sent over https only. The form reads an address with `lucid_base::git_url`, the port of
+  `desktop/git_url.ts`. The Settings clone sends `patSaved`. The source's line about a cleared token
+  and its note for an http address are not ported.
+- The typed token is used for that clone and not saved: saving it with its host needs a route the
+  Rust window cannot call yet (`/api/vault/main/store`). There is no Remember box; one line under the
+  field says so (`tests/fleet_repo_picker.rs` `the_token_row_says_the_token_is_not_saved`).
 - A GitHub pick reads `/api/workspace` again, so it clones into the folder Main has now.
 - A form reopened while its spawn is on the way keeps the old one until that spawn has answered.
 - Row icons, the arrow glyph and the refresh icon are not ported; the inventory rows are `partial`.

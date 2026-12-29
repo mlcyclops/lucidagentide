@@ -170,7 +170,7 @@ impl FolderHost for Engine {
     fn update_state(
         &self,
         change: &mut dyn FnMut(&mut FolderState, &mut Vec<Job>),
-    ) -> io::Result<()> {
+    ) -> Result<(), SaveError> {
         self.step("state", || {
             if self.state_fails {
                 return Err(io::ErrorKind::StorageFull.into());
@@ -180,6 +180,7 @@ impl FolderHost for Engine {
             change(settings, jobs);
             Ok(())
         })
+        .map_err(SaveError::NotStored)
     }
     // state-end
     fn rekey_sessions(&self, _: &dyn Fn(&str) -> Option<String>) -> io::Result<usize> {
@@ -210,6 +211,19 @@ impl FolderHost for Engine {
         }
     }
     fn audit(&self, _: &FolderAudit) {}
+    fn job_folders(&self) -> io::Result<Vec<String>> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .1
+            .iter()
+            .map(|j| j.0.clone())
+            .collect())
+    }
+    fn set_journal_aside(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let own = [from, to].iter().any(|p| s(p).contains(".lucid-"));
         if self.across && !own {

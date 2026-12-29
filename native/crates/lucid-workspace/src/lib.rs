@@ -5,6 +5,8 @@
 
 /// Changing the folder a right-rail Agent lives in (port of `desktop/agent_folder.ts`).
 pub mod agent_folder;
+/// Which host a clone token goes to (the rules of `desktop/workspace.ts`, ADR-0846).
+pub mod clone_token;
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
