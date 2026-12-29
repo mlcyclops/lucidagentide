@@ -45,7 +45,7 @@ use crate::network_whitelist::{
     EntryKind, MAX_AUTHORITY, WhitelistContext, WhitelistEntry, entry_applies, ipv4_to_int,
 };
 use crate::resolved::{
-    Lists, Resolver, decide_resolved, look_up, system_resolver, texts, with_live_lists,
+    Lists, Resolver, decide_resolved, look_up, org_denies, system_resolver, texts, with_live_lists,
 };
 
 /// The longest DNS name, without its trailing dot.
@@ -227,8 +227,9 @@ pub fn live_decide(ctx: WhitelistContext) -> Decide {
 /// spells out, and a whitelist entry is an IPv4 address or block, a name or `*.name`. A whitelist entry that names the
 /// host only when read more loosely is left out, so the decision goes on to the next rule, as it does there.
 ///
-/// A name that `allowHosts` spells out is decided by the name alone, whatever address it has, as
-/// `harness/runs/egress_proxy.ts` decides it.
+/// A name that `allowHosts` spells out is decided by the name, whatever address it has, unless the organization's
+/// denied list holds one of its addresses. An address typed as is, or one that carries a denied IPv4 address, is
+/// refused the same way.
 pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> EgressDecision {
     let url = if host.contains(':') {
         format!("https://[{host}]/")
@@ -249,11 +250,14 @@ pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> E
     } else {
         lists
     };
-    let judged = if listed_name(host, lists) {
-        &[]
-    } else {
-        addresses
-    };
+    let listed = listed_name(host, lists);
+    if lists.managed.is_some_and(|m| {
+        (is_ip_literal(host) && org_denies(m, host))
+            || (listed && addresses.iter().any(|a| org_denies(m, a)))
+    }) {
+        return EgressDecision::new(EgressVerdict::Prompt, EgressVia::Host);
+    }
+    let judged = if listed { &[] } else { addresses };
     let decision = decide_resolved(&url, lists, judged);
     if decision.verdict == EgressVerdict::Allow && !tools_gate_allows(host, decision.via, lists) {
         return EgressDecision::new(EgressVerdict::Prompt, EgressVia::Host);

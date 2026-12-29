@@ -783,6 +783,8 @@ macro_rules! modes {
 modes!(
     session_bare,
     session_prompt,
+    session_word,
+    session_old_word,
     session_resume,
     session_session_id,
     session_continue,
