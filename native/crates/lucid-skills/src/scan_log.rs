@@ -16,9 +16,10 @@ use lucid_session::util::{js_number, js_trim};
 use serde::Serialize;
 
 use crate::gov::TrustLabel;
+use crate::lock::Locks;
+use crate::real_file;
 use crate::skill_publish::{LOCK_WAIT, now_iso, sha256_hex};
 use crate::values::text;
-use crate::{lock, real_file};
 
 /// The most of the ledger's end that is read.
 const MAX_LEDGER_BYTES: u64 = 16 * 1024 * 1024;
@@ -100,7 +101,8 @@ fn number_of(v: &Value) -> f64 {
 #[derive(Debug)]
 pub struct ScanLog {
     path: PathBuf,
-    /// What this engine recorded, which holds when the ledger cannot be written.
+    locks: Locks,
+    /// What this engine recorded, which holds when the ledger cannot be written or read.
     session: Mutex<HashMap<String, ScanVerdict>>,
     /// Held by one record from its time stamp to its append, so the ledger takes verdicts in the order
     /// `session` does without readers of `session` waiting on the ledger's lock.
@@ -110,20 +112,27 @@ pub struct ScanLog {
 impl ScanLog {
     /// The ledger at `path`.
     #[must_use]
-    pub fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf, locks: Locks) -> Self {
         Self {
             path,
+            locks,
             session: Mutex::default(),
             recording: Mutex::default(),
         }
     }
 
-    /// The recorded verdicts.
+    /// The recorded verdicts. One of this engine holds only until the ledger has a later one of its skill, which
+    /// another engine can write at any time.
     #[must_use]
     pub fn verdicts(&self) -> HashMap<String, ScanVerdict> {
         let mut verdicts = fold_verdicts(&tail(&self.path).unwrap_or_default());
         let session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-        verdicts.extend(session.iter().map(|(k, v)| (k.clone(), v.clone())));
+        for (key, own) in session.iter() {
+            // Both times are ISO times of the same shape, which sort as text.
+            if verdicts.get(key).is_none_or(|theirs| theirs.at < own.at) {
+                verdicts.insert(key.clone(), own.clone());
+            }
+        }
         verdicts
     }
 
@@ -170,7 +179,7 @@ impl ScanLog {
         }
         let folder = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(folder)?;
-        let _lock = lock::writer(folder, lock::SKILLS_WRITE, LOCK_WAIT)?;
+        let _lock = self.locks.writer(folder, LOCK_WAIT)?;
         let sha256 = verdict.sha256.as_deref();
         let mut line = serde_json::to_string(&Line {
             key,
@@ -206,12 +215,13 @@ mod tests {
             "lucid-scanlog-{}",
             crate::skill_publish::tag().unwrap()
         ));
-        let log = ScanLog::new(base.join("scans.jsonl"));
+        let locks = Locks::of_home(&base);
+        let log = ScanLog::new(base.join("scans.jsonl"), locks.clone());
         fs::create_dir_all(&base).unwrap();
         let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
         for round in 0..10_u64 {
             // Another engine writes the ledger while two scans of one skill finish here.
-            let held = lock::writer(&base, lock::SKILLS_WRITE, LOCK_WAIT).unwrap();
+            let held = locks.writer(&base, LOCK_WAIT).unwrap();
             std::thread::scope(|s| {
                 let log = &log;
                 s.spawn(move || log.record("k", TrustLabel::Trusted, round * 2, Some(b"x")));
@@ -224,6 +234,27 @@ mod tests {
             let session = log.session.lock().unwrap().get("k").cloned();
             assert_eq!(on_disk.get("k"), session.as_ref(), "round {round}");
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_later_verdict_of_another_engine_counts() {
+        let base = std::env::temp_dir().join(format!(
+            "lucid-scanlog-{}",
+            crate::skill_publish::tag().unwrap()
+        ));
+        let path = base.join("scans.jsonl");
+        let ours = ScanLog::new(path.clone(), Locks::of_home(&base));
+        let theirs = ScanLog::new(path, Locks::of_home(&base));
+        ours.record("k", TrustLabel::Trusted, 0, Some(b"clean"));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        theirs.record("k", TrustLabel::Quarantined, 2, Some(b"changed"));
+        assert_eq!(ours.verdicts()["k"].trust, TrustLabel::Quarantined);
+        // One that could not be written holds until the ledger has a later one.
+        fs::create_dir_all(base.join("folder")).unwrap();
+        let unwritten = ScanLog::new(base.join("folder"), Locks::of_home(&base));
+        unwritten.record("k", TrustLabel::Suspicious, 1, None);
+        assert_eq!(unwritten.verdicts()["k"].trust, TrustLabel::Suspicious);
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -16,10 +16,11 @@ use serde::Serialize;
 
 use crate::gov::{REGISTRY_MARKER, SkillRoot, TrustLabel};
 use crate::host::{Block, DiscoveredSkill, SkillsHost};
+use crate::lock::Locks;
+use crate::real_file;
 use crate::registry_install::{left_out_note, replaced_note};
 use crate::scan_log::{ScanLog, ScanVerdict};
 use crate::skill_publish::{LOCK_WAIT, MAX_TEXT_BYTES};
-use crate::{lock, real_file};
 
 /// Inspect shows this many UTF-16 units of a `SKILL.md`.
 const BODY_CAP: usize = 20_000;
@@ -66,6 +67,10 @@ pub struct SkillInfo {
     pub enableable: bool,
     /// The recorded verdict.
     pub scanned: Option<ScanVerdict>,
+    /// It has a `trusted` verdict that does not count: the verdict names no content, as those of the TypeScript
+    /// engine, or other content than the skill has now.
+    #[serde(rename = "scanAgain", skip_serializing_if = "std::ops::Not::not")]
+    pub scan_again: bool,
 }
 
 /// A folder of files a skill ships with.
@@ -101,6 +106,9 @@ pub struct Inspect {
     /// Where it came from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,
+    /// As [`SkillInfo::scan_again`].
+    #[serde(rename = "scanAgain", skip_serializing_if = "std::ops::Not::not")]
+    pub scan_again: bool,
     /// Why not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -213,14 +221,14 @@ impl Directory<'_> {
     }
 
     /// The lock a registry install swaps a workspace skill under, so a read never sees the swap half done.
-    /// A workspace that cannot hold it is read without it.
+    /// When it cannot be had the skill is read without it.
     ///
     /// Taken after omp's discovery, which may take long and must not hold up a write; what is read of the skill's
     /// folder, its marker included, is read under it.
     fn reading(&self) -> Option<lucid_base::common_lock::FileLock> {
         let omp = self.workspace.join(".omp");
         omp.is_dir()
-            .then(|| lock::writer(&omp, lock::SKILLS_WRITE, LOCK_WAIT).ok())
+            .then(|| Locks::of_home(self.home).writer(&omp, LOCK_WAIT).ok())
             .flatten()
     }
 
@@ -238,11 +246,15 @@ impl Directory<'_> {
             .into_iter()
             .map(|s| {
                 let root = self.root_of(&s.base_dir);
-                let scanned = verdicts
-                    .get(&root.key(&s.name))
+                let recorded = verdicts.get(&root.key(&s.name));
+                let scanned = recorded
                     .filter(|v| v.holds_for(|| scanned_content(&s)))
                     .cloned();
                 let trust = root.trust(scanned.as_ref().map(|v| v.trust));
+                // Where a verdict decides the label.
+                let scan_again = recorded.is_some()
+                    && scanned.is_none()
+                    && root.trust(None) == TrustLabel::Untrusted;
                 SkillInfo {
                     invocation: s
                         .native_invocation
@@ -255,6 +267,7 @@ impl Directory<'_> {
                     removable: root.removable(),
                     enableable: trust.enableable(),
                     scanned,
+                    scan_again,
                 }
             })
             .collect()
@@ -301,10 +314,9 @@ impl Directory<'_> {
             })
             .collect();
         drop(reading);
-        let verdict = self
-            .verdicts
-            .verdicts()
-            .get(&root.key(name))
+        let verdicts = self.verdicts.verdicts();
+        let recorded = verdicts.get(&root.key(name));
+        let verdict = recorded
             .filter(|v| {
                 v.holds_for(|| {
                     let whole = u64::try_from(read.len()).is_ok_and(|n| n <= MAX_SCANNED_BYTES);
@@ -320,6 +332,9 @@ impl Directory<'_> {
             body: Some(body),
             resources: Some(resources),
             provenance: self.provenance(root, name, &skill.base_dir),
+            scan_again: recorded.is_some()
+                && verdict.is_none()
+                && root.trust(None) == TrustLabel::Untrusted,
             reason: None,
         }
     }
@@ -471,11 +486,10 @@ impl Directory<'_> {
         let Some(target) = target else {
             return failed(Some(root), "unsafe skill path".into());
         };
-        let removed = lock::writer(&locked, lock::SKILLS_WRITE, LOCK_WAIT).and_then(|_lock| {
-            match fs::remove_dir_all(&target) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                removed => removed,
-            }
+        let lock = Locks::of_home(self.home).writer(&locked, LOCK_WAIT);
+        let removed = lock.and_then(|_lock| match fs::remove_dir_all(&target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            removed => removed,
         });
         match removed {
             Ok(()) => Removal {

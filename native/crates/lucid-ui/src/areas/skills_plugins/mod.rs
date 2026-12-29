@@ -91,6 +91,7 @@ pub(crate) struct InspectView {
     pub(crate) resources: Vec<(String, Vec<String>)>,
     pub(crate) provenance: Option<String>,
     pub(crate) reason: Option<String>,
+    pub(crate) scan_again: bool,
 }
 
 impl InspectView {
@@ -104,6 +105,7 @@ impl InspectView {
             resources: Vec::new(),
             provenance: None,
             reason: Some(reason.to_owned()),
+            scan_again: false,
         }
     }
 
@@ -145,6 +147,7 @@ impl InspectView {
                 .collect(),
             provenance: opt("provenance").filter(|p| !p.is_empty()),
             reason: opt("reason"),
+            scan_again: v.get("scanAgain").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -541,6 +544,7 @@ impl SkillsArea {
                     resources: Vec::new(),
                     provenance: None,
                     reason: None,
+                    scan_again: false,
                 },
             )));
         } else {

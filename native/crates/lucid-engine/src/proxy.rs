@@ -667,6 +667,7 @@ impl FrontDoor {
                         "text/plain;charset=utf-8",
                         "not found".to_owned(),
                     ),
+                    skills::Answer::EngineDown(why) => Refusal::EngineDown(why).response(),
                 }
             },
         )))
