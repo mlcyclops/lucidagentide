@@ -225,11 +225,210 @@ fn ts_engine_discovery_pid_alive_this_process_is_alive_a_pid_no_process_holds_is
 }
 
 #[test]
-fn ts_engine_discovery_the_dir_is_user_data_when_electron_launched_us_else_dot_omp() {
+fn ts_engine_discovery_the_data_folder_is_user_data_when_electron_launched_us_else_dot_omp() {
     let home = Path::new("/home/n");
-    assert_eq!(discovery_dir(Some("/tmp/ud"), home), Path::new("/tmp/ud"));
-    assert_eq!(discovery_dir(None, home), home.join(".omp"));
-    assert_eq!(discovery_dir(Some(""), home), home.join(".omp"));
+    assert_eq!(data_dir(Some("/tmp/ud"), home), Path::new("/tmp/ud"));
+    assert_eq!(data_dir(None, home), home.join(".omp"));
+    assert_eq!(data_dir(Some(""), home), home.join(".omp"));
+}
+
+#[test]
+fn ts_engine_discovery_each_data_folder_has_its_own_folder_named_by_its_key() {
+    let dir = Dir::new();
+    let data = dir.0.join("no-such-data");
+    let data = data.to_str().expect("UTF-8");
+    let host = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    assert_eq!(
+        discovery_dir(Some(data), &dir.0),
+        engine_files_dir(&dir.0).join(data_dir_key(data, host))
+    );
+    let omp = dir.0.join(".omp");
+    assert_eq!(
+        discovery_dir(None, &dir.0),
+        dir.0
+            .join(".lucid-engine")
+            .join(data_dir_key(omp.to_str().expect("UTF-8"), host))
+    );
+}
+
+#[test]
+fn ts_engine_discovery_the_key_counts_separators_and_case_as_the_platform_does() {
+    let linux = "1d9db837bc60c522";
+    assert_eq!(data_dir_key("/home/u/.omp", "linux"), linux);
+    assert_eq!(data_dir_key("/home/u/.omp/", "linux"), linux);
+    assert_eq!(data_dir_key("/Users/U/.omp", "darwin"), "66b11465e1909e44");
+    for windows in [r"C:\Users\U\.omp\", "c:/users/u/.omp"] {
+        assert_eq!(data_dir_key(windows, "win32"), "3c408c3bea742f93");
+    }
+    assert_ne!(data_dir_key("/home/U/.omp", "linux"), linux);
+    assert_ne!(data_dir_key("/home/v/.omp", "linux"), linux);
+    assert_ne!(data_dir_key(r"a\b", "linux"), data_dir_key("a/b", "linux"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_engine_discovery_a_data_folder_reached_through_a_link_has_the_key_of_the_real_one() {
+    let dir = Dir::new();
+    let (real, link) = (dir.0.join("real"), dir.0.join("link"));
+    fs::create_dir(&real).expect("folder");
+    std::os::unix::fs::symlink(&real, &link).expect("link");
+    assert_eq!(
+        discovery_dir(link.to_str(), &dir.0),
+        discovery_dir(real.to_str(), &dir.0)
+    );
+}
+
+#[test]
+fn ts_engine_discovery_the_files_folder_is_made_once_and_only_in_a_home_folder() {
+    let dir = Dir::new();
+    let made = make_engine_files_dir(&dir.0)
+        .expect("made")
+        .expect("a home folder");
+    assert_eq!(made, engine_files_dir(&dir.0));
+    #[cfg(unix)]
+    assert_eq!(mode_of(&made), 0o700);
+    fs::write(made.join("kept"), "").expect("write");
+    assert_eq!(
+        make_engine_files_dir(&dir.0).expect("there").as_ref(),
+        Some(&made)
+    );
+    assert!(made.join("kept").exists());
+    let none = dir.0.join("no-home");
+    assert_eq!(make_engine_files_dir(&none).expect("no home"), None);
+    assert!(!none.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_engine_discovery_a_link_or_a_file_of_that_name_is_an_error_that_names_it() {
+    let dir = Dir::new();
+    let (linked, filed, elsewhere) = (
+        dir.0.join("linked"),
+        dir.0.join("filed"),
+        dir.0.join("elsewhere"),
+    );
+    for p in [&linked, &filed, &elsewhere] {
+        fs::create_dir(p).expect("folder");
+    }
+    std::os::unix::fs::symlink(&elsewhere, engine_files_dir(&linked)).expect("link");
+    fs::write(engine_files_dir(&filed), "").expect("write");
+    for home in [&linked, &filed] {
+        let refused = make_engine_files_dir(home).expect_err("not a folder");
+        let name = engine_files_dir(home);
+        assert!(
+            refused
+                .to_string()
+                .starts_with(&format!("{} is not a folder", name.display())),
+            "{refused}"
+        );
+        prepare_discovery_dir(None, home).expect_err("nothing to publish in");
+    }
+    assert!(
+        fs::symlink_metadata(engine_files_dir(&linked))
+            .expect("there")
+            .is_symlink()
+    );
+    assert_eq!(fs::read_dir(&elsewhere).expect("list").count(), 0);
+}
+
+#[test]
+fn ts_engine_discovery_a_token_file_in_the_data_folder_itself_is_not_found() {
+    let dir = Dir::new();
+    let data = dir.0.join("data");
+    let published = prepare_discovery_dir(data.to_str(), &dir.0).expect("prepared");
+    write_discovery(&discovery_path(&data, 5319), &d()).expect("write");
+    assert_eq!(list_discoveries(&published), []);
+    write_discovery(&discovery_path(&published, 5319), &d()).expect("write");
+    assert_eq!(list_discoveries(&published).len(), 1);
+}
+
+#[test]
+fn engine_discovery_a_prepared_folder_is_the_empty_key_folder_of_a_data_folder_that_is_there() {
+    let dir = Dir::new();
+    let made = prepare_discovery_dir(None, &dir.0).expect("prepared");
+    assert!(dir.0.join(".omp").is_dir());
+    assert_eq!(made, discovery_dir(None, &dir.0));
+    assert_eq!(fs::read_dir(&made).expect("list").count(), 0);
+    #[cfg(unix)]
+    assert_eq!(mode_of(&made), 0o700);
+    let data = dir.0.join("data");
+    let home = dir.0.join("new-home");
+    let made = prepare_discovery_dir(data.to_str(), &home).expect("prepared");
+    assert!(data.is_dir());
+    assert_eq!(made, discovery_dir(data.to_str(), &home));
+    assert!(made.is_dir());
+    let taken = dir.0.join("taken");
+    fs::write(&taken, "").expect("write");
+    let refused = prepare_discovery_dir(data.to_str(), &taken).expect_err("a file");
+    assert!(
+        refused
+            .to_string()
+            .starts_with(&format!("cannot make {}", taken.display())),
+        "{refused}"
+    );
+    let refused = prepare_discovery_dir(data.to_str(), Path::new("")).expect_err("no home");
+    assert!(refused.to_string().contains("no home folder"), "{refused}");
+}
+
+#[test]
+fn engine_discovery_a_data_folder_that_cannot_be_made_still_has_its_key_folder() {
+    let dir = Dir::new();
+    let file = dir.0.join("data");
+    fs::write(&file, "").expect("write");
+    let host = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    // `discoveryDir` of the TypeScript: the real path when there is one, else the path as given.
+    let real = fs::canonicalize(&file).expect("real path");
+    let real = real.to_str().expect("UTF-8").trim_start_matches(r"\\?\");
+    let under = file.join("sub");
+    for (data, named) in [(&file, real), (&under, under.to_str().expect("UTF-8"))] {
+        let made = prepare_discovery_dir(data.to_str(), &dir.0).expect("prepared");
+        assert_eq!(
+            made,
+            engine_files_dir(&dir.0).join(data_dir_key(named, host))
+        );
+        assert!(made.is_dir());
+    }
+    assert!(file.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn engine_discovery_a_key_folder_that_takes_no_file_is_an_error_that_names_it() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = Dir::new();
+    // Root may write in any folder, so there is nothing to refuse.
+    if fs::metadata(&dir.0).expect("stat").uid() == 0 {
+        return;
+    }
+    let key = prepare_discovery_dir(None, &dir.0).expect("prepared");
+    mode(&key, 0o500);
+    let refused = prepare_discovery_dir(None, &dir.0).expect_err("not writable");
+    assert!(
+        refused.to_string().contains(key.to_str().expect("UTF-8")),
+        "{refused}"
+    );
+    mode(&key, 0o700);
+}
+
+#[cfg(unix)]
+#[test]
+fn engine_discovery_a_folder_missing_for_the_token_file_is_made_owner_only() {
+    let dir = Dir::new();
+    let folder = dir.0.join("gone");
+    write_discovery(&discovery_path(&folder, 5319), &d()).expect("write");
+    assert_eq!(mode_of(&folder), 0o700);
 }
 
 #[test]
@@ -351,7 +550,10 @@ fn ts_engine_discovery_the_records_dir_is_the_named_one_else_beside_the_token_fi
         nonce_dir(Some("/run/lucid-discovery"), Some("/tmp/ud"), home),
         Path::new("/run/lucid-discovery")
     );
-    assert_eq!(nonce_dir(None, Some("/tmp/ud"), home), Path::new("/tmp/ud"));
+    assert_eq!(
+        nonce_dir(None, Some("/tmp/ud"), home),
+        discovery_dir(Some("/tmp/ud"), home)
+    );
 }
 
 /// A one-request HTTP server answering with `body`; returns its port.
