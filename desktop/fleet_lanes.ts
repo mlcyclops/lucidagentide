@@ -311,6 +311,8 @@ export interface FleetLaneDeps {
    *  (ADR-0410): also the hub a new spoke is born under and the hub `status()` reports. Optional: a manager
    *  built without it (tests, tools) only enforces the lane-vs-lane half of the rule and runs one nameless hub. */
   masterSessionId?: () => string | null;
+  /** The name of the agent that runs on this session outside this engine, under a holder it does not take back. */
+  sessionElsewhere?: (id: string) => string | null;
   /** Machine sample for admission + the dashboard headroom bar. */
   sample?: () => Promise<SystemSnapshot>;
   /** P-FLEET.L16: is `path` a directory? Async + BOUNDED by the caller. Injectable so tests can model
@@ -540,7 +542,7 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
-  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "webReadRule" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
+  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "webReadRule" | "remoteAudit" | "sessionElsewhere"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
   #history: PressureSample[] = [];
@@ -559,7 +561,7 @@ export class FleetLaneManager {
     this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
-    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.webReadRule ? { webReadRule: deps.webReadRule } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
+    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), ...(deps.sessionElsewhere ? { sessionElsewhere: deps.sessionElsewhere } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.webReadRule ? { webReadRule: deps.webReadRule } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
   /** P-SWITCH.3 (ADR-0410): the hub right now. A throwing or absent dep is a nameless hub, never a crash. */
@@ -1305,7 +1307,8 @@ export class FleetLaneManager {
     if (!sessionId) return null;
     if (this.#deps.masterSessionId?.() === sessionId) return "its session is open in the main composer. Open it there, or switch Main to another session first.";
     const holder = [...this.#lanes.values()].find((l) => l.id !== except && l.sessionId === sessionId && laneHoldsSession(l.status));
-    return holder ? `its session is already running in agent "${holder.name}".` : null;
+    const name = holder?.name ?? this.#deps.sessionElsewhere?.(sessionId);
+    return name ? `its session is already running in agent "${name}".` : null;
   }
 
   // ── P-PWA-FOCUS.1: watching a lane's CONVERSATION, not just its status ────────────────────────────

@@ -248,8 +248,8 @@ fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
 }
 
 /// Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
-/// comes back for this long is real.
-const ERRORS: Duration = Duration::from_millis(250);
+/// comes back for this long is real. With several processes on a busy machine, 250 ms were not enough.
+const ERRORS: Duration = Duration::from_secs(1);
 
 /// The writer lock of one group of files, or `None` when another process still holds it after `wait`: then do not
 /// write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
