@@ -260,6 +260,19 @@ pub(crate) fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
     if src == dst {
         return fs::symlink_metadata(src).map(drop);
     }
+    // One step, so the file never has two names. macOS can go on resolving the old one of two names after its
+    // removal, when something looks it up at that moment (a listing), and then refuses the move back.
+    #[cfg(unix)]
+    if !fs::symlink_metadata(src)?.is_dir() {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE) {
+            // A filesystem without this call.
+            Err(e)
+                if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {}
+            moved => return Ok(moved?),
+        }
+    }
     rename_new_with(src, dst, |from, to| fs::hard_link(from, to))
 }
 
