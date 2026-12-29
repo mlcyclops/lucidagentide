@@ -587,6 +587,7 @@ fn files_layout() {
         "daemons-link/.omp/run",
         "omp-link",
         "omp-there",
+        "fold/.omp/run/daemon/sub",
     ] {
         std::fs::create_dir_all(at(dir)).expect("folder");
     }
@@ -600,12 +601,17 @@ fn files_layout() {
             "state/.omp/profiles/work/agent/.env",
             format!("XDG_STATE_HOME={}\n", at("state")),
         ),
+        (
+            "fold/.env",
+            format!("OMP_DAEMON_DIR={}\n", at("fold/link/../x")),
+        ),
     ] {
         std::fs::write(at(file), line).expect("env file");
     }
     for (to, link) in [
         ("../../../away", "daemons-link/.omp/run/daemons"),
         ("../omp-there", "omp-link/.omp"),
+        (".omp/run/daemon/sub", "fold/link"),
     ] {
         match std::os::unix::fs::symlink(to, at(link)) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {link}: {e}"),
@@ -622,7 +628,7 @@ fn with_env_files_and_links_on_disk_no_decision_is_looser_than_the_typescripts()
     files_layout();
     let golden = golden();
     let cases = golden["files"].as_array().expect("files");
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 12);
     for case in cases {
         let bwrap = case["platform"] == "linux";
         let backend = if bwrap {
