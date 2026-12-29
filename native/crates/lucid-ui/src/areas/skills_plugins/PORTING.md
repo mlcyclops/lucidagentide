@@ -133,6 +133,11 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
   it switches; the TS button reads only "On" or "Off".
 - The SWR "repaint only on change" rule (`skillsDirSig` compared before `innerHTML`) has nothing to
   do in immediate mode. `dir_sig` is ported and pinned by the golden test for a later cache.
+- A skill the engine marks `scanAgain` (scanned before, but the verdict names no content or other
+  content) says on its pill and inspect card that it has to be scanned again (`SCAN_AGAIN_TIP`),
+  where the TS says "Not yet scanned" of every `untrusted` one.
+- A Codify that gets no answer (the engine is away, the call fails) toasts "Not saved: name" with
+  why. The TS calls that draft flagged by the scanner.
 
 ### Kit candidates
 

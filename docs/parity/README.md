@@ -168,7 +168,7 @@ names owners holds `engine-<port>` for its whole run, and then makes sure that n
 such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
 with state files that it owns:
 
-- `usage`, `incidents` and `voice` stay sound when several processes write their files, so their locks are shared: every
+- `usage`, `incidents`, `skills` and `voice` stay sound when several processes write their files, so their locks are shared: every
   `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
   lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
@@ -194,7 +194,7 @@ ones. No other group with state files moves while both run: the user is told the
 start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
 start with it and the last owners count again.
 
-An older release of the Rust app, one whose engine still wants `usage`, `incidents` or `voice` for itself, ends with a message and
+An older release of the Rust app, one whose engine still wants `usage`, `incidents`, `skills` or `voice` for itself, ends with a message and
 does not start while a newer one runs on the folder. The newer one starts beside an older one that runs already.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
