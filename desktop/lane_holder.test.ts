@@ -307,6 +307,32 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(await again.kill()).toBe(true);
   }, TIMEOUT);
 
+  // An engine restart right after a prompt: the old client has let go, the new one attaches before the holder has
+  // read everything the old one sent. Before the fix those frames were dropped, and the turn never ended.
+  test.skipIf(process.platform === "win32")("what a client sent before it let go reaches the agent, though the next client attaches before the holder read it", async () => {
+    const pool = holderFolder();
+    const go = join(temp("go"), "go");
+    // The agent reads stdin only once the go file exists: the first line fills the pipe, so the holder is still
+    // writing it, and has not read the second, when the next client attaches.
+    const h = await pool.launch("lane-0d0c0b0a", "sh", ["-c", 'while [ ! -e "$0" ]; do sleep 0.02; done; exec cat', go], temp("ws"), { ...process.env });
+    h.link.resume();
+    h.link.write(`${"x".repeat(1 << 20)}\n`);
+    h.link.write("the prompt\n");
+    h.link.detach();
+    const next = HolderLink.connect(h.endpoint, h.token, 0);
+    await Bun.sleep(300); // nothing to observe: time for the holder to take the next client, if it would not wait
+    writeFileSync(go, "");
+    const again = await next;
+    try {
+      let out = "";
+      again.onStdout = (chunk) => { out += chunk.toString(); };
+      again.resume();
+      await until(() => out.endsWith("the prompt\n"), "the line sent before the detach to reach the agent", 200);
+    } finally {
+      await again.kill();
+    }
+  }, TIMEOUT);
+
   test("kill() on a link the holder already closed sends the KILL on a new connection; with no holder left it is not confirmed", async () => {
     const pool = holderFolder();
     const h = await pool.launch("lane-0e0d0c0b", "bun", [FAKE], temp("ws"), { ...process.env });
