@@ -3309,9 +3309,12 @@ impl<H: FolderHost> Change<'_, H> {
             Err(SaveError::NotStored(e)) => return Err(self.undo(change.as_ref(), &e)),
             // The settings may name the new folder: it stays there, and so does the journal.
             Err(SaveError::Unconfirmed(e)) => {
+                // Named as the user named it: the real path may be refused as written
+                // (`/private/...` on macOS).
                 return Err(Fail::Said(format!(
-                    "LUCID could not save the Agent's new folder ({}) and could not set its settings back. The folder is at {to}: choose Point at to use it there.",
-                    code_of(&e)
+                    "LUCID could not save the Agent's new folder ({}) and could not set its settings back. The folder is at {}: choose Point at to use it there.",
+                    code_of(&e),
+                    self.typed[1]
                 )));
             }
         };
