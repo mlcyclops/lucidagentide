@@ -9,6 +9,10 @@
 //! `/api/transcribe` need the stored keys of the providers, the sign-ins of `agent.db`, the CUI lockdown with its audit,
 //! and for Whistle a model that runs in the engine.
 //!
+//! The built-in table gives the group to this program. Every front door on a data folder may own it at once, each with
+//! a server and a port of its own. They share `~/.omp/whisper`, where the server is staged and a model downloaded under
+//! a lock, and `~/.omp/whistle`, where each file takes its name whole.
+//!
 //! Before each start of the TypeScript engine [`Voice::engine_starts`] says whose the group is. While it is this
 //! program's, the servers that ended engines left are ended, the model a clip will need is fetched, the server starts
 //! for the first clip and stops when idle (`docs/parity/lean-start.md`). When the group goes
@@ -33,11 +37,13 @@ use std::time::Duration;
 
 use hyper::body::Bytes;
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::origin_guard::token_valid;
 use lucid_media::whisper_binary_stage::{StageIo, StageResult, stage_whisper_binary};
 use lucid_media::whisper_capability::{MachineSpecs, WhisperTier, whisper_capability};
+use lucid_media::whisper_install::whisper_serve_url;
 use lucid_media::whisper_manager::{
-    BinResolveIo, DownloadIo, HttpResponse, ResolvedBin, download_whisper_model,
+    BinResolveIo, DownloadIo, DownloadResult, HttpResponse, ResolvedBin, download_whisper_model,
     resolve_whisper_bin,
 };
 use lucid_media::whisper_runtime::{
@@ -72,6 +78,12 @@ const CANCEL_AGAIN: Duration = Duration::from_millis(50);
 const SERVER_END: Duration = Duration::from_secs(2);
 /// Between two looks at whether it has ended.
 const SERVER_AGAIN: Duration = Duration::from_millis(20);
+/// The lock of the whisper folder that is held while the pinned server is staged into it.
+const STAGE_LOCK: &str = "whisper-server";
+/// The one that is held while a model is downloaded into it.
+const MODEL_LOCK: &str = "whisper-model";
+/// Between two looks at whether the group is still this program's, while another holds one of those locks.
+const LOCK_LOOK: Duration = Duration::from_millis(100);
 
 /// What the group needs from the machine; [`Machine`] is the real one.
 pub trait System: Send + Sync + fmt::Debug {
@@ -230,6 +242,8 @@ struct Core {
     settings: OnceLock<SettingsLink>,
     /// The tier the user started last.
     tier: Mutex<Option<WhisperTier>>,
+    /// The owner of the settings did not confirm the last change that pointed the STT at the server.
+    unpointed: AtomicBool,
     /// Held for the whole of an install or a start: one runs at a time, and who gives the group up waits for it.
     working: Arc<tokio::sync::Mutex<()>>,
     /// The last fetch of Whistle's files.
@@ -336,6 +350,7 @@ impl Voice {
             system,
             settings: OnceLock::new(),
             tier: Mutex::default(),
+            unpointed: AtomicBool::new(false),
             working: Arc::default(),
             whistle: Mutex::default(),
             life: Mutex::default(),
@@ -660,7 +675,14 @@ impl Effects for Managed {
 
     async fn healthy(&self) -> bool {
         let core = Arc::clone(&self.0);
-        let answers = tokio::task::spawn_blocking(move || core.answers()).await;
+        let answers = tokio::task::spawn_blocking(move || {
+            let answers = core.answers();
+            if answers {
+                core.point_again();
+            }
+            answers
+        })
+        .await;
         answers.unwrap_or(false)
     }
 
@@ -763,6 +785,40 @@ impl Core {
         (deps.health)(self.runtime.whisper_status(&deps).port)
     }
 
+    /// A start whose change of the settings was not confirmed left its server up and the STT elsewhere. The clip that
+    /// finds the server asks for the change again.
+    fn point_again(&self) {
+        if !self.unpointed.load(Ordering::SeqCst) {
+            return;
+        }
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused);
+        (deps.set_stt_url)(&whisper_serve_url(self.runtime.whisper_status(&deps).port));
+        if let Some(why) = refused.get() {
+            log(format_args!(
+                "voice: the STT was not pointed at the server: {why}"
+            ));
+        }
+    }
+
+    /// The lock `name` of the whisper folder, which every front door of this user shares, so that two of them never
+    /// write one file at once. Waits while another holds it, for as long as the group is this program's.
+    fn lock_folder(&self, name: &str) -> Result<FileLock, String> {
+        loop {
+            if self.tenure() != Tenure::Ours {
+                return Err(CHANGING.to_owned());
+            }
+            match group_lock(&self.model_dir, name, LOCK_LOOK) {
+                Ok(Some(lock)) => return Ok(lock),
+                Ok(None) => {}
+                Err(e) => {
+                    let folder = self.model_dir.display();
+                    return Err(format!("the lock {name} in {folder} cannot be used: {e}"));
+                }
+            }
+        }
+    }
+
     /// A start on demand; `true` when it brought a server up. A clip that finds it failed says so itself; the reason
     /// goes to the log.
     fn start(&self) -> bool {
@@ -770,6 +826,8 @@ impl Core {
         if self.tenure() != Tenure::Ours || self.answers() {
             return false;
         }
+        // Not while another front door copies the server in: half of it is not one.
+        drop(self.lock_folder(STAGE_LOCK));
         let refused = OnceCell::new();
         let deps = self.deps(&refused);
         let tier = *lock(&self.tier);
@@ -904,6 +962,11 @@ impl Core {
     /// TS `ensureWhisperBinary`: when no whisper-server resolves, the pinned one is staged in `~/.omp/whisper/bin`.
     /// The answer when that fails.
     fn staged(&self, deps: &WhisperRuntimeDeps<'_>) -> Option<Value> {
+        // Taken before the look: what another front door is still copying in is not taken for the server.
+        let _staging = match self.lock_folder(STAGE_LOCK) {
+            Ok(lock) => lock,
+            Err(why) => return Some(result(&fail(why))),
+        };
         if (deps.resolve_bin)().is_some() {
             return None;
         }
@@ -968,6 +1031,17 @@ impl Core {
             }),
             resolve_bin: Box::new(move || self.resolve_bin()),
             download: Box::new(move |model, dest, progress| {
+                let _downloading = match self.lock_folder(MODEL_LOCK) {
+                    Ok(lock) => lock,
+                    Err(reason) => return DownloadResult::Err { reason },
+                };
+                // Another front door has fetched it meanwhile. A file under the model's name is whole.
+                if let Ok(there) = std::fs::metadata(dest) {
+                    return DownloadResult::Ok {
+                        path: dest.to_owned(),
+                        bytes: there.len(),
+                    };
+                }
                 let io = DownloadIo {
                     fetch: Box::new(|url| system.fetch(url)),
                     write_stream: Box::new(system::write_stream),
@@ -982,7 +1056,9 @@ impl Core {
             spawn: Box::new(|bin, args| self.spawn(bin, args)),
             health: Box::new(|port| system.health(port)),
             set_stt_url: Box::new(move |url| {
-                if let Err(why) = self.point_stt(url) {
+                let pointed = self.point_stt(url);
+                self.unpointed.store(pointed.is_err(), Ordering::SeqCst);
+                if let Err(why) = pointed {
                     // One start points it once.
                     let _ = refused.set(why);
                 }

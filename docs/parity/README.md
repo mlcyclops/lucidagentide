@@ -168,7 +168,7 @@ names owners holds `engine-<port>` for its whole run, and then makes sure that n
 such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
 with state files that it owns:
 
-- `usage` and `incidents` stay sound when several processes write their files, so their locks are shared: every
+- `usage`, `incidents` and `voice` stay sound when several processes write their files, so their locks are shared: every
   `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
   lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
@@ -194,7 +194,7 @@ ones. No other group with state files moves while both run: the user is told the
 start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
 start with it and the last owners count again.
 
-An older release of the Rust app, one whose engine still wants `usage` or `incidents` for itself, ends with a message and
+An older release of the Rust app, one whose engine still wants `usage`, `incidents` or `voice` for itself, ends with a message and
 does not start while a newer one runs on the folder. The newer one starts beside an older one that runs already.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
@@ -221,7 +221,8 @@ that is silent for 5 seconds hangs and is ended. A file that names the present o
 
 A request that `lucid-engine-rs` answers for a group with state files takes a guard once its body is in, before it does
 anything, and keeps it to the end of its work, also when the client has gone; so does the deletion of old incidents.
-`voice` takes none: a model download would hold a change for as long as it takes. A change is made only while no guard
+`voice` takes none: a model download would hold a change for as long as it takes; `lucid-engine-rs` ends its server,
+starts and downloads before the other engine starts instead. A change is made only while no guard
 is out, of any group: a request can have something to record in the TypeScript engine. Until then the change waits as
 for a busy engine, and everything goes on; after a minute the user is told. It is found out by holding the guards back
 for up to 1 s, at later tries for 100 ms; a request that comes meanwhile waits for it. From then until an engine is up

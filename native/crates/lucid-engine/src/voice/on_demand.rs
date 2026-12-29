@@ -50,10 +50,6 @@ struct Inner<E> {
 }
 
 #[derive(Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent facts about the clips, the share and the server"
-)]
 struct State {
     /// The clips that wait for the server or are transcribed.
     using: usize,
@@ -67,8 +63,6 @@ struct State {
     last_use: Instant,
     /// Whether a task waits to stop the idle server.
     watching: bool,
-    /// That task has stopped the server since the last start began.
-    idled: bool,
 }
 
 /// Whether a clip may start the server, and wait for a start.
@@ -123,7 +117,6 @@ impl<E: Effects> WhisperOnDemand<E> {
                     entered: false,
                     last_use: Instant::now(),
                     watching: false,
-                    idled: false,
                 }),
             }),
             start_wait: START_WAIT,
@@ -188,13 +181,12 @@ impl<E: Effects> WhisperOnDemand<E> {
             {
                 // A start can outlast every clip and the wait for the idle stop, which found no server yet.
                 let mut state = inner.lock();
-                if !state.watching && !state.idled && state.using == 0 {
+                if !state.watching && state.using == 0 {
                     inner.used(&mut state);
                 }
             }
         });
         state.entered = false;
-        state.idled = false;
         state.starting = Some(Starting {
             ended: ended.clone(),
             task,
@@ -293,7 +285,6 @@ impl<E: Effects> Inner<E> {
             at = state.last_use + self.idle;
             if at <= now {
                 state.watching = false;
-                state.idled = true;
                 self.effects.stop();
                 return;
             }

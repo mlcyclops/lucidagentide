@@ -93,7 +93,10 @@ impl std::fmt::Debug for End {
 /// A body that gives some bytes and then nothing until the downloads are ended.
 struct Stalled {
     began: Option<std::sync::mpsc::Sender<()>>,
+    /// A message lets the rest come; the end of the channel is the end of the download.
     ended: std::sync::mpsc::Receiver<()>,
+    going: bool,
+    rest: Cursor<Vec<u8>>,
 }
 
 impl Read for Stalled {
@@ -103,8 +106,13 @@ impl Read for Stalled {
             buf[0] = 0;
             return Ok(1);
         }
-        let _ = self.ended.recv_timeout(common::HANG);
-        Err(io::Error::other("the download was ended"))
+        if !self.going {
+            self.going = self.ended.recv_timeout(common::HANG).is_ok();
+        }
+        if !self.going {
+            return Err(io::Error::other("the download was ended"));
+        }
+        self.rest.read(buf)
     }
 }
 
@@ -209,6 +217,8 @@ impl System for Fake {
                 Box::new(Stalled {
                     began: Some(began),
                     ended,
+                    going: false,
+                    rest: Cursor::new(vec![0_u8; self.bytes.saturating_sub(1)]),
                 })
             }
             None => Box::new(Cursor::new(vec![0_u8; self.bytes])),
@@ -1085,6 +1095,80 @@ async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says
         json!({ "ok": false, "data": { "ok": false, "reason": refused }, "error": refused })
     );
     owner.got.try_recv().expect("sent");
+}
+
+/// Two front doors on one home folder: what both want to fetch is fetched once and is whole, and one that waits for the
+/// other's download does not hold up its own change of owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_front_doors_fetch_a_model_once_and_whole() {
+    let home = Folder::new();
+    // Half of the expected size passes the gate.
+    let size = 41 * 1024 * 1024;
+    let (first, second) = (Fake::new(200, size), Fake::new(200, size));
+    let (engine, _got) = engine().await;
+    let one = voice(&home.0, Bin::Given, &first);
+    let other = voice(&home.0, Bin::Given, &second);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&other)).await);
+    let model = home.0.join(".omp/whisper").join(TINY);
+    let part = home.0.join(".omp/whisper").join(format!("{TINY}.part"));
+
+    let began = first.hold_download();
+    engine_starts(&one, "rust", None).await;
+    told("the fetch of the first", began).await;
+    // The gain of the second fetches the model too, and waits.
+    engine_starts(&other, "rust", None).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    engine_starts(&other, "typescript", None).await;
+    engine_starts(&other, "rust", None).await;
+    let asking = Arc::clone(&front);
+    let install =
+        tokio::spawn(async move { asking.ask("POST", "/api/whisper/install", "{}").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!install.is_finished(), "it waits for the first");
+    assert!(part.exists() && !model.exists());
+
+    for end in first.stalled.lock().expect("lock").iter() {
+        end.send(()).expect("the download goes on");
+    }
+    let answer = soon("the install", install).await.expect("answered");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(
+        std::fs::metadata(&model).map(|m| m.len()).ok(),
+        u64::try_from(size).ok()
+    );
+    assert!(!part.exists());
+    let fetched = |fake: &Fake| fake.fetched.lock().expect("lock").len();
+    assert_eq!((fetched(&first), fetched(&second)), (1, 0));
+}
+
+/// The owner of the settings refused the change of a clip's start: the server is up and the STT elsewhere, so the next
+/// clip asks for the change again.
+#[tokio::test]
+async fn a_refused_change_of_the_settings_is_asked_for_again_by_the_next_clip() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let mut owner = owner(&home.0, &json!({}));
+    owner.refuses.store(true, Ordering::SeqCst);
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = Arc::into_inner(voice(&home.0, Bin::Given, &fake)).expect("its own");
+    let voice = Arc::new(voice.with_settings(owner.link.clone()));
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    soon("the refused change", owner.got.recv())
+        .await
+        .expect("sent");
+    owner.refuses.store(false, Ordering::SeqCst);
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(&owner.file).expect("read")).expect("JSON");
+    assert_eq!(settings["sttUrl"], json!("http://127.0.0.1:9111"));
+    assert_eq!(fake.spawns(), 1);
+    owner.got.try_recv().expect("sent");
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    owner.got.try_recv().expect_err("nothing differs");
 }
 
 const CLIP: &str = r#"{"audioB64":"UklGRg==","mime":"audio/wav"}"#;

@@ -1378,7 +1378,10 @@ async fn nothing_starts_a_server_before_the_group_is_held() {
 #[tokio::test]
 async fn the_dictation_port_another_lucid_holds_is_not_this_program_s() {
     let (data, other) = (Folder::new(), Folder::new());
-    let first = Program::start_told(&data.0, LINE, &[]);
+    let back = data.0.join("owners.json");
+    std::fs::write(&back, r#"{"voice":"typescript"}"#).expect("written");
+    let args = ["--owners", back.to_str().expect("UTF-8")];
+    let first = Program::start_told_with(&data.0, LINE, &[], &args);
     let (holds, _) = first.until_up().await;
     assert!(holds["line"]["whisperIdleMs"].is_u64(), "{}", holds["line"]);
     let owners = other.0.join("owners.json");

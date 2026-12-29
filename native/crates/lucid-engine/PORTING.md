@@ -76,9 +76,18 @@ a group in use that this program holds.
 
 ## The group `voice`
 
-Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
-`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`.
-`/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
+The built-in table gives it to this program. It answers `/api/whisper/status`, `POST /api/whisper/install`, `start`,
+`stop` and `remove`, with the answers of `desktop/dev.ts`, and is the writer of the files under `~/.omp/whisper` and
+`~/.omp/whistle`. `/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write
+`lucid-gui.json`.
+
+Every front door on a data folder may own the group at once, each with a server and a port of its own. They share the
+two folders: the pinned server is staged into `~/.omp/whisper` under the lock `whisper-server` of that folder and a
+model is downloaded under `whisper-model`, so of two that want one file the second waits and then finds it whole. A
+Whistle file is written beside its place and renamed. One that starts while a TypeScript engine of somebody else runs
+leaves the group to its own engine for that run. In the other order, a TypeScript engine that was given no owners (the
+Electron app) and starts while a front door runs on the folder does not start: its message says to quit every LUCID
+that uses the folder.
 
 | Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|
@@ -114,15 +123,39 @@ door passes its routes on.
 
 A start points the STT at the server (`setSttUrl`) through the settings link, sends nothing when the settings say so
 already, and answers with the reason when their owner does not confirm. The server is then up all the same, until it is
-idle. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
+idle, and a clip asks for the change again. A change of owner does not wait for that confirmation, and the change is then not sent any more. Without `LUCID_RESOURCES` the bundled Whisper
 is in `desktop/whisper` of the engine's folder. A relative `LUCID_WHISPER_BIN` is read from that folder. Downloads use
 the system `curl` (HTTPS only, `~/.curlrc` not read), and memory comes from `/proc/meminfo`, `sysctl hw.memsize` or
 `GlobalMemoryStatusEx`. An upload over the limit is answered with 413 and one that stands still with 408, as for
 requests that are passed on.
 
+What goes on in the TypeScript engine while it does not own the group:
+
+- The routes of the group that are not lent get 409 `not_owner`.
+- It answers the lent routes, and with them transcribes the microphone's clips. A phone's clip over the relay is
+  transcribed there too. Both post to the STT URL of the settings.
+- It runs Whistle from the files it finds, and fetches none (`mustOwn`).
+- It reads the voice settings and writes them, which belong to the group `settings`.
+
+Way back: `--owners` with `{"voice": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
+running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
+passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
+everything.
+
+Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
+not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
+the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends
+with a message and does not start: its engine finds a group in use that this program holds.
+
+`bun native/crates/lucid-engine/tests/real_voice.ts` (its first lines say how) shows all of this with the real engine.
+
 Where this differs from `desktop/dev.ts`:
 
-- One install or start runs at a time, so two never write one part file. A later one waits.
+- One install or start runs at a time, so two never write one part file. A later one waits, also for the download or
+  staging of another front door, and gives the wait up when the group goes to the other engine.
+- A TypeScript engine on another data folder, such as the Electron app's, fetches into `~/.omp` without these locks, as
+  two such engines do among themselves.
+- After a change of the settings that was not confirmed, the next clip that finds the server asks for it again.
 - While the group goes from one engine to the other, `install`, `start` and `remove` answer that the engine of voice is
   changing.
 - The server is this program's, so it stays when the TypeScript engine alone starts again.
