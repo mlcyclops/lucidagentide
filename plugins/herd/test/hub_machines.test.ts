@@ -9,11 +9,11 @@
 // machine; and an agent verb reaches only the machine that owns the lane. No test sleeps: every step
 // is a direct `tick` or an awaited verb.
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
 import { join } from "node:path";
-import { discoveryPath, writeDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
+import { discoveryDir, discoveryPath, writeDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
 import { HubOpError, Spaces } from "../../../harness/launcher/hub_spaces.ts";
 import type { HubOp } from "../../../harness/launcher/hub_tmux_verbs.ts";
 import { railLine, railRows } from "../../../harness/launcher/hub_tui.ts";
@@ -64,9 +64,10 @@ function fakeEngine(opts: { lanes?: Record<string, unknown>[]; answerNonce?: str
   return e;
 }
 
-/** Put an engine's discovery file in a machine's folder (one folder per data root). */
+/** Publish an engine's discovery file as the one on the data folder of a machine (one data folder each). */
 function publish(e: FakeEngine, folder: string): string {
-  const path = discoveryPath(folder, e.record.port);
+  mkdirSync(folder, { recursive: true });
+  const path = discoveryPath(discoveryDir({ LUCID_DATA_ROOT: folder }), e.record.port);
   writeDiscovery(path, e.record);
   return path;
 }
@@ -82,8 +83,14 @@ function localExec(log: HubOp[]): (op: HubOp) => Promise<unknown> {
   };
 }
 
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "herd-machines-")); });
+// The token files lie under the home folder, so each test has one of its own.
+let home: { mockRestore(): void };
+beforeEach(() => {
+  dir = mkdtempSync(join(os.tmpdir(), "herd-machines-"));
+  home = spyOn(os, "homedir").mockReturnValue(join(dir, "home"));
+});
 afterEach(() => {
+  home.mockRestore();
   for (const e of engines.splice(0)) e.stop();
   rmSync(dir, { recursive: true, force: true });
 });
