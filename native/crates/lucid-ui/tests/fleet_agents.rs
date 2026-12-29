@@ -11,6 +11,7 @@ use egui::accesskit::Role;
 use egui::{Id, Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::fleet::MainMoved;
 use lucid_ui::areas::fleet::activate::takeover::{ALREADY_MOVING, STOP_FAILED};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
@@ -58,6 +59,8 @@ struct FakeEngine {
     held: Mutex<Vec<EngineReply>>,
     /// What `GET /api/workspace` answers.
     workspace: &'static str,
+    /// What a move of Main answers.
+    after_move: &'static str,
     /// Main answers idle whether or not its turn was canceled.
     idle: bool,
     /// A spawn answers with a new lane instead of a refusal.
@@ -105,7 +108,7 @@ impl Engine for FakeEngine {
             }
             (Method::Get, "/api/workspace") => self.workspace,
             // The engine answers a bad path with the workspace it kept.
-            (Method::Post, "/api/workspace") => WORKSPACE,
+            (Method::Post, "/api/workspace") => self.after_move,
             (Method::Get, "/api/session/busy") if self.idle || self.main_idle() => IDLE,
             (Method::Get, "/api/session/busy") => BUSY,
             (Method::Post, "/api/chat/cancel") if self.stop != Stop::Fails => CANCELLED,
@@ -137,6 +140,8 @@ struct State {
     palette: &'static Palette,
     applied: bool,
     toasts: Vec<String>,
+    /// How often the area said that Main may have moved.
+    moved: usize,
 }
 
 /// The Fleet area with the rail flipped to Agents.
@@ -172,6 +177,7 @@ fn harness_with(
             hold: (hold == Hold::Status).then_some("/api/fleet/status"),
             held: Mutex::default(),
             workspace: WORKSPACE,
+            after_move: WORKSPACE,
             idle: false,
             spawn_ok: false,
             stop: Stop::Works,
@@ -180,6 +186,7 @@ fn harness_with(
         palette,
         applied: false,
         toasts: Vec::new(),
+        moved: 0,
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -208,6 +215,8 @@ fn harness_with(
                 });
             s.toasts
                 .extend(requests.take_toasts().into_iter().map(|t| t.title));
+            let events = requests.take_events();
+            s.moved += events.iter().filter_map(|e| e.get::<MainMoved>()).count();
         },
         state,
     );
@@ -573,6 +582,15 @@ fn agents_move_it_now_stops_main_and_waits_for_idle_before_the_move() {
 }
 
 #[test]
+fn agents_take_over_that_moves_main_is_heard_by_the_window() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.state_mut().engine.after_move = r#"{"ok":true,"data":{"current":"/home/alex/projects/web"}}"#;
+    move_it_now(&mut h);
+    h.run_steps(12);
+    assert_eq!(h.state().moved, 1);
+}
+
+#[test]
 fn agents_move_it_now_moves_nothing_when_main_does_not_stop() {
     for stop in [Stop::Fails, Stop::Ignored] {
         let mut h = harness("lucid-dark", WIDE);
@@ -698,6 +716,7 @@ fn agents_folder_move_relocates_the_agent() {
     let mut h = harness("lucid-dark", WIDE);
     start_move(&mut h);
     assert_agent_moved(&h);
+    assert_eq!(h.state().moved, 1, "the window hears of the folder change");
     assert!(
         h.query_by_label_contains("Moved.").is_some(),
         "the result shows"

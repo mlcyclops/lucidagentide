@@ -205,6 +205,31 @@ fn ask(path: &str, header_token: Option<&str>, query_token: Option<&str>) -> boo
 }
 
 #[test]
+fn debug_text_of_the_input_gives_the_lengths_of_the_tokens() {
+    let r = routes();
+    let (ui, agent) = (UI_CH.repeat(64), AGENT_CH.repeat(64));
+    let shown = format!(
+        "{:?}",
+        ApiAuthInput {
+            path: "/api/preview/serve",
+            header_token: Some(&ui),
+            query_token: Some(&agent),
+            ui_token: &ui,
+            agent_token: &agent,
+            query_routes: &r.query,
+            agent_routes: &r.agent,
+            controller_routes: None,
+            controller_authorized: false,
+            channel_authorized: false,
+            channel_routes: None,
+        }
+    );
+    assert!(!shown.contains(&UI_CH.repeat(4)), "{shown}");
+    assert!(!shown.contains(&AGENT_CH.repeat(4)), "{shown}");
+    assert!(shown.contains("header_token_len: Some(64)"), "{shown}");
+}
+
+#[test]
 fn ts_origin_guard_the_ui_token_keeps_its_reach_header_anywhere_t_on_query_routes_only() {
     let ui = UI_CH.repeat(64);
     assert!(ask("/api/security/approve", Some(&ui), None));
