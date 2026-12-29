@@ -12,25 +12,36 @@ use lucid_session::util::{is_js_ws, js_trim};
 use regex::Regex;
 
 use crate::host::SkillsHost;
-use crate::import::{Import, import_skill};
+use crate::import::{Existing, Import, gated_import};
 
-/// One reviewed candidate (`SkillCandidate`; its rationale is not written).
+/// One reviewed candidate (`SkillCandidate`; its rationale is not written). The name is one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::exhaustive_structs, reason = "the three fields of the request")]
 pub struct Candidate<'a> {
-    /// The skill's name.
-    pub name: &'a str,
-    /// What it does and when to use it.
-    pub description: &'a str,
-    /// The draft `SKILL.md` body; frontmatter of its own is dropped.
-    pub body: &'a str,
+    name: &'a str,
+    description: &'a str,
+    body: &'a str,
 }
+
+/// What ends a line in JavaScript or YAML.
+const LINE_ENDS: [char; 5] = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 
 static FRONTMATTER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\A---\r?\n(?s:.)*?\r?\n---\r?\n?").ok());
 
-impl Candidate<'_> {
-    /// The whole `SKILL.md`: a frontmatter with the name and the description on one line, then the body.
+impl<'a> Candidate<'a> {
+    /// The candidate of `name`, what it does and when to use it, and the draft body; `None` when the name is
+    /// more than one line.
+    #[must_use]
+    pub fn new(name: &'a str, description: &'a str, body: &'a str) -> Option<Self> {
+        (!name.contains(LINE_ENDS)).then_some(Self {
+            name,
+            description,
+            body,
+        })
+    }
+
+    /// The whole `SKILL.md`: a frontmatter with the name and the description on one line, then the body without
+    /// frontmatter of its own.
     #[must_use]
     pub fn skill_md(&self) -> String {
         let front = FRONTMATTER.as_ref().and_then(|r| r.find(self.body));
@@ -47,10 +58,28 @@ impl Candidate<'_> {
         )
     }
 
-    /// Saves it under the workspace's `.omp/skills` when the gate passes it.
+    /// Saves it under the workspace's `.omp/skills` when the gate passes it and no skill folder of its name is
+    /// there.
     #[must_use]
     pub fn codify(&self, workspace: &Path, host: &dyn SkillsHost) -> Import {
         let file = format!("{}.md", self.name);
-        import_skill(&file, &self.skill_md(), workspace, host)
+        gated_import(&file, &self.skill_md(), workspace, host, Existing::Keep)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_one_line() {
+        for end in LINE_ENDS {
+            assert_eq!(
+                Candidate::new(&format!("a{end}b"), "d", "x"),
+                None,
+                "{end:?}"
+            );
+        }
+        assert!(Candidate::new("a b", "d\nd", "x\ny").is_some());
     }
 }

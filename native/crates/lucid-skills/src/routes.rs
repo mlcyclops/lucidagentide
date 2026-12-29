@@ -242,7 +242,8 @@ pub fn skills_import(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     })
 }
 
-/// `POST /api/skill-studio/draft`: one reviewed candidate, saved through the gated import into the workspace.
+/// `POST /api/skill-studio/draft`: one reviewed candidate, saved through the gated import as a new skill of
+/// the workspace.
 #[must_use]
 pub fn skill_studio_draft(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
@@ -251,15 +252,12 @@ pub fn skill_studio_draft(routes: &SkillsRoutes, body: &[u8]) -> Answer {
                 .and_then(|c| c.get(key))
                 .and_then(Value::as_str)
         };
-        let (Some(name), Some(description), Some(body)) =
-            (field("name"), field("description"), field("body"))
-        else {
-            return ok(json!({ "ok": false, "name": "", "reason": "invalid candidate" }));
+        let candidate = match (field("name"), field("description"), field("body")) {
+            (Some(name), Some(description), Some(body)) => Candidate::new(name, description, body),
+            _ => None,
         };
-        let candidate = Candidate {
-            name,
-            description,
-            body,
+        let Some(candidate) = candidate else {
+            return ok(json!({ "ok": false, "name": "", "reason": "invalid candidate" }));
         };
         ok(candidate.codify(&(routes.workspace)(), routes.host.as_ref()))
     })

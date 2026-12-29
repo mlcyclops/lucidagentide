@@ -107,13 +107,28 @@ pub(crate) fn replace_file(path: &Path, data: &[u8]) -> io::Result<()> {
     written
 }
 
-fn write(workspace: &Path, slug: &str, content: &str) -> io::Result<()> {
+/// What an import does when the skill's folder is already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Existing {
+    /// Writes over its `SKILL.md`.
+    Replace,
+    /// Refuses and leaves it.
+    Keep,
+}
+
+/// Writes `<workspace>/.omp/skills/<slug>/SKILL.md`. `false`: the folder is there and `existing` keeps it.
+fn write(workspace: &Path, slug: &str, content: &str, existing: Existing) -> io::Result<bool> {
+    let not_real = |_| io::Error::other("the workspace's .omp/skills is not a real folder");
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
-    let folder = real_folder(&workspace, &[".omp", "skills", slug])
-        .map_err(|_| io::Error::other("the workspace's .omp/skills is not a real folder"))?;
+    let skills = real_folder(&workspace, &[".omp", "skills"]).map_err(not_real)?;
     let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
-    replace_file(&folder.join("SKILL.md"), content.as_bytes())
+    if existing == Existing::Keep && skills.join(slug).symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    let folder = real_folder(&skills, &[slug]).map_err(not_real)?;
+    replace_file(&folder.join("SKILL.md"), content.as_bytes())?;
+    Ok(true)
 }
 
 /// Scans a dropped skill file and writes it when it is clean.
@@ -123,6 +138,17 @@ pub fn import_skill(
     content: &str,
     workspace: &Path,
     host: &dyn SkillsHost,
+) -> Import {
+    gated_import(filename, content, workspace, host, Existing::Replace)
+}
+
+/// [`import_skill`], with the choice of what an existing skill folder means.
+pub(crate) fn gated_import(
+    filename: &str,
+    content: &str,
+    workspace: &Path,
+    host: &dyn SkillsHost,
+    existing: Existing,
 ) -> Import {
     let slug = slugify(&frontmatter_name(content).unwrap_or_else(|| filename.to_owned()));
     let result = Import {
@@ -172,9 +198,16 @@ pub fn import_skill(
             ..result
         };
     }
-    if let Err(e) = write(workspace, &slug, content) {
+    let refused = match write(workspace, &slug, content, existing) {
+        Ok(true) => None,
+        Ok(false) => Some(format!(
+            "a skill named \"{slug}\" already exists; remove it or rename the draft"
+        )),
+        Err(e) => Some(format!("write failed: {e}")),
+    };
+    if refused.is_some() {
         return Import {
-            reason: Some(format!("write failed: {e}")),
+            reason: refused,
             ..result
         };
     }
