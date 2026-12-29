@@ -235,7 +235,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let (state, engine) = watch::channel(begin);
     let folder = data_folder().ok_or("there is no home folder")?;
     let (switch, served) = owner_switch(&folder, &target, wanted);
-    let mut door = FrontDoor::new(port, engine, served.clone(), limits);
+    let mut door =
+        FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
     let start = match target {

@@ -30,12 +30,13 @@ use tokio::time::{Sleep, sleep, timeout};
 
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
-use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::engine::{Engine, EngineState, NOT_IT, SWITCHING};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::log;
+use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
@@ -151,6 +152,8 @@ pub struct FrontDoor {
     bundled: Option<Arc<Bundled>>,
     /// Marks what this program passes on for a group of its own.
     internal: Option<InternalCalls>,
+    /// What the requests answered here hold, so that their group does not go meanwhile.
+    guards: Guards,
     kept: Arc<Kept>,
 }
 
@@ -174,6 +177,7 @@ impl FrontDoor {
             compare: None,
             bundled: None,
             internal: None,
+            guards: Guards::default(),
             kept: Arc::default(),
             reports: None,
         }
@@ -184,6 +188,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_internal(mut self, calls: InternalCalls) -> Self {
         self.internal = Some(calls);
+        self
+    }
+
+    /// Has the requests of the groups answered here take their guards from `guards`, so that the switch those are from
+    /// waits for them. Without it each request still asks whether the group is this program's.
+    #[must_use]
+    pub fn with_guards(mut self, guards: Guards) -> Self {
+        self.guards = guards;
         self
     }
 
@@ -391,7 +403,8 @@ impl FrontDoor {
             };
             match report_plan(reports, &request, &path) {
                 reports::Plan::Answer(read) => {
-                    return Ok(Started::Own(answer_report(Arc::clone(reports), read)));
+                    let answer = answer_report(Arc::clone(reports), read, self.guard("reports"));
+                    return Ok(Started::Own(answer));
                 }
                 reports::Plan::Change(change) => {
                     let reports = Arc::clone(reports);
@@ -417,7 +430,7 @@ impl FrontDoor {
                 }
                 Plan::Record if small(&request) => {
                     return self
-                        .record(Arc::clone(usage), request, label)
+                        .record(Arc::clone(usage), request, label, Some("usage"))
                         .map(Started::Own);
                 }
                 // Passed on. A report that is too large or of unknown length the engine refuses or takes, and no
@@ -429,7 +442,7 @@ impl FrontDoor {
             match second.plan(asked(&request, &path)) {
                 Plan::Record if small(&request) => {
                     return self
-                        .record(Arc::new(second), request, label)
+                        .record(Arc::new(second), request, label, None)
                         .map(Started::Own);
                 }
                 // Reads only, and none that starts work.
@@ -472,6 +485,18 @@ impl FrontDoor {
                 late,
                 kept,
             })
+        }
+    }
+
+    /// The guard for a request of `group`, which this program answers: to call once the body of the request is in and
+    /// before anything is done. What it gives is held until the work is done, inside `spawn_blocking` as well, so that
+    /// the group does not go meanwhile, also when the client has. When the group is no longer this program's, it gives
+    /// the refusal of a request during a change of owner.
+    fn guard(&self, group: &'static str) -> impl FnOnce() -> Result<Guard, Refusal> + Send + use<> {
+        let (guards, served) = (self.guards.clone(), self.owners.clone());
+        move || {
+            let guard = guards.take(&served, group);
+            guard.ok_or_else(|| Refusal::EngineDown(SWITCHING.to_owned()))
         }
     }
 
@@ -521,11 +546,13 @@ impl FrontDoor {
             })
             .transpose()?;
         let usage = Arc::clone(usage);
+        let guard = self.guard("usage");
         Ok(tokio::spawn(async move {
             let id = match session {
                 Some((delivery, question)) => delivery.session_id(question).await?,
                 None => None,
             };
+            let _at_work = guard()?;
             Ok(data_reply(usage.answer(read, id).await))
         }))
     }
@@ -562,15 +589,20 @@ impl FrontDoor {
             wait: self.limits.body_wait,
             pause: None,
         };
+        let guard = self.guard("incidents");
         tokio::spawn(async move {
             let body = upload
                 .collect()
                 .await
                 .map_err(|e| upload_refusal(&*e, limit))?
                 .to_bytes();
-            let answer = tokio::task::spawn_blocking(move || incidents.answer(plan, &body))
-                .await
-                .map_err(|e| Refusal::Broken(e.to_string()))?;
+            let at_work = guard()?;
+            let answer = tokio::task::spawn_blocking(move || {
+                let _at_work = at_work;
+                incidents.answer(plan, &body)
+            })
+            .await
+            .map_err(|e| Refusal::Broken(e.to_string()))?;
             Ok(if answer.status == StatusCode::OK {
                 data_reply(Bytes::from(answer.body))
             } else {
@@ -584,6 +616,7 @@ impl FrontDoor {
     fn answer_voice(&self, voice: &Arc<Voice>, request: Request<Incoming>, action: Action) -> Own {
         let voice = Arc::clone(voice);
         let (limit, wait) = (self.limits.body, self.limits.body_wait);
+        let guard = self.guard("voice");
         tokio::spawn(async move {
             let body = if action.has_body() {
                 let body = request.into_body();
@@ -601,6 +634,7 @@ impl FrontDoor {
             } else {
                 Bytes::new()
             };
+            let _at_work = guard()?;
             Ok(data_reply(voice.answer(action, body).await))
         })
     }
@@ -622,13 +656,16 @@ impl FrontDoor {
     }
 
     /// Passes a report of rate-limit headers to the engine, which checks who sends it, and keeps the reading in `usage`
-    /// when the engine took it. Both messages stay as they were.
+    /// when the engine took it. Both messages stay as they were. `group` is the one `usage` writes the files of; the
+    /// copies for a comparison are nobody's.
     fn record(
         &self,
         usage: Arc<Usage>,
         request: Request<Incoming>,
         label: &Arc<str>,
+        group: Option<&'static str>,
     ) -> Result<Own, Refusal> {
+        let guard = group.map(|group| self.guard(group));
         let arrival = usage.arrived();
         let delivery = self.delivery(label)?;
         let (mut parts, body) = request.into_parts();
@@ -641,6 +678,7 @@ impl FrontDoor {
                 .await
                 .map_err(|_| Refusal::ClientLeft)?
                 .to_bytes();
+            let _at_work = guard.map(|guard| guard()).transpose()?;
             let request = Request::from_parts(parts, Full::new(body.clone()));
             let (mut parts, reply) = delivery.ask_whole(request).await?.into_parts();
             if parts.status == StatusCode::OK && recorded(&reply) {
@@ -662,6 +700,7 @@ impl FrontDoor {
         label: &Arc<str>,
     ) -> Own {
         let delivery = self.delivery_later(label);
+        let guard = self.guard("reports");
         let wait = self.limits.body_wait;
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
@@ -673,10 +712,14 @@ impl FrontDoor {
                 .map_err(|_| Refusal::Stalled)?
                 .map_err(|_| Refusal::ClientLeft)?
                 .to_bytes();
+            let at_work = guard()?;
             let held = body.clone();
-            let answer = tokio::task::spawn_blocking(move || reports.change(change, &held))
-                .await
-                .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))?;
+            let answer = tokio::task::spawn_blocking(move || {
+                let _at_work = at_work;
+                reports.change(change, &held)
+            })
+            .await
+            .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))?;
             if let Some(answer) = answer {
                 return Ok(data_reply(answer));
             }
@@ -741,12 +784,20 @@ enum Started {
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 
 /// This program's answer to a read of the group `reports`.
-fn answer_report(reports: Arc<Reports>, read: reports::Read) -> Own {
+fn answer_report(
+    reports: Arc<Reports>,
+    read: reports::Read,
+    guard: impl FnOnce() -> Result<Guard, Refusal> + Send + 'static,
+) -> Own {
     tokio::spawn(async move {
-        tokio::task::spawn_blocking(move || reports.answer(read))
-            .await
-            .map(data_reply)
-            .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
+        let at_work = guard()?;
+        tokio::task::spawn_blocking(move || {
+            let _at_work = at_work;
+            reports.answer(read)
+        })
+        .await
+        .map(data_reply)
+        .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
     })
 }
 

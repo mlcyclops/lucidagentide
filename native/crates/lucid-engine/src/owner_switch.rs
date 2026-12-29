@@ -12,16 +12,19 @@
 //! shared, so every front door on the folder may own it; the lock of any other group belongs to one of them.
 //!
 //! The whole engine ends, whichever group moves, and its other work with it. So a wish waits until the engine is not busy.
+//! This program's own work on a group is waited for as well: each of its requests holds a [`Guard`] of the group.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock, group_lock_shared, shut_group_file};
-use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
+use tokio::time::{Instant, timeout_at};
 
+use crate::engine::OLD_ENGINE_WAIT;
 use crate::log::{log, tell};
 use crate::owners::{Group, Owner, OwnerTable};
 
@@ -50,6 +53,45 @@ const SWITCH_WAIT: Duration = Duration::from_secs(5);
 
 /// Between two tries to get [`SWITCH`].
 const SWITCH_AGAIN: Duration = Duration::from_millis(20);
+
+/// How long a request of a group may still be at work when the group is to go.
+const GUARD_WAIT: Duration = Duration::from_secs(30);
+
+/// The requests of this program that are at work on the files of a group. Each holds a [`Guard`] of its group, and the
+/// [`OwnerSwitch`] they are from waits for all of them before it gives the group away.
+#[derive(Debug, Clone, Default)]
+pub struct Guards(Arc<Mutex<BTreeMap<String, Arc<RwLock<()>>>>>);
+
+/// A request at work on a group, which stays this program's while this is held.
+#[derive(Debug)]
+pub struct Guard(#[expect(dead_code, reason = "held, not read")] OwnedRwLockReadGuard<()>);
+
+/// The groups that a switch is giving away: no guard of one is given out while its lock is here.
+type Closed = BTreeMap<String, OwnedRwLockWriteGuard<()>>;
+
+impl Guards {
+    /// The lock of a group: read by its requests, written by the switch that gives it away.
+    fn group(&self, name: &str) -> Arc<RwLock<()>> {
+        let mut groups = self.0.lock().expect("lock poisoned");
+        if let Some(lock) = groups.get(name) {
+            return Arc::clone(lock);
+        }
+        Arc::clone(groups.entry(name.to_owned()).or_default())
+    }
+
+    /// A guard of `group`, or `None` when `served`, the owners that count, does not give the group to this program or
+    /// it is on its way to the TypeScript engine.
+    pub fn take(&self, served: &watch::Receiver<OwnerTable>, group: &str) -> Option<Guard> {
+        // Refused while a switch holds the lock or waits for it. Asked for the owner with the guard held, so that no
+        // switch comes in between.
+        let guard = self.group(group).try_read_owned().ok()?;
+        let ours = served
+            .borrow()
+            .groups()
+            .any(|g| g.name() == group && g.owner() == Owner::Rust);
+        ours.then_some(Guard(guard))
+    }
+}
 
 /// [`group_lock`] or [`group_lock_shared`].
 type Take = fn(&Path, &str, Duration) -> io::Result<Option<FileLock>>;
@@ -115,6 +157,7 @@ pub struct OwnerSwitch {
     news: Option<String>,
     folder: PathBuf,
     held: BTreeMap<String, FileLock>,
+    guards: Guards,
 }
 
 impl OwnerSwitch {
@@ -136,8 +179,14 @@ impl OwnerSwitch {
             serving,
             folder: folder.to_owned(),
             held: BTreeMap::new(),
+            guards: Guards::default(),
         };
         (switch, served)
+    }
+
+    /// The guards that the requests of this program's groups take, which this switch waits for.
+    pub fn guards(&self) -> Guards {
+        self.guards.clone()
     }
 
     /// Resolves when a new wish names other owners than the real ones and the engine is not `busy`. The user gets to know
@@ -227,7 +276,8 @@ impl OwnerSwitch {
     }
 
     /// Makes the wanted owners the real ones. Only while no TypeScript engine of this program runs. When it fails,
-    /// nothing has changed. Given up, it has taken nothing: the only wait is the one for another front door.
+    /// nothing has changed. Given up, it has taken nothing and every guard is given out again. It waits for this
+    /// program's requests on the groups that go, for another front door and for a TypeScript engine that is ending.
     ///
     /// A TypeScript engine of somebody else that owns groups keeps every other group from coming to this program. Until
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
@@ -242,6 +292,13 @@ impl OwnerSwitch {
             }
         }
         let mut table = self.goal.clone();
+        // The groups that go are closed to new requests until the new owners are served, so this is dropped last. Their
+        // requests are waited for before the switch lock is taken, which other front doors need.
+        let mut closed = Closed::new();
+        let until = Instant::now() + GUARD_WAIT;
+        // With the engine away meanwhile, one refusal is enough: the last owners count at once.
+        let shut = self.close(&table, until, &mut closed).await;
+        shut.inspect_err(|_| self.failed = TRIES - 1)?;
         let place = self.folder.display();
         // Dropped after the locks taken here, when this fails.
         let _switching = if !self.held.is_empty() || table.groups().any(to_lock) {
@@ -270,7 +327,7 @@ impl OwnerSwitch {
         }
         // Its own has ended. The engine of another LUCID keeps to its groups until its end, so nothing goes to this program
         // meanwhile. That engine takes its lock first and looks for the groups then, so one of the two sees the other.
-        if ask_engines && let Some(which) = engine_that_runs(&self.folder)? {
+        if ask_engines && let Some(which) = engine_that_runs(&self.folder).await? {
             if self.worked.is_some() {
                 return Err(format!(
                     "another LUCID {which} uses the data folder {place}; quit it first"
@@ -288,6 +345,9 @@ impl OwnerSwitch {
                 to_lock(g) && !stays
             });
         }
+        // The first start can give the TypeScript engine more than was wished for.
+        let shut = self.close(&table, until, &mut closed).await;
+        shut.inspect_err(|_| self.failed = TRIES - 1)?;
         self.serving.send_replace(table.clone());
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
         self.held.retain(|name, _| mine(name));
@@ -296,22 +356,41 @@ impl OwnerSwitch {
         Ok(table)
     }
 
+    /// Refuses new guards of the groups that this program holds and `table` does not leave it, and waits until `until`
+    /// for those given out. They stay refused while `closed` lives.
+    async fn close(
+        &self,
+        table: &OwnerTable,
+        until: Instant,
+        closed: &mut Closed,
+    ) -> Result<(), String> {
+        let stays = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
+        for name in self.held.keys().filter(|name| !stays(name)) {
+            if closed.contains_key(name) {
+                continue;
+            }
+            let lock = self.guards.group(name).write_owned();
+            let lock = timeout_at(until, lock).await.map_err(|_| {
+                format!(
+                    "the group {name} is still at work on a request after {} s",
+                    GUARD_WAIT.as_secs()
+                )
+            })?;
+            closed.insert(name.clone(), lock);
+        }
+        Ok(())
+    }
+
     /// The lock under which one front door at a time takes and gives the locks of groups.
     async fn switching(&self) -> Result<FileLock, String> {
-        let began = Instant::now();
-        loop {
-            if let Some(lock) = self.lock(group_lock, SWITCH, Duration::ZERO)? {
-                return Ok(lock);
-            }
-            if began.elapsed() >= SWITCH_WAIT {
-                return Err(format!(
-                    "another LUCID still holds the lock {SWITCH} in {} after {} s; quit every LUCID that uses this folder",
-                    self.folder.display(),
-                    SWITCH_WAIT.as_secs()
-                ));
-            }
-            tokio::time::sleep(SWITCH_AGAIN).await;
-        }
+        let lock = lock_within(&self.folder, SWITCH, SWITCH_WAIT).await?;
+        lock.ok_or_else(|| {
+            format!(
+                "another LUCID still holds the lock {SWITCH} in {} after {} s; quit every LUCID that uses this folder",
+                self.folder.display(),
+                SWITCH_WAIT.as_secs()
+            )
+        })
     }
 
     /// The lock `name` in the data folder, or `None` while another still holds it after `wait`.
@@ -320,27 +399,59 @@ impl OwnerSwitch {
     }
 }
 
+/// The lock `name` in `folder`, or `None` while another still holds it after `wait`. The wait is one that can be given
+/// up.
+async fn lock_within(
+    folder: &Path,
+    name: &str,
+    wait: Duration,
+) -> Result<Option<FileLock>, String> {
+    let began = Instant::now();
+    loop {
+        let lock =
+            group_lock(folder, name, Duration::ZERO).map_err(|e| unusable(folder, name, &e))?;
+        if lock.is_some() || began.elapsed() >= wait {
+            return Ok(lock);
+        }
+        tokio::time::sleep(SWITCH_AGAIN).await;
+    }
+}
+
 /// Which TypeScript engine holds its lock in `folder`: `engine-<port>` for one behind a program in front (`takeGroups`),
-/// `alone-<n>` for one without a start line (`noGroupHeld`, both in `desktop/engine_owners.ts`).
-fn engine_that_runs(folder: &Path) -> Result<Option<String>, String> {
+/// `alone-<n>` for one without a start line (`noGroupHeld`, both in `desktop/engine_owners.ts`). One behind a front
+/// door that is gone is waited for: it ends by itself.
+async fn engine_that_runs(folder: &Path) -> Result<Option<String>, String> {
     let locks = folder.join("locks");
     let unread = |e| format!("the folder {} cannot be read: {e}", locks.display());
     for file in std::fs::read_dir(&locks).map_err(unread)? {
         let name = file.map_err(unread)?.file_name();
         let group = name.to_str().and_then(|n| n.strip_suffix(".lock"));
-        let which = group.and_then(|g| {
-            let number = |n: &str| n.parse::<u32>().ok();
-            if let Some(port) = g.strip_prefix("engine-") {
-                number(port).map(|p| format!("on port {p}"))
-            } else {
-                number(g.strip_prefix("alone-")?).map(|_| "without a start line".to_owned())
-            }
-        });
-        let (Some(group), Some(which)) = (group, which) else {
+        let Some(group) = group else {
             continue;
         };
-        let lock = group_lock(folder, group, MOMENT).map_err(|e| unusable(folder, group, &e))?;
-        if lock.is_none() {
+        let number = |n: &str| n.parse::<u32>().ok();
+        let port = group.strip_prefix("engine-").and_then(number);
+        if port.is_none() && group.strip_prefix("alone-").and_then(number).is_none() {
+            continue;
+        }
+        if lock_within(folder, group, Duration::ZERO).await?.is_some() {
+            continue;
+        }
+        let wait = match port {
+            Some(port)
+                if lock_within(folder, &format!("front-door-{port}"), Duration::ZERO)
+                    .await?
+                    .is_some() =>
+            {
+                OLD_ENGINE_WAIT
+            }
+            _ => MOMENT,
+        };
+        if lock_within(folder, group, wait).await?.is_none() {
+            let which = port.map_or_else(
+                || "without a start line".to_owned(),
+                |port| format!("on port {port}"),
+            );
             return Ok(Some(which));
         }
     }
@@ -409,7 +520,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_group_is_locked_exactly_while_it_is_owned() {
         let folder = std::env::temp_dir().join(format!("los-{}", std::process::id()));
         let table = OwnerTable::from_json(TABLE).expect("a table");
@@ -567,6 +678,46 @@ mod tests {
             why.contains("quit every LUCID") && why.contains(&todo),
             "{why}"
         );
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_does_not_end_keeps_its_group() {
+        let folder = std::env::temp_dir().join(format!("lgk-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let both = table.with_owners(r#"{ "a": "rust", "b": "rust" }"#);
+        let (want, wanted) = watch::channel(both.expect("owners"));
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle().await.expect("free");
+        switch.worked();
+        let guards = switch.guards();
+        let at_work = guards.take(&served, "a").expect("ours");
+        want.send_replace(table.with_owners(r#"{ "b": "rust" }"#).expect("owners"));
+        let began = Instant::now();
+        let (settled, meanwhile) = tokio::join!(switch.settle(), async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            ["a", "b"].map(|group| guards.take(&served, group).is_some())
+        });
+        let why = settled.expect_err("at work");
+        assert!(why.contains("the group a is still at work"), "{why}");
+        assert!(began.elapsed() >= GUARD_WAIT, "{:?}", began.elapsed());
+        assert_eq!(
+            meanwhile,
+            [false, true],
+            "only the group that goes is closed"
+        );
+        assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Rust);
+        assert!(!free(&folder, "a"), "kept");
+        assert!(guards.take(&served, "a").is_some(), "open again");
+        // With the engine away meanwhile there is no second try.
+        assert_eq!(switch.fall_back(&why), NextStart::Others);
+        switch.settle().await.expect("nothing goes");
+
+        drop(at_work);
+        want.send_replace(table.with_owners(r#"{ "b": "rust" }"#).expect("owners"));
+        switch.settle().await.expect("nobody is at work");
+        assert!(free(&folder, "a"), "given back");
+        assert!(guards.take(&served, "a").is_none(), "not ours");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
