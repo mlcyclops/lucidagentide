@@ -63,9 +63,11 @@ route:
 |---|---|
 | `POST /api/transcribe` | Before it passes the request on: the server up, when the settings ask for the managed one (`transcribeClip`), or Whistle's files for the provider `whistle`. The server counts as used until the answer is through. One that does not come up does not hold the clip back: the engine says what is wrong. |
 | `POST /api/creator/align`, `POST /api/creator/probe` | In the Creator build, before it passes the request on: Whistle's files, for a probe only when Whistle is among the probed. |
-| `POST /api/collab/start`, `stop` | After the answer it asks `GET /api/collab/status`, then once a minute while guests may drive the share. Meanwhile the server is up and not stopped for being idle, or Whistle's files are there: a guest's clip reaches the engine over the relay and not through this program. |
+| `POST /api/collab/start`, `stop` | After the answer it asks `GET /api/collab/status`, then once a minute while guests may drive the share. Meanwhile the server is started, or Whistle's files fetched, and the server is not stopped for being idle while the settings ask for it: a guest's clip reaches the engine over the relay and not through this program. |
 
-Whistle's files are fetched into `~/.omp/whistle` when none of the folders the engine looks in has them.
+Whistle's files are fetched into `~/.omp/whistle` when none of the folders the engine looks in has them. One fetch runs
+at a time, and every request that needs the files meanwhile waits for it, 45 seconds at most, as a clip does for the
+server.
 
 Before each start of the TypeScript engine `Voice` is told whose the group is (`OldEngine::starting`):
 
@@ -92,12 +94,11 @@ Where this differs from `desktop/dev.ts`:
 - A settings file that cannot be read asks for no server.
 - A share that may edit (`Voice::keep_up`) is not carried over to a group that comes back: the restart ends the share.
 - The server for a guest's clips starts with a share that guests may drive and stays up while it is on; `dev.ts`
-  starts it for the first clip.
-- The looks at such a share are requests of the app to the engine, so the engine counts a window as attached while they
-  go on.
-- A fetch of Whistle's files that failed is tried again by the next request; `dev.ts` tries once per engine run. Why it
-  failed is in this program's log only: the engine, asked next, may not fetch either and answers that `voice` is the
-  Rust engine's.
+  starts it for the first clip. A share tries once: after a start or a fetch that failed, or a server that ended, a
+  guest's clips find none until a clip through the front door or another share brings it.
+- A fetch of Whistle's files that failed is tried again by the next request that needs them; `dev.ts` tries once per
+  engine run. Why it failed is in this program's log only: the engine, asked next, may not fetch either and answers
+  that `voice` is the Rust engine's.
 - A probe whose body is over 4 KiB or of unknown length is passed on unread, and nothing is fetched for it.
 
 ## Differences

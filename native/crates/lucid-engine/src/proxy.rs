@@ -519,7 +519,8 @@ impl FrontDoor {
         })
     }
 
-    /// The question whether guests may drive the share, asked of the engine each time as the app that sent `headers`.
+    /// The question whether guests may drive the share, asked of the engine each time with the token in `headers`. The
+    /// engine counts no window for it.
     fn share_look(
         &self,
         headers: &HeaderMap,
@@ -527,10 +528,12 @@ impl FrontDoor {
     ) -> impl FnMut() -> Pin<Box<dyn Future<Output = Option<bool>> + Send>> + Send + use<> {
         let mut delivery = self.delivery_later(label);
         let port = self.public_port;
-        let headers = app_request(port, "/api/collab/status", headers)
+        let mut headers = app_request(port, "/api/collab/status", headers)
             .into_parts()
             .0
             .headers;
+        // What the engine does not take for a window that is attached (`isUiHeartbeat` in `desktop/job_wake.ts`).
+        headers.insert("x-lucid-client", HeaderValue::from_static("job-wake"));
         move || {
             let way = delivery();
             let question = app_request(port, "/api/collab/status", &headers);

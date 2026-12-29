@@ -11,7 +11,7 @@
 //!
 //! Before each start of the TypeScript engine [`Voice::engine_starts`] says whose the group is. While it is this
 //! program's, the servers that ended engines left are ended, the model a clip will need is fetched, the server starts
-//! for the first clip ([`Voice::with_server`]) and stops when idle (`docs/parity/lean-start.md`). When the group goes
+//! for the first clip and stops when idle (`docs/parity/lean-start.md`). When the group goes
 //! to the other engine, the server and the downloads are ended before that engine starts. A start points the STT at the
 //! server through the settings link.
 //!
@@ -50,9 +50,11 @@ use lucid_policy::creator_registry::{CREATOR_PROVIDER_IDS, CreatorProviderId};
 use lucid_settings::change::Object;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
+use tokio::time::timeout;
 
-use self::on_demand::{Clip, Effects, WhisperOnDemand};
+use self::on_demand::{Clip, Effects, START_WAIT, WhisperOnDemand};
 use crate::log::log;
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::settings_link::SettingsLink;
@@ -224,10 +226,25 @@ struct Core {
     tier: Mutex<Option<WhisperTier>>,
     /// Held for the whole of an install or a start: one runs at a time, and who gives the group up waits for it.
     working: Arc<tokio::sync::Mutex<()>>,
-    /// The same for a fetch of Whistle's files.
-    whistling: Arc<tokio::sync::Mutex<()>>,
+    /// The last fetch of Whistle's files.
+    whistle: Mutex<Option<Fetching>>,
     /// Held while a server is spawned, so that who ends it waits for the spawn.
     life: Mutex<Life>,
+}
+
+/// A fetch of Whistle's files, which every request that needs them meanwhile waits for.
+#[derive(Debug)]
+struct Fetching {
+    /// Closed when it has ended.
+    ended: watch::Receiver<()>,
+    /// A request has waited for it in vain. No later one waits for it.
+    late: bool,
+}
+
+impl Fetching {
+    fn under_way(&self) -> bool {
+        self.ended.has_changed().is_ok()
+    }
 }
 
 /// Who may start a server, and the way to end the one spawned last.
@@ -302,7 +319,7 @@ impl Voice {
             settings: OnceLock::new(),
             tier: Mutex::default(),
             working: Arc::default(),
-            whistling: Arc::default(),
+            whistle: Mutex::default(),
             life: Mutex::default(),
         });
         Self {
@@ -379,9 +396,15 @@ impl Voice {
         }
         // A start that waits for its server ends with the server.
         self.core.end_server();
+        let whistle = lock(&self.core.whistle)
+            .as_ref()
+            .map(|fetching| fetching.ended.clone());
         let free = async {
             let _working = self.core.working.lock().await;
-            let _whistling = self.core.whistling.lock().await;
+            if let Some(mut ended) = whistle {
+                // Its end closes the channel.
+                let _ = ended.changed().await;
+            }
         };
         tokio::pin!(free);
         loop {
@@ -394,17 +417,10 @@ impl Voice {
         self.core.end_server();
     }
 
-    /// Runs `transcribe`, the clip's transcription, with what it needs: the server up, when the settings ask for the
-    /// managed one, or Whistle's files, when they ask for that. A server that does not come up and files that cannot be
-    /// fetched are not told here: who transcribes says what is wrong. The server counts as used until `transcribe`
-    /// returns. Needs the tokio runtime.
-    pub async fn with_server<T>(&self, transcribe: impl Future<Output = T>) -> T {
-        let _clip = self.server_for_clip().await;
-        transcribe.await
-    }
-
-    /// [`Self::with_server`] for a clip that the caller is not one future with: the server counts as used until what
-    /// this returns is dropped.
+    /// What the engine needs to transcribe a clip, if the group is this program's: the server up, when the settings ask
+    /// for the managed one, or Whistle's files, when they ask for that. A server that does not come up and files that
+    /// cannot be fetched are not told here: the engine says what is wrong. The server counts as used until what this
+    /// returns is dropped. Needs the tokio runtime.
     pub(crate) async fn server_for_clip(&self) -> InUse {
         if self.core.provider() == Some("whistle") {
             self.fetch_whistle().await;
@@ -417,17 +433,39 @@ impl Voice {
     }
 
     /// Fetches Whistle's files into `~/.omp/whistle` when no folder the engine looks in has them: it cannot while the
-    /// group is this program's.
+    /// group is this program's. Returns when the fetch has ended, or after the time a clip waits for a server; the
+    /// fetch then goes on and nobody waits for it any more.
     pub(crate) async fn fetch_whistle(&self) {
-        let whistling = Arc::clone(&self.core.whistling).lock_owned().await;
+        let Some(mut ended) = self.fetch_to_wait_for() else {
+            return;
+        };
+        if timeout(START_WAIT, ended.changed()).await.is_err()
+            && let Some(fetching) = &mut *lock(&self.core.whistle)
+            && fetching.ended.same_channel(&ended)
+        {
+            fetching.late = true;
+        }
+    }
+
+    /// The end of the fetch to wait for: of the one under way, else of a new one. One at a time, so who waits for one
+    /// that fails does not fetch again.
+    fn fetch_to_wait_for(&self) -> Option<watch::Receiver<()>> {
+        let mut last = lock(&self.core.whistle);
+        if let Some(fetching) = last.as_ref().filter(|f| f.under_way()) {
+            return (!fetching.late).then(|| fetching.ended.clone());
+        }
+        let (end, ended) = watch::channel(());
         let core = Arc::clone(&self.core);
-        let fetched = tokio::task::spawn_blocking(move || {
-            let _whistling = whistling;
+        tokio::task::spawn_blocking(move || {
+            // Dropped with the fetch, however it ends.
+            let _end = end;
             core.fetch_whistle();
         });
-        if let Err(e) = fetched.await {
-            log(format_args!("voice: {e}"));
-        }
+        *last = Some(Fetching {
+            ended: ended.clone(),
+            late: false,
+        });
+        Some(ended)
     }
 
     /// What this program does for a request that goes on to the engine while the group is this program's. `None`:
@@ -457,7 +495,7 @@ impl Voice {
         clippy::fn_params_excessive_bools,
         reason = "the state of the share, which the caller has as a flag"
     )]
-    pub fn keep_up(&self, on: bool) {
+    pub(crate) fn keep_up(&self, on: bool) {
         if let Some(on_demand) = self.on_demand() {
             on_demand.keep_up(on);
         }
@@ -598,11 +636,7 @@ struct Managed(Arc<Core>);
 
 impl Effects for Managed {
     fn wanted(&self) -> bool {
-        let refused = OnceCell::new();
-        let deps = self.0.deps(&refused, None);
-        let mut status = self.0.runtime.whisper_status(&deps);
-        status.running = false;
-        self.0.autostarts(&status)
+        self.0.wants_server()
     }
 
     async fn healthy(&self) -> bool {
@@ -717,6 +751,15 @@ impl Core {
         if let Some(why) = r.reason.filter(|_| !r.ok) {
             log(format_args!("voice: the model was not fetched: {why}"));
         }
+    }
+
+    /// Whether the settings ask for the managed server and this computer can run it, also while one runs.
+    fn wants_server(&self) -> bool {
+        let refused = OnceCell::new();
+        let deps = self.deps(&refused, None);
+        let mut status = self.runtime.whisper_status(&deps);
+        status.running = false;
+        self.autostarts(&status)
     }
 
     /// The settings; `None` when they cannot be read.

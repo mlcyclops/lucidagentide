@@ -807,8 +807,8 @@ async fn a_download_under_way_ends_with_the_change_of_owner() {
     let start = tokio::spawn(async move { asking.ask("POST", "/api/whisper/start", "{}").await });
     told("the download", began).await;
     assert!(part.exists());
-    let clips = Arc::clone(&voice);
-    let clip = tokio::spawn(async move { clips.with_server(async {}).await });
+    let clip = send_clip(&front);
+    tokio::time::sleep(Duration::from_millis(100)).await;
     engine_starts(&voice, "typescript", None).await;
     assert!(
         !part.exists() && !model.exists(),
@@ -816,7 +816,7 @@ async fn a_download_under_way_ends_with_the_change_of_owner() {
     );
     let answer = soon("the start", start).await.expect("answered");
     assert_eq!(answer["ok"], json!(false), "{answer}");
-    soon("the clip", clip).await.expect("the clip ran");
+    assert_eq!(soon("the clip", clip).await.expect("answered"), 200);
     assert_eq!(fake.spawns(), 0);
 
     // The model a gain fetches.
@@ -843,15 +843,13 @@ async fn a_clip_during_the_change_leaves_no_server_and_one_after_it_starts_one()
     let home = Folder::new();
     with_model(&home.0);
     let fake = Fake::new(200, 0);
+    let (engine, mut got) = watching_engine(&fake).await;
     let voice = voice(&home.0, Bin::Given, &fake);
-    let clip = || {
-        let (voice, fake) = (Arc::clone(&voice), Arc::clone(&fake));
-        tokio::spawn(async move { voice.with_server(async { fake.live() }).await })
-    };
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
     engine_starts(&voice, "rust", None).await;
 
     let (began, go) = fake.hold_spawn();
-    let waiting = clip();
+    let waiting = send_clip(&front);
     told("the spawn", began).await;
     let leaving = Arc::clone(&voice);
     let release = tokio::spawn(async move { engine_starts(&leaving, "typescript", None).await });
@@ -859,13 +857,21 @@ async fn a_clip_during_the_change_leaves_no_server_and_one_after_it_starts_one()
     go.send(()).expect("sent");
     soon("the release", release).await.expect("released");
     assert_eq!((fake.spawns(), fake.live()), (1, 0));
-    soon("the clip", waiting).await.expect("the clip ran");
+    assert_eq!(soon("the clip", waiting).await.expect("answered"), 200);
+    let arrived = got.try_recv().expect("the clip went on");
+    assert_eq!(
+        arrived,
+        (0, CLIP.as_bytes().to_vec()),
+        "whole, with no server"
+    );
 
-    let without = soon("a clip", clip()).await.expect("the clip ran");
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    let (without, _) = got.try_recv().expect("passed on");
     assert_eq!((without, fake.spawns()), (0, 1), "the other engine's now");
 
     engine_starts(&voice, "rust", None).await;
-    let with = soon("a clip", clip()).await.expect("the clip ran");
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    let (with, _) = got.try_recv().expect("passed on");
     assert_eq!((with, fake.spawns()), (1, 2));
     engine_starts(&voice, "typescript", None).await;
     assert_eq!((fake.live(), fake.most.load(Ordering::SeqCst)), (0, 1));
@@ -984,6 +990,35 @@ async fn a_start_points_the_stt_at_the_server_only_when_it_is_elsewhere_and_says
     owner.got.try_recv().expect("sent");
 }
 
+const CLIP: &str = r#"{"audioB64":"UklGRg==","mime":"audio/wav"}"#;
+
+/// Sends a clip through `front` and gives the status of the answer.
+fn send_clip(front: &Arc<Front>) -> tokio::task::JoinHandle<u16> {
+    let front = Arc::clone(front);
+    tokio::spawn(async move { front.send("POST", "/api/transcribe", TOKEN, CLIP).await.0 })
+}
+
+/// An engine that says of each request how many servers ran when it arrived, with its body.
+async fn watching_engine(
+    fake: &Arc<Fake>,
+) -> (SmallEngine, mpsc::UnboundedReceiver<(usize, Vec<u8>)>) {
+    let (arrived, got) = mpsc::unbounded_channel();
+    let fake = Arc::clone(fake);
+    let engine = SmallEngine::start(move |mut c| {
+        let (fake, arrived) = (Arc::clone(&fake), arrived.clone());
+        async move {
+            while let Some(head) = c.head().await {
+                let body = c.body(&head).await;
+                let _ = arrived.send((fake.live(), body));
+                c.send("HTTP/1.1 200 X\r\nContent-Length: 6\r\n\r\nengine")
+                    .await;
+            }
+        }
+    })
+    .await;
+    (engine, got)
+}
+
 /// The idle time of the server.
 const IDLE: Duration = Duration::from_mins(10);
 
@@ -1037,17 +1072,16 @@ async fn a_lent_clip_finds_the_server_up_and_uses_it_until_its_answer_is_through
     let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
     engine_starts(&voice, "rust", None).await;
 
-    let clip = r#"{"audioB64":"UklGRg==","mime":"audio/wav"}"#;
     let mut client = Conn::open(front.addr).await;
     client
-        .send(request(front.addr, "POST", "/api/transcribe", TOKEN, clip))
+        .send(request(front.addr, "POST", "/api/transcribe", TOKEN, CLIP))
         .await;
     let head = soon("a reply", client.head()).await.expect("a reply");
     assert_eq!(common::status(&head), 200);
     assert_eq!(soon("the start", client.exactly(5)).await, b"the w");
     assert_eq!(
         got.try_recv().ok(),
-        Some((1, clip.as_bytes().to_vec())),
+        Some((1, CLIP.as_bytes().to_vec())),
         "the server was up when the clip went on"
     );
     later(IDLE * 2).await;
@@ -1105,21 +1139,56 @@ async fn nothing_is_brought_for_what_the_engine_refuses_or_sees_to_itself() {
     }
 }
 
+#[tokio::test]
+async fn a_clip_whose_client_leaves_while_it_waits_reaches_the_engine_and_is_let_go() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let (engine, mut got) = watching_engine(&fake).await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+
+    let (began, go) = fake.hold_spawn();
+    let mut client = Conn::open(front.addr).await;
+    client
+        .send(request(front.addr, "POST", "/api/transcribe", TOKEN, CLIP))
+        .await;
+    told("the spawn", began).await;
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    go.send(()).expect("sent");
+    let arrived = soon("the clip", got.recv()).await;
+    assert_eq!(arrived, Some((1, CLIP.as_bytes().to_vec())));
+    stopped_when_idle(&fake).await;
+}
+
 /// An engine that has a share: whether guests may drive it, `None` while none is on.
 struct Sharing {
     engine: SmallEngine,
     share: Arc<Mutex<Option<bool>>>,
+    /// The next look at the share gets no answer.
+    mute: Arc<AtomicBool>,
+    /// What the last look said it was.
+    looked_as: Arc<Mutex<Option<String>>>,
     /// The method and path of each request.
     got: Got,
 }
 
+/// A look at the share, as the engine gets it.
+const LOOK: &str = "GET /api/collab/status";
+
 async fn sharing() -> Sharing {
     let share = Arc::new(Mutex::new(None));
+    let mute = Arc::new(AtomicBool::new(false));
+    let looked_as = Arc::new(Mutex::new(None));
     let (seen, got) = mpsc::unbounded_channel();
     let engine = SmallEngine::start({
-        let share = Arc::clone(&share);
+        let (share, mute) = (Arc::clone(&share), Arc::clone(&mute));
+        let looked_as = Arc::clone(&looked_as);
         move |mut c| {
             let (share, seen) = (Arc::clone(&share), seen.clone());
+            let (mute, looked_as) = (Arc::clone(&mute), Arc::clone(&looked_as));
             async move {
                 while let Some(head) = c.head().await {
                     let body = c.body(&head).await;
@@ -1139,10 +1208,18 @@ async fn sharing() -> Sharing {
                         } })
                         .to_string()
                     };
+                    let mut status = "200 X";
+                    if line == LOOK {
+                        *looked_as.lock().expect("lock") =
+                            common::header(&head, "x-lucid-client").map(str::to_owned);
+                        if mute.swap(false, Ordering::SeqCst) {
+                            status = "500 X";
+                        }
+                    }
                     let _ = seen.send(line.to_owned());
                     let length = data.len();
                     c.send(format!(
-                        "HTTP/1.1 200 X\r\nContent-Length: {length}\r\n\r\n{data}"
+                        "HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{data}"
                     ))
                     .await;
                 }
@@ -1150,7 +1227,13 @@ async fn sharing() -> Sharing {
         }
     })
     .await;
-    Sharing { engine, share, got }
+    Sharing {
+        engine,
+        share,
+        mute,
+        looked_as,
+        got,
+    }
 }
 
 impl Sharing {
@@ -1159,11 +1242,23 @@ impl Sharing {
         while self.got.try_recv().is_ok() {}
         let (status, _) = front.send("POST", target, TOKEN, body).await;
         assert_eq!(status, 200, "{target}");
+        self.looked().await;
+    }
+
+    /// Waits for a look and for what follows from its answer.
+    async fn looked(&mut self) {
         soon("the look", async {
-            while self.got.recv().await.expect("a request") != "GET /api/collab/status" {}
+            while self.got.recv().await.expect("a request") != LOOK {}
         })
         .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    /// Lets a minute pass and waits for the look that is then due.
+    async fn a_minute(&mut self) {
+        while self.got.try_recv().is_ok() {}
+        later(Duration::from_secs(61)).await;
+        self.looked().await;
     }
 }
 
@@ -1203,13 +1298,141 @@ async fn a_share_that_guests_may_drive_keeps_the_server_up_until_it_ends() {
     // One that ends by itself is seen by the look once a minute.
     engine.change(&front, start, r#"{"allowEdit":true}"#).await;
     until("the server again", || fake.live() == 1).await;
-    while engine.got.try_recv().is_ok() {}
     *engine.share.lock().expect("lock") = None;
-    later(Duration::from_secs(61)).await;
-    let look = soon("the look", engine.got.recv()).await;
-    assert_eq!(look.as_deref(), Some("GET /api/collab/status"));
+    engine.a_minute().await;
     stopped_when_idle(&fake).await;
     assert_eq!(fake.spawns(), 2);
+}
+
+#[tokio::test]
+async fn a_new_share_takes_the_look_over_and_one_look_without_an_answer_ends_nothing() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let start = "/api/collab/start";
+
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    until("the server", || fake.live() == 1).await;
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    engine.a_minute().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    engine.got.try_recv().expect_err("one look a minute");
+    assert_eq!(
+        engine.looked_as.lock().expect("lock").as_deref(),
+        Some("job-wake"),
+        "no window of the engine's"
+    );
+
+    engine.mute.store(true, Ordering::SeqCst);
+    engine.a_minute().await;
+    assert!(!engine.mute.load(Ordering::SeqCst), "it got no answer");
+    later(IDLE * 2).await;
+    assert_eq!(fake.kills.load(Ordering::SeqCst), 0, "still shared");
+
+    *engine.share.lock().expect("lock") = None;
+    engine.a_minute().await;
+    stopped_when_idle(&fake).await;
+}
+
+#[tokio::test]
+async fn a_share_tries_a_server_that_does_not_come_up_once_and_the_next_clip_tries_again() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    fake.dead.store(true, Ordering::SeqCst);
+    let mut engine = sharing().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let start = "/api/collab/start";
+
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    until("the try", || fake.spawns() == 1).await;
+    for _ in 0..3 {
+        engine.a_minute().await;
+    }
+    assert_eq!(fake.spawns(), 1, "not at each look");
+    front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    assert_eq!(fake.spawns(), 2, "a clip tries");
+    engine.change(&front, start, r#"{"allowEdit":true}"#).await;
+    until("the try of the new share", || fake.spawns() == 3).await;
+}
+
+#[tokio::test]
+async fn a_share_holds_the_server_only_while_the_settings_ask_for_it() {
+    let home = Folder::new();
+    with_model(&home.0);
+    // As a start would store them, so none of these tests' starts sends a change.
+    let whisper = json!({ "sttProvider": "whisper", "sttUrl": "http://127.0.0.1:9111" });
+    let settings = owner(&home.0, &whisper);
+    let fake = Fake::new(200, 0);
+    let mut engine = sharing().await;
+    let group = voice(&home.0, Bin::Given, &fake);
+    let group = Arc::into_inner(group).expect("its own");
+    let voice = Arc::new(group.with_settings(settings.link.clone()));
+    let front = Front::start(&engine.engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+
+    engine
+        .change(&front, "/api/collab/start", r#"{"allowEdit":true}"#)
+        .await;
+    until("the server", || fake.live() == 1).await;
+    let other = json!({ "sttProvider": "elevenlabs" }).to_string();
+    std::fs::write(&settings.file, other).expect("written");
+    engine.a_minute().await;
+    stopped_when_idle(&fake).await;
+
+    std::fs::write(&settings.file, whisper.to_string()).expect("written");
+    engine.a_minute().await;
+    until("the server again", || fake.live() == 1).await;
+    later(IDLE * 2).await;
+    assert_eq!((fake.spawns(), fake.live()), (2, 1));
+}
+
+#[tokio::test]
+async fn requests_wait_for_one_fetch_of_whistle_s_files_and_not_for_ever() {
+    let home = Folder::new();
+    let settings = owner(&home.0, &json!({ "sttProvider": "whistle" }));
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let group = voice(&home.0, Bin::Given, &fake);
+    let group = Arc::into_inner(group).expect("its own");
+    let voice = Arc::new(group.with_settings(settings.link.clone()));
+    let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
+    engine_starts(&voice, "rust", None).await;
+    let asked = request(front.addr, "POST", "/api/transcribe", TOKEN, CLIP);
+    let fetched = || fake.fetched.lock().expect("lock").len();
+
+    // Two wait for the one under way, and it fails.
+    let began = fake.hold_download();
+    let mut first = Conn::open(front.addr).await;
+    first.send(&asked).await;
+    told("the download", began).await;
+    let mut second = Conn::open(front.addr).await;
+    second.send(&asked).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fake.cancel_downloads();
+    for client in [&mut first, &mut second] {
+        let head = soon("a reply", client.head()).await.expect("a reply");
+        assert_eq!(client.body(&head).await, b"engine");
+    }
+    assert_eq!(fetched(), 1, "not again for who waited");
+
+    // One that stands still is waited for as long as a server is.
+    let began = fake.hold_download();
+    let mut first = Conn::open(front.addr).await;
+    first.send(&asked).await;
+    told("the download", began).await;
+    later(Duration::from_secs(46)).await;
+    let head = soon("a reply", first.head()).await.expect("a reply");
+    assert_eq!(first.body(&head).await, b"engine");
+    let (status, _) = front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
+    assert_eq!((status, fetched()), (200, 2), "the next does not wait");
+    fake.cancel_downloads();
 }
 
 /// Whistle's files as a fetch leaves them.
@@ -1272,6 +1495,10 @@ async fn whistle_s_files_are_fetched_before_a_request_that_runs_it_goes_on() {
         .change(&other_front, "/api/collab/start", r#"{"allowEdit":true}"#)
         .await;
     until("the fetch for the share", || fetched().len() > before).await;
+    for _ in 0..2 {
+        shared.a_minute().await;
+    }
+    assert_eq!(fetched().len(), before + 1, "once for a share");
     shared.change(&other_front, "/api/collab/stop", "{}").await;
 
     with_whistle(&home.0.join(".omp/whistle"));
@@ -1328,9 +1555,11 @@ async fn settings_that_ask_for_another_stt_fetch_and_start_nothing() {
         let fake = Fake::new(200, 0);
         let voice = voice(&home.0, Bin::Given, &fake);
         let voice = Arc::into_inner(voice).expect("its own");
-        let voice = voice.with_settings(owner.link.clone());
+        let voice = Arc::new(voice.with_settings(owner.link.clone()));
+        let (engine, _got) = engine().await;
+        let front = Front::start(&engine, "rust", Arc::clone(&voice)).await;
         engine_starts(&voice, "rust", None).await;
-        soon("a clip", voice.with_server(async {})).await;
+        front.send("POST", "/api/transcribe", TOKEN, CLIP).await;
         engine_starts(&voice, "typescript", None).await;
         assert_eq!(fake.spawns(), 0, "{settings}");
         assert!(fake.fetched.lock().expect("lock").is_empty(), "{settings}");

@@ -17,6 +17,16 @@ use super::{Voice, lock};
 /// Between two looks at a share.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
+/// What the settings ask to have ready for a clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needed {
+    /// The managed server.
+    Server,
+    /// Whistle's files.
+    Whistle,
+    Nothing,
+}
+
 /// What the answer to `GET /api/collab/status` says: whether a share is on that guests may drive. `None`: it does not
 /// say.
 pub(crate) fn guests_drive(status: StatusCode, body: &[u8]) -> Option<bool> {
@@ -30,19 +40,29 @@ pub(crate) fn guests_drive(status: StatusCode, body: &[u8]) -> Option<bool> {
 
 impl Voice {
     /// A share was started or stopped. `look` asks the engine whether guests may drive one ([`guests_drive`]), now and
-    /// then once a minute while they may: meanwhile the server is kept up and ready for their clips. A later call takes
-    /// over from this one. Needs the tokio runtime.
+    /// then once a minute while they may. Meanwhile what a clip needs is brought, and the server is kept up while the
+    /// settings ask for it. A start or a fetch is tried once for a share, not at each look: after one that failed, the
+    /// next clip through the front door tries again. A later call takes over from this one. Needs the tokio runtime.
     pub(crate) fn follow_share<F>(self: &Arc<Self>, mut look: impl FnMut() -> F + Send + 'static)
     where
         F: Future<Output = Option<bool>> + Send,
     {
         let voice = Arc::clone(self);
         let task = tokio::spawn(async move {
+            let mut brought = Needed::Nothing;
             loop {
                 match look().await {
                     Some(true) => {
-                        voice.keep_up(true);
-                        drop(voice.server_for_clip().await);
+                        let needed = voice.needed();
+                        voice.keep_up(needed == Needed::Server);
+                        // Once, and again only when the settings ask for something else.
+                        if std::mem::replace(&mut brought, needed) != needed {
+                            match needed {
+                                Needed::Server => drop(voice.server_for_clip().await),
+                                Needed::Whistle => voice.fetch_whistle().await,
+                                Needed::Nothing => {}
+                            }
+                        }
                     }
                     Some(false) => return voice.keep_up(false),
                     // The share may still be on.
@@ -53,6 +73,16 @@ impl Voice {
         });
         if let Some(before) = lock(&self.share).replace(task.abort_handle()) {
             before.abort();
+        }
+    }
+
+    fn needed(&self) -> Needed {
+        if self.core.provider() == Some("whistle") {
+            Needed::Whistle
+        } else if self.core.wants_server() {
+            Needed::Server
+        } else {
+            Needed::Nothing
         }
     }
 }
