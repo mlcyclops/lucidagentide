@@ -7303,3 +7303,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
 - **stubbed:** nothing in the desktop layout.
 - **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.
+- **shipped:** P-BROWSER.APPROVAL: browser permission cards name the actual site, and inspecting an open tab in Agent mode no longer asks to visit a website.
+- **stubbed:** nothing.
+- **next:** include the browser approval fix in the next desktop build.

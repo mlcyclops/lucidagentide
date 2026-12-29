@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
+import { browserPermission } from "./browser_permission.ts";
 import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
@@ -29,6 +30,21 @@ describe("toolApproval", () => {
     expect(input(form("sandbox_grant_dir", { path: "C:\\data \"x\"", mode: "read-write", reason: "to read it" })))
       .toEqual({ path: "C:\\data \"x\"", mode: "read-write", reason: "to read it" });
     expect(input(form("web_search", {}, () => ["Query: rust egui"]))).toEqual({ query: "rust egui" });
+  });
+
+  test("browser forms preserve structured destinations, but script text or a truncated payload cannot grant a site", () => {
+    const permission = (args: unknown) => browserPermission(input(form("browser", args)));
+    const url = "https://example.com/map";
+    expect(permission({ action: "open", url, app: "chromium" })).toEqual({ kind: "site", url, confirm: false });
+    expect(permission({ action: "open", url, init_scripts: ["script"] })).toEqual({ kind: "site", url, confirm: true });
+    expect(permission({ action: "call", chain: [{ method: "goto", args: [url] }] })).toEqual({ kind: "site", url, confirm: false });
+    expect(permission({ action: "call", chain: [{ method: "screenshot", args: [{ fullPage: true }] }] })).toEqual({ kind: "inspect" });
+    for (const args of [
+      { action: "open", name: "main" }, { action: "run", url }, { action: "open", url, user_agent: "a".repeat(30_000) },
+      { action: "call", chain: [{ method: "screenshot", args: [{ path: "capture.png" }] }] },
+      { action: "call", chain: [{ method: "evaluate", args: [url] }] },
+      { action: "call", chain: [{ method: "frame", args: ["main"] }, { method: "goto", args: [url] }] },
+    ]) expect(permission(args)).toEqual({ kind: "operation" });
   });
 
   test("a value with several lines cannot pass for another argument", () => {
@@ -137,6 +153,15 @@ describe("cardApproval", () => {
     const own = (t: string) => card("omp-side:1", { query: "rust" }, { title: "Web Search", kind: "other", content: [{ type: "content", content: { type: "text", text: t } }] });
     expect(cardApproval(own(text), known)?.tool).toBe("web_search");
     expect(cardApproval(own("Hello"), known)).toBeNull(); // it says what it does itself: the way of a command
+  });
+
+  test("an ACP browser card uses its structured input and retains details of opaque operations", () => {
+    const raw = { action: "run", fn: "() => document.title", name: "maps" };
+    const own = formatApprovalPrompt({ name: "browser" }, raw);
+    const appearance = { title: "browser", kind: "other", content: [{ type: "content", content: { type: "text", text: own } }] };
+    const call = cardApproval(card("omp-side:1", raw, appearance), known);
+    expect(browserPermission(call?.request.toolCall.rawInput)).toEqual({ kind: "operation" });
+    expect(call?.details).toContain(raw.fn);
   });
 
   test("a command, a delete and LUCID's own requests are not read here", () => {

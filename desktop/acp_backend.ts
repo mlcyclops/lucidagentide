@@ -112,6 +112,7 @@ import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, c
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, questionAbout, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { browserPermission } from "./browser_permission.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
@@ -1568,7 +1569,16 @@ class Backend {
             const opts: any[] = params?.options ?? [];
             const tc = params?.toolCall ?? params?.tool_call ?? {};
             const toolName = askToolName(tc, params?.tool, params?.toolName);
-            const target = egressTarget(tc);
+            const browser = params?.tool === "browser" && tc.kind === "browser" ? browserPermission(tc.rawInput) : null;
+            // A tab inspection has no new host. An operation that can act or run code needs a fresh answer,
+            // not a standing site grant for the string "browser browser". Keep lockdown and the /goal dial.
+            if (browser && browser.kind !== "site") {
+              if (lockdownBlocks(null, this.sessionId) || this.dialStops("web-fetch", "browser")) return { outcome: { outcome: "cancelled" } };
+              if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return this.permitByMode(params, opts);
+              return this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
+            }
+            const target = browser?.kind === "site" ? browser.url : egressTarget(tc);
+            if (browser?.kind === "site" && browser.confirm && lockdownBlocks(null, this.sessionId)) return { outcome: { outcome: "cancelled" } };
             // P-SANDBOX.8: the agent asks for standing access to a user-named directory. Handled FIRST
             // (before the exec/egress classifiers can mis-bucket it): always the grant dialog, never an
             // auto-approve — a persistent host DACL change requires an explicit human yes.
@@ -1641,8 +1651,12 @@ class Backend {
                 return { outcome: { outcome: "cancelled" } };
               }
               if (this.dialStops(isWebSearch ? "web-search" : "web-fetch", toolName)) return { outcome: { outcome: "cancelled" } };
+              // Some opens do more than navigate. A site decision must not approve the extra operation.
+              const confirmBrowser = browser?.confirm === true;
+              const askBrowser = () => this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
               if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
+                if (confirmBrowser) return askBrowser();
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
                 return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
               }
@@ -1664,10 +1678,14 @@ class Backend {
               // P-GATE-DIAG.1: record WHY this egress call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: standingAllow ? "allow(standing)" : (this.askActive && this.listener) ? "prompt" : "block(no-ui)" });
               if (standingAllow) {
+                if (confirmBrowser) return askBrowser();
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
                 return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
               }
-              if (this.askActive && this.listener) return this.askEgress(params, opts, target ?? toolName, localFile);
+              if (this.askActive && this.listener) {
+                const reply = await this.askEgress(params, opts, target ?? toolName, localFile);
+                return confirmBrowser && isAllowed(reply) ? askBrowser() : reply;
+              }
               // P-ENT.3 (ADR-0094): no live UI to ask → fail-closed block, now AUDITED (was a silent block
               // with no SecurityEvent — the one gate path that left no trail).
               emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `blocked (no UI to ask) · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });

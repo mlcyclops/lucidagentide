@@ -38,7 +38,10 @@ import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
-import { cuiLocked, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
+import { browserPermission } from "./browser_permission.ts";
+import { isLocalFileTarget } from "./egress_policy.ts";
+import { managedConfig } from "./managed_config.ts";
+import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -1955,6 +1958,25 @@ export class FleetLaneManager {
         if (lane.remote && call.cut) {
           this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${call.tool}: ${call.details}`, 300), tier: "T2", reason: "too large to show for a remote decision" });
           return call.answer(null);
+        }
+        if (call.tool === "browser") {
+          const browser = browserPermission(call.request.toolCall.rawInput);
+          if ((browser.kind !== "site" || browser.confirm) && cuiLocked(lane.sessionId)) return call.answer(null);
+          if (browser.kind === "site" && !isLocalFileTarget(browser.url)) {
+            if (lockdownBlocks(browser.url, lane.sessionId)) return call.answer(null);
+            // Remote approvals already show the entire action and require the pairing's answer, not a site grant.
+            if (!lane.remote) {
+              const rule = (this.#deps.webReadRule ?? webReadRule)({ url: browser.url, direct: true, reader: false }, lane.sessionId, { project: lane.cwd });
+              if (rule.verdict === "block") return call.answer(null);
+              if (rule.verdict === "ask" && !await this.#askUser(lane, shownPart(`Open ${browser.url}`, 300), "fetch")) return call.answer(null);
+              if (!browser.confirm) return call.answer(ALLOWED_ONCE);
+            }
+          }
+          if (!lane.remote) {
+            if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return call.answer(ALLOWED_ONCE);
+            const allowed = await this.#askUser(lane, shownPart(call.details || "Browser operation", 300), "browser");
+            return call.answer(allowed ? ALLOWED_ONCE : null);
+          }
         }
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
