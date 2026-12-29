@@ -5,16 +5,21 @@
 //
 //   bun run tools/ux_pr_gate.ts --base <ref> --head <ref> --body-file <path>
 //   bun run tools/ux_pr_gate.ts                      # base origin/master, head HEAD, body from $PR_BODY
+//   bun run tools/ux_pr_gate.ts --stack <pr>         # that PR and every open PR below it in its stack, each with its
+//                                                    # own body and its own diff ($GH_TOKEN, branches fetched)
 //
 // When the PR changes any UI surface (desktop/renderer/** except tests, bundles and vendor; desktop/*.html;
-// mockups/**), the PR body must carry the "## UX review" section from .github/pull_request_template.md with
-// EVERY checklist box ticked, or one explicit line `UX: N/A (reason)`. Independently, every ADDED line of a
-// UI file is scanned for U+2014 (em dash, forbidden by AGENTS.md "Writing style"); hits fail with file:line.
+// mockups/**; the Rust app's UI sources, see isRustUiPath), the PR body must carry the "## UX review" section
+// from .github/pull_request_template.md with EVERY checklist box ticked, or one explicit line `UX: N/A (reason)`.
+// On a Rust UI change a reason that only names where the change is (placeOnlyReason) does not count.
+// Independently, every ADDED line of a UI file is scanned for U+2014 (em dash, forbidden by AGENTS.md
+// "Writing style"); hits fail with file:line.
 // The decision is the pure `evaluateUxGate`; only the CLI below touches git. Checklist: docs/UX-PR-CHECKLIST.md.
 //
 // P-PROMPTBARS.1 (ADR-0753, invariant #13): a PR that changes prompt-bar code (a file every bar shares, or an added
-// line in a bar's own module that uses the shared attach and send helpers or the bar's own controls, per
-// tools/prompt_bars.json) must carry one `Prompt bars:` line that names every bar in that registry, or says `all`,
+// line in a bar's own module that uses the shared attach and send helpers or the bar's own controls, or a Rust
+// file of one bar's prompt box, per tools/prompt_bars.json) must carry one `Prompt bars:` line that
+// names every bar in that registry, or says `all`,
 // so a fix made on one bar is checked against the others. This applies whether or not the UI checklist does.
 
 import { readFileSync } from "node:fs";
@@ -31,9 +36,9 @@ export const UX_CHECKLIST: readonly { key: string; text: string }[] = [
   { key: "Keyboard and focus", text: "Esc closes, focus moves in and returns, every icon button has an accessible name" },
   { key: "Light and dark themes", text: "checked in both themes" },
   { key: "New-user path", text: "a first-run user can reach and understand the change without reading docs" },
-  { key: "Served bytes", text: "build-renderer, then a marker grepped in the served /app.js or /styles.css; screenshot or recording attached" },
-  { key: "Real-UI check", text: "the changed control driven with real input in every layout it lives in; elementFromPoint proves it is on top; kept as desktop/scripts/demo_<id>.mjs" },
-  { key: "Spacing", text: "auditBoxes (desktop/scripts/demo_p_spacing_1.mjs) passes on the changed surface in every layout: no touching boxes, stacked fields share a width, even card rhythm" },
+  { key: "Served bytes", text: "build-renderer, then a marker grepped in the served /app.js or /styles.css; screenshot or recording attached (Rust app: before and after screenshots of the built app)" },
+  { key: "Real-UI check", text: "the changed control driven with real input in every layout it lives in; elementFromPoint proves it is on top; kept as desktop/scripts/demo_<id>.mjs (Rust app: an egui_kittest test in native/crates/<crate>/tests/)" },
+  { key: "Spacing", text: "auditBoxes (desktop/scripts/demo_p_spacing_1.mjs) passes on the changed surface in every layout: no touching boxes, stacked fields share a width, even card rhythm (Rust app: audit_harness)" },
 ];
 
 const EM_DASH = "\u2014";
@@ -43,9 +48,21 @@ function norm(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-/** True when `path` is a UI surface: desktop/renderer/** (not *.test.ts, *.bundle.js, vendor/), desktop/*.html, mockups/**. */
+/** The crates that draw the Rust app's window (lucid-webview places web pages over it), and the kit's fonts. */
+const RUST_UI = /^native\/crates\/(?:lucid-(?:app|ui|ui-kit|webview)\/src|lucid-ui-kit\/fonts)\//;
+const RUST_TEST = /\/tests\/|[/_]tests\.rs$/;
+
+/** True when `path` is a UI source of the Rust app: not its tests or its notes. */
+export function isRustUiPath(path: string): boolean {
+  const p = norm(path);
+  return RUST_UI.test(p) && !p.endsWith(".md") && !RUST_TEST.test(p);
+}
+
+/** True when `path` is a UI surface: desktop/renderer/** (not *.test.ts, *.bundle.js, vendor/), desktop/*.html, mockups/**,
+ *  or a UI source of the Rust app (isRustUiPath). */
 export function isUiPath(path: string): boolean {
   const p = norm(path);
+  if (isRustUiPath(p)) return true;
   if (p.startsWith("desktop/renderer/")) {
     if (p.endsWith(".test.ts")) return false;
     if (p.endsWith(".bundle.js")) return false;
@@ -71,6 +88,13 @@ export function naReason(body: string): string | null {
     return reason;
   }
   return null;
+}
+
+/** True when an N/A reason only says WHERE the change is ("Rust only, no desktop/renderer change") and not that
+ *  nothing visible changes. */
+export function placeOnlyReason(reason: string): boolean {
+  return /\b(rust|native|egui|electron|renderer|mockups?)\b|desktop\//i.test(reason)
+    && !/\b(no|nothing) visible\b|\bidentical\b|\bcomments?\b/i.test(reason);
 }
 
 /** The lines of the "UX review" section (heading level 2 or 3), up to the next heading of the same or higher level. */
@@ -126,10 +150,12 @@ export function parseAddedLines(diff: string): AddedLine[] {
   return out;
 }
 
-/** One prompt bar of tools/prompt_bars.json: `ui` holds its controls' selectors (input, plus, files, images). */
-export interface PromptBar { id: string; name: string; module: string; goal: string; carries: string[]; ui: Record<string, string> }
+/** One prompt bar of tools/prompt_bars.json: `ui` holds its controls' selectors (input, plus, files, images); `rust`
+ *  the files and directories (ending in /) that hold this bar in the Rust app. */
+export interface PromptBar { id: string; name: string; module: string; goal: string; carries: string[]; ui: Record<string, string>; rust?: string[] }
 
-/** tools/prompt_bars.json: the bars, the files every bar shares, and the helper names that mark prompt-bar code. */
+/** tools/prompt_bars.json: the bars, the files every bar shares (ending in / for a directory), and the helper names
+ *  that mark prompt-bar code. */
 export interface PromptBarRegistry { bars: PromptBar[]; shared: string[]; markers: string[] }
 
 export function loadPromptBars(): PromptBarRegistry {
@@ -143,12 +169,17 @@ function selectorToken(sel: string): string {
   return sel.startsWith(".") ? sel.slice(1) : sel;
 }
 
-/** Why this PR is prompt-bar work: each shared file it changes, and the first added line per bar module that uses a
- *  marker helper or one of that bar's own controls. Empty when it is not. */
+/** Why this PR is prompt-bar work: each shared file it changes, and per bar the first changed Rust file of its own and
+ *  the first added line in its module that uses a marker helper or one of its controls. Empty when it is not. */
 export function promptBarTouches(reg: PromptBarRegistry, changedFiles: readonly string[], addedLines: readonly AddedLine[]): string[] {
-  const changed = new Set(changedFiles.map(norm));
-  const out = reg.shared.filter((f) => changed.has(f)).map((f) => `${f} (shared by every prompt bar)`);
+  const changed = changedFiles.map(norm);
+  // A registry entry is a file, or a directory (ending in /) that covers its non-test Rust sources.
+  const under = (entry: string) => changed.filter((f) =>
+    entry.endsWith("/") ? f.startsWith(entry) && f.endsWith(".rs") && !RUST_TEST.test(f) : f === entry);
+  const out = reg.shared.flatMap(under).map((f) => `${f} (shared by every prompt bar)`);
   for (const bar of reg.bars) {
+    const rust = bar.rust?.flatMap(under)[0];
+    if (rust) out.push(`${rust} (${bar.name})`);
     const tokens = [...reg.markers, ...Object.values(bar.ui).map(selectorToken)];
     const hit = addedLines.find((a) => a.file === bar.module && tokens.some((t) => a.text.includes(t)));
     if (hit) out.push(`${hit.file}:${hit.line} (${bar.name})`);
@@ -193,14 +224,17 @@ export function evaluateUxGate(input: UxGateInput): UxGateResult {
   let mode: UxGateResult["mode"] = "skip";
 
   if (uiFiles.length > 0) {
-    if (naReason(input.prBody) !== null) {
+    const reason = naReason(input.prBody);
+    // On a Rust UI change, "no desktop/renderer change" says where the change is, not that nobody sees it.
+    const refused = reason !== null && uiFiles.some(isRustUiPath) && placeOnlyReason(reason) ? reason : null;
+    if (reason !== null && refused === null) {
       mode = "na";
     } else {
       mode = "checklist";
       const section = uxSection(input.prBody);
       if (section === null) {
         errors.push(
-          `This PR changes ${uiFiles.length} UI file(s) but the PR body has no "## UX review" section and no "UX: N/A (reason)" line. ` +
+          `This PR changes ${uiFiles.length} UI file(s) but the PR body has no "## UX review" section and no "UX: N/A (reason)" line that counts. ` +
             "Copy the section from .github/pull_request_template.md (checklist: docs/UX-PR-CHECKLIST.md).",
         );
       } else {
@@ -211,6 +245,12 @@ export function evaluateUxGate(input: UxGateInput): UxGateResult {
           if (!box) errors.push(`UX review: the "${item.key}" checkbox is missing.`);
           else if (!box.checked) errors.push(`UX review: "${item.key}" is not checked.`);
         }
+      }
+      if (refused !== null && errors.length > 0) {
+        errors.unshift(
+          `"UX: N/A (${refused})" does not count: the reason "${refused}" names the place of the change, not what the user sees. ` +
+            'Tick the "## UX review" checklist, or if nothing a user sees changes, say that, for example: UX: N/A (no visible change: refactor, same output).',
+        );
       }
     }
   }
@@ -237,7 +277,22 @@ export function evaluateUxGate(input: UxGateInput): UxGateResult {
   return { ok: errors.length === 0, uiFiles, mode, errors, emDashes, promptBars };
 }
 
-// ---------------------------------------------------------------- CLI (the only part that runs git)
+/** What the gate needs of a pull request, as the GitHub API returns it. */
+export interface Pull { number: number; state: string; body: string | null; base: { ref: string }; head: { sha: string }; stack?: { number: number } | null }
+
+/** PR `top` and every open PR below it in its stack, lowest first. One label on the top PR stands for the whole stack,
+ *  and each PR answers for its own changes: the top one's "N/A" says nothing about a screen changed below it. */
+export async function stackPulls(top: number, get: (path: string) => Promise<unknown>): Promise<Pull[]> {
+  const pull = await get(`pulls/${top}`) as Pull;
+  if (!pull.stack) return [pull];
+  const stack = await get(`stacks/${pull.stack.number}`) as { pull_requests: { number: number; state: string }[] };
+  const at = stack.pull_requests.findIndex((p) => p.number === top);
+  if (at < 0) throw new Error(`stack ${pull.stack.number} does not list #${top}`);
+  const below = stack.pull_requests.slice(0, at).filter((p) => p.state === "open");
+  return [...await Promise.all(below.map((p) => get(`pulls/${p.number}`) as Promise<Pull>)), pull];
+}
+
+// ---------------------------------------------------------------- CLI (the only part that runs git or the network)
 
 function git(args: string[]): string {
   const r = Bun.spawnSync(["git", "-c", "core.quotePath=false", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -250,14 +305,18 @@ function flag(args: readonly string[], name: string): string | undefined {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
-if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const base = flag(args, "--base") ?? process.env.BASE_SHA ?? "origin/master";
-  const head = flag(args, "--head") ?? process.env.HEAD_SHA ?? "HEAD";
-  const bodyFile = flag(args, "--body-file");
-  const prBody = bodyFile ? readFileSync(bodyFile, "utf8") : (process.env.PR_BODY ?? "");
-  const range = `${base}...${head}`;
+async function github(path: string): Promise<unknown> {
+  const repo = process.env.GITHUB_REPOSITORY ?? "mlcyclops/lucidagentide";
+  const r = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+    headers: { accept: "application/vnd.github+json", ...(process.env.GH_TOKEN ? { authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) },
+  });
+  if (!r.ok) throw new Error(`GitHub API ${path}: HTTP ${r.status}`);
+  return r.json();
+}
 
+/** Runs the gate on `base...head` with `prBody`, prints the outcome under `name`, and says whether it passed. */
+function check(name: string, base: string, head: string, prBody: string): boolean {
+  const range = `${base}...${head}`;
   const changedFiles = git(["diff", "--name-only", "--no-renames", range]).split("\n").filter((l) => l.trim() !== "");
   const uiChanged = changedFiles.filter(isUiPath);
   const addedLines = uiChanged.length > 0
@@ -268,14 +327,29 @@ if (import.meta.main) {
   const gha = process.env.GITHUB_ACTIONS === "true";
   if (gha) for (const hit of result.emDashes) console.log(`::error file=${hit.file},line=${hit.line}::em dash (U+2014) in an added UI line`);
 
-  if (result.mode === "skip") console.log("ux-pr-gate: no UI surface changed; checklist not required.");
-  else console.log(`ux-pr-gate: ${result.uiFiles.length} UI file(s) changed; ${result.mode === "na" ? "UX: N/A declared" : "UX review checklist evaluated"}.`);
-  if (result.promptBars.length) console.log(`ux-pr-gate: prompt-bar code changed (${result.promptBars.join("; ")}); the "Prompt bars:" line was evaluated.`);
+  if (result.mode === "skip") console.log(`${name}: no UI surface changed; checklist not required.`);
+  else console.log(`${name}: ${result.uiFiles.length} UI file(s) changed; ${result.mode === "na" ? "UX: N/A declared" : "UX review checklist evaluated"}.`);
+  if (result.promptBars.length) console.log(`${name}: prompt-bar code changed (${result.promptBars.join("; ")}); the "Prompt bars:" line was evaluated.`);
   if (result.ok) {
-    console.log("ux-pr-gate: pass.");
+    console.log(`${name}: pass.`);
   } else {
-    for (const e of result.errors) console.error(gha ? `::error::${e}` : `x ${e}`);
-    console.error(`ux-pr-gate: FAIL (${result.errors.length} problem(s)). See docs/UX-PR-CHECKLIST.md.`);
-    process.exit(1);
+    for (const e of result.errors) console.error(gha ? `::error::${name}: ${e}` : `x ${e}`);
+    console.error(`${name}: FAIL (${result.errors.length} problem(s)). See docs/UX-PR-CHECKLIST.md.`);
   }
+  return result.ok;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  let ok = true;
+  if (args.includes("--stack")) {
+    const top = Number(flag(args, "--stack"));
+    if (!Number.isInteger(top) || top <= 0) throw new Error("--stack needs a pull request number");
+    for (const p of await stackPulls(top, github)) ok = check(`ux-pr-gate #${p.number}`, `origin/${p.base.ref}`, p.head.sha, p.body ?? "") && ok;
+  } else {
+    const bodyFile = flag(args, "--body-file");
+    ok = check("ux-pr-gate", flag(args, "--base") ?? process.env.BASE_SHA ?? "origin/master", flag(args, "--head") ?? process.env.HEAD_SHA ?? "HEAD",
+      bodyFile ? readFileSync(bodyFile, "utf8") : (process.env.PR_BODY ?? ""));
+  }
+  if (!ok) process.exit(1);
 }
