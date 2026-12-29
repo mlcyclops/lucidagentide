@@ -24,7 +24,7 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::time::{Instant, timeout};
 
-use crate::internal::{self, CommandEvent, CommandMode, InternalCalls};
+use crate::internal::{self, CallError, CommandEvent, CommandMode, InternalCalls};
 use crate::log::log;
 
 /// The longest `reason` the event calls take, in UTF-16 units.
@@ -82,6 +82,8 @@ pub(crate) struct RequestHost {
     engine: Arc<SkillsHost>,
     /// How long this request has waited for block records.
     recording: Mutex<Duration>,
+    /// Why the engine could not be asked something the answer depends on.
+    unasked: OnceLock<String>,
 }
 
 impl RequestHost {
@@ -89,6 +91,21 @@ impl RequestHost {
         Self {
             engine,
             recording: Mutex::default(),
+            unasked: OnceLock::new(),
+        }
+    }
+
+    /// Why this request could not ask the engine for the installed skills, the names in use or whether a turn runs.
+    /// What the routes made of that is no answer to give: they changed nothing.
+    pub(crate) fn unasked(&self) -> Option<&str> {
+        self.unasked.get().map(String::as_str)
+    }
+
+    /// Keeps why `what` could not be asked. An engine that refused was asked.
+    fn note(&self, what: &str, failed: &CallError) {
+        log(format_args!("skills: {what} not known: {failed}"));
+        if let CallError::NotSent(why) | CallError::NoAnswer(why) = failed {
+            let _ = self.unasked.set(why.clone()); // the first reason stays
         }
     }
 }
@@ -202,9 +219,7 @@ impl lucid_skills::host::SkillsHost for RequestHost {
                 })
                 .collect(),
             Err(e) => {
-                log(format_args!(
-                    "skills: the installed ones are not known: {e}"
-                ));
+                self.note("the installed ones are", &e);
                 Vec::new()
             }
         }
@@ -213,7 +228,7 @@ impl lucid_skills::host::SkillsHost for RequestHost {
     fn skill_names(&self, workspace: &Path) -> Result<Vec<String>, String> {
         let names = SkillsHost::wait(self.engine.calls.skill_names(workspace));
         names.map_err(|e| {
-            log(format_args!("skills: the names in use are not known: {e}"));
+            self.note("the names in use are", &e);
             e.to_string()
         })
     }
@@ -224,6 +239,11 @@ impl lucid_skills::host::SkillsHost for RequestHost {
             .chat_status
             .get()
             .and_then(|ask| SkillsHost::wait(ask()));
+        if answer.is_none() {
+            let _ = self
+                .unasked
+                .set("it does not say whether a turn runs".to_owned());
+        }
         // No answer counts as a turn that runs.
         answer
             .filter(|(status, _)| *status == StatusCode::OK)

@@ -611,6 +611,35 @@ fn a_codify_result_shows_after_the_studio_closed() {
     assert_eq!(t.tone, ToastTone::Warn);
 }
 
+/// A draft that got no verdict says why, and is not called flagged: no scan has seen it.
+#[test]
+fn a_draft_that_got_no_answer_says_why() {
+    const DOWN: &str = r#"{"ok":false,"error":"the TypeScript engine is not running: it is starting","code":"engine_down"}"#;
+    for (answer, why) in [
+        (
+            Some(DOWN),
+            "the TypeScript engine is not running: it is starting",
+        ),
+        (
+            None,
+            "engine call failed: no fixture for /api/skill-studio/draft",
+        ),
+    ] {
+        let e = FakeEngine::standard();
+        if let Some(body) = answer {
+            e.on(Method::Post, "/api/skill-studio/draft", body);
+        }
+        let mut h = codify_pending(&e);
+        e.release();
+        h.run();
+        let t = last_toast(&h);
+        assert_eq!(
+            (t.title.as_str(), t.desc.as_str()),
+            ("Not saved: triage-ci", why)
+        );
+    }
+}
+
 #[test]
 fn engine_down_is_honest() {
     let e = FakeEngine::default();
@@ -772,6 +801,45 @@ fn evidence_studio_dark_wide() {
 #[test]
 fn evidence_studio_light_narrow() {
     modal_evidence("PLUGINS-443", "lucid-light", NARROW, "lucid-light-narrow");
+}
+
+/// A skill the engine marks `scanAgain` says why on its pill, and on its inspect card.
+#[test]
+fn a_verdict_that_does_not_count_asks_for_a_new_scan() {
+    const LISTED: &str = r#"{"ok":true,"data":[{"name":"release-notes","description":"Write release notes from merged PRs; use when cutting a release.","source":"native:project","root":"project","trust":"untrusted","invocation":"/skill:release-notes","removable":true,"enableable":true,"scanned":null,"scanAgain":true}]}"#;
+    const SEEN: &str = r##"{"ok":true,"data":{"ok":true,"name":"release-notes","root":"project","trust":"untrusted","body":"# Release notes","resources":[],"scanAgain":true}}"##;
+    let e = FakeEngine::standard();
+    e.inner
+        .lock()
+        .expect("lock")
+        .replies
+        .remove(&key(Method::Get, "/api/skills"));
+    e.on(Method::Get, "/api/skills", LISTED);
+    e.on(Method::Post, "/api/skills/inspect", SEEN);
+    let mut h = rig(e, "lucid-dark", WIDE);
+    let tip = "Has to be scanned again";
+    scroll_to(&mut h, "Inspect release-notes");
+    assert!(h.query_by_label_contains(tip).is_none());
+    h.get_by_label("untrusted").hover();
+    for _ in 0..4 {
+        h.step();
+    }
+    h.run();
+    assert!(h.query_by_label_contains(tip).is_some(), "on the pill");
+    h.snapshot_options(
+        "PLUGINS-422-scan-again-after-lucid-dark-wide",
+        &SnapshotOptions::new().output_path(evidence_dir()),
+    );
+    h.get_by_label("Inspect release-notes").click();
+    h.run();
+    assert!(
+        h.query_all_by_label_contains(tip).next().is_some(),
+        "on the card"
+    );
+    h.snapshot_options(
+        "PLUGINS-431-scan-again-after-lucid-dark-wide",
+        &SnapshotOptions::new().output_path(evidence_dir()),
+    );
 }
 
 #[test]

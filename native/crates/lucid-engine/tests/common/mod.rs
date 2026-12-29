@@ -538,6 +538,17 @@ pub(crate) fn api_routes() -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// Signs `input.text` with the Ed25519 test key of `desktop/fixtures/skill_manifest_v1.json` and gives the signature
+/// and that key as a list of trusted keys.
+pub(crate) const SIGN: &str = r#"
+const { createPrivateKey, sign } = require("node:crypto");
+const { text } = await Bun.stdin.json();
+const [key] = (await Bun.file("desktop/fixtures/skill_manifest_v1.json").json()).examples;
+const secret = createPrivateKey({ key: Buffer.from(key.privateKeyPkcs8, "base64"), type: "pkcs8", format: "der" });
+console.log(JSON.stringify({ signature: sign(null, Buffer.from(text), secret).toString("base64"),
+  keys: JSON.stringify([{ id: key.keyId, spki: key.publicKeySpki }]) }));
+"#;
+
 /// Runs `script` in bun with `input` as JSON on its standard input and gives the JSON it prints.
 pub(crate) fn bun(script: &str, input: &serde_json::Value) -> serde_json::Value {
     use std::io::Write as _;
