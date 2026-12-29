@@ -49,7 +49,7 @@ const state = (): string => {
   }));
 };
 
-interface Row { name: string; root: string; trust: string }
+interface Row { name: string; root: string; trust: string; scanAgain?: boolean }
 interface Imported { results: { ok: boolean; blocked?: boolean }[] }
 interface Command { name: string }
 interface Security { live: { quarantined: { tool: string }[] } }
@@ -140,6 +140,7 @@ await L.run(async () => {
   check("the switch restarted the agent", starts().length > before, [before, starts().length]);
   check("and the new one is not given the skill that was turned off", !has(given(), "lucid-sketch") && has(given(), "comparison-report"), given());
   check("the engine read the switches and wrote no file of the group", state() === written && readFileSync(switches, "utf8") === `${JSON.stringify(SWITCH_OFF)}\n` && stored.includes("lucid-sketch"));
+  check("and no lock lies in the workspace", !existsSync(join(ws, ".omp", "locks")) && readdirSync(join(home, ".omp", "locks")).some((f) => f.startsWith("skills-write-")));
   for (const path of ["/api/skills", "/api/usercommand"]) {
     const direct = await L.direct(path);
     check(`the engine itself refuses ${path}`, direct.status === 409 && (await direct.text()).includes('"not_owner"'));
@@ -156,6 +157,9 @@ await L.run(async () => {
   const theirs = await reply<{ ok: boolean }>("/api/usercommand", "POST", { command: { ...DRAFTED, name: "theirs" } });
   await reply("/api/skills", "POST", { overrides: {} });
   check("and writes them", theirs.by === "typescript" && theirs.data.ok && existsSync(join(commands, "theirs.json")) && readFileSync(switches, "utf8") === "{}\n", theirs);
+  const theirImport = await reply<Imported>("/api/skills/import", "POST", { files: [{ name: "theirs.md", content: skill("theirs") }] });
+  const theirScan = await reply<{ trust: string }>("/api/skills/rescan", "POST", { name: "seed" });
+  check("and imports and scans", theirImport.by === "typescript" && theirImport.data.results[0]?.ok && theirScan.by === "typescript" && theirScan.data.trust === "trusted", [theirImport, theirScan]);
 
   console.log("\nand back");
   await L.stop(door);
@@ -164,5 +168,12 @@ await L.run(async () => {
   check("the front door reads what the engine wrote", again.by === "rust" && again.names.includes("theirs") && again.names.includes("keep"), again);
   const same = await reply<{ changed: boolean }>("/api/skills", "POST", { overrides: {} });
   check("and its switches", same.by === "rust" && !same.data.changed, same);
+  const after = await listed();
+  const seed = after.rows.find((r) => r.name === "seed");
+  check("and its skills", after.by === "rust" && after.names.includes("theirs"), after.names);
+  check("its verdict names no content, so the skill has to be scanned again", seed?.trust === "untrusted" && seed.scanAgain === true, seed);
+  await reply("/api/skills/rescan", "POST", { name: "seed" });
+  const scanned = (await listed()).rows.find((r) => r.name === "seed");
+  check("and counts after that", scanned?.trust === "trusted" && scanned.scanAgain === undefined, scanned);
   await L.stop(door);
 });

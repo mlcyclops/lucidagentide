@@ -107,8 +107,9 @@ UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and 
 `center` and stay with the TypeScript engine.
 
 Every front door on a data folder may own the group at once: each write of it (the switches, a skill's folder, a
-command, a line of the scan ledger, a version in the publish folder) is made under the lock `skills-write` beside what
-it changes, so the writes of several front doors take turns (`tests/owner_switch.rs` shows it with two processes).
+command, a line of the scan ledger, a version in the publish folder) is made under a write lock in `~/.omp/locks`, one
+per folder written to (`docs/parity/common-lock.md`), so the writes of several front doors take turns
+(`tests/owner_switch.rs` shows it with two processes).
 One that starts while a TypeScript engine of somebody else runs leaves the group to its own engine for that run. In
 the other order, a TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on
 the folder does not start: its message says to quit every LUCID that uses the folder.
@@ -144,7 +145,7 @@ Differences from the TypeScript engine, beside those in the `PORTING.md` of `luc
   scans.
 - Settings that are damaged and have no copy answer `internal error`; the TypeScript engine goes on with defaults.
 - A TypeScript engine on another data folder, such as the Electron app's, writes the files under `~/.omp` and in a
-  workspace's `.omp` without the lock `skills-write`, as two such engines do among themselves.
+  workspace's `.omp` without the write locks, as two such engines do among themselves.
 
 What goes on in the TypeScript engine while it does not own the group:
 
@@ -157,14 +158,17 @@ What goes on in the TypeScript engine while it does not own the group:
 Way back: `--owners` with `{"skills": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
 running front door, with the line `owners` on standard input. Each engine reads the files the other wrote. The Rust app
 passes no owners file: there `LUCID_ENGINE_DIRECT=1` starts the engine without the front door, which then owns
-everything.
+everything. One thing does not carry over to this program: a `trusted` verdict that the TypeScript engine wrote to the
+scan ledger names no content. The skill is listed `untrusted` here, with `scanAgain`, until it is scanned again.
 
 Beside a second LUCID the way back does not happen: while another front door has the group, the TypeScript engine does
 not start with it. A running front door then goes on with the last owners that worked. At its start it falls back to
 the built-in table after two tries. An older release of the Rust app that starts while this one runs on the folder ends
 with a message and does not start: its engine finds a group in use that this program holds.
 
-`bun native/crates/lucid-engine/tests/real_skills.ts` (its first lines say how) shows all of this with the real engine.
+`bun native/crates/lucid-engine/tests/real_skills.ts` (its first lines say how) shows the routes, what the TypeScript
+engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
+`LUCID_ENGINE_DIRECT`.
 
 ## The group `incidents`
 

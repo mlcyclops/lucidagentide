@@ -29,6 +29,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::Told;
 use lucid_policy::incident_report::{IncidentInput, IncidentKind, IncidentOutcome};
 use lucid_policy::incident_store::{INCIDENT_KEEP, list_incidents, record_incident};
+use lucid_skills::lock::Locks;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpListener;
@@ -77,6 +78,7 @@ const calls = {
     if (workspace.endsWith("huge")) return Array(5000).fill({ ...one, description: "x".repeat(1000) });
     return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
   },
+  skillNames: async () => ["one"],
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
@@ -1082,13 +1084,17 @@ async fn two_front_doors_own_skills_together_and_each_write_waits_for_the_others
     // Beside `~/.omp/lucid-gui.json` when nothing names a settings file, wherever the settings are.
     let switches = in_home.join("lucid-skill-enabled.json");
     let installed = in_ws.join("skills/notes/SKILL.md");
-    let published = in_home.join("skill-registry/a/1.0.0/SKILL.md");
+    let registry = in_home.join("skill-registry");
+    let published = registry.join("a/1.0.0/SKILL.md");
+    let drafted = in_ws.join("skills/plan/SKILL.md");
+    let plan = r#"{"candidate":{"name":"plan","description":"d","body":"Plan it."}}"#;
     let off = r#"{"overrides":{"builtin:lucid-sketch":false}}"#;
     let draft =
         r#"{"command":{"name":"retro","description":"d","body":"Look back.","mode":"send"}}"#;
     let (a, retro) = (r#"{"name":"a"}"#, r#"{"name":"retro"}"#);
     // Path, body, the folder whose lock the write takes, the file it changes and whether that file is there after it.
-    let writes: [(&str, &str, &Path, &Path, bool); 8] = [
+    let writes: [(&str, &str, &Path, &Path, bool); 9] = [
+        ("/api/skill-studio/draft", plan, &in_ws, &drafted, true),
         ("/api/skills", off, &in_home, &switches, true),
         ("/api/skills/import", IMPORT, &in_ws, &skill, true),
         ("/api/usercommand", draft, &in_ws, &command, true),
@@ -1101,14 +1107,12 @@ async fn two_front_doors_own_skills_together_and_each_write_waits_for_the_others
             true,
         ),
         ("/api/skills/rescan", a, &in_home, &ledger, true),
-        ("/api/skills/publish", a, &in_home, &published, true),
+        ("/api/skills/publish", a, &registry, &published, true),
         ("/api/skills/remove", a, &in_ws, &skill, false),
     ];
+    let locks = Locks::of_home(&data.0.join("home"));
     for (i, (path, body, folder, file, there)) in writes.into_iter().enumerate() {
-        std::fs::create_dir_all(folder).expect("made");
-        let other = group_lock(folder, "skills-write", Duration::ZERO)
-            .expect("a lock file")
-            .expect("free");
+        let other = locks.writer(folder, Duration::ZERO).expect("free");
         let front = &fronts[i % 2];
         let mut client = connect_when_up(front.addr).await;
         client.send(post(front, path, body)).await;
