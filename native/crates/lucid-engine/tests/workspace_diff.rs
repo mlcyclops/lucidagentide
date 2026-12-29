@@ -5,7 +5,7 @@
 //! environment. The TypeScript is bundled into one file in each case's engine folder, so that both sides have the same
 //! checkout or install folder. No installed packages are needed.
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,8 +16,11 @@ use lucid_engine::workspace::{Workspace, settings_file};
 const SCRIPT: &str = r#"
 Bun.plugin({ name: "stubs", setup(b) { b.module("@oh-my-pi/pi-wire", () => ({ exports: { DEFAULT_RELAY_URL: "" }, loader: "object" })); } });
 const { currentWorkspace } = await import(process.argv[2]);
+const { isAbsolute, resolve } = await import("node:path");
 let out;
 try { out = currentWorkspace(); } catch { out = null; }
+// A relative workspace is one of the working folder.
+if (out !== null && !isAbsolute(out)) out = resolve(out);
 process.stdout.write(JSON.stringify(out));
 process.exit(0);
 "#;
@@ -205,9 +208,6 @@ impl Scratch {
             std::env::temp_dir().join(format!("lucid-workspace-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("folder");
-        // Bun gives a module's folder with its links resolved. Windows: that form is not one bun takes.
-        #[cfg(unix)]
-        let dir = fs::canonicalize(dir).expect("real");
         Self(dir)
     }
 }
@@ -270,7 +270,7 @@ fn bundle(out: &Path) -> PathBuf {
     file
 }
 
-fn typescript(root: &Path, script: &Path, env: &[(&str, String)]) -> Option<PathBuf> {
+fn typescript(root: &Path, script: &Path, env: &[(&str, OsString)]) -> Option<PathBuf> {
     let keep = ["PATH", "SystemRoot", "TEMP", "TMP"];
     let ran = Command::new("bun")
         .arg("--no-install")
@@ -281,17 +281,16 @@ fn typescript(root: &Path, script: &Path, env: &[(&str, String)]) -> Option<Path
         .envs(keep.iter().filter_map(|k| Some((*k, std::env::var_os(k)?))))
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
-        .envs(env.iter().map(|(k, v)| (*k, OsStr::new(v))))
+        .envs(env.iter().map(|(k, v)| (*k, v)))
         .output()
         .expect("bun is on PATH");
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{said}");
     let answer: Option<String> = serde_json::from_slice(&ran.stdout).expect("JSON");
-    // A relative workspace is one of the engine's folder.
-    answer.map(|w| root.join("engine").join(w))
+    answer.map(PathBuf::from)
 }
 
-fn rust(root: &Path, env: &[(&str, String)]) -> Workspace {
+fn rust(root: &Path, env: &[(&str, OsString)]) -> Workspace {
     let (home, folder) = (root.join("home"), root.join("engine"));
     let settings = settings_file(&home, &folder, |name| {
         env.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone())
@@ -308,7 +307,11 @@ fn the_current_workspace_is_the_one_of_the_typescript() {
     for case in CASES {
         let name = case.name;
         let root = scratch.0.join(name);
-        let env: Vec<(&str, String)> = case.env.iter().map(|(k, v)| (*k, at(v, &root))).collect();
+        let env: Vec<(&str, OsString)> = case
+            .env
+            .iter()
+            .map(|(k, v)| (*k, at(v, &root).into()))
+            .collect();
         lay_out(&root, case, &bundle);
         let expected = typescript(&root, &script, &env);
 
@@ -327,6 +330,96 @@ fn the_current_workspace_is_the_one_of_the_typescript() {
         if let Some(w) = expected {
             assert!(w.exists(), "{name}: not made");
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_folder_reached_through_a_link_is_the_one_behind_it() {
+    let scratch = Scratch::new("link");
+    let root = &scratch.0;
+    let bundle = bundle(root);
+    let script = root.join("run.mjs");
+    fs::write(&script, SCRIPT).expect("written");
+    for dir in ["home", "checkout/desktop", "checkout/.git"] {
+        fs::create_dir_all(root.join(dir)).expect("folder");
+    }
+    fs::copy(bundle, root.join("checkout/desktop/workspace.js")).expect("copied");
+    std::os::unix::fs::symlink(root.join("checkout"), root.join("engine")).expect("linked");
+
+    let workspace = rust(root, &[]);
+    let expected = typescript(root, &script, &[]);
+    assert_eq!(
+        expected,
+        Some(fs::canonicalize(root.join("checkout")).expect("real"))
+    );
+    assert_eq!(workspace.existing(), expected);
+    assert_eq!(workspace.current().ok(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_read_as_bun_reads_it() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let scratch = Scratch::new("bytes");
+    let bundle = bundle(&scratch.0);
+    let script = scratch.0.join("run.mjs");
+    fs::write(&script, SCRIPT).expect("written");
+    for (variable, name, file) in [
+        (DATA, &b"d\xff"[..], "d\u{fffd}/lucid-gui.json"),
+        (SEAM, &b"s\xff.json"[..], "s\u{fffd}.json"),
+    ] {
+        let root = scratch.0.join(variable);
+        let mut value = root.clone().into_os_string().into_vec();
+        value.push(b'/');
+        value.extend_from_slice(name);
+        let env = [(variable, OsString::from_vec(value))];
+        lay_out(
+            &root,
+            &case(variable, &[], &[A, B, (LEGACY, IN_A)]),
+            &bundle,
+        );
+        fs::create_dir_all(root.join(file).parent().expect("parent")).expect("folder");
+        fs::write(root.join(file), at(IN_B.expect("text"), &root)).expect("file");
+        let workspace = rust(&root, &env);
+        assert_eq!(workspace.current().ok(), Some(root.join("b")), "{variable}");
+        assert_eq!(
+            typescript(&root, &script, &env),
+            Some(root.join("b")),
+            "{variable}"
+        );
+    }
+}
+
+/// A stated difference (`PORTING.md`): after a good read the copy read last counts while the file is damaged.
+#[test]
+fn after_a_good_read_a_damaged_file_counts_as_the_copy_read_last() {
+    let scratch = Scratch::new("last");
+    let bundle = bundle(&scratch.0);
+    let script = scratch.0.join("run.mjs");
+    fs::write(&script, SCRIPT).expect("written");
+    let with_copy: &[Entry] = &[A, B, (LEGACY, IN_A), ("home/.omp/lucid-gui.json.bak", IN_B)];
+    for (name, put, theirs) in [
+        ("with-copy", with_copy, "b"),
+        (
+            "without-copy",
+            &[A, (LEGACY, IN_A)][..],
+            "home/.omp/lucid-workspaces/default",
+        ),
+    ] {
+        let root = scratch.0.join(name);
+        lay_out(&root, &case(name, &[], put), &bundle);
+        let workspace = rust(&root, &[]);
+        assert_eq!(workspace.current().ok(), Some(root.join("a")), "{name}");
+        fs::write(root.join(LEGACY), "{").expect("damaged");
+        assert_eq!(workspace.existing(), Some(root.join("a")), "{name}");
+        assert_eq!(workspace.current().ok(), Some(root.join("a")), "{name}");
+        assert_eq!(
+            typescript(&root, &script, &[]),
+            Some(root.join(theirs)),
+            "{name}"
+        );
     }
 }
 

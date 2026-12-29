@@ -81,8 +81,10 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A transcript line over 64 MiB is left out.
 - Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
   rename.
-- The workspace is read without repairing: a damaged settings file without a copy is refused (`reports` passes the
-  request on). The file is not copied out of `~/.omp` here; the app and the TypeScript engine do that at start.
+- The workspace is read without repairing. At the first read a damaged settings file counts as its `.bak`, and without
+  one is refused (`reports` passes the request on). After a good read the copy read last counts while the file is
+  damaged, where the TypeScript engine takes `.bak`, or without one the default workspace. The file is not copied out of
+  `~/.omp` here; the app and the TypeScript engine do that at start.
 
 ## Comparing before a switch
 

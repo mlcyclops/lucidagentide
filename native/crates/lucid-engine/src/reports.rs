@@ -13,6 +13,7 @@
 //! - A request without the UI token, which the engine refuses or lets in with a token of its own.
 //! - When the settings cannot be read, or the default workspace does not exist yet: the engine makes it.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use hyper::body::Bytes;
@@ -42,14 +43,15 @@ pub struct Config {
 }
 
 impl Config {
-    /// The settings file is the one [`settings_file`] gives for `env`.
+    /// The settings file is the one [`settings_file`] gives for `env`, which reads a variable that is not UTF-8 as
+    /// [`OsString::to_string_lossy`](std::ffi::OsStr::to_string_lossy) does.
     pub fn new(
         home: PathBuf,
         folder: PathBuf,
         env: impl Fn(&str) -> Option<String>,
         ui_token: String,
     ) -> Self {
-        let settings = settings_file(&home, &folder, env);
+        let settings = settings_file(&home, &folder, |name| env(name).map(OsString::from));
         Self {
             home,
             folder,

@@ -4,10 +4,12 @@
 //! The current workspace, the folder the agent works in: `currentWorkspace()` of `desktop/workspace.ts`, from the
 //! settings file that `desktop/settings_store.ts` uses.
 //!
-//! The settings are only read: a damaged file without a copy is refused, its owner repairs it. Nor is the file copied
-//! out of `~/.omp` here (`migrateLegacySettings`), which the app and the TypeScript engine do when they start.
+//! The settings are only read, their owner repairs a damaged file. Until then the copy read last counts, at the first
+//! read the file's `.bak`, and without one the read is refused. Nor is the file copied out of `~/.omp` here
+//! (`migrateLegacySettings`), which the app and the TypeScript engine do when they start.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +18,7 @@ use lucid_settings::FileError;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
+use lucid_workspace::agent_folder::real_path;
 use serde_json::Value;
 
 use crate::log::log;
@@ -27,12 +30,18 @@ const DATA_ROOT: &str = "LUCID_DATA_ROOT";
 
 /// `settingsFile()`: the file `LUCID_GUI_SETTINGS_FILE` names, else `lucid-gui.json` in the engine data root
 /// (`LUCID_DATA_ROOT`, when it is absolute and outside `~/.omp`), else `~/.omp/lucid-gui.json`. `folder` is the
-/// TypeScript engine's, its working folder, from which a relative name is read.
-pub fn settings_file(home: &Path, folder: &Path, env: impl Fn(&str) -> Option<String>) -> PathBuf {
-    if let Some(file) = env(SETTINGS_FILE).filter(|f| !f.is_empty()) {
+/// TypeScript engine's, its working folder, from which a relative name is read. A variable is read as the TypeScript
+/// reads it: bytes that are not UTF-8 become U+FFFD.
+pub fn settings_file(
+    home: &Path,
+    folder: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> PathBuf {
+    let text = |name| env(name).map(|v| v.to_string_lossy().into_owned());
+    if let Some(file) = text(SETTINGS_FILE).filter(|f| !f.is_empty()) {
         return folder.join(file);
     }
-    let root = env(DATA_ROOT).unwrap_or_default();
+    let root = text(DATA_ROOT).unwrap_or_default();
     engine_data_root(Some(&root), home.to_str())
         .unwrap_or_else(|| home.join(".omp"))
         .join("lucid-gui.json")
@@ -50,8 +59,13 @@ pub struct Workspace {
 
 impl Workspace {
     /// `folder` is the checkout or install folder of the TypeScript engine, `settings` what [`settings_file`] gives.
-    /// Reads nothing yet.
+    /// Reads no file yet.
     pub fn new(home: PathBuf, folder: PathBuf, settings: PathBuf) -> Self {
+        // With its links resolved, as the TypeScript engine knows its own folder; as given when that cannot be told.
+        let folder = folder
+            .to_str()
+            .and_then(|f| real_path(f).ok())
+            .map_or(folder, PathBuf::from);
         Self {
             home,
             folder,
