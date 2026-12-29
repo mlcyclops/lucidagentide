@@ -6,8 +6,8 @@ Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
            ./install.sh --remove takes both away. You can also start ./lucid-app right here. If you move the
            installed folder, the menu entry points to nothing: run install.sh again instead.
-           It needs glibc 2.35 or newer and what a desktop has: on Debian and Ubuntu libxkbcommon-x11-0,
-           libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
+           It needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) and what a desktop has: on Debian
+           and Ubuntu libxkbcommon-x11-0, libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
            Install bubblewrap for the sandbox: without it the commands of the agent run without one.
            Web pages will need WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora),
            webkit2gtk-4.1 (Arch). Everything else works without it.

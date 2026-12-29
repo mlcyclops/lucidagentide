@@ -4,14 +4,16 @@ name: Rust app
 # native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
 # too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
-# The gate is Linux x64 and macOS arm64, all on self-hosted runners.
+# The gate is Linux x64 and macOS arm64. Every job here runs on a self-hosted runner.
 # The repo is public, so fork pull requests never run here: every job checks that the head repo is this
 # repo before it takes a runner.
 #
 # Windows is no part of pull request and staging runs. It is tested on a contributor's machines, which
 # report the commit status `windows-x64 (emertins PC)`. Where the behavior on Windows is the point, start
 # the Windows row by hand: `git push origin HEAD:refs/heads/windows/<name>`, and delete the branch after.
-# (workflow_dispatch would need this file on the default branch.)
+# (workflow_dispatch would need this file on the default branch.) The row runs on our Windows runner and waits
+# until that runner is online. The machine stays between runs: the runner has a cargo folder of its own,
+# the checkout empties the work folder, and the last step deletes the build.
 #
 # Nothing runs on a pull request until it carries the label ci-batch. Then it runs the tests of the crates it
 # changes and of their dependents (`cargo xtask affected`, rules in native/xtask/src/affected.rs), and nothing in
@@ -73,7 +75,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(startsWith(github.ref, 'refs/heads/windows/')
-          && '[{"name": "windows-x64", "runs-on": "windows-latest", "timeout": 120}]'
+          && '[{"name": "windows-x64", "runs-on": ["self-hosted", "windows", "r630-win"], "timeout": 120}]'
           || '[{"name": "linux-x64", "runs-on": ["self-hosted", "Linux", "X64"]},
           {"name": "macos-arm64", "runs-on": ["self-hosted", "macOS", "ARM64"]}]') }}
     steps:
@@ -83,7 +85,8 @@ jobs:
           # The pull request's merge commit and its parents: HEAD^1 is the target branch.
           fetch-depth: 2
       # The two Mac runners are one user on one machine and shared a cargo folder: one job's clean-up
-      # removed sources the other was compiling. Each runner gets its own, beside its work folder.
+      # removed sources the other was compiling. Each runner gets its own, beside its work folder. The Windows
+      # runner sets its own.
       - name: own CARGO_HOME (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -102,11 +105,11 @@ jobs:
         run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
       # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
       # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
-      # Not on the Mac: its registry stays on disk, and the cache saved it half a minute of compiling
-      # for an upload as long.
+      # Not on the Mac or Windows: those machines stay, and their registry with them. On the Mac the cache saved
+      # half a minute of compiling for an upload as long; a Windows run is on windows/**, which writes none.
       # cache-bin off: on a persistent runner rust-cache deletes the image's rustup from CARGO_HOME/bin.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.os != 'macOS' && steps.tests.outputs.scope != 'none'
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
         with:
           workspaces: native
           cache-bin: false
@@ -117,6 +120,13 @@ jobs:
         if: steps.tests.outputs.scope != 'none'
         with:
           bun-version: "1.4.4" # desktop/build/fetch-runtimes.ts BUN_VERSION
+      # crates/lucid-base/tests/common_lock.rs runs Node against the Rust lock too where it finds one, and leaves
+      # it out without saying so where it does not (docs/parity/common-lock.md, "Tested on"). The Windows runner
+      # has no Node of its own.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: runner.os == 'Windows' && steps.tests.outputs.scope != 'none'
+        with:
+          node-version: 22
       # Not on Windows: cargo passes every file in one command line, longer than Windows allows.
       - name: fmt
         if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
@@ -213,6 +223,10 @@ jobs:
         if: steps.tests.outputs.smoke != 'false'
         shell: bash
         run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
+      - name: delete the build (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: rm -rf target lucid-scanner/target
 
   deny:
     name: cargo-deny
