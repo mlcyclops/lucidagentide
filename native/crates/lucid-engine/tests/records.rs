@@ -38,14 +38,24 @@ struct Seen {
     mute: AtomicBool,
     /// As many of the next connections are closed at the health question, before anything is sent on them.
     refused: AtomicUsize,
+    /// As many of the next connections stay open and say nothing to the health question.
+    silent: AtomicUsize,
+}
+
+/// One of `left`, which only this takes from.
+fn takes_one(left: &AtomicUsize) -> bool {
+    left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
 }
 
 async fn serve(seen: Arc<Seen>, mut c: Conn, who: Identity) {
-    // The test that refuses makes one call at a time.
-    if seen.refused.load(Ordering::SeqCst) > 0 {
-        seen.refused.fetch_sub(1, Ordering::SeqCst);
+    if takes_one(&seen.refused) {
         let _ = c.head().await;
         return;
+    }
+    if takes_one(&seen.silent) {
+        let _ = c.head().await;
+        std::future::pending::<()>().await;
     }
     if !prove(&mut c, &who).await {
         return;
@@ -223,6 +233,29 @@ async fn a_record_that_an_engine_which_is_up_did_not_get_stays_in_front() {
 }
 
 #[tokio::test]
+async fn records_of_a_burst_keep_their_order() {
+    let stand = Stand::new();
+    stand.come_up();
+    // The first one does not get through at once, the second would.
+    stand.seen.refused.store(1, Ordering::SeqCst);
+    tokio::join!(stand.record("first"), stand.record("second"));
+    stand.until_arrived(2).await;
+    assert_eq!(stand.reasons(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_record_to_an_engine_that_is_silent_before_it_proves_itself_is_kept() {
+    let stand = Stand::new();
+    stand.come_up();
+    stand.seen.silent.store(1, Ordering::SeqCst);
+    // It never went out, so it goes again.
+    stand.record("waited").await;
+    stand.until_arrived(1).await;
+    sleep(PAST_A_PAUSE).await;
+    assert_eq!(stand.reasons(), ["waited"]);
+}
+
+#[tokio::test]
 async fn a_full_queue_loses_the_oldest() {
     let stand = Stand::new();
     for n in 0..201 {
@@ -242,8 +275,12 @@ async fn a_caller_that_stops_waiting_does_not_lose_the_record() {
     let record = stand
         .calls
         .record_reachout(ReachoutKind::ReportFetch, "given up");
-    let waited = tokio::time::timeout(Duration::ZERO, record).await;
-    assert!(waited.is_err(), "{waited:?}");
+    // Asked once, so that it is queued, and then dropped.
+    tokio::select! {
+        biased;
+        sent = record => panic!("answered at once: {sent:?}"),
+        () = std::future::ready(()) => {}
+    }
     stand.until_arrived(1).await;
     assert_eq!(stand.reasons(), ["given up"]);
 }
@@ -278,13 +315,24 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, fetch(req) {
 } });
 "#;
 
-    /// `POST /api/usercommand` with a draft that is none: the group writes down that it was refused.
-    async fn refused_draft(addr: SocketAddr) -> (u16, String) {
+    async fn post(addr: SocketAddr, path: &str, body: &str) -> (u16, String) {
+        let length = body.len();
         let request = format!(
-            "POST /api/usercommand HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {UI}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {UI}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
         );
         let (code, _, body) = connect_when_up(addr).await.ask(request).await;
         (code, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// `POST /api/usercommand` with a draft that is none: the group writes down that it was refused.
+    async fn refused_draft(addr: SocketAddr) -> (u16, String) {
+        post(addr, "/api/usercommand", "{}").await
+    }
+
+    /// An import of a file with a character without width, which the gate refuses: the group records a block.
+    async fn refused_import(addr: SocketAddr) -> (u16, String) {
+        let files = json!({ "files": [{ "name": "bad.md", "content": "x\u{200b}" }] });
+        post(addr, "/api/skills/import", &files.to_string()).await
     }
 
     #[tokio::test]
@@ -307,6 +355,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, fetch(req) {
             .env("LUCID_ENGINE_HANDOFF", "stdin")
             .env("LUCID_DATA_ROOT", data)
             .env("LUCID_GUI_SETTINGS_FILE", data.join("gui.json"))
+            .env("LUCID_SCANNER_DIR", repo().join("scanner-sidecar"))
             .env("HOME", data)
             .stdin(Stdio::piped())
             .stderr(std::fs::File::create(&log).expect("a file"))
@@ -336,19 +385,22 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, fetch(req) {
             let (code, body) = refused_draft(addr).await;
             assert_eq!(code, 200, "{body}");
         }
+        let (code, body) = refused_import(addr).await;
+        assert_eq!(code, 200, "{body}");
         let pid = program.id().and_then(|id| Pid::from_raw(id.cast_signed()));
         kill_process(pid.expect("it runs"), Signal::TERM).expect("told to end");
         let ended = soon("the end", program.wait()).await.expect("it ends");
         assert!(ended.success(), "{ended}");
         let said = said();
-        assert!(
-            said.contains("200 records for the TypeScript engine were not sent"),
-            "{said}"
-        );
-        assert!(
-            said.contains("1 older records for the TypeScript engine were dropped"),
-            "{said}"
-        );
+        // Each is in the log as it is kept, so a program that is killed leaves a trace.
+        for kept in [
+            "a command event waits for the TypeScript engine",
+            "a block of skill_import waits for the TypeScript engine",
+            "200 records for the TypeScript engine were not sent",
+            "2 older records for the TypeScript engine were dropped",
+        ] {
+            assert!(said.contains(kept), "{kept}: {said}");
+        }
         assert!(!said.contains("command_rejected"), "{said}");
     }
 }
