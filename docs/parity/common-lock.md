@@ -9,7 +9,8 @@ stand for during its whole run: `lane-holders` in the data folder (its agents th
 takes none back from a holder and starts none, and asks again every 2 s, so it has them once the other LUCID has closed.
 A change of `controller-pairings.json` or `controller-lanes.json` is made under `locks/<file name>.lock`, held for that
 one change. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
-it owns, and the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
+it owns, shared for the groups that several of them own together, and `owner-switch` while it takes or gives those
+locks; the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
 `desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
@@ -21,8 +22,8 @@ and they get two kinds of lock.
 |---|---|---|
 | Question | Is an app already open on this data folder? | May this process write this group of files? |
 | File | `<data folder>/lucid-app.lock` | `<folder of the files>/locks/<group>.lock` |
-| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run (a TypeScript engine holds `engine-<port>`, or `alone-<n>` without a start line, instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
-| Second one | hands over its arguments and quits | gets nothing and does not write |
+| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run, and every one that does for a shared group (a TypeScript engine holds `engine-<port>`, or `alone-<n>` without a start line, instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
+| Second one | hands over its arguments and quits | gets nothing and does not write; a second Rust engine shares a shared group |
 
 A table decides which engine owns a group. The lock does not replace the table; it catches the case where two processes
 both believe they own a group, for example after an update that moved a group while an old engine was still running.
@@ -69,6 +70,12 @@ therefore try again and report an error only when it comes back for a quarter of
 Rust must not lock the whole file on Windows, as `File::try_lock` of std does. A Windows lock also stops others from
 reading, and SQLite reads the start of the file before it asks for its lock.
 
+A group that several processes write safely together is held shared (`group_lock_shared`): a `fcntl` read lock on all
+bytes, on Windows `LockFileEx` without `LOCKFILE_EXCLUSIVE_LOCK` on the same bytes. Any number of processes hold it at
+once, and while one does, every try for the group alone is refused, SQLite's `BEGIN EXCLUSIVE` too. Only the Rust side
+takes shared locks. On Linux and macOS a process holds each file once, so a lock it has is never changed from shared to
+alone.
+
 Electron needs no new native module: 44.5.1, the version in `desktop/package.json`, brings Node 24.21 with `node:sqlite`.
 Other ways were ruled out. `flock` cannot be called from Node. A lock file that holds a process id needs cleaning up.
 Socket names that vanish with their process exist on Linux but not on macOS.
@@ -114,6 +121,7 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 | Crash, `kill -9` | The app lock is free at once. The next start replaces the old address. Engines have their group locks, from step 5 below on. |
 | Stale lock | Does not exist. The files stay on disk and mean nothing by themselves. |
 | Two starts at the same moment | One wins, the other hands over. If both refuse each other, both try again after a random pause. |
+| A second `lucid-engine-rs` on the folder | It shares the groups that are shared; any other group with files stays with one ([README.md](README.md)). |
 | Suspended or hanging holder | It keeps the lock. The second start gives up when its time is up and does not take over. When the holder is ended, a waiting start wins. |
 | Copied data folder | The copy has its own lock and starts free. The copied address is deleted by the first start there. |
 | Folder renamed or replaced while held | Not supported: do it with every LUCID app closed. An app that ends deletes only the address it wrote itself. |

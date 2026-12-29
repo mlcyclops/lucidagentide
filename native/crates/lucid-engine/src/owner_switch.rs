@@ -8,20 +8,22 @@
 //! moment do two programs own a group. What a client asks for in between is refused, and it is told so.
 //!
 //! A lock is for the state files of a group. A group without any is this program's without a lock, so other LUCIDs on the
-//! data folder answer its routes as well.
+//! data folder answer its routes as well. A group whose files stay sound when several processes write them is locked
+//! shared, so every front door on the folder may own it; the lock of any other group belongs to one of them.
 //!
 //! The whole engine ends, whichever group moves, and its other work with it. So a wish waits until the engine is not busy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lucid_base::common_lock::{FileLock, group_lock, shut_group_file};
+use lucid_base::common_lock::{FileLock, group_lock, group_lock_shared, shut_group_file};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::log::{log, tell};
-use crate::owners::{Owner, OwnerTable};
+use crate::owners::{Group, Owner, OwnerTable};
 
 /// Between two questions to an engine that is busy.
 const BUSY_AGAIN: Duration = Duration::from_millis(500);
@@ -34,6 +36,25 @@ const SHUT_EVERY: Duration = Duration::from_secs(5);
 
 /// Another program that only looks whether a lock is free holds it for no longer.
 const MOMENT: Duration = Duration::from_millis(250);
+
+/// The groups that every front door on a data folder may own at once, because their files stay sound when several
+/// processes write them (`docs/parity/README.md`, "While both engines run"). All others belong to one at a time.
+const SHARED: &[&str] = &["usage", "incidents"];
+
+/// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
+/// next one that finds a group shared knows that its holder has looked for TypeScript engines.
+const SWITCH: &str = "owner-switch";
+
+/// How long another front door may take for that.
+const SWITCH_WAIT: Duration = Duration::from_secs(5);
+
+/// [`group_lock`] or [`group_lock_shared`].
+type Take = fn(&Path, &str, Duration) -> io::Result<Option<FileLock>>;
+
+/// Whether this program has to lock the group: it owns it, and only a group with state files has something to lock.
+fn to_lock(group: &Group) -> bool {
+    group.owner() == Owner::Rust && group.has_files()
+}
 
 /// Starts with new owners before the last ones count again.
 const TRIES: u8 = 2;
@@ -174,7 +195,12 @@ impl OwnerSwitch {
         }
     }
 
-    /// Makes the wanted owners the real ones. Only while no TypeScript engine runs. When it fails, nothing has changed.
+    /// Makes the wanted owners the real ones. Only while no TypeScript engine of this program runs. When it fails,
+    /// nothing has changed.
+    ///
+    /// A TypeScript engine of somebody else that owns groups keeps every other group from coming to this program. Until
+    /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript for this
+    /// run, and the engine starts.
     pub(crate) fn settle(&mut self) -> Result<OwnerTable, String> {
         let wish = self.wanted.borrow_and_update();
         if wish.has_changed() {
@@ -183,43 +209,88 @@ impl OwnerSwitch {
             self.news = None;
         }
         drop(wish);
-        let table = self.goal.clone();
+        let mut table = self.goal.clone();
+        let place = self.folder.display();
+        // Dropped after the locks taken here, when this fails.
+        let _switching = (!self.held.is_empty() || table.groups().any(to_lock))
+            .then(|| {
+                self.lock(group_lock, SWITCH, SWITCH_WAIT)?.ok_or_else(|| {
+                    format!(
+                        "another LUCID still holds the lock {SWITCH} in {place} after {} s; quit every LUCID that uses \
+                         this folder",
+                        SWITCH_WAIT.as_secs()
+                    )
+                })
+            })
+            .transpose()?;
         let mut taken = BTreeMap::new();
-        // Only a group with state files has something to lock.
-        let mine = |name: &str| {
-            let mut groups = table.groups();
-            groups.any(|g| g.name() == name && g.owner() == Owner::Rust && g.has_files())
-        };
-        for group in table.groups().filter(|g| mine(g.name())) {
-            if self.held.contains_key(group.name()) {
+        // The shared groups that another front door has as well.
+        let mut joined = BTreeSet::new();
+        // Whether a TypeScript engine may own one of the groups taken now.
+        let mut ask_engines = false;
+        for name in table.groups().filter(|g| to_lock(g)).map(Group::name) {
+            if self.held.contains_key(name) {
                 continue;
             }
-            let place = self.folder.display();
-            let lock = group_lock(&self.folder, group.name(), MOMENT)
-                .map_err(|e| {
-                    let name = group.name();
-                    format!("the lock of the group {name} in {place} cannot be used: {e}")
-                })?
-                .ok_or_else(|| {
-                    let name = group.name();
-                    format!("another engine still holds the group {name} in {place}; quit every LUCID that uses this folder")
-                })?;
-            taken.insert(group.name().to_owned(), lock);
+            let shared = SHARED.contains(&name);
+            // A try to have it alone tells whether somebody shares it already. It lets go at once.
+            let first = !shared || self.lock(group_lock, name, MOMENT)?.is_some();
+            let how: Take = if shared {
+                group_lock_shared
+            } else {
+                group_lock
+            };
+            let lock = self.lock(how, name, MOMENT)?.ok_or_else(|| {
+                format!("another engine still holds the group {name} in {place}; quit every LUCID that uses this folder")
+            })?;
+            if first {
+                ask_engines = true;
+            } else {
+                joined.insert(name.to_owned());
+            }
+            taken.insert(name.to_owned(), lock);
         }
         // Its own has ended. The engine of another LUCID keeps to its groups until its end, so nothing goes to this program
         // meanwhile. That engine takes its lock first and looks for the groups then, so one of the two sees the other.
-        if !taken.is_empty()
-            && let Some(which) = engine_that_runs(&self.folder)?
-        {
-            let place = self.folder.display();
-            return Err(format!(
-                "another LUCID {which} uses the data folder {place}; quit it first"
+        if ask_engines && let Some(which) = engine_that_runs(&self.folder)? {
+            if self.worked.is_some() {
+                return Err(format!(
+                    "another LUCID {which} uses the data folder {place}; quit it first"
+                ));
+            }
+            log(format_args!(
+                "another LUCID {which} uses the data folder {place}: for this run the TypeScript engine has the groups \
+                 with state files"
             ));
+            // A shared group that a front door has stays where it is: no TypeScript engine can take it.
+            let stays = |name: &str| {
+                SHARED.contains(&name) && (joined.contains(name) || self.held.contains_key(name))
+            };
+            let back = serde_json::to_string(
+                &table
+                    .groups()
+                    .filter(|g| to_lock(g) && !stays(g.name()))
+                    .map(|g| (g.name(), Owner::Typescript))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .map_err(|e| e.to_string())?;
+            table = table.with_owners(&back).map_err(|e| e.to_string())?;
+            self.goal.clone_from(&table);
         }
         self.serving.send_replace(table.clone());
+        let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
         self.held.retain(|name, _| mine(name));
+        taken.retain(|name, _| mine(name));
         self.held.append(&mut taken);
         Ok(table)
+    }
+
+    /// The lock `name` in the data folder, or `None` while another still holds it after `wait`.
+    fn lock(&self, take: Take, name: &str, wait: Duration) -> Result<Option<FileLock>, String> {
+        take(&self.folder, name, wait).map_err(|e| {
+            let place = self.folder.display();
+            format!("the lock {name} in {place} cannot be used: {e}")
+        })
     }
 }
 
@@ -260,6 +331,8 @@ mod tests {
     use super::*;
 
     const TABLE: &str = r#"{ "version": 1, "groups": [
+        { "name": "usage", "step": 1, "owner": "typescript", "routes": ["GET /u"],
+          "files": [{ "file": "data:u.json", "by": ["u.ts"] }] },
         { "name": "a", "step": 1, "owner": "typescript", "routes": ["GET /a"],
           "files": [{ "file": "data:a.json", "by": ["a.ts"] }] },
         { "name": "b", "step": 1, "owner": "typescript", "routes": ["GET /b"],
@@ -323,6 +396,8 @@ mod tests {
         let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
         let owner = |path: &str| served.borrow().owner_of("GET", path);
         switch.settle().expect("nothing to lock");
+        switch.worked();
+        assert!(!folder.join("locks").exists(), "nothing is locked");
         assert!(free(&folder, "a"), "it owns nothing");
 
         want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
@@ -382,19 +457,71 @@ mod tests {
         let table = OwnerTable::from_json(TABLE).expect("a table");
         let (want, wanted) = watch::channel(table.clone());
         let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
-        want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
+        switch.settle().expect("nothing to lock");
+        switch.worked();
+        let wish = r#"{ "a": "rust", "usage": "rust" }"#;
+        want.send_replace(table.with_owners(wish).expect("owners"));
         // What `noGroupHeld` in desktop/engine_owners.ts holds for the whole run of such an engine.
         let other = group_lock(&folder, "alone-1", Duration::ZERO)
             .expect("a lock")
             .expect("free");
         let why = switch.settle().expect_err("somebody else is there");
         assert!(why.contains("another LUCID without a start line"), "{why}");
-        assert!(free(&folder, "a"), "not taken");
+        assert!(free(&folder, "a") && free(&folder, "usage"), "not taken");
         assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Typescript);
         drop(other);
         switch.settle().expect("free now");
-        assert!(!free(&folder, "a"), "taken");
+        assert!(!free(&folder, "a") && !free(&folder, "usage"), "taken");
         drop(switch);
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    #[test]
+    fn until_an_engine_has_worked_a_typescript_engine_keeps_the_groups_with_files() {
+        let folder = std::env::temp_dir().join(format!("lfs-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let wish = r#"{ "a": "rust", "c": "rust", "usage": "rust" }"#;
+        let wish = table.with_owners(wish).expect("owners");
+        let (want, wanted) = watch::channel(wish.clone());
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        let owners = |t: &OwnerTable| ["/a", "/u", "/c"].map(|p| t.owner_of("GET", p));
+        let other = group_lock(&folder, "alone-0", Duration::ZERO)
+            .expect("a lock")
+            .expect("free");
+        let without_files = [Owner::Typescript, Owner::Typescript, Owner::Rust];
+        let started = switch.settle().expect("the program starts");
+        assert_eq!(owners(&started), without_files);
+        assert_eq!(owners(&served.borrow()), without_files);
+        assert!(free(&folder, "a") && free(&folder, "usage"), "not taken");
+
+        // For this run: the engine that starts again gets the same, also when the other one has gone.
+        drop(other);
+        assert_eq!(owners(&switch.settle().expect("as before")), without_files);
+        switch.worked();
+        // Until there is a new wish.
+        want.send_replace(wish);
+        let settled = switch.settle().expect("free now");
+        assert_eq!(owners(&settled), [Owner::Rust; 3]);
+        assert!(!free(&folder, "a") && !free(&folder, "usage"), "taken");
+        drop(switch);
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
+    #[test]
+    fn a_switch_that_another_does_not_end_is_named() {
+        let folder = std::env::temp_dir().join(format!("lsw-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let table = table.with_owners(r#"{ "a": "rust" }"#).expect("owners");
+        let (_want, wanted) = watch::channel(table);
+        let (mut switch, _served) = OwnerSwitch::new(&folder, wanted);
+        let _other = group_lock(&folder, SWITCH, Duration::ZERO)
+            .expect("a lock")
+            .expect("free");
+        let began = std::time::Instant::now();
+        let why = switch.settle().expect_err("somebody else switches");
+        assert!(why.contains("the lock owner-switch"), "{why}");
+        assert!(began.elapsed() >= SWITCH_WAIT, "{:?}", began.elapsed());
+        assert!(free(&folder, "a"), "not taken");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 }

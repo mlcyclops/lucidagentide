@@ -1,21 +1,21 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! A group that changes its owner while the program runs, and the calls this program makes to the engine. The engine is
-//! a stand-in run by bun with the real engine's own modules for its part (`desktop/engine_owners.ts`), for the start
-//! line and for the calls (`desktop/internal_routes.ts`).
+//! A group that changes its owner while the program runs, a group that two programs own together, and the calls this
+//! program makes to the engine. The engine is a stand-in run by bun with the real engine's own modules for its part
+//! (`desktop/engine_owners.ts`), for the start line and for the calls (`desktop/internal_routes.ts`).
 
 mod common;
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use common::{AGAIN, Conn, Folder, connect_when_up, door, repo, soon, up};
+use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, up};
 use lucid_base::common_lock::group_lock;
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{Block, CallError, InternalCalls};
@@ -26,9 +26,9 @@ use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::Told;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpListener;
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, watch};
 
 const ENGINE: &str = r#"
@@ -74,7 +74,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (internal) return internal;
   const refused = owners.refusedRequest(req.method, path);
   if (refused) return owners.notOwnerReply(refused);
-  if (req.method === "GET") return Response.json({ ok: true });
+  if (req.method === "GET") return Response.json({ ok: true, by: "typescript" });
   const id = await req.text();
   await Bun.sleep(id === "slow" ? 1000 : 25); // as a write that takes its time
   owners.mustOwn("skills");
@@ -396,6 +396,336 @@ async fn two_on_one_folder_share_it_until_a_group_moves() {
     first.stop().await;
     second.up().await;
     second.stop().await;
+}
+
+/// The page's token in the start line of a [`Front`].
+const MAIN: &str = "ui-token-ui-token-ui-token-ui-to";
+const USAGE_IN_RUST: &str = r#"{ "usage": "rust" }"#;
+
+/// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
+struct Front {
+    child: Child,
+    input: ChildStdin,
+    addr: SocketAddr,
+    log: PathBuf,
+}
+
+impl Front {
+    /// Starts it on `data` and `port` with the owners file `<name>.json`, which holds `owners`.
+    async fn start(data: &Path, name: &str, port: u16, owners: &str) -> Self {
+        common::limit_run();
+        let file = data.join(format!("{name}.json"));
+        std::fs::write(&file, owners).expect("written");
+        let home = data.join("home");
+        std::fs::create_dir_all(&home).expect("made");
+        let log = data.join(format!("{name}.log"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
+        for name in [
+            "LUCID_MAIN_PID",
+            "LUCID_ENGINE_NONCE",
+            "LUCID_WHISPER_PORT",
+            "LUCID_LANE_HOLDERS",
+        ] {
+            command.env_remove(name);
+        }
+        let mut child = command
+            .args(["--port", &port.to_string(), "--owners"])
+            .arg(&file)
+            .arg("--engine-folder")
+            .arg(data)
+            .arg("--")
+            .args(engine())
+            .env("LUCID_DATA_ROOT", data)
+            .env("LUCID_ENGINE_HANDOFF", "stdin")
+            // Never the files or the helper of whoever runs the tests.
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("OMP_DAEMON_DIR", data)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).expect("a file"))
+            .kill_on_drop(true)
+            .spawn()
+            .expect("starts");
+        let mut input = child.stdin.take().expect("piped");
+        let line = format!("{}\n", json!({ "v": 1, "mainToken": MAIN }));
+        input.write_all(line.as_bytes()).await.expect("it reads");
+        Self {
+            child,
+            input,
+            addr: (Ipv4Addr::LOCALHOST, port).into(),
+            log,
+        }
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// The log, once `done` with it.
+    async fn until(&self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        soon(what, async {
+            loop {
+                let log = self.log();
+                if done(&log) {
+                    return log;
+                }
+                assert!(!log.contains("cannot start: "), "{log}");
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await
+    }
+
+    /// Until its engine has come up `times` times.
+    async fn up(&self, times: usize) -> String {
+        let up = |log: &str| log.matches("the TypeScript engine is up").count() >= times;
+        self.until("the engine", up).await
+    }
+
+    /// Who answers for the group `usage`.
+    async fn usage_by(&self) -> Owner {
+        let request = format!(
+            "GET /api/usage HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+            self.addr
+        );
+        let (code, _, body) = connect_when_up(self.addr).await.ask(request).await;
+        assert_eq!(code, 200, "{}", self.log());
+        let body: Value = serde_json::from_slice(&body).expect("JSON");
+        if body["by"] == "typescript" {
+            return Owner::Typescript;
+        }
+        assert!(body["data"]["totals"].is_object(), "{body}");
+        Owner::Rust
+    }
+
+    /// Has it read its owners file again.
+    async fn wish(&mut self) {
+        self.input.write_all(b"owners\n").await.expect("it reads");
+    }
+
+    /// Ends it as the app does. Windows has no signal for that, so there it is ended as it is by a crash.
+    async fn stop(&mut self) {
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process};
+            let pid = self
+                .child
+                .id()
+                .and_then(|id| Pid::from_raw(id.cast_signed()));
+            kill_process(pid.expect("runs"), Signal::TERM).expect("it can be told to end");
+            let status = soon("the end", self.child.wait()).await.expect("ends");
+            assert!(status.success(), "{status}: {}", self.log());
+        }
+        #[cfg(windows)]
+        self.crash().await;
+    }
+
+    /// Ends it hard: its engine ends a moment later, by itself.
+    async fn crash(&mut self) {
+        self.child.kill().await.expect("it can be killed");
+    }
+}
+
+/// A TypeScript engine that was given no part and so owns every group (`noGroupHeld`): it says `owns` once it does, or why
+/// it does not start.
+const ALONE: &str = r#"
+const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
+const owners = await import(desktop + "/engine_owners.ts");
+setTimeout(() => process.exit(0), 120_000); // for a test program that was killed
+try { await owners.noGroupHeld(data, 0, () => owners.readOwnerTable(desktop + "/..")); }
+catch (e) { console.log(e.message); process.exit(1); }
+console.log("owns");
+"#;
+
+struct Alone {
+    child: Child,
+    out: Lines<BufReader<ChildStdout>>,
+}
+
+impl Alone {
+    fn start(data: &Path) -> Self {
+        let [_, _, _, desktop] = engine();
+        let mut child = Command::new("bun")
+            .args(["-e", ALONE, &desktop])
+            .env("LUCID_DATA_ROOT", data)
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("bun is on PATH");
+        let out = BufReader::new(child.stdout.take().expect("piped")).lines();
+        Self { child, out }
+    }
+
+    /// Its one line.
+    async fn said(&mut self) -> String {
+        let line = soon("the engine", self.out.next_line()).await;
+        line.expect("it is read").expect("it says something")
+    }
+
+    async fn kill(&mut self) {
+        self.child.kill().await.expect("it can be killed");
+    }
+}
+
+/// Until no engine behind a front door on one of `ports` runs.
+async fn engines_gone(data: &Path, ports: &[u16]) {
+    soon("the engines to end", async {
+        for port in ports {
+            while !free(data, &format!("engine-{port}")) {
+                tokio::time::sleep(AGAIN).await;
+            }
+        }
+    })
+    .await;
+}
+
+/// Each stops, crashes and starts again while the other one goes on and holds the group.
+#[tokio::test]
+async fn two_front_doors_own_usage_together_and_each_goes_on_without_the_other() {
+    let data = Folder::new();
+    let ports = [free_port(), free_port()];
+    let start = async |i: usize| {
+        let name = ["a", "b"][i];
+        let front = Front::start(&data.0, name, ports[i], USAGE_IN_RUST).await;
+        front.up(1).await;
+        front
+    };
+    let mut fronts = [start(0).await, start(1).await];
+    for i in [0, 1] {
+        for crash in [false, true] {
+            let [first, second] = &mut fronts;
+            let (gone, stays) = if i == 0 {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!(gone.usage_by().await, Owner::Rust);
+            assert_eq!(stays.usage_by().await, Owner::Rust);
+            if crash {
+                gone.crash().await;
+            } else {
+                gone.stop().await;
+            }
+            assert_eq!(stays.usage_by().await, Owner::Rust);
+            assert!(!free(&data.0, "usage"), "{i} {crash}: the other holds it");
+            *gone = start(i).await;
+            assert_eq!(gone.usage_by().await, Owner::Rust, "{}", gone.log());
+        }
+    }
+    for front in &mut fronts {
+        front.stop().await;
+    }
+    assert!(free(&data.0, "usage"), "nobody is left");
+}
+
+/// Whichever is first, both own the group.
+#[tokio::test]
+async fn two_front_doors_started_at_once_both_own_usage() {
+    let data = Folder::new();
+    let ports = [free_port(), free_port()];
+    for round in 0..20 {
+        let (mut a, mut b) = tokio::join!(
+            Front::start(&data.0, "a", ports[0], USAGE_IN_RUST),
+            Front::start(&data.0, "b", ports[1], USAGE_IN_RUST),
+        );
+        tokio::join!(a.up(1), b.up(1));
+        let by = (a.usage_by().await, b.usage_by().await);
+        assert_eq!(
+            by,
+            (Owner::Rust, Owner::Rust),
+            "{round}: {}{}",
+            a.log(),
+            b.log()
+        );
+        a.crash().await;
+        b.crash().await;
+        engines_gone(&data.0, &ports).await;
+    }
+}
+
+/// A TypeScript engine without a start line that runs first keeps the group: the front door comes up with it in
+/// TypeScript and holds nothing of it, refuses a wish while that engine runs, and takes the group after its end.
+#[tokio::test]
+async fn a_typescript_engine_that_runs_first_keeps_usage() {
+    let data = Folder::new();
+    let mut alone = Alone::start(&data.0);
+    assert_eq!(alone.said().await, "owns");
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    let log = front.up(1).await;
+    let named = "another LUCID without a start line uses the data folder";
+    assert!(log.contains(named), "{log}");
+    assert_eq!(front.usage_by().await, Owner::Typescript);
+    assert!(free(&data.0, "usage"), "the front door holds nothing of it");
+
+    front.wish().await;
+    let told = "[front-door] for the user: The engine did not start with the changed settings";
+    let log = front.until("the refusal", |log| log.contains(told)).await;
+    assert!(log.contains("quit it first"), "{log}");
+    assert_eq!(front.usage_by().await, Owner::Typescript);
+    assert!(free(&data.0, "usage"));
+
+    alone.kill().await;
+    front.wish().await;
+    front.up(3).await;
+    assert_eq!(front.usage_by().await, Owner::Rust);
+    assert!(!free(&data.0, "usage"));
+    front.stop().await;
+}
+
+#[tokio::test]
+async fn a_typescript_engine_that_comes_second_does_not_start() {
+    let data = Folder::new();
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    front.up(1).await;
+    let said = Alone::start(&data.0).said().await;
+    assert!(said.starts_with("another LUCID runs on "), "{said}");
+    assert_eq!(front.usage_by().await, Owner::Rust);
+    front.stop().await;
+}
+
+/// Started at any overlap, the two never own `usage` at the same time.
+#[tokio::test]
+async fn a_typescript_engine_and_a_front_door_never_own_usage_together() {
+    let data = Folder::new();
+    let port = free_port();
+    let mut outcomes = std::collections::BTreeMap::new();
+    for round in 0..16_u64 {
+        let mut alone = Alone::start(&data.0);
+        // From beside the engine's look to long after it.
+        tokio::time::sleep(Duration::from_millis(round * 8)).await;
+        let mut front = Front::start(&data.0, "a", port, USAGE_IN_RUST).await;
+        let owns = alone.said().await == "owns";
+        front.up(1).await;
+        let by = front.usage_by().await;
+        if owns {
+            assert_eq!(by, Owner::Typescript, "{round}: {}", front.log());
+            assert!(free(&data.0, "usage"), "{round}");
+        }
+        *outcomes.entry((owns, format!("{by:?}"))).or_insert(0) += 1;
+        front.stop().await;
+        alone.kill().await;
+        engines_gone(&data.0, &[port]).await;
+    }
+    println!("(the engine owns, the front door's usage): {outcomes:?}");
+}
+
+/// A group that another front door has does not take the shared one with it: the second comes up with `skills` in
+/// TypeScript and shares `usage`.
+#[tokio::test]
+async fn a_front_door_that_cannot_take_another_group_still_shares_usage() {
+    let data = Folder::new();
+    let mut a = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    a.up(1).await;
+    let owners = r#"{ "usage": "rust", "skills": "rust" }"#;
+    let mut b = Front::start(&data.0, "b", free_port(), owners).await;
+    let log = b.up(1).await;
+    let kept = "for this run the TypeScript engine has the groups with state files";
+    assert!(log.contains(kept), "{log}");
+    assert_eq!(b.usage_by().await, Owner::Rust);
+    assert!(free(&data.0, "skills"), "it holds nothing of it");
+    a.stop().await;
+    b.stop().await;
 }
 
 /// As the app starts the program: it gives up when the engine does not come up, but not because of the owners.

@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use lucid_base::common_lock::{APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock};
+use lucid_base::common_lock::{
+    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_shared,
+};
 
 /// Only bounds a failure: no result depends on it.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -181,19 +183,26 @@ fn child() {
     let mut app: Option<AppLock> = None;
     say("ready");
     for line in std::io::stdin().lines().map_while(Result::ok) {
+        // `group` and `tries` want a group alone, `shared` and `shares` beside others.
+        let take: fn(&Path, &str, Duration) -> std::io::Result<Option<FileLock>> =
+            if mode.starts_with("share") {
+                group_lock_shared
+            } else {
+                group_lock
+            };
         match (line.as_str(), mode) {
-            ("go", "group") => match group_lock(dir, value, wait) {
+            ("go", "group" | "shared") => match take(dir, value, wait) {
                 Ok(got) => {
                     say(if got.is_some() { "primary" } else { "held" });
                     group = got;
                 }
                 Err(e) => say(&format!("error {e}")),
             },
-            ("go", "tries") => {
+            ("go", "tries" | "shares") => {
                 let (mut won, mut errors) = (0, Vec::new());
                 let end = std::time::Instant::now() + wait;
                 while std::time::Instant::now() < end {
-                    match group_lock(dir, value, Duration::ZERO) {
+                    match take(dir, value, Duration::ZERO) {
                         Ok(got) => won += usize::from(got.is_some()),
                         Err(e) => errors.push(e.to_string()),
                     }
@@ -806,6 +815,129 @@ fn a_group_has_one_writer_and_groups_do_not_block_each_other() {
         second.kill();
         first.say("go");
         assert_eq!(first.hear(), "primary", "{a:?} after {b:?} was killed");
+    }
+}
+
+/// What `isHeld` of `desktop/common_lock.ts` says about a group, under Bun or Node.
+fn is_held(runtime: Runtime, dir: &Path, group: &str) -> bool {
+    const SCRIPT: &str = "const { pathToFileURL } = await import('node:url'); \
+        const { isHeld } = await import(pathToFileURL(process.env.MODULE).href); \
+        console.log(await isHeld(process.env.DIR, process.env.GROUP, 0));";
+    let mut c = if runtime == Runtime::Bun {
+        Command::new("bun")
+    } else {
+        let mut c = Command::new("node");
+        c.arg("--input-type=module").stderr(Stdio::null()); // its "SQLite is experimental" warning
+        c
+    };
+    let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/common_lock.ts");
+    let out = c
+        .args(["-e", SCRIPT])
+        .env("MODULE", module)
+        .env("DIR", dir)
+        .env("GROUP", group)
+        .output()
+        .expect("runs");
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "true" => true,
+        "false" => false,
+        said => panic!("{runtime:?}: {} {said:?}", out.status),
+    }
+}
+
+/// Whoever wants the group alone, on either side, hears `want`: "held", or "primary" for one who gets it.
+fn alone(dir: &Path, want: &str, when: &str) {
+    for &r in RUNTIMES.iter() {
+        let (_p, got) = Proc::ask(r, "group", dir, Duration::ZERO, "usage");
+        assert_eq!(got, want, "{r:?} {when}");
+    }
+    for &r in &RUNTIMES[1..] {
+        assert_eq!(is_held(r, dir, "usage"), want == "held", "{r:?} {when}");
+    }
+}
+
+/// Two processes share a group, and nobody gets it alone until both are gone, however they go.
+#[test]
+fn a_shared_group_is_held_until_its_last_holder_is_gone() {
+    let dir = Dir::new();
+    let share = || Proc::ask(Runtime::Rust, "shared", &dir.0, Duration::ZERO, "usage");
+    let (mut first, got) = share();
+    assert_eq!(got, "primary");
+    let (second, got) = share();
+    assert_eq!(got, "primary", "beside the first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(dir.0.join("locks/usage.lock")).expect("there");
+        assert_eq!(file.permissions().mode() & 0o777, 0, "shut while held");
+    }
+    alone(&dir.0, "held", "while both share it");
+    first.say("release");
+    assert_eq!(first.hear(), "released");
+    alone(&dir.0, "held", "while the second shares it");
+    first.say("go");
+    assert_eq!(first.hear(), "primary", "beside the second");
+    second.kill();
+    alone(&dir.0, "held", "after the second was killed");
+    first.kill();
+    alone(&dir.0, "primary", "after both were killed");
+    let (_next, got) = share();
+    assert_eq!(got, "primary", "what was killed leaves nothing");
+}
+
+#[test]
+fn a_group_somebody_holds_alone_is_not_shared() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (mut holder, got) = Proc::ask(r, "group", &dir.0, LONG, "usage");
+        assert_eq!(got, "primary");
+        let (mut sharer, got) = Proc::ask(Runtime::Rust, "shared", &dir.0, SHORT, "usage");
+        assert_eq!(got, "held", "{r:?}");
+        holder.say("release");
+        assert_eq!(holder.hear(), "released");
+        sharer.say("go");
+        assert_eq!(sharer.hear(), "primary", "{r:?}");
+    }
+}
+
+/// A refused try of the process that shares a group does not let go of it.
+#[test]
+fn trying_for_a_shared_group_alone_does_not_lose_it() {
+    let dir = Dir::new();
+    let shared = group_lock_shared(&dir.0, "usage", Duration::ZERO)
+        .expect("lock")
+        .expect("free");
+    let again = group_lock(&dir.0, "usage", Duration::ZERO).expect("second");
+    assert!(again.is_none(), "{again:?}");
+    // A `fcntl` lock belongs to the process, which holds each file once.
+    #[cfg(unix)]
+    {
+        let again = group_lock_shared(&dir.0, "usage", Duration::ZERO).expect("third");
+        assert!(again.is_none(), "{again:?}");
+    }
+    alone(&dir.0, "held", "after our own tries");
+    drop(shared);
+    alone(&dir.0, "primary", "after it was dropped");
+}
+
+/// Sharers and those who want the group alone try at once: each is answered, none with an error.
+#[test]
+fn tries_to_share_and_to_hold_alone_are_never_an_error() {
+    let dir = Dir::new();
+    let run = Duration::from_secs(2);
+    let mut all = [
+        (Runtime::Rust, "shares"),
+        (Runtime::Rust, "shares"),
+        (Runtime::Rust, "tries"),
+        (Runtime::Bun, "tries"),
+    ]
+    .map(|(r, mode)| Proc::new(r, mode, &dir.0, run, "usage"));
+    for p in &mut all {
+        p.say("go");
+    }
+    for p in all {
+        let said = p.hear();
+        assert!(said.ends_with(" []"), "{said}");
     }
 }
 
