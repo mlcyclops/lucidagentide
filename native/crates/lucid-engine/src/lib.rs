@@ -42,6 +42,7 @@ pub mod proof;
 pub mod proxy;
 pub mod reports;
 pub mod skills;
+pub mod settings_link;
 pub mod start_line;
 pub mod usage;
 pub mod voice;
