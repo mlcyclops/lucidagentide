@@ -53,6 +53,8 @@ const WINDOW: Capabilities = { browser: true, secretIntake: true, creator: true,
 const CASES: Case[] = [
   { mode: "session_bare", argv: [], exit: 0 },
   { mode: "session_prompt", argv: ["-p", "x"], exit: 0 },
+  { mode: "session_word", argv: ["session", "-p", "x"], exit: 0 },
+  { mode: "session_old_word", argv: ["tui", "-p", "x"], exit: 0 },
   { mode: "session_resume", argv: ["--resume", "fixture-session"], exit: 0 },
   { mode: "session_session_id", argv: ["--session-id", "fixture-session"], exit: 0 },
   { mode: "session_continue", argv: ["-c"], exit: 0 },
@@ -255,6 +257,7 @@ for (const c of CASES) {
   // As the launcher's own start does (`main(process.argv.slice(2))`), the environment is the process's.
   const scanner = () => L.resolveScannerEnv(process.env, repo);
   const exit = await L.main(c.argv, process.env, {
+    stderr: seams.stderr,
     tui: (o: object) => { scanner(); return L.runTui({ ...o, ...seams, attach }); },
     acp: (o: object) => { scanner(); return L.runAcp({ ...o, ...seams }); },
     rpc: (o: object) => { scanner(); return L.runRpc({ ...o, ...seams }); },
