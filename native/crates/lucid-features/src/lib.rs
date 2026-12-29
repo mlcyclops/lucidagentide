@@ -19,6 +19,7 @@ pub mod eta_backtest;
 pub mod evals;
 pub mod fleet_goal;
 mod js;
+pub mod lanes;
 pub mod remote_agents;
 pub mod session_metrics;
 pub mod settings_vault;

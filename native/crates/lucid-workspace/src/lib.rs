@@ -14,11 +14,13 @@ pub mod fleet_boards;
 /// Sustained-pressure lane admission (port of `desktop/fleet_resources.ts`).
 pub mod fleet_resources;
 /// Bounded file reads.
-mod fsread;
+pub mod fsread;
 /// Git broker port.
 pub mod git_broker;
 /// Sweeping git commands in a shared checkout (port of `desktop/git_sweep.ts`).
 pub mod git_sweep;
+/// LUCID's own git on a repository an agent can write (port of `desktop/host_git.ts`).
+pub mod host_git;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
@@ -33,6 +35,8 @@ pub mod repo_collect;
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
 pub mod repo_identity;
+/// The report's own copy of a repository's remote (port of `desktop/report_copy.ts`).
+pub mod report_copy;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).
 pub mod symbol_graph;
 /// Update progress port.

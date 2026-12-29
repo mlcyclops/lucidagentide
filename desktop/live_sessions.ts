@@ -11,6 +11,10 @@
 // every engine writes the ids it holds into one file per process beside the sessions folder, refreshed on a
 // heartbeat, and archiving skips every id a living engine lists. Engines older than this build write
 // nothing; the archive rule's age floor (days, never minutes) is the margin for those.
+//
+// A record also names which of its ids are `stopped`: held by a stopped lane only, so no omp process is on
+// them. Archiving counts them; a scheduled job may open them (job_scheduler.ts). A record without the field
+// counts whole.
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -23,22 +27,24 @@ export const liveSessionsDir = (): string => join(homedir(), ".omp", "agent", "l
 export const LIVE_STALE_MS = 90_000;
 export const LIVE_HEARTBEAT_MS = 30_000;
 
-interface LiveRecord { pid: number; at: number; ids: string[] }
+interface LiveRecord { pid: number; at: number; ids: string[]; stopped?: string[] }
 
 function parseRecord(raw: string): LiveRecord | null {
   let o: unknown;
   try { o = JSON.parse(raw); } catch { return null; }
   if (!o || typeof o !== "object" || !("pid" in o) || typeof o.pid !== "number" || !("at" in o) || typeof o.at !== "number" || !("ids" in o) || !Array.isArray(o.ids)) return null;
-  return { pid: o.pid, at: o.at, ids: o.ids.filter((x): x is string => typeof x === "string" && x.length > 0) };
+  const stopped = "stopped" in o && Array.isArray(o.stopped) ? o.stopped.filter((x): x is string => typeof x === "string") : [];
+  return { pid: o.pid, at: o.at, ids: o.ids.filter((x): x is string => typeof x === "string" && x.length > 0), stopped };
 }
 
-/** Publish this engine's held session ids (temp file + rename, so a reader never sees half a file). */
-export function publishLiveSessions(ids: Iterable<string>, dir: string = liveSessionsDir(), pid: number = process.pid, now: number = Date.now()): void {
+/** Publish this engine's held session ids, `stopped` naming those no omp process is on (temp file + rename, so
+ *  a reader never sees half a file). */
+export function publishLiveSessions(ids: Iterable<string>, stopped: Iterable<string> = [], dir: string = liveSessionsDir(), pid: number = process.pid, now: number = Date.now()): void {
   const file = join(dir, `engine-${pid}.json`);
   const tmp = `${file}.tmp`;
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(tmp, JSON.stringify({ pid, at: now, ids: [...ids] }));
+    writeFileSync(tmp, JSON.stringify({ pid, at: now, ids: [...ids], stopped: [...stopped] }));
     renameSync(tmp, file);
   } catch { /* best effort: the other engines then see nothing from us, and the age floor still holds */ }
 }
@@ -48,10 +54,10 @@ export function withdrawLiveSessions(dir: string = liveSessionsDir(), pid: numbe
   try { rmSync(join(dir, `engine-${pid}.json`), { force: true }); } catch { /* a stale record ages out anyway */ }
 }
 
-/** Every session id held by another living engine. Records of dead processes are deleted; stale or
- *  malformed ones are ignored. `self` is skipped: the caller already knows its own ids live. */
-export function otherEnginesSessions(dir: string = liveSessionsDir(), self: number = process.pid, now: number = Date.now(), alive: (pid: number) => boolean = pidAlive): Set<string> {
-  const out = new Set<string>();
+/** The record of every other living engine. Records of dead processes are deleted; stale or malformed ones
+ *  are ignored. `self` is skipped: the caller already knows its own ids live. */
+function otherRecords(dir: string, self: number, now: number, alive: (pid: number) => boolean): LiveRecord[] {
+  const out: LiveRecord[] = [];
   let names: string[];
   try { names = readdirSync(dir); } catch { return out; }
   for (const n of names) {
@@ -62,7 +68,17 @@ export function otherEnginesSessions(dir: string = liveSessionsDir(), self: numb
     if (!rec || rec.pid === self) continue;
     if (!alive(rec.pid)) { try { rmSync(p, { force: true }); } catch { /* next reader retries */ } continue; }
     if (now - rec.at > LIVE_STALE_MS) continue;
-    for (const id of rec.ids) out.add(id);
+    out.push(rec);
   }
   return out;
+}
+
+/** Every session id held by another living engine. */
+export function otherEnginesSessions(dir: string = liveSessionsDir(), self: number = process.pid, now: number = Date.now(), alive: (pid: number) => boolean = pidAlive): Set<string> {
+  return new Set(otherRecords(dir, self, now, alive).flatMap((r) => r.ids));
+}
+
+/** The session ids another living engine has an omp process on, as far as it says: all but its `stopped` ones. */
+export function otherEnginesOpenSessions(dir: string = liveSessionsDir(), self: number = process.pid, now: number = Date.now(), alive: (pid: number) => boolean = pidAlive): Set<string> {
+  return new Set(otherRecords(dir, self, now, alive).flatMap((r) => r.ids.filter((id) => !r.stopped?.includes(id))));
 }

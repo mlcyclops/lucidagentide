@@ -48,7 +48,20 @@ fn raw(v: &Value) -> RepoRaw {
         name_status: text(&v["nameStatus"]),
         pr_json: v["prJson"].as_str().map(str::to_owned),
         pr_status: status(&v["prStatus"]),
-        unread: Vec::new(),
+        not_read: v["notRead"].as_str().map(str::to_owned),
+        gaps: v["gaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| RepoGap {
+                what: match g["what"].as_str().expect("what") {
+                    "branches" => GapKind::Branches,
+                    "log" => GapKind::Log,
+                    _ => GapKind::Diff,
+                },
+                text: text(&g["text"]),
+            })
+            .collect(),
     }
 }
 
@@ -75,6 +88,20 @@ fn diff_repo_activity_remote_urls_and_clean() {
     replay(FIXTURE, "cleans", 500, |i| {
         let max = usize::try_from(i["max"].as_u64().expect("max")).expect("max");
         json!(clean(&text(&i["s"]), max))
+    });
+    replay(FIXTURE, "codes", 500, |i| {
+        let max = usize::try_from(i["max"].as_u64().expect("max")).expect("max");
+        json!(clean_code(&text(&i["s"]), max))
+    });
+}
+
+#[test]
+fn diff_repo_activity_addresses_and_reasons() {
+    replay(FIXTURE, "addresses", 1200, |i| {
+        json!(remote_address(i.as_str().expect("url")))
+    });
+    replay(FIXTURE, "reasons", 800, |i| {
+        json!(plain_reason(&text(&i["err"]), &text(&i["shown"])))
     });
 }
 
