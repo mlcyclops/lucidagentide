@@ -19,7 +19,7 @@ use lucid_ui_kit::paint::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::widgets::{field_id, tooltip};
 
 use super::super::super::AreaCtx;
 use super::super::activate::folder::FolderOutcome;
@@ -182,7 +182,7 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
         FolderOutcome::Closed => {}
         // `runFold`: relocate the record, then reopen on the new folder's tile with the result.
         FolderOutcome::Changed { path, mode } => {
-            s.relocate(ui.ctx(), &id, &path, mode);
+            s.relocate(ui.ctx(), ctx, &id, &path, mode);
             s.folder = Some((norm_folder(&path), form));
         }
         _ => s.folder = Some((id, form)),
@@ -1166,6 +1166,7 @@ fn add_intro(ui: &mut Ui, p: &Palette, recents: &[(String, String)], add: &mut A
     ui.label(small("Or type a folder path", c(p, "txt-3")));
     let resp = ui.add(
         TextEdit::singleline(&mut add.typed)
+            .id(field_id(ui, "Folder path"))
             .hint_text("/path/to/folder")
             .desired_width(f32::INFINITY),
     );
