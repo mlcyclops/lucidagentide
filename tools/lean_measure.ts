@@ -41,6 +41,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { homedir, hostname, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { engineFilesDir } from "../desktop/engine_discovery.ts";
 import { requireProgram } from "../desktop/exe_path.ts";
 import { DEFAULT_WHISPER_TIER, WHISPER_MODELS } from "../desktop/whisper_install.ts";
 import { startFakeModel } from "../harness/omp/gate_probe/fake_model.ts";
@@ -395,8 +396,8 @@ async function inner(spec: Spec): Promise<Result> {
   const alive = () => {
     if (app.exitCode !== null) throw new Error(`the app ended with code ${app.exitCode}: ${read(join(spec.dir, "app.log")).slice(-800)}`);
   };
-  // The engine tells local clients its port and token in a file in its data folder (ADR-0419).
-  const config = join(home, ".config");
+  // The engine tells local clients its port and token in a file in ~/.lucid-engine (ADR-0419, ADR-R014).
+  const config = engineFilesDir(home);
   const times = await startTimes(started, () => windowAt, async () => {
     if (!existsSync(config)) return null;
     for (const path of new Bun.Glob("*/engine-discovery-*.json").scanSync({ cwd: config, absolute: true })) {

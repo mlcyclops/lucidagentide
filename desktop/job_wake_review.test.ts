@@ -27,10 +27,14 @@ afterAll(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, fo
 
 describe("finding 1: the UI token on GET /", () => {
   test("a wake-spawned engine never injects the lucid-token meta, with or without a main", () => {
-    expect(injectTokenMeta({ hasMain: false, wakeSpawned: true })).toBe(false);
-    expect(injectTokenMeta({ hasMain: true, wakeSpawned: true })).toBe(false);
-    expect(injectTokenMeta({ hasMain: true, wakeSpawned: false })).toBe(false);
-    expect(injectTokenMeta({ hasMain: false, wakeSpawned: false })).toBe(true); // standalone browser dev run only
+    expect(injectTokenMeta({ hasMain: false, wakeSpawned: true, cliSpawned: false })).toBe(false);
+    expect(injectTokenMeta({ hasMain: true, wakeSpawned: true, cliSpawned: false })).toBe(false);
+    expect(injectTokenMeta({ hasMain: true, wakeSpawned: false, cliSpawned: false })).toBe(false);
+    expect(injectTokenMeta({ hasMain: false, wakeSpawned: false, cliSpawned: false })).toBe(true); // standalone browser dev run only
+  });
+  test("an engine the lucid CLI started never injects it either", () => {
+    expect(injectTokenMeta({ hasMain: false, wakeSpawned: false, cliSpawned: true })).toBe(false);
+    expect(injectTokenMeta({ hasMain: true, wakeSpawned: false, cliSpawned: true })).toBe(false);
   });
 });
 

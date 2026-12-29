@@ -77,7 +77,7 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
+- Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
   `GET /api/incidents` answers. The TypeScript engine deletes only when it records one, which this program never does.
