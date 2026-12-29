@@ -664,6 +664,13 @@ fn a_refusal_after_the_attach_starts_nothing_and_leaves_the_engine() {
 fn without_a_bun_omp_starts_as_it_is_and_a_projects_env_file_cannot_set_what_only_the_user_may() {
     // PATH holds no Bun. A Bun script would lose LUCID's flags, so it is not started.
     let mut rig = Rig::new("no-bun");
+    // An install's Bun lies beside its repo, and the checkout may have one there: the repo of this test is its
+    // own folder, with LUCID's files and no Bun beside it.
+    let repo = rig.scratch.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo folder");
+    let harness = PathBuf::from(repo_root()).join("harness");
+    std::os::unix::fs::symlink(harness, repo.join("harness")).expect("link");
+    rig.repo = text_of(&repo);
     let project = rig.scratch.join("project");
     std::fs::create_dir_all(&project).expect("project folder");
     rig.cwd = project.to_string_lossy().into_owned();
