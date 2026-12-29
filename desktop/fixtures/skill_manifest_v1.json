@@ -1,0 +1,36 @@
+{
+  "note": "Test keys only. text is the exact UTF-8 that manifestSignature signs: JSON.stringify of {format, name, version, skill:{size, sha256}, resources:[{path, size, sha256}] sorted by path (UTF-16 code unit order)}, keys in that order, no spaces, sizes in UTF-8 bytes, sha256 lowercase hex. ed25519 signs the bytes; ecdsa-p256-sha256 is a DER signature over SHA-256 of the bytes (randomized: verify only).",
+  "input": {
+    "name": "notes",
+    "version": "1.0.0",
+    "content": "# notes\n\nWrite the notes.\n",
+    "resources": [
+      {
+        "path": "ref/b.md",
+        "content": "b\n"
+      },
+      {
+        "path": "a.md",
+        "content": "abc"
+      }
+    ]
+  },
+  "text": "{\"format\":\"lucid-skill-manifest-v1\",\"name\":\"notes\",\"version\":\"1.0.0\",\"skill\":{\"size\":26,\"sha256\":\"78dda1f45bc18863884e45bb2c1f1405c790adf82206b2fc2f98a6749e04389a\"},\"resources\":[{\"path\":\"a.md\",\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},{\"path\":\"ref/b.md\",\"size\":2,\"sha256\":\"0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f\"}]}",
+  "textSha256": "2b7aaaba9957e69fdd257f5750f114d8731030cc91be325d396b2587f7512652",
+  "examples": [
+    {
+      "algorithm": "ed25519",
+      "keyId": "fixture-ed25519",
+      "privateKeyPkcs8": "MC4CAQAwBQYDK2VwBCIEIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+      "publicKeySpki": "MCowBQYDK2VwAyEAA6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+      "manifestSignature": "zfl6x4WflnVdifhNvnUAPplTJ/JS7Sznmn9MfsQOwQZs/b1pxVOqQPTvzhy73ogv4ceYoI4JsKkmaKoqdMGuBA=="
+    },
+    {
+      "algorithm": "ecdsa-p256-sha256",
+      "keyId": "fixture-p256",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqN7xlWS/PHKPyw28B+hf5NKzwC1G+ber9P4bP48NcnyhRANCAAR85i8B5mVCEatflgsRB7ObhMLhXPdRamBWy5iuprjhuyf8BcVAuHpavg0XQwDlSksi3m0mgyQapO8QqSE08Um0",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfOYvAeZlQhGrX5YLEQezm4TC4Vz3UWpgVsuYrqa44bsn/AXFQLh6Wr4NF0MA5UpLIt5tJoMkGqTvEKkhNPFJtA==",
+      "manifestSignature": "MEUCIFfEgdVMWOf/SMQe/VVnlP+RR1biAqg8t5tzNmdwVbgnAiEA6NVIJrAWhkPiMT8zigQBhIpQnKRxToooWMmeK8MlIwo="
+    }
+  ]
+}

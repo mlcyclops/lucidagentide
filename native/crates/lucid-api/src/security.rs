@@ -1253,7 +1253,7 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let j: Value = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let j: Value = lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         match j["data"]["path"].as_str() {
             Some(path) if !path.is_empty() => Ok(SecretFallbackFile {
                 path: path.to_owned(),
@@ -1320,7 +1320,7 @@ impl Client {
             return VaultEnvelope::failed(NO_ANSWER);
         };
         let status = res.status().as_u16();
-        let mut envelope = match res.bytes().await.map(|b| crate::json::from_slice(&b)) {
+        let mut envelope = match res.bytes().await.map(|b| lucid_base::json::from_slice(&b)) {
             Ok(Ok(Value::Object(m))) if m.contains_key("ok") => m,
             _ => return VaultEnvelope::failed(&format!("the engine answered HTTP {status}")),
         };
@@ -1357,7 +1357,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return refused(UNREACHABLE, "unreachable");
         };
-        let Ok(mut j) = crate::json::from_slice::<Value>(&bytes) else {
+        let Ok(mut j) = lucid_base::json::from_slice::<Value>(&bytes) else {
             return refused(UNREACHABLE, "unreachable");
         };
         if j["ok"] == true

@@ -156,12 +156,23 @@ export async function annotateStill(rawPng, outPng, { box, caption, id }) {
 const held = new Set();
 process.on("exit", () => { for (const l of held) { try { unlinkSync(l); } catch { /* gone */ } } });
 const nap = () => new Promise((r) => setTimeout(r, 10 + Math.random() * 30));
+// Windows answers a symlink or rename that meets an open or half-deleted file with one of these instead of EEXIST, and
+// the same call works a moment later. Retried a bounded number of times: a real permission error still fails.
+const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
+const RETRIES = 50;
+export async function retryTransient(op) {
+  for (let i = 0; ; i++) {
+    try { return await op(); } catch (e) { if (!TRANSIENT.has(e.code) || i >= RETRIES) throw e; }
+    await nap();
+  }
+}
 async function withLock(file, fn) {
   const lock = `${file}.lock`;
   const me = String(process.pid);
   const ownerOf = (l) => readlink(l).catch(() => "");
   for (let i = 0; ; i++) {
-    try { await symlink(me, lock); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
+    // retryTransient passes EEXIST through at once: that one means the lock is held, and is waited for below.
+    try { await retryTransient(() => symlink(me, lock)); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
     const owner = await ownerOf(lock);
     if (owner && !pidAlive(Number(owner))) {
       const breaker = `${lock}.break`;
@@ -202,7 +213,7 @@ export async function writeIndex(evidenceDir, { side, backend, commit, frameStep
     };
     const tmp = `${file}.${process.pid}.tmp`;
     await writeFile(tmp, `${JSON.stringify(index, null, 2)}\n`);
-    await rename(tmp, file); // readers never see a half-written index
+    await retryTransient(() => rename(tmp, file)); // readers never see a half-written index
     return index;
   });
 }

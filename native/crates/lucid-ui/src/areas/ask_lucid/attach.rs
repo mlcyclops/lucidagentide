@@ -10,6 +10,7 @@
 //! and only a file the engine accepted rides the next question by id (`attachments`). Whether
 //! attachments are allowed at all is the managed policy the engine reports; this module shows it.
 
+use lucid_base::number::to_fixed;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +24,7 @@ use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{Popover, icon_button, one_line_label, tooltip};
 use serde_json::Value as Json;
 
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 const KB: f64 = 1024.0;
@@ -186,18 +188,12 @@ pub fn format_bytes(n: f64) -> String {
     if !n.is_finite() || n < 0.0 {
         return String::new();
     }
-    // Whole tenths, half up; exact for byte counts, where `{:.1}` would round half to even.
-    let tenths = |unit: f64| (n * 10.0 / unit + 0.5).floor();
     if n < KB {
         format!("{n} B")
-    } else if n < 10.0 * KB {
-        let t = tenths(KB);
-        format!("{}.{} KB", t.div_euclid(10.0), t.rem_euclid(10.0))
     } else if n < MB {
-        format!("{} KB", (n / KB + 0.5).floor())
+        format!("{} KB", to_fixed(n / KB, usize::from(n < 10.0 * KB)))
     } else {
-        let t = tenths(MB);
-        format!("{}.{} MB", t.div_euclid(10.0), t.rem_euclid(10.0))
+        format!("{} MB", to_fixed(n / MB, 1))
     }
 }
 
@@ -783,7 +779,7 @@ impl Sent {
 }
 
 /// A file the user added. Its bytes are read only once the checks on its name and size let it
-/// through, as the TS reads a `File` only to stage it.
+/// through.
 #[derive(Debug)]
 pub struct Incoming {
     /// File name.
@@ -1093,8 +1089,7 @@ impl Attach {
             (*seq, c)
         };
         let full = format!("Up to {} files per message, images included.", pol.files);
-        // quirk: an image passes with attachments off (`pol.enabled` gates only the count), as
-        // attach_ui.ts:312-316 does; only the engine can enforce the policy on images.
+        // The engine enforces the image policy.
         // A paste has no file name; its pixels become a PNG.
         let pasted = matches!(f.data, Data::Pasted(_));
         if pasted || is_routed_image(&name, image_mime_of(&name)) {
@@ -1212,8 +1207,8 @@ impl Attach {
     }
 
     /// Files still being copied and scanned.
-    // quirk: also counts files waiting on the policy read. The TS adds no chip until the policy
-    // answers, so a send in that gap goes without them; here it says "Ask again in a moment".
+    // quirk: also counts files waiting on the policy read, so a send in that gap says
+    // "Ask again in a moment".
     pub fn pending(&self) -> usize {
         self.tray
             .iter()
@@ -1408,7 +1403,7 @@ impl Attach {
             for a in &mut self.images {
                 ui.horizontal(|ui| {
                     thumb(ui, a, 44.0);
-                    if icon_button(ui, "\u{d7}", REMOVE_IMAGE).clicked() {
+                    if clicked_once(&icon_button(ui, "\u{d7}", REMOVE_IMAGE)) {
                         drop_image = Some(a.id.clone());
                     }
                 });
@@ -1544,7 +1539,7 @@ fn chip_ui(ui: &mut Ui, c: &Chip, retention_days: f64, mut removed: Option<&mut 
                     );
                     let name = format!("Remove {}", c.name);
                     x.widget_info(|| WidgetInfo::labeled(A11yRole::Button, true, &name));
-                    **flag = tooltip(x, &tip).clicked();
+                    **flag = clicked_once(&tooltip(x, &tip));
                 }
             });
         })

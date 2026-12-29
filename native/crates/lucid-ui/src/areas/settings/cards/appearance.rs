@@ -6,11 +6,14 @@
 //! `desktop/chat_bg.ts` shape `{ image, mode, opacity }`). The engine owns the stored value: the card
 //! shows each reply as it lands (the engine turns the mode off when there is no image).
 
-use egui::{Button, Frame, RichText, Stroke, Ui, Vec2, vec2};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
+use egui::{Role, Sense, Ui, Vec2, WidgetInfo, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{Button, ButtonKind};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label};
 use serde_json::{Value, json};
 
-use super::chat_scroll::{note, select_row};
+use super::super::form::note;
+use super::chat_scroll::select_row;
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -74,21 +77,19 @@ impl Appearance {
     }
 }
 
+/// `.bg-thumb`.
 fn thumb(ui: &mut Ui, text: &str) {
-    let stroke = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
-    Frame::new()
-        .stroke(stroke)
-        .corner_radius(6)
-        .fill(ui.visuals().extreme_bg_color)
-        .show(ui, |ui| {
-            ui.set_min_size(THUMB);
-            ui.set_max_size(THUMB);
-            ui.centered_and_justified(|ui| {
-                // ponytail: the stored data URL is not decoded into a texture yet (no image loader
-                // in lucid-ui); a set image shows as "image set" until one lands.
-                ui.label(RichText::new(text).weak());
-            });
-        });
+    // ponytail: the stored data URL is not decoded into a texture yet (no image loader in
+    // lucid-ui); a set image shows as "image set" until one lands.
+    let part = &look(ui.ctx()).thumb;
+    let (rect, resp) = ui.allocate_exact_size(THUMB, Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    part.rest.paint(ui.painter(), rect);
+    let g = part
+        .text
+        .one_line(ui.ctx(), text, part.rest.text, rect.width() - 8.0);
+    let at = rect.center() - g.size() / 2.0;
+    ui.painter().galley(at, g, part.rest.text);
 }
 
 impl Card for Appearance {
@@ -103,34 +104,41 @@ impl Card for Appearance {
         let cur = self.cur.clone().unwrap_or(Value::Null);
         let has_image = !s(&cur, "image").is_empty();
         let busy = self.save.busy();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            thumb(ui, if has_image { "image set" } else { "no image" });
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                // The file picker belongs to the shell (Electron's hidden <input type=file>); until it
-                // has one the button says so instead of pretending.
-                ui.add_enabled(
-                    false,
-                    Button::new(if has_image {
-                        "Replace image…"
-                    } else {
-                        "Choose image…"
-                    })
-                    .min_size(vec2(0.0, 28.0)),
-                )
+        // The file picker belongs to the shell (Electron's hidden <input type=file>); until it has
+        // one the button says so instead of pretending.
+        let choose = Button::new(if has_image {
+            "Replace image…"
+        } else {
+            "Choose image…"
+        })
+        .icon("folder");
+        let remove = has_image.then(|| Button::new("Remove").kind(ButtonKind::Danger));
+        let shown = if has_image { "image set" } else { "no image" };
+        let remove_w = remove.as_ref().map_or(0.0, |r| 6.0 + r.measure(ui));
+        // Where the buttons do not fit beside the picture they go under it.
+        let beside = THUMB.x + 12.0 + choose.measure(ui) + remove_w <= ui.available_width();
+        let buttons = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_enabled(false, choose)
                 .on_disabled_hover_text("Choosing a file is not ported to the Rust app yet.");
-                if has_image
-                    && ui
-                        .add_enabled_ui(!self.save.busy(), |ui| button(ui, "Remove"))
-                        .inner
-                        .clicked()
-                {
-                    self.post(ctx, &json!({ "image": "", "mode": "off" }));
-                }
+            if let Some(remove) = remove
+                && ui.add_enabled(!busy, remove).clicked()
+            {
+                self.post(ctx, &json!({ "image": "", "mode": "off" }));
+            }
+        };
+        if beside {
+            let row = vec2(ui.available_width(), THUMB.y);
+            let center = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, center, |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                thumb(ui, shown);
+                ui.horizontal_centered(buttons);
             });
-        });
-        ui.add_space(8.0);
+        } else {
+            thumb(ui, shown);
+            ui.horizontal_wrapped(buttons);
+        }
         let mut mode = MODES
             .iter()
             .find(|(v, _)| *v == s(&cur, "mode"))
@@ -148,10 +156,9 @@ impl Card for Appearance {
                 c.insert("mode".to_owned(), json!(mode));
             }
         }
-        ui.add_space(8.0);
         note(
             ui,
-            "Ambient shows your image faintly (25%) behind the whole chat. Flashlight keeps the \
+            "**Ambient** shows your image faintly (25%) behind the whole chat. **Flashlight** keeps the \
              background black and reveals the image only under your cursor - like a flashlight \
              sweeping a dark room.",
         );

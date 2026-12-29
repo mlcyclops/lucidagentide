@@ -1,7 +1,39 @@
 //! Shared transport and clock seams (no TS original): the TS code uses global `fetch` and `Date.now`.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
+
+use crate::fanout_host::RelayControlMessage;
+use crate::frames::Frame;
+
+/// A transport's open handler.
+pub type OpenHandler = Box<dyn Fn()>;
+
+/// A transport's inbound frame handler: the frame and the sender's peer id.
+pub type FrameHandler = Box<dyn Fn(Frame, u32)>;
+
+/// A transport's close handler: the reason and whether a retry is coming.
+pub type CloseHandler = Box<dyn Fn(&str, bool)>;
+
+/// The time passed on to a guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a time and whether to act")]
+pub struct Tick {
+    /// Milliseconds of the transport's timers.
+    pub now_ms: i64,
+    /// Whether the transport takes traffic.
+    pub ready: bool,
+}
+
+/// A transport's handler for the passing of time.
+pub type TickHandler = Box<dyn Fn(Tick)>;
+
+/// A transport's relay control handler.
+pub type ControlHandler = Box<dyn Fn(RelayControlMessage)>;
+
+/// A debug sink.
+pub type LogSink = Box<dyn Fn(&str)>;
 
 /// Epoch milliseconds.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -30,6 +62,8 @@ pub struct HttpRequest {
     pub body: Option<String>,
     /// Abort the request after this many milliseconds; `None` waits indefinitely.
     pub timeout_ms: Option<u64>,
+    /// Stop reading and fail the request once the response body passes this many bytes; `None` reads it all.
+    pub max_body_bytes: Option<usize>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -40,6 +74,7 @@ impl std::fmt::Debug for HttpRequest {
             .field("url", &self.url)
             .field("headers", &names)
             .field("timeout_ms", &self.timeout_ms)
+            .field("max_body_bytes", &self.max_body_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -86,12 +121,12 @@ impl HttpResponse {
 
 /// Blocking HTTP seam. `Err` is a transport failure (the TS fetch rejection).
 pub trait Fetch {
-    /// Send `req` and wait for the whole response.
+    /// Send `req` and wait for the whole response, reading no more than [`HttpRequest::max_body_bytes`].
     ///
     /// # Errors
     ///
     /// Returns the failure text when the request never produced a response (DNS, connect, timeout),
-    /// where the TS `fetch` promise rejects. HTTP error statuses are `Ok`.
+    /// where the TS `fetch` promise rejects, or when the body passes the request's limit. HTTP error statuses are `Ok`.
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
@@ -217,7 +252,8 @@ pub(crate) fn iso_from_ms(ms: i64) -> Option<String> {
     ))
 }
 
-fn is_js_space(c: char) -> bool {
+/// JS `\s` and `trim` whitespace.
+pub(crate) fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\x0b' | '\x0c' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
@@ -270,4 +306,48 @@ pub(crate) fn js_number_from_str(s: &str) -> f64 {
         return f64::NAN;
     }
     s.parse().unwrap_or(f64::NAN)
+}
+
+/// Stands for a secret, body or free text in a hand-written `Debug`: the byte length only.
+pub(crate) struct Redacted<'a>(pub(crate) &'a str);
+
+impl std::fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
+
+/// JS `s.replace(/\s+/g, " ").trim()`.
+pub(crate) fn collapse_ws(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split(is_js_space).filter(|w| !w.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// JS `s.length`: UTF-16 code units.
+pub(crate) fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// JS `s.slice(0, units)`. A cut inside a surrogate pair leaves a lone surrogate in JS, which a Rust
+/// string cannot hold: it becomes U+FFFD, what the renderer shows for it.
+pub(crate) fn utf16_prefix(s: &str, units: usize) -> Cow<'_, str> {
+    let mut used = 0;
+    for (i, c) in s.char_indices() {
+        let next = used + c.len_utf16();
+        if next > units {
+            return if used < units {
+                Cow::Owned(format!("{}\u{fffd}", &s[..i]))
+            } else {
+                Cow::Borrowed(&s[..i])
+            };
+        }
+        used = next;
+    }
+    Cow::Borrowed(s)
 }

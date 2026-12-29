@@ -8,14 +8,14 @@
 //! (no async runtime in this crate).
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::child;
 use crate::exe_path::{is_executable, require_program};
 use crate::jsnode::{host, host_platform, js_trim, slice_utf16};
 use crate::repo_root::repo_asset;
@@ -98,39 +98,11 @@ fn fail(detail: String) -> ConnectorResult {
     }
 }
 
+/// The most a connector may print on one stream.
+pub const MAX_CONNECTOR_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
 /// How long past the deadline output already in a pipe is still collected.
 const DRAIN_GRACE: Duration = Duration::from_millis(100);
-
-/// Read a pipe on its own thread, chunk by chunk, so the caller can stop waiting for it.
-fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut chunk = [0; 8192];
-        loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) if tx.send(chunk[..n].to_vec()).is_ok() => {}
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                _ => break,
-            }
-        }
-    });
-    rx
-}
-
-/// Everything the pipe yields until it closes or `deadline` (plus the grace) passes. A process the
-/// connector left behind can hold the pipe open for ever; its reader thread is then abandoned.
-fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> String {
-    let end = deadline.max(Instant::now() + DRAIN_GRACE);
-    let mut buf = Vec::new();
-    while let Ok(c) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        buf.extend(c);
-        if Instant::now() >= end {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&buf).into_owned()
-}
 
 /// Run `bun <dir>/src/cli.ts <verb> --file <artifact>` in `dir`, killed after `timeout`.
 fn run_bun(
@@ -151,37 +123,36 @@ fn run_bun(
         .collect();
     let bun =
         require_program("bun", &env, host_platform(), is_executable).map_err(|e| e.to_string())?;
-    let mut child = Command::new(bun)
+    let mut command = Command::new(bun);
+    command
         .args([
             &host::join(&[dir, "src", "cli.ts"]),
             verb,
             "--file",
             artifact_file,
         ])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let out_rx = drain(child.stdout.take().ok_or("no stdout pipe")?);
-    let err_rx = drain(child.stderr.take().ok_or("no stderr pipe")?);
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
-            break s;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            break child.wait().map_err(|e| e.to_string())?;
-        }
-        std::thread::sleep(Duration::from_millis(10));
+        .current_dir(dir);
+    let limits = child::Limits {
+        stdin: None,
+        timeout,
+        max: MAX_CONNECTOR_OUTPUT_BYTES,
+        grace: DRAIN_GRACE,
+        hold: true,
+        stderr: true,
+        group: false,
     };
+    let done = child::run(command, limits).map_err(|e| match e.kind() {
+        ErrorKind::FileTooLarge => {
+            format!("connector printed more than {MAX_CONNECTOR_OUTPUT_BYTES} bytes")
+        }
+        _ => e.to_string(),
+    })?;
+    let code = done.status.code();
     Ok(Output {
-        code: status.code(),
-        shell_code: status.code().or_else(|| signal_of(status).map(|n| 128 + n)),
-        stdout: collect(&out_rx, deadline),
-        stderr: collect(&err_rx, deadline),
+        code,
+        shell_code: code.or_else(|| signal_of(done.status).map(|n| 128 + n)),
+        stdout: child::text(done.stdout),
+        stderr: child::text(done.stderr),
     })
 }
 

@@ -1085,7 +1085,6 @@ fn char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server() {
             tier: None
         }
     );
-    // TS quirk kept: the squatter is still alive, but the runtime no longer reports it.
     let s = r.whisper_status(&d);
     assert!(!s.running);
     assert_eq!(s.port, 9160);

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+# Stand-in for lsof in the netdiag sampler test: it answers only the arguments the watcher must pass.
+[ "$*" = "-nP -iTCP" ] || exit 1
+echo 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME'
+echo 'srv 10 u 3u IPv4 0x1 0t0 TCP *:8080 (LISTEN)'
+echo 'web 11 u 4u IPv4 0x2 0t0 TCP 10.0.0.2:50000->93.184.216.34:443 (ESTABLISHED)'
+echo 'omp 12 u 5u IPv4 0x3 0t0 TCP 127.0.0.1:1455 (LISTEN)'

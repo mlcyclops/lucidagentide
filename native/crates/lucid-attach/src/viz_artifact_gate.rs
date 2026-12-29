@@ -3,6 +3,7 @@
 
 //! Engine side of the Visualize artifact popup: shape check, fail-closed scan gate, store, frame shell.
 
+use crate::js;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
@@ -60,7 +61,7 @@ fn looks_like_html(html: &str) -> bool {
 
 /// Why `html` cannot be scanned as an artifact (`None` input is a non-string), or `None` when fine.
 pub fn artifact_shape_problem(html: Option<&str>) -> Option<String> {
-    let Some(html) = html.filter(|h| !h.trim().is_empty()) else {
+    let Some(html) = html.filter(|h| !js::trim(h).is_empty()) else {
         return Some("the build produced no HTML file".to_string());
     };
     if html.encode_utf16().count() > VIZ_ARTIFACT_MAX_CHARS {

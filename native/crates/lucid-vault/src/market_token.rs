@@ -6,11 +6,9 @@
 //! Only `RenewResult::SignedOut` signs anyone out; offline, 5xx and missing-key outcomes keep the record.
 //! Time fields are `i64` ms since epoch (TS used JS floats; fractional ms are truncated).
 
-use std::fmt::Write as _;
-
 use serde_json::Value;
 
-use crate::js_trim;
+use crate::{js, js_trim};
 
 /// The stored sign-in record.
 #[derive(Clone, PartialEq, Eq)]
@@ -116,7 +114,7 @@ pub enum RenewResult {
 
 /// Renew when the ID token has less than this left (ms).
 pub const REFRESH_SKEW_MS: i64 = 5 * 60_000;
-/// The TS transport aborted after this many ms; the injected transport owns the timeout.
+/// The injected transport owns this timeout.
 pub const RENEW_TIMEOUT_MS: u64 = 8_000;
 const MAX_TOKEN: usize = 8192;
 const DEFINITIVE: [&str; 4] = [
@@ -223,19 +221,6 @@ impl std::fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
-/// JS `encodeURIComponent`.
-fn encode_uri_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(char::from(b));
-        } else {
-            write!(out, "%{b:02X}").expect("writing to a String cannot fail");
-        }
-    }
-    out
-}
-
 fn error_code(body: &str) -> String {
     let Ok(j) = serde_json::from_str::<Value>(body) else {
         return String::new();
@@ -309,11 +294,11 @@ pub fn renew_record(
     let req = FetchRequest {
         url: format!(
             "https://securetoken.googleapis.com/v1/token?key={}",
-            encode_uri_component(&o.api_key)
+            js::encode_uri_component(&o.api_key)
         ),
         body: format!(
             "grant_type=refresh_token&refresh_token={}",
-            encode_uri_component(refresh)
+            js::encode_uri_component(refresh)
         ),
     };
     let Ok(res) = fetch(&req) else {

@@ -1,0 +1,98 @@
+{
+ "id": "S03",
+ "title": "Message box with its + menu open",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-PLUS-MENU",
+  "upto": 2
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Add files and more",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "composer.box",
+   "old": {
+    "css": "div.composer"
+   },
+   "new": {
+    "panel": "lucid-composer"
+   }
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "composer.send",
+   "old": {
+    "css": "#send"
+   },
+   "new": {
+    "label": "Send",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "composer.plus",
+   "old": {
+    "css": "#ctPlus"
+   },
+   "new": {
+    "label": "Add files and more",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "plusmenu",
+   "old": {
+    "css": ".att-menu-pop.show"
+   },
+   "new": {
+    "contains": "Add to this prompt"
+   }
+  },
+  {
+   "name": "plusmenu.files",
+   "old": {
+    "css": ".att-menu-opt",
+    "text": "files"
+   },
+   "new": {
+    "contains": "files"
+   }
+  },
+  {
+   "name": "plusmenu.folder",
+   "old": {
+    "css": ".att-menu-opt",
+    "text": "folder"
+   },
+   "new": {
+    "contains": "folder"
+   }
+  },
+  {
+   "name": "plusmenu.knowledge",
+   "old": {
+    "css": ".att-menu-opt",
+    "text": "knowledge"
+   },
+   "new": {
+    "contains": "Knowledge"
+   }
+  }
+ ]
+}

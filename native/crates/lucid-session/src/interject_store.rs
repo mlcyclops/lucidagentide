@@ -137,19 +137,24 @@ impl fmt::Debug for PeerNote {
     }
 }
 
+/// A peer note and its place in send order.
+type Queued = (u64, PeerNote);
+
 struct Waiter {
     id: u64,
     from: String,
-    tx: mpsc::Sender<PeerNote>,
+    tx: mpsc::Sender<Queued>,
 }
 
 #[derive(Default)]
 struct Inner {
     queues: HashMap<String, Vec<String>>,
-    peer_queues: HashMap<String, Vec<PeerNote>>,
+    /// Each queue in send order.
+    peer_queues: HashMap<String, Vec<Queued>>,
     /// Per recipient, in registration order.
     waiters: HashMap<String, Vec<Waiter>>,
     next_waiter: u64,
+    next_note: u64,
 }
 
 impl Inner {
@@ -308,6 +313,8 @@ impl InterjectStore {
             text: note.to_owned(),
         };
         let mut inner = self.lock();
+        let entry = (inner.next_note, entry);
+        inner.next_note += 1;
         let entry = match inner.remove_waiter(to, |w| w.from == from) {
             // A send cannot fail while `PeerReply` unregisters under this lock before dropping the
             // receiver; if it ever does, the note is queued rather than lost.
@@ -337,6 +344,7 @@ impl InterjectStore {
         self.lock()
             .peer_queues
             .remove(js_trim(target))
+            .map(|queue| queue.into_iter().map(|(_, note)| note).collect())
             .unwrap_or_default()
     }
 
@@ -345,22 +353,22 @@ impl InterjectStore {
     /// answer `None`.
     pub fn await_peer_reply(&self, target: &str, from: &str) -> PeerReply<'_> {
         let (target, from) = (js_trim(target), js_trim(from));
-        let ready = |note| PeerReply {
-            store: self,
-            state: Reply::Ready(note),
-        };
+        let reply = |state| PeerReply { store: self, state };
         if target.is_empty() || from.is_empty() {
-            return ready(None);
+            return reply(Reply::Done);
         }
         let mut inner = self.lock();
         if let Some(queue) = inner.peer_queues.get_mut(target)
-            && let Some(i) = queue.iter().position(|n| n.from == from)
+            && let Some(i) = queue.iter().position(|(_, n)| n.from == from)
         {
             let note = queue.remove(i);
             if queue.is_empty() {
                 inner.peer_queues.remove(target);
             }
-            return ready(Some(note));
+            return reply(Reply::Ready {
+                target: target.to_owned(),
+                note,
+            });
         }
         let (tx, rx) = mpsc::channel();
         let id = inner.next_waiter;
@@ -386,15 +394,19 @@ impl InterjectStore {
 }
 
 enum Reply {
-    Ready(Option<PeerNote>),
+    /// Nothing to hand out.
+    Done,
+    /// A note taken from `target`'s queue, not yet handed out.
+    Ready { target: String, note: Queued },
     Waiting {
         target: String,
         id: u64,
-        rx: mpsc::Receiver<PeerNote>,
+        rx: mpsc::Receiver<Queued>,
     },
 }
 
-/// A pending [`InterjectStore::await_peer_reply`]. Dropping it cancels the wait.
+/// A pending [`InterjectStore::await_peer_reply`]. Dropping it cancels the wait; a note it holds
+/// and never handed out goes back to its place in the queue.
 pub struct PeerReply<'a> {
     store: &'a InterjectStore,
     state: Reply,
@@ -411,24 +423,49 @@ impl fmt::Debug for PeerReply<'_> {
 impl PeerReply<'_> {
     /// Block for up to `timeout` for the note; `None` when none came.
     pub fn wait(mut self, timeout: Duration) -> Option<PeerNote> {
-        match std::mem::replace(&mut self.state, Reply::Ready(None)) {
-            Reply::Ready(note) => note,
-            Reply::Waiting { target, id, rx } => rx.recv_timeout(timeout).ok().or_else(|| {
-                self.store.lock().remove_waiter(&target, |w| w.id == id);
-                // A note sent between the timeout and the unregistration is still delivered.
-                rx.try_recv().ok()
-            }),
+        match std::mem::replace(&mut self.state, Reply::Done) {
+            Reply::Done => None,
+            Reply::Ready {
+                note: (_, note), ..
+            } => Some(note),
+            Reply::Waiting { target, id, rx } => rx
+                .recv_timeout(timeout)
+                .ok()
+                .or_else(|| {
+                    self.store.lock().remove_waiter(&target, |w| w.id == id);
+                    // A note sent between the timeout and the unregistration is still delivered.
+                    rx.try_recv().ok()
+                })
+                .map(|(_, note)| note),
         }
     }
 }
 
 impl Drop for PeerReply<'_> {
     fn drop(&mut self) {
-        if let Reply::Waiting { target, id, .. } = &self.state {
-            // A poisoned lock means another thread already panicked; a destructor must not.
-            if let Ok(mut inner) = self.store.inner.lock() {
-                inner.remove_waiter(target, |w| w.id == *id);
-            }
+        let state = std::mem::replace(&mut self.state, Reply::Done);
+        if matches!(state, Reply::Done) {
+            return;
         }
+        // A poisoned lock means another thread already panicked; a destructor must not.
+        let Ok(mut inner) = self.store.inner.lock() else {
+            return;
+        };
+        let (target, note) = match state {
+            Reply::Done => return,
+            Reply::Ready { target, note } => (target, note),
+            Reply::Waiting { target, id, rx } => {
+                // Sends happen under this lock, so after this none is coming.
+                inner.remove_waiter(&target, |w| w.id == id);
+                let Ok(note) = rx.try_recv() else {
+                    return;
+                };
+                (target, note)
+            }
+        };
+        // Past the cap if need be: the sender was told the note is queued.
+        let queue = inner.peer_queues.entry(target).or_default();
+        let at = queue.partition_point(|(sent, _)| *sent < note.0);
+        queue.insert(at, note);
     }
 }

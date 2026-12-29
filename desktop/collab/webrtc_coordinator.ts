@@ -43,7 +43,11 @@ export interface WebRtcCoordinatorBase {
   onLog?: (msg: string, detail?: unknown) => void;
 }
 
-export interface WebRtcHostCoordinatorOpts extends WebRtcCoordinatorBase { host: HostStartOpts }
+export interface WebRtcHostCoordinatorOpts extends WebRtcCoordinatorBase {
+  host: HostStartOpts;
+  /** Asked before every dial of the relay socket (see CollabSocketOptions.authorizeDial). */
+  authorizeDial?: () => string | null | Promise<string | null>;
+}
 export interface WebRtcGuestCoordinatorOpts extends WebRtcCoordinatorBase { guest: GuestStartOpts; callbacks?: GuestCallbacks }
 
 export interface WebRtcHostCoordinator { host: CollabHost; socket: CollabSocket; fanout: FanoutHostTransport; close(): void }
@@ -54,7 +58,7 @@ export interface WebRtcGuestCoordinator { guest: CollabGuest; socket: CollabSock
  * relay socket demuxed into signaling / control / fallback-session. Returns the live host + a `close()`.
  */
 export function webrtcHostCoordinator(opts: WebRtcHostCoordinatorOpts): WebRtcHostCoordinator {
-  const socket = new CollabSocket({ wsUrl: opts.wsUrl, role: "host", key: opts.key, wsFactory: opts.wsFactory, onLog: opts.onLog });
+  const socket = new CollabSocket({ wsUrl: opts.wsUrl, role: "host", key: opts.key, wsFactory: opts.wsFactory, onLog: opts.onLog, ...(opts.authorizeDial ? { authorizeDial: opts.authorizeDial } : {}) });
 
   // Build a fresh P2P+relay pipe for each guest the fan-out asks for. The host is the OFFERER, so this pipe's
   // WebRtcTransport makes the offer on connect(); until the DataChannel is up, frames ride the relay.

@@ -1,9 +1,10 @@
-//! Port of `desktop/collab/signaling.test.ts`: the pure signaling protocol. The `frames.ts` narrowing test is
-//! out of crate (see `MAPPING_signaling.md`); only its signaling message is checked here.
+//! Port of `desktop/collab/signaling.test.ts`: the pure signaling protocol.
+use lucid_relay_client::frames::Frame;
 use lucid_relay_client::signaling::{
     IceCandidate, LoopbackSignaling, RelaySignaling, SdpDescription, Side, SignalMessage,
     SignalingChannel, is_ice, is_sdp,
 };
+use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -80,11 +81,20 @@ fn ts_signaling_stops_delivering_after_close_both_directions() {
 
 #[test]
 fn ts_signaling_a_signal_frame_is_neither_a_host_nor_a_guest_session_frame() {
-    // The frame predicates (isSignalFrame/isHostFrame/isGuestFrame) live in desktop/collab/frames.ts, which is
-    // not part of this crate. Only the signal payload the frame carries is checked here.
     let signal = sdp("offer", "o");
     assert!(is_sdp(&signal));
     assert!(!is_ice(&signal));
+    let read = |v: serde_json::Value| Frame::from_json(&v).expect("a frame");
+    let wrapped = read(
+        json!({ "t": "signal", "signal": { "t": "sdp", "sdp": { "type": "offer", "sdp": "o" } } }),
+    );
+    assert_eq!(wrapped, Frame::Signal(signal));
+    let event = read(json!({ "t": "event", "event": { "type": "token", "text": "x" } }));
+    assert!(matches!(event, Frame::Host(_)));
+    let welcome = read(json!({ "t": "welcome", "protocol": 1,
+        "header": { "sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 0 },
+        "transcript": [], "participants": [], "readOnly": true }));
+    assert!(matches!(welcome, Frame::Host(_)));
 }
 
 #[test]

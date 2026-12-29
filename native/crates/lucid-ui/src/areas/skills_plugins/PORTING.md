@@ -7,6 +7,25 @@ directory wiring in `desktop/renderer/app.ts` (`openSkills` through `runStudioCo
 WORKSPACE area has no skills row for this module (WORKSPACE-403 is the workspace setup scaffold,
 owned by `repo_git`).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/import_progress.ts` | `e86b848bf531845beef985753d1abdd02d8bda9a` | `cbe4ca3dc8` |
+| `desktop/renderer/market_auth.ts` | `c4b49cba3b84731a5c339d71c4347730634d46ea` | `cbe4ca3dc8` |
+| `desktop/renderer/market_boot.ts` | `7652d59f27583f8164793c63fe9571b1e904db36` | `cbe4ca3dc8` |
+| `desktop/renderer/pack_cta.ts` | `d91d39865544a964020942979f61aa14e2da2b7a` | `cbe4ca3dc8` |
+| `desktop/renderer/plugin_catalog.ts` | `934dcc3327647011445eda93d9b526e3778fc36a` | `2dd7d47676` |
+| `desktop/renderer/plugin_restore.ts` | `d670fb3f69577f4be2e59a37033effa50f1f3447` | `cbe4ca3dc8` |
+| `desktop/renderer/plugins_flyout.ts` | `b393f7ecbe627ec11dc989eb23a3f4b54b938d1f` | `27ed8fd1d7` |
+| `desktop/renderer/skills.ts` | `f14740a65becd3c27371e214952c30b20a2beca1` | `68d7c5ecf8` |
+| `desktop/renderer/skills_dir.ts` | `3b4bf91a4580a24955680682e369f1ae47ae7677` | `951503efe6` |
+| `desktop/skills_gov.ts` | `1a831c734602e1e9d914390fd2723e6a83ca6111` | `951503efe6` |
+| `harness/market/entitlement.ts` | `b1ce91dc6c0c5f610cc82f7d76208d9e6bd8d70e` | `2dd7d47676` |
+
 ## Rows taken, by PR of the chain
 
 Most used screens first. Each PR stays under about 1,500 added lines.
@@ -53,12 +72,11 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
 - `gov.rs`: `skills_gov.ts` (`Trust`, `SkillRoot`, `ROOT_ORDER`, `ROOT_LABEL`, `skillKey`,
   `rootRemovable`, `readinessChecklist`) and `TRUST_TIP` from `skills_dir.ts`. The three
   `SECRET_HINTS` regexes are hand-ported (no regex crate in `lucid-ui`).
-- Not ported (ADR-R001 amendment 1, rule d): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
-  They decide trust and whether a skill may be enabled; the UI reads `trust` and `enableable`
+- Not in this UI crate (ADR-R001 item 8): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
+  They decide trust and whether a skill may be enabled, so they move with the engine (amendment 3); the UI reads `trust` and `enableable`
   per skill from `/api/skills` instead. A missing or non-boolean `enableable` means not
-  enableable. Engine follow-up: `listSkills()` in `desktop/skills_data.ts` must add
-  `enableable: trustEnableable(trust)` to each row; until it does, every discovered skill shows
-  locked in the Rust UI. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
+  enableable. `listSkills()` in `desktop/skills_data.ts` sends `trustEnableable(trust)` on each
+  row. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
 - `bundled.rs` and the generated `bundled_table.rs`: `INSTALLED_SKILLS`, `installedSkills`,
   `taskProforma`. Regenerate with `bun native/fixtures/lucid-ui/skills_plugins/gen.ts` after
   editing skills.ts; the golden test fails until you do.
@@ -149,7 +167,7 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 
 - JS truthiness: an empty string counts as absent for expiry, credit, version and `seenAt` fields.
 - Version parts parse as JS `Number`; `parse_cage_or_uei` uppercases with full Unicode rules before its ASCII check ("ßbcd" becomes "SSBCD").
-- `exp` in an auth callback follows `Number()` (trims, accepts `0x`, falls back to now + 1h); the first `token` wins; `lucid:auth` and `lucid:///auth` are accepted.
+- The auth callback (`exp`, `token`, accepted URL forms) is read as in the original.
 - A failed `GET /api/plugins` reads as "No plugins are installed yet." (`list?.plugins ?? []`).
 - A manual restore always posts the engine restore pass, even with nothing broken.
 - Add-on Remove opens the sheet only for a privately installed package.
@@ -158,8 +176,10 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 ### Deliberate differences (PRs 3 to 6)
 
 - No add-on price is drawn anywhere (owner rule). `price_label` is ported and golden-tested only. The Premium intro drops its clause about prices on the cards.
-- Posters are painted tiles (glyph letter on the tone color), not the bundled webp loops.
-- Installed cards sit in one full-width column.
+- Cards show the bundled webp posters (compiled in); the video loops do not play.
+- A `GET /api/plugins` without a list says so and keeps the last rows; stricter than the original.
+- Install from file uses the app's file picker (PLUGINS-117, 127 to 133); the success toast has no Open button.
+- The tier tabs stand 6 px apart (3 in the CSS) for the kit's box audit.
 - `localeCompare` is a small comparator that matches every golden vector, not full ICU.
 - `market.rs` has a minimal URL parser (no `url` dependency): no IDNA, no path percent-encoding.
 - Footer buttons carry the card name in their accessible name ("Sign in to buy: Patron Class").

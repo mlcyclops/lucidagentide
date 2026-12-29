@@ -69,8 +69,8 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
-        // The composer's attachment policy fetch is not what these tests count.
-        if call.path == "/api/attachments/policy" {
+        // The composer's attachment policy and voice settings fetches are not what these tests count.
+        if call.path == "/api/attachments/policy" || call.path == "/api/voice-settings" {
             reply(Err(EngineError::NotStarted));
             return;
         }

@@ -34,9 +34,10 @@
 // directories, and the repository's config (the worktree's only one) is the one validated and held.
 
 import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
 import { join, win32 as w } from "node:path";
+import { engineDataRoot } from "./incident_store.ts";
 
 // ── pure policy ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -94,6 +95,9 @@ export function refusedConfigKey(keys: readonly string[]): string | null {
   return keys.find((k) => !CONFIG_ALLOW.some((re) => re.test(k))) ?? null;
 }
 
+/** PURE: a config key as a message may name it. The part between section and name can be an address with a login in it. */
+export const keyLabel = (key: string): string => key.replace(/\.[^]*\./, ".<...>.");
+
 // A path that is not absolute (a drive-relative `D:x` on another drive, see argPath) has no fixed place on
 // disk, so it is never inside. Without this, `relative` resolved it against the PROCESS cwd: on a UNC cwd
 // (a repo on a network share) it came back as "D:x", which is neither ".." nor absolute, and passed.
@@ -136,6 +140,9 @@ export type GitPlan = {
   paths: string[];
 };
 
+/** PURE: a call's first argument as a refusal or an audit event may name it: the subcommand or the option, without a value. */
+const subName = (arg: string): string => (/^[a-z][a-z-]*$/.test(arg) ? arg : arg.startsWith("--") ? arg.split("=", 1)[0]!.slice(0, 40) : arg.startsWith("-") ? arg.slice(0, 2) : arg ? "(other)" : "");
+
 /** PURE: turn the agent's argv into a plan, or a refusal the agent reads on stderr. `cwd` must already be
  *  inside the workspace (the caller checks it with real paths). */
 export function planGitCall(argv: readonly string[], cwd: string, workspace: string): { ok: true; plan: GitPlan } | { ok: false; reason: string } {
@@ -143,9 +150,9 @@ export function planGitCall(argv: readonly string[], cwd: string, workspace: str
   if (!argv.length) return refuse("usage: git <subcommand> [<args>]");
   if (argv.length === 1 && argv[0] === "--version") return planGitCall(["version"], cwd, workspace);
   const sub = argv[0]!;
-  if (sub.startsWith("-")) return refuse(`global options (${sub}) are not accepted: LUCID sets git's directory, config and pager itself`);
+  if (sub.startsWith("-")) return refuse(`global options (${subName(sub)}) are not accepted: LUCID sets git's directory, config and pager itself`);
   const spec = SUBCOMMANDS[sub];
-  if (!spec) return refuse(`\`${sub}\` is not one of the git subcommands LUCID runs outside the sandbox (aliases and external git-* commands never run). Allowed: ${BROKERED_SUBCOMMANDS.join(", ")}`);
+  if (!spec) return refuse(`\`${subName(sub)}\` is not one of the git subcommands LUCID runs outside the sandbox (aliases and external git-* commands never run). Allowed: ${BROKERED_SUBCOMMANDS.join(", ")}`);
   let args = argv.slice(1);
   const paths: string[] = [];
   let skipNext = false;
@@ -156,7 +163,7 @@ export function planGitCall(argv: readonly string[], cwd: string, workspace: str
     const long = DENY_LONG.find((d) => a === d || a.startsWith(`${d}=`));
     if (long) return refuse(`\`${long}\` can make git run a program or reach an unvalidated repository, so LUCID refuses it`);
     const deny = DENY_SHORT[sub];
-    if (deny && /^-[^-]/.test(a) && [...deny].some((c) => a.slice(1).includes(c))) return refuse(`\`${sub} ${a}\` can make git run a program, so LUCID refuses it`);
+    if (deny && /^-[^-]/.test(a) && [...deny].some((c) => a.slice(1).includes(c))) return refuse(`\`${sub} -${[...deny].find((c) => a.slice(1).includes(c))}\` can make git run a program, so LUCID refuses it`);
     const eq = a.indexOf("=");
     const opt = a.startsWith("-") ? (eq > 0 ? a.slice(0, eq) : a) : "";
     if (opt && TEXT_OPTS.has(opt)) { if (eq < 0) skipNext = true; continue; }
@@ -365,7 +372,7 @@ export interface BrokerResult { code: number; stdout: Uint8Array; stderr: string
 
 /** A refused call as the shim reads it: exit 128 and the reason on stderr. */
 export function refusedGitCall(args: readonly string[], why: string): BrokerResult {
-  return { code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub: String(args[0] ?? "") };
+  return { code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub: subName(String(args[0] ?? "")) };
 }
 
 export interface BrokerDeps {
@@ -452,11 +459,21 @@ async function run(gitExe: string, argv: string[], o: { cwd: string; env: Record
 }
 
 let hooksDir: string | null = null;
-/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. Exported
- *  for host_git.ts, LUCID's own host git on agent-writable repositories. */
-export function emptyHooksDir(): string {
-  if (!hooksDir) { hooksDir = join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
-  return hooksDir;
+/** A hooks folder with no hook in it: the null device on Linux and macOS, and on Windows a folder in the app's data folder
+ *  (engineDataRoot; the temporary folder for an engine that has none), checked to be empty at every call. Exported for
+ *  host_git.ts, LUCID's own host git on agent-writable repositories. */
+export function emptyHooksDir(platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") return devNull;
+  try { if (hooksDir && !readdirSync(hooksDir).length) return hooksDir; } catch { /* gone: made again */ }
+  const root = engineDataRoot();
+  if (root) {
+    const dir = join(root, "git-no-hooks");
+    mkdirSync(dir, { recursive: true });
+    if (!readdirSync(dir).length) return hooksDir = dir;
+  }
+  const dir = mkdtempSync(join(root ?? tmpdir(), "git-no-hooks-"));
+  process.once("exit", () => { try { rmdirSync(dir); } catch { /* not empty or gone */ } });
+  return hooksDir = dir;
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -534,7 +551,7 @@ export async function runBrokeredGit(req: { args: readonly string[]; cwd: string
           const listed = await run(d.gitExe!, ["config", "--file", configPath, "--list", "--name-only", "-z"], { cwd: emptyHooksDir(), env: brokerEnv(d.env ?? process.env, { gitDir: null, workTree: null, proxyUrl: null }), timeoutMs: 30_000 });
           if (listed.code !== 0) return refuse(`could not read ${configPath}: ${listed.stderr.trim()}`);
           const bad = refusedConfigKey(Buffer.from(listed.stdout).toString("utf8").split("\0").filter(Boolean));
-          if (bad) return refuse(`.git/config sets \`${bad}\`, which could make git run a program or reach beyond this repository when it runs as you. Remove it (\`git config --unset ${bad}\`) or run git yourself`);
+          if (bad) return refuse(`.git/config sets \`${keyLabel(bad)}\`, which could make git run a program or reach beyond this repository when it runs as you. Remove it or run git yourself`);
           // A planted objects/info/alternates would let host git read another repository's objects.
           // A worktree's objects are its repository's, outside the lane's folder: there they may also point into that repository.
           const alt = w.join(repo.commonDir, "objects", "info", "alternates");

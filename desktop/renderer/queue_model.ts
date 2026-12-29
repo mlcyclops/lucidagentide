@@ -92,6 +92,15 @@ export function nextHold(items: QueuedItem[]): { item: QueuedItem | null; rest: 
   return { item: items[i]!, rest: items.filter((_, n) => n !== i) };
 }
 
+/** The composer leaves a target: which of its staged prompts go into the lane's own queue (`hand`, in order), and
+ *  which wait with the target until the composer is back (`keep`). Only a lane has a queue to hand to. Kept as well:
+ *  the whole stack while a Stop holds it, because an idle lane runs its queue at once; a prompt whose push to a new
+ *  agent has not settled, because it would run twice; and the records of prompts pushed mid-turn. */
+export function leaveStack(items: QueuedItem[], ctx: { lane: boolean; stopped: boolean; pushing: (q: QueuedItem) => boolean }): { hand: QueuedItem[]; keep: QueuedItem[] } {
+  const goes = (q: QueuedItem): boolean => ctx.lane && !ctx.stopped && q.mode === "hold" && !ctx.pushing(q);
+  return { hand: items.filter(goes), keep: items.filter((q) => !goes(q)) };
+}
+
 // ── P-PUSH.PAR1 (ADR-pending): Push now runs the staged prompt in PARALLEL ─────────────────────────────
 // Push now used to interject the running turn (that is now "Steer running turn" in the chip's menu). It now
 // spawns a NEW lane in its own git worktree on the source's repo and sends it the prompt, so the request

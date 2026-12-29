@@ -100,10 +100,23 @@ impl Fake {
                     (Method::Post, ASK_PATH),
                     "every other call posts the question"
                 );
-                c.body.clone().expect("a body")
+                without_screen(c.body.as_deref().expect("a body"))
             })
             .collect()
     }
+}
+
+/// `body` without the screen view and picture (`tests/ask_lucid_screen.rs` covers those).
+fn without_screen(body: &str) -> String {
+    let Some(from) = body.find(",\"screen\":") else {
+        return body.to_owned();
+    };
+    let to = [",\"images\":", ",\"attachments\":", ",\"stream\":"]
+        .iter()
+        .filter_map(|key| body[from..].find(key))
+        .min()
+        .expect("a question ends with stream");
+    format!("{}{}", &body[..from], &body[from + to..])
 }
 
 struct App<E> {
@@ -568,7 +581,7 @@ fn stop_ends_only_the_question_that_is_out() {
     ask(&mut h, "Second?");
     assert!(!has(&h, "Two lanes are running."));
     assert_eq!(
-        engine.asks.lock().expect("lock")[1].0,
+        without_screen(&engine.asks.lock().expect("lock")[1].0),
         request_body("Second?", &[], Ask::Question)
     );
     assert_eq!(engine.detached(), 1, "the second read is live");

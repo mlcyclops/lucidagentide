@@ -1,10 +1,17 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Regenerates tests/fixtures/differential.json from the original TS modules.
 // Run from the repo root: bun native/crates/lucid-skills/diff/gen.ts
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GUIDE_FILES } from "../../../../desktop/guides_manifest.ts";
 import { blockedAddress, htmlToText, safeFetchText } from "../../../../desktop/kgw_url_fetch.ts";
 import { pluginMcpServers, removePluginMcp, setPluginMcp, type PluginMcpServer } from "../../../../desktop/plugins/mcp.ts";
 import { pluginOrigin } from "../../../../desktop/plugins/ports.ts";
+import { kgwCases } from "./cases_kgw_assets.ts";
+import { skillPublishCases } from "./cases_skill_publish.ts";
 
 // ---- guides_manifest ----
 const guideIds = [
@@ -82,7 +89,7 @@ const addrs = [
   "fec0::1", "feff::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:8.8.8.8", "::FFFF:7F00:1", "::ffff:1.2.3", "::ffff:1.2.3.4.5", "::ffff:0:0", "::127.0.0.1",
   "::8.8.8.8", "64:ff9b::10.0.0.1", "64:ff9b::808:808", "64:ff9b:1::1", "2002:7f00:1::", "2002:808:808::1", "2001::1", "2001:0:1::1", "2001:db8::1",
   "2001:4860:4860::8888", "100::1", "100:0:0:1::1", "2606:4700:4700::1111", "[::1]", "[2606:4700:4700::1111]", "[", "[::1", "::1]", "1:2:3:4:5:6:7:8",
-  "1:2:3:4:5:6:7::", "::1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "::g", ":::", ":", "1:2", "g::1", "::0001", "0:0:0:0:0:0:0:00001",
+  "1:2:3:4:5:6:7::", "::1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "::g", ":::", ":", "1:2", "g::1", "::0001", "0:0:0:0:0:0:0:00001", "::ffff:0:10.1.2.3", "::ffff:0:a9fe:a9fe", "64:ff9b:1::a01:203",
 ];
 const blocked = addrs.map((ip) => ({ ip, out: blockedAddress(ip) }));
 
@@ -199,7 +206,10 @@ for (const s of scenarios) {
   fetchCases.push({ ...s, dns: dnsMap, result, calls });
 }
 
-const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases }, null, 1)
+const kgw = kgwCases();
+const publish = await skillPublishCases();
+
+const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases, kgw, publish }, null, 1)
   .replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), json + "\n");
-console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}`);
+console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}, kgw ${kgw.sniff.length + kgw.index.length + kgw.names.length}, publish ${publish.length}`);

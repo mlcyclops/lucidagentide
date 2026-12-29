@@ -260,7 +260,7 @@ pub const RESERVED_PROVIDER_IDS: [&str; 24] = [
     "vertex",
 ];
 
-/// String-typed on purpose: `sanitize_model_compat` drops values outside omp's enum (TS passes `as never` junk).
+/// String-typed on purpose: `sanitize_model_compat` drops values outside omp's enum.
 /// `supports_reasoning_effort` is bool: a non-boolean is unrepresentable (PORTING.md).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocalModelCompat {
@@ -538,13 +538,15 @@ pub fn vault_binding_reasons(
     let Some(vault_ref) = def.vault_ref.as_deref().filter(|r| !r.is_empty()) else {
         return vec![];
     };
-    if vault_ref == local_provider_own_vault_ref(&def.id) {
-        return vec![];
-    }
     let origin = base_url_origin(&def.base_url);
     let prior = providers.iter().find(|p| p.id == def.id);
     let prior_origin = prior.and_then(|p| base_url_origin(&p.base_url));
-    if prior.is_some_and(|p| p.vault_ref.as_deref() == Some(vault_ref)) && prior_origin == origin {
+    let same_entry = prior.is_some_and(|p| p.vault_ref.as_deref() == Some(vault_ref));
+    if same_entry && prior_origin == origin {
+        return vec![];
+    }
+    // Its own key needs no confirm, except to go along to another host than the one it was stored for.
+    if vault_ref == local_provider_own_vault_ref(&def.id) && !same_entry {
         return vec![];
     }
     let mut reasons = Vec::new();
@@ -709,6 +711,92 @@ pub struct OmpProviderEntry {
     pub headers: Option<BTreeMap<String, String>>,
     /// Models offered.
     pub models: Vec<OmpModelEntry>,
+}
+
+/// A JS number in JSON: an integral value prints without a fraction, a non-finite one as null.
+fn json_number(n: f64) -> Value {
+    if n.fract() == 0.0
+        && let Ok(i) = format!("{n:.0}").parse::<i64>()
+    {
+        return Value::from(i);
+    }
+    Value::from(n)
+}
+
+impl OmpCost {
+    fn to_json(&self) -> Value {
+        object([
+            ("input", Some(json_number(self.input))),
+            ("output", Some(json_number(self.output))),
+            ("cacheRead", Some(json_number(self.cache_read))),
+            ("cacheWrite", Some(json_number(self.cache_write))),
+        ])
+    }
+}
+
+impl OmpModelEntry {
+    fn to_json(&self) -> Value {
+        let compat = self.compat.as_ref().map(|c| {
+            object([
+                ("thinkingFormat", c.thinking_format.clone().map(Value::from)),
+                (
+                    "reasoningContentField",
+                    c.reasoning_content_field.clone().map(Value::from),
+                ),
+                (
+                    "supportsReasoningEffort",
+                    c.supports_reasoning_effort.map(Value::from),
+                ),
+            ])
+        });
+        object([
+            ("id", Some(Value::from(self.id.as_str()))),
+            ("name", Some(Value::from(self.name.as_str()))),
+            ("reasoning", Some(Value::from(self.reasoning))),
+            ("input", Some(Value::from(self.input.clone()))),
+            ("supportsTools", Some(Value::from(self.supports_tools))),
+            ("cost", Some(self.cost.to_json())),
+            ("contextWindow", Some(json_number(self.context_window))),
+            ("maxTokens", Some(json_number(self.max_tokens))),
+            ("compat", compat),
+        ])
+    }
+}
+
+/// An object of the present fields, in the order given.
+fn object<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
+    Value::Object(
+        fields
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.to_owned(), v?)))
+            .collect(),
+    )
+}
+
+impl OmpProviderEntry {
+    /// The entry as omp reads it, keys in the TS order. In the config overlay it CARRIES THE
+    /// SECRET: never log it.
+    pub fn to_json(&self) -> Value {
+        let LocalProviderApi::OpenaiCompletions = self.api;
+        let headers = self.headers.as_ref().map(|h| {
+            Value::Object(
+                h.iter()
+                    .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
+                    .collect(),
+            )
+        });
+        object([
+            ("baseUrl", Some(Value::from(self.base_url.as_str()))),
+            ("api", Some(Value::from("openai-completions"))),
+            (
+                "models",
+                Some(self.models.iter().map(OmpModelEntry::to_json).collect()),
+            ),
+            ("auth", self.auth.map(Value::from)),
+            ("apiKey", self.api_key.as_deref().map(Value::from)),
+            ("headers", headers),
+        ])
+    }
 }
 
 /// Keeps the secret out of logs: the key and every header value print as `<redacted>`.

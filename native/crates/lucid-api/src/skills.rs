@@ -1006,7 +1006,7 @@ impl Client {
         let status_ok = res.status().is_success();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         // `response.json()` of a null body is null, which the bridge then reads as a failure.
-        let saved: Option<Saved> = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let saved: Option<Saved> = lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         match saved {
             Some(Saved { ok: Some(true), .. }) if status_ok => Ok(()),
             s => Err(ApiError::Refused(

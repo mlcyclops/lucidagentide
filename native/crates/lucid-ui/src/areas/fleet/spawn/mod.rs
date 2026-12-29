@@ -8,24 +8,40 @@
 
 mod git_url;
 mod models;
+mod repo_picker;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Checkbox, Color32, ComboBox, Frame, Key, Label, RichText, Role, Stroke, Ui};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{
-    button, icon_button, one_line_label, secret_field, text_field, text_field_hint, tooltip,
-};
+use egui::{Color32, Id, Key, Rect, Role, Ui, pos2, vec2};
+use lucid_ui_kit::look::{Look, look};
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
+use lucid_ui_kit::type_scale::{CAPTION, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Map, Value as Json};
 
-use super::super::{AreaCtx, EngineCall};
+use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
+use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
+use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
-use models::{ModelOption, fleet_model_options, start_model};
+use lucid_api::workspace::GithubVia;
+use models::start_model;
+pub(crate) use models::{ModelOption, fleet_model_options};
+use repo_picker::{Pick, RepoPicker, keep_newest};
 
-/// `.fleet-spawn-card`: `width: 360px; max-width: 100%`.
+/// `.fleet-spawn-card { width: 360px }` in the free layout; the others give it the whole row.
 const CARD_W: f32 = 360.0;
+/// `.fleet-spawn-lbl` and `.fleet-spawn-opt`.
+const LABEL: TypeStyle = TypeStyle::new(10.0).weight(700.0).spacing(0.4).upper();
+const OPTIONAL: TypeStyle = TypeStyle::new(10.0).spacing(0.0);
+/// `.fleet-spawn-note`, `.fleet-spawn-save span`.
+const NOTE: TypeStyle = CAPTION.line(1.45);
+const CHECK: TypeStyle = CAPTION.line(1.4);
+/// `.fleet-spawn { gap }`.
+const GAP: f32 = 5.0;
+/// The browser's own width of a text field.
+const URL_W: f32 = 194.0;
 /// P-FLEET.L16: after this long the button says it is still spawning and the `OneDrive` note shows.
 const SLOW_S: f64 = 20.0;
 const ADD_TIP: &str = "New agent|Start another headless LUCID engine on a folder or a repo URL.";
@@ -47,8 +63,18 @@ struct Pending {
 }
 const WT_TEXT: &str = "Own worktree: this agent gets a new branch and its own copy of the repo, so it runs beside other agents here. I accept that merging it back can conflict.";
 const WT_TIP: &str = "The worktree is created next to the repo, starts at its last commit (uncommitted edits in this folder are not copied), and is kept when the agent closes.";
-const BROWSE_NOTE: &str =
-    "Type or paste the path. The OS folder dialog (Browse) belongs to the app shell.";
+const BROWSE_TIP: &str =
+    "Open the OS folder dialog - browse anywhere on this machine, or create a new folder";
+
+/// The OS folder dialog behind Browse.
+#[derive(Debug, Default, Clone, Copy)]
+enum Browse {
+    #[default]
+    Closed,
+    /// Pressed; asked for at the next pump.
+    Wanted,
+    Open(DialogTicket),
+}
 
 /// The model list read on open.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -98,8 +124,11 @@ type Catalog = Result<(Vec<ModelOption>, String), ()>;
 /// Replies written from engine callbacks.
 #[derive(Default)]
 struct Inbox {
-    workspace: Option<String>,
+    /// `/api/workspace`, by request number.
+    workspace: Option<(u64, String)>,
     config: Option<Catalog>,
+    /// The list is from an earlier run of omp: ask for its own.
+    config_old: bool,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
     /// `/api/vault/list` answered: whether the engine vault can store a token.
@@ -127,6 +156,23 @@ pub(crate) struct SpawnForm {
     cwd: String,
     repo: String,
     pat: String,
+    /// The https host `pat` was typed for; it is dropped when the URL names another.
+    pat_host: String,
+    /// Forms closed and reopened while their spawn was on its way; they still finish it.
+    unfinished: Vec<SpawnForm>,
+    /// `/api/workspace` reads wanted, sent, and the newest one applied.
+    ws_wanted: u64,
+    ws_asked: u64,
+    ws_seen: u64,
+    browse: Browse,
+    /// "Find repos".
+    picker: RepoPicker,
+    /// The workspace folder: a GitHub pick clones into it.
+    workspace: String,
+    /// The last GitHub pick; its sign-in note shows while the URL and folder are unchanged.
+    gh_pick: Option<GhPick>,
+    /// The picked repo's name, the Name placeholder.
+    picked_name: String,
     worktree: bool,
     name: String,
     model: String,
@@ -151,6 +197,33 @@ pub(crate) struct SpawnForm {
     inbox: Arc<Mutex<Inbox>>,
 }
 
+/// What a GitHub pick put in the form.
+struct GhPick {
+    url: String,
+    /// The folder it filled in: Main's, as last read.
+    cwd: String,
+    slug: String,
+    via: GithubVia,
+}
+
+impl GhPick {
+    fn note(&self) -> String {
+        let parent = match self.cwd.trim() {
+            "" => "the shared LUCID workspaces folder",
+            s => s,
+        };
+        let how = if self.via == GithubVia::Token {
+            "your saved GitHub token"
+        } else {
+            "your GitHub CLI sign-in"
+        };
+        format!(
+            "GitHub: {} - clones into {parent}, reusing it if already there. Uses {how}; no token needed here.",
+            self.slug
+        )
+    }
+}
+
 impl fmt::Debug for SpawnForm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SpawnForm")
@@ -161,14 +234,17 @@ impl fmt::Debug for SpawnForm {
     }
 }
 
-fn c(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
+const ADD_ICON: (&str, f32) = ("plus", 12.0);
+
+/// How wide the header's "+ Agent" button is.
+pub(super) fn add_width(ui: &Ui) -> f32 {
+    mini_width(ui, "Agent", ADD_ICON, ButtonKind::Default)
 }
 
 impl SpawnForm {
     /// The header's "+ Agent" button (`data-fleet-add`): toggles the form.
     pub(crate) fn add_button(&mut self, ui: &mut Ui) {
-        let resp = button(ui, "+ Agent");
+        let resp = mini(ui, "Agent", ADD_ICON, ButtonKind::Default, "+ Agent");
         if self.focus == Some(Focus::Add) {
             self.focus = None;
             resp.request_focus();
@@ -188,8 +264,13 @@ impl SpawnForm {
             self.close();
             return;
         }
+        let mut unfinished = std::mem::take(&mut self.unfinished);
+        if self.pending.is_some() || self.busy.is_some() {
+            unfinished.push(std::mem::take(self));
+        }
         *self = Self {
             open: true,
+            unfinished,
             load: true,
             focus: Some(Focus::Cwd),
             remembered: std::mem::take(&mut self.remembered),
@@ -263,6 +344,22 @@ impl SpawnForm {
         if std::mem::take(&mut self.load) {
             self.send_loads(ctx);
         }
+        self.picker.pump(ctx);
+        self.pump_browse(ctx);
+        if self.ws_asked < self.ws_wanted {
+            self.read_workspace(ctx);
+        }
+        // `submitSpawn` runs to its end after its form is gone: the clone is still asked for,
+        // and a success still refreshes the grid and remembers the model.
+        let mut spawned = false;
+        let remembered = &mut self.remembered;
+        self.unfinished.retain_mut(|old| {
+            if old.pump(now, ctx, policy) {
+                spawned = true;
+                remembered.clone_from(&old.remembered);
+            }
+            old.pending.is_some() || old.busy.is_some()
+        });
         if self.busy.is_none()
             && let Some(p) = self.pending.as_mut()
         {
@@ -293,6 +390,7 @@ impl SpawnForm {
             }
             self.send_spawn(ctx);
         }
+        self.ask_again(ctx);
         let config = lock(&self.inbox).config.take();
         if config.is_some() || self.policy_seen != policy.changes() {
             self.catalog = config.or(self.catalog.take());
@@ -309,13 +407,23 @@ impl SpawnForm {
                 Vault::Off
             };
         }
-        if let Some(cur) = i.workspace.take()
-            && self.cwd.is_empty()
+        if let Some((seq, cur)) = i.workspace.take()
+            && seq > self.ws_seen
         {
-            self.cwd = cur;
+            self.ws_seen = seq;
+            // A folder the user did not type follows the answer, and so does a pick's.
+            match &mut self.gh_pick {
+                Some(pick) if pick.cwd == self.cwd => {
+                    pick.cwd.clone_from(&cur);
+                    self.cwd.clone_from(&cur);
+                }
+                _ if self.cwd.is_empty() => self.cwd.clone_from(&cur),
+                _ => {}
+            }
+            self.workspace = cur;
         }
         let Some(out) = i.spawned.take() else {
-            return false;
+            return spawned;
         };
         drop(i);
         self.busy = None;
@@ -327,31 +435,79 @@ impl SpawnForm {
                 self.close();
                 true
             }
-            // PORT-QUIRK: a token-save warning shows only with a refusal; a spawn that succeeds
-            // closes the form and the warning is never seen, as in `submitSpawn`.
+            // PORT-QUIRK: the token-save warning is shown as in `submitSpawn`.
             Err(reason) => {
-                let warn = std::mem::take(&mut self.warn);
-                self.err = Some(if warn.is_empty() {
-                    reason
-                } else {
-                    format!("{warn} {reason}")
-                });
-                false
+                self.refused(reason, ctx);
+                spawned
             }
         }
     }
 
+    fn refused(&mut self, reason: String, ctx: &AreaCtx<'_>) {
+        let warn = std::mem::take(&mut self.warn);
+        let said = if warn.is_empty() {
+            reason
+        } else {
+            format!("{warn} {reason}")
+        };
+        // Its form is gone: nothing else would say it.
+        if !self.open {
+            ctx.toast(
+                ToastOpts::new("The agent was not started", said.clone()).tone(ToastTone::Danger),
+            );
+        }
+        self.err = Some(said);
+    }
+
+    /// `browseSpawnFolder`: a cancel leaves what is typed alone.
+    fn pump_browse(&mut self, ctx: &AreaCtx<'_>) {
+        match self.browse {
+            Browse::Closed => {}
+            Browse::Wanted => {
+                self.browse = Browse::Open(ctx.file_dialog(FileDialog::PickFolder {
+                    title: "Choose or create the folder this agent works in".to_owned(),
+                    default_path: None,
+                    button_label: "Use this folder".to_owned(),
+                }));
+            }
+            Browse::Open(t) => match ctx.dialog_result(t) {
+                None => {}
+                Some(FileDialogResult::Picked(path)) => {
+                    self.browse = Browse::Closed;
+                    self.cwd = path.to_string_lossy().into_owned();
+                }
+                Some(FileDialogResult::Failed(why)) => {
+                    self.browse = Browse::Closed;
+                    self.err = Some(format!("The folder dialog did not open: {why}"));
+                }
+                Some(FileDialogResult::Cancelled) => self.browse = Browse::Closed,
+            },
+        }
+    }
+
+    /// A token belongs to the host it was typed for: without that https host, it is dropped.
+    fn keep_token(&mut self, remote: Option<&git_url::Remote>) {
+        let same = remote.is_some_and(|rm| rm.scheme == Scheme::Https && rm.host == self.pat_host);
+        if !same {
+            self.pat.clear();
+        }
+    }
+
     /// The https token field and its Remember checkbox; returns the field.
-    fn token_row(&mut self, ui: &mut Ui, p: &Palette, host: &str) -> egui::Response {
-        let dim = |t: &str| RichText::new(t).size(11.0).color(c(p, "txt-3"));
-        // Deliberate: the TS placeholder "Personal access token (private repos)" is a label
-        // here, since a masked egui field shows no hint text.
-        ui.label(dim("Personal access token (private repos)"));
-        let r = secret_field(
-            ui,
-            &mut self.pat,
-            "Personal access token for this repository host",
+    fn token_row(&mut self, ui: &mut Ui, host: &str) -> egui::Response {
+        let l = look(ui.ctx());
+        let r = ui.add(
+            TextInput::new(
+                &mut self.pat,
+                "Personal access token for this repository host",
+            )
+            .part(&l.spawn_input)
+            .hint("Personal access token (private repos)")
+            .secret(),
         );
+        if r.changed() {
+            host.clone_into(&mut self.pat_host);
+        }
         let text = match self.vault {
             Vault::Loading => VAULT_LOADING.to_owned(),
             Vault::Off => NO_VAULT.to_owned(),
@@ -359,9 +515,12 @@ impl SpawnForm {
         };
         let mut on = matches!(self.vault, Vault::On(true));
         let enabled = matches!(self.vault, Vault::On(_));
+        ui.add_space(GAP);
         ui.add_enabled_ui(enabled, |ui| {
-            labeled_check(ui, &mut on, "Remember this token", &text)
+            let ink = if enabled { l.txt_3 } else { l.txt_4 };
+            check(ui, &mut on, "Remember this token", &text, (CHECK, ink))
         });
+        ui.add_space(GAP);
         if enabled {
             self.vault = Vault::On(on);
         }
@@ -369,25 +528,17 @@ impl SpawnForm {
     }
 
     /// Reads the folder, the model list and the vault state for a newly opened form.
-    fn send_loads(&self, ctx: &AreaCtx<'_>) {
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get("/api/workspace"),
-            Box::new(move |r| {
-                let cur = r.ok().and_then(|b| {
-                    data(&b)?
-                        .get("current")
-                        .and_then(Json::as_str)
-                        .map(str::to_owned)
-                });
-                lock(&inbox).workspace = Some(cur.unwrap_or_default());
-            }),
-        );
+    fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
+        self.picker.load(ctx);
+        self.ws_wanted += 1;
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),
             Box::new(move |r| {
-                lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
+                let body = r.ok();
+                let mut i = lock(&inbox);
+                i.config_old = body.as_deref().is_some_and(list_is_old);
+                i.config = Some(body.and_then(|b| parse_models(&b)).ok_or(()));
             }),
         );
         let inbox = Arc::clone(&self.inbox);
@@ -399,6 +550,42 @@ impl SpawnForm {
                     d.get("status")?.get("state")?.as_str().map(str::to_owned)
                 });
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
+            }),
+        );
+    }
+
+    /// The list that came is from before omp's start: asks for omp's own, which takes its place.
+    fn ask_again(&self, ctx: &AreaCtx<'_>) {
+        if !std::mem::take(&mut lock(&self.inbox).config_old) {
+            return;
+        }
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get(FRESH_CONFIG),
+            Box::new(move |r| {
+                if let Some(list) = r.ok().and_then(|b| parse_models(&b)) {
+                    lock(&inbox).config = Some(Ok(list));
+                }
+            }),
+        );
+    }
+
+    /// Reads Main's folder. A failed read changes nothing.
+    fn read_workspace(&mut self, ctx: &AreaCtx<'_>) {
+        self.ws_asked = self.ws_wanted;
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.ws_asked);
+        ctx.engine().call(
+            EngineCall::get("/api/workspace"),
+            Box::new(move |r| {
+                let cur = r.ok().and_then(|b| {
+                    data(&b)?
+                        .get("current")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned)
+                });
+                if let Some(cur) = cur {
+                    keep_newest(&mut lock(&inbox).workspace, seq, cur);
+                }
             }),
         );
     }
@@ -419,8 +606,12 @@ impl SpawnForm {
         );
     }
 
-    /// Draws the card at the top of the grid when open.
-    pub(crate) fn card(&mut self, ui: &mut Ui, p: &Palette, lanes: usize) {
+    /// Draws the card at the top of the grid when open, over the whole row unless `free` (the free layout).
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "which of two widths the layout gives it"
+    )]
+    pub(crate) fn card(&mut self, ui: &mut Ui, lanes: usize, free: bool) {
         if !self.open {
             return;
         }
@@ -433,42 +624,120 @@ impl SpawnForm {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(1));
         }
-        let w = CARD_W.min(ui.available_width());
-        Frame::new()
-            .fill(c(p, "bg-2"))
-            .stroke(Stroke::new(1.0, c(p, "line")))
-            .corner_radius(10)
-            .inner_margin(10)
-            .show(ui, |ui| {
-                ui.set_width(w - 20.0);
-                ui.spacing_mut().text_edit_width = w - 20.0;
-                ui.horizontal(|ui| {
-                    ui.add(Label::new(RichText::new("New agent").strong()).selectable(false));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, "x", "Close the new-agent form").clicked() {
-                            self.close();
-                        }
-                    });
+        let l = look(ui.ctx());
+        let room = ui.available_width();
+        let w = if free { CARD_W.min(room) } else { room };
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let out = egui::Frame::new().inner_margin(1).show(ui, |ui| {
+            ui.set_width(w - 2.0);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            self.head(ui);
+            if self.open {
+                let pad = egui::Margin::symmetric(9, 8);
+                egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.fields(ui, lanes, now);
                 });
-                if self.open {
-                    self.fields(ui, p, lanes, now);
-                }
-            });
+            }
+        });
+        lucid_ui_kit::parts::set_face(ui, slot, out.response.rect, &l.lane.rest);
     }
 
-    fn fields(&mut self, ui: &mut Ui, p: &Palette, lanes: usize, now: f64) {
+    /// The form's head: a card's, with its title and Close.
+    fn head(&mut self, ui: &mut Ui) {
+        let l = look(ui.ctx());
+        let part = &l.lane_head;
+        let pad = part.margin();
+        let size = vec2(ui.available_width(), 26.0 + pad.sum().y + 1.0);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        super::skin::head_ground(ui, rect, part);
+        let row = rect.with_max_y(rect.bottom() - 1.0) - pad;
+        let dot = pos2(row.left() + 4.5, row.center().y);
+        ui.painter().circle_filled(dot, 4.5, l.txt_4);
+        let close = Rect::from_min_size(pos2(row.right() - 26.0, row.top()), vec2(26.0, 26.0));
+        let words = Rect::from_min_max(pos2(row.left() + 16.0, row.top()), close.left_bottom());
+        line_in(ui, words, l.lane_name.text, "New agent", l.txt);
+        let btn = IconBtn {
+            part: &l.lane_button,
+            icon: ("close", 12.0),
+            name: "Close the new-agent form",
+            tip: "Close the new-agent form",
+            ink: None,
+        };
+        if at(ui, close, "close", |ui| btn.show(ui)).clicked() {
+            self.close();
+        }
+    }
+
+    /// `onPick`: a local folder fills Folder; a GitHub repo fills the URL and clones into the
+    /// workspace with the sign-in that listed it.
+    fn take_pick(&mut self, pick: Pick) {
+        match pick {
+            Pick::Local { path, name } => {
+                self.cwd = path;
+                self.repo.clear();
+                self.gh_pick = None;
+                self.pat.clear();
+                self.picked_name = name;
+            }
+            Pick::Github {
+                clone_url,
+                slug,
+                name,
+                via,
+            } => {
+                self.cwd.clone_from(&self.workspace);
+                // Main may have moved since the form opened.
+                self.ws_wanted += 1;
+                self.pat.clear();
+                self.repo.clone_from(&clone_url);
+                self.gh_pick = Some(GhPick {
+                    url: clone_url,
+                    cwd: self.cwd.clone(),
+                    slug,
+                    via,
+                });
+                self.picked_name = name;
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one form drawn top to bottom, each field short"
+    )]
+    fn fields(&mut self, ui: &mut Ui, lanes: usize, now: f64) {
+        let l = look(ui.ctx());
         let remote = parse_git_remote(&self.repo);
-        let dim = |t: &str| RichText::new(t).size(11.0).color(c(p, "txt-3"));
         let mut enter = false;
         let mut submit_on = |r: &egui::Response, ui: &Ui| {
             enter |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         };
-        ui.label(dim(if remote.is_some() {
+        let folder = if remote.is_some() {
             "Clone into"
         } else {
             "Folder"
-        }));
-        let r = text_field(ui, &mut self.cwd, "The folder this agent works in");
+        };
+        line(ui, LABEL, folder, l.txt_4, "");
+        ui.add_space(GAP);
+        let browse = Button::new("Browse").icon("folder");
+        let r = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let w = ui.available_width() - browse.measure(ui) - 6.0;
+                let r = ui.add(
+                    TextInput::new(&mut self.cwd, "The folder this agent works in")
+                        .part(&l.spawn_input)
+                        .mono()
+                        .width(w),
+                );
+                let idle = matches!(self.browse, Browse::Closed);
+                if tooltip(ui.add_enabled(idle, browse), BROWSE_TIP).clicked() {
+                    self.browse = Browse::Wanted;
+                }
+                r
+            })
+            .inner;
         if self.focus == Some(Focus::Cwd) {
             self.focus = None;
             r.request_focus();
@@ -477,38 +746,67 @@ impl SpawnForm {
         if !self.cwd.is_empty() {
             r.on_hover_text(&self.cwd);
         }
-        ui.add(
-            Label::new(dim(BROWSE_NOTE))
-                .truncate()
-                .show_tooltip_when_elided(true),
-        );
-        egui::CollapsingHeader::new("Clone from a URL")
-            .id_salt("fleet-spawn-more")
-            .show(ui, |ui| {
-                ui.label(dim("Repo URL (optional)"));
-                let r = text_field_hint(
-                    ui,
-                    &mut self.repo,
-                    "A GitHub, GitLab or Azure DevOps repository URL to clone",
-                    "https://github.com/org/repo.git or git@github.com:org/repo.git",
-                );
-                submit_on(&r, ui);
-            });
-        if !self.repo.trim().is_empty() {
-            repo_hint(ui, p, remote.as_ref(), &self.cwd);
+        ui.add_space(GAP);
+        if let Some(pick) = self.picker.ui(ui, &self.cwd) {
+            self.take_pick(pick);
+            // The fields changed under this frame's `remote`.
+            ui.ctx().request_repaint();
         }
-        // An ssh remote hides the token row: it authenticates with keys.
-        if remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
-            let r = self.token_row(ui, p, remote.as_ref().map_or("", |rm| rm.host.as_str()));
+        ui.add_space(GAP);
+        self.keep_token(remote.as_ref());
+        let signed_in = self
+            .gh_pick
+            .as_ref()
+            .filter(|pick| pick.url == self.repo && pick.cwd == self.cwd)
+            .map(GhPick::note);
+        let gh = signed_in.is_some();
+        let hint = match signed_in {
+            Some(note) => Some((note, l.txt_3)),
+            None if self.repo.trim().is_empty() => None,
+            None => Some(repo_hint(l, remote.as_ref(), &self.cwd)),
+        };
+        if let Some((text, ink)) = hint {
+            // `.fleet-spawn-note`: a wrapping block, so the credential hint at its end is read in full.
+            NOTE.label(ui, &text, ink);
+            ui.add_space(GAP);
+        }
+        if let Some(r) = self.clone_url(ui) {
             submit_on(&r, ui);
         }
-        let wt = labeled_check(ui, &mut self.worktree, "Own worktree", WT_TEXT);
+        ui.add_space(GAP);
+        // An ssh remote hides the token row: it authenticates with keys. So does a repo picked
+        // from the GitHub list, which clones with the sign-in that listed it.
+        if !gh && remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
+            let r = self.token_row(ui, remote.as_ref().map_or("", |rm| rm.host.as_str()));
+            submit_on(&r, ui);
+        }
+        let wt = check(
+            ui,
+            &mut self.worktree,
+            "Own worktree",
+            WT_TEXT,
+            (CHECK, l.txt_3),
+        );
         tooltip(wt, WT_TIP);
-        ui.label(dim("Name (optional)"));
-        let r = text_field(ui, &mut self.name, "A name for this agent");
-        r.on_hover_text(format!("Blank names it like agent-{}", lanes + 1));
-        ui.label(dim("Model"));
+        ui.add_space(GAP);
+        optional(ui, "Name");
+        ui.add_space(GAP);
+        let blank = format!("agent-{}", lanes + 1);
+        let hint = if self.picked_name.is_empty() {
+            &blank
+        } else {
+            &self.picked_name
+        };
+        ui.add(
+            TextInput::new(&mut self.name, "A name for this agent")
+                .part(&l.spawn_input)
+                .hint(hint),
+        );
+        ui.add_space(GAP);
+        line(ui, LABEL, "Model", l.txt_4, "");
+        ui.add_space(GAP);
         self.model_combo(ui);
+        ui.add_space(GAP + 1.0);
         let slow = self.busy.is_some_and(|(at, _)| now - at >= SLOW_S);
         let err = if slow {
             Some(SLOW_NOTE)
@@ -516,7 +814,12 @@ impl SpawnForm {
             self.err.as_deref()
         };
         if let Some(e) = err {
-            ui.add(Label::new(RichText::new(e).size(11.0).color(c(p, "red"))).wrap());
+            let part = &l.spawn_error;
+            lucid_ui_kit::parts::surface(ui, part, &part.rest, |ui| {
+                ui.set_width(ui.available_width());
+                part.text.label(ui, e, l.red);
+            });
+            ui.add_space(GAP);
         }
         let go = match self.busy {
             None => "Spawn",
@@ -533,18 +836,91 @@ impl SpawnForm {
             Models::Ready(_) | Models::Failed => (self.vault == Vault::Loading).then_some(LOADING),
         };
         let ready = self.busy.is_none() && blocked.is_none();
+        let icon = if matches!(self.busy, Some((_, true))) && !slow {
+            "git"
+        } else {
+            "bolt"
+        };
+        let button = Button::new(go).icon(icon).kind(ButtonKind::Ok);
         let clicked = ui
-            .add_enabled_ui(ready, |ui| button(ui, go))
-            .inner
-            .on_disabled_hover_text(blocked.unwrap_or_default())
-            .clicked();
+            .horizontal(|ui| {
+                ui.add_space((ui.available_width() - button.measure(ui)).max(0.0));
+                ui.add_enabled(ready, button)
+                    .on_disabled_hover_text(blocked.unwrap_or_default())
+                    .clicked()
+            })
+            .inner;
         if (clicked || enter) && ready {
             self.submit();
         }
     }
 
+    /// `.fleet-spawn-more`: "Clone from a URL" folds out the repository's address; returns that field.
+    fn clone_url(&mut self, ui: &mut Ui) -> Option<egui::Response> {
+        let l = look(ui.ctx());
+        let part = &l.spawn_more;
+        let id = Id::unique("fleet-spawn-more");
+        let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+        lucid_ui_kit::parts::surface(ui, part, &part.rest, |ui| {
+            ui.set_width(ui.available_width());
+            // `summary { padding: 2px 0 }`: 11 px beside the browser's triangle.
+            let size = vec2(ui.available_width(), CAPTION.line_px() + 4.0);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+            let text = "Clone from a URL";
+            r.widget_info(|| egui::WidgetInfo::labeled(Role::DisclosureTriangle, true, text));
+            ui.ctx()
+                .accesskit_node_builder(r.id, |n| n.set_expanded(open));
+            let mark = pos2(rect.left() + 4.0, rect.center().y);
+            let points = if open {
+                [vec2(-3.6, -2.4), vec2(3.6, -2.4), vec2(0.0, 3.2)]
+            } else {
+                [vec2(-2.4, -3.6), vec2(3.2, 0.0), vec2(-2.4, 3.6)]
+            };
+            let ink = if r.has_focus() { l.txt } else { l.txt_3 };
+            let shape = egui::Shape::convex_polygon(
+                points.iter().map(|v| mark + *v).collect(),
+                ink,
+                egui::Stroke::NONE,
+            );
+            ui.painter().add(shape);
+            let label_g = CAPTION.one_line(ui.ctx(), text, ink, rect.width() - 12.0);
+            let at = pos2(rect.left() + 11.6, rect.center().y - label_g.size().y / 2.0);
+            ui.painter().galley(at, label_g, ink);
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            if !open {
+                return None;
+            }
+            // The summary's margin and the gap of the fold.
+            ui.add_space(4.0 + GAP);
+            ui.horizontal(|ui| {
+                let words =
+                    text_width(ui, LABEL, "Repo URL ") + text_width(ui, OPTIONAL, "optional");
+                optional_in(ui, "Repo URL", vec2(words + 1.0, l.spawn_input.height()));
+                ui.add_space(4.0);
+                let w = URL_W.min(ui.available_width());
+                Some(
+                    ui.add(
+                        TextInput::new(
+                            &mut self.repo,
+                            "A GitHub, GitLab or Azure DevOps repository URL to clone",
+                        )
+                        .part(&l.spawn_input)
+                        .hint("https://github.com/org/repo.git or git@github.com:org/repo.git")
+                        .width(w),
+                    ),
+                )
+            })
+            .inner
+        })
+        .inner
+    }
+
     /// The Model select: the offered list once `/api/config` answered.
     fn model_combo(&mut self, ui: &mut Ui) {
+        let l = look(ui.ctx());
         let shown = match &self.models {
             Models::Loading => "Loading models...".to_owned(),
             Models::Failed => "Engine default (the model list did not load)".to_owned(),
@@ -554,29 +930,31 @@ impl SpawnForm {
                 .find(|m| m.value == self.model)
                 .map_or_else(|| "Engine default".to_owned(), |m| m.label.clone()),
         };
-        let combo = ComboBox::from_id_salt("fleet-spawn-model")
-            .width(ui.available_width())
-            .truncate()
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
+        let size = (ui.available_width(), 28.0);
+        let combo = select(
+            ui,
+            "fleet-spawn-model",
+            &l.spawn_input,
+            size,
+            &shown,
+            |ui| {
                 if let Models::Ready(opts) = &self.models {
                     for o in opts {
                         ui.selectable_value(&mut self.model, o.value.clone(), &o.label);
                     }
                 }
-            });
+            },
+        );
         combo.response.widget_info(|| {
             egui::WidgetInfo::labeled(Role::ComboBox, true, "The model this agent runs")
         });
-        match self.models {
-            Models::NoPolicy => {
-                one_line_label(ui, NO_POLICY);
-            }
-            Models::NoneAllowed => {
-                one_line_label(ui, NONE_ALLOWED);
-            }
-            Models::Loading | Models::Ready(_) | Models::Failed => {}
-        }
+        let why = match self.models {
+            Models::NoPolicy => NO_POLICY,
+            Models::NoneAllowed => NONE_ALLOWED,
+            Models::Loading | Models::Ready(_) | Models::Failed => return,
+        };
+        ui.add_space(GAP);
+        line(ui, NOTE, why, l.amber, why);
     }
 
     /// `submitSpawn`'s checks and body.
@@ -585,6 +963,7 @@ impl SpawnForm {
         // the one both the clone and the vault entry use.
         let parsed = parse_git_remote(&self.repo);
         let remote = parsed.as_ref();
+        self.keep_token(remote);
         let cwd = self.cwd.trim();
         let repo = self.repo.trim();
         if !repo.is_empty() && remote.is_none() {
@@ -607,8 +986,7 @@ impl SpawnForm {
         }
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
-            // PORT-QUIRK: the token goes for an ssh remote too when one was typed before the URL
-            // turned ssh (the row hides but keeps its value), as `remote && pat` sends it.
+            // PORT-QUIRK: when the token is sent is kept as in the original (`remote && pat`).
             if !self.pat.is_empty() {
                 b.insert("pat".into(), self.pat.clone().into());
             }
@@ -645,56 +1023,43 @@ impl SpawnForm {
     }
 }
 
-/// A checkbox whose one-line (ellipsized) words toggle it too, as a `<label>` around an input
-/// does. `name` is the accessible name; returns the words' response for a tooltip.
-fn labeled_check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> egui::Response {
-    ui.horizontal(|ui| {
-        let enabled = ui.is_enabled();
-        let shown = *on;
-        ui.add(Checkbox::new(on, ""))
-            .widget_info(|| egui::WidgetInfo::selected(Role::CheckBox, enabled, shown, name));
-        let words = ui.add(
-            Label::new(text)
-                .truncate()
-                .show_tooltip_when_elided(true)
-                .sense(egui::Sense::click()),
-        );
-        if words.clicked() {
-            *on = !*on;
-        }
-        words
-    })
-    .inner
+/// `.fleet-spawn-lbl` with its quieter "optional".
+fn optional(ui: &mut Ui, text: &str) {
+    optional_in(ui, text, vec2(ui.available_width(), LABEL.line_px()));
+}
+
+fn optional_in(ui: &mut Ui, text: &str, size: egui::Vec2) {
+    let l = look(ui.ctx());
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, format!("{text} (optional)")));
+    let mut job = LABEL.job(ui.ctx(), &format!("{text} "), l.txt_4, f32::INFINITY);
+    job.append("optional", 0.0, OPTIONAL.format(ui.ctx(), l.txt_4));
+    let g = ui.painter().layout_job(job);
+    let at = pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+    ui.painter().galley(at, g, l.txt_4);
 }
 
 /// `paintRepoHint`: what was recognized, where the clone lands and which credential it needs.
-fn repo_hint(ui: &mut Ui, p: &Palette, remote: Option<&git_url::Remote>, cwd: &str) {
-    let (text, color) = match remote {
-        None => (BAD_URL_NOTE.to_owned(), c(p, "red")),
-        Some(rm) => {
-            let parent = match cwd.trim() {
-                "" => "the shared LUCID workspaces folder",
-                s => s,
-            };
-            let owner = if rm.owner.is_empty() {
-                String::new()
-            } else {
-                format!("{}/", rm.owner)
-            };
-            let note = format!(
-                "{}: {owner}{} - clones into {parent}, reusing it if already there. {}",
-                provider_label(rm.provider),
-                rm.repo,
-                git_auth_hint(rm)
-            );
-            (note, c(p, "txt-3"))
-        }
+fn repo_hint(l: &Look, remote: Option<&git_url::Remote>, cwd: &str) -> (String, Color32) {
+    let Some(rm) = remote else {
+        return (BAD_URL_NOTE.to_owned(), l.amber);
     };
-    ui.add(
-        Label::new(RichText::new(text).size(11.0).color(color))
-            .truncate()
-            .show_tooltip_when_elided(true),
+    let parent = match cwd.trim() {
+        "" => "the shared LUCID workspaces folder",
+        s => s,
+    };
+    let owner = if rm.owner.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", rm.owner)
+    };
+    let note = format!(
+        "{}: {owner}{} - clones into {parent}, reusing it if already there. {}",
+        provider_label(rm.provider),
+        rm.repo,
+        git_auth_hint(rm)
     );
+    (note, l.txt_3)
 }
 
 /// The `data` of an `{ ok: true, data }` reply.
@@ -707,7 +1072,7 @@ fn data(body: &str) -> Option<Json> {
 }
 
 /// `/api/config`: the `model` option's choices (labelled by `name`) and current value.
-fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
+pub(crate) fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
     let cfg = data(body)?;
     let model = cfg
         .as_array()?

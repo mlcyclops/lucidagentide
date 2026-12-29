@@ -16,7 +16,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{AreaId, Method};
+use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastOpts;
 use support::{FakeEngine, NARROW, St, WIDE, fixture, harness, panel, show_card};
@@ -92,10 +92,6 @@ evidence! {
     evidence_asksage_dark_narrow: "SETTINGS-001-asksage-lucid-dark-narrow", "asksage", "AskSage gov gateway", lucid_dark(), NARROW;
     evidence_asksage_light_wide: "SETTINGS-001-asksage-lucid-light-wide", "asksage", "AskSage gov gateway", lucid_light(), WIDE;
     evidence_asksage_light_narrow: "SETTINGS-001-asksage-lucid-light-narrow", "asksage", "AskSage gov gateway", lucid_light(), NARROW;
-    evidence_local_providers_dark_wide: "SETTINGS-268-local-providers-lucid-dark-wide", "localProviders", "Local Providers", lucid_dark(), WIDE;
-    evidence_local_providers_dark_narrow: "SETTINGS-268-local-providers-lucid-dark-narrow", "localProviders", "Local Providers", lucid_dark(), NARROW;
-    evidence_local_providers_light_wide: "SETTINGS-268-local-providers-lucid-light-wide", "localProviders", "Local Providers", lucid_light(), WIDE;
-    evidence_local_providers_light_narrow: "SETTINGS-268-local-providers-lucid-light-narrow", "localProviders", "Local Providers", lucid_light(), NARROW;
     evidence_compression_dark_wide: "SETTINGS-273-compression-lucid-dark-wide", "compression", "Token compression", lucid_dark(), WIDE;
     evidence_compression_dark_narrow: "SETTINGS-273-compression-lucid-dark-narrow", "compression", "Token compression", lucid_dark(), NARROW;
     evidence_compression_light_wide: "SETTINGS-273-compression-lucid-light-wide", "compression", "Token compression", lucid_light(), WIDE;
@@ -114,7 +110,12 @@ evidence! {
 fn asksage_key_row_saves_and_refuses() {
     let mut h = open("asksage", engine(), WIDE);
     assert!(h.query_by_label("AskSage · Gov gateway").is_some());
-    assert!(h.query_by_label("saved ••a1b2 - type to replace").is_some());
+    assert_eq!(
+        h.get_by_label("ASKSAGE_API_KEY")
+            .accesskit_node()
+            .placeholder(),
+        Some("saved ••a1b2 - type to replace")
+    );
     // Empty: no call, a warning.
     h.get_all_by_role_and_label(Role::Button, "Save")
         .next()
@@ -152,7 +153,13 @@ fn asksage_key_row_saves_and_refuses() {
     h.run();
     h.run();
     assert_eq!(toasts(&h)[0].title, "ASKSAGE_API_KEY not saved");
-    // Clear posts an empty key, no toast.
+    // A refused Clear is told too; one that is done posts an empty key, no toast.
+    h.get_by_role_and_label(Role::Button, "Clear").click();
+    h.run();
+    h.run();
+    assert_eq!(toasts(&h)[0].title, "ASKSAGE_API_KEY not removed");
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
     h.get_by_role_and_label(Role::Button, "Clear").click();
     h.run();
     h.run();
@@ -190,7 +197,10 @@ fn asksage_status_note_and_quota_strip_follow_configured() {
         h.query_by_label_contains("Gov gateway active - AskSage models appear")
             .is_some()
     );
-    assert!(h.query_by_label("AskSage Monthly Token Usage").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::Label, "AskSage Monthly Token Usage")
+            .is_some()
+    );
     assert!(h.query_by_label("120.0k / 200.0k").is_some());
     assert!(h.query_by_label("60% used · 80.0k left").is_some());
 
@@ -200,7 +210,10 @@ fn asksage_status_note_and_quota_strip_follow_configured() {
         h.query_by_label_contains("Add your ASKSAGE_API_KEY above")
             .is_some()
     );
-    assert!(h.query_by_label("AskSage Monthly Token Usage").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::Label, "AskSage Monthly Token Usage")
+            .is_none()
+    );
     assert!(h.query_by_label_contains("Gov datasets").is_none());
 }
 
@@ -288,6 +301,9 @@ fn judgment_select_reset_and_typesafe_key() {
     );
     assert!(h.query_by_label("2 failed").is_some());
     h.get_by_role_and_label(Role::ComboBox, "Judgment backend")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Judgment backend")
         .click();
     h.run();
     h.get_by_label("Your models - local providers, then the chat model")
@@ -342,6 +358,9 @@ fn judgment_failed_save_warns() {
     let e = engine().fail(Method::Post, "/api/judgment", "down");
     let mut h = open("judgment", e, WIDE);
     h.get_by_role_and_label(Role::ComboBox, "Judgment backend")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Judgment backend")
         .click();
     h.run();
     h.get_by_label("None - no judge model (default)").click();
@@ -373,15 +392,6 @@ fn subagents_select_and_clamp() {
             .is_some()
     );
     assert!(h.query_by_label("omp is told off (clamped).").is_some());
-}
-
-#[test]
-fn local_providers_mount_opens_providers() {
-    let mut h = open("localProviders", engine(), WIDE);
-    h.get_by_role_and_label(Role::Button, "Open Providers")
-        .click();
-    h.run();
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
 }
 
 #[test]
@@ -442,7 +452,10 @@ fn lockdown_toggle_is_disabled_under_an_org_lock() {
 fn quota_strip_and_datasets_reload_after_the_key_lands() {
     let e = engine().get("/api/asksage", &f("asksage-off"));
     let mut h = open("asksage", e, WIDE);
-    assert!(h.query_by_label("AskSage Monthly Token Usage").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::Label, "AskSage Monthly Token Usage")
+            .is_none()
+    );
     h.state_mut()
         .engine
         .routes
@@ -515,19 +528,17 @@ fn rag_persona_cleared() {
 #[test]
 fn base_url_placeholder_when_blank() {
     let mut h = open("asksage", engine(), WIDE);
-    assert!(
-        h.query_by_label("https://api.civ.asksage.ai/server")
-            .is_none()
-    );
     h.get_by_label("AskSage base URL").click();
     h.run();
     h.get_by_label("AskSage base URL")
         .set_text_value_accesskit("");
     h.run();
     h.run();
-    assert!(
-        h.query_by_label("https://api.civ.asksage.ai/server")
-            .is_some()
+    let field = h.get_by_label("AskSage base URL");
+    assert_eq!(field.value().as_deref(), Some(""));
+    assert_eq!(
+        field.accesskit_node().placeholder(),
+        Some("https://api.civ.asksage.ai/server")
     );
 }
 
@@ -587,6 +598,8 @@ fn not_saved_toast_lasts_and_clear_empties_the_field() {
     h.run();
     h.run();
     assert_eq!(toasts(&h)[0].timeout_ms, Some(6000.0));
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
     h.get_by_role_and_label(Role::Button, "Clear").click();
     h.run();
     h.run();

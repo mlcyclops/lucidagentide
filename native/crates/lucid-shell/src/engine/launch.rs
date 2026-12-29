@@ -14,6 +14,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use lucid_base::omp_helper::IDLE_GRACE;
+
+use super::front_door::StartLine;
 use super::js;
 use super::launch_keys::{Nonce, Token};
 
@@ -200,9 +203,7 @@ pub fn user_data_dir(base: &Path, identity_port: f64, default_port: u16) -> Path
 }
 
 /// `desktop/main.ts:64`: started inside another LUCID's tree (`LUCID_MAIN_PID` non-empty) → drop every
-/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped. On `win32` the trigger lookup
-/// ignores ASCII case (Node's `process.env.X` does) while the key filter stays case-sensitive (TS
-/// `Object.keys(...).startsWith`), a quirk kept.
+/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped.
 pub fn scrub_inherited_env(env: &mut Vec<(String, String)>, platform: &str) -> usize {
     let keys = EnvKeys::for_platform(platform);
     if !env
@@ -315,6 +316,12 @@ impl EnvPlan {
         }
     }
 
+    /// Leave `k` out.
+    pub fn remove(&mut self, k: &str) {
+        let keys = self.keys;
+        self.vars.retain(|(ek, _)| !keys.same(ek, k));
+    }
+
     /// Merge `vars` over this plan, later wins.
     pub fn extend<'a>(&mut self, vars: impl IntoIterator<Item = &'a (String, String)>) {
         for (k, v) in vars {
@@ -328,6 +335,11 @@ impl EnvPlan {
             .iter()
             .find(|(ek, _)| self.keys.same(ek, k))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// How this plan compares keys.
+    pub fn keys(&self) -> EnvKeys {
+        self.keys
     }
 
     /// Every pair, in insertion order.
@@ -382,6 +394,8 @@ pub struct EngineEnvInputs<'a> {
     pub main_pid: u32,
     /// `process.execPath`: the host executable.
     pub host_exe: &'a Path,
+    /// The Bun that runs server plugins (`LUCID_ELECTRON_EXE`).
+    pub plugin_exe: &'a Path,
     /// `process.platform` string (Windows env keys ignore case).
     pub platform: &'a str,
 }
@@ -428,6 +442,9 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
     env.extend(i.runtime_env);
     env.extend(i.local_provider_env);
     env.extend(i.cred_env);
+    // It announces a line on standard input. Whoever writes one sets it (`front_door::put_in_front`); without one the
+    // engine would wait for it.
+    env.remove("LUCID_ENGINE_HANDOFF");
     // flavorEnv (desktop/main.ts:522)
     env.set("LUCID_BUILD_FLAVOR", i.flavor.name);
     env.set("LUCID_BUILD_CAPABILITIES", i.build_capabilities.join(","));
@@ -498,11 +515,11 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
-    env.set("LUCID_ELECTRON_EXE", i.host_exe.display().to_string());
+    env.set("LUCID_ELECTRON_EXE", i.plugin_exe.display().to_string());
     env
 }
 
-/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored, stdout and stderr
+/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored unless there is a line for it, stdout and stderr
 /// piped, no console window (`desktop/main.ts:544-560`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnPlan {
@@ -516,6 +533,8 @@ pub struct SpawnPlan {
     pub env: EnvPlan,
     /// Compiled engine or the `bun run` fallback.
     pub compiled: bool,
+    /// Written to its stdin, which is then closed. `None`: stdin is ignored.
+    pub line: Option<StartLine>,
 }
 
 impl SpawnPlan {
@@ -537,14 +556,25 @@ pub fn repo_root(resources_path: Option<&Path>, app_path: &Path) -> PathBuf {
     )
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`].
-pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> SpawnPlan {
+/// Tells omp's helper how long to stay when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
+fn set_idle_grace(env: &mut EnvPlan) {
+    let (name, ms) = IDLE_GRACE;
+    if env.get(name).is_none() {
+        env.set(name, ms);
+    }
+}
+
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and `set_idle_grace`.
+pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
+    let mut env = engine_env(inputs);
+    set_idle_grace(&mut env);
     SpawnPlan {
         program: spawn.cmd,
         args: spawn.args,
         cwd: repo_root.to_owned(),
-        env: engine_env(env),
+        env,
         compiled: spawn.compiled,
+        line: None,
     }
 }
 
@@ -708,7 +738,6 @@ mod tests {
             ("LUCID_Y".to_owned(), "z".to_owned()),
         ];
         assert_eq!(scrub_inherited_env(&mut env.clone(), "linux"), 0);
-        // Trigger ignores case on win32, the key filter does not (TS `startsWith("LUCID_")`).
         assert_eq!(scrub_inherited_env(&mut env, "win32"), 1);
         assert_eq!(
             env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
@@ -740,6 +769,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 1,
             host_exe: Path::new("C:/l/lucid.exe"),
+            plugin_exe: Path::new("C:/l/bun.exe"),
             platform: "win32",
         };
         let win = engine_env(&inputs);
@@ -758,6 +788,14 @@ mod tests {
     }
 
     #[test]
+    fn the_users_own_idle_grace_stays() {
+        let mut env = EnvPlan::default();
+        env.set("OMP_DAEMON_IDLE_GRACE_MS", "9");
+        set_idle_grace(&mut env);
+        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
+    }
+
+    #[test]
     fn plan_env_is_complete_ordered_and_redacted() {
         let main_token = Token::new("MAIN-SECRET-0123".into());
         let vault_token = Token::new("VAULT-SECRET-4567".into());
@@ -766,6 +804,7 @@ mod tests {
             ("PATH".into(), "/old".into()),
             ("LUCID_GUI_SETTINGS_FILE".into(), "/custom.json".into()),
             ("PORT".into(), "1".into()),
+            ("LUCID_ENGINE_HANDOFF".into(), "stdin".into()),
         ];
         let runtime = vec![("PATH".into(), "/b:/old".into())];
         let creds = vec![("LUCID_FIGMA_TOKEN".into(), "FIGMA-SECRET".into())];
@@ -788,6 +827,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 4242,
             host_exe: Path::new("/opt/lucid/lucid-app"),
+            plugin_exe: Path::new("/b/bun"),
             platform: "linux",
         };
         let spawn = resolve_engine_spawn(
@@ -824,11 +864,13 @@ mod tests {
             ("LUCID_WHISPER_PORT", "9112"),
             ("LUCID_RESOURCES", ""),
             ("LUCID_HOST_EXE", "lucid-app"),
-            ("LUCID_ELECTRON_EXE", "/opt/lucid/lucid-app"),
+            ("LUCID_ELECTRON_EXE", "/b/bun"),
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
+            ("OMP_DAEMON_IDLE_GRACE_MS", "1000"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
         }
+        assert_eq!(e.get("LUCID_ENGINE_HANDOFF"), None, "there is no line");
         // Joined with the host's separator (`\` on Windows).
         let ud = Path::new("/u/LucidCreator-5400");
         for (k, leaf) in [

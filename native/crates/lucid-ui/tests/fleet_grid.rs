@@ -11,7 +11,7 @@ use egui::Vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -34,6 +34,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         assert_eq!(call.method, Method::Get, "the read side only reads");
         self.asked.lock().expect("lock").push(call.path.clone());
@@ -60,6 +65,7 @@ fn clock() -> f64 {
 
 struct State {
     area: Box<dyn Area>,
+    prefs: MemPrefs,
     engine: FakeEngine,
     palette: &'static Palette,
     applied: bool,
@@ -76,6 +82,10 @@ fn harness(
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
+        // The tab row is open, as for someone who made boards here before.
+        prefs: MemPrefs::from_entries(
+            [("lucid.fleetBoardsOpen".to_owned(), "1".to_owned())].into(),
+        ),
         engine: FakeEngine {
             status,
             boards,
@@ -88,11 +98,16 @@ fn harness(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
             }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
             egui::Frame::new()
                 .fill(s.palette.color("bg-1").unwrap_or_default())
                 .inner_margin(12)

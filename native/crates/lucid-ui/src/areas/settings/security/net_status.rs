@@ -5,9 +5,10 @@
 //! engine probes the active provider's host; these functions summarize the samples, word the
 //! status-bar segment, and decide whether a failed turn is the network's fault or the model's.
 
+use lucid_base::number::to_fixed;
 use serde_json::Value;
 
-use super::{has_any, has_word, js_round, to_fixed};
+use super::{has_any, has_word, js_round};
 
 /// What the operating system reports (`navigator.onLine`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

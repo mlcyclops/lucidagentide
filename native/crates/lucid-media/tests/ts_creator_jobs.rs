@@ -526,3 +526,17 @@ fn char_creator_jobs_duration_clamps_to_zero_when_now_precedes_start() {
     let live = list_jobs(&mut io, B).into_iter().next().unwrap();
     assert_eq!(job_duration_ms(&live, 0), Some(0));
 }
+
+#[test]
+fn char_creator_jobs_a_title_cut_through_an_emoji_keeps_the_job() {
+    // JSON.stringify writes half an emoji as a lone surrogate escape; JSON.parse reads it back.
+    let mut io = FakeIo::new();
+    let job = create_job(&mut io, B, &input(CreatorJobKind::Image, "one"));
+    let ledger = io
+        .ledger()
+        .replace("\"label\":\"one\"", r#""label":"one \ud83d""#);
+    let folded = fold_jobs(&ledger);
+    assert_eq!(folded.len(), 1);
+    assert_eq!(folded[0].id, job.id);
+    assert_eq!(folded[0].label, "one \u{fffd}");
+}

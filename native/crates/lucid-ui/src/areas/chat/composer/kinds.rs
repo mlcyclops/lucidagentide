@@ -5,6 +5,7 @@
 //! the extension table, the refused formats, the hard limits, the byte formatter and the
 //! engine's staged-attachment shape. Golden pairs: `native/fixtures/lucid-ui/chat/gen_kinds.ts`.
 
+use lucid_base::number::to_fixed;
 use serde_json::Value as Json;
 
 /// What a file is (`AttachKind`).
@@ -244,26 +245,22 @@ pub fn attach_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
-/// `n / d` to one decimal, ties up (JS `toFixed(1)` on these exact ratios).
-fn fixed1(n: u64, d: u64) -> String {
-    let tenths = (u128::from(n) * 20 + u128::from(d)) / (u128::from(d) * 2);
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
 /// A byte count for people ("812 B", "14.2 KB", "3.1 MB") (`formatBytes`).
 #[must_use]
 pub fn format_bytes(n: u64) -> String {
     const K: u64 = 1024;
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "JS Number division; a byte count is far below 2^53"
+    )]
+    let ratio = |d: u64| n as f64 / d as f64;
     if n < K {
         format!("{n} B")
     } else if n < K * K {
-        if n < 10 * K {
-            format!("{} KB", fixed1(n, K))
-        } else {
-            format!("{} KB", (n + K / 2) / K)
-        }
+        format!("{} KB", to_fixed(ratio(K), usize::from(n < 10 * K)))
     } else {
-        format!("{} MB", fixed1(n, K * K))
+        format!("{} MB", to_fixed(ratio(K * K), 1))
     }
 }
 

@@ -13,15 +13,21 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::Lanes;
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
+use lucid_ui_kit::type_scale::TypeStyle;
+use lucid_ui_kit::widgets::tooltip;
 
 use super::archive::Unread;
 use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
+use crate::areas::settings::form::clicked_once;
 use crate::session_switch::{BadgeTone, LiveBadge};
+use crate::shell::signals;
 
 /// `renderSessionList`'s empty line.
 const EMPTY: &str = "No sessions yet - send a prompt to start one. They persist here across runs.";
@@ -73,7 +79,8 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
         return false;
     }
     let second = matches!(bar, WsBar::Ready { repo: Some(_), .. });
-    let height = if second { 56.0 } else { 38.0 };
+    // `padding: 9px 11px` around a 15 px line, and the border.
+    let height = if second { 53.0 } else { 35.0 };
     let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let label = match bar {
@@ -101,7 +108,7 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(vec2(11.0, 9.0));
-    let top = inner.top() + 10.0;
+    let top = inner.top() + 8.5;
     let square = |x: f32, y: f32, size: f32| {
         egui::Rect::from_min_size(pos2(x, y - size / 2.0), vec2(size, size))
     };
@@ -121,10 +128,11 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
             painter,
             square(inner.right() - 12.0, top, 12.0),
             Glyph::Sliders,
-            dim,
+            accent.gamma_multiply(0.5),
         );
         let room = inner.right() - 20.0 - text_x;
-        let galley = glyph::one_line(ui, name, font, txt, room);
+        let bold = TypeStyle::new(12.5).weight(600.0);
+        let galley = bold.one_line(ui.ctx(), name, txt, room);
         painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, txt);
         if let Some((left, push)) = repo {
             let y = inner.bottom() - 7.0;
@@ -155,8 +163,9 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
             painter.galley(pos2(x, y - push.size().y / 2.0), push, dim);
         }
     } else {
-        let spin = square(inner.left(), top, 12.0);
-        egui::Spinner::new().color(dim).paint_at(ui, spin);
+        // No spinner: the sidebar is always on screen, and it would repaint the whole window for
+        // as long as the engine takes to start.
+        glyph::paint(painter, square(inner.left(), top, 14.0), Glyph::Folder, dim);
         let galley = glyph::one_line(ui, &label, font, dim, inner.right() - text_x);
         painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, dim);
     }
@@ -187,6 +196,10 @@ pub(super) enum Act {
     ToggleIngest,
     ToggleArchived,
     ClearIngest,
+    /// The History button, at this rect.
+    History(Rect),
+    /// The auto-archive rule button, at this rect.
+    ArchiveRule(Rect),
 }
 
 /// The two groups under the chats.
@@ -209,11 +222,15 @@ const ACTION_INSET: f32 = 6.0;
 /// Height of a group's header.
 const HEADER: f32 = 30.0;
 
+const HISTORY_TIP: &str =
+    "History|Export this project's sessions to one plain-text file, or import one. Works offline.";
+
+const RULE_TIP: &str =
+    "Auto-archive|Archive sessions you have not touched for a while, automatically or right now.";
 const SEARCH_NAME: &str = "Search sessions by title or by what was said";
 const SEARCH_ERROR: &str =
     "Search did not answer. The engine may be restarting; try again in a moment.";
 /// Side of the search glyph and of the Agents button.
-const GLYPH: f32 = 14.0;
 const TOGGLE: f32 = 28.0;
 
 pub(super) fn draw(
@@ -223,15 +240,7 @@ pub(super) fn draw(
     state: State<'_>,
     groups: Groups<'_>,
 ) -> Option<Act> {
-    let mut act = None;
-    ui.horizontal(|ui| {
-        ui.heading("Sessions");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, "New session").clicked() {
-                act = Some(Act::New);
-            }
-        });
-    });
+    let mut act = side_head(ui, palette);
     ui.add_space(ROW_GAP);
     if let Some(found) = find_bar(ui, palette, bar) {
         act = Some(found);
@@ -386,9 +395,19 @@ fn archived_group(
         open: groups.archived_open,
         tip: "Archived sessions|Moved out of the way so the list and startup stay fast. Nothing is deleted; search finds them and opening one restores it.",
     };
-    if group_header(ui, palette, header) {
-        *act = Some(Act::ToggleArchived);
-    }
+    let size = vec2(ui.available_width(), HEADER);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        let at = ui
+            .allocate_exact_size(Vec2::splat(ACTION), Sense::hover())
+            .0;
+        let id = ui.scope_id().with("archive-rule");
+        if action_button(ui, palette, at, id, RowIcon::Rule, "Auto-archive", RULE_TIP) {
+            *act = Some(Act::ArchiveRule(at));
+        }
+        if group_header(ui, palette, header) {
+            *act = Some(Act::ToggleArchived);
+        }
+    });
     if !groups.archived_open {
         return;
     }
@@ -462,6 +481,7 @@ enum RowIcon {
     Archive,
     Restore,
     Trash,
+    Rule,
 }
 
 /// A painted icon button at `rect` (the UI fonts have no such glyphs).
@@ -480,7 +500,7 @@ fn action_button(
     let token = match glyph {
         _ if !hot => "txt-3",
         RowIcon::Trash => "red",
-        RowIcon::Archive | RowIcon::Restore => "accent",
+        RowIcon::Archive | RowIcon::Restore | RowIcon::Rule => "accent",
     };
     let tint = color(palette, token, ui);
     let painter = ui.painter();
@@ -520,20 +540,61 @@ fn action_button(
             line(&[(0.0, 2.0), (0.0, -5.5)]);
             line(&[(-3.5, -2.0), (0.0, -5.5), (3.5, -2.0)]);
         }
+        // The download glyph: an arrow into a tray.
+        RowIcon::Rule => {
+            let square = Rect::from_center_size(c, Vec2::splat(13.0));
+            glyph::paint(painter, square, Glyph::Sliders, tint);
+        }
         RowIcon::Trash => {
             line(&[(-6.0, -3.5), (6.0, -3.5)]);
             line(&[(-2.0, -3.5), (-2.0, -6.0), (2.0, -6.0), (2.0, -3.5)]);
             line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
         }
     }
-    let clicked = response.clicked();
+    // An archived or restored row leaves, and the next one moves under the pointer.
+    let clicked = clicked_once(&response);
     tooltip(response, tip);
     clicked
 }
 
 /// A wrapped quiet paragraph (`.side-empty`).
 fn note(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).weak()).wrap());
+    let ink = look(ui.ctx()).txt_4;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 14))
+        .show(ui, |ui| TypeStyle::new(12.0).line(1.6).label(ui, text, ink));
+}
+
+/// `.side-head`: the title with the new, history and collapse buttons. Returns what was pressed.
+fn side_head(ui: &mut Ui, palette: &Palette) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
+        let head = RichText::new("SESSIONS").size(11.0).color(ink);
+        // `.side-head { padding: 13px 14px 8px }`, of which the sidebar has 8.
+        ui.add_space(6.0);
+        ui.label(head.extra_letter_spacing(1.4));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.add_space(6.0);
+            let small = |icon, tip| IconButton::new(icon, tip).kind(IconButtonKind::Small);
+            if ui.add(small("expand", "Collapse panel")).clicked() {
+                signals::collapse_sidebar(ui.ctx());
+            }
+            let history = ui.add(small("download", HISTORY_TIP));
+            // The tip's title is one word; the button's name says what it does.
+            ui.ctx().accesskit_node_builder(history.id, |n| {
+                n.set_label("Export or import session history");
+            });
+            if history.clicked() {
+                act = Some(Act::History(history.rect));
+            }
+            if ui.add(small("plus", "New session")).clicked() {
+                act = Some(Act::New);
+            }
+        });
+    });
+    act
 }
 
 /// The search box (Esc clears it) and the Agents toggle.
@@ -544,34 +605,70 @@ fn find_bar(ui: &mut Ui, palette: &Palette, bar: Bar<'_>) -> Option<Act> {
         hidden,
     } = bar;
     let mut act = None;
-    let dim = color(palette, "txt-3", ui);
     ui.horizontal(|ui| {
-        let (glyph, _) = ui.allocate_exact_size(vec2(GLYPH, TOGGLE), Sense::hover());
-        let lens = glyph.center() - vec2(1.5, 1.5);
-        let stroke = Stroke::new(1.4, dim);
-        ui.painter().circle_stroke(lens, 4.5, stroke);
-        ui.painter()
-            .line_segment([lens + vec2(3.3, 3.3), lens + vec2(6.5, 6.5)], stroke);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if agents_toggle(ui, palette, spokes, hidden).clicked() {
-                act = Some(Act::ToggleSpokes);
-            }
-            ui.spacing_mut().text_edit_width = ui.available_width();
-            let field = text_field_hint(ui, text, SEARCH_NAME, "Search sessions");
-            // egui drops focus on Escape before this runs.
-            if (field.has_focus() || field.lost_focus())
-                && !text.is_empty()
-                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-            {
-                text.clear();
-                field.request_focus();
-                act = Some(Act::Typed);
-            } else if field.changed() {
-                act = Some(Act::Typed);
-            }
-        });
+        // `.sess-find`: `gap: 6px; padding: 0 12px`, of which the sidebar has 8.
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_space(4.0);
+        let w = ui.available_width() - TOGGLE - 6.0 - 4.0;
+        let field = search_field(ui, text, w);
+        // egui drops focus on Escape before this runs.
+        if (field.has_focus() || field.lost_focus())
+            && !text.is_empty()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            text.clear();
+            field.request_focus();
+            act = Some(Act::Typed);
+        } else if field.changed() {
+            act = Some(Act::Typed);
+        }
+        if agents_toggle(ui, palette, spokes, hidden).clicked() {
+            act = Some(Act::ToggleSpokes);
+        }
     });
     act
+}
+
+/// `.sess-search`: a 29 px box with a 13 px magnifier; smaller than the kit's `.cfg-search`.
+fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
+    let l = look(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 29.0), Sense::hover());
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let icon = egui::Rect::from_center_size(
+        pos2(rect.left() + 9.0 + 6.5, rect.center().y),
+        Vec2::splat(13.0),
+    );
+    paint_icon(ui.painter(), icon, "search", l.txt_3);
+    let style = TypeStyle::new(12.0);
+    let hint = style.job(ui.ctx(), "Search sessions", l.txt_4, f32::INFINITY);
+    let inner = egui::Rect::from_min_max(
+        pos2(icon.right() + 6.0, rect.top()),
+        pos2(rect.right() - 9.0, rect.bottom()),
+    );
+    let edit = egui::TextEdit::singleline(text)
+        .frame(egui::Frame::NONE)
+        .font(FontId::proportional(12.0))
+        .text_color(l.txt)
+        .hint_text(hint)
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(inner.width());
+    // A child of its own: `Ui::put` would move the row's cursor back into the box.
+    let field = ui
+        .new_child(egui::UiBuilder::new().max_rect(inner))
+        .add_sized(inner.size(), edit);
+    ui.ctx()
+        .accesskit_node_builder(field.id, |n| n.set_label(SEARCH_NAME));
+    let focused = field.has_focus();
+    let edge = if focused { l.accent_2 } else { l.line };
+    let mut shapes = vec![egui::Shape::rect_filled(rect, 8, l.bg_1)];
+    if focused {
+        let ring = Stroke::new(2.0, l.accent_2.gamma_multiply(0.18));
+        shapes.push(egui::Shape::rect_stroke(rect, 8, ring, StrokeKind::Outside));
+    }
+    let line = Stroke::new(1.0, edge);
+    shapes.push(egui::Shape::rect_stroke(rect, 8, line, StrokeKind::Inside));
+    ui.painter().set(slot, egui::Shape::Vec(shapes));
+    field
 }
 
 /// The share glyph, with the count of hidden agent sessions on its corner.
@@ -596,21 +693,13 @@ fn agents_toggle(ui: &mut Ui, palette: &Palette, spokes: Lanes, hidden: u64) -> 
     let painter = ui.painter();
     painter.rect(
         rect,
-        CornerRadius::same(7),
+        CornerRadius::same(8),
         fill,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
-    let stroke = Stroke::new(1.4, tint);
-    let c = rect.center();
-    let [left, top, bottom] = [vec2(-4.5, 0.0), vec2(4.0, -5.0), vec2(4.0, 5.0)].map(|d| c + d);
-    for node in [left, top, bottom] {
-        painter.circle_stroke(node, 2.2, stroke);
-    }
-    for end in [top, bottom] {
-        let along = (end - left).normalized() * 2.2;
-        painter.line_segment([left + along, end - along], stroke);
-    }
+    let glyph = egui::Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+    paint_icon(painter, glyph, "share", tint);
     if let Some(n) = &badge {
         let text = painter.layout_no_wrap(
             n.clone(),
@@ -830,6 +919,27 @@ fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
     [Some(RowIcon::Trash), shelve]
 }
 
+/// A row button's name, tip and what pressing it asks.
+type RowButton = (&'static str, &'static str, fn(String) -> Act);
+
+/// `None` for the header glyphs.
+fn row_button(glyph: RowIcon) -> Option<RowButton> {
+    match glyph {
+        RowIcon::Archive => Some((
+            "Archive session",
+            "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
+            Act::Archive,
+        )),
+        RowIcon::Restore => Some((
+            "Restore session",
+            "Restore|Back to the sessions list. Opening it does the same.",
+            Act::Restore,
+        )),
+        RowIcon::Trash => Some(("Delete session", "Delete session", Act::Delete)),
+        RowIcon::Rule => None,
+    }
+}
+
 fn session_row(
     ui: &mut Ui,
     palette: &Palette,
@@ -920,24 +1030,11 @@ fn session_row(
             Vec2::splat(ACTION),
         );
         right -= ACTION + ACTION_GAP;
-        let (name, tip) = match glyph {
-            RowIcon::Archive => (
-                "Archive session",
-                "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
-            ),
-            RowIcon::Restore => (
-                "Restore session",
-                "Restore|Back to the sessions list. Opening it does the same.",
-            ),
-            RowIcon::Trash => ("Delete session", "Delete session"),
+        let Some((name, tip, pressed)) = row_button(glyph) else {
+            continue;
         };
         if action_button(ui, palette, at, id, glyph, name, tip) {
-            let id = row.id.clone();
-            act = Some(match glyph {
-                RowIcon::Archive => Act::Archive(id),
-                RowIcon::Restore => Act::Restore(id),
-                RowIcon::Trash => Act::Delete(id),
-            });
+            act = Some(pressed(row.id.clone()));
         }
     }
     act

@@ -11,7 +11,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Button, Id, RichText, TextStyle, TextWrapMode, Ui, WidgetText, vec2};
+use egui::{Button, Id, RichText, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetText, vec2};
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Value as Json, json};
@@ -19,12 +19,17 @@ use serde_json::{Value as Json, json};
 use super::dock::null_overflows;
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
+/// Height of a suggestion chip.
+const CHIP_H: f32 = 28.0;
+
 /// Most characters of a chip label.
 pub const LABEL_MAX: usize = 46;
 /// Chips shown above the composer.
 pub const SHOWN: usize = 3;
 /// Questions the welcome lists.
 pub const WELCOME: usize = 4;
+/// Seconds between trail samples (`REC_SAMPLE_MS`).
+pub const SAMPLE_S: f64 = 20.0;
 /// Surfaces the trail keeps.
 pub const TRAIL_MAX: usize = 12;
 /// Passed-over ids remembered.
@@ -754,9 +759,8 @@ fn str_of<'a>(v: &'a Json, k: &str) -> &'a str {
     v.get(k).and_then(Json::as_str).unwrap_or_default()
 }
 
-/// The lanes of a `/api/fleet/status` body; None when the TS mapping would throw.
-// quirk: `(fleet?.lanes ?? []).map(..)` throws on a `lanes` that is not an array (and on a `null`
-// lane), the app's `recSignals` rejects, and the panel shows no suggestions at all.
+/// The lanes of a `/api/fleet/status` body; None for a `lanes` that is not an array (or holds
+/// `null`), and the panel then shows no suggestions.
 pub fn lanes_from_fleet(body: Option<&str>) -> Option<Vec<RecLane>> {
     let d = data(body);
     let lanes = match d.as_ref().and_then(|d| d.get("lanes")) {
@@ -887,6 +891,7 @@ pub struct Recs {
     pub surfaces: Vec<RecSurface>,
     /// The page showing in the Preview panel.
     pub preview_title: Option<String>,
+    sampled_at: Option<f64>,
     /// The surfaces sampled while following closely (see [`push_trail`]); cleared on Normal.
     pub trail: Vec<String>,
     /// Features not used yet, as suggestions (the onboarding catalog's).
@@ -907,6 +912,23 @@ impl Recs {
     /// How closely Lucid follows the screen now.
     pub fn follow(&self) -> Follow {
         follow_mode(&self.memory)
+    }
+
+    /// While following closely, notes the surface the user is on every [`SAMPLE_S`] seconds.
+    /// The seconds until the next sample, or `None` while not following.
+    pub fn sample(&mut self, now: f64) -> Option<f64> {
+        if self.follow() == Follow::Normal {
+            self.sampled_at = None;
+            return None;
+        }
+        let due = self.sampled_at.map_or(0.0, |at| at + SAMPLE_S - now);
+        if due > 0.0 {
+            return Some(due);
+        }
+        self.sampled_at = Some(now);
+        let kind = self.surfaces.first().map_or("", |s| s.kind.as_str());
+        self.trail = push_trail(&self.trail, kind);
+        Some(SAMPLE_S)
     }
 
     /// Reads a fresh set on the next frame (`refreshRecs`).
@@ -1038,27 +1060,21 @@ impl Recs {
         let mut picked = None;
         let full = ui.available_width().max(1.0);
         let pad = ui.spacing().button_padding.x * 2.0;
-        let chip = |ui: &mut Ui, text: RichText, tip: &str| {
+        // The row itself places a chip of a known size, on a new row when it does not fit on this one. A
+        // nested `Ui` that wraps on its own would let the chips run out of the panel.
+        let chip = |ui: &mut Ui, key: &str, text: RichText, tip: &str| {
             let galley = WidgetText::from(text.clone()).into_galley(
                 ui,
                 Some(TextWrapMode::Extend),
                 f32::INFINITY,
-                TextStyle::Button,
+                // What a `Button` draws its text with.
+                TextStyle::Body,
             );
             let w = (galley.size().x + pad).min(full);
-            if w > ui.available_width() {
-                ui.end_row();
-            }
-            let resp = ui
-                .allocate_ui(vec2(w, 28.0), |ui| {
-                    ui.add(
-                        Button::new(text)
-                            .wrap_mode(TextWrapMode::Truncate)
-                            .min_size(vec2(0.0, 28.0)),
-                    )
-                })
-                .inner;
-            tooltip(resp, tip).clicked()
+            let (_, rect) = ui.allocate_space(vec2(w, CHIP_H));
+            let mut slot = ui.new_child(UiBuilder::new().id_salt(key).max_rect(rect));
+            let button = Button::new(text).wrap_mode(TextWrapMode::Truncate);
+            tooltip(slot.add_sized(rect.size(), button), tip).clicked()
         };
         for r in &self.shown {
             let mut text = RichText::new(&r.label);
@@ -1067,17 +1083,16 @@ impl Recs {
             }
             // Keyed by the question, not by position: a set replaced between press and release
             // cannot turn the press into a click on the chip that took its place.
-            let hit = ui
-                .push_id(&r.question, |ui| {
-                    chip(ui, text, &tip_value(&r.question, None))
-                })
-                .inner;
+            let hit = chip(ui, &r.question, text, &tip_value(&r.question, None));
             if hit && !busy {
                 picked = Some(Picked::Rec(r.clone()));
             }
         }
-        if !self.shown.is_empty() && chip(ui, RichText::new("Something else"), SOMETHING_ELSE_TIP) {
-            picked = Some(Picked::SomethingElse);
+        if !self.shown.is_empty() {
+            let text = RichText::new("Something else");
+            if chip(ui, "something-else", text, SOMETHING_ELSE_TIP) {
+                picked = Some(Picked::SomethingElse);
+            }
         }
         match &picked {
             Some(Picked::Rec(r)) => self.used(r),
@@ -1095,6 +1110,23 @@ impl Recs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surfaces_are_sampled_every_20_s_only_while_following() {
+        let mut r = Recs {
+            surfaces: vec![RecSurface {
+                kind: "Settings".to_owned(),
+                title: String::new(),
+            }],
+            ..Recs::default()
+        };
+        assert_eq!(r.sample(0.0), None, "not following");
+        r.memory.misses = 1;
+        assert_eq!(r.sample(1.0), Some(SAMPLE_S));
+        assert_eq!(r.sample(11.0), Some(10.0));
+        assert_eq!(r.sample(21.0), Some(SAMPLE_S));
+        assert_eq!(r.trail, ["Settings", "Settings"]);
+    }
 
     #[test]
     fn short_cuts_utf16_units_with_an_ellipsis() {

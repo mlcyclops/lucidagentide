@@ -10,20 +10,29 @@
 //! is ciphertext, the restore reply is counts.
 
 use std::fmt;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Align, Color32, Context, CornerRadius, Frame, Key, Label, Layout, Margin, Rect, RichText, Role,
-    ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Color32, Context, Key, Rect, Role, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_rich, note_with, skeleton};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, card_dashed, empty_state, keyed,
+};
+use lucid_ui_kit::type_scale::{LABEL, NOTE};
 use lucid_ui_kit::widgets::tip_text::tip_esc;
-use lucid_ui_kit::widgets::{
-    Popover, ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
-};
+use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, tooltip};
 
-use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
+use super::super::settings::form::{
+    COL_GAP, ROW_GAP, icon_btn, note, note_icon, note_lead, prov, prov_head, said_as,
+};
+use super::super::{
+    Area, AreaCtx, AreaId, DialogTicket, Engine, EngineCall, EngineError, FileDialog,
+    FileDialogResult, FileFilter,
+};
 use super::dest_card::DestCard;
 use super::env_card::EnvCard;
 use super::intake::RequestDialog;
@@ -79,7 +88,7 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let mut v: Value = lucid_api::from_json_slice(body.as_bytes())
+            let mut v: Value = lucid_base::json::from_slice(body.as_bytes())
                 .map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match (v.get("ok"), v.get("data")) {
                 (Some(Value::Bool(true)), Some(_)) => Ok(v["data"].take()),
@@ -136,9 +145,12 @@ pub struct VaultArea {
     confirm_remove: Option<String>,
     bk_pass: String,
     bk_pass2: String,
-    bk_path: String,
+    /// The save dialog under way, and the entry count its backup holds.
+    bk_save: Option<(DialogTicket, f64)>,
     bk_busy: bool,
-    rs_path: String,
+    /// The "Choose file" dialog under way.
+    rs_pick: Option<DialogTicket>,
+    rs_path: Option<PathBuf>,
     rs_pass: String,
     rs_result: String,
     rs_pending: Option<String>,
@@ -146,6 +158,10 @@ pub struct VaultArea {
     env: EnvCard,
     dest: DestCard,
     requests: RequestDialog,
+    /// The egui context of the last frame drawn, for replies that land while hidden.
+    ectx: Option<Context>,
+    /// The pass the area last drew in; a gap means it was opened again.
+    drawn_pass: Option<u64>,
 }
 
 // Field contents never print: a typed value or passphrase must not reach a log.
@@ -187,9 +203,10 @@ impl VaultArea {
             confirm_remove: None,
             bk_pass: String::new(),
             bk_pass2: String::new(),
-            bk_path: String::new(),
+            bk_save: None,
             bk_busy: false,
-            rs_path: String::new(),
+            rs_pick: None,
+            rs_path: None,
             rs_pass: String::new(),
             rs_result: String::new(),
             rs_pending: None,
@@ -197,6 +214,8 @@ impl VaultArea {
             env: EnvCard::new(),
             dest: DestCard::new(),
             requests: RequestDialog::new(),
+            ectx: None,
+            drawn_pass: None,
         }
     }
 
@@ -210,6 +229,14 @@ impl VaultArea {
     #[expect(clippy::fn_params_excessive_bools, reason = "a plain setter")]
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    /// A load that failed (the engine was not up yet) is tried again when the card is opened.
+    pub(crate) fn retry_failed_load(&mut self, ectx: &Context, engine: &dyn Engine) {
+        if matches!(self.load, Load::Error(_)) {
+            self.load = Load::Loading;
+            self.load_list(ectx, engine, Refresh::Force);
+        }
     }
 
     /// Re-read the list in the background. A background refresh never wipes a passphrase or a
@@ -249,7 +276,7 @@ impl VaultArea {
 
     /// `hydrateVaultSettings`'s busy test.
     fn busy(&self) -> bool {
-        !self.rs_path.is_empty()
+        self.rs_path.is_some()
             || !self.bk_pass.is_empty()
             || !self.bk_pass2.is_empty()
             || !self.rs_pass.is_empty()
@@ -314,7 +341,7 @@ impl VaultArea {
         wipe(&mut self.bk_pass);
         wipe(&mut self.bk_pass2);
         wipe(&mut self.rs_pass);
-        self.rs_path.clear();
+        self.rs_path = None;
         self.rs_result = self.rs_pending.take().unwrap_or_default();
         if let (Some(r), Load::List(l)) = (&self.confirm_remove, &self.load)
             && !l.entries.iter().any(|e| &e.reference == r)
@@ -349,46 +376,75 @@ impl VaultArea {
     }
 
     fn land_backup(&mut self, actx: &AreaCtx<'_>, res: ApiResult) {
-        self.bk_busy = false;
         let d = match res {
-            Err(e) => return actx.toast(danger("Backup not made", e, 5200.0)),
+            Err(e) => {
+                self.bk_busy = false;
+                return actx.toast(danger("Backup not made", e, 5200.0));
+            }
             Ok(d) => d,
         };
         let file = str_at(&d, "file").unwrap_or("");
         if file.is_empty() {
+            self.bk_busy = false;
             return actx.toast(danger(
                 "Backup not made",
                 "The engine answered without a backup file.",
                 5200.0,
             ));
         }
-        let filename = str_at(&d, "filename").unwrap_or("lucid-vault.lucidvault");
         let count = num_at(&d, "count").unwrap_or(0.0);
-        let target = if self.bk_path.trim().is_empty() {
-            home().map(|h| default_target(&h, filename))
-        } else {
-            expand(self.bk_path.trim())
-        };
-        let saved = target
-            .ok_or_else(|| "no home folder to save into".to_owned())
-            .and_then(|p| {
-                write_private(&p, file)
-                    .map(|()| p.display().to_string())
-                    .map_err(|e| match e.kind() {
-                        std::io::ErrorKind::AlreadyExists => {
-                            "a file with that name already exists".to_owned()
-                        }
-                        _ => e.to_string(),
-                    })
-            });
-        match saved {
-            Err(e) => actx.toast(danger("Backup not saved", e, 5200.0)),
-            Ok(location) => {
-                actx.toast(
-                    ToastOpts::new("Vault backed up", backup_desc(count, &location))
+        // The button stays busy until the save dialog ends (`saveBackup`).
+        let ticket = actx.file_dialog(FileDialog::SaveText {
+            title: "Save the encrypted vault backup".into(),
+            default_name: str_at(&d, "filename")
+                .unwrap_or("lucid-vault.lucidvault")
+                .to_owned(),
+            filters: vec![FileFilter::new("LUCID vault backup", ["lucidvault"])],
+            text: file.to_owned(),
+        });
+        self.bk_save = Some((ticket, count));
+    }
+
+    fn land_dialogs(&mut self, actx: &AreaCtx<'_>) {
+        if let Some((ticket, count)) = self.bk_save
+            && let Some(r) = actx.dialog_result(ticket)
+        {
+            self.bk_save = None;
+            self.bk_busy = false;
+            match r {
+                // Cleared only once the file is written: after a failure the user presses again.
+                FileDialogResult::Picked(p) => {
+                    wipe(&mut self.bk_pass);
+                    wipe(&mut self.bk_pass2);
+                    actx.toast(
+                        ToastOpts::new(
+                            "Vault backed up",
+                            backup_desc(count, &p.display().to_string()),
+                        )
                         .tone(ToastTone::Ok)
                         .timeout(5200.0),
-                );
+                    );
+                }
+                FileDialogResult::Cancelled => actx.toast(
+                    ToastOpts::new("Backup not saved", "The save dialog was canceled.")
+                        .tone(ToastTone::Info)
+                        .timeout(3200.0),
+                ),
+                FileDialogResult::Failed(e) => {
+                    actx.toast(danger("Backup not saved", e, 5200.0));
+                }
+            }
+        }
+        if let Some(ticket) = self.rs_pick
+            && let Some(r) = actx.dialog_result(ticket)
+        {
+            self.rs_pick = None;
+            match r {
+                FileDialogResult::Picked(p) => self.rs_path = Some(p),
+                FileDialogResult::Cancelled => {}
+                FileDialogResult::Failed(e) => {
+                    actx.toast(danger("No file chosen", e, 5200.0));
+                }
             }
         }
     }
@@ -440,8 +496,6 @@ impl VaultArea {
         }
         self.bk_busy = true;
         let body = json!({ "passphrase": self.bk_pass }).to_string();
-        wipe(&mut self.bk_pass);
-        wipe(&mut self.bk_pass2);
         self.send(
             ectx,
             actx.engine(),
@@ -451,13 +505,13 @@ impl VaultArea {
     }
 
     fn restore(&mut self, ectx: &Context, actx: &AreaCtx<'_>) {
-        if self.rs_path.trim().is_empty() {
+        let Some(path) = self.rs_path.as_deref() else {
             return actx.toast(warn(
                 "Choose a backup file",
                 "Pick the .lucidvault file to restore.",
                 3200.0,
             ));
-        }
+        };
         if self.rs_pass.is_empty() {
             return actx.toast(warn(
                 "Enter the passphrase",
@@ -465,10 +519,7 @@ impl VaultArea {
                 3200.0,
             ));
         }
-        let Some(path) = expand(self.rs_path.trim()) else {
-            return actx.toast(danger("Nothing restored", "no home folder", 6000.0));
-        };
-        let text = match read_backup(&path) {
+        let text = match read_backup(path) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 return actx.toast(danger(
@@ -506,10 +557,8 @@ impl VaultArea {
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, "Credential vault"));
         if resp.clicked() {
             self.open = !self.open;
-            // A load that failed (the engine was not up yet) is tried again on the next open.
-            if self.open && matches!(self.load, Load::Error(_)) {
-                self.load = Load::Loading;
-                self.load_list(ui.ctx(), actx.engine(), Refresh::Force);
+            if self.open {
+                self.retry_failed_load(ui.ctx(), actx.engine());
             }
         }
         let txt = color(actx, "txt", ui.visuals().text_color());
@@ -556,35 +605,31 @@ impl VaultArea {
     }
 
     fn body(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        note_lead(ui);
         let list = match &self.load {
             Load::Loading => {
-                one_line_label(ui, "Loading the vault");
+                skeleton(ui, "Loading the vault");
                 return;
             }
             Load::Error(e) => {
-                ui.label(RichText::new(e).color(red));
+                note_rich(ui, NoteTone::Plain, "shield", &[Span::T(e)]);
                 return;
             }
             Load::List(l) => l,
         };
-        let note = status_note(&list.status);
-        if list.status.state == "ok" {
-            ui.label(RichText::new(note).color(muted));
-        } else {
-            ui.label(RichText::new(note).color(red));
-        }
-        ui.add_space(6.0);
+        let text = status_note(&list.status);
+        note_rich(ui, NoteTone::Plain, "shield", &[Span::T(&text)]);
         let mut rotate_hit: Option<(String, Rect)> = None;
         let mut remove_hit: Option<String> = None;
         let mut anchor: Option<Rect> = None;
         let mut confirm: Option<bool> = None;
         if list.entries.is_empty() {
-            ui.label(RichText::new(EMPTY).color(muted));
+            empty_state(ui, EMPTY);
         }
         for m in &list.entries {
-            let out = row(ui, actx, m, self.confirm_remove.as_deref());
+            let ask = self.confirm_remove.as_deref();
+            let out = keyed(ui, ("key", &m.reference), |ui| row(ui, m, ask));
             if out.rotate {
                 rotate_hit = Some((m.reference.clone(), out.rotate_rect));
             }
@@ -601,7 +646,6 @@ impl VaultArea {
             if out.confirm.is_some() {
                 confirm = out.confirm;
             }
-            ui.add_space(6.0);
         }
         if let (Some(a), Some(r)) = (anchor, self.rotate.as_mut()) {
             r.anchor = a;
@@ -636,37 +680,36 @@ impl VaultArea {
             None => {}
         }
         self.backup_card(ui, ectx, actx);
-        ui.add_space(6.0);
         self.restore_card(ui, ectx, actx);
     }
 
     fn backup_card(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-        let mut go = false;
-        tools_frame(actx, ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new("Back up now").strong());
-            labeled(ui, "Backup passphrase (10+ characters)", |ui| {
-                secret_field(ui, &mut self.bk_pass, "Backup passphrase");
-            });
-            labeled(ui, "Type the passphrase again", |ui| {
-                secret_field(ui, &mut self.bk_pass2, "Confirm backup passphrase");
-            });
+        let go = tools(ui, "download", "Back up now", |ui| {
+            let full = ui.available_width();
+            let field = TextInput::new(&mut self.bk_pass, "Backup passphrase")
+                .hint("Backup passphrase (10+ characters)");
+            ui.add(field.secret().width(full));
+            let field = TextInput::new(&mut self.bk_pass2, "Confirm backup passphrase")
+                .hint("Type the passphrase again");
+            ui.add(field.secret().width(full));
             let (score, line) = strength_line(&self.bk_pass, &self.bk_pass2);
             if !line.is_empty() {
-                let tone = match score {
-                    0 | 1 => color(actx, "red-txt", ui.visuals().error_fg_color),
-                    2 => color(actx, "amber-txt", ui.visuals().warn_fg_color),
-                    _ => color(actx, "green-txt", ui.visuals().text_color()),
+                let l = look(ui.ctx());
+                let ink = match score {
+                    0 | 1 => l.red_txt,
+                    2 => l.cyan_txt,
+                    _ => l.green_txt,
                 };
-                ui.add(Label::new(RichText::new(line).color(tone)).truncate());
+                LABEL.line_label(ui, &line, ink);
             }
-            labeled(ui, "Save to", |ui| {
-                text_field(ui, &mut self.bk_path, "Save backup to");
+            let go = ui.add_enabled_ui(!self.bk_busy, |ui| {
+                icon_btn(ui, "download", "Back up now", ButtonKind::Ok).clicked()
             });
-            ui.add_enabled_ui(!self.bk_busy, |ui| go = button(ui, "Back up now").clicked());
-            ui.label(RichText::new("Makes an encrypted .lucidvault file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.").color(muted));
+            note(
+                ui,
+                "Makes an encrypted **.lucidvault** file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.",
+            );
+            go.inner
         });
         if go {
             self.backup(ectx, actx);
@@ -674,27 +717,41 @@ impl VaultArea {
     }
 
     fn restore_card(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-        let mut go = false;
-        tools_frame(actx, ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new("Restore").strong());
-            labeled(ui, "Backup file", |ui| {
-                text_field(ui, &mut self.rs_path, "Backup file path");
+        let go = tools(ui, "refresh", "Restore", |ui| {
+            let full = ui.available_width();
+            let quiet = look(ui.ctx()).txt_3;
+            let pick = ui.add_enabled_ui(self.rs_pick.is_none(), |ui| {
+                icon_btn(ui, "folder", "Choose file", ButtonKind::Default).clicked()
             });
-            let name = Path::new(self.rs_path.trim())
-                .file_name()
-                .map_or_else(|| "No file chosen".to_owned(), |n| n.to_string_lossy().into_owned());
-            one_line_label(ui, &name);
-            labeled(ui, "The backup's passphrase", |ui| {
-                secret_field(ui, &mut self.rs_pass, "Restore passphrase");
-            });
-            ui.add_enabled_ui(!self.rs_busy, |ui| go = button(ui, "Restore").clicked());
-            if !self.rs_result.is_empty() {
-                one_line_label(ui, &self.rs_result);
+            if pick.inner {
+                self.rs_pick = Some(actx.file_dialog(FileDialog::PickFile {
+                    title: "Choose a backup file".into(),
+                    filters: vec![FileFilter::new(
+                        "LUCID vault backup",
+                        ["lucidvault", "json"],
+                    )],
+                }));
             }
-            ui.label(RichText::new("Newer wins: an entry missing here is added, one the backup holds a newer copy of is updated, anything else is kept as is. A wrong passphrase or an altered file restores nothing.").color(muted));
+            let name = self
+                .rs_path
+                .as_deref()
+                .and_then(Path::file_name)
+                .map_or_else(|| "No file chosen".into(), |n| n.to_string_lossy());
+            LABEL.line_label(ui, &name, quiet);
+            let field = TextInput::new(&mut self.rs_pass, "Restore passphrase")
+                .hint("The backup's passphrase");
+            ui.add(field.secret().width(full));
+            let go = ui.add_enabled_ui(!self.rs_busy, |ui| {
+                icon_btn(ui, "check", "Restore", ButtonKind::Ok).clicked()
+            });
+            if !self.rs_result.is_empty() {
+                LABEL.line_label(ui, &self.rs_result, quiet);
+            }
+            note(
+                ui,
+                "Newer wins: an entry missing here is added, one the backup holds a newer copy of is updated, anything else is kept as is. A wrong passphrase or an altered file restores nothing.",
+            );
+            go.inner
         });
         if go {
             self.restore(ectx, actx);
@@ -702,7 +759,6 @@ impl VaultArea {
     }
 
     fn rotate_popover(&mut self, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ectx.global_style().visuals.weak_text_color());
         let Some(rot) = self.rotate.as_mut() else {
             return;
         };
@@ -716,17 +772,24 @@ impl VaultArea {
             busy,
         } = rot;
         Popover::new("vault-rotate").show(ectx, *anchor, open, |ui| {
-            ui.set_max_width(320.0);
-            ui.label(RichText::new("Rotate secret").strong());
-            let r = ui.add(Label::new(reference.as_str()).truncate());
+            ui.set_width(320.0);
+            ui.spacing_mut().item_spacing.y = ROW_GAP;
+            let l = look(ui.ctx());
+            NOTE.weight(600.0).line_label(ui, "Rotate secret", l.txt);
+            let r = LABEL.line_label(ui, reference, l.txt_3);
             tooltip(r, &tip_esc(reference));
-            let field = secret_field(ui, value, "Paste the new value");
+            let hint = "Paste the new value";
+            let field = TextInput::new(value, hint).hint(hint).secret();
+            let field = ui.add(field.width(ui.available_width()));
             // The key press that opened the popover is still "pressed" on this first frame.
             let first = std::mem::take(focus);
             if first {
                 field.request_focus();
             }
-            let rotate = ui.add_enabled_ui(!*busy, |ui| button(ui, "Rotate")).inner;
+            let rotate = ui.add_enabled_ui(!*busy, |ui| {
+                icon_btn(ui, "check", "Rotate", ButtonKind::Ok)
+            });
+            let rotate = rotate.inner;
             submit |= rotate.clicked();
             // Enter anywhere in the card (its field or its button) submits.
             if !first
@@ -735,7 +798,11 @@ impl VaultArea {
             {
                 submit = true;
             }
-            ui.label(RichText::new("Replaced in place under the same reference. If the vault cannot store it, the old value stays (fail-closed).").color(muted));
+            note_icon(
+                ui,
+                "shield",
+                "Replaced in place under the same reference. If the vault cannot store it, the old value stays (fail-closed).",
+            );
         });
         if !rot.open {
             self.close_rotate();
@@ -745,18 +812,68 @@ impl VaultArea {
     }
 }
 
+impl VaultArea {
+    /// Lands replies and dialog results, and loads the list on the first frame.
+    fn pump(&mut self, ectx: &Context, ctx: &AreaCtx<'_>) {
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
+        self.land(ectx, ctx);
+        self.land_dialogs(ctx);
+        if !self.started {
+            self.started = true;
+            self.load_list(ectx, ctx.engine(), Refresh::Background);
+        }
+    }
+
+    /// The card's body without its own header or scroll area, for a host that draws both (the
+    /// Settings "Credential vault" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let ectx = ui.ctx().clone();
+        self.pump(&ectx, ctx);
+        self.body(ui, &ectx, ctx);
+        self.rotate_popover(&ectx, ctx);
+    }
+
+    /// The header's sub line once the list has arrived.
+    pub(crate) fn header_sub(&self) -> Option<String> {
+        match &self.load {
+            Load::List(l) => Some(section_sub(l.entries.len())),
+            Load::Error(_) => Some(section_sub(0)),
+            Load::Loading => None,
+        }
+    }
+
+    /// A call or a file dialog is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.bk_save.is_some() || self.rs_pick.is_some() || super::in_flight(&self.inbox)
+    }
+}
+
 impl Area for VaultArea {
     fn id(&self) -> AreaId {
         AreaId::Vault
     }
 
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(ectx) = self.ectx.clone() {
+            self.land(&ectx, ctx);
+            self.land_dialogs(ctx);
+        }
+        self.dest.background(ctx);
+        self.env.background(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
-        self.land(&ectx, ctx);
-        if !self.started {
-            self.started = true;
-            self.load_list(&ectx, ctx.engine(), Refresh::Background);
+        // Settings draws its own vault card, so a secret may have changed while this was hidden.
+        let pass = ectx.cumulative_pass_nr();
+        if self.drawn_pass.is_some_and(|last| pass > last + 1) {
+            self.retry_failed_load(&ectx, ctx.engine());
+            self.refresh(&ectx, ctx.engine());
         }
+        self.drawn_pass = Some(pass);
+        self.pump(&ectx, ctx);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.header(ui, ctx);
             if self.open {
@@ -768,6 +885,12 @@ impl Area for VaultArea {
             self.dest.ui(ui, ctx);
         });
         self.rotate_popover(&ectx, ctx);
+    }
+
+    /// The agent's secret request opens over whatever area is active (`secret_intake.ts`), so
+    /// it runs from the one slot the shell draws every frame. The dialog is a modal of its own:
+    /// nothing is laid out in the title bar.
+    fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.requests.ui(ui, ctx);
     }
 }
@@ -781,127 +904,76 @@ struct RowOut {
     confirm: Option<bool>,
 }
 
-fn row(ui: &mut Ui, actx: &AreaCtx<'_>, m: &VaultMeta, confirming: Option<&str>) -> RowOut {
-    let line = color(
-        actx,
-        "line",
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let label = if m.label.is_empty() {
-                &m.reference
-            } else {
-                &m.label
-            };
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    badge(ui, actx, source_label(&m.source), "txt-2");
-                    if let Some(l4) = &m.last4 {
-                        let r = badge(ui, actx, &last4_badge(l4), "txt-2");
-                        tooltip(r, LAST4_TIP);
-                    }
-                    badge(ui, actx, kind_label(&m.kind), "green-txt");
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let r = ui.add(Label::new(RichText::new(label).strong()).truncate());
-                        tooltip(r, &tip_esc(label));
-                    });
-                });
-            });
-            let r =
-                ui.add(Label::new(RichText::new(&m.reference).monospace().color(muted)).truncate());
-            tooltip(r, &tip_esc(&m.reference));
-            one_line_label(ui, &where_used(m));
-            one_line_label(ui, &dates_line(m));
-            let mut out = RowOut {
-                rotate: false,
-                rotate_rect: Rect::NOTHING,
-                remove: false,
-                confirm: None,
-            };
-            ui.horizontal(|ui| {
-                let r = tooltip(button(ui, "Rotate"), ROTATE_TIP);
-                out.rotate = r.clicked();
-                out.rotate_rect = r.rect;
-                out.remove = tooltip(button(ui, "Remove"), REMOVE_TIP).clicked();
-            });
-            if confirming == Some(m.reference.as_str()) {
-                out.confirm = confirm_row(ui, actx, &m.reference);
+fn row(ui: &mut Ui, m: &VaultMeta, confirming: Option<&str>) -> RowOut {
+    prov(ui, |ui| {
+        let l = look(ui.ctx());
+        let label = if m.label.is_empty() {
+            &m.reference
+        } else {
+            &m.label
+        };
+        prov_head(ui, None, label, &[], |ui| {
+            // Right to left.
+            badge(ui, source_label(&m.source), Tone::Cyan);
+            if let Some(l4) = &m.last4 {
+                tooltip(badge(ui, &last4_badge(l4), Tone::Cyan), LAST4_TIP);
             }
-            out
-        })
-        .inner
-}
-
-/// The inline remove confirmation (the original is a toast with Cancel and Remove actions; the
-/// kit's toasts have no actions).
-fn confirm_row(ui: &mut Ui, actx: &AreaCtx<'_>, reference: &str) -> Option<bool> {
-    let amber = color(actx, "amber", ui.visuals().warn_fg_color);
-    let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-    Frame::new()
-        .stroke(Stroke::new(1.0, amber))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new("Remove this secret?").strong());
-            ui.label(remove_desc(reference));
-            ui.horizontal(|ui| {
-                if button(ui, "Cancel").clicked() {
-                    return Some(false);
-                }
-                let r = ui.add(
-                    egui::Button::new(RichText::new("Remove").color(red)).min_size(vec2(0.0, 28.0)),
-                );
-                r.clicked().then_some(true)
-            })
-            .inner
-        })
-        .inner
-}
-
-fn badge(ui: &mut Ui, actx: &AreaCtx<'_>, text: &str, token: &str) -> egui::Response {
-    let fg = color(actx, token, ui.visuals().text_color());
-    let bg = color(actx, "bg-3", ui.visuals().faint_bg_color);
-    Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text).small().color(fg)).selectable(false))
-        })
-        .inner
-}
-
-/// Width of the label column beside a form field (the original's placeholders).
-const FIELD_LABEL_W: f32 = 240.0;
-
-/// A field with its one-line label in a fixed column on the left.
-fn labeled(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui(vec2(FIELD_LABEL_W, 28.0), |ui| {
-            ui.set_min_width(FIELD_LABEL_W);
-            one_line_label(ui, label);
+            badge(ui, kind_label(&m.kind), Tone::Green);
         });
-        add(ui);
-    });
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            LABEL.mono().line_label(ui, &m.reference, l.txt_3);
+            LABEL.line_label(ui, &where_used(m), l.txt_3);
+            LABEL.line_label(ui, &dates_line(m), l.txt_3);
+        });
+        let mut out = RowOut {
+            rotate: false,
+            rotate_rect: Rect::NOTHING,
+            remove: false,
+            confirm: None,
+        };
+        ui.horizontal(|ui| {
+            let r = icon_btn(ui, "refresh", "Rotate", ButtonKind::Default);
+            let r = tooltip(said_as(r, format!("Rotate {label}")), ROTATE_TIP);
+            out.rotate = r.clicked();
+            out.rotate_rect = r.rect;
+            let r = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
+            out.remove = tooltip(said_as(r, format!("Remove {label}")), REMOVE_TIP).clicked();
+        });
+        if confirming == Some(m.reference.as_str()) {
+            let desc = remove_desc(&m.reference);
+            out.confirm = confirm_note(ui, "Remove this secret?", &desc, "Remove");
+        }
+        out
+    })
 }
 
-fn tools_frame(actx: &AreaCtx<'_>, ui: &Ui) -> Frame {
-    let line = color(
-        actx,
-        "line",
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
+/// A question asked in place, with Cancel and the button that does it (the original is a toast with
+/// actions; the kit's toasts have none). `Some(true)` confirmed, `Some(false)` canceled.
+pub(super) fn confirm_note(ui: &mut Ui, title: &str, desc: &str, yes: &str) -> Option<bool> {
+    let ask = [Span::B(title), Span::T(" "), Span::T(desc)];
+    note_with(ui, NoteTone::Warn, "info", &ask, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if ui.add(Button::new("Cancel")).clicked() {
+                return Some(false);
+            }
+            let yes = Button::new(yes).kind(ButtonKind::Danger);
+            ui.add(yes).clicked().then_some(true)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// `.vault-tools`: a dashed card with its glyph and title.
+fn tools<R>(ui: &mut Ui, icon: &str, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_dashed(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(COL_GAP, ROW_GAP);
+        prov_head(ui, Some(icon), title, &[], |_| {});
+        add(ui)
+    })
+    .inner
 }
 
 fn color(actx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
@@ -918,32 +990,6 @@ fn warn(title: &str, desc: &str, ms: f64) -> ToastOpts {
     ToastOpts::new(title, desc)
         .tone(ToastTone::Warn)
         .timeout(ms)
-}
-
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
-
-/// The engine's backup name inside `home`: its last component only, so a reply cannot steer the
-/// write out of the folder.
-fn default_target(home: &Path, filename: &str) -> PathBuf {
-    home.join(
-        Path::new(filename)
-            .file_name()
-            .unwrap_or_else(|| "lucid-vault.lucidvault".as_ref()),
-    )
-}
-
-/// `~/x` against the home folder; other paths as typed.
-fn expand(p: &str) -> Option<PathBuf> {
-    match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
-        Some(rest) => home().map(|h| h.join(rest)),
-        None if p == "~" => home(),
-        None => Some(PathBuf::from(p)),
-    }
 }
 
 /// Read a backup to restore: a regular file of at most [`MAX_BACKUP_BYTES`]; `Ok(None)` when it
@@ -969,19 +1015,6 @@ fn read_backup(path: &Path) -> std::io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-/// Write the backup readable by the owner only (0600 on unix). Never replaces or follows an
-/// existing file or link: an existing name fails with `AlreadyExists`.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(path)?.write_all(text.as_bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,40 +1038,5 @@ mod tests {
             api_result(Ok("<html>".into())),
             Err(UNREADABLE_REPLY.into())
         );
-    }
-
-    #[test]
-    fn backup_name_stays_in_the_home_folder() {
-        let home = Path::new("/home/dev");
-        for name in ["../../x.lucidvault", "/etc/x.lucidvault", "x.lucidvault"] {
-            assert_eq!(default_target(home, name), home.join("x.lucidvault"));
-        }
-        assert_eq!(
-            default_target(home, ".."),
-            home.join("lucid-vault.lucidvault")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn backup_file_is_private() {
-        use std::os::unix::fs::PermissionsExt;
-        let p = std::env::temp_dir().join(format!(
-            "lucid-vault-card-{}.lucidvault",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&p);
-        write_private(&p, "{}").expect("write");
-        let mode = std::fs::metadata(&p).expect("meta").permissions().mode() & 0o777;
-        let again = write_private(&p, "x").map_err(|e| e.kind());
-        let kept = std::fs::read_to_string(&p).expect("read");
-        let _ = std::fs::remove_file(&p);
-        assert_eq!(mode, 0o600, "owner-only");
-        assert_eq!(
-            again,
-            Err(std::io::ErrorKind::AlreadyExists),
-            "never overwrites"
-        );
-        assert_eq!(kept, "{}", "existing file untouched");
     }
 }

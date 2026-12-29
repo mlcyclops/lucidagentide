@@ -1,0 +1,63 @@
+{
+ "id": "S17",
+ "title": "Review changes with a diff",
+ "old": {
+  "manifest": "FLEET",
+  "entry": "FLEET-REVIEW-DIFF"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Fleet",
+     "role": "Button"
+    }
+   },
+   {
+    "click": {
+     "contains": "Review",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "review.dialog",
+   "old": {
+    "css": ".dnr-panel"
+   },
+   "new": {
+    "contains": "Review changes"
+   }
+  },
+  {
+   "name": "review.title",
+   "old": {
+    "css": ".dnr-title"
+   },
+   "new": {
+    "label": "Review changes"
+   }
+  },
+  {
+   "name": "review.close",
+   "old": {
+    "css": ".dnr-icon-btn[aria-label=\"Close the review\"]"
+   },
+   "new": {
+    "label": "Close",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "review.diff",
+   "old": {
+    "css": ".dnr-diff"
+   },
+   "new": {
+    "contains": "@@"
+   }
+  }
+ ]
+}

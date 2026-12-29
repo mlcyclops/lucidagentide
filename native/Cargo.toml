@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # Own lock files, profiles and workflows (ADR-R001 item 7).
-exclude = ["lucid-relay", "lucid-holder"]
+exclude = ["lucid-relay", "lucid-holder", "lucid-scanner"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,14 +17,17 @@ lucid-base = { path = "crates/lucid-base" }
 lucid-attach = { path = "crates/lucid-attach" }
 lucid-policy = { path = "crates/lucid-policy" }
 lucid-vault = { path = "crates/lucid-vault" }
+lucid-settings = { path = "crates/lucid-settings" }
 lucid-models = { path = "crates/lucid-models" }
 lucid-jobs = { path = "crates/lucid-jobs" }
 lucid-workspace = { path = "crates/lucid-workspace" }
 lucid-skills = { path = "crates/lucid-skills" }
 lucid-media = { path = "crates/lucid-media" }
+lucid-design = { path = "crates/lucid-design" }
 lucid-session = { path = "crates/lucid-session" }
 lucid-relay-client = { path = "crates/lucid-relay-client" }
 lucid-api = { path = "crates/lucid-api" }
+lucid-features = { path = "crates/lucid-features" }
 lucid-shell = { path = "crates/lucid-shell" }
 lucid-updater = { path = "crates/lucid-updater" }
 lucid-webview = { path = "crates/lucid-webview" }
@@ -33,22 +36,30 @@ lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
 egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
-egui_extras = { version = "0.38", default-features = false }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 getrandom = { version = "0.3", features = ["std"] }
 reqwest = { version = "0.13", default-features = false }
+# SQLite compiled in: omp writes agent.db too, and a system library can carry the WAL-reset bug.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 thiserror = "2"
 tokio = { version = "1.55", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
 [workspace.lints.rust]
@@ -113,3 +124,11 @@ enum_glob_use = "allow"                  # use Enum::* inside a function that ma
 [workspace.lints.cargo]
 # Empty crates declare their ADR-R001 dependencies now, so a wrong-direction import fails to compile.
 unused_dependencies = "allow"
+
+# Tests draw screens, compare pictures and hash passwords at their real cost, all in dependencies: unoptimized that
+# was most of their time (the UI test programs ran 3 to 5 times as long). The workspace's own crates stay
+# unoptimized, so a change to them builds as fast as before; a build from nothing takes longer. lucid-relay-client is
+# the exception: it instantiates the generic PBKDF2 itself.
+[profile.dev.package]
+"*".opt-level = 2
+lucid-relay-client.opt-level = 3

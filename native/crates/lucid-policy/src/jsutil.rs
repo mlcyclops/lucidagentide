@@ -7,6 +7,8 @@ use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher};
 
+use crate::json::Value;
+
 /// JS `WhiteSpace` + `LineTerminator` (what `String.prototype.trim` and regex `\s` use). Differs from
 /// `char::is_whitespace`: includes U+FEFF, excludes U+0085.
 pub(crate) fn is_js_ws(c: char) -> bool {
@@ -153,6 +155,27 @@ pub(crate) fn json_quote(s: &str) -> String {
     o
 }
 
+/// JSON.stringify of a parsed value.
+pub(crate) fn stringify(v: &Value) -> String {
+    match v {
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) if n.is_finite() => js_num_to_string(*n),
+        Value::Null | Value::Number(_) => "null".to_owned(),
+        Value::String(s) => json_quote(s),
+        Value::Array(a) => {
+            let items: Vec<String> = a.iter().map(stringify).collect();
+            format!("[{}]", items.join(","))
+        }
+        Value::Object(m) => {
+            let members: Vec<String> = m
+                .iter()
+                .map(|(k, v)| format!("{}:{}", json_quote(k), stringify(v)))
+                .collect();
+            format!("{{{}}}", members.join(","))
+        }
+    }
+}
+
 /// Minimal ordered JSON tree, so key order matches the TS object literals.
 pub(crate) enum Json {
     Bool(bool),
@@ -228,8 +251,8 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         o.mode(0o600);
         let mut f = o.open(path)?;
-        // Write first, then tighten (an existing file keeps its old mode on open). A failed
-        // chmod is ignored as in the TS; failing before the write left an empty policy file.
+        // Write first, then tighten (an existing file keeps its old mode on open). A failed chmod is ignored;
+        // failing before the write left an empty policy file.
         f.write_all(bytes)?;
         let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
         Ok(())

@@ -5,11 +5,12 @@
 //! the "System resources" panel body, reading `GET /api/system` (`desktop/dev.ts:4928`).
 
 use egui::{Grid, RichText, Ui};
+use lucid_base::number::to_fixed;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{button, one_line_label};
 use serde_json::Value;
 
-use super::{Tone, js_num, js_round, pill, to_fixed};
+use super::{Tone, js_num, js_round, pill};
 
 /// The machine snapshot.
 #[derive(Debug, Clone, PartialEq)]

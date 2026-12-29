@@ -1,0 +1,93 @@
+{
+ "id": "S20",
+ "title": "Vault unlock form",
+ "old": {
+  "manifest": "KNOWLEDGE",
+  "entry": "KNOWLEDGE-LOCKED",
+  "upto": 3
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Knowledge graph",
+     "role": "Button"
+    }
+   },
+   {
+    "click": {
+     "label": "Unlock",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "kg.panel",
+   "old": {
+    "css": "#knowledge"
+   },
+   "new": {
+    "contains": "Knowledge"
+   }
+  },
+  {
+   "name": "kg.search",
+   "old": {
+    "css": "#kgSearch"
+   },
+   "new": {
+    "contains": "Find a node"
+   }
+  },
+  {
+   "name": "kg.packs",
+   "old": {
+    "css": "#kgPacks"
+   },
+   "new": {
+    "label": "Packs",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "kg.data",
+   "old": {
+    "css": "#kgData"
+   },
+   "new": {
+    "contains": "Data",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "unlock.input",
+   "old": {
+    "css": "#kgPass"
+   },
+   "new": {
+    "contains": "Passphrase"
+   }
+  },
+  {
+   "name": "unlock.button",
+   "old": {
+    "css": "#kgUnlock"
+   },
+   "new": {
+    "label": "Unlock",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "unlock.note",
+   "old": {
+    "css": ".kg-unlock-note"
+   },
+   "new": {
+    "contains": "passphrase"
+   }
+  }
+ ]
+}

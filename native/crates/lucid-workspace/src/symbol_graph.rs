@@ -200,7 +200,7 @@ pub fn build_symbol_graph(root: &Path, parser: Option<Parser<'_>>, now_ms: u64) 
     }
 }
 
-/// Build + persist to <root>/.omp/codegraph-symbol.json (best effort).
+/// Build + persist to `<root>/.omp/codegraph-symbol.json` (best effort).
 pub fn ingest_symbol_graph(root: &Path, parser: Option<Parser<'_>>, now_ms: u64) -> SymbolGraph {
     let g = build_symbol_graph(root, parser, now_ms);
     let _ = fs::create_dir_all(root.join(".omp")).and_then(|()| {

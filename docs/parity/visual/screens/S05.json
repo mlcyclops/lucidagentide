@@ -1,0 +1,85 @@
+{
+ "id": "S05",
+ "title": "Sessions sidebar with states and badges",
+ "old": {
+  "manifest": "WORKSPACE",
+  "entry": "WORKSPACE-SESS-AGENT-ASK",
+  "upto": 20
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Repository and sessions",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "sidebar",
+   "old": {
+    "css": "#sidebar"
+   },
+   "new": {
+    "contains": "Sessions"
+   }
+  },
+  {
+   "name": "sidebar.workspace",
+   "old": {
+    "css": "#wsBar"
+   },
+   "new": {
+    "contains": "sample-platform"
+   }
+  },
+  {
+   "name": "sidebar.new",
+   "old": {
+    "css": "#newSession"
+   },
+   "new": {
+    "label": "New session",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "sidebar.search",
+   "old": {
+    "css": "#sessSearch"
+   },
+   "new": {
+    "contains": "Search sessions"
+   }
+  },
+  {
+   "name": "sidebar.row",
+   "old": {
+    "css": ".sess-item"
+   },
+   "new": {
+    "contains": "Write the release"
+   }
+  },
+  {
+   "name": "sidebar.badge",
+   "old": {
+    "css": ".sess-live-ask"
+   },
+   "new": {
+    "contains": "need"
+   }
+  },
+  {
+   "name": "sidebar.archived",
+   "old": {
+    "css": ".sess-group-toggle"
+   },
+   "new": {
+    "contains": "Archived"
+   }
+  }
+ ]
+}

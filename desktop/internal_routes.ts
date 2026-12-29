@@ -1,0 +1,69 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/internal_routes.ts - what the Rust engine asks this one to do while they run side by side
+// (docs/parity/internal-calls.md; the client is native/crates/lucid-engine/src/internal.rs). The calls exist only on the
+// socket file and only with the token of their own that came in the start line. The tokens of the page and of the agents
+// do not open them, and the program on the public port passes no /internal/ path on.
+
+import { tokenValid } from "./origin_guard.ts";
+
+export const INTERNAL_HEADER = "x-lucid-internal";
+export const AGENT_RESTART = "/internal/agent/restart";
+export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
+export const BLOCK_RECORD = "/internal/security/block";
+export const CURRENT_SESSION = "/internal/session";
+export const BUSY = "/internal/busy";
+export const REPO_CLONE = "/internal/workspace/clone";
+const BODY_MAX = 64 * 1024;
+
+export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
+export interface InternalCalls {
+  token: string;
+  restartAgent(): void;
+  /** Read the stored keys again: new ones are set, ones that are gone are removed. */
+  reloadCredentials(): void;
+  recordBlock(b: InternalBlock): { id: string };
+  currentSession(): string | null;
+  /** What would be cut off if this engine ended now, for the log, or null. */
+  busy(): string | null;
+  cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+}
+
+const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
+const done = (data: unknown = null): Response => Response.json({ ok: true, data });
+
+function blockOf(b: Record<string, unknown>): InternalBlock | null {
+  const { tool, severity, findings, reason, sessionId } = b;
+  if (typeof tool !== "string" || !tool || typeof reason !== "string" || !reason || typeof severity !== "string" || typeof findings !== "string") return null;
+  if (sessionId !== undefined && typeof sessionId !== "string") return null;
+  return { tool, severity, findings, reason, ...(sessionId === undefined ? {} : { sessionId }) };
+}
+
+/** The answer to an internal call, or null when `path` is none. `calls` is null in an engine that takes none. */
+export async function handleInternal(req: Request, path: string, calls: InternalCalls | null): Promise<Response | null> {
+  if (!calls) return null;
+  let run: (body: Record<string, unknown>) => Response | Promise<Response>;
+  switch (path) {
+    case AGENT_RESTART: run = () => { calls.restartAgent(); return done(); }; break;
+    case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
+    case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
+    case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
+    case BUSY: run = () => done({ busy: calls.busy() }); break;
+    case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
+    default: return null;
+  }
+  if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  let body: unknown;
+  try {
+    const text = await req.text();
+    if (text.length > BODY_MAX) return bad("too long");
+    body = JSON.parse(text);
+  } catch { return bad("not JSON"); }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");
+  try { return await run(body as Record<string, unknown>); } catch (e) {
+    console.error(`[internal] ${path}:`, e);
+    return Response.json({ ok: false, error: "internal error" }, { status: 500 });
+  }
+}

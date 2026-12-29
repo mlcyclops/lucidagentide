@@ -64,6 +64,8 @@ export default function cases(): Record<string, Case[]> {
       { id: "b", pattern: "y.com", auth: { kind: "jwt" } }, { id: "c", pattern: "z.com", auth: { kind: "nope", vaultRef: "r" } }] },
     { entries: [{ id: "a", pattern: "x", kind: "ip", zone: "internal", scope: "loop", project: "/p", callBudget: 3.7, addedAt: 12.5 }] },
     { entries: [{ id: "a", pattern: "x", callBudget: -1 }, { id: "b", pattern: "y", callBudget: "3" }, { id: "", pattern: "z" }] },
+    { entries: [{ id: "a", pattern: "x", scope: "projct" }, { id: "b", pattern: "y", callBudget: "5" }, { id: "c", pattern: "z", callBudget: null, scope: null }] },
+    { entries: [{ id: "a", pattern: "x", localAddress: true, loopbackAddress: false, noLookup: "true" }, { id: "b", pattern: "  ", scope: 5 }, { id: "d", pattern: "y".repeat(300), scope: "nope" }] },
     { posture: { allowAll: false }, entries: [{ id: "ü", pattern: "bücher.de", project: 5 }] },
     { posture: { allowAll: "no", allowWebSearch: false } },
   ];
@@ -84,8 +86,37 @@ export default function cases(): Record<string, Case[]> {
     [st(e({ id: "1", pattern: "a" }), e({ id: "1", pattern: "b" })), "1"], [base, "ü"], [base, "1 "], [base, " 2"], [base, "12"],
     [{ ...base, posture: { allowAll: false, allowWebSearch: false } }, "1"]];
 
+  hosts.push("2001:db8::1", "[::1]:3000", "http://[::ffff:10.0.0.1]:8/", "http://010.0.0.1/", "3405803785", "example.de../", "1.2.3.4..",
+    "example.com:8443/docs", "user@example.com/x", "example.com?x=a.org", "example.com\\a.org", "a b.example.com", "http://256.1.1.1/",
+    "https://ex%61mple.com/", "https://example\u3002com/", "https:////y.test", "HTTP:/x.test", "name:abc", "build01:443", "a.b:x",
+    "localhost.:80", "\texa\nmple.com", "ws://s.test", "u".repeat(1012) + "@example.com", "u".repeat(1013) + "@example.com",
+    "https://" + "u".repeat(1012) + "@example.com", "https://" + "u".repeat(1013) + "@example.com",
+    "\u00fc".repeat(1013) + "@example.com", "\ud83d\ude00".repeat(507) + "@example.com");
+  const entries = ["", " ", "*", "*.", ".", "build01:443x", "name:", "name:80", "https:/exa mple.org", "metadata", "fd00:42::42", "169.254.42.42", "example.com", "*.example.com", ".example.com", "EXAMPLE.com.", "example.com:443",
+    "https://example.com/x", "http://", "exa mple.com", "*example.com", "api.*.example.com", "a_b-c", "b\u00fccher.example", "build01:443",
+    "10.0.0.0/8", " 10.1.0.0/16 ", "10.0.0.0/33", "10.0.0.0/x", "*.10.0.0.0/8", "fd00::/8", "fd00::5", "[fd00::5]", "[fd00::5]:80",
+    "example.com/path", "10.0.0.1", "127.1", "~/x", "/abs", "\\\\srv", "name:abc", "ftp://files.test", "https://[::1]/x", "a..b"];
+  const canonical = ["", "example.com", "169.254.169.254", "169.254.170.2", "169.254.170.23", "100.100.100.200", "10.0.0.1",
+    "fd00:ec2::254", "fd00:ec2::23", "fd20:ce::254", "fd00:c1::a9fe:a9fe", "metadata.google.internal", "metadata.goog",
+    "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe", "::ffff:a00:1", "64:ff9b::cb00:7109", "64:ff9b:1::a00:1", "::", "::1", "1::", "2001:db8::1",
+    "fe80::1", "1:2:3:4:5:6:7:8"];
+  const lists = [null, {}, { deniedHosts: ["example.com"] }, { allowedHosts: ["example.com"] }, { allowedHosts: ["*.example.com"] },
+    { allowedHosts: ["", " "] }, { deniedHosts: ["10.0.0.0/8", "fd00::5"] }, { deniedHosts: ["exa mple.com"] }, { allowedHosts: [5] },
+    { deniedHosts: "example.com" }, { allowedHosts: ["api.example.com"], deniedHosts: ["example.com"] }];
+  const targets = ["https://example.com/", "https://api.example.com./", "https://notexample.com/", "user@example.com/x",
+    "http://[::ffff:10.1.2.3]/", "http://[fd00::5]:8080/", "not a url", "ftp://example.com/x"];
+  const meta = [e({ id: "c", kind: "ip", pattern: "169.254.0.0/16" }), e({ id: "w", pattern: "*.internal" })];
+  for (const url of ["http://169.254.169.254/", "http://metadata.google.internal/", "http://169.254.1.1/", "http://a.internal/"]) {
+    matchIns.push([st(...meta), url, {}], [st(...meta, e({ id: "x", kind: "ip", pattern: "169.254.169.254" })), url, {}]);
+  }
+
   return {
     normalizeHost: one(W.normalizeHost, hosts),
+    parseHostEntry: one(W.parseHostEntry, entries),
+    ipv4Of: one(W.ipv4Of, canonical),
+    ipv6Groups: one(W.ipv6Groups, canonical),
+    isMetadataHost: one(W.isMetadataHost, canonical),
+    managedHostProblem: many(W.managedHostProblem, lists.flatMap((l) => targets.map((t) => [l, t]))),
     isIpv4: one(W.isIpv4, ips),
     ipv4ToInt: one(W.ipv4ToInt, ips),
     matchDomain: many(W.matchDomain, domains),

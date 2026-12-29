@@ -1,0 +1,1265 @@
+{
+ "replies": [
+  {
+   "name": "a good answer",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "spaces and tabs around",
+   "mode": "line",
+   "line": " \t{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}\t ",
+   "pass": true
+  },
+  {
+   "name": "a carriage return at the end",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}\r",
+   "pass": true
+  },
+  {
+   "name": "U+FEFF in front",
+   "mode": "line",
+   "line": "﻿{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "U+00A0 in front",
+   "mode": "line",
+   "line": " {\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "U+2028 at the end",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"} ",
+   "pass": true
+  },
+  {
+   "name": "U+0085 in front",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "U+200B in front",
+   "mode": "line",
+   "line": "​{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "U+180E in front",
+   "mode": "line",
+   "line": "᠎{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "garbage lines, then a good answer",
+   "mode": "line",
+   "line": "not json\n\n[1]\n{\"id\":\"s2\",\"findings\":[],\"scanner_version\":\"1\"}\n{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "an empty line",
+   "mode": "line",
+   "line": "",
+   "pass": false
+  },
+  {
+   "name": "not JSON",
+   "mode": "line",
+   "line": "not json",
+   "pass": false
+  },
+  {
+   "name": "cut off",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"",
+   "pass": false
+  },
+  {
+   "name": "junk after the object",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"} x",
+   "pass": false
+  },
+  {
+   "name": "two objects on one line",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "an array around the answer",
+   "mode": "line",
+   "line": "[{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}]",
+   "pass": false
+  },
+  {
+   "name": "a string",
+   "mode": "line",
+   "line": "\"{\\\"id\\\":\\\"s1\\\",\\\"findings\\\":[],\\\"scanner_version\\\":\\\"1\\\"}\"",
+   "pass": false
+  },
+  {
+   "name": "a number",
+   "mode": "line",
+   "line": "7",
+   "pass": false
+  },
+  {
+   "name": "null",
+   "mode": "line",
+   "line": "null",
+   "pass": false
+  },
+  {
+   "name": "true",
+   "mode": "line",
+   "line": "true",
+   "pass": false
+  },
+  {
+   "name": "single quotes",
+   "mode": "line",
+   "line": "{'id':'s1','findings':[],'scanner_version':'1'}",
+   "pass": false
+  },
+  {
+   "name": "a comment",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"} // ok",
+   "pass": false
+  },
+  {
+   "name": "a trailing comma",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\",}",
+   "pass": false
+  },
+  {
+   "name": "a form feed between tokens",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\f\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "U+00A0 between tokens",
+   "mode": "line",
+   "line": "{\"id\":\"s1\", \"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "NaN as a value",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\",\"n\":NaN}",
+   "pass": false
+  },
+  {
+   "name": "a number with a leading zero",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\",\"n\":01}",
+   "pass": false
+  },
+  {
+   "name": "no id",
+   "mode": "line",
+   "line": "{\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "id null",
+   "mode": "line",
+   "line": "{\"id\":null,\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "id a number",
+   "mode": "line",
+   "line": "{\"id\":1,\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "id empty",
+   "mode": "line",
+   "line": "{\"id\":\"\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "another id",
+   "mode": "line",
+   "line": "{\"id\":\"s2\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "the id in capitals",
+   "mode": "line",
+   "line": "{\"id\":\"S1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "a space in the id",
+   "mode": "line",
+   "line": "{\"id\":\" s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "the key ID",
+   "mode": "line",
+   "line": "{\"ID\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "id twice, the right one last",
+   "mode": "line",
+   "line": "{\"id\":\"s2\",\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "id twice, the right one first",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"id\":\"s2\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "an error",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"error\":\"scan-failed: ValueError: boom\"}",
+   "pass": false
+  },
+  {
+   "name": "error null beside a good answer",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"error\":null,\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "error false beside a good answer",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"error\":false,\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "error empty beside a good answer",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"error\":\"\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "the key Error",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"Error\":\"x\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "an error inside __proto__",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"__proto__\":{\"error\":\"x\"},\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "no findings",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "findings null",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":null,\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "findings an object",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":{},\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "findings a string",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":\"none\",\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "findings twice, the array last",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":\"none\",\"findings\":[],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "findings twice, the array first",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"findings\":\"none\",\"scanner_version\":\"1\"}",
+   "pass": false
+  },
+  {
+   "name": "findings with entries",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[{\"kind\":\"zero-width\"}],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "no scanner_version",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[]}",
+   "pass": false
+  },
+  {
+   "name": "scanner_version a number",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":1}",
+   "pass": false
+  },
+  {
+   "name": "scanner_version null",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":null}",
+   "pass": false
+  },
+  {
+   "name": "scanner_version empty",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"\"}",
+   "pass": true
+  },
+  {
+   "name": "a lone surrogate escape",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"\\ud800\"}",
+   "pass": true
+  },
+  {
+   "name": "nesting 200 deep",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"scanner_version\":\"1\"}",
+   "pass": true
+  },
+  {
+   "name": "a number beyond a double",
+   "mode": "line",
+   "line": "{\"id\":\"s1\",\"findings\":[],\"scanner_version\":\"1\",\"n\":1e999}",
+   "pass": true
+  },
+  {
+   "name": "a good answer over 1 MiB long",
+   "mode": "long_reply",
+   "line": "",
+   "pass": true
+  },
+  {
+   "name": "a good answer whose line does not end",
+   "mode": "no_line_end",
+   "line": "",
+   "pass": false
+  }
+ ],
+ "environments": [
+  {
+   "name": "SCANNER_PYTHON is an absolute path",
+   "python": "<fake>",
+   "path": "none",
+   "dir": "<sidecar>",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON is an absolute path that names nothing",
+   "python": "/no/such/python",
+   "path": "python3",
+   "dir": "<sidecar>",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON is a relative path to a file that is there",
+   "python": "../../crates/lucid-cli/tests/fake_sidecar.sh",
+   "path": "python3",
+   "dir": "<sidecar>",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON is a relative path that names nothing",
+   "python": "bin/python",
+   "path": "python3",
+   "dir": "<sidecar>",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON is a bare name that PATH holds",
+   "python": "fake_sidecar.sh",
+   "path": "fake",
+   "dir": "<sidecar>",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON is a bare name that PATH does not hold",
+   "python": "fake_sidecar.sh",
+   "path": "none",
+   "dir": "<sidecar>",
+   "pass": false
+  },
+  {
+   "name": "no SCANNER_PYTHON and no python3 on PATH",
+   "python": null,
+   "path": "none",
+   "dir": "<sidecar>",
+   "pass": false
+  },
+  {
+   "name": "no SCANNER_PYTHON and a python3 on PATH",
+   "python": null,
+   "path": "python3",
+   "dir": "<sidecar>",
+   "pass": true
+  },
+  {
+   "name": "an empty SCANNER_PYTHON and a python3 on PATH",
+   "python": "",
+   "path": "python3",
+   "dir": "<sidecar>",
+   "pass": true
+  },
+  {
+   "name": "LUCID_SCANNER_DIR is a relative path that names nothing",
+   "python": "<fake>",
+   "path": "none",
+   "dir": "no-such-dir",
+   "pass": true
+  },
+  {
+   "name": "LUCID_SCANNER_DIR is a relative path to a folder with a server.py",
+   "python": "<fake>",
+   "path": "none",
+   "dir": "../../../scanner-sidecar",
+   "pass": true
+  },
+  {
+   "name": "LUCID_SCANNER_DIR is a folder without a server.py",
+   "python": "<fake>",
+   "path": "none",
+   "dir": "<empty>",
+   "pass": true
+  },
+  {
+   "name": "LUCID_SCANNER_DIR is empty",
+   "python": "<fake>",
+   "path": "none",
+   "dir": "",
+   "pass": true
+  }
+ ],
+ "checks": [
+  {
+   "name": "no Python anywhere",
+   "python": null,
+   "xdg": null,
+   "files": [],
+   "path": "none",
+   "pass": false
+  },
+  {
+   "name": "a bundled Python",
+   "python": null,
+   "xdg": null,
+   "files": [
+    "bundled"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "a venv in the sidecar folder",
+   "python": null,
+   "xdg": null,
+   "files": [
+    "sidecar venv"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "the app's venv under the home folder",
+   "python": null,
+   "xdg": null,
+   "files": [
+    "home venv"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "the app's venv under XDG_CONFIG_HOME",
+   "python": null,
+   "xdg": "<xdg>",
+   "files": [
+    "xdg venv"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "XDG_CONFIG_HOME set, the app's venv only under the home folder",
+   "python": null,
+   "xdg": "<xdg>",
+   "files": [
+    "home venv"
+   ],
+   "path": "none",
+   "pass": false
+  },
+  {
+   "name": "XDG_CONFIG_HOME relative, the app's venv only under the home folder",
+   "python": null,
+   "xdg": "cfg",
+   "files": [
+    "home venv"
+   ],
+   "path": "none",
+   "pass": false
+  },
+  {
+   "name": "XDG_CONFIG_HOME relative, a bundled Python",
+   "python": null,
+   "xdg": "cfg",
+   "files": [
+    "bundled"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "XDG_CONFIG_HOME empty, the app's venv under the home folder",
+   "python": null,
+   "xdg": "",
+   "files": [
+    "home venv"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "only a python3 on PATH",
+   "python": null,
+   "xdg": null,
+   "files": [],
+   "path": "python3",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON absolute, no other Python",
+   "python": "<fake>",
+   "xdg": null,
+   "files": [],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON absolute and not there, no other Python",
+   "python": "/no/such/python",
+   "xdg": null,
+   "files": [],
+   "path": "none",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON absolute and not there, a bundled Python",
+   "python": "/no/such/python",
+   "xdg": null,
+   "files": [
+    "bundled"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON a relative path that names nothing, a bundled Python",
+   "python": "bin/python",
+   "xdg": null,
+   "files": [
+    "bundled"
+   ],
+   "path": "none",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON a relative path that names nothing, no other Python",
+   "python": "bin/python",
+   "xdg": null,
+   "files": [],
+   "path": "python3",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON a relative path to a file that is there, a bundled Python",
+   "python": "export.ts",
+   "xdg": null,
+   "files": [
+    "bundled"
+   ],
+   "path": "none",
+   "pass": false
+  },
+  {
+   "name": "SCANNER_PYTHON the bare name python3, which PATH holds",
+   "python": "python3",
+   "xdg": null,
+   "files": [],
+   "path": "python3",
+   "pass": true
+  },
+  {
+   "name": "SCANNER_PYTHON empty, a venv in the sidecar folder",
+   "python": "",
+   "xdg": null,
+   "files": [
+    "sidecar venv"
+   ],
+   "path": "none",
+   "pass": true
+  }
+ ],
+ "omps": [
+  {
+   "name": "no omp anywhere",
+   "only": null,
+   "bin": null,
+   "files": [],
+   "found": false
+  },
+  {
+   "name": "LUCID_OMP_BIN absolute",
+   "only": null,
+   "bin": "<omp>",
+   "files": [],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_BIN absolute and not there",
+   "only": null,
+   "bin": "/no/such/omp",
+   "files": [],
+   "found": false
+  },
+  {
+   "name": "LUCID_OMP_BIN a relative path to a file that is there",
+   "only": null,
+   "bin": "export.ts",
+   "files": [],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_BIN relative, another omp on PATH",
+   "only": null,
+   "bin": "bin/omp",
+   "files": [
+    "path"
+   ],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_ONLY absolute",
+   "only": "<omp>",
+   "bin": null,
+   "files": [],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_ONLY absolute with spaces around",
+   "only": " <omp>\n",
+   "bin": null,
+   "files": [],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_ONLY absolute and not there, omp everywhere else",
+   "only": "/no/such/omp",
+   "bin": "<omp>",
+   "files": [
+    "bundled",
+    "home",
+    "path"
+   ],
+   "found": false
+  },
+  {
+   "name": "LUCID_OMP_ONLY a relative path to a file that is there",
+   "only": "export.ts",
+   "bin": null,
+   "files": [],
+   "found": true
+  },
+  {
+   "name": "LUCID_OMP_ONLY a relative path that names nothing, omp everywhere else",
+   "only": "bin/omp",
+   "bin": "<omp>",
+   "files": [
+    "bundled",
+    "home",
+    "path"
+   ],
+   "found": false
+  },
+  {
+   "name": "LUCID_OMP_ONLY empty, omp on PATH",
+   "only": "",
+   "bin": null,
+   "files": [
+    "path"
+   ],
+   "found": true
+  },
+  {
+   "name": "omp in the repo",
+   "only": null,
+   "bin": null,
+   "files": [
+    "bundled"
+   ],
+   "found": true
+  },
+  {
+   "name": "omp in the home folder",
+   "only": null,
+   "bin": null,
+   "files": [
+    "home"
+   ],
+   "found": true
+  },
+  {
+   "name": "omp on PATH",
+   "only": null,
+   "bin": null,
+   "files": [
+    "path"
+   ],
+   "found": true
+  }
+ ],
+ "gates": [
+  {
+   "gate": true,
+   "scanner": true,
+   "pass": true
+  },
+  {
+   "gate": true,
+   "scanner": false,
+   "pass": false
+  },
+  {
+   "gate": false,
+   "scanner": true,
+   "pass": false
+  },
+  {
+   "gate": false,
+   "scanner": false,
+   "pass": false
+  }
+ ],
+ "env": [
+  {
+   "platform": "linux",
+   "names": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "WINDIR",
+    "windir",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LANGUAGE",
+    "LC_ALL",
+    "lc_ctype",
+    "LC_",
+    "LC_ALL2",
+    "LC_A_B",
+    "LC_É",
+    "LC_ſ",
+    "LC_K",
+    "LC_ı",
+    "SCANNER_LEVEL",
+    "SCANNER_",
+    "scanner_x_1",
+    "SCANNER_A.B",
+    "SCANNER_A-B",
+    "SCANNER_A B",
+    "SCANNER_ſ",
+    "SCANNER_K",
+    "ſCANNER_X",
+    "SCANNER",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "OPENAI_API_KEY",
+    "LUCID_TOKEN",
+    "LUCID_SCANNER_DIR",
+    "XPATH",
+    "PATHS",
+    " PATH",
+    "PATH ",
+    "PATH\n",
+    "\nPATH",
+    "HOME2",
+    "APPDATA",
+    "HOMEPATHS",
+    "TMPDIR2",
+    "TEMPDIR",
+    "L",
+    ""
+   ],
+   "kept": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LC_ALL",
+    "lc_ctype",
+    "SCANNER_LEVEL",
+    "scanner_x_1"
+   ]
+  },
+  {
+   "platform": "darwin",
+   "names": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "WINDIR",
+    "windir",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LANGUAGE",
+    "LC_ALL",
+    "lc_ctype",
+    "LC_",
+    "LC_ALL2",
+    "LC_A_B",
+    "LC_É",
+    "LC_ſ",
+    "LC_K",
+    "LC_ı",
+    "SCANNER_LEVEL",
+    "SCANNER_",
+    "scanner_x_1",
+    "SCANNER_A.B",
+    "SCANNER_A-B",
+    "SCANNER_A B",
+    "SCANNER_ſ",
+    "SCANNER_K",
+    "ſCANNER_X",
+    "SCANNER",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "OPENAI_API_KEY",
+    "LUCID_TOKEN",
+    "LUCID_SCANNER_DIR",
+    "XPATH",
+    "PATHS",
+    " PATH",
+    "PATH ",
+    "PATH\n",
+    "\nPATH",
+    "HOME2",
+    "APPDATA",
+    "HOMEPATHS",
+    "TMPDIR2",
+    "TEMPDIR",
+    "L",
+    ""
+   ],
+   "kept": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LC_ALL",
+    "lc_ctype",
+    "SCANNER_LEVEL",
+    "scanner_x_1"
+   ]
+  },
+  {
+   "platform": "win32",
+   "names": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "WINDIR",
+    "windir",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LANGUAGE",
+    "LC_ALL",
+    "lc_ctype",
+    "LC_",
+    "LC_ALL2",
+    "LC_A_B",
+    "LC_É",
+    "LC_ſ",
+    "LC_K",
+    "LC_ı",
+    "SCANNER_LEVEL",
+    "SCANNER_",
+    "scanner_x_1",
+    "SCANNER_A.B",
+    "SCANNER_A-B",
+    "SCANNER_A B",
+    "SCANNER_ſ",
+    "SCANNER_K",
+    "ſCANNER_X",
+    "SCANNER",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "OPENAI_API_KEY",
+    "LUCID_TOKEN",
+    "LUCID_SCANNER_DIR",
+    "XPATH",
+    "PATHS",
+    " PATH",
+    "PATH ",
+    "PATH\n",
+    "\nPATH",
+    "HOME2",
+    "APPDATA",
+    "HOMEPATHS",
+    "TMPDIR2",
+    "TEMPDIR",
+    "L",
+    ""
+   ],
+   "kept": [
+    "PATH",
+    "Path",
+    "path",
+    "HOME",
+    "home",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "WINDIR",
+    "windir",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "tmpdir",
+    "LANG",
+    "lang",
+    "LC_ALL",
+    "lc_ctype",
+    "SCANNER_LEVEL",
+    "scanner_x_1"
+   ]
+  }
+ ],
+ "dirs": [
+  {
+   "override": null,
+   "holds": [],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": null,
+   "holds": [
+    "/a"
+   ],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": null,
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": null,
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "",
+   "holds": [],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "",
+   "holds": [
+    "/a"
+   ],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "  ",
+   "holds": [],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "  ",
+   "holds": [
+    "/a"
+   ],
+   "usable": false,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "  ",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "  ",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "/a",
+   "holds": [],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/a"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": " /a ",
+   "holds": [],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/a"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": "﻿/a",
+   "holds": [],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": "﻿/a",
+   "holds": [
+    "/a"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": "﻿/a",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "﻿/a",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": "/a",
+   "holds": [],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/a"
+   ],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": "/a",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": " /a ",
+   "holds": [],
+   "usable": false,
+   "dir": "/a"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/a"
+   ],
+   "usable": true,
+   "dir": "/a"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/repo/scanner-sidecar"
+  },
+  {
+   "override": " /a ",
+   "holds": [
+    "/a",
+    "/repo/scanner-sidecar"
+   ],
+   "usable": true,
+   "dir": "/a"
+  }
+ ]
+}

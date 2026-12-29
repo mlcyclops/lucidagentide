@@ -282,18 +282,17 @@ pub(super) fn hint(ui: &Ui, ctx: &AreaCtx<'_>) -> Vec<Act> {
 
 /// The rail button: a painted open book and sparkle, a dot while an update card is held.
 pub(super) fn rail_button(ui: &mut Ui, ctx: &AreaCtx<'_>, card: &UpdateCard) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(36.0, ui.available_height().min(36.0)), Sense::click());
     let name = card.rail_label();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
-        let fg = if resp.hovered() {
-            ui.visuals().strong_text_color()
-        } else {
-            ui.visuals().text_color()
-        };
-        let s = Stroke::new(1.6, fg);
-        let at = |x: f32, y: f32| rect.center() + (vec2(x, y) - vec2(12.0, 12.0)) * 1.1;
+        // `readmeMark()`: a 24 unit drawing, in the ink of the other rail buttons.
+        let fg = if resp.hovered() { "accent-2" } else { "txt-3" };
+        let scale = 20.0 / 24.0;
+        let s = Stroke::new(1.6 * scale, color(ctx, fg, Color32::GRAY));
+        let at = |x: f32, y: f32| rect.center() + (vec2(x, y) - vec2(12.0, 12.0)) * scale;
         p.line(
             vec![at(12.0, 7.2), at(5.8, 6.1), at(5.8, 17.6), at(12.0, 18.7)],
             s,
@@ -305,7 +304,7 @@ pub(super) fn rail_button(ui: &mut Ui, ctx: &AreaCtx<'_>, card: &UpdateCard) -> 
         p.line_segment([at(12.0, 7.2), at(12.0, 18.7)], s);
         p.circle_filled(
             at(18.4, 4.6),
-            1.6,
+            1.6 * scale,
             color(ctx, "accent-2", Color32::LIGHT_GREEN),
         );
         if card.is_held() {

@@ -8,6 +8,7 @@
 //! The engine decides what may move or go. Toasts outlive the screen, so both their buttons and
 //! the replies are read in the area's background pass.
 
+use super::switch::restoring_toast;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
@@ -155,6 +156,11 @@ impl Shelf {
 
     /// A delete first asks whether Main works, and which session it holds.
     pub(super) fn delete(&self, id: &str, title: &str, ctx: &AreaCtx<'_>) {
+        // Deleting the session Main holds resets the conversation, under the restore's hold.
+        if ctx.restoring() {
+            restoring_toast(ctx);
+            return;
+        }
         let (id, title) = (id.to_owned(), title.to_owned());
         self.send(ctx, EngineCall::get("/api/session/busy"), |data| {
             Reply::Main { id, title, data }
@@ -205,6 +211,8 @@ impl Shelf {
             }
             match intent {
                 Intent::Undo(id) => self.restore(&id, ctx),
+                // Offered before the hold, pressed during it.
+                Intent::Delete { .. } if ctx.restoring() => restoring_toast(ctx),
                 Intent::Delete { id, open } => {
                     self.send(ctx, Self::post("/api/session/delete", &id), move |data| {
                         Reply::Deleted { open, data }

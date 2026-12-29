@@ -7,6 +7,8 @@
 //! `fleet_grid.ts`), the drained turn's text (`maybeDrain`), the model list (`fillModelSelect`) and
 //! the stage id (`stageKeyFor`, `stageSignature`, `newStageId`).
 
+use super::super::spawn::ModelOption;
+use lucid_base::number::to_fixed;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, RandomState};
 
@@ -54,9 +56,9 @@ pub(crate) fn fmt_tokens(n: f64) -> String {
         return format!("{}", n.round());
     }
     if n < 999_950.0 {
-        return format!("{:.1}k", n / 1000.0);
+        return format!("{}k", to_fixed(n / 1000.0, 1));
     }
-    format!("{:.1}M", n / 1_000_000.0)
+    format!("{}M", to_fixed(n / 1_000_000.0, 1))
 }
 
 /// `fmtUsd`: a charge under a cent never reads as free.
@@ -67,7 +69,7 @@ pub(crate) fn fmt_usd(n: f64) -> String {
     if n > 0.0 && n < 0.005 {
         return "< $0.01".to_owned();
     }
-    format!("${n:.2}")
+    format!("${}", to_fixed(n, 2))
 }
 
 /// The context chip: its words, palette tone, tooltip title and body. `None` (hidden) until measured.
@@ -204,14 +206,18 @@ pub(crate) fn drained_text(text: &str, images: u64, files: u64) -> String {
     }
 }
 
-/// `fillModelSelect`: the lane's current model stays an option even when the list lacks it.
-pub(crate) fn model_options(current: &str, opts: &[String]) -> Vec<String> {
-    let mut all = Vec::with_capacity(opts.len() + 1);
-    if !current.is_empty() && !opts.iter().any(|o| o == current) {
-        all.push(current.to_owned());
-    }
-    all.extend(opts.iter().cloned());
-    all
+/// `fillModelSelect`: the lane's current model stays an option even when the list lacks it. Each is its
+/// value and its label.
+pub(crate) fn model_options<'a>(
+    current: &'a str,
+    opts: &'a [ModelOption],
+) -> Vec<(&'a str, &'a str)> {
+    let missing = !current.is_empty() && !opts.iter().any(|o| o.value == current);
+    missing
+        .then_some((current, current))
+        .into_iter()
+        .chain(opts.iter().map(|o| (o.value.as_str(), o.label.as_str())))
+        .collect()
 }
 
 /// A stage id and the draft it was minted for.
@@ -283,6 +289,8 @@ mod tests {
         assert_eq!(fmt_tokens(999.0), "999");
         assert_eq!(fmt_tokens(1234.0), "1.2k");
         assert_eq!(fmt_tokens(999_999.0), "1.0M");
+        // An exact tie goes up, as in the TS test (`fmtTokens(1_250_000)`).
+        assert_eq!(fmt_tokens(1_250_000.0), "1.3M");
         assert_eq!(fmt_tokens(-3.0), "0");
         assert_eq!(fmt_usd(0.001), "< $0.01");
         assert_eq!(fmt_usd(0.0), "$0.00");
@@ -332,10 +340,16 @@ mod tests {
 
     #[test]
     fn model_keeps_current() {
-        let opts = vec!["a".to_owned(), "b".to_owned()];
-        assert_eq!(model_options("b", &opts), ["a", "b"]);
-        assert_eq!(model_options("z", &opts), ["z", "a", "b"]);
-        assert_eq!(model_options("", &opts), ["a", "b"]);
+        let opts = [("a", "A"), ("b", "B")].map(|(value, label)| ModelOption {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        });
+        assert_eq!(model_options("b", &opts), [("a", "A"), ("b", "B")]);
+        assert_eq!(
+            model_options("z", &opts),
+            [("z", "z"), ("a", "A"), ("b", "B")]
+        );
+        assert_eq!(model_options("", &opts), [("a", "A"), ("b", "B")]);
     }
 
     #[test]

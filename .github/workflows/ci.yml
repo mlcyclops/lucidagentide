@@ -1,13 +1,13 @@
-# Continuous integration: typecheck + the full test suite on every push and PR to master.
+# Continuous integration: typecheck + the full test suite on a PR to master that carries the label ci-batch.
 # Gives PRs (e.g. from collaborators) a green/red signal before merge, and keeps the
 # README test badge honest.
 
 name: CI
 
 on:
-  push:
-    branches: [master]
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
+    types: [labeled]
     branches: [master]
   # A branch that is not yet aimed at master (a stacked PR) can still run the whole gate on demand.
   workflow_dispatch:
@@ -16,13 +16,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   harness:
     name: Harness tests + typecheck (Bun)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -54,6 +56,10 @@ jobs:
       # slipped through (e.g. a commit made without the hook installed).
       - name: License headers (BUSL-1.1)
         run: bun run tools/license_headers.ts --check
+
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
 
       - name: Harness test suite
         run: bun test harness
@@ -114,8 +120,9 @@ jobs:
   # payload, so editing the PR body and re-running this job picks up the edit.
   ux-gate:
     name: UX review gate (PR)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.label.name == 'ci-batch'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -128,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr_body.md"
@@ -138,6 +145,8 @@ jobs:
   # here; the Windows gate below covers the job object and the named pipe.
   holder-posix:
     name: Lane holder (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +176,9 @@ jobs:
   # introduces it instead of a developer's baseline ritual days later.
   gate-windows:
     name: Full test gate (Windows)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-bundled-bun
@@ -184,6 +195,10 @@ jobs:
         working-directory: desktop
         run: bun run build-holder
 
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       # The same exclusion-only scope as the local gate (ADR-0303: scope by exclusion, never by
       # positional pattern) - vendored trees and the packaged release copy stay out.
       # --timeout 30000: shared Windows runners starve real-I/O tests past bun's 5 s default
@@ -194,6 +209,8 @@ jobs:
 
   scanner:
     name: Unicode scanner tests (Python, ${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -205,8 +222,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      # ADR-R008: with the Rust scanner built, pytest compares the two reply for reply.
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       - name: Pytest (scanner-sidecar)
         working-directory: scanner-sidecar
+        env:
+          LUCID_SCANNER_BIN: ${{ github.workspace }}/native/lucid-scanner/target/release/lucid-scanner${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           python -m pip install --upgrade pip pytest
           python -m pytest

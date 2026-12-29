@@ -18,6 +18,7 @@
 // disk) and are composed into the directory client-side — they never flow through this discovery path.
 
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { Skill as OmpSkill } from "@oh-my-pi/pi-coding-agent"; // type-only: the VALUE import is lazy (see discoverRaw)
@@ -28,7 +29,7 @@ import { currentWorkspace } from "./workspace.ts";
 import { pathWithin } from "./path_guard.ts";
 import { recordBlock } from "./security_log.ts";
 import { recordScanVerdict, type ScanVerdict, scanVerdicts } from "./skills_scan_log.ts";
-import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey } from "./skills_gov.ts";
+import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey, trustEnableable } from "./skills_gov.ts";
 import { BUILTIN_SKILLS, builtinSkillRoot, builtinSkillsDir, designSkillsDir, shoppingSkillSettings } from "./shopping_skills.ts";
 
 // The directory row for a DISCOVERED (on-disk) skill. Bundled skills are composed in the renderer and
@@ -41,6 +42,9 @@ export interface SkillInfo {
   trust: TrustLabel;
   invocation: string;
   removable: boolean;
+  /** `trustEnableable(trust)`, the rule the Electron renderer applies itself. The Rust app reads this field
+   *  and draws a switch only for `true`. */
+  enableable: boolean;
   scanned?: ScanVerdict | null;
 }
 
@@ -114,14 +118,16 @@ export async function listSkills(workspace: string = currentWorkspace()): Promis
   return (await discoverRaw(workspace)).map((s) => {
     const root = classifySkillRoot(s.baseDir, workspace, home);
     const scanned = verdicts[skillKey(root, s.name)] ?? null;
+    const trust = rootTrust(root, scanned?.trust);
     return {
       name: String(s.name),
       description: String(s.description ?? ""),
       source: String(s.source ?? ""),
       root,
-      trust: rootTrust(root, scanned?.trust),
+      trust,
       invocation: s.nativeInvocation ?? `/skill:${s.name}`,
       removable: rootRemovable(root),
+      enableable: trustEnableable(trust),
       scanned,
     };
   });
@@ -294,6 +300,7 @@ export async function removeSkill(name: string, workspace: string = currentWorks
   // Never delete the root itself, and never a path that resolves outside the confinement root.
   if (!target || basename(target) === "skills" || target === resolve(confineRoot!)) return { ok: false, name, root, reason: "unsafe skill path" };
   try {
+    mustOwn("skills");
     rmSync(target, { recursive: true, force: true });
   } catch (e) {
     return { ok: false, name, root, reason: `remove failed: ${String((e as Error)?.message ?? e)}` };

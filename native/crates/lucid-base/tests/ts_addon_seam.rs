@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use lucid_base::addon_seam::{
     ConnectorResult, addon_dir, connector_status, connector_version, run_connector,
+    run_connector_reply,
 };
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -166,4 +167,27 @@ console.log(JSON.stringify({ ok: true }));"#,
         "blocked on the helper"
     );
     assert!(r.ok, "{}", r.detail);
+}
+
+#[test]
+fn addon_seam_a_connector_that_prints_past_the_cap_is_a_failure() {
+    let mut env = Env::lock();
+    // 9 MiB of noise before a reply that would otherwise read as success.
+    env.fake_addon(
+        r#"process.stdout.write("x\n".repeat(9 * 512 * 1024));
+console.log(JSON.stringify({ ok: true }));"#,
+    );
+    let r = run_connector("n8n", "push", "artifact.json", TIMEOUT);
+    assert!(!r.ok, "{}", r.detail);
+    assert!(r.detail.contains("more than"), "{}", r.detail);
+    let r = run_connector_reply("n8n", "push", "artifact.json", TIMEOUT);
+    assert!(!r.ok && r.reply.is_none(), "{}", r.detail);
+}
+
+#[test]
+fn addon_seam_a_timeout_past_the_clock_is_a_failure_not_a_panic() {
+    let mut env = Env::lock();
+    env.fake_addon(r"console.log(JSON.stringify({ ok: true }));");
+    let r = run_connector("n8n", "push", "artifact.json", Duration::MAX);
+    assert!(!r.ok, "{}", r.detail);
 }

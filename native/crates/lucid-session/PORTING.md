@@ -2,6 +2,28 @@
 
 Base: `desktop/*.ts` at repo HEAD 83896e85. Dependencies: `serde_json` (preserve_order) for JSON parsing and printing (no std equivalent); `lucid-base` for `HEALTH_PROBE_NOTE` (interject_store). No async runtime: nothing here is inherently async I/O.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/ailoc_log.ts` | `b11cb1ad62c2cdc53bcc9372d196fa08728f54a2` | `4eebb16fc6` |
+| `desktop/ailoc_read.ts` | `d753c0fd68012040583462f3810c88765089cf12` | `4eebb16fc6` |
+| `desktop/chat_bg.ts` | `3317c9d23c48cf9245fb0d50496ba176b75886cb` | `4eebb16fc6` |
+| `desktop/chat_gate.ts` | `16e2560a61afd4d59d9cde07b52cf3a49255f293` | `4eebb16fc6` |
+| `desktop/chat_stream.ts` | `06ee6be22598113b9c86b70c0c59c024626614dd` | `4eebb16fc6` |
+| `desktop/preamble.ts` | `f79a2e0c3592753261978371dc34a9d939130e5f` | `4eebb16fc6` |
+| `desktop/session_owner.ts` | `a8463b08b85822f27e6b4e71fed791448187e963` | `4eebb16fc6` |
+| `desktop/session_steps.ts` | `d1ce14b18dae31237268561b9a6064433b889d2b` | `4eebb16fc6` |
+| `desktop/subagent_activity.ts` | `06fe0de8c6088ac5eb987e6fd6dce89327c74f79` | `4eebb16fc6` |
+| `desktop/tool_code.ts` | `0ed45a58811afa0c758bdbcfca6a568894e6245d` | `4eebb16fc6` |
+| `desktop/tool_failure.ts` | `0e3497f7346b904718c00cebf831c5b39f24e940` | `4eebb16fc6` |
+| `desktop/tool_input.ts` | `9f84ce8f70411e2f67cad4b7cb5506a0e6c7b5a9` | `4eebb16fc6` |
+| `desktop/turn_pending.ts` | `31120f5d150d6c8eb17d1dd9ddab745995565bb1` | `4eebb16fc6` |
+| `desktop/turn_recovery.ts` | `6fa7486e5c778f5bd0aa66c22f60716aefc5d4e6` | `4eebb16fc6` |
+
 ## Modules (TS source, sha1 prefix)
 
 | Module | TS | sha1 |
@@ -39,11 +61,11 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - chat_gate: `when_idle` blocks a thread (Condvar) instead of returning a Promise.
 - chat_stream: only framing, heartbeat rule and failure path. Bun `Response`, `AbortSignal` and timers are not ported; the caller drives `tick` every `HEARTBEAT_CHECK_MS`.
 - turn_recovery: no `AbortSignal`, no `ended` promise; `detach` is the abort path. `attach` adds the observer after replaying (a closure cannot re-enter the turn). `snowflake_next` is a process-local time-ordered 16-digit hex id, not omp's Snowflake format (`@oh-my-pi/pi-utils` has no Rust equivalent).
-- turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}` where TS would throw on null.
-- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the TS parser throws (`null` JSON line, non-string truthy text); `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs like the TS catch. Paths join with `/`, no `..` normalization.
+- turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}`.
+- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md) is for the tests; the library itself calls only `try_parse_subagent_transcript`, so `list_subagent_runs` skips a run it cannot read. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
-- interject_store: the module-global queues are an owned `InterjectStore` (thread-safe; the HTTP layer holds one), so `__resetInterjects` is a new store. `awaitPeerReply(t, from, ms)` is `await_peer_reply(t, from).wait(timeout)`: registration is immediate, the wait blocks a thread (no async runtime here), and dropping the `PeerReply` cancels it. `{ok, code, reason}` is `Result<(), InterjectRefusal>` (`code()`, `Display`) and `Result<(), PeerRefusal>`. `PeerNote`, `InterjectStore` and `PeerReply` never print note text in `Debug`. A lone surrogate cannot exist in `&str`. `HEALTH_PROBE_NOTE` comes from `lucid_base::health_watch`.
+- interject_store: the module-global queues are an owned `InterjectStore` (thread-safe; the HTTP layer holds one), so `__resetInterjects` is a new store. `awaitPeerReply(t, from, ms)` is `await_peer_reply(t, from).wait(timeout)`: registration is immediate, the wait blocks a thread (no async runtime here), and dropping the `PeerReply` cancels it; a note it holds and never handed out goes back to the peer queue in send order, past the cap if need be (the TS has no cancel). `{ok, code, reason}` is `Result<(), InterjectRefusal>` (`code()`, `Display`) and `Result<(), PeerRefusal>`. `PeerNote`, `InterjectStore` and `PeerReply` never print note text in `Debug`. A lone surrogate cannot exist in `&str`. `HEALTH_PROBE_NOTE` comes from `lucid_base::health_watch`.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.
 
 ## Kept on purpose
@@ -234,3 +256,87 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 | unknown target drains to an empty list | `ts_interject_store_drain_unknown_target_is_empty` |
 
 Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Response`/`AbortSignal`, wall-clock `at` stamps and Snowflake ids (compared structurally instead).
+
+## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
+
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+
+The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
+| `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
+| `cancel()` | `Turns::stop()` |
+| `exec_policy`, `egress_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record`. `Rules` is the `Judge` of the chat. Its `Policy` reads the policy in force and the user's files through `lucid-policy`; the app says who is there, which mode and project a session has, and keeps the log |
+
+What holds:
+
+- A tool runs when a person chose an option that allows it, or the `Judge` allowed it, while its turn runs. No answer in time, Stop, the end of the turn, a dead omp, and a question omp takes back refuse.
+- An answer counts once, for its own question, before its time is over, and only if it was offered. The id of a question is not used again, also not by the next engine.
+- State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
+- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined.
+- A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
+- A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
+- A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
+- A button says what its kind does. omp is answered for one call at a time. An option that omp would keep for later calls is neither offered nor sent, so every call comes back to the rule.
+- Allowing a command tells omp to allow this one call. The command shown is the one in the request.
+- "For the rest of this turn" covers the commands that start only programs of the allowed one and reach no further than it did (the rating's tier). When the programs of a command cannot be told it covers that very call again, and for a command that always asks it covers that call.
+- The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
+- `answer` is true, and the log says allowed, only when omp was told.
+- Pieces and questions of another session are not part of the turn. A turn whose window broke off lasts until omp's reply, and no other begins before it.
+- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. The thread waits for the reply (`Pending::wait_looking`) until the next question or Stop is due, and at most for the shorter of the two limits. A window that does not keep up gets several pieces of text as one.
+- An emoji cut between two pieces is held back until it is whole.
+- `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
+
+The rule of the chat (`Rules`, `tests/tool_rule.rs`, and in front of the scripted omp in `tests/agent_turn.rs`):
+
+- One decision for every question, whichever way omp asks. The exact name of the tool decides, omp's kind only where it names none, a title never.
+- A call without a tool name is never allowed by a rule: a person decides, and a command in it asks every time.
+- A command or code is rated by `lucid_policy::exec_policy`. What only reads runs; what the user allowed by name runs; everything else asks, with the organization's lists and limit above the user's answers. A call of a command tool that shows no command asks every time.
+- A tool that opens an address goes by `lucid_policy::egress_policy` and the organization's host lists; a web search by its switch. A tool for files that is pointed at an address is judged as that address: which arguments name a place is a table per tool, a list written as text counts by its entries, `pr://`, `issue://` and `mr://` count as the host they name, and a name that stands for a secret value asks.
+- The rules are read at every question from the policy in force (`managed_config`), `lucid-exec.json`, `lucid-egress.json` and `lucid-whitelist.json` (`tests/rules_in_force.rs`). What a person keeps for good goes into the user's file, without the limits of the organization. While the policy cannot be read, every command and every site asks; while a file about sites cannot be read, every site and the web search ask.
+- A command is rated once, and that rating goes with the question to the grants of the turn and to what is kept.
+- An entry for a site that has a limit of calls allows nothing by itself while a loop runs.
+- A session that must reach no public site gets no web search and no public address, and its tools for files open no address at all.
+- Tools that only look, and LUCID's own, run by their exact names, unless omp asks because of a folder the user set to ask every time, or the session asks about everything. A removal runs by its name too. A standing folder grant is always a person's. Every other tool asks.
+- With nobody there, whatever would ask is refused.
+- A test reads the tool names out of `harness/omp/*_extension.ts` and fails when one has no rule.
+
+In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
+
+## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
+
+Rust: `src/turn_life/`: `mod.rs` the chat, its omp and its session; `run.rs` one turn and the watch over it; `window.rs` who looks on; `open_turn.rs` the running turn on disk; `turns_log.rs`, `notes.rs`, `last_session.rs`, `event.rs`. Nothing calls it yet. omp is started by `lucid_models::omp_start` only: `App::launch` gives the `Ready`.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt`, and `POST /api/chat` into a running turn | `Chat::send(Ask) -> Sent`: a turn began, or its text is a note for the one that runs, or it was not taken |
+| `turnStatus`, `attachTurn` | `Chat::status`, `Chat::attach`; a `Window` is read with `next` |
+| `cancel`, `resolvePermission` | `Chat::stop`, `Chat::answer` |
+| `loadSession` and `resumeSession`, `newSession`, `recoverMaster` | `Chat::load`, `Chat::new_session`, `Chat::recover` |
+| `healthTick` every 30 seconds | the turn's own silence clock (`Limits::slow`), so nothing ticks while no turn runs |
+| `addInterject`, `drainInterjects`, `carryPendingNotes` | `Chat::note`, `Chat::notes` |
+| `recordTurns`, `recentTurns` | done at the end of a turn, `Chat::recent_turns` |
+| preamble, model rule, latency, learning, incidents | the `App` trait: `prepare`, `ended`, `recovered` |
+
+Tests: `tests/turn_life.rs` against the scripted omp; `tests/ts_turn_life.rs` and `src/turn_life/tests.rs` have the TypeScript cases; `tests/turn_life_real.rs` ends omp, the engine or the window at a random moment of a turn with a real omp and an offline model (ignored without `LUCID_TEST_OMP`).
+
+`bun diff/turn_life.ts record <cli.js>...` records 50 turns of real omps, half of them of each supported version; without arguments it plays the recording to the original and keeps the events. `fifty_recorded_turns_tell_a_window_what_the_original_tells_it` plays it to the Rust code. In every tenth turn the person presses Stop, and in others the window goes and comes back.
+
+What holds:
+
+- A window gets the whole state first, then each event once. It reads from its own mailbox, so one that hangs holds up nothing. One that is 4096 events behind is let go and attaches again.
+- A turn does not end with its window, and a window sends nothing to omp.
+- A turn whose omp died ends and says so. Nothing is sent again by itself. The next prompt starts omp, opens the same session and tells the agent what was cut off: the request, the end of the answer, and the last twenty calls with "finished", "failed" or "result unknown". The quotes are fenced as untrusted data.
+- An omp that dies while it opens the session gets one successor; then the chat goes on in a new session and says so.
+- LUCID interrupts a turn by itself only when nothing moved for seven minutes, no tool runs, no question is open and no summary is being written. The turn then goes on in a new omp, twice at most. The note for the agent has the end of its answer, and its calls. The answer goes on in a new paragraph.
+- Stop wins against every new start. No prompt leaves after it, also when omp was still starting.
+- The replay of `session/load` comes before its reply, while no turn runs, and reaches no window.
+- No omp starts beside one whose end is not confirmed, nor beside the omp of an engine that crashed: that one gets two seconds to end by itself and is then ended, when its process number and the time it began are the ones the engine wrote down. Another session is closed before one is opened.
+- While a turn runs it is in one file, for this user only: a call before omp may start it, a text before a window gets it. After a crash the next engine shows the turn under its old ids as far as it came, writes it to the log once, and tells the agent with the next prompt. A torn line in this file or in the log spoils only itself.
+- A text sent into a running turn that eight waiting notes leave no room for comes back as `Sent::NotAdded`. A note in a prompt that died before any answer waits for the next one.
+- A record in the log has `turnId` in addition.
+
+Left out: `progress` events and estimates (`lucid_features::turn_progress` needs this crate), process evidence for a quiet call, the notes between sessions that share a checkout, write claims, the reports on disk (`App::recovered` has what they need).

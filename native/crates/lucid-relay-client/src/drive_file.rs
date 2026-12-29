@@ -111,6 +111,7 @@ pub fn create_relay_file(
         ),
         body: Some(body),
         timeout_ms: None,
+        max_body_bytes: None,
     };
     let resp = send(f, &req)?;
     if !resp.ok() {
@@ -163,6 +164,7 @@ pub fn update_relay_file(
         headers: auth_headers(token, Some(("content-type", "application/json".into()))),
         body: Some(content.to_string()),
         timeout_ms: None,
+        max_body_bytes: None,
     };
     let resp = send(f, &req)?;
     if !resp.ok() {
@@ -196,6 +198,7 @@ pub fn share_relay_file(
         headers: auth_headers(token, Some(("content-type", "application/json".into()))),
         body: Some(json!({ "type": "user", "role": role, "emailAddress": email }).to_string()),
         timeout_ms: None,
+        max_body_bytes: None,
     };
     let resp = send(f, &req)?;
     if !resp.ok() {

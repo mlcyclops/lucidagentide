@@ -4,6 +4,23 @@ Source: `desktop/renderer/ask_lucid_panel.ts`, `ask_image_card.ts`, `dock.ts`, `
 `screen_shot.ts`, `capture_driver.ts`, and the Ask Lucid wiring in `app.ts`. Rows from the parity inventory
 (`origin/parity/inventory`, area ASK, 250 rows).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `f375fb0025` |
+| `desktop/ask_lucid_shot.ts` | `b88007db7a0de6e89aa406583a6c1f7e5a88a611` | `80d36e9202` |
+| `desktop/renderer/ask_image_card.ts` | `4d2a363cbacc6e019a1c70cc9cf732d5e6a9ed00` | `f375fb0025` |
+| `desktop/renderer/ask_lucid_panel.ts` | `25401e78886f5c6d0bf04c54bd5a7d9576e1b350` | `951503efe6` |
+| `desktop/renderer/dock.ts` | `a7d5cd7c06958f534e2b9c80448ef174d3abf70a` | `e4f9c170df` |
+| `desktop/renderer/dock_genie.ts` | `23ab2fe1e87d1137512d8c0a3c30456f1d28cb55` | `e4f9c170df` |
+| `desktop/renderer/lucid_recs.ts` | `1054d82e23d5808db9618a7e45badab8f07ad0c6` | `669a030b00` |
+| `desktop/renderer/screen_digest.ts` | `20262b37d9b41ba0c3fc1cc57aaefd16bdc6fb21` | `80d36e9202` |
+| `desktop/renderer/screen_shot.ts` | `d1f1217f85385c33d6b81f6fc103103ef54ee1fe` | `80d36e9202` |
+
 ## Rows taken (95)
 
 ASK-001 to ASK-058, ASK-060, ASK-061, ASK-062 (the refusal as shown), ASK-069 to ASK-076 (what the UI shows of
@@ -66,8 +83,7 @@ the engine's; the area is its client.
 - serde_json also rejects a lone UTF-16 surrogate escape (`"\ud800"`) that `JSON.parse` keeps, so such a blob falls
   back to the defaults. `serializeDockState` never writes one.
 - PR 2 (dock window) must wire `AskLucid::take_close_request`, `is_unread` and `is_open` into the shell.
-- Request body omits what the Rust side cannot produce yet: `screen`, `shot`, `settings`, `unusedFeatures`,
-  `images`, `attachments`.
+- Request body omits what the Rust side cannot produce yet: `settings`, `unusedFeatures`.
 - Every `EngineError` shows "Lucid could not be reached...", as the bridge's `catch` returns null.
 - Model names: the app maps ids through the model picker (`modelName`); there is no picker yet, so the meta
   line shows the id the reply carries and phases strip the provider prefix (the TS fallback).
@@ -119,13 +135,11 @@ the engine's; the area is its client.
   (`ask_lucid_panel.ts:519`), which matters only when another window writes the same key. Changes are written
   the frame they happen (`Recs::flush`, also called by the window while the panel is hidden), as `saveMemory`
   writes at once.
-- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim, as
-  the TS does. They are plain text to the user and to the model; scanning or cleaning them belongs in the engine.
+- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim.
   The welcome folds their whitespace to one line, as HTML does in a button.
-- A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
-  `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
-- Follow-ups: the renderer takes the reply's list as sent; the engine's `splitFollowups` caps it at three and
-  drops lines with control characters. The area does the same as the renderer (`// quirk:` in `wire.rs`).
+- For a `lanes` that is not an array (or holds `null`), `context_from_bodies` returns None and the row is empty (`// quirk:` in `lanes_from_fleet`).
+- Follow-ups: the area shows the reply's list, bounded by the engine's
+  `splitFollowups` (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
 
@@ -241,9 +255,8 @@ Notes:
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
 - File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
   (the size comes from the file system).
-- An image is attached with the managed policy off, as `attach_ui.ts` routes images past the `enabled` check;
-  only the engine can enforce the policy on images.
-- A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).
+- The engine enforces the policy on images.
+- A send while files wait on the policy read says "Ask again in a moment".
 
 ## Action cards (`cards.rs`, PR 5)
 
@@ -280,3 +293,24 @@ Golden: `native/fixtures/lucid-ui/ask_lucid/cards_gen.ts` runs the real `answerA
 - Queue calls are single attempts; the bridge retries `/api/fleet/queue` with growing timeouts (`STAGE_ATTEMPT_MS`)
   under one stage id. The Engine trait has no timeout yet.
 - Evidence: ASK-079 (cards), ASK-089 (no image model), ASK-090 (result row), both themes, wide and narrow.
+
+## Screen context (`screen.rs`, WORKSPACE-228 to 231)
+
+Tests: `native/crates/lucid-ui/tests/ask_lucid_screen.rs`. The text view is bounded and redacted by
+`lucid_features::ask_lucid_screen::normalize_screen`, the engine scans it and decides about the picture.
+
+Intended differences from `screen_digest.ts` and `screen_shot.ts`:
+
+- egui has no DOM: the text is the frame's paint list (rows inside their clip, without those an opaque fill
+  painted later covers), the field rects are the AccessKit tree's input roles, turned on for the question.
+- Surfaces: the shell publishes its regions (`screen::publish`); other layers read as "Dialog" with no title;
+  toasts and tooltips are skipped. Titles are the area's name, not a heading in it.
+- No role or "main session is working" fact, and no Preview page: its web view is not in egui's paint list or
+  screenshot, and has no inspect bridge in the Rust app yet.
+- The picture is a PNG (`png`, already in the tree), not a JPEG; over 3,000,000 base64 characters it is scaled
+  down further. Masks of every frame from the question until the picture arrives are painted.
+- The question waits for the frame's text and the screenshot, at most 2 s (`PREP_SHOT_MS`).
+- Ask Lucid is still the main area or a dock inside it (no floating seam, ASK-002/003), so while it covers the
+  main area the screen is the window's chrome, the inspector and whatever dialog or float is over it.
+- Surface sampling feeds the suggestions (every 20 s while following closely). The once-a-minute
+  "feature seen" note is left: its catalog and ledger are onboarding's (ASK-096, ASK-097).

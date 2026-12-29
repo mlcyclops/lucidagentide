@@ -5,15 +5,24 @@
 //! estimated output tokens, the context and cost figure, the Details toggle over the progress strip,
 //! and the Check-in card. Times are egui seconds (`ui.input(|i| i.time)`), so tests step them.
 
-use egui::{Align, Label, Layout, RichText, Ui, vec2};
+use egui::{Align, Layout, Sense, Ui, vec2};
+use lucid_ui_kit::look::{look, reduced_motion};
+use lucid_ui_kit::paint::{alpha, paint_icon};
+use lucid_ui_kit::parts::thread::boxed;
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, MICRO, TINY};
 use lucid_ui_kit::widgets::format::{fmt_num, fmt_usd};
-use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::tooltip;
 use serde_json::Value as Json;
 
 use super::events::ChatEvent;
 use super::stall::{SlowPending, slow_phase_label};
 use super::steps::{ToolCall, describe_tool};
 use super::subagent::human_ms;
+use super::turn_end::{Remedies, Remedy};
+use super::views::common::{
+    HUD, PartSize, animate, caps, close_button, named, part_button, text_width,
+};
+use crate::areas::AreaCtx;
 
 /// The note the Check-in card's button sends into the running turn (app.ts `STATUS_ASK`).
 pub const STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";
@@ -369,8 +378,16 @@ pub struct Progress {
     pub label: String,
     /// The sentence under it.
     pub detail: String,
+    /// The engine can end what the stuck call started.
+    pub can_stop_call: bool,
     /// An open call flat this long (shown in the quiet default too).
     pub flat_ms: Option<f64>,
+    /// How far along the turn is against the recent ones, in percent.
+    pub percent: Option<f64>,
+    /// How long those took.
+    pub typical_ms: Option<f64>,
+    /// It runs longer than they did.
+    pub overrun: bool,
 }
 
 impl Progress {
@@ -402,7 +419,12 @@ impl Progress {
             state: ls("state"),
             label: ls("label"),
             detail: ls("detail"),
+            can_stop_call: l.and_then(|l| l.get("canStopCall")).and_then(Json::as_bool)
+                == Some(true),
             flat_ms: l.and_then(|l| l.get("flatMs")).and_then(Json::as_f64),
+            percent: p["estimate"]["percent"].as_f64(),
+            typical_ms: p["estimate"]["typicalMs"].as_f64(),
+            overrun: p["estimate"]["overrun"].as_bool().unwrap_or(false),
         })
     }
 
@@ -430,6 +452,43 @@ impl Progress {
         } else {
             human_ms(self.elapsed_ms)
         }
+    }
+
+    /// `ringView`, the experimental estimate off: the share of the ring that is filled, and its tip.
+    #[must_use]
+    pub fn ring(&self) -> (Option<f64>, String) {
+        let steps = self.steps_done + self.steps_open;
+        let step = if steps > 0 {
+            format!(", step {steps}")
+        } else {
+            String::new()
+        };
+        let so_far = format!("{} so far{step}.", human_ms(self.elapsed_ms));
+        let tip = match (self.state.as_str(), self.percent, self.typical_ms) {
+            ("dead", ..) => format!(
+                "Progress: stopped|The agent process exited; the conversation is kept. {so_far}"
+            ),
+            ("stuck", ..) => format!(
+                "Progress: likely stuck|The running tool call is {}. LUCID will not stop it on its own. {so_far}",
+                self.label
+            ),
+            (_, Some(_), Some(ms)) if self.overrun => format!(
+                "Progress: longer than usual|This turn is running longer than your recent turns (typically {}). That is often fine for a bigger task. {so_far}",
+                human_ms(ms)
+            ),
+            (_, Some(p), Some(_)) => format!(
+                "Progress: about {p:.0}%|Measured against how long your recent turns took on this machine, so it is a guide, not a promise. {so_far}"
+            ),
+            _ => {
+                return (
+                    None,
+                    format!(
+                        "Progress|Working. This machine has not finished enough turns yet to show how far along a turn is; the ring fills in once it has. {so_far}"
+                    ),
+                );
+            }
+        };
+        (self.percent, tip)
     }
 
     /// The age words beside the liveness pill.
@@ -467,10 +526,18 @@ pub enum Detail {
 pub enum HudAction {
     /// Check-in's "Ask agent for a status update".
     AskStatus,
+    /// "Restart agent" on a dead or likely stuck turn.
+    Restart,
+    /// "Stop command" on a likely stuck tool call.
+    StopCall,
 }
 
 /// One turn's HUD.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one turn"
+)]
 pub struct Hud {
     started: f64,
     ended: Option<f64>,
@@ -488,6 +555,9 @@ pub struct Hud {
     detail: Detail,
     pending: Vec<SlowPending>,
     checkin_open: bool,
+    /// The card opened on this frame's click, which therefore does not close it.
+    checkin_fresh: bool,
+    remedies: Remedies,
 }
 
 impl Hud {
@@ -511,6 +581,32 @@ impl Hud {
             detail: Detail::Quiet,
             pending: Vec::new(),
             checkin_open: false,
+            checkin_fresh: false,
+            remedies: Remedies::default(),
+        }
+    }
+
+    /// The startup card's Restart agent is waiting for the engine.
+    pub(super) fn restarting(&self) -> bool {
+        self.remedies.busy(Remedy::Restart)
+    }
+
+    /// Restarts the agent process.
+    pub(super) fn restart(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        self.remedies.ask(Remedy::Restart, ctx, now);
+    }
+
+    /// Lands the engine's answers to Restart agent and Stop command.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, now: f64, restarted: Option<&str>) {
+        self.remedies.poll(ctx, now, restarted);
+    }
+
+    /// Sends what one of the trouble buttons asked for.
+    pub(super) fn run(&mut self, action: &HudAction, ctx: &AreaCtx<'_>, now: f64) {
+        match action {
+            HudAction::Restart => self.restart(ctx, now),
+            HudAction::StopCall => self.remedies.ask(Remedy::StopCall, ctx, now),
+            HudAction::AskStatus => {}
         }
     }
 
@@ -620,6 +716,8 @@ impl Hud {
             ChatEvent::Progress(raw) => {
                 if let Some(p) = Progress::parse(raw) {
                     self.progress = Some((p, now));
+                    // The view after a stop says whether a call can be stopped (`paintProgress`).
+                    self.remedies.stopped = false;
                 }
             }
             ChatEvent::Waiting(raw) => {
@@ -665,6 +763,11 @@ impl Hud {
         self.set_phase("Done", now);
         self.ended = Some(now);
         self.detail_open = false;
+    }
+
+    /// Context tokens, output tokens and the cost in dollars, as last reported.
+    pub(super) fn usage(&self) -> (f64, u64, f64) {
+        (self.context, self.out_tokens, self.cost)
     }
 
     /// `· N tokens out`, empty before the first token.
@@ -782,7 +885,6 @@ impl Hud {
     /// Draws the HUD line, the strip and the Check-in card. Ticks once a second while running.
     pub fn ui(&mut self, ui: &mut Ui, staged: usize) -> Option<HudAction> {
         let now = ui.input(|i| i.time);
-        let mut act = None;
         let running = self.ended.is_none();
         if running {
             let ms = self.elapsed_ms(now);
@@ -792,115 +894,425 @@ impl Hud {
         }
         let swap = ((now - self.phase_at) / SWAP_S).clamp(0.0, 1.0);
         if swap < 1.0 {
-            ui.ctx().request_repaint();
+            animate(
+                ui,
+                egui::Rect::from_min_size(ui.cursor().min, vec2(1.0, 20.0)),
+                0,
+            );
         }
-        let weak = ui.visuals().weak_text_color();
-        ui.horizontal(|ui| {
-            self.status_icon(ui);
-            ui.label(RichText::new(fmt_clock(self.elapsed_ms(now))).monospace());
-            ui.label(RichText::new("\u{b7}").color(weak));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if running
-                    && tooltip(
-                        button(ui, "Check in"),
-                        "Check in|A quick status card: elapsed time, current phase, pending work, staged prompts",
-                    )
-                    .clicked()
-                {
-                    self.checkin_open = !self.checkin_open;
-                }
-                if self.details_shown() {
-                    let label = if self.detail_open {
-                        "Hide details"
-                    } else {
-                        "Details"
-                    };
-                    if tooltip(
-                        button(ui, label),
-                        "Details|How far along the turn is, whether the agent is alive, and who else is working in this folder",
-                    )
-                    .clicked()
-                    {
-                        self.detail_open = !self.detail_open;
-                    }
-                }
-                for t in [self.meta_text(), self.tokens_text()] {
-                    if !t.is_empty() {
-                        ui.label(RichText::new(t).color(weak));
-                    }
-                }
-                let rem = ui.available_width();
-                let h = ui.spacing().interact_size.y;
-                ui.allocate_ui_with_layout(vec2(rem, h), Layout::left_to_right(Align::Center), |ui| {
-                    #[expect(
-                        clippy::as_conversions,
-                        clippy::cast_possible_truncation,
-                        reason = "an opacity in 0..=1"
-                    )]
-                    let color = ui.visuals().text_color().gamma_multiply(swap as f32);
-                    ui.add(
-                        Label::new(RichText::new(self.phase.as_str()).color(color))
-                            .truncate()
-                            .show_tooltip_when_elided(true),
-                    );
-                });
-            });
-        });
-        if let Some((line, alive)) = self.strip_lines(now) {
-            ui.indent("hud-strip", |ui| {
-                if self.ended.is_some() {
-                    ui.add(egui::ProgressBar::new(1.0).desired_height(4.0));
-                }
-                one_line_label(ui, &line);
-                one_line_label(ui, &alive);
-            });
-        }
+        self.line_ui(ui, now, swap);
+        let mut act = if let Some((line, alive)) = self.strip_lines(now) {
+            self.strip_ui(ui, &line, &alive, now);
+            self.trouble_buttons(ui)
+        } else {
+            self.trouble_row(ui)
+        };
         if self.checkin_open {
-            act = self.checkin_ui(ui, now, staged);
+            ui.add_space(12.0);
+            act = self.checkin_ui(ui, now, staged).or(act);
         }
         act
     }
 
-    /// The leading mark: an accent dot while the turn runs (the bolt), a check once settled.
-    /// Painted, since the bundled font has neither glyph.
-    fn status_icon(&self, ui: &mut Ui) {
-        let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
-        let p = ui.painter();
-        if self.ended.is_none() {
-            p.circle_filled(rect.center(), 4.0, ui.visuals().selection.bg_fill);
-        } else {
-            let c = rect.center();
-            let stroke = egui::Stroke::new(1.6, ui.visuals().text_color());
-            p.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.0, 3.0)], stroke);
-            p.line_segment([c + vec2(-1.0, 3.0), c + vec2(4.5, -3.5)], stroke);
+    /// What is wrong, if the user can act on it: a gone agent process, or (while the turn runs) a
+    /// tool call marked likely stuck.
+    fn trouble(&self) -> Option<&Progress> {
+        let (p, _) = self.progress.as_ref()?;
+        match p.state.as_str() {
+            "dead" => Some(p),
+            "stuck" if self.ended.is_none() => Some(p),
+            _ => None,
         }
     }
 
+    /// Stop command (a stuck call the engine can end) and Restart agent.
+    fn trouble_buttons(&self, ui: &mut Ui) -> Option<HudAction> {
+        let p = self.trouble()?;
+        let stop = p.state == "stuck" && p.can_stop_call && !self.remedies.stopped;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            self.remedy_buttons(ui, stop)
+        })
+        .inner
+    }
+
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether Stop command shows"
+    )]
+    fn remedy_buttons(&self, ui: &mut Ui, stop: bool) -> Option<HudAction> {
+        let l = look(ui.ctx());
+        let mut act = None;
+        let button = |ui: &mut Ui, busy: bool, label: &str, tip: &str| {
+            ui.add_enabled_ui(!busy, |ui| {
+                let r = part_button(ui, &l.button, None, label, PartSize::Fit);
+                if tip.is_empty() {
+                    r.clicked()
+                } else {
+                    tooltip(r, tip).clicked()
+                }
+            })
+            .inner
+        };
+        if stop {
+            let busy = self.remedies.busy(Remedy::StopCall);
+            let label = if busy {
+                "Stopping\u{2026}"
+            } else {
+                "Stop command"
+            };
+            let tip = "Stop command|Ends only the processes this tool call started. The agent is told why and continues; the turn keeps running.";
+            if button(ui, busy, label, tip) {
+                act = Some(HudAction::StopCall);
+            }
+        }
+        let busy = self.restarting();
+        let label = if busy {
+            "Restarting\u{2026}"
+        } else {
+            "Restart agent"
+        };
+        if button(ui, busy, label, "") {
+            act = Some(HudAction::Restart);
+        }
+        act
+    }
+
+    /// `.hud-dead`: the quiet line that stands in for the strip while it is closed.
+    fn trouble_row(&self, ui: &mut Ui) -> Option<HudAction> {
+        let p = self.trouble()?;
+        let stuck = p.state == "stuck";
+        let note = if stuck {
+            format!(
+                "The running tool call is {}. It may be waiting on something that will never answer.",
+                p.label
+            )
+        } else {
+            "The agent process exited. Restart it here; the conversation is kept.".to_owned()
+        };
+        let stop = stuck && p.can_stop_call && !self.remedies.stopped;
+        let l = look(ui.ctx());
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .fill(alpha(l.red, 0.08))
+            .stroke(egui::Stroke::new(1.0, alpha(l.red, 0.45)))
+            .corner_radius(7)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let buttons = if stop { 220.0 } else { 110.0 };
+                    let room = (ui.available_width() - buttons).max(40.0);
+                    let g = CAPTION.one_line(ui.ctx(), &note, l.red_txt, room);
+                    let (rect, r) = ui.allocate_exact_size(g.size(), Sense::hover());
+                    named(&r, egui::Role::Label, &note);
+                    ui.painter().galley(rect.min, g, l.red_txt);
+                    let _ = tooltip(r, if stuck { &p.detail } else { &note });
+                    self.remedy_buttons(ui, stop)
+                })
+                .inner
+            })
+            .inner
+    }
+
+    /// `.hud`: glyph, clock, phase, tokens, context and, while the turn runs, Details and Check in, in one
+    /// line from the left. Only the phase gives way in a narrow window.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line, measured and then drawn left to right"
+    )]
+    fn line_ui(&mut self, ui: &mut Ui, now: f64, swap: f64) {
+        const GAP: f32 = 6.0;
+        let l = look(ui.ctx());
+        let running = self.ended.is_none();
+        ui.spacing_mut().item_spacing.x = GAP;
+        let clock = fmt_clock(self.elapsed_ms(now));
+        let details = if self.detail_open {
+            "Hide details"
+        } else {
+            "Details"
+        };
+        let out_ink = if running { l.accent_2 } else { l.txt_2 };
+        let facts = [(self.tokens_text(), out_ink), (self.meta_text(), l.txt_2)];
+        let words = |ui: &Ui, t: &str| text_width(ui, HUD, t);
+        // `.hud-more`, `.hud-checkin`: the same quiet pill, in the line's mono.
+        let mut push = l.queued_push.clone();
+        push.text = push.text.mono();
+        push.pad.left = 8.0;
+        push.pad.right = 8.0;
+        let push = &push;
+        let pill = |ui: &mut Ui, label: &str, tip: &str| {
+            let b = part_button(ui, push, None, label, PartSize::Fit);
+            tooltip(b, tip).clicked()
+        };
+        let button_w =
+            |ui: &Ui, t: &str| text_width(ui, push.text, t) + push.margin().sum().x + 2.0 * GAP;
+        let mut facts_w = 12.0 + GAP + words(ui, &clock) + GAP + words(ui, "\u{b7}") + GAP;
+        for (t, _) in facts.iter().filter(|(t, _)| !t.is_empty()) {
+            facts_w += words(ui, t) + GAP;
+        }
+        let ring = self
+            .progress
+            .as_ref()
+            .filter(|_| running)
+            .map(|(p, at)| p.aged((now - at) * 1000.0));
+        let mut tools_w = 0.0;
+        if running {
+            tools_w += button_w(ui, "Check in");
+        }
+        if self.details_shown() {
+            tools_w += button_w(ui, details);
+        }
+        if ring.is_some() {
+            tools_w += RING + 8.0 + GAP;
+        }
+        let room = ui.available_width();
+        let phase_w = words(ui, &self.phase).ceil();
+        // The phase gives way first; once little of it would be left, the buttons take a line of their own.
+        let one_line = room - facts_w - tools_w - GAP >= phase_w.min(PHASE_MIN);
+        let taken = if one_line { facts_w + tools_w } else { facts_w };
+        let h = if running { 18.0 } else { 12.0 };
+        let phase = self.phase.clone();
+        let done = self.ended.is_some();
+        let mut tools = |ui: &mut Ui, first: f32| {
+            ui.add_space(first);
+            if self.details_shown()
+                && pill(
+                    ui,
+                    details,
+                    "Details|How far along the turn is, whether the agent is alive, and who else is working in this folder",
+                )
+            {
+                self.detail_open = !self.detail_open;
+            }
+            if running {
+                ui.add_space(if self.details_shown() { GAP } else { 0.0 });
+                if pill(
+                    ui,
+                    "Check in",
+                    "Check in|A quick status card: elapsed time, current phase, pending work, staged prompts",
+                ) {
+                    self.checkin_open = !self.checkin_open;
+                    self.checkin_fresh = self.checkin_open;
+                }
+            }
+            if let Some(p) = &ring {
+                ui.add_space(8.0);
+                ring_ui(ui, p);
+            }
+        };
+        let line = Layout::left_to_right(Align::Center);
+        ui.allocate_ui_with_layout(vec2(room, h), line, |ui| {
+            Self::status_icon(ui, done);
+            HUD.line_label(ui, &clock, l.txt_2);
+            HUD.line_label(ui, "\u{b7}", alpha(l.txt_2, 0.6));
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_possible_truncation,
+                reason = "an opacity in 0..=1"
+            )]
+            let ink = l.txt_2.gamma_multiply(swap as f32);
+            if !phase.is_empty() {
+                let w = phase_w.min((room - taken - GAP).max(30.0));
+                ui.allocate_ui_with_layout(vec2(w, h), line, |ui| {
+                    ui.set_min_width(w);
+                    HUD.line_label(ui, &phase, ink);
+                });
+            }
+            for (t, ink) in facts.iter().filter(|(t, _)| !t.is_empty()) {
+                HUD.line_label(ui, t, *ink);
+            }
+            if one_line {
+                tools(ui, GAP);
+            }
+        });
+        if !one_line {
+            ui.add_space(6.0);
+            ui.allocate_ui_with_layout(vec2(room, h), line, |ui| tools(ui, 0.0));
+        }
+    }
+
+    /// `.hud-progress`: the bar, the progress line, the liveness pill and the age of the last signal.
+    fn strip_ui(&self, ui: &mut Ui, line: &str, alive: &str, now: f64) {
+        let l = look(ui.ctx());
+        ui.add_space(6.0);
+        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+        ui.painter().rect_filled(bar, 2.0, alpha(l.tint, 0.08));
+        let fill = if self.ended.is_some() {
+            bar
+        } else {
+            // No estimate is shown by default, so the bar only says that it runs (`barSlide`).
+            let t = if reduced_motion(ui.ctx()) {
+                0.0
+            } else {
+                #[expect(
+                    clippy::as_conversions,
+                    clippy::cast_possible_truncation,
+                    reason = "a share of the slide, 0 to 1"
+                )]
+                let t = (now / 1.6).fract() as f32;
+                animate(ui, bar, 40);
+                t
+            };
+            let w = bar.width() * 0.3;
+            let x = bar.left() + w * (-1.0 + 4.4 * t);
+            egui::Rect::from_min_size(egui::pos2(x, bar.top()), vec2(w, 3.0)).intersect(bar)
+        };
+        if fill.is_positive() {
+            ui.painter().rect_filled(fill, 2.0, l.accent_2);
+        }
+        ui.add_space(4.0);
+        CAPTION.line(1.68).mono().line_label(ui, line, l.txt_3);
+        ui.add_space(3.0);
+        let state = self
+            .progress
+            .as_ref()
+            .map_or("idle", |(p, _)| p.state.as_str());
+        let (ink, tone, fill, edge) = match state {
+            _ if self.ended.is_some() => (l.txt_2, l.tint, 0.06, 0.0),
+            "streaming" | "working" => (l.green_txt, l.green, 0.12, 0.35),
+            "thinking" | "quiet" | "probing" | "recovering" | "waiting" => {
+                (l.amber_txt, l.amber, 0.12, 0.4)
+            }
+            "dead" | "stuck" => (l.red_txt, l.red, 0.14, 0.5),
+            _ => (l.txt_2, l.tint, 0.06, 0.0),
+        };
+        let style = MICRO.line(1.68).mono();
+        let g = style.one_line(ui.ctx(), alive, ink, ui.available_width() - 16.0);
+        let (rect, r) = ui.allocate_exact_size(g.size() + vec2(16.0, 4.0), Sense::hover());
+        named(&r, egui::Role::Label, alive);
+        let edge = if edge > 0.0 {
+            alpha(tone, edge)
+        } else {
+            l.line_soft
+        };
+        ui.painter().rect(
+            rect,
+            9.0,
+            alpha(tone, fill),
+            egui::Stroke::new(1.0, edge),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(rect.min + vec2(8.0, 2.0), g, ink);
+    }
+
+    /// The leading mark: a breathing bolt while the turn runs, a check once settled.
+    #[expect(clippy::fn_params_excessive_bools, reason = "the turn's one flag")]
+    fn status_icon(ui: &mut Ui, done: bool) {
+        let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+        let l = look(ui.ctx());
+        if done {
+            paint_icon(ui.painter(), rect, "check", l.green);
+            return;
+        }
+        let share = if reduced_motion(ui.ctx()) {
+            1.0
+        } else {
+            animate(ui, rect, 60);
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_possible_truncation,
+                reason = "a share of the pulse, 0 to 1"
+            )]
+            let t = (ui.input(|i| i.time) / 1.5).fract() as f32;
+            0.7 + 0.3 * (t * std::f32::consts::TAU).cos()
+        };
+        paint_icon(ui.painter(), rect, "bolt", alpha(l.accent_2, share));
+    }
+
+    /// `.checkin-card`.
     fn checkin_ui(&mut self, ui: &mut Ui, now: f64, staged: usize) -> Option<HudAction> {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.checkin_open = false;
             return None;
         }
         let mut act = None;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Check-in").strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, "\u{d7}", "Close").clicked() {
-                        self.checkin_open = false;
-                    }
+        let l = look(ui.ctx());
+        let title = TINY.weight(700.0).spacing(0.6).upper();
+        let lines = self.checkin_lines(now, staged);
+        let most = (ui.available_width() - l.checkin.margin().sum().x).min(420.0);
+        let width = lines
+            .iter()
+            .map(|t| text_width(ui, LABEL, t))
+            .fold(254.0, f32::max)
+            .min(most);
+        let card = ui.scope(|ui| {
+            boxed(ui, &l.checkin, None, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    caps(ui, title, "Check-in", l.txt_4);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if close_button(ui, "Close") {
+                            self.checkin_open = false;
+                        }
+                    });
                 });
+                ui.add_space(4.0);
+                for t in &lines {
+                    ui.add_space(1.0);
+                    LABEL.line_label(ui, t, l.txt_2);
+                    ui.add_space(1.0);
+                }
+                ui.add_space(6.0);
+                let ask = "Ask agent for a status update";
+                if part_button(ui, &l.button, Some(("send", 11.0)), ask, PartSize::Fit).clicked() {
+                    self.checkin_open = false;
+                    act = Some(HudAction::AskStatus);
+                }
             });
-            for l in self.checkin_lines(now, staged) {
-                one_line_label(ui, &l);
-            }
-            if button(ui, "Ask agent for a status update").clicked() {
-                self.checkin_open = false;
-                act = Some(HudAction::AskStatus);
-            }
         });
+        // app.ts `checkinAway`: a click elsewhere closes the card. The Check in button toggles it.
+        let away = ui.input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !card.response.rect.contains(p))
+        });
+        if away && !std::mem::take(&mut self.checkin_fresh) {
+            self.checkin_open = false;
+        }
         act
     }
+}
+
+/// The least of the phase worth keeping on one line with the buttons.
+const PHASE_MIN: f32 = 120.0;
+/// `.hud-ring svg`: 15px of a 22-unit box.
+const RING: f32 = 15.0;
+
+/// `.hud-ring`: how far along the turn is, once this machine knows how long turns take.
+fn ring_ui(ui: &mut Ui, p: &Progress) {
+    let l = look(ui.ctx());
+    let (share, tip) = p.ring();
+    let (rect, r) = ui.allocate_exact_size(vec2(RING, RING), Sense::hover());
+    let unit = RING / 22.0;
+    let bad = matches!(p.state.as_str(), "dead" | "stuck");
+    let line = |c| egui::Stroke::new(2.6 * unit, c);
+    let paint = ui.painter();
+    let (track, arc) = if bad {
+        (l.red, l.red)
+    } else {
+        (l.line_strong, l.green)
+    };
+    paint.circle_stroke(rect.center(), 8.0 * unit, line(track));
+    if let Some(pct) = share {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a percentage"
+        )]
+        let end = (pct.clamp(0.0, 100.0) / 100.0) as f32 * std::f32::consts::TAU;
+        let points = (0..=24_u8)
+            .map(|i| {
+                let a = end * f32::from(i) / 24.0 - std::f32::consts::FRAC_PI_2;
+                rect.center() + vec2(a.cos(), a.sin()) * 8.0 * unit
+            })
+            .collect::<Vec<_>>();
+        paint.add(egui::Shape::line(points, line(arc)));
+    }
+    let _ = tooltip(r, &tip);
 }
 
 #[cfg(test)]
@@ -917,6 +1329,19 @@ mod tests {
         assert_eq!(classify_intent("Summarize this"), Intent::Explain);
         assert_eq!(classify_intent("prefix suffix"), Intent::General);
         assert_eq!(classify_intent("hello"), Intent::General);
+    }
+
+    #[test]
+    fn the_next_progress_view_decides_about_stop_command_again() {
+        let stuck = ChatEvent::parse(
+            r#"{"type":"progress","progress":{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":0,"stepsOpen":[],"liveness":{"state":"stuck","label":"quiet for 5 m","detail":"d","canStopCall":true}}}"#,
+        )
+        .expect("progress");
+        let mut h = Hud::new("hi", 0, 0.0);
+        h.apply(&stuck, 1.0);
+        h.remedies.stopped = true;
+        h.apply(&stuck, 2.0);
+        assert!(!h.remedies.stopped, "another call of the turn got stuck");
     }
 
     #[test]

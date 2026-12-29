@@ -312,6 +312,26 @@ pub(crate) mod win32 {
     }
 }
 
+/// A JS regex `\w` byte (ASCII, as without the `u` flag).
+pub(crate) fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// `(^|[-/])o\d`: an `OpenAI` o-series id in `s`.
+pub(crate) fn has_o_series(s: &str) -> bool {
+    let b = s.as_bytes();
+    s.match_indices('o').any(|(i, _)| {
+        i.checked_sub(1)
+            .is_none_or(|p| matches!(b.get(p), Some(b'-' | b'/')))
+            && b.get(i + 1).is_some_and(u8::is_ascii_digit)
+    })
+}
+
+/// JS `Math.round`: halves go toward +infinity.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
 /// `process.platform` spelling of the host OS.
 pub(crate) fn host_platform() -> &'static str {
     match std::env::consts::OS {

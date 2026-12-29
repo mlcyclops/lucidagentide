@@ -14,6 +14,7 @@
 // Electron main-process crypto oracle.
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +35,8 @@ export interface RemoteAgentEntry {
   command: string;
   /** Args to that executable (e.g. ["acp"] or ["acp","--url","wss://…","--token-file","~/.openclaw/gw.token"]). */
   args: string[];
-  /** Working directory for the spawned remote agent (defaults to the firewall's cwd). */
+  /** Working directory for the spawned remote agent. Without one it starts in a folder of LUCID's own, its session gets
+   *  the firewall's cwd, and an argument that begins with `./` or `../` is taken from there. */
   cwd?: string;
   /** Extra environment for the remote agent process. NEVER put a raw secret here; prefer --token-file. */
   env?: Record<string, string>;
@@ -143,6 +145,7 @@ function isEntry(v: unknown): v is RemoteAgentEntry {
 
 /** Persist the registry at mode 0600 (dir 0700). Best-effort chmod so an existing file is re-tightened. */
 function save(agents: RemoteAgentEntry[]): void {
+  mustOwn("settings");
   const file = registryFile();
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, JSON.stringify({ agents }, null, 2), { mode: 0o600 });

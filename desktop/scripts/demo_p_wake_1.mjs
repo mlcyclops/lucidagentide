@@ -44,12 +44,16 @@ import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
  *  Throws when the engine refuses the switch (for one, no sealed OS key store on this host): the refused reason would
  *  then be that, not the 48-times one, and the last check would fail. */
 export async function seedJobs(port) {
-  const root = join(tmpdir(), `lucid-qa-fleet-${port}`);
+  const n = Number(port);
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) throw new Error(`Bad port ${port}: give the QA engine's port, a number from 1024 to 65535.`);
+  const root = join(tmpdir(), `lucid-qa-fleet-${n}`);
   const fleet = JSON.parse(readFileSync(join(root, "fleet.json"), "utf8"));
-  const url = fleet.url;
+  // The engine URL comes from the port, the way start_qa_fleet.mjs builds it, never from fleet.json: the seed sends the
+  // page token only to this loopback engine (CodeQL js/file-access-to-http). fleet.json supplies the workspace only.
+  const url = `http://127.0.0.1:${n}/`;
   const html = await (await fetch(url)).text();
   const token = /<meta name="lucid-token" content="([^"]+)"/.exec(html)?.[1];
-  if (!token) throw new Error(`No QA engine with a page token at ${url}. Start it first: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${port}`);
+  if (!token) throw new Error(`No QA engine with a page token at ${url}. Start it first: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${n}`);
   const api = async (path, body) => (await fetch(new URL(path, url), { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": token }, body: JSON.stringify(body) })).json();
   const store = join(root, "home", ".omp", "lucid-scheduled-jobs.json");
   const read = () => { try { const raw = JSON.parse(readFileSync(store, "utf8")); return Array.isArray(raw) ? raw : raw.jobs ?? []; } catch { return []; } };

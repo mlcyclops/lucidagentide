@@ -7,9 +7,10 @@
 //! reported", never 0. [`meter_popover_ui`] draws the rows verbatim.
 
 use egui::{Grid, RichText, Ui};
+use lucid_base::number::to_fixed;
 use lucid_ui_kit::theme::Palette;
 
-use super::{Tone, js_num, js_round, to_fixed};
+use super::{Tone, js_num, js_round};
 
 /// Tool rows kept.
 pub const TOOLS_MAX: usize = 60;

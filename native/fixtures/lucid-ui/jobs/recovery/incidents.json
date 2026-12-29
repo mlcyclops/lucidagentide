@@ -1,0 +1,112 @@
+{
+ "kinds": {
+  "unclean-shutdown": {
+   "view": {
+    "id": "20261221T101500Z-0dcz",
+    "kind": "unclean-shutdown",
+    "outcome": "pending",
+    "createdAt": 1797848100000,
+    "issueTitle": "[incident] LUCID did not shut down cleanly last time (recovery in progress, 2.8.2)",
+    "issueBody": "**What happened:** LUCID did not shut down cleanly last time.\n\n- Incident: 20261221T101500Z-0dcz\n- Kind: unclean-shutdown\n- Outcome: Recovery in progress\n- Recorded: 2026-12-21T10:15:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:14:59.000Z: Checked ~/project for <redacted-email>.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+LUCID+did+not+shut+down+cleanly+last+time+%28recovery+in+progress%2C+2.8.2%29&body=**What+happened%3A**+LUCID+did+not+shut+down+cleanly+last+time.%0A%0A-+Incident%3A+20261221T101500Z-0dcz%0A-+Kind%3A+unclean-shutdown%0A-+Outcome%3A+Recovery+in+progress%0A-+Recorded%3A+2026-12-21T10%3A15%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A14%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T101500Z-0dcz.md",
+    "seen": false
+   },
+   "report": "# LUCID did not shut down cleanly last time\n\n- Incident: 20261221T101500Z-0dcz\n- Kind: unclean-shutdown\n- Outcome: Recovery in progress\n- Recorded: 2026-12-21T10:15:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:14:59.000Z: Checked ~/project for <redacted-email>.\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  },
+  "leftover-processes": {
+   "view": {
+    "id": "20261221T101600Z-0qpz",
+    "kind": "leftover-processes",
+    "outcome": "pending",
+    "createdAt": 1797848160000,
+    "issueTitle": "[incident] Processes from a previous LUCID run were still running (recovery in progress, 2.8.2)",
+    "issueBody": "**What happened:** Processes from a previous LUCID run were still running.\n\n- Incident: 20261221T101600Z-0qpz\n- Kind: leftover-processes\n- Outcome: Recovery in progress\n- Recorded: 2026-12-21T10:16:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:15:59.000Z: Checked ~/project for <redacted-email>.\n\n### Processes\n\n| PID | Name | Role | Started | Action |\n| --- | --- | --- | --- | --- |\n| 4242 | bun | engine | 2026-12-21T10:15:55.000Z | stopped |\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+Processes+from+a+previous+LUCID+run+were+still+running+%28recovery+in+progress%2C+2.8.2%29&body=**What+happened%3A**+Processes+from+a+previous+LUCID+run+were+still+running.%0A%0A-+Incident%3A+20261221T101600Z-0qpz%0A-+Kind%3A+leftover-processes%0A-+Outcome%3A+Recovery+in+progress%0A-+Recorded%3A+2026-12-21T10%3A16%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A15%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A%23%23%23+Processes%0A%0A%7C+PID+%7C+Name+%7C+Role+%7C+Started+%7C+Action+%7C%0A%7C+---+%7C+---+%7C+---+%7C+---+%7C+---+%7C%0A%7C+4242+%7C+bun+%7C+engine+%7C+2026-12-21T10%3A15%3A55.000Z+%7C+stopped+%7C%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T101600Z-0qpz.md",
+    "seen": false
+   },
+   "report": "# Processes from a previous LUCID run were still running\n\n- Incident: 20261221T101600Z-0qpz\n- Kind: leftover-processes\n- Outcome: Recovery in progress\n- Recorded: 2026-12-21T10:16:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:15:59.000Z: Checked ~/project for <redacted-email>.\n\n### Processes\n\n| PID | Name | Role | Started | Action |\n| --- | --- | --- | --- | --- |\n| 4242 | bun | engine | 2026-12-21T10:15:55.000Z | stopped |\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  },
+  "session-unrecoverable": {
+   "view": {
+    "id": "20261221T101700Z-142y",
+    "kind": "session-unrecoverable",
+    "outcome": "not-recovered",
+    "createdAt": 1797848220000,
+    "issueTitle": "[incident] The previous chat session could not be recovered (could not recover automatically, 2.8.2)",
+    "issueBody": "**What happened:** The previous chat session could not be recovered.\n\n- Incident: 20261221T101700Z-142y\n- Kind: session-unrecoverable\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:17:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:16:59.000Z: Checked ~/project for <redacted-email>.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+The+previous+chat+session+could+not+be+recovered+%28could+not+recover+automatically%2C+2.8.2%29&body=**What+happened%3A**+The+previous+chat+session+could+not+be+recovered.%0A%0A-+Incident%3A+20261221T101700Z-142y%0A-+Kind%3A+session-unrecoverable%0A-+Outcome%3A+Could+not+recover+automatically%0A-+Recorded%3A+2026-12-21T10%3A17%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A16%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T101700Z-142y.md",
+    "seen": false
+   },
+   "report": "# The previous chat session could not be recovered\n\n- Incident: 20261221T101700Z-142y\n- Kind: session-unrecoverable\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:17:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:16:59.000Z: Checked ~/project for <redacted-email>.\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  },
+  "engine-unreachable": {
+   "view": {
+    "id": "20261221T101800Z-1hfy",
+    "kind": "engine-unreachable",
+    "outcome": "recovered",
+    "createdAt": 1797848280000,
+    "issueTitle": "[incident] The LUCID engine stopped answering and was restarted (recovered automatically, 2.8.2)",
+    "issueBody": "**What happened:** The LUCID engine stopped answering and was restarted.\n\n- Incident: 20261221T101800Z-1hfy\n- Kind: engine-unreachable\n- Outcome: Recovered automatically\n- Recorded: 2026-12-21T10:18:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:17:59.000Z: Checked ~/project for <redacted-email>.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+The+LUCID+engine+stopped+answering+and+was+restarted+%28recovered+automatically%2C+2.8.2%29&body=**What+happened%3A**+The+LUCID+engine+stopped+answering+and+was+restarted.%0A%0A-+Incident%3A+20261221T101800Z-1hfy%0A-+Kind%3A+engine-unreachable%0A-+Outcome%3A+Recovered+automatically%0A-+Recorded%3A+2026-12-21T10%3A18%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A17%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T101800Z-1hfy.md",
+    "seen": false
+   },
+   "report": "# The LUCID engine stopped answering and was restarted\n\n- Incident: 20261221T101800Z-1hfy\n- Kind: engine-unreachable\n- Outcome: Recovered automatically\n- Recorded: 2026-12-21T10:18:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:17:59.000Z: Checked ~/project for <redacted-email>.\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  },
+  "agent-child-failed": {
+   "view": {
+    "id": "20261221T101900Z-1usy",
+    "kind": "agent-child-failed",
+    "outcome": "not-recovered",
+    "createdAt": 1797848340000,
+    "issueTitle": "[incident] The agent process for the chat session failed (could not recover automatically, 2.8.2)",
+    "issueBody": "**What happened:** The agent process for the chat session failed.\n\n- Incident: 20261221T101900Z-1usy\n- Kind: agent-child-failed\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:19:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:18:59.000Z: Checked ~/project for <redacted-email>.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+The+agent+process+for+the+chat+session+failed+%28could+not+recover+automatically%2C+2.8.2%29&body=**What+happened%3A**+The+agent+process+for+the+chat+session+failed.%0A%0A-+Incident%3A+20261221T101900Z-1usy%0A-+Kind%3A+agent-child-failed%0A-+Outcome%3A+Could+not+recover+automatically%0A-+Recorded%3A+2026-12-21T10%3A19%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A18%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T101900Z-1usy.md",
+    "seen": false
+   },
+   "report": "# The agent process for the chat session failed\n\n- Incident: 20261221T101900Z-1usy\n- Kind: agent-child-failed\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:19:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:18:59.000Z: Checked ~/project for <redacted-email>.\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  },
+  "recovery-exhausted": {
+   "view": {
+    "id": "20261221T102000Z-285x",
+    "kind": "recovery-exhausted",
+    "outcome": "not-recovered",
+    "createdAt": 1797848400000,
+    "issueTitle": "[incident] LUCID stopped retrying automatic recovery (could not recover automatically, 2.8.2)",
+    "issueBody": "**What happened:** LUCID stopped retrying automatic recovery.\n\n- Incident: 20261221T102000Z-285x\n- Kind: recovery-exhausted\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:20:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:19:59.000Z: Checked ~/project for <redacted-email>.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+    "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+LUCID+stopped+retrying+automatic+recovery+%28could+not+recover+automatically%2C+2.8.2%29&body=**What+happened%3A**+LUCID+stopped+retrying+automatic+recovery.%0A%0A-+Incident%3A+20261221T102000Z-285x%0A-+Kind%3A+recovery-exhausted%0A-+Outcome%3A+Could+not+recover+automatically%0A-+Recorded%3A+2026-12-21T10%3A20%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A19%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+    "reportPath": "/data/incidents/20261221T102000Z-285x.md",
+    "seen": false
+   },
+   "report": "# LUCID stopped retrying automatic recovery\n\n- Incident: 20261221T102000Z-285x\n- Kind: recovery-exhausted\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:20:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:19:59.000Z: Checked ~/project for <redacted-email>.\n\n### engine.log (tail) (tail, redacted)\n\n```text\nready in ~\nauthorization: Bearer <redacted>\ndone\n```\n\n---\nSecrets, e-mail addresses, long tokens and your home folder were removed before this file was written.\nPrompts, chat transcripts, settings and credential stores are never included. Review it before sharing.\n"
+  }
+ },
+ "settled": {
+  "recovered": {
+   "id": "20261221T101500Z-0dcz",
+   "kind": "unclean-shutdown",
+   "outcome": "recovered",
+   "createdAt": 1797848100000,
+   "issueTitle": "[incident] LUCID did not shut down cleanly last time (recovered automatically, 2.8.2)",
+   "issueBody": "**What happened:** LUCID did not shut down cleanly last time.\n\n- Incident: 20261221T101500Z-0dcz\n- Kind: unclean-shutdown\n- Outcome: Recovered automatically\n- Recorded: 2026-12-21T10:15:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:14:59.000Z: Checked ~/project for <redacted-email>.\n- 2026-12-21T10:15:05.000Z: The previous chat session was restored after launch.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+   "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+LUCID+did+not+shut+down+cleanly+last+time+%28recovered+automatically%2C+2.8.2%29&body=**What+happened%3A**+LUCID+did+not+shut+down+cleanly+last+time.%0A%0A-+Incident%3A+20261221T101500Z-0dcz%0A-+Kind%3A+unclean-shutdown%0A-+Outcome%3A+Recovered+automatically%0A-+Recorded%3A+2026-12-21T10%3A15%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A14%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A-+2026-12-21T10%3A15%3A05.000Z%3A+The+previous+chat+session+was+restored+after+launch.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+   "reportPath": "/data/incidents/20261221T101500Z-0dcz.md",
+   "seen": false
+  },
+  "not-recovered": {
+   "id": "20261221T101500Z-0dcz",
+   "kind": "unclean-shutdown",
+   "outcome": "not-recovered",
+   "createdAt": 1797848100000,
+   "issueTitle": "[incident] LUCID did not shut down cleanly last time (could not recover automatically, 2.8.2)",
+   "issueBody": "**What happened:** LUCID did not shut down cleanly last time.\n\n- Incident: 20261221T101500Z-0dcz\n- Kind: unclean-shutdown\n- Outcome: Could not recover automatically\n- Recorded: 2026-12-21T10:15:00.000Z\n- Product: LUCID Agent IDE 2.8.2\n- Platform: linux x64\n\nLUCID tells what happened and what it did about it.\n\n### Timeline\n\n- 2026-12-21T10:14:59.000Z: Checked ~/project for <redacted-email>.\n- 2026-12-21T10:15:05.000Z: The previous chat session was restored after launch.\n- 2026-12-21T10:15:05.000Z: The previous chat session could not be restored; a new session was started.\n\n_Filed from LUCID's recovery notice. The full redacted report (with log tails) was saved on the reporter's machine and is not included here. Maintainers can ask for it._",
+   "issueUrl": "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D+LUCID+did+not+shut+down+cleanly+last+time+%28could+not+recover+automatically%2C+2.8.2%29&body=**What+happened%3A**+LUCID+did+not+shut+down+cleanly+last+time.%0A%0A-+Incident%3A+20261221T101500Z-0dcz%0A-+Kind%3A+unclean-shutdown%0A-+Outcome%3A+Could+not+recover+automatically%0A-+Recorded%3A+2026-12-21T10%3A15%3A00.000Z%0A-+Product%3A+LUCID+Agent+IDE+2.8.2%0A-+Platform%3A+linux+x64%0A%0ALUCID+tells+what+happened+and+what+it+did+about+it.%0A%0A%23%23%23+Timeline%0A%0A-+2026-12-21T10%3A14%3A59.000Z%3A+Checked+%7E%2Fproject+for+%3Credacted-email%3E.%0A-+2026-12-21T10%3A15%3A05.000Z%3A+The+previous+chat+session+was+restored+after+launch.%0A-+2026-12-21T10%3A15%3A05.000Z%3A+The+previous+chat+session+could+not+be+restored%3B+a+new+session+was+started.%0A%0A_Filed+from+LUCID%27s+recovery+notice.+The+full+redacted+report+%28with+log+tails%29+was+saved+on+the+reporter%27s+machine+and+is+not+included+here.+Maintainers+can+ask+for+it._&labels=incident",
+   "reportPath": "/data/incidents/20261221T101500Z-0dcz.md",
+   "seen": false
+  }
+ }
+}

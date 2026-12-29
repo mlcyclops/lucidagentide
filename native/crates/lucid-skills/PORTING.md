@@ -1,13 +1,43 @@
 # Porting notes: lucid-skills
 
-Rust port of three modules from `desktop/`. Library only, no async runtime, no UI types.
+Rust port of modules from `desktop/` and `harness/`, the `skills` routes among them. Library only, no async runtime,
+no UI types.
+
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
+| `desktop/kgw_url_fetch.ts` | `9899ff808c7ccf9595b47cebc7c917416c56b468` | e41333d41 |
+| `desktop/plugins/mcp.ts` | `6290f7ee317324e3298c77f4eb3d2f75dcd85b63` | recorded above |
+| `desktop/dev.ts` | `5fb01384c0d24c1e6666a501659524c8b92f6e40` | the handlers of the `skills` routes only |
+| `desktop/kgw_assets.ts` | `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07` | recorded above |
+| `desktop/skill_publish.ts` | `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5` | recorded above |
+| `desktop/skills_registry.ts` | `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403` | recorded above |
+| `desktop/skills_data.ts` | `6fdb27dd453b71f8c5b9845df1ef7e986796c3da` | recorded above |
+| `desktop/skills_gov.ts` | `1a831c734602e1e9d914390fd2723e6a83ca6111` | recorded above |
+| `desktop/skills_import.ts` | `991573988c67c384c90c9e236b8e7a3e6709f85f` | recorded above |
+| `desktop/skills_scan_log.ts` | `0510dac4810fb6f0195dc2248ee9e2ea40b45cea` | recorded above |
+| `desktop/shopping_skills.ts` | `cab73532445e52e4569b94fc76c98734380499c9` | recorded above |
+| `desktop/user_commands.ts` | `7d9d8e62dd40f78ab964e07d51ec85205c02d9b1` | recorded above |
+| `harness/commands/spec.ts` | `fd8e7cf8184c61f51ff48c22c5ca241eae76aaf9` | recorded above |
+| `harness/commands/file_store.ts` | `440ba43b1deebde9024fae6a8f599ec8fd52e690` | recorded above |
+| `harness/commands/builtins.ts` | `cca72ef693690db520907250540267237dec1019` | recorded above |
 
 ## Dependencies
 
 - `url`: WHATWG URL parsing, the same algorithm as the JS `URL` the TS code uses (host normalization, default ports, relative redirect resolution, origin).
 - `regex`: the TS `htmlToText` is a chain of regular expressions. The crate has no backreferences, so each `<(tag)...</\1>` pair is expanded per tag name. Case-insensitivity is written as ASCII classes (`[sS]`) because JS `/i` without the `u` flag folds ASCII here, while Rust `(?i)` folds Unicode (the Kelvin sign would match `k`). `\s` is spelled out as the ECMAScript whitespace set (it includes U+FEFF, and excludes U+0085, unlike Rust's).
 - `encoding_rs`: `TextDecoder(charset)` labels (latin1 and friends). Unknown labels fall back to UTF-8 as in TS; a leading BOM is removed as `TextDecoder` does.
-- dev only: `serde_json` for the differential fixture.
+- `lucid-session` (`util`): the JS string helpers and `os.homedir()`; what it does not export is in `src/js.rs`.
+- `rustix` (Unix only, already in the lock file): opening below an open folder without following a link.
+- `lucid-base` (`path_guard`, `atomic_file`), `lucid-policy` (`json`: `JSON.parse` that keeps an unpaired surrogate as U+FFFD and reads an endless number), `serde` and `serde_json` (writing the files), `sha2` (already in the lock file) and `getrandom` (upload names).
+- `ring` (already in the lock file): Ed25519 and ECDSA P-256 signature checks, which std has not.
+- `base64` (already in the lock file): signatures and public keys.
+- `icu_normalizer` (already in the lock file): NFKC, to see two paths one file system may store as one file.
 
 ## desktop/guides_manifest.ts
 
@@ -32,9 +62,9 @@ TS blob `6290f7ee317324e3298c77f4eb3d2f75dcd85b63`.
 
 ## desktop/kgw_url_fetch.ts
 
-TS blob `44a6a0af48ce0e4b4bb03843ec8db1a7a9c15e13`.
+TS blob `9899ff808c7ccf9595b47cebc7c917416c56b468`.
 
-Ported: `blocked_address`, `html_to_text`, `URL_FETCH_DEFAULTS`, `safe_fetch_text`. Reason strings are byte-identical to TS.
+Ported: `html_to_text`, `URL_FETCH_DEFAULTS`, `safe_fetch_text`. `blockedAddress` is `lucid_policy::address::blocked_address`, which the egress judgement of resolved addresses uses too. Reason strings are byte-identical to TS.
 
 ### Injected I/O
 
@@ -54,7 +84,7 @@ TS uses an `AbortController` timer that cancels everything. Rust cannot cancel a
 - The Host header is `URL.host` (port included when not the scheme default). Header names are lowercase.
 - `Number(content-length)`: empty or missing is 0; a value that is not a decimal number is ignored. JS `Number` also accepts hex (`0x10`) and `Infinity`; Rust parses decimal and exponent forms only.
 - Error messages from a failed transport are whitespace-collapsed and cut to 160 UTF-16 units; the cut never splits a scalar value.
-- Chunked bodies are capped as they arrive; once over the cap the rest is dropped unread. The TS size check is the same.
+- Chunked bodies are capped as they arrive; once over the cap the rest is dropped unread.
 - `trim()` and whitespace collapsing use the ECMAScript whitespace set (see `regex` above).
 
 ### Test mapping (20 TS tests, 20 Rust tests)
@@ -84,9 +114,68 @@ TS uses an `AbortController` timer that cancels everything. Rust cannot cancel a
 
 Rust tests use scripted `Resolver` and `Transport` in `tests/common/mod.rs`. Two tests change shape because Rust cannot abort: the deadline test uses a transport that sleeps until `req.deadline` and a resolver that answers late, and the size-cap test declares `content-length` explicitly (Bun does it for a string body).
 
+## desktop/kgw_assets.ts
+
+TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
+
+- Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand above 2^53, or a fraction below 1e-5, is spelled differently; it reads back equal.
+- `sanitizeAttachName` of `attachments.ts` (not ported) has a private copy here; a half of a surrogate pair at the 120 cut is dropped, where TS keeps it. `lucid-attach` would be its home.
+- Only a regular file that is not a link is read (opened without following a link, then checked); an asset is served only up to its kind's cap and only when its bytes have the hash and the type its id names, and storing the same bytes again rewrites a file that differs.
+- The total limit counts the size of every asset file in the folder, listed or not. The index is read and written up to 8 MiB, and takes no new entry past 20,000; a longer one still lists and removes.
+- An index that is not a regular file or not a list of assets is renamed `assets.json.unreadable-<ms>-<hex>` by the next store, never overwritten as empty. A list leaves it. One that cannot be opened just now refuses the store and stays.
+- A store and a removal hold the common lock (`<root>/locks/kgw-assets.lock`), waiting up to 3 seconds.
+- An upload past 10 minutes is refused and its file removed. The time is checked after each read, so the caller's reader has its own read timeout.
+- `keep_unstored_asset` keeps bytes a store refused (composed music) under `~/.omp/kgw/unsaved`; the caller retries the store once first.
+- A `.zip` upload may start with a byte order mark.
+- `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`.
+- `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
+
+Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total and index limits, linked, replaced and oversized files, unreadable indexes, the lock, the upload time limit and permissions, concurrent reads and writes. On Windows the folder link in the tests is a junction.
+
+## desktop/skill_publish.ts
+
+TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
+
+- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, manifestSignature, keyId, resources, files, publishedAt`). `files` lists each resource's `path`, `size` and `sha256`.
+- `publish` is a blocking call. A panic stands for the TS throw ("publisher threw: .."). `publishers_for` takes the managed `skillRegistry` settings (`managed_config.ts` is not ported here), and the registered remotes are a `RemotePublishers` value in place of the module global. With no home folder and no `localRoot` there is no local publisher.
+- Stricter than the original: `manifestSignature`, made with the same key, signs `manifest_signing_text`: name, version, `SKILL.md`'s size and hash, and every resource's path, size and hash (`desktop/fixtures/skill_manifest_v1.json`, one Ed25519 and one ECDSA P-256 example).
+- Every resource path is a plain path under `res` that names no registry file, and no two may be one file; otherwise the whole publish is refused. So are files over 2 MiB (`SKILL.md`, `artifact.json`), 32 MiB (a resource) or 128 MiB (all resources), before anything is written.
+- The registry root and every folder below it are real folders; a version is built beside the published one and swapped in under the common `skills` lock (`<root's parent>/locks/skills.lock`); files are the user's only (0600, folders 0700).
+- The organization's policy (`publish_refusal`) is asked at each publish, for every publisher.
+- A load gives the whole artifact or `None`: each listed file is a regular file under `res` whose size and hash match; a field of the wrong type means `None`. A manifest without `files` and `manifestSignature` gives the file names with no content.
+- On Windows: a name, version or resource path that Windows cannot keep as written is refused.
+- A relative `localRoot` resolves once against the working directory.
+- `RegistrySkillArtifact` of `skills_registry.ts` is declared here. `Debug` leaves bodies, signatures and endpoints out.
+
+Tests: the 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the manifest bytes, paths, limits, folders, permissions, policy and a load during publishes.
+
+## desktop/skills_registry.ts
+
+TS blob `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403`.
+
+- Trusted keys: `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
+- Stricter than the original: extra files are installed only under a `manifestSignature` of the same trusted key that matches them; a wrong one installs nothing. Without one, `SKILL.md` alone is installed and the card says how many files were left out.
+- Stricter than the original: `.omp`, `.omp/skills` and `.omp/skills-replaced` are real folders; the skill's folder is built beside the old one and swapped in under the common lock (`.omp/locks/skills.lock`). The marker adds `files` (path to SHA-256), `filesLeftOut` and `replacedFolder`. An old folder that holds anything but unchanged files of a registry install is moved to `.omp/skills-replaced/<name>.<hex>` and the card says where.
+
+Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every refusal, the kept folders, links) and the race of two engines in `tests/routes.rs`.
+
+## The `skills` routes
+
+`desktop/skills_data.ts`, `skills_gov.ts`, `skills_import.ts`, `skills_scan_log.ts`, `shopping_skills.ts` (the switches), `user_commands.ts`, `harness/commands/{spec,file_store,builtins}.ts`, and the handlers of `desktop/dev.ts`.
+
+- One function per route in `routes.rs`: body in, status and JSON out. The caller's checks (token, origin) are the server's.
+- `SkillsHost` gives the routes what is not theirs: the gate (`harness/security`, not ported; a dead scanner is a blocking decision), omp's skill discovery (`discoverRaw` of `skills_data.ts`: omp stays the authority on which skills exist), the block log, telemetry, the running turn and the restart. The routes cannot be served before the engine has them.
+- The secret detectors of `harness/agent/secret_guard.ts` have a copy in `commands.rs`; `lucid-features` owns that folder.
+- `builtin_commands.json` is `BUILTIN_COMMANDS` of `builtins.ts`, written out.
+- Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined by a re-scan; imports and saved commands go into real folders only, through a temp file and a rename; writes hold the common lock; command files are read up to 1 MiB.
+- A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
+- The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
+
+Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. 100 folders are committed; 1,000 folders (2,461 calls) gave equal answers on Linux (`LUCID_SKILL_ROUTES_CASES`).
+
 ## Differential check
 
-`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total). All equal. Regeneration leaves `git diff` clean.
+`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes; for one that is not a list of assets, the Rust test asserts the set-aside described above instead); `diff/cases_skill_publish.ts` 25 publishes and load-backs, compared without `manifestSignature` and `files`, and refusals for paths that are not plain. All others equal. Regeneration leaves `git diff` clean.
 
 Not differentially checkable: wall-clock deadline behavior (timing), covered by the ported unit test instead.
 

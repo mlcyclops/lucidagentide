@@ -119,6 +119,11 @@ pub enum ChatEvent {
         /// Per-task names, when not all auto-generated.
         names: Option<Vec<String>>,
     },
+    /// `permission-resolved`: an ask was answered, in whichever window shows this turn.
+    PermissionResolved {
+        /// The ask.
+        id: String,
+    },
     /// `block`: the gate quarantined a call, or (`quarantined == Some(false)`) a tool failed.
     Block {
         /// Tool.
@@ -229,6 +234,10 @@ pub enum ChatEvent {
         /// It died of a usage limit after output.
         usage_limit: bool,
     },
+    /// `note`: one line the transcript keeps as a note chip.
+    Note(String),
+    /// `extension-left-out`: a part of LUCID that protects nothing did not load; its name for the user.
+    ExtensionLeftOut(String),
     /// `health`: the harness probed or recovered the session by itself.
     Health {
         /// `probe` or `recover`.
@@ -238,10 +247,22 @@ pub enum ChatEvent {
         /// The run did not continue on its own.
         needs_user: bool,
     },
+    /// `preview-available`: the agent wrote or opened a file the Preview panel can show.
+    PreviewAvailable {
+        /// The file.
+        path: String,
+    },
+    /// `preview-activity`: the agent looks at or tests its preview.
+    PreviewActivity {
+        /// What it does, for the pill.
+        label: String,
+    },
     /// `error`: the engine's stream-failure envelope (outside the TS union; `dev.ts` sends it).
     Error(String),
     /// Any other type, by name.
     Unknown(String),
+    /// `slash-command-created`: the command object the agent made, as JSON.
+    SlashCommandCreated(String),
 }
 
 /// Why a line is not a chat event.
@@ -333,6 +354,9 @@ impl ChatEvent {
             "progress" => Self::Progress(raw()),
             "waiting" => Self::Waiting(raw()),
             "judgment" => Self::Judgment(raw()),
+            "slash-command-created" => {
+                Self::SlashCommandCreated(v.get("command").map(Json::to_string).unwrap_or_default())
+            }
             "tool-image" => Self::ToolImage {
                 images: v
                     .get("images")
@@ -381,6 +405,7 @@ impl ChatEvent {
                     .collect(),
                 raw: raw(),
             },
+            "permission-resolved" => Self::PermissionResolved { id: s(v, "id") },
             "usage" => Self::Usage {
                 used: n(v, "used"),
                 size: n(v, "size"),
@@ -400,6 +425,10 @@ impl ChatEvent {
                     .collect(),
             },
             "goal-memory" => Self::GoalMemory { path: s(v, "path") },
+            "preview-available" => Self::PreviewAvailable { path: s(v, "path") },
+            "preview-activity" => Self::PreviewActivity {
+                label: s(v, "label"),
+            },
             "goal-iter" => Self::GoalIter {
                 n: n(v, "n"),
                 max: n(v, "max"),
@@ -437,6 +466,8 @@ impl ChatEvent {
                 reason: s(v, "reason"),
                 needs_user: flag(v, "needsUser"),
             },
+            "note" => Self::Note(s(v, "text")),
+            "extension-left-out" => Self::ExtensionLeftOut(s(v, "name")),
             "error" => Self::Error(s(v, "message")),
             other => Self::Unknown(other.to_owned()),
         })
@@ -520,6 +551,7 @@ impl From<lucid_api::ChatEvent> for ChatEvent {
 /// A `tool` event's `code`, when it is an object.
 fn chip_code(c: &Json) -> Option<ChipCode> {
     c.is_object().then(|| ChipCode {
+        path: opt_s(c, "path"),
         content: opt_s(c, "content"),
         old_text: opt_s(c, "oldText"),
         new_text: opt_s(c, "newText"),
@@ -556,6 +588,10 @@ mod tests {
         let ChatEvent::Permission { options, .. } = p else {
             panic!("not a permission: {p:?}");
         };
+        assert_eq!(
+            ChatEvent::parse(r#"{"type":"permission-resolved","id":"p1"}"#),
+            Ok(ChatEvent::PermissionResolved { id: "p1".into() })
+        );
         assert_eq!(options[0].option_id, "y");
         assert_eq!(options[0].kind.as_deref(), Some("allow_once"));
         assert_eq!(

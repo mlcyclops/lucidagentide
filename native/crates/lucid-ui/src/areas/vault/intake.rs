@@ -68,7 +68,7 @@ type Inbox = Arc<Mutex<Vec<Landed>>>;
 
 /// `getData`/`post`: the reply's `data`, or nothing.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
-    let mut v: Value = lucid_api::from_json_slice(r.ok()?.as_bytes()).ok()?;
+    let mut v: Value = lucid_base::json::from_slice(r.ok()?.as_bytes()).ok()?;
     v.get_mut("data").map(Value::take).filter(|d| !d.is_null())
 }
 
@@ -84,7 +84,7 @@ fn store_result(r: Result<String, EngineError>) -> StoreResult {
         Err(EngineError::Failed(why)) => return Err((why, "refused".into())),
         Err(_) => return Err(unreachable()),
     };
-    let j: Value = lucid_api::from_json_slice(body.as_bytes()).map_err(|_| unreachable())?;
+    let j: Value = lucid_base::json::from_slice(body.as_bytes()).map_err(|_| unreachable())?;
     if j.get("ok") == Some(&Value::Bool(true))
         && let Some(s) = j.get("data").and_then(stored_from)
     {
@@ -104,7 +104,7 @@ fn fallback_result(r: Result<String, EngineError>) -> Result<String, String> {
         return Err(UNREACHABLE.into());
     };
     let j: Value =
-        lucid_api::from_json_slice(body.as_bytes()).map_err(|_| UNREACHABLE.to_owned())?;
+        lucid_base::json::from_slice(body.as_bytes()).map_err(|_| UNREACHABLE.to_owned())?;
     match j.get("data").and_then(|d| str_at(d, "path")) {
         Some(p) if !p.is_empty() => Ok(p),
         _ => Err(str_at(&j, "error").unwrap_or_else(|| FALLBACK_UNPREPARED.into())),
@@ -558,9 +558,13 @@ impl RequestDialog {
 
     fn draw(&mut self, ectx: &Context, actx: &AreaCtx<'_>) -> Option<Act> {
         let o = self.open.as_mut()?;
+        let pass = ectx.cumulative_pass_nr();
+        ectx.data_mut(|d| d.insert_temp(open_mark(), pass));
         let fresh = std::mem::take(&mut o.fresh);
         // Esc closes an open select first, not the dialog.
-        let esc = ectx.input(|i| i.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ectx);
+        // Consumed: the cards under the dialog read the same key later in the frame.
+        let esc = !egui::Popup::is_any_open(ectx)
+            && ectx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         let mut act = esc.then_some(Act::Cancel);
         let muted = color(actx, "txt-3", ectx.global_style().visuals.weak_text_color());
         let red = color(actx, "red-txt", ectx.global_style().visuals.error_fg_color);
@@ -619,6 +623,17 @@ impl RequestDialog {
         // A key pressed before this dialog was ever on screen answers nothing.
         act.filter(|_| !fresh)
     }
+}
+
+fn open_mark() -> Id {
+    Id::unique("lucid-secret-intake-open")
+}
+
+/// Whether the dialog covers the window: drawn in this pass, or in the last one, for what is drawn
+/// before it.
+pub(crate) fn request_open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(open_mark()))
+        .is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr())
 }
 
 fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut Option<Act>) {

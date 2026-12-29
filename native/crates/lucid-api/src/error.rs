@@ -41,6 +41,12 @@ pub enum ApiError {
     NoTurnIdentity,
 }
 
+impl From<lucid_base::json::Error> for ApiError {
+    fn from(error: lucid_base::json::Error) -> Self {
+        Self::Decode(error.into())
+    }
+}
+
 impl ApiError {
     /// A request named a value this client only knows as `Unknown`; nothing was sent.
     pub(crate) fn unknown_value() -> Self {

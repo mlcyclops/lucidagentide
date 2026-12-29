@@ -5,6 +5,34 @@ Spec: `desktop/renderer/` files `composer_*`, `chat_*`, `answer_*`, `queue*`, `t
 `image_*`, `attach_ui`, the transcript and composer parts of `app.ts`, and their tests. Inventory:
 `docs/parity/inventory.md` (PR #921), areas CHAT and APPA to APPD.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/attach_kinds.ts` | `cfd639ebe8e151ec4901f2168cd467c6b1d4fec8` | `313ce34358` |
+| `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `e4f5584dfe` |
+| `desktop/renderer/answer_sections.ts` | `67d19a0db682db6f48c4262a78a7915192920f89` | `e4f5584dfe` |
+| `desktop/renderer/attach_ui.ts` | `c747ecd8b15b37ddd4b97b59b27a41d08c5aa4eb` | `313ce34358` |
+| `desktop/renderer/chat_events.ts` | `74d40ece242d8f1239057d022fd7f23f3ec28790` | `7ee1afc6b6` |
+| `desktop/renderer/chat_images.ts` | `673dc02870220f910888db44870e690d912077dc` | `bab5d94e59` |
+| `desktop/renderer/composer_attachments.ts` | `ff818da1bd06f3bb412236b1257794ff8f939423` | `bab5d94e59` |
+| `desktop/renderer/image_data_url.ts` | `70596a6a5de5588bd89d110179a1ecc7c0b3bf21` | `bab5d94e59` |
+| `desktop/renderer/judgment_trace_view.ts` | `da512557eaa543bc206e07b5c574d9522228745b` | `b4e598560c` |
+| `desktop/renderer/result_window_view.ts` | `7bcdbc32e9c0e5c2308fb3ea4000faf5a2129ef9` | `bc747d6dad` |
+| `desktop/renderer/stall_notice.ts` | `42f87a2ea969df02eb5ed103ec8ecceb1f99671c` | `bc747d6dad` |
+| `desktop/renderer/steps_restore.ts` | `7f269b16f347aa5056d597a8c835949a07815643` | `bc747d6dad` |
+| `desktop/renderer/stop_guard.ts` | `66502451d8675df456c1005fe50c81a168bf56f8` | `bab5d94e59` |
+| `desktop/renderer/subagent_filter.ts` | `b110b9f3c9f32e2f9f5b5d79313b25d39c037f6b` | `e4f5584dfe` |
+| `desktop/renderer/timeline_dock.ts` | `2a8295a27e977f614a169f49b5fd3abf9423176c` | `b948b0f574` |
+| `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `bc747d6dad` |
+| `desktop/renderer/tool_fold.ts` | `1bd14a9325d7afdd21cf93b740781f3d9ed58eeb` | `bc747d6dad` |
+| `desktop/renderer/toolfail_group.ts` | `731e7aa719e5ea32469b6f23d6121f1d8250292f` | `bc747d6dad` |
+| `desktop/renderer/turn_restore.ts` | `2632ccc318a8e0d5c9a141c6d459ee456f9027c4` | `bc747d6dad` |
+| `harness/judgment/trace.ts` | `e6d22b4e8fd2c1317aef9bb830bf9eb1891853eb` | `b4e598560c` |
+
 ## Rows this area takes
 
 Rows another plan.md module clearly owns are left to it: dictation, read-aloud and Whisper
@@ -54,9 +82,9 @@ Ported with their `*.test.ts` cases; golden JSON from bun scripts under
 `native/fixtures/lucid-ui/chat/gen_*.ts`, which import the real TS module. Quirks the TS has are
 kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-text label models
 (egui draws text, nothing to escape). JS `toFixed` rounding (ties up) and UTF-16 lengths are
-emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
-and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
-and delete the copy.
+emulated where the TS output depends on them: `to_fixed` is `lucid_base::number::to_fixed`.
+`jsnum.rs` copies the private `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit
+candidate: make it pub there and delete the copy.
 
 ## PR 6: views
 
@@ -101,9 +129,8 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
   dock above the composer.
 - `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
 - Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
-  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing (each try carries the
-  engine token, and the port may belong to another program); it goes on once the new engine passed the
-  nonce check. Electron keeps trying there. Only when the stream gave up does the banner show;
+  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing;
+  it goes on once the new engine passed the nonce check. Only when the stream gave up does the banner show;
   Reconnect checks `GET /api/chat/status` first, then attaches (`StreamCall::Attach`).
 - Stop ends the read at once and asks the engine (`EngineStream::cancel`, bridge.ts `cancelChat`).
   `StreamItem::Stopped` brings the answer: a confirmed Stop settles the turn, a refused one shows the
@@ -182,8 +209,8 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 
 - CHAT-131: done, chat/steps.rs::adopt_turn (model; reopening a session mid-turn needs session restore)
 - CHAT-132: done, chat/steps.rs::reprobe (model)
-- CHAT-133: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
-- CHAT-134: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
+- CHAT-133: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
+- CHAT-134: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
 - CHAT-135: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-136: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-137: done, tests/chat_views.rs::step_window_folds_short_calls
@@ -385,7 +412,7 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-349: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
 - APPA-350: done, tests/chat_turn.rs::details_toggles_the_progress_strip
 - APPA-351: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
-- APPA-352: left, run reports belong to the jobs plan
+- APPA-352: done, tests/chat_views.rs::a_plain_answer_offers_no_report
 - APPA-353: left, read-aloud and voice cues belong to the voice module
 - APPA-354: left, read-aloud and voice cues belong to the voice module
 - APPA-355: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
@@ -409,3 +436,28 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - `session.rs` answers `ShellEvent::SessionSwitching` (Send pauses), `SessionOpened` (loads `GET /api/session?id=&limit=400`), `SessionReset` (empty thread) and `SessionKept`.
 - Leaving a turn's view drops its stream and cancels nothing (`leaveTurnView`). Staged prompts stay with the composer.
 - When `/api/chat/status` names the opened session as running, the area attaches to that turn.
+
+## The look of the conversation (port/visual-chat)
+
+Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
+
+| CSS | Rust |
+| --- | --- |
+| `.msg`, `.who`, `.av` | `parts::thread::message`, `Speaker` |
+| `.md` in an answer | `markdown::prose`, spacing in `PROSE` |
+| `.tinline`, `.tool` | `parts::thread::tool_chip`, panel in `views/answer.rs` |
+| `.reasoning`, `.toolwin`, `.subtask` and other boxes that fold | `parts::thread::Fold` |
+| `.hud`, `.hud-progress`, check-in | `hud.rs` |
+| `.runfoot`, `.runreport` | `report.rs` |
+| `.askq`, `.perm-*` | `approvals.rs` |
+| `.toolfail` | `views/toolfail.rs` |
+| `.steer-chip` stack | `views/queue.rs` |
+| `.noresp`, note chips | `turn_end.rs` |
+
+- The delegation card, the steps and the approvals of a turn stand inside its message, in the order of the old app.
+- `views/stall.rs` is gone. The old app shows the wait in the phase of the run line and once as a toast.
+- A turn with tool calls ends with "N steps, M files" and "Generate engineering report" (`POST /api/eval/report`).
+  The saved report opens in the editor; the old app opens its Reports view, which has no Rust version yet.
+- `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
+  The first run step that raises it is not ported yet.
+- When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.

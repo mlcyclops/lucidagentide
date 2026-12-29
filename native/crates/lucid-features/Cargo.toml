@@ -17,10 +17,14 @@ lucid-workspace.workspace = true
 lucid-skills.workspace = true
 lucid-media.workspace = true
 lucid-session.workspace = true
+lucid-settings.workspace = true
 lucid-relay-client.workspace = true
+base64 = "0.22"
+rusqlite.workspace = true
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

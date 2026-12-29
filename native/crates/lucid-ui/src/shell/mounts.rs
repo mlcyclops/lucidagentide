@@ -11,6 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::{Rect, Ui};
 use serde_json::Value as Json;
 
+use super::memory::MemoryPanel;
+use super::security::SecurityPanel;
 use crate::areas::jobs::about::{
     AboutPanel, UpdateCard, UpdateState, WhatsNewDecision, WhatsNewInput,
 };
@@ -59,6 +61,8 @@ pub(super) struct Mounts {
     pub(super) about: AboutPanel,
     pub(super) card: UpdateCard,
     pub(super) recovery: RecoverySupervisor,
+    pub(super) security: SecurityPanel,
+    pub(super) memory: MemoryPanel,
     reveal: Option<Reveal>,
     /// The engine restart a run waits for.
     restart: Option<(RunId, RelaunchTicket)>,
@@ -76,6 +80,8 @@ impl fmt::Debug for Mounts {
             .field("about", &self.about)
             .field("card", &self.card)
             .field("recovery", &self.recovery)
+            .field("security", &self.security)
+            .field("memory", &self.memory)
             .finish_non_exhaustive()
     }
 }
@@ -87,6 +93,8 @@ impl Default for Mounts {
             about: AboutPanel::new(env!("CARGO_PKG_VERSION")),
             card: UpdateCard::new(),
             recovery: RecoverySupervisor::new(),
+            security: SecurityPanel::default(),
+            memory: MemoryPanel::default(),
             reveal: None,
             restart: None,
             was_active: false,
@@ -210,7 +218,11 @@ impl Mounts {
     /// About or What's new, then the update card parked clear of `avoid`.
     pub(super) fn overlays(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, avoid: &[Rect]) {
         self.about.ui(ui, ctx);
-        if self.about.is_open() || ui.memory(egui::Memory::top_modal_layer).is_some() {
+        // Nor is it in a picture sent to a phone (`body.lucid-capturing .upd-card`).
+        if self.about.is_open()
+            || ui.memory(egui::Memory::top_modal_layer).is_some()
+            || crate::areas::remote::phone::capturing(ui.ctx())
+        {
             self.card.ui_behind_modal(ui);
         } else {
             self.card.ui(ui, ctx, avoid);
@@ -232,7 +244,7 @@ impl Mounts {
                         Box::new(move |r| {
                             let data = r
                                 .ok()
-                                .and_then(|b| lucid_api::parse_json(&b).ok())
+                                .and_then(|b| lucid_base::json::parse(&b).ok())
                                 .and_then(|mut j| j.get_mut("data").map(Json::take))
                                 .unwrap_or_default();
                             replies.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(data);

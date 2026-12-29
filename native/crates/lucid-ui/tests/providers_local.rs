@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
+use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::providers::local_model::{
@@ -230,6 +231,8 @@ enum Mode {
     Fail,
 }
 
+const CONFIRM_REFUSAL: &str = "confirm http://x.lan first: new host for vault entry DGX_KEY";
+
 /// Records every call and replies synchronously from the fixture.
 #[derive(Debug, Clone)]
 struct FakeEngine {
@@ -278,6 +281,11 @@ impl Engine for FakeEngine {
         match path.as_str() {
             "/api/local-providers" if body["provider"]["name"] == "Rejected" => {
                 reply(Ok(json!({ "ok": false, "error": "a GitHub token looks pasted into a text field" }).to_string()));
+            }
+            "/api/local-providers" if body["provider"]["name"] == "Moved" => {
+                reply(Ok(
+                    json!({ "ok": false, "error": CONFIRM_REFUSAL }).to_string()
+                ));
             }
             "/api/local-providers" if self.providers.is_some() => {
                 reply(Ok(ok(
@@ -357,6 +365,11 @@ fn harness_with(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
@@ -516,6 +529,10 @@ fn providers_local_key_posts_to_vault_clears_and_esc_closes() {
     h.get_by_label(PH_REKEY).type_text("tok-secret-1");
     h.run();
     h.get_by_label("Save key").click();
+    // The fake answers inside the call and wakes no one, unlike the engine: the list read after the
+    // store is one frame further on.
+    h.run();
+    h.step();
     let t = toasts(&mut h);
     let stored = engine.posts("/api/vault/put");
     assert_eq!(
@@ -618,8 +635,11 @@ fn providers_local_preset_chip_then_add_stores_key_then_saves() {
         h.get_by_label(PH_NAME).value().as_deref(),
         Some("Unified LLM gateway")
     );
-    assert!(
-        h.query_by_label("Bearer token").is_some(),
+    assert_eq!(
+        h.get_by_role_and_label(Role::ComboBox, "Auth")
+            .value()
+            .as_deref(),
+        Some("Bearer token"),
         "auth nudged to bearer"
     );
     type_into(&mut h, PH_URL, "http://gw.lan/v1");
@@ -714,7 +734,11 @@ fn providers_local_window_select_posts_setting() {
         h.query_by_label_contains("glm-5.3-flash has a 524,288 token context window")
             .is_some()
     );
-    h.get_by_label("Automatic (sized to the model)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .click();
     h.run();
     h.get_by_label("8 KB (about 2,048 tokens)").click();
     let t = toasts(&mut h);
@@ -887,7 +911,19 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
         h.query_by_label(PH_URL).is_some(),
         "a refused save keeps the form"
     );
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    // The engine's host-confirm gate answers in the same envelope (`desktop/dev.ts`).
+    h.get_by_label(PH_NAME).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.key_press(egui::Key::Backspace);
+    h.run();
+    type_into(&mut h, PH_NAME, "Moved");
+    let t = click(&mut h, "Add provider");
+    assert!(
+        has(&t, "Couldn't save the provider", CONFIRM_REFUSAL),
+        "{t:?}"
+    );
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();
@@ -897,7 +933,7 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
     assert_eq!(engine.posts("/api/vault/put").len(), 1);
     assert_eq!(
         engine.posts("/api/local-providers").len(),
-        1,
+        2,
         "no save after a failed store"
     );
     assert_eq!(
@@ -905,8 +941,8 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
             .value()
             .as_deref()
             .unwrap_or_default(),
-        "",
-        "key cleared after the post"
+        "\u{2022}".repeat(4),
+        "a refused key stays in its field"
     );
 }
 
@@ -918,7 +954,7 @@ fn providers_local_pasted_secret_refused_before_vault() {
     type_into(&mut h, PH_NAME, "Box");
     type_into(&mut h, PH_URL, "http://x.lan/v1");
     type_into(&mut h, PH_MODELS, "sk-abcdefghijklmnop1234");
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();
@@ -981,6 +1017,22 @@ fn providers_local_replace_key_refuses_a_foreign_vault_ref() {
     );
 }
 
+/// The key is stored, but the provider that should use it is not saved.
+#[test]
+fn providers_local_key_without_its_provider_is_told() {
+    let engine = one_provider(&json!({"name": "Rejected"}));
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Key").click();
+    h.run();
+    type_into(&mut h, PH_REKEY, "tok-1");
+    h.get_by_label("Save key").click();
+    h.run();
+    h.step();
+    let titles: Vec<String> = toasts(&mut h).into_iter().map(|t| t.title).collect();
+    assert_eq!(engine.posts("/api/vault/put").len(), 1);
+    assert_eq!(titles, ["Couldn't save the provider"]);
+}
+
 #[test]
 fn providers_local_unknown_zone_is_not_internal() {
     for zone in [json!("dmz"), Value::Null] {
@@ -996,7 +1048,7 @@ fn providers_local_esc_drops_the_add_forms_key() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine));
     open_form(&mut h);
     type_into(&mut h, PH_URL, "http://a/v1");
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();

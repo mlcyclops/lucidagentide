@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 use serde_json::{Value as Json, json};
 use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 
@@ -136,7 +136,7 @@ enum Ev {
 /// The `{ok, data}` / `{ok: false, error}` envelope to its data or the error text.
 fn envelope(r: Result<String, EngineError>) -> Result<Json, String> {
     let body = r.map_err(|e| e.to_string())?;
-    let j = lucid_api::parse_json(&body)
+    let j = lucid_base::json::parse(&body)
         .map_err(|_| "the engine sent an unreadable reply".to_owned())?;
     if j.get("ok").and_then(Json::as_bool) == Some(true) {
         // `post()` answers `data ?? null`, and every caller reads null as a failure.
@@ -471,6 +471,12 @@ impl JobsArea {
 impl Area for JobsArea {
     fn id(&self) -> AreaId {
         AreaId::Jobs
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get() == Some(&crate::areas::palette::OpenJobsSheet) {
+            self.open_sheet(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

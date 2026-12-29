@@ -111,6 +111,11 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun x tsc --noEmit
 
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       - name: Full harness test suite
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun test harness
@@ -122,6 +127,10 @@ jobs:
       - name: "KEYSTONE 2 — byte-stable frozen prompt prefix (KV-cache)"
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun run harness/scripts/demo02_prefix_hash.ts
+
+      - name: "KEYSTONE 3: the gate sees every tool call (real omp acp on the candidate)"
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: bun run harness/omp/gate_probe/run.ts
 
       - name: Desktop install
         id: desktop_install
@@ -173,6 +182,7 @@ jobs:
           - full harness suite + desktop suite
           - KEYSTONE 1: fail-closed gate (sidecar killed mid-call → gate blocks)
           - KEYSTONE 2: byte-stable frozen prompt prefix
+          - KEYSTONE 3: gate probe (a forbidden tool call does not run, sub-agents included)
           - scanner sidecar pytest
           - exact-pin regression assertion and version-appropriate portable compaction configuration
 

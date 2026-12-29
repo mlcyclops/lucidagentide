@@ -4,6 +4,7 @@
 //! Rough token and dollar estimate for a /goal loop (port of `desktop/loop_estimate.ts`).
 
 use crate::js;
+use lucid_base::number::to_fixed;
 
 /// Maker input tokens per iteration.
 pub const MAKER_IN_PER_ITER: u64 = 7_000;
@@ -120,7 +121,7 @@ pub fn estimate_goal_cost(
 
 /// Whole cents, "$0.00".
 pub fn format_usd(n: f64) -> String {
-    format!("${}", js::to_fixed(js::round(n * 100.0) / 100.0 + 0.0, 2))
+    format!("${}", to_fixed(js::round(n * 100.0) / 100.0 + 0.0, 2))
 }
 
 fn trim_point_zero(s: String) -> String {
@@ -130,11 +131,11 @@ fn trim_point_zero(s: String) -> String {
 /// `1500` -> `"1.5k"`, `21000` -> `"21k"`, `1_200_000` -> `"1.2M"`.
 pub fn format_tokens(n: f64) -> String {
     if n >= 1_000_000.0 {
-        format!("{}M", trim_point_zero(js::to_fixed(n / 1_000_000.0, 1)))
+        format!("{}M", trim_point_zero(to_fixed(n / 1_000_000.0, 1)))
     } else if n >= 10_000.0 {
         format!("{}k", js::number_to_string(js::round(n / 1_000.0)))
     } else if n >= 1_000.0 {
-        format!("{}k", trim_point_zero(js::to_fixed(n / 1_000.0, 1)))
+        format!("{}k", trim_point_zero(to_fixed(n / 1_000.0, 1)))
     } else {
         js::number_to_string(n)
     }

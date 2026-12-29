@@ -73,7 +73,7 @@ pub struct VaultList {
 /// Narrow the JSON text of `/api/vault/list`'s `data`; `None` when it is not the expected shape
 /// (`parseVaultList`).
 pub fn parse_vault_list(data: &str) -> Option<VaultList> {
-    list_from(&lucid_api::from_json_slice(data.as_bytes()).ok()?)
+    list_from(&lucid_base::json::from_slice(data.as_bytes()).ok()?)
 }
 
 /// [`parse_vault_list`] over an already parsed `data` value.

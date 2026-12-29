@@ -48,22 +48,36 @@ test("the amendment rules sort a small tree", () => {
   put("desktop/dev.ts", "");
   put("desktop/renderer/ui.ts", 'import "@oh-my-pi/pi-utils";');
   put("desktop/omp.test.ts", 'import "@oh-my-pi/pi-utils";');
+  put("harness/scripts/demo.ts", 'import "../security/gate.ts";');
+  put("harness/pure.test.ts", "");
   const a = analyze(root);
-  expect([...a.stays.keys()].sort()).toEqual(["dev.ts", "omp.ts", "via.ts", "x_routes.ts"]);
-  expect(a.stays.get("via.ts")).toBe("harness/security/gate.ts");
-  // Only direct imports count for desktop modules: calling a module that stays does not keep the caller.
+  // Harness sources are sorted by what they reach, the same list as the desktop modules; QA scripts and tests are not sources.
+  expect(a.harness).toEqual(["harness/pure.ts", "harness/security/gate.ts", "harness/wraps_gate.ts"]);
+  expect([...a.last.keys()].sort()).toEqual([
+    "dev.ts",
+    "harness/security/gate.ts",
+    "harness/wraps_gate.ts",
+    "omp.ts",
+    "via.ts",
+    "x_routes.ts",
+  ]);
+  expect(a.last.get("via.ts")).toBe("harness/security/gate.ts");
+  expect(a.last.get("harness/wraps_gate.ts")).toBe("harness/security/gate.ts");
+  // Only direct imports count for desktop modules: calling a module that moves last does not hold back the caller.
   expect(a.portable.sort()).toEqual(["calls_omp.ts", "typed.ts", "y_routes.ts"]);
-  expect(a.callsStay).toEqual(["calls_omp.ts"]);
+  expect(a.callsLast).toEqual(["calls_omp.ts"]);
   expect(a.allowlist).toEqual(["harness/pure.ts"]);
 });
 
 test("docs/parity/modules.md agrees with desktop/ (bun tools/parity_engine_boundary.ts --write fixes it)", () => {
   const root = join(import.meta.dir, "..");
   const a = analyze(root);
-  for (const n of Object.keys(GATE_DECIDERS)) expect(a.modules).toContain(`desktop/${n}`);
+  for (const n of Object.keys(GATE_DECIDERS)) expect([...a.modules, ...a.harness]).toContain(n.startsWith("harness/") ? n : `desktop/${n}`);
   // Rule (d): the scheduler suspends an agent automation whose trust label is not `trusted` (automations.ts
-  // agentAutomationGate), so the module acts on a trust label and stays in the engine (review of #1012).
-  expect(a.stays.has("automations.ts")).toBe(true);
+  // agentAutomationGate), so the module acts on a trust label and moves with the gate (review of #1012).
+  expect(a.last.has("automations.ts")).toBe(true);
+  // The same for a harness file whose imports do not show it: a derived fact's trust label comes from here.
+  expect(a.last.has("harness/security/trust_propagation.ts")).toBe(true);
   const md = readFileSync(join(root, "docs/parity/modules.md"), "utf8");
   expect(rewrite(md, a) === md).toBe(true);
 });

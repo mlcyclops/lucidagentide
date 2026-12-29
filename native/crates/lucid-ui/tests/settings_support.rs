@@ -9,11 +9,13 @@
 use std::cell::RefCell;
 
 use egui::Vec2;
+use egui::accesskit::Role;
+use egui_kittest::kittest::By;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::nav::SettingsLayout;
 use lucid_ui::areas::settings::{SettingsArea, drawn_cards};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
 };
 use lucid_ui_kit::audit::{audit_harness, report_card};
 use lucid_ui_kit::theme::Palette;
@@ -32,6 +34,19 @@ pub(crate) struct FakeEngine {
     pub(crate) calls: RefCell<Vec<EngineCall>>,
     /// `(method, path)` that are recorded and never answered, as a call still under way.
     pub(crate) silent: Vec<(Method, String)>,
+    /// `(method, path)` answered only by [`FakeEngine::release`].
+    pub(crate) held: Vec<(Method, String)>,
+    parked: RefCell<Parked>,
+}
+
+/// Replies waiting for [`FakeEngine::release`].
+#[derive(Default)]
+struct Parked(Vec<(EngineReply, Result<String, EngineError>)>);
+
+impl std::fmt::Debug for Parked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Parked({})", self.0.len())
+    }
 }
 
 impl FakeEngine {
@@ -69,6 +84,32 @@ impl FakeEngine {
         self
     }
 
+    /// Keeps the answer to `method path` until [`FakeEngine::release`].
+    pub(crate) fn hold(&mut self, method: Method, path: &str) {
+        self.held.push((method, path.to_owned()));
+    }
+
+    /// [`FakeEngine::hold`] while building the engine.
+    #[must_use]
+    pub(crate) fn holding(mut self, method: Method, path: &str) -> Self {
+        self.hold(method, path);
+        self
+    }
+
+    /// How many held calls wait for [`FakeEngine::release`].
+    pub(crate) fn waiting(&self) -> usize {
+        self.parked.borrow().0.len()
+    }
+
+    /// Answers every held call, oldest first.
+    pub(crate) fn release(&self) {
+        let parked = std::mem::take(&mut self.parked.borrow_mut().0);
+        assert!(!parked.is_empty(), "nothing was held");
+        for (reply, r) in parked {
+            reply(r);
+        }
+    }
+
     /// The calls made to `path`, in order.
     pub(crate) fn calls_to(&self, path: &str) -> Vec<EngineCall> {
         self.calls
@@ -91,12 +132,15 @@ impl Engine for FakeEngine {
                 || Err(EngineError::Failed(format!("no route {}", call.path))),
                 |(_, _, r)| r.clone(),
             );
-        let silent = self
-            .silent
-            .iter()
-            .any(|(m, p)| *m == call.method && *p == call.path);
+        let listed = |list: &[(Method, String)]| {
+            list.iter()
+                .any(|(m, p)| *m == call.method && *p == call.path)
+        };
+        let (silent, held) = (listed(&self.silent), listed(&self.held));
         self.calls.borrow_mut().push(call);
-        if !silent {
+        if held {
+            self.parked.borrow_mut().0.push((reply, r));
+        } else if !silent {
             reply(r);
         }
     }
@@ -118,13 +162,40 @@ pub(crate) struct St {
     pub(crate) engine: FakeEngine,
     /// Skip drawing the area, as the shell does while the overlay is closed.
     pub(crate) closed: bool,
+    /// The UI preferences, as they stay on disk over a restart.
+    pub(crate) prefs: MemPrefs,
+    /// Frames in which the area left an Escape for the shell's overlay, which closes on it.
+    pub(crate) escapes_left: usize,
 }
 
-/// A harness drawing the area like the shell's overlay does (12 px margin).
+/// A harness drawing the area like the shell's overlay does.
 pub(crate) fn harness(
     palette: &'static Palette,
     size: Vec2,
     engine: FakeEngine,
+    setup: impl FnOnce(&mut SettingsArea),
+) -> Harness<'static, St> {
+    harness_at(palette, size, engine, 0.25, setup)
+}
+
+/// [`harness`] with `dt` seconds between frames: egui sees a double click only when frames are short.
+pub(crate) fn harness_at(
+    palette: &'static Palette,
+    size: Vec2,
+    engine: FakeEngine,
+    dt: f32,
+    setup: impl FnOnce(&mut SettingsArea),
+) -> Harness<'static, St> {
+    harness_kept(palette, size, engine, dt, MemPrefs::default(), setup)
+}
+
+/// [`harness_at`] over the preferences an earlier run kept.
+pub(crate) fn harness_kept(
+    palette: &'static Palette,
+    size: Vec2,
+    engine: FakeEngine,
+    dt: f32,
+    prefs: MemPrefs,
     setup: impl FnOnce(&mut SettingsArea),
 ) -> Harness<'static, St> {
     let mut area = SettingsArea::default();
@@ -135,21 +206,36 @@ pub(crate) fn harness(
         requests: Requests::default(),
         engine,
         closed: false,
+        prefs,
+        escapes_left: 0,
     };
-    let mut h = Harness::builder().with_size(size).build_ui_state(
-        |ui, st: &mut St| {
-            lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
-            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
-            st.area.background(&ctx);
-            if st.closed {
-                return;
-            }
-            egui::Frame::new()
-                .inner_margin(12)
-                .show(ui, |ui| st.area.ui(ui, &ctx));
-        },
-        st,
-    );
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(dt)
+        .with_max_steps(if dt < 0.1 { 60 } else { 4 })
+        .build_ui_state(
+            |ui, st: &mut St| {
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
+                let time = ui.input(|i| i.time);
+                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine)
+                    .with_time(time)
+                    .with_prefs(&st.prefs);
+                st.area.background(&ctx);
+                if st.closed {
+                    return;
+                }
+                st.area.ui(ui, &ctx);
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    st.escapes_left += 1;
+                }
+            },
+            st,
+        );
     h.run();
     h
 }
@@ -174,8 +260,22 @@ pub(crate) fn audit_card(h: &Harness<'_, St>, title: &str, name: &str) {
         .iter()
         .find(|(n, _, _)| *n == want)
         .unwrap_or_else(|| panic!("{name}: no card {want} drawn"));
-    let mut boxes = lucid_ui_kit::audit::collect_boxes(h);
-    boxes.retain(|b| card.contains_rect(b.rect) && b.rect != *card);
+    let all = lucid_ui_kit::audit::collect_boxes(h);
+    let inside = |i: usize| card.contains_rect(all[i].rect) && all[i].rect != *card;
+    // `parent` is an index into the list, so it follows the boxes that are dropped.
+    let kept: Vec<usize> = (0..all.len()).filter(|&i| inside(i)).collect();
+    let boxes: Vec<_> = kept
+        .iter()
+        .map(|&i| {
+            let mut b = all[i].clone();
+            let mut at = b.parent;
+            while let Some(p) = at.filter(|&p| !inside(p)) {
+                at = all[p].parent;
+            }
+            b.parent = at.and_then(|p| kept.binary_search(&p).ok());
+            b
+        })
+        .collect();
     let report = lucid_ui_kit::audit::audit_boxes(&boxes, lucid_ui_kit::audit::MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
 }
@@ -215,4 +315,14 @@ pub(crate) fn fixture(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+/// The buttons that say `verb`, alone or before the name of their entry ("Remove Linear").
+pub(crate) fn saying(verb: &'static str) -> By<'static> {
+    By::new().role(Role::Button).predicate(move |n| {
+        let label = n.label().unwrap_or_default();
+        label
+            .strip_prefix(verb)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
 }

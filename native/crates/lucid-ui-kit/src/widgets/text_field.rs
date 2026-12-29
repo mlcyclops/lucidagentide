@@ -8,7 +8,14 @@
 use std::ops::Range;
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Button, Context, Id, PointerButton, Response, TextEdit, Ui, ViewportCommand};
+use egui::{
+    Button, Context, FontFamily, FontId, Frame, Id, PointerButton, Response, Shape, TextEdit, Ui,
+    ViewportCommand, vec2,
+};
+
+use crate::look::{Part, enabled, look};
+use crate::parts::{context_menu, frame_field, menu_item};
+use crate::type_scale::{INPUT, TypeStyle};
 
 use super::ctxmenu::{CtxAction, CtxTargetState, menu_items_for, splice_text};
 
@@ -39,19 +46,108 @@ pub fn secret_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
     field(ui, value, name, "", Kind::Secret)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
     Plain,
     /// A password: masked, no Cut or Copy.
     Secret,
 }
 
+/// One single-line field; the kit's inputs and the functions above draw through it.
+#[derive(Debug)]
+pub(crate) struct Field<'a> {
+    value: &'a mut String,
+    name: &'a str,
+    pub(crate) placeholder: &'a str,
+    pub(crate) kind: Kind,
+    pub(crate) mono: bool,
+    pub(crate) width: Option<f32>,
+    /// Its text, when it is not the 13px of `.prov-key`.
+    pub(crate) text: TypeStyle,
+}
+
+impl<'a> Field<'a> {
+    pub(crate) fn new(value: &'a mut String, name: &'a str) -> Self {
+        Self {
+            value,
+            name,
+            placeholder: "",
+            kind: Kind::Plain,
+            mono: false,
+            width: None,
+            text: INPUT,
+        }
+    }
+
+    /// egui's stock text edit.
+    fn show_stock(self, ui: &mut Ui) -> Response {
+        let edit = TextEdit::singleline(self.value)
+            .hint_text(self.placeholder)
+            .password(self.kind == Kind::Secret);
+        let resp = ui.add(edit);
+        finish(ui, resp, self.value, self.name, self.kind)
+    }
+
+    /// The field in `part`'s box, with `lead` px kept free before the text.
+    pub(crate) fn show_boxed(self, ui: &mut Ui, part: &Part, lead: f32) -> Response {
+        let l = look(ui.ctx());
+        let style = if self.mono {
+            self.text.mono()
+        } else {
+            self.text
+        };
+        let slot = ui.painter().add(Shape::Noop);
+        let mut margin = part.margin();
+        let width = self.width.unwrap_or_else(|| ui.available_width());
+        let family = if self.mono {
+            FontFamily::Monospace
+        } else {
+            FontFamily::Proportional
+        };
+        margin.left = margin.left.saturating_add(crate::look::px_i8(lead));
+        let hint = style.job(ui.ctx(), self.placeholder, l.txt_4, f32::INFINITY);
+        let edit = TextEdit::singleline(self.value)
+            .frame(Frame::NONE.inner_margin(margin))
+            .font(FontId::new(style.size, family))
+            .text_color(part.rest.text)
+            .hint_text(hint)
+            .align(egui::Align2::LEFT_CENTER)
+            .min_size(vec2(width, part.outer_height(style.line_px())))
+            .desired_width(width - margin.sum().x)
+            .password(self.kind == Kind::Secret);
+        let resp = ui.add(edit);
+        frame_field(ui, slot, resp.rect, &resp, part);
+        finish(ui, resp, self.value, self.name, self.kind)
+    }
+}
+
+/// How far a text field's text starts from its left edge, for a hint painted over an empty one.
+pub fn field_inset(ui: &Ui) -> f32 {
+    look(ui.ctx()).input.margin().leftf()
+}
+
 fn field(ui: &mut Ui, value: &mut String, name: &str, placeholder: &str, kind: Kind) -> Response {
-    let mut resp = ui.add(
-        TextEdit::singleline(value)
-            .hint_text(placeholder)
-            .password(kind == Kind::Secret),
-    );
+    let field = Field {
+        placeholder,
+        kind,
+        ..Field::new(value, name)
+    };
+    if enabled(ui.ctx()) {
+        let part = &look(ui.ctx()).input;
+        // egui's stock field stops at `text_edit_width`; screens laid out around it keep that.
+        let width = ui.spacing().text_edit_width.min(ui.available_width());
+        Field {
+            width: Some(width),
+            ..field
+        }
+        .show_boxed(ui, part, 0.0)
+    } else {
+        field.show_stock(ui)
+    }
+}
+
+/// The accessible name, the undo rule for secrets and the clipboard menu.
+fn finish(ui: &Ui, mut resp: Response, value: &mut String, name: &str, kind: Kind) -> Response {
     ui.ctx()
         .accesskit_node_builder(resp.id, |node| node.set_label(name));
     // A secret keeps no undo history, so Ctrl+Z cannot bring back a wiped passphrase.
@@ -122,7 +218,8 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
     let ctx = resp.ctx.clone();
     let id = resp.id;
     let mut changed = false;
-    resp.context_menu(|ui| {
+    let kit = enabled(&ctx);
+    let mut body = |ui: &mut Ui| {
         let sel = selection(&ctx, id);
         let state = CtxTargetState {
             editable: true,
@@ -130,6 +227,9 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
             secret: kind == Kind::Secret,
         };
         let picked = menu_items_for(state).into_iter().find(|it| {
+            if kit {
+                return menu_item(ui, it.enabled, it.label, it.kbd).clicked();
+            }
             ui.add_enabled(it.enabled, Button::new(it.label).shortcut_text(it.kbd))
                 .clicked()
         });
@@ -169,6 +269,11 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
             }
         }
         ui.close();
-    });
+    };
+    if kit {
+        context_menu(resp, body);
+    } else {
+        resp.context_menu(&mut body);
+    }
     changed
 }
