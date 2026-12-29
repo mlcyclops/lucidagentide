@@ -295,6 +295,18 @@ fn char_whistle_stage_a_file_that_cannot_take_its_name_leaves_no_part() {
     assert_eq!(left, ["needle.js"]);
 }
 
+#[test]
+fn char_whistle_stage_no_part_file_name_is_shared() {
+    let dir = Scratch::new();
+    std::fs::create_dir(dir.0.join("needle.js.part")).expect("seed");
+    let (r, _) = stage(&dir.0, &all_good());
+    assert_eq!(r, Ok(NAMES.to_vec()));
+    assert_eq!(
+        std::fs::read(dir.0.join("needle.js")).expect("staged"),
+        glue()
+    );
+}
+
 /// `stageWhistleAssets` over the cases on stdin. The calls of one case run at once: each fetch waits until every
 /// call of the case has asked for that URL.
 const TS_RUN: &str = r#"
