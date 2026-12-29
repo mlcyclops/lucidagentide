@@ -1267,7 +1267,7 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     front.stop().await;
 }
 
-fn get(front: &Front, path: &str) -> String {
+fn read(front: &Front, path: &str) -> String {
     format!(
         "GET {path} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
         front.addr
@@ -1284,7 +1284,12 @@ async fn the_group_stays_until_answered(
 ) {
     front.give("a", "{}").await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(front.usage_by().await, Owner::Typescript, "the app goes on");
+    assert_eq!(
+        get(front, WRITE).await,
+        200,
+        "the app goes on: {}",
+        front.log()
+    );
     assert_eq!(lines(&data.join("starts")).len(), 1, "{}", front.log());
     end();
     let head = soon("the answer", client.head()).await.expect("answered");
@@ -1293,7 +1298,7 @@ async fn the_group_stays_until_answered(
     assert_eq!(common::status(&head), 200, "{body}");
     assert_eq!(body["ok"], true, "{body}");
     front.up(2).await;
-    let request = get(front, "/api/reports");
+    let request = read(front, "/api/reports");
     let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
     let body: Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!((code, &body["by"]), (200, &json!("typescript")), "{body}");
@@ -1310,7 +1315,7 @@ async fn a_brief_and_the_picker_end_before_their_group_goes() {
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
         let mut client = connect_when_up(front.addr).await;
-        client.send(get(&front, target)).await;
+        client.send(read(&front, target)).await;
         soon("the question for the saved keys", async {
             while !data.0.join("asked").exists() {
                 tokio::time::sleep(AGAIN).await;
