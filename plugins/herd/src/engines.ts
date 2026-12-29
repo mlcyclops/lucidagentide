@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Herd (ADR-0541; P-HERD.7, ADR-0496): MACHINES. One Herd server attaches to its own engine (the
-// default machine, `local`) and may hold more: each machine is another engine on THIS box, found in
-// its own discovery folder (a second data root, the way a Fleet Profile instance gets one) and proven
-// with the same nonce handshake as every engine (ADR-0419) BEFORE its UI token is used for anything.
+// default machine, `local`) and may hold more: each machine is another engine on THIS box, named by
+// its data folder (a second data root, the way a Fleet Profile instance gets one), found through that
+// folder's place in ~/.lucid-engine (ADR-R014) and proven with the same nonce handshake as every
+// engine (ADR-0419) BEFORE its UI token is used for anything.
 // A discovery file whose engine fails the handshake is never sent a token.
 //
 //   hub-<instance>-machines.json   {v:1, machines:[{name, kind:"local", discoveryDir} | {name:"spokes", kind:"spokes"}]}   0600
+//   (discoveryDir is that engine's data folder)
 //
 // ADR-0549: the machine named `spokes` (kind `spokes`, added with `machine add spokes`, no SSH) is the
 // Remote Spokes hub's spokes, read through THIS server's own engine on the routes the renderer uses
@@ -27,17 +29,17 @@
 //
 // Each machine reconnects on its own backoff: a machine that drops keeps its last lanes (shown
 // dimmed, with their last status) and never touches the others. While a machine is not connected its
-// engine record (and its token) is dropped, so the next attempt re-reads the discovery folder and
+// engine record (and its token) is dropped, so the next attempt re-reads its token files and
 // re-runs the handshake: an engine that restarted on a new port with a new token is found again.
 //
 // Not here: SSH machines (ADR-0496 item 3) are replaced by Remote Spokes (ADR-0549): a box elsewhere
 // joins as a spoke and shows up under `spokes`, so `machine add --ssh` is refused. `--profile` (item
 // 4) is refused too: Fleet Profiles (ADR-0334) are superseded by the Remote Spokes hub picker; an
-// engine on this box is added by its discovery folder with `--dir`.
+// engine on this box is added by its data folder with `--dir`.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { listDiscoveries, verifyDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
+import { discoveryDir, listDiscoveries, verifyDiscovery, type EngineDiscovery } from "../../../desktop/engine_discovery.ts";
 import { NODE_RE, TASK_RE, TASK_STATES, type RemoteTaskState } from "../../../desktop/renderer/remote_spokes_model.ts";
 import { buildAgentRows } from "../../../harness/launcher/hub_agents_panel.ts";
 import { createHubExecutor } from "../../../harness/launcher/hub_control.ts";
@@ -128,7 +130,7 @@ export function saveMachines(path: string, list: readonly MachineSpec[]): void {
 export function addMachine(list: readonly MachineSpec[], name: string, discoveryDir: string): MachineSpec[] {
   const n = machineName(name);
   if (n === SPOKES_MACHINE) throw new HubOpError("usage", "`machine add spokes` (no flags) lists the Remote Spokes hub's spokes; name an engine on this box anything else");
-  if (!isAbsolute(discoveryDir)) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder>");
+  if (!isAbsolute(discoveryDir)) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's data folder>");
   if (list.some((m) => m.name === n)) throw new HubOpError("exists", `machine "${n}" is already in this hub`);
   if (list.length >= MAX_MACHINES) throw new HubOpError("refused", `a hub holds at most ${MAX_MACHINES} machines`);
   return [...list, { name: n, kind: "local", discoveryDir }];
@@ -327,11 +329,11 @@ export function nextDelay(c: MachineConn): number {
   return c.state === "connected" ? MACHINE_POLL_MS : BACKOFF_MS[Math.min(Math.max(0, c.attempt - 1), BACKOFF_MS.length - 1)]!;
 }
 
-/** The newest discovery file in `dir` whose engine answers the nonce handshake. The handshake asks
- *  /api/health for the nonce only; no token goes to a port that has not proven itself. Files in a
- *  machine's folder belong to that engine: they are never pruned from here. */
+/** The newest discovery file of the data folder `dir` whose engine answers the nonce handshake. The
+ *  handshake asks /api/health for the nonce only; no token goes to a port that has not proven itself. A
+ *  machine's files belong to its engine: they are never pruned from here. */
 export async function findVerifiedEngine(dir: string, fetchImpl: typeof fetch = fetch): Promise<EngineDiscovery | null> {
-  for (const { discovery } of listDiscoveries(dir)) if (await verifyDiscovery(discovery, fetchImpl)) return discovery;
+  for (const { discovery } of listDiscoveries(discoveryDir({ LUCID_DATA_ROOT: dir }))) if (await verifyDiscovery(discovery, fetchImpl)) return discovery;
   return null;
 }
 
@@ -701,7 +703,7 @@ export class MachineSet {
         this.addSpokes();
         return { added: SPOKES_MACHINE, kind: "spokes", state: this.state(SPOKES_MACHINE) };
       }
-      if (flag !== "--dir" || value === undefined || extra.length) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's discovery folder> | machine add spokes");
+      if (flag !== "--dir" || value === undefined || extra.length) throw new HubOpError("usage", "machine add <name> --dir <absolute path of that engine's data folder> | machine add spokes");
       const spec = this.add(name ?? "", value);
       return { added: spec.name, discoveryDir: spec.discoveryDir, state: this.state(spec.name) };
     }

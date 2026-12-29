@@ -13,23 +13,18 @@
 //! - A request without the UI token, which the engine refuses or lets in with a token of its own.
 //! - When the settings cannot be read, or the default workspace does not exist yet: the engine makes it.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use hyper::body::Bytes;
 use lucid_base::origin_guard::token_valid;
 use lucid_jobs::goal_memory::GoalStore;
 use lucid_jobs::report_store::{BriefStore, Shelf};
 use lucid_session::util::js_num as number;
-use lucid_settings::sender::Reader;
-use lucid_settings::settings::Settings;
-use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use serde_json::Value;
 
-use crate::log::log;
+use crate::workspace::{Workspace, settings_file};
 
-/// The variable that names the settings file (`settingsFile` in `desktop/settings_store.ts`).
-const SETTINGS_FILE: &str = "LUCID_GUI_SETTINGS_FILE";
 /// The largest body of a brief's archive, restore or delete that is read here. A larger one goes on unread.
 pub(crate) const CHANGE_MAX: u64 = 64 * 1024;
 
@@ -48,16 +43,15 @@ pub struct Config {
 }
 
 impl Config {
-    /// The settings file is `LUCID_GUI_SETTINGS_FILE` from `env`, or `~/.omp/lucid-gui.json`.
+    /// The settings file is the one [`settings_file`] gives for `env`, which reads a variable that is not UTF-8 as
+    /// [`OsString::to_string_lossy`](std::ffi::OsStr::to_string_lossy) does.
     pub fn new(
         home: PathBuf,
         folder: PathBuf,
         env: impl Fn(&str) -> Option<String>,
         ui_token: String,
     ) -> Self {
-        let settings = env(SETTINGS_FILE)
-            .filter(|f| !f.is_empty())
-            .map_or_else(|| home.join(".omp").join("lucid-gui.json"), PathBuf::from);
+        let settings = settings_file(&home, &folder, |name| env(name).map(OsString::from));
         Self {
             home,
             folder,
@@ -115,7 +109,7 @@ pub(crate) struct Asked<'a> {
 pub struct Reports {
     config: Config,
     briefs: BriefStore,
-    settings: Mutex<Option<Reader>>,
+    workspace: Workspace,
 }
 
 impl Reports {
@@ -123,8 +117,12 @@ impl Reports {
     pub fn new(config: Config) -> Self {
         Self {
             briefs: BriefStore::under_home(&config.home),
+            workspace: Workspace::new(
+                config.home.clone(),
+                config.folder.clone(),
+                config.settings.clone(),
+            ),
             config,
-            settings: Mutex::default(),
         }
     }
 
@@ -161,7 +159,7 @@ impl Reports {
             Shelf::Active
         };
         if asked.path == "/api/reports" {
-            return self.workspace().map_or(Plan::Pass, |workspace| {
+            return self.workspace.existing().map_or(Plan::Pass, |workspace| {
                 Plan::Answer(Read::List {
                     workspace,
                     shelf: wanted,
@@ -172,7 +170,7 @@ impl Reports {
         let workspace = if kind.as_deref() == Some("brief") {
             None
         } else {
-            match self.workspace() {
+            match self.workspace.existing() {
                 Some(w) => Some(w),
                 None => return Plan::Pass,
             }
@@ -183,43 +181,6 @@ impl Reports {
             shelf: wanted,
             workspace,
         })
-    }
-
-    /// `currentWorkspace()`: the workspace in the settings when it exists, else the default one. `None` when the
-    /// settings cannot be read or the default workspace still has to be made.
-    fn workspace(&self) -> Option<PathBuf> {
-        let settings = self.settings()?;
-        let named = settings.values.get("workspace").and_then(Value::as_str);
-        if let Some(w) = named.filter(|w| !w.is_empty() && Path::new(w).exists()) {
-            return Some(PathBuf::from(w));
-        }
-        // `defaultWorkspace()`.
-        if self.config.folder.join(".git").exists() {
-            return Some(self.config.folder.clone());
-        }
-        let default = self
-            .config
-            .home
-            .join(".omp")
-            .join("lucid-workspaces")
-            .join("default");
-        default.exists().then_some(default)
-    }
-
-    /// `load()`, or `None` when the settings cannot be read.
-    fn settings(&self) -> Option<Settings> {
-        let mut reader = self.settings.lock().expect("lock poisoned");
-        if reader.is_none() {
-            let note = Arc::new(|line: &str| log(format_args!("reports: the settings: {line}")));
-            match Reader::open(&self.config.settings, Arc::new(NoSecrets), note) {
-                Ok(r) => *reader = Some(r),
-                Err(e) => {
-                    log(format_args!("reports: the settings cannot be read: {e}"));
-                    return None;
-                }
-            }
-        }
-        reader.as_ref()?.load().ok()
     }
 
     /// The answer to a read. Blocks.
@@ -336,27 +297,6 @@ fn js_string(v: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// The workspace is no secret: the settings are read without the vault.
-struct NoSecrets;
-
-impl Vault for NoSecrets {
-    fn read(&self) -> Result<std::collections::BTreeMap<String, Secret>, VaultError> {
-        Ok(std::collections::BTreeMap::new())
-    }
-
-    fn write(&self, _: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
-    }
-
-    fn update(&self, _: &mut VaultChange<'_>) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
     }
 }
 

@@ -14,7 +14,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The largest brief that is read or listed. A longer file is an error, not a truncated brief.
 pub const MAX_BRIEF_BYTES: u64 = 8 * 1024 * 1024;
@@ -260,6 +260,19 @@ pub(crate) fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
     if src == dst {
         return fs::symlink_metadata(src).map(drop);
     }
+    // One step, so the file never has two names. macOS can go on resolving the old one of two names after its
+    // removal, when something looks it up at that moment (a listing), and then refuses the move back.
+    #[cfg(unix)]
+    if !fs::symlink_metadata(src)?.is_dir() {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE) {
+            // A filesystem without this call.
+            Err(e)
+                if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {}
+            moved => return Ok(moved?),
+        }
+    }
     rename_new_with(src, dst, |from, to| fs::hard_link(from, to))
 }
 
@@ -304,10 +317,19 @@ pub(crate) fn read_bounded(path: &Path) -> io::Result<(String, SystemTime)> {
     Ok((markdown, meta.modified()?))
 }
 
+/// Node's `mtimeMs`: the whole seconds, rounded down, times 1000 plus the nanoseconds after them divided by a million.
 pub(crate) fn epoch_ms(t: SystemTime) -> f64 {
+    let whole = |secs| Duration::from_secs(secs).as_secs_f64() * 1e3;
+    let part = |nanos| f64::from(nanos) / 1e6;
     match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs_f64() * 1e3,
-        Err(e) => -e.duration().as_secs_f64() * 1e3,
+        Ok(d) => whole(d.as_secs()) + part(d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            match d.subsec_nanos() {
+                0 => -whole(d.as_secs()),
+                nanos => part(1_000_000_000 - nanos) - whole(d.as_secs().saturating_add(1)),
+            }
+        }
     }
 }
 

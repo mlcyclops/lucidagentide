@@ -162,6 +162,18 @@ impl OldEngine for DataFolder {
             }
         }
         let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
+        // The engine of a front door that was killed ends a moment after it, and holds the lock of its port until then
+        // (`takeGroups`). With the front door's lock here, such an engine is nobody's.
+        let engine = format!("engine-{}", self.public_port);
+        match group_lock(&self.folder, &engine, Duration::ZERO) {
+            Ok(Some(_free)) => {}
+            Ok(None) => return old("an earlier LUCID engine still uses"),
+            Err(e) => {
+                let folder = self.folder.display();
+                let why = format!("the data folder {folder} cannot be locked ({e})");
+                return Some(InTheWay::Unusable(why));
+            }
+        }
         let note = match std::fs::read(self.note()) {
             Ok(note) => note,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
@@ -230,7 +242,7 @@ impl OldEngine for DataFolder {
     }
 }
 
-/// The data folder as the engine finds it (`discoveryDir`, `desktop/engine_discovery.ts`).
+/// The data folder as the engine finds it (`engineDataDir`, `desktop/engine_discovery.ts`).
 pub fn data_folder() -> Option<PathBuf> {
     let named = std::env::var_os("LUCID_DATA_ROOT").filter(|v| !v.is_empty());
     named

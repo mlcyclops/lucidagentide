@@ -44,7 +44,7 @@ export const HERD_HELP =
   "lucid herd main prompt <text> [--wait]   prompt Main as typed (refused agent_blocked while it waits on you)\n" +
   "  a parked ask (Main's or a lane's) is answered in the IDE, never in Herd: no key or verb answers it\n" +
   "lucid herd session list | open <id> [--as main|lane]   open as Main is refused busy while Main works\n" +
-  "lucid herd machine list | add <name> --dir <discovery folder> | remove <name>   other engines on this box\n" +
+  "lucid herd machine list | add <name> --dir <data folder> | remove <name>   other engines on this box\n" +
   "  agent verbs take <machine>/<lane>; agent spawn|list take --machine <name>\n" +
   "lucid herd machine add spokes            the Remote Spokes hub's spokes and their tasks (no SSH)\n" +
   "  agent spawn --machine spokes --spoke <node> --text <text> [--name <n>] [--model <m>]   start a task\n" +
