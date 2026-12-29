@@ -59,7 +59,7 @@ async function boot(tag: string, port: number): Promise<Engine> {
   const proc = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...env, PORT: String(port) }, stdout: "ignore", stderr: "ignore" });
   let engine = null;
   for (let i = 0; i < 300 && !engine; i++) {
-    const found = await findEngine({ LUCID_DATA_ROOT: dataRoot });
+    const found = await findEngine({ LUCID_DATA_ROOT: dataRoot }, home);
     if (found && (port === 0 || found.port === port)) engine = found;
     else await sleep(200);
   }

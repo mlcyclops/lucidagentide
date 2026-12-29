@@ -60,11 +60,11 @@ const eventsFile = join(home, ".omp", "lucid-events.ndjson");
 const events = () => existsSync(eventsFile) ? readFileSync(eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>) : [];
 
 try {
-  let engine = await findEngine({ LUCID_DATA_ROOT: dataRoot });
+  let engine = await findEngine({ LUCID_DATA_ROOT: dataRoot }, home);
   const deadline = Date.now() + 60_000;
   while (!engine && Date.now() < deadline) {
     await Bun.sleep(250);
-    engine = await findEngine({ LUCID_DATA_ROOT: dataRoot });
+    engine = await findEngine({ LUCID_DATA_ROOT: dataRoot }, home);
   }
   assert(engine !== null, `the real engine is up on 127.0.0.1:${port} (discovery + ADR-0305 handshake)`);
   const ui = engine!.token;
