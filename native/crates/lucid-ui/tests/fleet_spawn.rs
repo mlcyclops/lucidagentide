@@ -415,6 +415,7 @@ fn spawn_esc_closes_and_x_closes() {
     assert!(h.query_by_label("The folder this agent works in").is_none());
 }
 
+/// The form over [`MIXED`], its settings set by `tune`.
 fn mixed(tune: impl FnOnce(&mut FakeEngine)) -> Harness<'static, State> {
     harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
         e.config = MIXED;

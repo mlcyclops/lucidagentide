@@ -3896,7 +3896,13 @@ fn resume<H: FolderHost>(host: &H, j: &FolderJournal, places: &Places) -> Option
     let there = by_copy && look(&stage).ok()? != There::Nothing;
     // A path that cannot be resolved is refused below too, but that is "cannot tell".
     resolved_key(to).ok()?;
-    let bad = unsafe_folder(to, places);
+    // The new folder is judged as the user named it while that name still leads there, as it was when
+    // the change began: on macOS `/tmp/app` is the user's, and `/private/tmp/app` written out is not.
+    let named = j
+        .typed_to
+        .as_deref()
+        .filter(|typed| resolved_key(typed).ok() == resolved_key(to).ok());
+    let bad = unsafe_folder(named.unwrap_or(to), places);
     let there = if !there {
         Stage::Nothing
     } else if bad.is_some() || !is_ours(&stage, j.id.as_deref()).ok()? {

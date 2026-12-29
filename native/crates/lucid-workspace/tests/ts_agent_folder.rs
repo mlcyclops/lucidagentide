@@ -2001,6 +2001,61 @@ fn char_agent_folder_recovery_leaves_a_stage_beside_an_owned_folder_alone() {
     assert_eq!(host.seen().journal, None);
 }
 
+/// As with macOS's `/tmp`: the name is allowed, and the path it leads to is not when written out.
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_recovery_judges_the_new_folder_as_the_user_named_it() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let real = join(&r, "var/home/me");
+    fs::create_dir_all(&real).unwrap();
+    link(&join(&r, "var/home"), &join(&r, "home"));
+    let typed = join(&r, "home/me");
+    let places = Places {
+        rules: PathRules::HOST,
+        home: typed.clone(),
+        temp: join(&r, "no-temp"),
+        clones: join(&typed, ".omp/lucid-workspaces"),
+        protect: vec![typed.clone(), join(&r, "var")],
+    };
+    put(&real, "new/AGENTS.md", "x");
+    let (old, new) = (join(&typed, "old"), join(&typed, "new"));
+    let mut j = journal(
+        &join(&real, "old"),
+        &join(&real, "new"),
+        FolderMode::Move,
+        JournalPhase::Renaming,
+    );
+    // Without the name, and with a name that leads elsewhere, the real path is what is judged.
+    put(&r, "elsewhere/AGENTS.md", "x");
+    for typed_to in [None, Some(join(&r, "elsewhere"))] {
+        j.typed_to = typed_to;
+        let host = Fake {
+            places: Some(places.clone()),
+            ..Fake::default()
+        }
+        .main_in(&old)
+        .journal(j.clone());
+        matches(restart(&host).map(|a| a.done), "left as it is");
+        assert_eq!(
+            host.seen().settings.workspace.as_deref(),
+            Some(old.as_str())
+        );
+    }
+    j.typed = Some(old.clone());
+    j.typed_to = Some(new.clone());
+    let host = Fake {
+        places: Some(places),
+        ..Fake::default()
+    }
+    .main_in(&old)
+    .journal(j);
+    matches(restart(&host).map(|a| a.done), "was finished");
+    let seen = host.seen();
+    assert_eq!(seen.settings.workspace.as_deref(), Some(new.as_str()));
+    assert_eq!(seen.journal, None);
+}
+
 // ── desktop/agent_folder_paths.test.ts ────────────────────────────────────
 
 #[cfg(unix)]

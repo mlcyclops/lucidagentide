@@ -249,7 +249,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 ### agent_folder (desktop/agent_folder.ts, desktop/real_path.ts; ADR-0806, ADR-0852)
 
 - `agent_folder.test.ts`: the tests of `rekeySessions` (`desktop/sessions.ts`) and `relocateLaneLedger` (`desktop/timeline.ts`) belong to modules that are not ported; the host trait takes both. The other tests have `ts_agent_folder_` counterparts, or the ones in the table below. `agent_folder_paths.test.ts`: `ts_agent_folder_paths_` or the table below.
-- `char_` tests: 23, and 47 in `tests/agent_folder_steps.rs`; 3 unit tests in the module. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
+- `char_` tests: 27, and 47 in `tests/agent_folder_steps.rs`; 3 unit tests in the module. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
 - API: `FolderChanges::{run, progress, cancel}`, `recover_folder_change`, the `FolderHost` and `FolderJob` traits (everything outside the folder: lanes, Main, settings, jobs, sessions, ledger, journal, audit), `check_folder_change`, `unsafe_folder` with `Places`, the path helpers, `agent_files`, `rewrite_agent_files`, `tree_diff`, the journal functions. `CLONE_ROOT` is a constant here (`desktop/workspace.ts` is not ported).
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
 - **Whoever implements `FolderHost`**:
@@ -405,7 +405,7 @@ Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run o
 ### clone_token (the token rules of desktop/workspace.ts; ADR-0846)
 
 - `clone_token.test` files of ADR-0846: `ts_workspace_token_host_`, `ts_workspace_host_decision_`, `ts_workspace_clone_redirect_`, `ts_saved_token_host_`, `ts_clone_token_round3_`; the tests of `workspace.test.ts` about tokens: `ts_workspace_`. Differential: 1000 `patHost`, 1000 chosen tokens, 300 clone commands, 80 stderr texts (`tests/diff_clone_token.rs`).
-- `char_` tests: 3.
+- `char_` tests: 5.
 - API: `typed_clone_token`, `general_token_host`, `host_token_for_url`, `saved_token_note`, `resolve_clone_token`, `check_clone_address`, `clone_token`, `clone_command`, `git_saw_redirect`, `follow_same_origin`, `redact`, `clone_error_hint`.
 - **Whoever ports the clone**: see the module doc. `follow_same_origin` takes the HTTP request as a function; it must not follow redirects itself.
 - The clone runner of `desktop/workspace.ts` is not ported, so the tests that run a clone assert on the command and on real git against local servers; `an address without .git is tried again by git with .git` belongs to the runner.
