@@ -1580,11 +1580,17 @@ impl ChatArea {
             // The previous session may come back first ([`Self::unstage_waiting`]).
             && !crate::shell::signals::restoring(ui.ctx())
             && !self.composer.is_paused()
+            // One that still waits for its commands goes first.
+            && !self.composer.awaits_engine()
         {
-            // Later ones are ordinary staged prompts: they follow at the end of this turn.
-            if let Some(next) = self.take_waiting().into_iter().next() {
+            let mut waiting = self.take_waiting().into_iter();
+            if let Some(next) = waiting.next() {
                 self.staged.retain(|q| !Arc::ptr_eq(q, &next));
                 self.send_item(&next, ctx, now);
+            }
+            // With a turn under way the others follow at its end; one that came back started none.
+            if !self.transcript.is_running() {
+                self.waits_for_engine = waiting.collect();
             }
         }
     }
@@ -1677,6 +1683,8 @@ impl ChatArea {
     fn hold_staged(&mut self) {
         self.moves += 1;
         self.from_before.clone_from(&self.staged);
+        // Nor does one that waited for the engine go out by itself.
+        self.waits_for_engine.clear();
     }
 
     fn queue_act(&mut self, act: QueueAct, ui: &Ui, ctx: &AreaCtx<'_>) {

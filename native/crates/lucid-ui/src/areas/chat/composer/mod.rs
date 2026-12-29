@@ -527,6 +527,11 @@ impl Composer {
         }
     }
 
+    /// A prompt in the field waits for the engine's answers ([`Self::prepare`]).
+    pub(in super::super) fn awaits_engine(&self) -> bool {
+        self.slash.as_ref().is_some_and(Slash::is_waiting)
+    }
+
     /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).
     pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
         let text = self.text.trim();
