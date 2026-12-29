@@ -409,6 +409,11 @@ demo-P-RUNTIME-PY.1: ## P-RUNTIME-PY.1 (ADR-0548): the bundled CPython moves to 
 	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
 	cd desktop && $(BUN) run build/fetch-runtimes.ts
 
+.PHONY: demo-P-RUNTIME-PY.3
+demo-P-RUNTIME-PY.3: ## P-RUNTIME-PY.3 (ADR-R008): python-build-standalone 20261215 (3.15.3, Unicode 17.0.0); fetch-runtimes refuses a CPython with another Unicode version than the scanner's
+	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
+	cd desktop && $(BUN) run build/fetch-runtimes.ts
+
 .PHONY: demo-P-RUNTIME-PY.2
 demo-P-RUNTIME-PY.2: ## P-RUNTIME-PY.2 (ADR-0730): python-build-standalone 20261201 (3.12.16, OpenSSL 3.5.10); a 20261026 tree is refused by PY_OPENSSL_MIN 3.5.10
 	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts

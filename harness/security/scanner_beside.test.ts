@@ -36,7 +36,7 @@ const finding = { type: "private-use-area", codepoint: "U+E000", index: 0, sever
 for await (const line of console) {
   if (!line) continue; // Bun gives one at the end of the input
   const { id, text } = JSON.parse(line);
-  const reply = (findings) => console.log(JSON.stringify({ id, findings, scanner_version: "0.2.0" }));
+  const reply = (findings) => console.log(JSON.stringify({ id, findings, scanner_version: "0.3.0" }));
   if (mode === "exit") process.exit(3);
   if (mode === "hang") continue;
   if (mode === "flood-lines") { reply([]); await flood(JSON.stringify({ id: "x", findings: [], scanner_version: "0" }) + "\\n"); }
@@ -50,7 +50,7 @@ for await (const line of console) {
   if (mode === "wrong-index") { reply([{ type: "zero-width", codepoint: "U+200B", index: 7, severity: "high", name: "ZERO WIDTH SPACE" }]); continue; }
   if (mode === "garbage") { console.log("{not json"); continue; }
   if (mode === "error-reply") { console.log(JSON.stringify({ id, error: "scan-failed: panic" })); continue; }
-  console.log(JSON.stringify({ id, findings: mode === "extra" ? [finding] : [], scanner_version: "0.2.0" }));
+  console.log(JSON.stringify({ id, findings: mode === "extra" ? [finding] : [], scanner_version: "0.3.0" }));
 }
 `;
 
@@ -116,7 +116,7 @@ const started = (): { pid: number; cwd: string } => JSON.parse(readFileSync(join
 
 /** Ask a beside scanner directly, with a Python reply made here. */
 function ask(beside: ScannerBeside, text: string, findings: unknown = [], id = "s1", python = { program: join(dir, "no-python"), dir }): void {
-  const answer = Promise.resolve({ id, findings, scanner_version: "0.2.0" } as never);
+  const answer = Promise.resolve({ id, findings, scanner_version: "0.3.0" } as never);
   beside.observe(id, `${JSON.stringify({ id, text, policy: {} })}\n`, text, answer, python);
 }
 
@@ -415,7 +415,7 @@ describe("the setting", () => {
     client.start();
     try {
       await client.scan("benign");
-      expect(await line).toContain("lucid-scanner 0.1.0 scanner 0.2.0 unicode 15.0.0");
+      expect(await line).toContain("lucid-scanner 0.1.0 scanner 0.3.0 unicode 17.0.0");
     } finally {
       client.stop();
       spy.mockRestore();
@@ -435,6 +435,6 @@ test.skipIf(!built)("the built Rust scanner agrees through the client", async ()
     await client.scan("done");
     expect(rec.of("difference")).toEqual([]);
     expect(rec.of("unavailable")).toEqual([]);
-    expect(rec.of("versions")[0]!.rust).toContain("unicode 15.0.0");
+    expect(rec.of("versions")[0]!.rust).toContain("unicode 17.0.0");
   });
 });

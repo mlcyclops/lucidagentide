@@ -22,10 +22,17 @@ export function compareDotted(a: string, b: string): number {
   return 0;
 }
 
-/** The probe prints `{"python": "3.12.16", "openssl": "OpenSSL 3.5.9 29 Sep 2026"}`. Returns null when the
- *  interpreter is `pyVersion` with OpenSSL at or above `opensslMin`, otherwise the reason to stop the build.
+/** The Unicode version both scanners use: UNICODE_VERSION of scanner-sidecar/unicode_data.py. */
+export function scannerUnicodeVersion(unicodeDataPy: string): string {
+  const version = /^UNICODE_VERSION = "(\d+\.\d+\.\d+)"$/m.exec(unicodeDataPy)?.[1];
+  if (!version) throw new Error("scanner-sidecar/unicode_data.py sets no UNICODE_VERSION");
+  return version;
+}
+
+/** The probe prints `{"python": "3.15.3", "openssl": "OpenSSL 3.5.10 1 Dec 2026", "unicode": "17.0.0"}`. Returns
+ *  null when the interpreter is `pyVersion` with that Unicode version and OpenSSL at or above `opensslMin`, otherwise the reason to stop the build.
  *  Output it cannot read (LibreSSL, a 1.1.1 letter release, a pre-release CPython, no JSON) is a refusal. */
-export function checkBundledPython(probeOutput: string, pyVersion: string, opensslMin: string): string | null {
+export function checkBundledPython(probeOutput: string, pyVersion: string, opensslMin: string, unicode: string): string | null {
   let raw: unknown;
   try {
     raw = JSON.parse(probeOutput.trim());
@@ -38,6 +45,8 @@ export function checkBundledPython(probeOutput: string, pyVersion: string, opens
   if (python !== pyVersion) {
     return `the bundled tree is CPython ${python}, but PY_VERSION is ${pyVersion}; delete desktop/runtimes/python-* and fetch again`;
   }
+  const found = raw && typeof raw === "object" && "unicode" in raw ? raw.unicode : null;
+  if (found !== unicode) return `CPython ${python} has Unicode ${JSON.stringify(found)}, but the scanner uses ${unicode}; move PY_TAG and scanner-sidecar/gen_rust.py together`;
   const m = typeof ssl === "string" ? /^OpenSSL (\d+\.\d+\.\d+) /.exec(ssl) : null;
   if (!m?.[1]) return `unreadable OpenSSL version ${JSON.stringify(ssl)}`;
   if (compareDotted(m[1], opensslMin) < 0) {

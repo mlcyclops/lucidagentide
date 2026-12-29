@@ -116,7 +116,7 @@ export class LaneRuntime {
    *  bundledPython looks in the same places). */
   #pythonRels(): string[] {
     return this.#platform === "win32" ? [join(this.#pythonDir, "python.exe")]
-      : ["python3", "python3.12", "python"].map((n) => join(this.#pythonDir, "bin", n));
+      : ["python3", "python3.15", "python"].map((n) => join(this.#pythonDir, "bin", n));
   }
 
   /** Under `repo/bin` only the holder and the AppContainer helper (P-SANDBOX.21, a contained held lane runs under

@@ -91,7 +91,7 @@ else bad(`expected to be running on arm64, got ${ARCH} - was this launched with 
 // --- 1) every bundled native runtime is an aarch64 ELF that EXECUTES ----------------------------------
 console.log("\n1) bundled runtimes are aarch64 and execute");
 const pyDir = join(runtimes, `python-${PLAT}-${ARCH}`);
-const py = [join(pyDir, "bin", "python3"), join(pyDir, "bin", "python3.12"), join(pyDir, "bin", "python")]
+const py = [join(pyDir, "bin", "python3"), join(pyDir, "bin", "python3.15"), join(pyDir, "bin", "python")]
   .find((p) => existsSync(p));
 const bins: Array<{ label: string; path: string | undefined; version: string[] }> = [
   { label: "bun", path: join(runtimes, `bun-${PLAT}-${ARCH}`), version: ["--version"] },

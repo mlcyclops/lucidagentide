@@ -2,6 +2,7 @@
 name = "scanner-sidecar"
 version = "0.0.0"
 description = "Pure Unicode prompt-injection scanner. The ONLY Python in the harness (CLAUDE.md invariant #2). Stateless: text in -> findings out. No network, no I/O beyond stdin/stdout NDJSON."
+# The app and the tests use 3.15 (.python-version). 3.11 to 3.14 give the same findings (unicode_data.py).
 requires-python = ">=3.11"
 # Runtime deps must stay ZERO-network and minimal. stdlib unicodedata covers the
 # Increment 0 / P2.1 baseline. Homoglyph/confusables (P2.1) may add a pinned,
