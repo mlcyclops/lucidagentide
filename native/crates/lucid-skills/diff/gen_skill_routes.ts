@@ -3,15 +3,16 @@
 
 // Differential cases for the `skills` routes: generated skill folders, answered by the TypeScript modules with
 // omp's real discovery and the real scanner. tests/skill_routes_diff.rs replays every call on the Rust routes.
+// The overrides and Skill Studio draft routes are only in desktop/dev.ts, so a booted engine answers those.
 //
 // From the repo root, after `bun install`:
 //   bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out.json]
 // Defaults: 100 folders into tests/fixtures/skill_routes.json.
 //
 // Each case is one a fresh install reaches: inputs where the Rust routes answer differently on purpose are
-// covered by the Rust tests instead.
+// covered by the Rust tests instead, but a draft the port refuses carries the answer the port is to give.
 
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -21,6 +22,7 @@ import { DEFAULT_POLICY, scanAndDecide } from "../../../../harness/security/gate
 import { ScannerClient } from "../../../../harness/security/scanner_client.ts";
 import * as shopping from "../../../../desktop/shopping_skills.ts";
 import * as publish from "../../../../desktop/skill_publish.ts";
+import { buildSkillMd, type SkillCandidate } from "../../../../desktop/skill_studio.ts";
 import * as data from "../../../../desktop/skills_data.ts";
 import { importSkill, stopSkillScanner } from "../../../../desktop/skills_import.ts";
 import * as registry from "../../../../desktop/skills_registry.ts";
@@ -102,6 +104,135 @@ function tree(dir: string): Record<string, string> {
   };
   try { walk(dir); } catch { /* not installed */ }
   return out;
+}
+
+interface EngineCall {
+  route: "overrides" | "draft";
+  companion?: boolean;
+  /** The switches file before the call; null when there is none. */
+  stored?: string | null;
+  send?: string;
+  status: number;
+  reply: string;
+  /** The SKILL.md a draft wrote, hashed. */
+  file?: string;
+  /** Set where the port answers differently on purpose: its data, and the SKILL.md `slug` then has there. */
+  port?: { data: { ok: boolean; name: string; reason: string }; slug: string; file: string | null };
+}
+
+interface Engine {
+  /** The engine's working folder. */
+  cwd: string;
+  request(method: string, path: string, body?: string): Promise<{ status: number; reply: string }>;
+  stop(): Promise<void>;
+}
+
+/** desktop/dev.ts, booted in a folder of its own under `base`. */
+async function boot(base: string, companion: boolean): Promise<Engine> {
+  const cwd = join(base, "engine");
+  mkdirSync(cwd, { recursive: true });
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = probe.port!;
+  probe.stop(true);
+  const token = randomBytes(32).toString("hex");
+  const log = join(base, "engine.log");
+  const server = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {
+    cwd,
+    env: { ...process.env, PORT: String(port), LUCID_MAIN_TOKEN: token, LUCID_DATA_ROOT: join(base, "data"), ...(companion ? { LUCID_COMPANION: "1" } : {}) },
+    stdout: Bun.file(log), stderr: Bun.file(log),
+  });
+  const request = async (method: string, path: string, body?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, body, headers: { "x-lucid-token": token, "content-type": "application/json" } });
+    return { status: r.status, reply: await r.text() };
+  };
+  const stop = async () => { server.kill(); await server.exited; };
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline && server.exitCode === null) {
+    try { if ((await request("GET", "/api/health")).status === 200) return { cwd, request, stop }; } catch { /* not listening yet */ }
+    await Bun.sleep(100); // a booting server: no event to await
+  }
+  await stop();
+  throw new Error(`the engine did not boot:\n${readFileSync(log, "utf8").slice(-2000)}`);
+}
+
+interface Draft {
+  send: string;
+  /** Why the port refuses what the original saves. */
+  refused?: "exists" | "invalid";
+}
+
+/** The draft bodies sent: what the route refuses, what buildSkillMd reshapes, and what the gate blocks. */
+function drafts(w: number): Draft[] {
+  const c = (name: string, description: string, body: string) => ({ candidate: { name, description, body } });
+  const again = JSON.stringify(c(`draft-${w}-notes`, "again", "second"));
+  const lines = JSON.stringify(c(`draft-${w}-lines\nand more`, "two lines", "body"));
+  const bodies: unknown[] = [
+    c(`draft-${w}-notes`, '  Does\tone\n thing "well" \\ always \u00a0\u2028\ufeff', "# Steps\n\n1. do it\n\n"),
+    c(`draft-${w}-front`, "its own frontmatter", "---\nname: other\ndescription: x\n---\n\nBody é 🦀\n---\nmore\n"),
+    c(`draft-${w}-crlf`, "crlf", "---\r\nname: other\r\n---\r\n  \r\nBody\r\n"),
+    c(`draft-${w}-open`, "u\u0085x", "---\n---\nnot closed\u0085"),
+    c(`Draft ${w} "Odd"_Name!`, "", ""),
+    c("", `draft-${w} nameless`, "body"),
+    c(`../../draft-${w}-up/..`, "a path", "body"),
+    c(`draft-${w}-long-${"a".repeat(46)}-tail`, "long", "body"),
+    c(`draft-${w}-hidden`, "hidden", "zero\u200bwidth\n"),
+    c(`draft-${w}-bidi`, "bi\u202edi", "body"),
+    {}, { candidate: null }, { candidate: "draft" }, { candidate: [] }, { candidate: { name: "a", description: "b" } },
+    { candidate: { name: 1, description: "b", body: "c" } }, [], 5, null,
+  ];
+  return [
+    ...[...bodies.map((b) => JSON.stringify(b)), "not json", ""].map((send) => ({ send })),
+    { send: again, refused: "exists" },
+    { send: lines, refused: "invalid" },
+  ];
+}
+
+/** The calls only dev.ts answers. */
+async function engineCalls(base: string, w: number, rnd: () => number, decide: (content: string) => Promise<unknown>): Promise<EngineCall[]> {
+  const calls: EngineCall[] = [];
+  const switches = join(base, "home", ".omp", "lucid-skill-enabled.json");
+  const some = () => JSON.stringify(Object.fromEntries(shopping.BUILTIN_SKILLS.filter(() => rnd() < 0.7).map((n) => [`builtin:${n}`, rnd() < 0.3]).reverse()));
+  const overrides = async (engine: Engine, companion: boolean, stored: string | null, method = "GET") => {
+    if (stored === null) rmSync(switches, { force: true });
+    else writeFileSync(switches, stored);
+    calls.push({ route: "overrides", companion, stored, ...(await engine.request(method, "/api/skills/overrides")) });
+  };
+
+  const engine = await boot(base, true);
+  try {
+    for (const stored of [null, some(), some(), some(), '{"other":1}', "{", "[]", '{"builtin:lucid-sketch":"no"}']) await overrides(engine, true, stored);
+    await overrides(engine, true, some(), "POST");
+    const saved = new Map<string, string>();
+    for (const { send, refused } of drafts(w)) {
+      let candidate: SkillCandidate | undefined;
+      try { candidate = JSON.parse(send)?.candidate; } catch { /* the engine answers it */ }
+      if (candidate && [candidate.name, candidate.description, candidate.body].every((f) => typeof f === "string")) await decide(buildSkillMd(candidate));
+      const answer = await engine.request("POST", "/api/skill-studio/draft", send);
+      const data = JSON.parse(answer.reply).data as { ok: boolean; name: string } | undefined;
+      let file: string | undefined;
+      if (data?.ok) {
+        // The original imports into the engine's own folder; the port into the workspace. Same bytes.
+        const written = Object.entries(tree(engine.cwd)).filter(([path]) => path.endsWith(`/${data.name}/SKILL.md`));
+        if (written.length !== 1) throw new Error(`draft ${data.name}: ${written.length} files written`);
+        file = written[0]![1];
+      }
+      let port: EngineCall["port"];
+      if (refused) {
+        if (!data?.ok) throw new Error(`the original refuses ${send} too`);
+        const reason = refused === "exists" ? `a skill named "${data.name}" already exists; remove it or rename the draft` : "invalid candidate";
+        port = { data: { ok: false, name: refused === "exists" ? data.name : "", reason }, slug: data.name, file: saved.get(data.name) ?? null };
+      } else if (data?.ok) saved.set(data.name, file!);
+      calls.push({ route: "draft", send, ...answer, ...(file ? { file } : {}), ...(port ? { port } : {}) });
+    }
+  } finally {
+    await engine.stop();
+  }
+
+  if (w === 0) {
+    const alone = await boot(base, false);
+    try { await overrides(alone, false, null); } finally { await alone.stop(); }
+  }
+  return calls;
 }
 
 // ── one workspace, in a process of its own, spawned with its HOME: omp and the modules read it at import ──
@@ -237,11 +368,13 @@ async function child(w: number, count: number, out: string): Promise<void> {
     call("install", { artifact }, result, result.installed ? tree(join(ws, ".omp", "skills", name)) : undefined);
   }
 
+  const engine = await engineCalls(base, w, rnd, decide);
+
   // Paths differ between the two runs: name them.
   const places: [string, string][] = [[base, "$BASE"], [REPO, "$REPO"]];
   const named = (v: unknown) => places.reduce((s, [from, to]) => s.replaceAll(JSON.stringify(from).slice(1, -1), to), JSON.stringify(v));
   // The port writes a comma where the reserved-name message has a long dash.
-  writeFileSync(out, named({ spec, keys, first, second, calls, gate }).replaceAll(" \u2014 choose another", ", choose another"));
+  writeFileSync(out, named({ spec, keys, first, second, calls, engine, gate }).replaceAll(" \u2014 choose another", ", choose another"));
   scanner.stop();
   stopSkillScanner();
   data.stopSkillDirScanner();
@@ -279,7 +412,7 @@ async function main(): Promise<void> {
     rmSync(base, { recursive: true, force: true });
   }
   writeFileSync(out, JSON.stringify({ workspaces }) + "\n");
-  console.log(`${count} skill folders, ${workspaces.reduce((n, w) => n + w.calls.length, 0)} calls -> ${out}`);
+  console.log(`${count} skill folders, ${workspaces.reduce((n, w) => n + w.calls.length + w.engine.length, 0)} calls -> ${out}`);
 }
 
 if (process.env.LUCID_DIFF_BASE) await child(Number(process.env.LUCID_DIFF_W), Number(process.env.LUCID_DIFF_COUNT), process.env.LUCID_DIFF_OUT!);
