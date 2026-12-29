@@ -12,9 +12,10 @@
 mod actions;
 pub mod activate;
 mod agents;
-pub(crate) use agents::{Purpose, purpose_of};
+pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 mod allowed;
 pub mod builder;
+mod card_models;
 mod dock;
 mod headroom;
 mod lane;
@@ -34,7 +35,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::Ui;
+use lucid_ui_kit::look::reduced_motion;
 
+use super::providers::ModelsRefreshed;
+use super::settings::security::perf_tier::{PerfTier, tier_of};
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
@@ -78,12 +82,14 @@ struct Fleet {
     automations: shots::automations::Automations,
     /// The Jobs sheet (scheduled jobs that wake a lane).
     jobs: sched::JobsSheet,
-    /// The Agent Builder, opened from the header.
-    builder: builder::Builder,
+    /// The More menu's Agent Builder row was picked: the shell opens its side panel.
+    builder_asked: bool,
     /// The New agent form.
     spawn: spawn::SpawnForm,
     /// The settings that decide which models the form and the cards offer.
     policy: policy::PolicyReads,
+    /// The models a card can change to.
+    card_models: card_models::CardModels,
     /// The card and header actions.
     acts: actions::Actions,
     /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
@@ -195,6 +201,9 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if event.get::<ModelsRefreshed>().is_some() {
+            self.fleet.card_models.reread();
+        }
         if event.get::<ShowDock>().is_some() {
             dock::show(&mut self.fleet);
         }
@@ -242,8 +251,9 @@ impl Area for FleetArea {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
-            // Lockdown may have changed there.
+            // Lockdown and the providers may have changed there.
             self.fleet.policy.reset();
+            self.fleet.card_models.reread();
         }
         self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
@@ -252,21 +262,20 @@ impl Area for FleetArea {
             self.fleet.policy.reset();
         }
         self.fleet.policy.pump(now, ctx);
+        self.fleet.card_models.pump(now, ctx, &self.fleet.policy);
         if self.fleet.spawn.pump(now, ctx, &self.fleet.policy) {
             self.fleet.status_at = None;
         }
         if let Some(st) = &self.fleet.last {
-            self.fleet.lanes.poll(ctx, &st.lanes, now);
+            self.fleet.lanes.poll(ctx, st, now);
             if self.fleet.lanes.take_wake() {
                 self.fleet.status_at = None;
             }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
+        self.fleet.spinups.calm =
+            reduced_motion(ui.ctx()) || tier_of(ctx.prefs()) == PerfTier::Minimal;
         ui.ctx().request_repaint_after(POLL);
-        if self.fleet.builder.is_open() {
-            self.fleet.builder.ui(ui, ctx);
-            return;
-        }
         if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
             self.review
                 .prune(st.lanes.iter().map(|l| l.id.as_str()), ctx);
@@ -287,6 +296,9 @@ impl Area for FleetArea {
         crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx);
+        if std::mem::take(&mut self.fleet.builder_asked) {
+            ctx.open(AreaId::AgentBuilder);
+        }
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
         if shots::take_open_preview(ui.ctx()).is_some() {
             ctx.open(super::AreaId::Preview);

@@ -6,8 +6,13 @@
 //! the frame-time governor. The battery and reduced-motion sampler is the host's job.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use super::gpu_probe::GpuClass;
+use crate::areas::UiPrefs;
+
+/// The preference the performance mode is kept under.
+const PERF_KEY: &str = "lucid.perfMode";
 
 /// A render tier, weakest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -137,6 +142,23 @@ pub fn resolve_tier(mode: PerfMode, s: &PerfSignals) -> PerfTier {
     } else {
         PerfTier::Full
     }
+}
+
+/// The active tier under the performance mode kept in `prefs`. Of the machine signals only the cores are known here.
+pub(crate) fn tier_of(prefs: &dyn UiPrefs) -> PerfTier {
+    static CORES: LazyLock<Option<f64>> = LazyLock::new(|| {
+        let n = std::thread::available_parallelism().ok()?;
+        u32::try_from(n.get()).ok().map(f64::from)
+    });
+    resolve_tier(
+        normalize_perf_mode(prefs.get(PERF_KEY).as_deref()),
+        &PerfSignals {
+            power: Power::Ac,
+            cores: *CORES,
+            reduced_motion: false,
+            gpu: None,
+        },
+    )
 }
 
 /// Frames ignored after a mount (ms).

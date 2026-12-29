@@ -158,10 +158,12 @@ export function applySettings(s: object, changes: readonly SettingsChange[]): vo
   }
 }
 
-/** The changes the file does not hold yet, or the first one whose setting has a third value. */
+/** The changes the file does not hold yet, or the first one whose setting has a third value. A change to an entry of a
+ *  setting that is there and is no map (a list, a text, null) has a third value: the file is left as it is. */
 export function openChanges(file: object, changes: readonly SettingsChange[]): { open: SettingsChange[]; other?: SettingsChange } {
-  const open = changes.filter((c) => !sameJson(settingAt(file, c.path), c.to) || (c.path.length === 2 && "from" in c && sameJson(c.from, c.to)));
-  return { open, other: open.find((c) => !sameJson(settingAt(file, c.path), c.from)) };
+  const noMap = (c: SettingsChange): boolean => c.path.length === 2 && Object.hasOwn(file, c.path[0]!) && !isObj(own(file, c.path[0]!));
+  const open = changes.filter((c) => noMap(c) || !sameJson(settingAt(file, c.path), c.to) || (c.path.length === 2 && "from" in c && sameJson(c.from, c.to)));
+  return { open, other: open.find((c) => noMap(c) || !sameJson(settingAt(file, c.path), c.from)) };
 }
 
 const MAX_MESSAGE = 4 * 1024 * 1024;

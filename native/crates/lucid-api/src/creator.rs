@@ -2797,7 +2797,7 @@ pub struct DriftCallView {
     pub payload: Value,
     /// Images.
     pub images: Vec<DriftImageView>,
-    /// The activity entry recorded for this call. Optional here: the TS gate does not check it.
+    /// The activity entry recorded for this call. Optional here.
     #[serde(default)]
     pub entry: Option<DriftActivityView>,
 }
@@ -2931,7 +2931,7 @@ pub struct CadArtifactView {
     pub id: String,
     /// File name.
     pub name: String,
-    /// Kind. Optional here: the TS gate does not check it.
+    /// Kind. Optional here.
     #[serde(default)]
     pub kind: String,
     /// Size.
@@ -3055,7 +3055,7 @@ pub struct DesignStateAck {
     pub saved_at: f64,
     /// Newest queued op batch.
     pub latest_seq: f64,
-    /// Batches dropped. Optional here: the TS gate does not check it.
+    /// Batches dropped. Optional here.
     #[serde(default)]
     pub dropped: f64,
 }

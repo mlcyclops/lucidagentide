@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { check, closure, compareFiles, compareRoutes, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
+import { check, closure, compareFiles, compareGuards, compareRoutes, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
 
 const repo = join(import.meta.dir, "..");
 const made: string[] = [];
@@ -60,6 +60,15 @@ describe("the repository", () => {
 });
 
 describe("reading routes", () => {
+  test("a switch over constants in a handler", () => {
+    const { routes, problems } = read({
+      "desktop/dev.ts": serve("  const r = await handle(req, p); if (r) return r;", 'import { handle } from "./h.ts";'),
+      "desktop/h.ts": 'export const A = "/internal/a";\nexport async function handle(req: Request, path: string): Promise<Response | null> {\n  switch (path) { case A: return x; case "/internal/b": return y; default: return null; }\n}',
+    });
+    expect(problems).toEqual([]);
+    expect([...routes.keys()]).toEqual(expect.arrayContaining(["ANY /internal/a", "ANY /internal/b"]));
+  });
+
   test("every form dev.ts and its handlers use", () => {
     const { routes, problems } = read({
       "desktop/dev.ts": serve(
@@ -193,6 +202,28 @@ describe("state files", () => {
       expect.stringContaining("desktop/old.ts: named in"),
       expect.stringContaining(`no engine module spells "old.json"`),
     ]);
+  });
+});
+
+describe("modules that write ask first", () => {
+  const files = [{ file: "omp:a.json", by: ["desktop/a.ts"] }];
+  const problems = (a: string, groups = [group("one", [], files), group("center", [], [{ file: "omp:c.json", by: ["desktop/c.ts"] }])], notAsking = {}): string[] => {
+    const root = engine({ "desktop/dev.ts": `import "./a.ts"; import "./c.ts";\n${serve("")}`, "desktop/a.ts": a, "desktop/c.ts": 'writeFileSync("c.json", d);' });
+    return compareGuards(table(groups), closure(root), notAsking);
+  };
+
+  test("a call for the module's own group will do, and the center need not ask", () => {
+    expect(problems('mustOwn("one"); writeFileSync("a.json", d);')).toEqual([]);
+    expect(problems('if (owns("one")) writeFileSync("a.json", d);')).toEqual([]);
+  });
+  test("none, one for another group, or a listed reason", () => {
+    expect(problems('writeFileSync("a.json", d);')).toEqual([expect.stringContaining('desktop/a.ts writes files of the group one and never calls mustOwn("one")')]);
+    expect(problems('mustOwn("center"); writeFileSync("a.json", d);')).toHaveLength(1);
+    expect(problems('writeFileSync("a.json", d);', undefined, { "desktop/a.ts": "why" })).toEqual([]);
+  });
+  test("a name the table does not have, or one that is computed", () => {
+    expect(problems('mustOwn("one"); mustOwn("two");')).toEqual([expect.stringContaining('"two") names no group')]);
+    expect(problems('mustOwn("one"); mustOwn(name);')).toEqual([expect.stringContaining("spelled out")]);
   });
 });
 

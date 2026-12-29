@@ -6,7 +6,7 @@
 // A real omp-ACP-backed chat/config singleton for the dev server. This is what
 // makes the browser build produce GENUINE model replies (not a simulation):
 // dev.ts exposes /api/chat, /api/config, etc. over it. It spawns
-// `omp acp -e harness/omp/security_extension.ts`, so the security gate is loaded
+// `omp acp` with the arguments of harness/launcher/omp_start.ts, so the security gate is loaded
 // on the chat path here too. The wire format was captured from a live omp turn
 // (DECISIONS ADR-0006).
 
@@ -23,7 +23,7 @@ import { IdleStop, ompWork, readCatalog, selected, type SessionReply, writeCatal
 import { APP_VERSION } from "./version.ts";
 import type { IncidentEvent, IncidentKind, IncidentOutcome } from "./incident_report.ts";
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts"; // P-FLEET.L14 (ADR-0337): one shared definition
-import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
+import { BUILD_POLICY, DELEGATION_POLICY } from "../harness/prompt/assembler.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): the workspace's scoped secrets
 import { vaultRedactEnv } from "./vault_env.ts"; // security review SECRET-INTAKE-AGENT-ENV-READBACK: names the redaction hook hides
@@ -38,6 +38,7 @@ import { learnFromTurn, recallPreamble } from "./personal.ts";
 import { buildUserTurnPreamble } from "./preamble.ts";
 import { flavorInfo, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
 import { creatorModePreamble } from "./creator_preamble.ts"; // CREATOR-0 (ADR-0284): Creator standing guidance
+import { MASTER_APPENDED_POLICY } from "./master_extensions.ts"; // P-TUI.1: the master policy, shared with `lucid tui`
 import { replyMedium, spokenReplyGuidance } from "../harness/voice/spoken_reply.ts"; // P-VOICE.5 (ADR-0248)
 import { ChatGate } from "./chat_gate.ts";
 import { completionPath } from "./util_conn.ts";
@@ -46,8 +47,10 @@ import { recordLatency } from "./latency_log.ts"; // P-EVAL.2 (ADR-0187): per-tu
 import { beginStepTurn, endStepTurn, noteStepEvent } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
-import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompSessionLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
+import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
+import { extensionLeftOut, partLabel, refusalIn } from "../harness/omp/protection_refusal.ts";
+import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, savedKeysReady, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
@@ -58,7 +61,9 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { START_ENV } from "../harness/omp/loaded_marks.ts";
+import { SessionStart } from "./session_start.ts";
 import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
 import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
@@ -81,12 +86,12 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
-import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
+import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
 import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
-import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
+import { addInterject, restartLine } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
 import { stopCallProcesses, workerProcesses } from "./call_pulse_proc.ts"; // P-LIVENESS.1
@@ -98,11 +103,10 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { execFileSync } from "node:child_process";
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
-import { type EgressChoice, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
+import { type EgressChoice, type EgressDecision, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
 import { withinCallBudget } from "./network_whitelist.ts";
 import { normalizePreviewPath, previewOpenPath, previewablePath } from "./preview_resolve.ts";
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts"; // P-AGENT.8.2: chat -> Agent Builder handoff
@@ -111,7 +115,10 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
+import { ASK_ALL_ARGS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -166,132 +173,34 @@ function egressTarget(tc: any): string | null {
   return m ? m[1]! : (String(tc?.title ?? "").trim() || null);
 }
 
-// P-GATE-PATH.1 (ADR-0356): every path below is resolved by repo_root.ts, NEVER from import.meta.dir.
-// These strings are handed to a SEPARATE omp process as `-e` arguments, and in a `bun build --compile`
-// engine `join(import.meta.dir, "..")` is Bun's VIRTUAL embedded root (observed live: `B:\~BUN`), so
-// every one of them named a file that exists in no filesystem and omp ran with no gate at all.
-//
-// The gate is `string | null` on purpose: null means this process cannot gate an omp child, and every
-// spawn site below REFUSES rather than dropping the `-e` (invariant 3, fail-closed). Absolutely every
-// other extension here stays optional and fail-soft, because none of them carries a security decision.
-const GATE = gatePath();
-// P-MCP-GATE.1 (ADR-0148): scans/withholds MCP tool RESULTS in-process (closes the ADR-0020 gap). Loaded
-// alongside the gate; source-scoped to MCP results (leaves local tools untouched).
-const MCP_RESULT_GATE = repoAsset("harness", "omp", "mcp_result_gate.ts");
-// AskSage gov-gateway provider extension, loaded alongside the gate (omp -e is
-// repeatable). No-op unless ASKSAGE_API_KEY is set in the spawn env. ADR-0007.
-const ASKSAGE = repoAsset("harness", "omp", "asksage_extension.ts");
-// P-AZURE-ENTRA.1 (ADR-0504): Azure OpenAI signed in with Microsoft Entra ID (managed identity or the
-// Azure CLI) instead of a key. No-op unless AZURE_OPENAI_AUTH_MODE names an Entra mode in the spawn env.
-const AZURE_ENTRA = repoAsset("harness", "omp", "azure_entra_extension.ts");
-// P-PREVIEW.3a (ADR-0096) — DRAFT: registers the agent-callable `preview_open` tool. Defensively wrapped so
-// a registration failure never breaks omp launch (see preview_extension.ts). Only added when the file exists.
-const PREVIEW_EXT = repoAsset("harness", "omp", "preview_extension.ts");
-const AGENT_BUILDER_EXT = repoAsset("harness", "omp", "agent_builder_extension.ts"); // P-AGENT.8.2: chat -> canvas handoff tool
-const SLASH_CMD_EXT = repoAsset("harness", "omp", "slash_command_extension.ts"); // P-CMD.1: slash_command_create tool
-// P-FLEET.L1: registers the read-tier `fleet_status` tool so the master agent's model can see the local
-// lane fleet (metadata only). Only added when the file exists - a missing extension never blocks omp launch.
-const FLEET_EXT = repoAsset("harness", "omp", "fleet_extension.ts");
-// P-SANDBOX.8: registers the `sandbox_grant_dir` tool so the agent can REQUEST standing access to a
-// user-named directory outside the AppContainer's grants. acp_config.yml forces the PROMPT; the dialog
-// below (askSandboxGrant) is the only path that parks an approval the loopback endpoint will honor.
-const SANDBOX_GRANT_EXT = repoAsset("harness", "omp", "sandbox_grant_extension.ts");
-// P-KG-SYM.1: registers the read-only `codegraph_query` tool. Added ONLY when the user opted in
-// (settings.codeGraphAgent) AND the file exists — so a bad/absent extension never blocks omp launch.
-const CODEGRAPH_EXT = repoAsset("harness", "omp", "codegraph_extension.ts");
-// ADR-0220: registers the read-only `knowledge_search` tool so ANY model can ground on the user's ingested
-// knowledge base (Obsidian/folders/chat history → compiled KB). Always added when present (self-describing when
-// empty); the non-AskSage RAG path, independent of the gov gateway.
-const KNOWLEDGE_EXT = repoAsset("harness", "omp", "knowledge_extension.ts");
-// P-CAP.1a (ADR-0589): registers the read-tier artifact_find / artifact_lookup / artifact_count /
-// artifact_slice tools, so a model searches a stored tool result in code instead of paging it into its
-// context. Loaded on the master AND on every lane (a small local lane model is who needs it most). It
-// registers tools only, no hooks; the MCP result gate in the same chain scans and fences what the tools
-// return for an external artifact. Only added when the file exists.
-const ARTIFACT_TOOLS_EXT = repoAsset("harness", "omp", "artifact_tools_extension.ts");
-// P-INTERJECT.1: delivers mid-turn operator interjections into tool results (loopback drain of the
-// dev server's interject store). Loaded on the master AND lane argv, AFTER the security/MCP gates so
-// its tool_result hook sees already-wrapped content and appends OUTSIDE the untrusted envelope.
-// Only added when the file exists - a missing extension never blocks omp launch.
-const INTERJECT_EXT = repoAsset("harness", "omp", "interject_extension.ts");
-// P-OWN.1: one checkout, known writers. checkin_extension registers checkin_peers / checkin_send (the
-// agent-to-agent channel, delivered as untrusted PEER notes by the interject drain above);
-// commit_gate_extension refuses a sweeping `git add -A` / `commit -a` while another session's edits are
-// uncommitted. Master AND lanes; AFTER the security gate (it is a coordination guard, never a substitute).
-const CHECKIN_EXT = repoAsset("harness", "omp", "checkin_extension.ts");
-const COMMIT_GATE_EXT = repoAsset("harness", "omp", "commit_gate_extension.ts");
-// P-BROWSER.1 (wave 2): the agent-controlled visible browser window's tools (browser_open /
-// browser_screenshot / browser_scroll / browser_close). MASTER ONLY - the window is a singleton and
-// lanes driving one shared window would fight over it (same rationale that keeps preview off lanes).
-// The extension self-skips when LUCID_BROWSER_URL is absent (no Electron main = no window executor).
-const BROWSER_EXT = repoAsset("harness", "omp", "browser_extension.ts");
-// P-SECRET-INTAKE.1 (ADR-0476): `request_secret` asks the USER for a secret through the LUCID dialog and
-// stores it in the engine vault; the model only ever gets {stored, ref, envName} or {stored:false, reason}.
-// MASTER ONLY: the dialog rides the master turn's event stream (requestSecretDialog), and only the master
-// spawn env carries its URL and master-only token (secret_routes.masterSecretRequestEnv). Self-skips
-// without them.
-const SECRET_INTAKE_EXT = repoAsset("harness", "omp", "secret_intake_extension.ts");
-// Security review SECRET-INTAKE-AGENT-ENV-READBACK: vault values are in the agent's own env (workspace
-// secrets, provider keys, credential env), so a `printenv` would hand them to the model. This tool_result
-// hook replaces each one (plain, JSON-escaped, base64, URL-encoded) with [vault:<NAME>]. The spawn env
-// names the variables (vault_env.vaultRedactEnv, names only). Master AND lanes, LAST of all extensions so
-// it rewrites what every gate and the interject drain produced. Self-skips without names.
-const VAULT_REDACT_EXT = repoAsset("harness", "omp", "vault_redact_extension.ts");
-// P-EVAL.4 (ADR-0318): reports the REAL tool name (+ pass/fail) of every tool call over a token'd
-// loopback URL, because omp's ACP tool_call update carries only a coarse `kind` and an intent-shadowed
-// title (ADR-0308) - so the chat's chips and the engineering report's per-tool breakdown had degraded to
-// "other". Observability only: it never blocks, so it is deliberately fail-SOFT (unlike the gate) and
-// self-skips when LUCID_TOOL_META_URL is absent.
-const TOOL_META_EXT = repoAsset("harness", "omp", "tool_meta_extension.ts");
-// P-JEV.2 (ADR-0377): reports EVERY typed judgment (question, answers, probabilities, which backend
-// answered, latency, error) over a token'd loopback URL, because omp records none of them and has no hook
-// for them: the extension wraps pi-ai's NativeJudge / TextJudge in-process. Observability only, fail-soft,
-// self-skips when LUCID_JUDGMENT_URL is absent.
-const JUDGMENT_EXT = repoAsset("harness", "omp", "judgment_extension.ts");
-// Design suite: design_read / design_apply / design_request let the agent read the Creator Design editor's
-// layer manifest and the user's traced hints, and QUEUE edits the renderer applies (requests need the user's
-// Allow). MASTER ONLY, like the browser tools: there is one editor. Self-skips when LUCID_DESIGN_OPS_URL is
-// absent, which is every non-Creator build (dev.ts sets the design URLs only in Creator builds).
-const DESIGN_EXT = repoAsset("harness", "omp", "design_extension.ts");
-// CREATOR-DRIFT: drift_status / drift_read / drift_apply / drift_export let the agent collaborate with the user in
-// CutWire Drift through the engine's /api/creator/drift/* routes (session, token, CUI gate, activity feed all live
-// in dev.ts). MASTER ONLY, like the Design suite: there is one editor. Self-skips when LUCID_DRIFT_CALL_URL is
-// absent, which is every non-Creator build.
-const DRIFT_EXT = repoAsset("harness", "omp", "drift_extension.ts");
-// CREATOR-OPENFILM (ADR-0457): openfilm_look / openfilm_render / openfilm_job run OpenFilm's look and render as
-// fixed-argv engine jobs through the /api/creator/openfilm/* routes (job ledger, artifact library, governor, CUI
-// gate all live in dev.ts). MASTER ONLY, like the Drift tools. Self-skips unless LUCID_OPENFILM_LOOK_URL,
-// LUCID_OPENFILM_RENDER_URL and LUCID_OPENFILM_JOB_URL are all set, which is every non-Creator build.
-const OPENFILM_EXT = repoAsset("harness", "omp", "openfilm_extension.ts");
-// CREATOR-IMG2THREEJS (ADR-0562): img2threejs_probe / _assess / _validate / _generate / _state, the pure TypeScript
-// port of img2threejs (image to procedural three.js) with its strict-quality, pass-lock and checklist gates. No
-// engine route: the tools are in-process and touch only files under the workspace. MASTER ONLY. Self-skips unless
-// LUCID_IMG2THREEJS=1, which dev.ts sets in Creator builds only.
-const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
-// P-HEALTH.3: a liveness beat while the model streams a tool call's arguments, which omp's ACP mapper never
-// forwards, so the stall watchdog stops reading a long write as a wedged session. Master AND lanes; each
-// beat names its omp session id, so the engine credits the right one. Fail-soft, self-skips when
-// LUCID_STREAM_BEAT_URL is absent.
-const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
-const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
-// P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
-// meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
-const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
-const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["-e", USAGE_CAPTURE_EXT] : [];
-// P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
-// can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
+// Which extensions a session has, and in which order, is harness/launcher/omp_start.ts (P-GATE.2, ADR-0853). P-GATE-PATH.1
+// (ADR-0356): their paths come from repo_root.ts, never from import.meta.dir, which is virtual in a compiled engine.
+// P-TASK.3/4 (ADR-0028): the settings overlay every ACP session of LUCID gets.
+/** How often the chat's omp says what it has open, at most (harness/omp/open_work_extension.ts, docs/parity/lean-start.md);
+ *  the engine waits three of these for its word. */
+const OPEN_WORK_REPORT_MS = 2_000;
+/** What omp's word may hold: the entries of `open`, and the sessions kept. A session's name needs no bound of its own:
+ *  only a name the engine gave out itself is taken up. */
+const OPEN_WORK_OPEN_MAX = 16;
+const OPEN_WORK_SESSIONS_MAX = 64;
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
+// P-TUI.1 (ADR-0868): the prompt-cache and compaction settings, split out of acp_config.yml so `lucid tui` loads the
+// same file; loaded right after ACP_CONFIG, so the merged settings are the ones acp_config.yml alone gave before.
+const CACHE_CONFIG = repoAsset("harness", "omp", "cache_config.yml");
+// P-TUI.1 (ADR-0868, Ruling 4): browser_open's every-mode ask, split out of acp_config.yml so `lucid tui` loads it with
+// the browser extension; loaded after CACHE_CONFIG, so the merged settings are the ones acp_config.yml alone gave before.
+const BROWSER_APPROVAL = repoAsset("harness", "omp", "browser_approval.yml");
 
-/** The `--config` overlays EVERY omp child gets (master, util, fleet lane): the static isolation overlay
+/** The settings overlays EVERY ACP omp child gets (master, util, fleet lane), in order: the static overlay
  *  (present-only, fail-open on a non-security knob: the gate still scans every call) and then the LUCID
  *  judgment overlay (P-JEV.1, ADR-0374), rewritten at each spawn from the stored choice + the LIVE lock state
  *  so a session spawned under AskSage lockdown is pinned to `llm` even if the user saved `typesafe` earlier.
  *  omp deep-merges later files over earlier ones. If the overlay cannot be written, refuse to spawn: with a
  *  saved TYPESAFE_API_KEY, omp's default `auto` would route judgments to api.typesafe.ai, which under
  *  lockdown is CUI backflow, so "could not pin" must never degrade to "unpinned". */
-async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<string[]> {
+async function ompConfigs(workspace: string = currentWorkspace()): Promise<string[]> {
   enforceOneActiveAccounts();
-  const args = existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : [];
+  const configs = [ACP_CONFIG, CACHE_CONFIG, BROWSER_APPROVAL].filter((c) => existsSync(c)); // ADR-0868: acp_config + its two split-outs, in order
   const overlay = judgmentOverlayFile();
   const plan = judgePlan();
   writeJudgmentOverlay(overlay, plan.chain); // throws -> the caller's spawn rejects, named
@@ -313,7 +222,7 @@ async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<st
   // global config.yml cannot reopen what lockdown or org policy closed. A write failure throws, like the others.
   const perCallFile = perCallModelOverlayFile();
   writePerCallModelOverlay(perCallFile, perCallModelView().effective);
-  return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile, "--config", await writeShoppingSkillsOverlay(workspace)];
+  return [...configs, overlay, roles, windowFile, perCallFile, await writeShoppingSkillsOverlay(workspace)];
 }
 
 /** P-ACCT.2 (ADR-0831): before any omp child starts (master, util, fleet lane; and at engine start, dev.ts),
@@ -503,6 +412,8 @@ async function agentEgressProxy(): Promise<SandboxProxy | undefined> {
 
 /** Where a contained omp's own files are: the repo it runs from, its bun, and the PATH it would get. */
 interface AgentRuntimeRoots {
+  /** The lane runtime copy that holds all of it, when it runs from one. */
+  copy?: string;
   repoRoot: string;
   bunBin: string | undefined;
   /** The spawn's environment (the engine's, or a held lane's mapped onto its runtime copy). */
@@ -512,7 +423,7 @@ interface AgentRuntimeRoots {
 /** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
  *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
 function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { userFolders?: string[] } {
-  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy, startFolder: startFolder() };
+  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy, startFolder: startFolder(), installRoots: installFolders(roots.repoRoot, roots.bunBin, roots.copy) };
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
   // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
@@ -555,6 +466,7 @@ async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok:
     const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
     if (!fits.ok) return fits;
   }
+  if (ctx.env) ctx = { ...ctx, env: Object.fromEntries(Object.entries(ctx.env).filter(([k]) => k !== START_ENV)) }; // new at each start: not part of the answer
   return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompHead, profileCaps, ctx]), () => backend.wrap([...ompHead, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
 }
 
@@ -578,7 +490,7 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   }
   const proxy = profileCaps.canNetwork ? await agentEgressProxy() : undefined;
   const roots: AgentRuntimeRoots = copy
-    ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
+    ? { copy, repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
     : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
   const argv = [spawn.cmd, ...spawn.args];
   const ctx = agentSandboxCtx(res, ompEntryOf(argv), cwd, proxy, roots);
@@ -645,23 +557,22 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
   } catch { return false; } // ENOENT / EPERM / EACCES: cannot run this one
 }
 
-/** P-FLEET.L1: the gated omp argv for a LOCAL LANE. Same fail-closed security gate (-e GATE, invariant 4)
- *  and MCP result gate as the master session, WITHOUT the renderer-coupled extension surfaces (preview /
- *  agent-builder / slash-command / fleet_status - a lane has no canvas, and a lane calling fleet_status
- *  would recurse). ONE source of truth for the gate path lives in this file, so a lane can never spawn
- *  ungated by path drift. */
+/** P-FLEET.L1: the gated omp argv for a LOCAL LANE. Same extensions that protect a session as the master (invariant 4),
+ *  WITHOUT the renderer-coupled ones (preview / agent-builder / slash-command / fleet_status - a lane has no canvas,
+ *  and a lane calling fleet_status would recurse). A missing protecting file REFUSES (sessionArgs throws):
+ *  FleetLaneManager.spawn turns this into a named refusal on the lane card. */
 export async function fleetLaneArgv(workspace: string = currentWorkspace(), running = false): Promise<{ cmd: string; args: string[] }> {
-  // P-GATE-PATH.1 (ADR-0356): no gate on disk means no gated lane. REFUSE, never spawn ungated:
-  // FleetLaneManager.spawn turns this into a named refusal on the lane card.
-  if (!GATE) throw new Error(gateRefusal());
   if (!running) await savedKeysReady(); // an agent that already runs has its keys; a slow keyring must not end it
-  const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : [];
-  const interjectArgs = existsSync(INTERJECT_EXT) ? ["-e", INTERJECT_EXT] : []; // P-INTERJECT.1: after the gates, see comment at INTERJECT_EXT
-  const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
-  const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
-  const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
-  return { cmd: argv[0]!, args: argv.slice(1) };
+  const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs(workspace) });
+  const [cmd, ...head] = ompSessionLaunch(ompBin(), workspace);
+  return { cmd: cmd!, args: [...head, "acp", ...session, ...ASK_ALL_ARGS, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
+}
+
+/** P-ASK.2 (ADR-0863): a lane's web search, by the rules of the main session's (`session/request_permission` below):
+ *  never from a CUI session under AskSage lockdown, else unasked when the user's settings allow web search. */
+export function laneWebSearch(sessionId: string | null): "allow" | "ask" | "block" {
+  if (cuiLocked(sessionId)) return "block";
+  return egressPosture().allowWebSearch ? "allow" : "ask";
 }
 
 /** P-INTERJECT.1: the per-child env overlay that routes mid-turn operator notes to ONE omp child.
@@ -767,6 +678,9 @@ function whenIdleOrAborted(gate: ChatGate, signal?: AbortSignal): Promise<void> 
   return promise;
 }
 
+/** ADR-R010: set only by the Rust app, which can show the old window beside its own. */
+const COMPANION_ON = process.env.LUCID_COMPANION === "1";
+
 export type ChatEvent =
   | { type: "turn-snapshot"; snapshot: TurnSnapshot }
   | { type: "token"; text: string }
@@ -825,10 +739,17 @@ export type ChatEvent =
   // typically an overloaded/oversubscribed gov model. The UI surfaces it + recommends a fallback model.
   // P-ACCT.2 (ADR-0831): `usageLimit` - the error is a provider usage limit (omp's matcher, on the FULL error).
   | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
+  | { type: "error"; message: string } // P-GATE.2 (ADR-0853): the session did not start; the message says why and how to repair it
   // P-HEALTH.1: the harness acted on this session BY ITSELF - it probed a silent turn with the canned
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
+  | { type: "permission-resolved"; id: string } // only beside the Rust app (LUCID_COMPANION): answered, in whichever window
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
+  // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
+  // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
+  // has no case for it.
+  | { type: "note"; text: string }
+  | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
@@ -875,11 +796,18 @@ class Backend {
   private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
-  /** The switch of a fresh session to the user's model, which session init does not wait for. Never rejects. */
-  private modelSet: Promise<unknown> | null = null;
-  /** The model that switch leads to; "" when none runs. Until it ends omp still reports its own default, which the user
-   *  never picked: the window, a new Fleet agent and the last-used model go by this one. */
-  private modelNext = "";
+  /** The switch of a fresh session to the user's model, which session init does not wait for, and the session it
+   *  belongs to: another session waits for none. `done` never rejects. */
+  private modelSet: { sid: string | null; done: Promise<unknown> } | null = null;
+  /** The session whose init (`sessioning`) has not started that switch yet. */
+  private settling: string | null = null;
+  /** The model that switch leads to, with its session. */
+  private modelNextOf: { sid: string | null; model: string } | null = null;
+  /** The model the switch of the open session leads to; "" when none runs. Until it ends omp still reports its own
+   *  default, which the user never picked: the window, a new Fleet agent and the last-used model go by this one. The
+   *  switch of another session says nothing about the open one. */
+  private get modelNext(): string { return this.modelNextOf?.sid === this.sessionId ? this.modelNextOf.model : ""; }
+  private set modelNext(model: string) { this.modelNextOf = model ? { sid: this.sessionId, model } : null; }
   /** How long a prompt waits for it. */
   modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -920,15 +848,33 @@ class Backend {
   private catalogStale = false;
   /** When omp gave the lists; null once it has given them in this run and nothing changed since. */
   private listsAt: number | null = 0;
+  /** Where omp is told to say what it has open, and the name of the omp that runs now. */
+  private openWorkUrl: (() => string) | null = null;
+  private openWorkSpawn = "";
+  private openWorkMs = OPEN_WORK_REPORT_MS;
+  /** When each session of the running omp spoke last, and when it last named something open and what. */
+  private readonly openWork = new Map<string, { at: number; openAt: number; open: string }>();
+  private openWorkHeard: (() => void) | null = null;
+  /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
+   *  agent that what the old one held is gone. */
+  private promptedIn: { acp: ACPClient; session: string } | null = null;
+  private restartWhy = "";
+  /** The conversation could not be opened again; the next prompt's stream says so once. */
+  private lostNote = "";
+  /** restart() let go of a session that had a prompt, and nobody has chosen a session since. */
+  private leftByRestart = false;
 
   /** Run omp only while it is needed. Called once, before the first request. */
-  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined }): void {
+  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined; openWorkUrl: () => string }): void {
     this.neededElsewhere = o.neededElsewhere;
+    this.openWorkUrl = o.openWorkUrl;
+    this.openWorkMs = Math.max(50, Math.min(OPEN_WORK_REPORT_MS, Math.floor(o.idleMs / 2))); // a short idle time is asked about as quickly
     this.idle = new IdleStop({
       idleMs: o.idleMs,
       runs: () => !!this.acp && !this.acp.isDead,
       busy: () => this.whyAwake(),
-      look: () => ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs),
+      look: async () => (await ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs)) ?? (await this.ompSaysOpen()),
+      stays: (why) => console.log(`[lean] omp stays: ${why}`),
       stop: () => this.fallAsleep(),
     });
     this.utilIdle = new IdleStop({
@@ -954,6 +900,50 @@ class Backend {
   /** Not to be stopped yet; one that sleeps is left asleep. */
   keepAwake(): void { this.idle?.used(); }
 
+  /** open_work_extension.ts in the omp that runs now says what `session` has open. Never a sign of use. */
+  noteOpenWork(r: { spawn: string; session: string; open: string[] }): boolean {
+    if (!this.idle || !r.spawn || r.spawn !== this.openWorkSpawn || !r.session) return false;
+    if (r.open.length > OPEN_WORK_OPEN_MAX) return false;
+    const now = performance.now();
+    const was = this.openWork.get(r.session);
+    if (!was) {
+      // A session is taken up only while it is the chat's, and only so many of them; one that has been silent for
+      // longer than any question looks back makes room.
+      if (r.session !== this.sessionId) return false;
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) for (const [id, said] of this.openWork) if (said.at < now - 6 * this.openWorkMs) this.openWork.delete(id);
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) return false;
+    }
+    const named = r.open.length > 0;
+    this.openWork.set(r.session, { at: now, openAt: named ? now : was?.openAt ?? -Infinity, open: named ? r.open[0]! : was?.open ?? "" });
+    if (r.session === this.sessionId) this.openWorkHeard?.();
+    return true;
+  }
+
+  /** omp's own word. Null only if the chat's session said after this question that it has nothing open, and no session
+   *  of this omp named something open in that time: a later empty answer does not take that back. No answer, an older
+   *  omp, an error: omp stays. */
+  private async ompSaysOpen(): Promise<string | null> {
+    const asked = performance.now();
+    const id = this.sessionId;
+    const wait = 3 * this.openWorkMs;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, wait);
+    this.openWorkHeard = resolve;
+    await promise;
+    clearTimeout(timer);
+    this.openWorkHeard = null;
+    const mine = id && id === this.sessionId ? this.openWork.get(id) : undefined;
+    if (!mine || mine.at < asked) return "omp did not say that nothing is open";
+    for (const said of this.openWork.values()) if (said.openAt >= asked - wait) return said.open;
+    return null;
+  }
+
+  /** The line for the agent, when the process that got the last prompt of this session is not the one that runs. */
+  private restartedLine(): string {
+    const was = this.promptedIn;
+    return was && was.session === this.sessionId && was.acp !== this.acp ? restartLine(this.restartWhy) : "";
+  }
+
   /** What speaks against stopping omp now, or null. */
   private whyAwake(): string | null {
     if (this.switchBlocker() || this.listener) return "a turn runs";
@@ -973,6 +963,7 @@ class Backend {
     this.starting = null;
     this.retired = old; // start() waits for its end
     void old.stop();
+    this.restartWhy = "after an idle time";
     console.log("[lean] omp was idle and is stopped until it is needed");
   }
 
@@ -1008,6 +999,7 @@ class Backend {
       this.asleep = null;
       this.sessionId = null;
       this.memoryRecallDelivered = false;
+      this.lostNote = "The earlier conversation could not be opened again after an idle time. This message starts a new chat session; the agent does not know what was said before.";
       this.recordRecovery("session-unrecoverable", "not-recovered",
         "LUCID tried to reopen the chat session after an idle time and the agent no longer has it. The next message starts a new chat session.",
         [{ at, what: "The agent process was started again after an idle time." }, { at: Date.now(), what: `The agent could not open the session (${errText(e)}).` }]);
@@ -1072,6 +1064,8 @@ class Backend {
   // THIS interactive turn only. NEVER persisted; cleared at every turn boundary. `execTurnAll` is the
   // compound-command equivalent (no single program to key on).
   private execTurnPrograms = new Set<string>();
+  /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
+  private readonly extensionsLeftOut = new Set<string>();
   private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
@@ -1275,23 +1269,27 @@ class Backend {
     try { this.gateDiag.push({ at: Date.now(), ...rec }); if (this.gateDiag.length > 200) this.gateDiag.shift(); } catch { /* never break the gate on a log */ }
   }
 
-  /** P-EXEC.2 (ADR-0110): answer omp's FORM elicitation — its per-tool "Approve/Deny" approval and
-   *  plan-mode approval. omp maps a `select` to a one-property schema `{ value: { enum: [...] } }`; we
-   *  accept the affirmative option (Approve/Allow/Yes/Proceed) because this elicitation is a redundant
-   *  INNER gate that only fires AFTER our authoritative `session/request_permission` gate already
-   *  allowed the call. A non-approval elicitation (a custom question with no affirmative option) gets no
-   *  synthesized answer — declined, matching the pre-capability behavior where such prompts returned no
-   *  value. Surfaced in the gate diagnostics (developer mode) for the Logs panel. */
-  // P-FLEET.L15 (ADR-0338): the option-reading and answer-building moved to `exec_policy` so fleet lanes
-  // share this EXACT logic instead of hand-rolling it. The lane's own version guessed both the options path
-  // and the response shape wrong and therefore denied every gated tool call. What stays here is the only
-  // part that is genuinely backend-specific: the developer-mode gate diagnostic.
-  private answerElicitation(params: unknown): ElicitationAnswer {
-    const opts = elicitationOptions(params);
-    const answer = elicitationAnswer(params);
-    const chosen = answer.action === "accept" ? answer.content?.value : null;
-    this.recordGateDiag({ kind: "elicitation", options: opts.slice(0, 8), decision: chosen ? `accept:${chosen}` : "decline" });
+  /** P-ASK.2 (ADR-0863): answer one of omp's forms. A tool approval goes through the same rules as
+   *  `session/request_permission` (`permit`), a plan approval to the user. Any other form is declined: LUCID has
+   *  no form dialog, and an answer nobody gave must not read as a yes. */
+  private async answerElicitation(params: unknown, permit: (params: unknown) => Promise<unknown>): Promise<ElicitationAnswer> {
+    const call = toolApproval(params);
+    const plan = call ? null : planApproval(params);
+    let answer: ElicitationAnswer = { action: "decline" };
+    if (call) answer = call.answer(await (RULED_TOOLS.has(call.tool) ? permit(call.request) : this.permitByMode(call.request, call.request.options)));
+    else if (plan && this.askActive && this.listener) answer = plan.answer(await this.askUser(plan.request, plan.request.options));
+    this.recordGateDiag({ kind: "elicitation", tool: call?.tool ?? (plan ? "plan" : ""), options: elicitationOptions(params).slice(0, 8), decision: answer.action });
     return answer;
+  }
+
+  /** A call no rule of LUCID's covers: Ask mode asks the user, Agent and Plan mode allow it. In Ask mode a turn
+   *  whose window is gone has nobody to ask, so the call is refused. */
+  private permitByMode(params: any, opts: any[]): Promise<any> {
+    if (this.permissionMode === "ask" && this.askActive) {
+      return this.listener ? this.askUser(params, opts) : Promise.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
+    return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
   }
 
   // Turn-lifecycle diagnostics (developer mode). Prints to the dev-server console so a hung long
@@ -1402,7 +1400,7 @@ class Backend {
         // P-TASK.2 (ADR-0028): append the byte-stable proactive-delegation policy to omp's system
         // prompt. omp owns the system prompt on the ACP path, so --append-system-prompt is how our
         // cached, stable layer-3 policy reaches the chat model (no volatile bytes → cache stays hot).
-        // The --config overlays (isolation + the P-JEV.1 judgment pin) come from ompConfigArgs() below.
+        // The settings overlays (P-JEV.1 judgment pin and the rest) come from ompConfigs() below.
         // P-LOC.1 (ADR-0031): thread the AI-LOC attribution context to the gate via env. The spawned
         // omp child inherits process.env, so the in-process gate tags each AI-authored edit with the
         // authoring model + the attribution identity + the edited workspace. Set BEFORE spawn (env is
@@ -1413,55 +1411,35 @@ class Backend {
         if (loadSettings().developerMode) process.env.LUCID_ASKSAGE_DEBUG = "1"; else delete process.env.LUCID_ASKSAGE_DEBUG;
         // ADR-0033: also append the build / anti-over-refusal policy so the chat model doesn't decline
         // a buildable task (e.g. "make a game/graphics/music in one HTML file") by mis-reading its scope.
-        const appendedPolicy = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}\n\n${PREVIEW_POLICY}\n\n${ENGAGEMENT_POLICY}\n\n${AGENT_BUILDER_POLICY}\n\n${SLASH_COMMAND_POLICY}\n\n${DATA_INTEGRATION_POLICY}\n\n${JEV_POLICY}`;
-        const previewArgs = existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []; // P-PREVIEW.3a (draft)
-        const codegraphArgs = loadSettings().codeGraphAgent && existsSync(CODEGRAPH_EXT) ? ["-e", CODEGRAPH_EXT] : []; // P-KG-SYM.1: opt-in
-        const agentBuilderArgs = existsSync(AGENT_BUILDER_EXT) ? ["-e", AGENT_BUILDER_EXT] : []; // P-AGENT.8.2: agent_builder_open
-        const slashCmdArgs = existsSync(SLASH_CMD_EXT) ? ["-e", SLASH_CMD_EXT] : []; // P-CMD.1: slash_command_create
-        const fleetArgs = existsSync(FLEET_EXT) ? ["-e", FLEET_EXT] : []; // P-FLEET.L1: fleet_status
-        const sandboxGrantArgs = existsSync(SANDBOX_GRANT_EXT) ? ["-e", SANDBOX_GRANT_EXT] : []; // P-SANDBOX.8: sandbox_grant_dir
-        const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : []; // P-MCP-GATE.1
-        const knowledgeArgs = existsSync(KNOWLEDGE_EXT) ? ["-e", KNOWLEDGE_EXT] : []; // ADR-0220: knowledge_search (non-AskSage RAG)
-        const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589): search a stored result in code
-        const interjectArgs = existsSync(INTERJECT_EXT) ? ["-e", INTERJECT_EXT] : []; // P-INTERJECT.1: after the gates, see comment at INTERJECT_EXT
-        const browserArgs = existsSync(BROWSER_EXT) ? ["-e", BROWSER_EXT] : []; // P-BROWSER.1: master-only, see BROWSER_EXT
-        const secretArgs = existsSync(SECRET_INTAKE_EXT) ? ["-e", SECRET_INTAKE_EXT] : []; // P-SECRET-INTAKE.1: master-only, see SECRET_INTAKE_EXT
-        const designArgs = existsSync(DESIGN_EXT) ? ["-e", DESIGN_EXT] : []; // Design suite: master-only, see DESIGN_EXT
-        const driftArgs = existsSync(DRIFT_EXT) ? ["-e", DRIFT_EXT] : []; // CREATOR-DRIFT: master-only, see DRIFT_EXT
-        const openfilmArgs = existsSync(OPENFILM_EXT) ? ["-e", OPENFILM_EXT] : []; // CREATOR-OPENFILM: master-only, see OPENFILM_EXT
-        const img2threejsArgs = existsSync(IMG2THREEJS_EXT) ? ["-e", IMG2THREEJS_EXT] : []; // CREATOR-IMG2THREEJS: master-only, see IMG2THREEJS_EXT
-        const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
-        // P-EVAL.4 (ADR-0318): last of the observability extensions. Loaded AFTER the gates so its hooks
-        // see the same calls the gates already ruled on, and it can never sit between a tool and its gate.
-        const toolMetaArgs = existsSync(TOOL_META_EXT) ? ["-e", TOOL_META_EXT] : [];
-        const judgmentArgs = existsSync(JUDGMENT_EXT) ? ["-e", JUDGMENT_EXT] : []; // P-JEV.2: judgment trace, see JUDGMENT_EXT
-        const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
+        const appendedPolicy = MASTER_APPENDED_POLICY; // P-TUI.1: one constant, shared with an engine-attached `lucid tui`
+        const chat = chatSession({ codeGraph: loadSettings().codeGraphAgent === true });
         // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. On Linux with
         // bwrap the whole omp process tree (bash/eval/python/pip children included) is namespaced; on
         // platforms without a backend this is the DISCLOSED passthrough - unless managed policy
         // requires isolation, in which case exec fail-closes (this.sandboxExecBlock) rather than runs
         // unisolated: the spawn still happens (chat/read tools stay useful) but every exec permission
         // is denied at the session/request_permission seam below.
-        // P-GATE-PATH.1 (ADR-0356): the gate is the one extension whose absence must STOP the spawn.
-        // Before this, a virtualized path was passed anyway, omp logged "Cannot find module" to its own
-        // log, and the session ran UNGATED while every surface reported healthy. start() rejects, so the
-        // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
-        if (!GATE) throw new Error(gateRefusal());
+        // P-GATE.2 (ADR-0853): a protecting extension that is not on disk stops the spawn (sessionArgs throws). start()
+        // rejects, so the user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompSessionLaunch(await ompBinAsync(), currentWorkspace()), "acp", ...sessionArgs({ ...chat, repo: resolvedRepo().root, configs: await ompConfigs() }), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         const wsCwd = currentWorkspace();
         const wsSecrets = workspaceSecretEnv(wsCwd);
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        this.openWork.clear();
+        this.openWorkSpawn = this.openWorkUrl ? crypto.randomUUID() : "";
+        const openWorkEnv: Record<string, string> = this.openWorkSpawn ? { LUCID_OPEN_WORK_URL: this.openWorkUrl!(), LUCID_OPEN_WORK_SPAWN: this.openWorkSpawn, LUCID_OPEN_WORK_MS: String(this.openWorkMs) } : {};
+        const starts = SessionStart.of(ompArgv);
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...openWorkEnv, ...starts?.env };
         const spawnPlan = await this.resolveSandboxPlan([ompArgv[0]!, ...inWorkspace(ompArgv.slice(1), wsCwd)], { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
         // shim, P-SANDBOX.17).
         const planSetsPath = Object.keys(spawnPlan.env).some((k) => k.toUpperCase() === "PATH");
         const gitEnv = process.platform === "win32" && !planSetsPath ? prependPathOverlay(process.env, gitCmdDir()) : {};
-        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, spawnPlan.contained ? { windowsHide: true } : {});
+        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, { starts, ...(spawnPlan.contained ? { windowsHide: true } : {}) });
         // P-SANDBOX.21 (ADR-0826 amendment 2): an MXC plan's request file (the session's tokens and vault credentials,
         // kept off the command line) is deleted once the agent has started.
         const requestFile = mxcRequestFileOf(spawnPlan.args);
@@ -1624,21 +1602,16 @@ class Backend {
             }
             case "usage_update": this.emit({ type: "usage", used: Number(u.used ?? 0), size: Number(u.size ?? 0), cost: Number(u.cost?.amount ?? 0) }); break;
             case "available_commands_update": this.commands = u.availableCommands ?? []; this.keepCatalog(); break;
-            case "config_option_update": if (u.configOptions) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
+            // Another session's options say nothing about the open one.
+            case "config_option_update": if (u.configOptions && notificationSessionId === this.sessionId) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
             case "current_mode_update": this.currentModeId = String(u.currentModeId ?? this.currentModeId); break;
           }
         };
         acp.onRequest = async (m, params) => {
           this.idle?.used();
-          // P-EXEC.2 (ADR-0110): omp (≥16.1) routes its per-tool "Approve/Deny" approval — and plan-mode
-          // approval — through an ACP FORM elicitation (`elicitation/create`), gated on the client
-          // advertising `elicitation.form`. This approval runs as an INNER wrapper, AFTER (and only if)
-          // our `session/request_permission` gate already allowed the call — so it is a redundant second
-          // gate. We advertise the capability (in `initialize`) and answer here: pick the affirmative
-          // option so an already-gated call proceeds. Without this omp's `select()` returned `undefined`,
-          // which its tool wrapper treats as "Tool call denied by user" — silently failing EVERY
-          // bash/eval/edit/delete call with no prompt (the exact "denied without being asked" bug).
-          if (m === "elicitation/create") return this.answerElicitation(params);
+          // P-ASK.2 (ADR-0863): omp sends `session/request_permission` for bash, deletes and moves only. Every
+          // other approval (eval, web search, the browser, a write, an MCP tool, a plan) comes as a form.
+          if (m === "elicitation/create") return this.answerElicitation(params, async (request) => acp.onRequest!("session/request_permission", request));
           if (m === "session/request_permission") {
             const opts: any[] = params?.options ?? [];
             const tc = params?.toolCall ?? params?.tool_call ?? {};
@@ -1670,7 +1643,7 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = !!cls.key && (execStore().denyPrograms ?? []).includes(cls.key);
+                const managedDenied = denies(execStore(), cls.key);
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).
@@ -1682,7 +1655,7 @@ class Backend {
               // P-GATE-DIAG.1: record WHY this exec call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "exec", tool: cls.key ?? toolName, tier: cls.tier, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, interactive, verdict, decision: verdict === "allow" ? "allow" : (verdict === "prompt" && interactive) ? "prompt" : "block(no-ui)" });
               if (verdict === "allow") return approveOpt();
-              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, isEvalTool ? "eval" : (cmd ?? toolName));
+              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, String(params?.detail ?? (isEvalTool ? "eval" : (cmd ?? toolName))));
               // P-ENT.2: an exec call blocked with no human to ask (unattended risky / catastrophic).
               emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // block: unattended risky, catastrophic, or no UI to ask
@@ -1710,8 +1683,7 @@ class Backend {
               // to the normal whitelist/approval posture. Never for a
               // web_search call: that goes to omp's public search providers whatever URL it carries.
               const isWebSearch = toolName.includes("web_search") || toolName.includes("web-search");
-              if (this.asksageLocked() && sessionMode(this.sessionId ?? "") === "cui" && !localFile
-                && (isWebSearch || !lockdownEgressExempt(target, enclaveHostSet(listLocalProviders(), managedAsksageOnly())))) {
+              if (!localFile && (isWebSearch ? cuiLocked(this.sessionId) : lockdownBlocks(target, this.sessionId))) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "block(asksage-lockdown-cui)" });
                 emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "egress-lockdown-cui", reason: `public web egress blocked: CUI session under AskSage lockdown · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } };
@@ -1730,17 +1702,7 @@ class Backend {
               const d = !localFile && !!target
                 ? egressDecisionDetailed(target, { project: currentWorkspace(), loop: inLoop })
                 : { verdict: "prompt" as const, via: "host" as const };
-              let standingAllow = d.verdict === "allow";
-              if (standingAllow && d.via === "whitelist" && inLoop && d.entry?.callBudget != null) {
-                const host = extractHost(target!) ?? target!;
-                const used = this.loopHostCalls.get(host) ?? 0;
-                if (!withinCallBudget(used, d.entry.callBudget)) {
-                  standingAllow = false; // budget exhausted this loop → no longer auto-allowed
-                  this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
-                } else {
-                  this.loopHostCalls.set(host, used + 1);
-                }
-              }
+              const standingAllow = this.standingEgress(d, target ?? "");
               // P-GATE-DIAG.1: record WHY this egress call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: standingAllow ? "allow(standing)" : (this.askActive && this.listener) ? "prompt" : "block(no-ui)" });
               if (standingAllow) {
@@ -1753,16 +1715,14 @@ class Backend {
               emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `blocked (no UI to ask) · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // no UI to ask → block the egress
             }
-            // Ask mode (and only inside a live chat turn): hand the decision to the user.
-            if (this.permissionMode === "ask" && this.askActive && this.listener) return this.askUser(params, opts);
-            // Agent / Plan: auto-approve.
-            const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
-            return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
+            return this.permitByMode(params, opts);
           }
           return {};
         };
         acp.onStderr = (chunk) => {
           for (const line of chunk.split("\n")) {
+            const absent = extensionLeftOut(line); // P-GATE.2 (ADR-0853)
+            if (absent) { this.extensionsLeftOut.add(absent.name); console.error(`[extensions] ${absent.name} did not load and is left out: ${absent.reason}`); continue; }
             // P-ASKSAGE.1 (ADR-0059): capture AskSage call diagnostics into the ring + echo to the dev
             // server console for terminal visibility. Best-effort parse — a malformed line is ignored.
             const di = line.indexOf("[ASKSAGE_DIAG]");
@@ -1834,7 +1794,11 @@ class Backend {
 
   private async ensureSession(): Promise<void> {
     await this.start();
-    if (this.sessionId) return;
+    if (this.sessionId) {
+      // The init of this very session still runs and has not started its switch (modelSet): a prompt waits for that.
+      if (this.settling === this.sessionId) await this.sessioning?.catch(() => {});
+      return;
+    }
     // Dedupe: getConfig() races ensureSession against a timeout, so several callers can pile up while a
     // slow session/new is in flight. Share ONE init so we never spawn duplicate sessions; if session/new
     // hangs, `sessioning` stays pending and later callers await the same promise (getConfig still returns
@@ -1845,7 +1809,7 @@ class Backend {
         // omp's hardcoded default into the store the moment omp reports it, which would erase the real value.
         const remembered = lastModel();
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
-        this.sessionId = s?.sessionId ?? s?.id ?? null;
+        this.sessionId = this.settling = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
@@ -1857,23 +1821,29 @@ class Backend {
         // (never awaited): a slow/hung model switch must NOT block session init - which getConfig()/loadConfig()
         // lean on - else the picker freezes on "updating...". prompt() waits for it instead (modelReady), and its
         // clamp before every turn is the authoritative fail-closed guarantee.
-        if (this.asksageLocked()) this.modelSet = this.enforceModelPolicy().catch(() => ({ ok: false }));
+        const sid = this.sessionId;
+        let set: Promise<unknown>;
+        if (this.asksageLocked()) set = this.enforceModelPolicy().catch(() => ({ ok: false }));
         // P-MODEL.1 (ADR-0250): otherwise never leave the fresh session on omp's hardcoded Opus default -
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
-        else this.modelSet = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
-        const sid = this.sessionId;
-        this.modelSet = this.modelSet!.finally(() => { if (this.sessionId === sid) { this.modelNext = ""; this.syncModelEnv(); } });
-      })().finally(() => { this.sessioning = null; });
+        else set = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
+        this.modelSet = { sid, done: set.finally(() => {
+          if (this.modelNextOf?.sid === sid) this.modelNextOf = null;
+          if (this.sessionId === sid) this.syncModelEnv();
+        }) };
+      })().finally(() => { this.sessioning = null; this.settling = null; });
     }
     await this.sessioning;
   }
 
   /** The fresh session has the user's model. Until then omp would answer with its own default. */
   private async modelReady(): Promise<void> {
+    const set = this.modelSet;
+    if (!set || set.sid !== this.sessionId) return; // no switch, or the switch of a session that is no longer the open one
     const late = Promise.withResolvers<"late">();
     const timer = setTimeout(() => late.resolve("late"), this.modelWaitMs);
-    const done = await Promise.race([this.modelSet, late.promise]);
+    const done = await Promise.race([set.done, late.promise]);
     clearTimeout(timer);
     if (done === "late") throw new Error("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.");
   }
@@ -2016,11 +1986,11 @@ class Backend {
     this.emit({
       type: "permission", id,
       tool: String(tc.kind ?? tc.title ?? params?.tool ?? "tool"),
-      detail: String(tc.title ?? tc.rawInput?.command ?? ""),
+      detail: String(params?.detail ?? tc.title ?? tc.rawInput?.command ?? ""),
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {
-      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
+      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
       const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), Backend.PERM_MS); // fail-closed
       this.permPending.set(id, (optionId) => settle(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }));
     });
@@ -2041,7 +2011,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     return new Promise((resolve) => {
-      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
+      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
       // P-ENT.4 (ADR-0069): audit the fail-closed TIMEOUT block too (was silent).
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${gateDenyReason(null, true)} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2059,6 +2029,45 @@ class Backend {
         settle(approve());
       });
     });
+  }
+  /** P-NETWL.3 (ADR-0106): whether `d` allows the call without asking. In a goal loop a whitelist entry may carry a
+   *  call budget; once its host has used it up the entry no longer allows on its own. */
+  private standingEgress(d: Pick<EgressDecision, "verdict" | "via" | "entry">, target: string): boolean {
+    if (d.verdict !== "allow") return false;
+    if (d.via !== "whitelist" || !this.goalActive || d.entry?.callBudget == null) return true;
+    const host = extractHost(target) ?? target;
+    const used = this.loopHostCalls.get(host) ?? 0;
+    if (!withinCallBudget(used, d.entry.callBudget)) {
+      this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
+      return false;
+    }
+    this.loopHostCalls.set(host, used + 1);
+    return true;
+  }
+
+  private readonly webReads = new WebReads();
+  /** P-EGRESS.3 (ADR-0864): the omp process of the main session, or one of its sub-agents, wants to open web addresses
+   *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
+   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
+  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+    const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
+    const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
+    const rule = (t: WebTarget): WebRule => {
+      const r = webReadRule(t, mine ? this.sessionId : null, { project: currentWorkspace(), loop: this.goalActive });
+      if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
+      if (r.verdict !== "allow") return r;
+      if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
+      diag(t, "allow(standing)");
+      return r;
+    };
+    return this.webReads.decide(targets, rule, async (t) => {
+      const person = mine && this.askActive && !!this.listener;
+      diag(t, person ? "prompt" : "block(no-ui)");
+      if (!person) { audit(`blocked (no UI to ask): ${t.url}`, "medium"); return false; }
+      const allow = { optionId: "allow", kind: "allow_once" };
+      const reply = await this.askEgress({ toolCall: { kind: tool } }, [allow, { optionId: "reject", kind: "reject_once" }], t.url);
+      return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
+    }, signal);
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
    *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
@@ -2110,7 +2119,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : cancelled;
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : cancelled;
     const { promise, resolve } = Promise.withResolvers<unknown>();
-    const settle = (o: unknown) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
+    const settle = (o: unknown) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
     // Fail-closed TIMEOUT is a real deny — audited like the egress/exec dialogs (P-ENT.4).
     const t = setTimeout(() => {
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${gateDenyReason(null, true)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2145,7 +2154,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     return new Promise((resolve) => {
-      const settle = (o: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
+      const settle = (o: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
       // P-ENT.4 (ADR-0069): a fail-closed TIMEOUT is a real block — audit it too (it used to settle silently,
       // so a denial could happen with no SecurityEvent — the "why did I get a deny with no record?" gap).
       const t = setTimeout(() => {
@@ -2175,7 +2184,10 @@ class Backend {
   async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
-    const r: any = await this.acp!.request("session/set_config_option", { sessionId: this.sessionId, configId, value }).catch(() => null);
+    const sid = this.sessionId;
+    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch(() => null);
+    // A late answer for a session that is no longer the open one says nothing about the open one.
+    if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
     return this.configOptions;
@@ -2285,6 +2297,8 @@ class Backend {
     // switchBlocker(), so this never widens a plain switch into a work-canceling path (#390).
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
+    this.leftByRestart = false;
+    this.lostNote = ""; // it was about the session that is left
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2292,8 +2306,10 @@ class Backend {
     await this.releaseOtherSession(this.acp!, id);
     this.replaying = true;
     try {
-      await this.acp!.request("session/load", { sessionId: id, cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }).catch(() => {});
-      this.sessionId = id;
+      // A session that may not start (a protecting extension did not load) is not resumed: the next prompt opens a new
+      // one and gets the reason (ADR-0853). Any other load failure keeps the id.
+      const refused = await this.acp!.request("session/load", { sessionId: id, cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }).then(() => false, (e) => refusalIn(errText(e)) !== null);
+      this.sessionId = refused ? null : id;
     } finally {
       this.replaying = false;
     }
@@ -2302,6 +2318,8 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
+    this.leftByRestart = false;
+    this.lostNote = "";
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }
@@ -2319,6 +2337,7 @@ class Backend {
     if (!options?.preserveTurn) this.clearTurnRecovery();
     // Detach before stopping so the exit handler knows this death was deliberate (no "[recover]" line).
     const old = this.acp;
+    if (!options?.preserveTurn && this.sessionId && this.promptedIn?.session === this.sessionId) this.leftByRestart = true;
     this.acp = null;
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
@@ -2360,6 +2379,7 @@ class Backend {
     turn.attach(onEventRaw, options?.signal);
     const onEvent = (e: ChatEvent) => turn.emit(e);
     let lockBlocked = false; // ADR-0217: the turn was refused because AskSage lockdown couldn't be satisfied
+    let notStarted: string | null = null; // ADR-0853: the session was refused before it could run a tool
     let slow: Timer | undefined;
     // P-PROGRESS.1: the progress view goes to the window every PROGRESS_TICK_MS and on every settled tool
     // call, through onEvent DIRECTLY (never the sink): telling the user never counts as activity.
@@ -2421,6 +2441,7 @@ class Backend {
     this.recoverMark.clear(); // P-HEALTH.2: a new run never inherits a previous run's recovery marker
     this.askActive = true; // permission requests in THIS turn may be forwarded to the UI (Ask mode)
     this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
+    this.webReads.clear(); // P-EGRESS.3: "Allow once" lasts for the turn it was given in
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);
     if (this.idle) this.unsent = { stopped: false };
@@ -2429,6 +2450,8 @@ class Backend {
       await this.modelReady();
       if (this.recoveryTurn !== turn) return;
       turn.sessionId = this.sessionId;
+      for (const name of this.extensionsLeftOut) onEvent({ type: "extension-left-out", name: partLabel(name) }); // the window names it
+      this.extensionsLeftOut.clear();
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage
       // lockdown AND the managed allowed/denied lists before sending; when nothing qualifies, REFUSE the turn
       // rather than route to a denied provider. This is the authoritative enforcement (the renderer's
@@ -2473,8 +2496,18 @@ class Backend {
       // earlier turn, or while it was idle) open this prompt, right before the user's text.
       let carried = "";
       if (this.carriedNotes) { try { carried = this.carriedNotes(); } catch { carried = ""; } }
-      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
       this.unsent = null;
+      // The process was replaced under this session (idle stop, crash, recovery): told once, in front of the prompt
+      // that is really sent, and shown in the transcript.
+      const restarted = this.restartedLine();
+      if (restarted) { carried = carried ? `${restarted}\n\n${carried}` : restarted; onEvent({ type: "note", text: restarted.replace(/^\[LUCID\] /, "") }); }
+      if (this.leftByRestart && this.promptedIn && this.promptedIn.session !== this.sessionId) this.lostNote ||= "The agent process was restarted after a change of settings or of the folder. This message starts a new chat session; the agent does not know what was said before.";
+      this.leftByRestart = false;
+      if (this.lostNote) { onEvent({ type: "note", text: this.lostNote }); this.lostNote = ""; }
+      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
+      const promptedBefore = this.promptedIn;
+      this.promptedIn = { acp: this.acp!, session: this.sessionId! };
+      this.restartWhy = "";
       progressTimer = setInterval(this.progressTick, PROGRESS_TICK_MS);
       progressTimer.unref?.();
       arm(); // start the slow-notice clock now (covers silence BEFORE the first token)
@@ -2494,6 +2527,8 @@ class Backend {
           break;
         } catch (err) {
           const rec = this.recoverMark.take();
+          // Nothing came back: the prompt may not have been sent, so the next one says it again.
+          if (!rec && !sawOutput && restarted) this.promptedIn = promptedBefore;
           if (!rec) throw err; // a user Stop, or a genuine transport failure - the existing error path owns it
           await this.recovering?.catch(() => { /* a failed reload shows up as a null sessionId below */ });
           if (this.recoveryTurn !== turn) return;
@@ -2509,10 +2544,13 @@ class Backend {
           this.listener = sink;
           this.turnSink = sink;
           this.askActive = true;
-          content = [{ type: "text" as const, text: buildResumeNote({
+          const again = this.restartedLine();
+          content = [{ type: "text" as const, text: (again ? `${again}\n\n` : "") + buildResumeNote({
             request: text, progress: turn.text, pending: rec.pending,
             stalledMs: rec.silentMs, attempt: resumes, max: RESUME_MAX_PER_RUN,
           }) }];
+          if (again) onEvent({ type: "note", text: again.replace(/^\[LUCID\] /, "") });
+          if (this.acp && this.sessionId) this.promptedIn = { acp: this.acp, session: this.sessionId };
           arm(); // the resumed run gets a fresh silence clock
         }
       }
@@ -2529,7 +2567,10 @@ class Backend {
       // overloaded gov model returning HTTP 429/5xx) is handled below by the no-response notice, which
       // names the provider + offers a fallback model — so don't ALSO print a bare "[agent unavailable]"
       // that would clobber that card (P-NORESP.1).
-      if (lockBlocked) onEvent({ type: "token", text: `\n[blocked: ${failMsg}]` });
+      // ADR-0853: the session did not start. Its own words, whole: no other model would help.
+      notStarted = refusalIn(failMsg);
+      if (notStarted) onEvent({ type: "error", message: notStarted });
+      else if (lockBlocked) onEvent({ type: "token", text: `\n[blocked: ${failMsg}]` });
       else if (sawOutput) onEvent({ type: "token", text: `\n[agent unavailable: ${failMsg}]` });
     } finally {
       clearTimeout(slow);
@@ -2561,7 +2602,7 @@ class Backend {
     // (A deliberate lockdown block already printed its reason above and is excluded.)
     // P-ACCT.2 (ADR-0831): classified HERE, on the full error (the renderer only ever sees 200 characters).
     const usageLimit = errored && !lockBlocked && !!failMsg && matchesUsageLimitText(failMsg);
-    if (!sawOutput && !lockBlocked) {
+    if (!sawOutput && !lockBlocked && !notStarted) {
       this.turnDiag(`prompt.no-response session=${this.sessionId} model=${this.activeModel()} stopReason=${lastStopReason ?? "?"} errored=${errored}`);
       onEvent({ type: "no-response", model: this.activeModel(), stopReason: lastStopReason, reason: errored ? failMsg?.slice(0, 200) : undefined, ...(usageLimit ? { usageLimit } : {}) });
     }
@@ -2644,7 +2685,7 @@ class Backend {
     const resumed = opts.resume ? resumeGoalMemory(currentWorkspace(), opts.resume) : null;
     // P-GOAL.9: a stable id shared by the memory file and the After-Action Report (same `<id>-<slug>`
     // stem). When resuming, reuse the existing file's id so the report lands beside it.
-    const loopId = resumed ? (resumed.mem.rel.split("/").pop()?.split("-")[0] || Date.now().toString(36)) : Date.now().toString(36);
+    const loopId = resumed ? (loopIdOf(resumed.mem.rel) || Date.now().toString(36)) : Date.now().toString(36);
     const mem: GoalMemory | null = resumed ? resumed.mem : startGoalMemory(currentWorkspace(), loopId, { goal, condition, command });
     if (mem) onEvent({ type: "goal-memory", path: mem.rel });
     const memNote = mem ? ` Your durable progress memory is the file ${mem.rel} (it records what's done across iterations).` : "";
@@ -2660,7 +2701,7 @@ class Backend {
     const perIteration: IterStat[] = [];
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
-    const startRef = this.gitHead();
+    const startRef = await this.gitHead();
     const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
@@ -2794,9 +2835,9 @@ class Backend {
 
   /** P-GOAL.9: the current HEAD commit, or null when the workspace isn't a git repo / git is absent.
    *  Best-effort and quick (5s cap); a missing baseline just means the report shows "LOC n/a". */
-  private gitHead(): string | null {
-    try { return execFileSync(gitExe(), ["rev-parse", "HEAD"], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
-    catch { return null; }
+  private async gitHead(): Promise<string | null> {
+    const r = await hostGit(currentWorkspace(), ["rev-parse", "HEAD"], { timeoutMs: 5_000 });
+    return r.ok ? r.out.trim() || null : null;
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
    *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
@@ -2839,14 +2880,16 @@ class Backend {
   }
 
   /** P-GOAL.12 (ADR-0057): the branches + worktrees the Pre-Flight Audit offers as loop scope. Best-effort. */
-  private gitLines(args: string[]): string[] {
-    try { return execFileSync(gitExe(), args, { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 2 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((s) => s.trim()).filter(Boolean); }
-    catch { return []; }
+  private async gitLines(args: string[]): Promise<string[]> {
+    const r = await hostGit(currentWorkspace(), args, { timeoutMs: 5_000, cap: 2 * 1024 * 1024 });
+    return r.ok && !r.capped ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
   }
-  loopScopes(): { current: string; branches: string[]; worktrees: string[] } {
-    const current = this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"])[0] ?? "";
-    const branches = this.gitLines(["branch", "--format=%(refname:short)"]);
-    const worktrees = this.gitLines(["worktree", "list", "--porcelain"]).filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
+  async loopScopes(): Promise<{ current: string; branches: string[]; worktrees: string[] }> {
+    const [head, branches, listed] = await Promise.all([
+      this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"]), this.gitLines(["branch", "--format=%(refname:short)"]), this.gitLines(["worktree", "list", "--porcelain"]),
+    ]);
+    const current = head[0] ?? "";
+    const worktrees = listed.filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
     return { current, branches, worktrees };
   }
 
@@ -3503,11 +3546,11 @@ class Backend {
           // P-GATE-PATH.1 (ADR-0356): the util connection is a real omp child running real tools, so it
           // gets the same refusal as the chat spawn. Returning null degrades to the shared (also gated)
           // connection; it never becomes an ungated shortcut. Logged because the catch below is silent.
-          if (!GATE) { console.error(`[acp:util] ${gateRefusal()}`); return null; }
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
-          const [utilCmd, ...utilHead] = ompLaunch(ompBin());
-          const acp = spawned = new ACPClient(utilCmd!, [...utilHead, "acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
+          const args = sessionArgs({ ...SIDE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs() }); // throws when a protecting file is missing
+          const [utilCmd, ...utilHead] = ompSessionLaunch(ompBin(), currentWorkspace());
+          const acp = spawned = new ACPClient(utilCmd!, [...utilHead, "acp", ...args], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).
           acp.onNotify = (method: string, params: any) => {
@@ -3525,7 +3568,9 @@ class Backend {
           this.utilAcp = acp;
           this.utilIdle?.used();
           return acp;
-        } catch {
+        } catch (e) {
+          const refused = refusalIn(e instanceof Error ? e.message : ""); // ADR-0853: said here, since the caller only gets null
+          if (refused) console.error(`[acp:util] ${refused}`);
           // Handshake timed out or the spawn failed: kill the half-open child so it can't linger, and
           // report null so complete() falls back to the shared connection instead of waiting on a corpse.
           try { spawned?.stop(); } catch { /* ignore */ }

@@ -1,19 +1,20 @@
 # Shared policy cases
 
-Byte-identical copies of files under `desktop/fixtures/policy_cases/`, kept until those files are on this branch, and
-files written here.
+Byte-identical copies of files under `desktop/fixtures/policy_cases/` at the source commit, and files written here.
 `cargo test -p lucid-policy` fails when a copy and its original both exist and differ; remove the copy once the shared
 file is here and point the test at it.
 
 | File | Source commit | Blob | Test in `crates/lucid-policy/tests` |
 | --- | --- | --- | --- |
-| `network.json` | d107cf160c80ba38b1988cea72b0b92f2c2368c7 | 5ab0a6ee0329fb2f5237f31dba83d48f76d1a12c | `network_cases.rs` |
+| `network.json` | e41333d41 | 05e63c0639331a1f33e5a6e488b6c4019010967f | `network_cases.rs` |
+| `resolved.json` | e41333d41 | d316420a273bb7b30ad7e99b92767276fa99b655 | `resolved_cases.rs` |
 | `policy_file.json` | fe31dcd8554ae877f1af1c09e25d1e9183830ea5 | 92ae10fd8d7b2f58e91714bc6760f2115b8d2b0e | `policy_file_cases.rs` |
 | `commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | e1cf9fd1c88f2d216f508e20587b1fa03b81c70b | `command_cases.rs` |
 | `commands_more.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 994be8ffcf1d3d7db4cd023639980e55fb6faaa1 | `command_cases.rs` |
 | `quoted_line_breaks.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | bec32d68e7335d134f952dd3d6e962f7dc6c4b0e | `command_cases.rs` |
 | `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
 | `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
+| `program_lists.json` | written here | | `command_cases.rs` |
 | `git_folder_changes.json` | written here | | `command_rules.rs` |
 | `machine_file_owner.json` | written here | | `policy_file.rs`, and `src/managed_config/machine_file.rs` |
 | `repeated_keys.json` | written here | | `policy_file_cases.rs` |
@@ -44,6 +45,13 @@ asking when they did `before`, unless the entry has a `reason`.
   `https://example.org/` asks when the other store file is `other`.
 - `quiet`: everyday targets that do not ask with the default settings.
 
+## resolved.json
+
+`cases`: a target, the addresses its name resolves to, the lists (`whitelist`, `egress`, `managed`) and the decision
+(`verdict`). An empty `addresses` list means no lookup was made. `question`: the sentence shown when the name is at an
+address on the local network. `public_addresses`: addresses a resolver gives for the quiet targets, which still do not
+ask.
+
 ## policy_file.json
 
 One entry per set of policy sources. `machine`, `variable` and `registry` are null (absent), `{text}`, `{base64}` or
@@ -55,6 +63,15 @@ the case is about, where null means the setting is absent. `path` is the source 
 
 The fields of `policy_file.json`. A key written twice in one object, at any level and compared after its escapes are
 decoded, makes the source unusable.
+
+## program_lists.json
+
+- `denylist`: one entry of the organization's list or of the user's own file, a command line, and whether the entry
+  denies it. An entry names its program without a path, in lower case and without a Windows suffix; every suffix at the
+  end goes, so `build.exe.cmd` names `build`, as the command `build.exe` does.
+- `commands`: the fields of `commands.json`. On Windows a name of one or two letters between two `%` counts as a
+  variable of cmd when the line holds a quote: cmd replaces it when it is set, and what it puts there can end the quote.
+  Without a quote such a name is the text of a format (`+%Y%m%d`).
 
 ## git_folder_changes.json
 

@@ -54,6 +54,7 @@ process.env.FAKE_PID_FILE = PIDS;
 
 const WRAPPER = `
 import { appendFileSync } from "node:fs";
+import { reportStarted } from ${JSON.stringify(pathToFileURL(join(REPO, "harness", "mcp", "testing", "fake_started.ts")).href)};
 import { spawn } from "node:child_process";
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
 if (process.env.FAKE_PID_FILE) appendFileSync(process.env.FAKE_PID_FILE, process.pid + "\\n");
@@ -75,6 +76,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined || !m.method) continue;
       const reply = m.method === "session/load" ? { error: { code: -32002, message: "Session not found" } }
         : { result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : m.method === "session/new" ? { sessionId: "fresh-session-2" } : {} };
+      if (reply.result?.sessionId) reportStarted(reply.result.sessionId);
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }) + "\\n");
     }
   });
@@ -91,10 +93,12 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined) continue;
       if (m.method === "session/set_config_option" && process.env.FAKE_MODEL_SWITCH_MS === "refuse") { say({ id: m.id, error: { code: -32000, message: "no" } }); continue; }
       if (m.method === "session/set_config_option") {
-        setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
+        setTimeout(() => { model = m.params.value; say({ method: "session/update", params: { sessionId: m.params.sessionId, update: { sessionUpdate: "config_option_update", ...options() } } }); say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
         continue;
       }
-      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); continue; }
+      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); reportStarted("models-1"); continue; }
+      // A loaded session's extensions report too, or the engine waits for them (session_start.ts).
+      if (m.method === "session/load") { model = "acme/own"; reportStarted(m.params.sessionId); say({ id: m.id, result: options() }); continue; }
       if (m.method === "session/prompt") {
         say({ method: "session/update", params: { sessionId: "models-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "by " + model } } } });
         say({ id: m.id, result: { stopReason: "end_turn" } });
@@ -294,6 +298,53 @@ describe("the model of a prompt sent while a fresh session still switches to it"
     expect(trace().some((t) => t.method === "session/prompt")).toBe(false);
     expect(backend.midTurn().busy).toBe(false);
     expect(await ask()).toBe("by acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a prompt sent while the init of its session still runs waits for that session's switch", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    void backend.getConfig().catch(() => {}); // as the window asks for the model list at its start
+    // The session is there, and its init has not started the switch yet.
+    await until(() => (backend as unknown as { sessionId: string | null }).sessionId !== null);
+    expect(await ask()).toBe("by acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
+  test("the model that a switch leads to is shown in its own session only", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "20000";
+    const shown = async () => (await backend.getConfig()).find((c) => c?.id === "model")?.currentValue;
+    expect(await shown()).toBe("acme/chosen"); // the first session is open, and its switch runs
+    expect(backend.activeModelName()).toBe("acme/chosen");
+    await backend.loadSession("fake-session-1");
+    expect(await shown()).not.toBe("acme/chosen");
+    expect(backend.activeModelName()).not.toBe("acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch that ends after another session was opened leaves that session's model alone", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    const shown = async () => (await backend.getConfig()).find((c) => c?.id === "model")?.currentValue;
+    expect(await shown()).toBe("acme/chosen"); // the first session is open, and its switch runs
+    await backend.loadSession("fake-session-1");
+    const other = await shown();
+    expect(other).not.toBe("acme/chosen");
+    await Bun.sleep(2500); // the switch of the first session answers now
+    expect(await shown()).toBe(other);
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch that does not end holds no prompt of another session", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "20000";
+    await backend.getConfig(); // the first session is open, and its switch runs
+    await backend.loadSession("fake-session-1");
+    const limit = backend.modelWaitMs;
+    backend.modelWaitMs = 300;
+    try { expect(await ask()).not.toContain("has not switched to your model yet"); } finally { backend.modelWaitMs = limit; }
+    expect(trace().some((t) => t.method === "session/prompt")).toBe(true);
     setChosenModel("");
   }, 30_000);
 });

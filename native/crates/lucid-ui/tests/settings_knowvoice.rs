@@ -14,11 +14,12 @@ mod support;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::Method;
+use lucid_ui::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
+use lucid_ui::areas::{Method, ShellEvent};
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastTone;
 use serde_json::Value;
-use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, show_card};
+use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, show_card};
 
 fn kv(name: &str) -> String {
     fixture(&format!("knowvoice/{name}"))
@@ -452,6 +453,52 @@ fn activating_an_endpoint_toasts_its_url() {
         t[0].1,
         "dots.tts now speaks through http://127.0.0.1:8085. Pick a voice below."
     );
+    assert!(saved(&h), "the conversation is told");
+}
+
+/// Whether the card told the conversation the voice settings changed.
+fn saved(h: &Harness<'_, St>) -> bool {
+    h.state()
+        .requests
+        .take_events()
+        .contains(&ShellEvent::of(VoiceSettingsSaved))
+}
+
+#[test]
+fn a_voice_save_that_lands_after_close_tells_the_conversation() {
+    let mut e = voice_engine().post("/api/voice-settings", &kv("voice-settings-dots.json"));
+    e.hold(Method::Post, "/api/voice-settings");
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Read every reply aloud").click();
+    h.run();
+    let _ = saved(&h);
+    h.state_mut().closed = true;
+    h.run();
+    h.state().engine.release();
+    h.run();
+    assert!(saved(&h));
+}
+
+#[test]
+fn a_read_aloud_switch_tells_the_conversation_at_the_press() {
+    let mut e = voice_engine();
+    e.hold(Method::Post, "/api/voice-settings");
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Read every reply aloud").click();
+    h.run();
+    let off = VoiceFlagsSet {
+        auto: Some(false),
+        conversation: None,
+    };
+    let events = h.state().requests.take_events();
+    assert!(events.contains(&ShellEvent::of(off)), "{events:?}");
+    assert!(!events.contains(&ShellEvent::of(VoiceSettingsSaved)));
 }
 
 #[test]
@@ -488,15 +535,42 @@ fn elevenlabs_key_saves_through_the_engine() {
 fn removing_a_whisper_model_posts_its_tier() {
     let e = voice_engine().post("/api/whisper/remove", &kv("whisper-remove.json"));
     let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
-    let removes = h.get_all_by_label("Remove").count();
+    let removes = h.get_all(saying("Remove")).count();
     assert_eq!(removes, 2, "tiny and medium are installed, neither in use");
-    h.get_all_by_label("Remove").nth(1).unwrap().click();
+    h.get_all(saying("Remove")).nth(1).unwrap().click();
     h.run();
     assert_eq!(body(&h, "/api/whisper/remove")["tier"], "medium");
     assert_eq!(
         toasts(&h)[0].1,
         "The medium weights were deleted from disk."
     );
+}
+
+#[test]
+fn a_model_keeps_its_remove_when_the_one_above_it_goes() {
+    let removes = |status: &str| {
+        let e = FakeEngine::default()
+            .get("/api/auth", &kv("auth-status.json"))
+            .get("/api/voice-settings", &kv("voice-settings.json"))
+            .get("/api/voices", &kv("voices.json"))
+            .get("/api/whisper/status", status)
+            .get("/api/voice/endpoints", &kv("voice-endpoints.json"));
+        let h = open(lucid_dark(), WIDE, e, "voice", "voice");
+        let ids: Vec<_> = h
+            .get_all(saying("Remove"))
+            .map(|n| n.accesskit_node().id())
+            .collect();
+        ids
+    };
+    let both = kv("whisper-status.json");
+    let tiny = r#""label":"Tiny (75 MB)","runnable":true,"installed":true"#;
+    assert!(both.contains(tiny));
+    let gone = r#""label":"Tiny (75 MB)","runnable":true,"installed":false"#;
+    let medium_only = both.replacen(tiny, gone, 1);
+    let all = removes(&both);
+    assert_eq!(all.len(), 2);
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(removes(&medium_only), all[1..], "each model keeps its own");
 }
 
 fn dots_engine() -> FakeEngine {

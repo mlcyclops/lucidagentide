@@ -9,6 +9,7 @@
 //!
 //! `lucid-shell/src/engine/discovery.rs` holds an earlier port of the reading half.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 #[cfg(unix)]
 use crate::proc::run_bounded;
@@ -28,6 +30,8 @@ use crate::{fsio, js};
 
 /// A discovery file is under 1 KiB.
 const FILE_CAP: u64 = 64 * 1024;
+/// The most of a longer file that is looked through for [`unread_discoveries`].
+const LOOSE_CAP: u64 = 4 * 1024 * 1024;
 const GROUP_FILE_CAP: u64 = 4 * 1024 * 1024;
 /// The largest `/api/health` response read.
 const HEALTH_CAP: usize = 64 * 1024;
@@ -392,14 +396,8 @@ enum Trust {
     Any,
 }
 
-/// The entries of `dir` named `<prefix><digits>.json` that `parse` accepts, newest launch first.
-fn list_newest_first<T>(
-    dir: &Path,
-    prefix: &str,
-    trust: Trust,
-    parse: impl Fn(&str) -> Option<T>,
-    started_at: impl Fn(&T) -> &str,
-) -> Vec<(PathBuf, T)> {
+/// The entries of `dir` named `<prefix><digits>.json` that `trust` accepts, by name, each open.
+fn open_named(dir: &Path, prefix: &str, trust: Trust) -> Vec<(PathBuf, fs::File)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -416,7 +414,7 @@ fn list_newest_first<T>(
         })
         .collect();
     names.sort_unstable();
-    let mut out: Vec<(PathBuf, T)> = names
+    names
         .iter()
         .filter_map(|name| {
             let path = dir.join(name);
@@ -425,12 +423,87 @@ fn list_newest_first<T>(
             if trust == Trust::OwnerOnly && !trusted(&meta, 0o022) {
                 return None;
             }
+            Some((path, file))
+        })
+        .collect()
+}
+
+/// The entries of `dir` named `<prefix><digits>.json` that `parse` accepts, newest launch first.
+fn list_newest_first<T>(
+    dir: &Path,
+    prefix: &str,
+    trust: Trust,
+    parse: impl Fn(&str) -> Option<T>,
+    started_at: impl Fn(&T) -> &str,
+) -> Vec<(PathBuf, T)> {
+    let mut out: Vec<(PathBuf, T)> = open_named(dir, prefix, trust)
+        .into_iter()
+        .filter_map(|(path, file)| {
             let record = parse(&fsio::read_capped(file, FILE_CAP).ok()?)?;
             Some((path, record))
         })
         .collect();
     out.sort_by(|a, b| started_at(&b.1).cmp(started_at(&a.1)));
     out
+}
+
+/// The token files of `dir` this reader does not judge and the TypeScript may read, each with the port
+/// it names: longer than 64 KiB, a process number past 32 bits, a `startedAt` that is no ISO time (so it
+/// has no place in the order), or JSON this reader cannot hold that names a `port` and a `token`. A file
+/// with no port to be found is not among them. One over 4 MiB is not looked through: its port is `None`.
+pub fn unread_discoveries(dir: &Path) -> Vec<(PathBuf, Option<u16>)> {
+    open_named(dir, "engine-discovery-", Trust::OwnerOnly)
+        .into_iter()
+        .filter_map(|(path, file)| {
+            if file.metadata().ok()?.len() > LOOSE_CAP {
+                return Some((path, None));
+            }
+            let text = fsio::read_capped(file, LOOSE_CAP).ok()?;
+            Some((path, Some(port_refused_here(&text)?)))
+        })
+        .collect()
+}
+
+/// The port `raw`, which is a whole file, names, when the file is refused here and may be a token file to
+/// the TypeScript.
+fn port_refused_here(raw: &str) -> Option<u16> {
+    if let Some(d) = parse_discovery(raw) {
+        let long = u64::try_from(raw.len()).map_or(true, |n| n > FILE_CAP);
+        return (long || !is_iso_time(&d.record.started_at)).then_some(d.record.port);
+    }
+    match json::parse(raw) {
+        Ok(Value::Object(mut d)) => {
+            let wide = d
+                .get("pid")
+                .and_then(Value::as_f64)
+                .is_some_and(|p| p > f64::from(u32::MAX) && p.fract() == 0.0);
+            if !wide {
+                return None;
+            }
+            d.insert("pid".to_owned(), Value::from(1));
+            parse_discovery(&Value::Object(d).to_string()).map(|d| d.record.port)
+        }
+        // A number past a double, or nesting past 128: whole objects to `JSON.parse`.
+        Err(json::Error::Unheld(_)) => {
+            let d = json::from_slice::<BTreeMap<String, Box<RawValue>>>(raw.as_bytes()).ok()?;
+            d.get("token")?;
+            let port = serde_json::from_str::<Value>(d.get("port")?.get()).ok()?;
+            u16::try_from(positive_int(Some(&port))?).ok()
+        }
+        // Not an object, or `JSON.parse` throws too.
+        Ok(_) | Err(_) => None,
+    }
+}
+
+/// Whether `text` has the shape of `Date.toISOString()`, as the engine writes `startedAt`. Only between
+/// two of these is the order by bytes the TypeScript's order.
+fn is_iso_time(text: &str) -> bool {
+    let shape = b"0000-00-00T00:00:00.000Z";
+    text.len() == shape.len()
+        && text.bytes().zip(shape).all(|(b, &s)| match s {
+            b'0' => b.is_ascii_digit(),
+            _ => b == s,
+        })
 }
 
 /// Every parseable token file in `dir`, newest launch first. Only files this user holds count, since
@@ -520,9 +593,16 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
     stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
     let mut chunk = [0_u8; 4096];
+    let health = |reply: HttpReply| match reply.encoding {
+        Some(_) => Err(invalid("an encoded reply")),
+        None => Ok(HealthResponse {
+            ok: (200..300).contains(&reply.status),
+            body: reply.body,
+        }),
+    };
     loop {
-        if let Some(done) = parse_response(&raw, Peer::Sending)? {
-            return Ok(done);
+        if let Some(done) = parse_http_reply(&raw, Peer::Sending)? {
+            return health(done);
         }
         stream.set_read_timeout(Some(left()?))?;
         match stream.read(&mut chunk) {
@@ -533,55 +613,165 @@ fn fetch_health(port: u16, timeout: Duration) -> io::Result<HealthResponse> {
             Err(e) => return Err(e),
         }
     }
-    parse_response(&raw, Peer::Closed)?.ok_or_else(|| invalid("truncated health reply"))
+    parse_http_reply(&raw, Peer::Closed)?
+        .ok_or_else(|| invalid("truncated health reply"))
+        .and_then(health)
 }
 
-/// Whether more bytes can still arrive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Peer {
+/// The most bytes of the status line and headers of a reply, and the most header lines. An engine sends
+/// a handful of short ones; Bun refuses more than 255.
+const HEAD_CAP: usize = 16 * 1024;
+const HEADER_LINES: usize = 100;
+
+/// One HTTP reply of an engine on loopback.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HttpReply {
+    /// The status, 200 to 999.
+    pub status: u16,
+    /// The body, which may hold a key or a nonce.
+    pub body: Vec<u8>,
+    /// The `Location` header, for a redirect.
+    pub location: Option<String>,
+    /// The `Content-Encoding` headers other than `identity`, joined; `body` is then as sent.
+    pub encoding: Option<String>,
+}
+
+impl fmt::Debug for HttpReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpReply")
+            .field("status", &self.status)
+            .field("body", &"<redacted>")
+            .field("location", &self.location.as_ref().map(|_| "<redacted>"))
+            .field("encoding", &self.encoding)
+            .finish()
+    }
+}
+
+/// Whether more bytes of a reply can still arrive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a peer is still sending or has closed"
+)]
+pub enum Peer {
+    /// The connection is open.
     Sending,
+    /// The engine has closed it.
     Closed,
 }
 
-/// None while more bytes are needed.
-fn parse_response(raw: &[u8], peer: Peer) -> io::Result<Option<HealthResponse>> {
+/// Read the reply to an HTTP/1.0 request from the bytes `raw` so far. `None` while more are needed. The one reader of both engine clients, and a narrow one: it takes
+/// nothing that Bun's `fetch`, which the TypeScript asks with, refuses.
+///
+/// - The status line is `HTTP/1.0` or `HTTP/1.1`, one space and three digits from 200, then the end of
+///   the line or a space and a reason.
+/// - Each line ends in CR LF. A header is a token, a colon and a value; neither the value nor the reason
+///   holds a control byte other than a tab.
+/// - `Content-Length` comes at most once and holds digits only. Without it the body ends at close.
+/// - `Transfer-Encoding` is refused. A `Content-Encoding` other than `identity` is named in
+///   [`HttpReply::encoding`], for the caller to refuse or decode.
+/// - 204, 205 and 304 have no body.
+///
+/// # Errors
+/// What is wrong with the reply.
+pub fn parse_http_reply(raw: &[u8], peer: Peer) -> io::Result<Option<HttpReply>> {
     let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Ok(None);
+        return if raw.len() > HEAD_CAP {
+            Err(invalid("the reply's head is too large"))
+        } else {
+            Ok(None)
+        };
     };
-    let head = String::from_utf8_lossy(&raw[..end]);
-    let mut lines = head.split("\r\n");
-    let code: u16 = lines
+    if end > HEAD_CAP {
+        return Err(invalid("the reply's head is too large"));
+    }
+    // Every line of the head, without its CR LF.
+    let mut lines = raw[..end + 2]
+        .split_inclusive(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r\n"));
+    let status = lines
         .next()
-        .and_then(|l| l.strip_prefix("HTTP/1."))
-        .and_then(|l| l.split(' ').nth(1))
-        .and_then(|c| c.parse().ok())
+        .flatten()
+        .and_then(status_of)
         .ok_or_else(|| invalid("bad status line"))?;
     let mut length = None;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("transfer-encoding") {
+    let mut location = None;
+    let mut encoding: Option<String> = None;
+    for (at, line) in lines.enumerate() {
+        let (name, value) = line
+            .and_then(header_of)
+            .filter(|_| at < HEADER_LINES)
+            .ok_or_else(|| invalid("bad header"))?;
+        if name.eq_ignore_ascii_case(b"location") {
+            location = Some(String::from_utf8_lossy(value).into_owned());
+        }
+        if name.eq_ignore_ascii_case(b"transfer-encoding") {
             return Err(invalid("chunked reply to an HTTP/1.0 request"));
         }
-        if name.eq_ignore_ascii_case("content-length") {
-            length = Some(
-                value
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| invalid("bad content length"))?,
-            );
+        if name.eq_ignore_ascii_case(b"content-encoding")
+            && !value.eq_ignore_ascii_case(b"identity")
+        {
+            let value = String::from_utf8_lossy(value).to_ascii_lowercase();
+            encoding = Some(encoding.map_or(value.clone(), |was| format!("{was}, {value}")));
+        }
+        if name.eq_ignore_ascii_case(b"content-length") {
+            let n = std::str::from_utf8(value)
+                .ok()
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|_| length.is_none())
+                .ok_or_else(|| invalid("bad content length"))?;
+            length = Some(n);
         }
     }
     let body = &raw[end + 4..];
-    let body = match length {
-        Some(n) => body.get(..n),
-        None => (peer == Peer::Closed).then_some(body),
+    let body = if matches!(status, 204 | 205 | 304) {
+        Some(&body[..0])
+    } else {
+        match length {
+            Some(n) => body.get(..n),
+            None => (peer == Peer::Closed).then_some(body),
+        }
     };
-    Ok(body.map(|b| HealthResponse {
-        ok: (200..300).contains(&code),
+    Ok(body.map(|b| HttpReply {
+        status,
         body: b.to_vec(),
+        location,
+        encoding,
     }))
+}
+
+/// No control byte other than a tab.
+fn is_text(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&b| b == b'\t' || (b >= b' ' && b != 0x7f))
+}
+
+fn status_of(line: &[u8]) -> Option<u16> {
+    let rest = line
+        .strip_prefix(b"HTTP/1.1 ")
+        .or_else(|| line.strip_prefix(b"HTTP/1.0 "))?;
+    let (code, reason) = rest.split_at_checked(3)?;
+    let digits = code.iter().all(u8::is_ascii_digit);
+    let spaced = reason.first().is_none_or(|&b| b == b' ');
+    let status = std::str::from_utf8(code).ok()?.parse().ok()?;
+    (digits && spaced && is_text(reason) && status >= 200).then_some(status)
+}
+
+/// The name of a header line and its value without the spaces and tabs around it.
+fn header_of(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let colon = line.iter().position(|&b| b == b':')?;
+    let (name, value) = (&line[..colon], &line[colon + 1..]);
+    let token = |b: &u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b);
+    let blank = |b: &u8| matches!(b, b' ' | b'\t');
+    let from = value.iter().position(|b| !blank(b)).unwrap_or(value.len());
+    let to = value
+        .iter()
+        .rposition(|b| !blank(b))
+        .map_or(from, |i| i + 1);
+    (!name.is_empty() && name.iter().all(token) && is_text(value)).then(|| (name, &value[from..to]))
 }
 
 /// Remove the engine's own file on exit. Best-effort: a leftover fails verification anyway.

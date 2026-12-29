@@ -74,7 +74,7 @@ folder in effect, with a Copy button, so you can read it from one reference mach
 
 ## LUCID policy keys
 
-Set these in `managed-config.json` (`%ProgramData%\LucidAgentIDE\managed-config.json`, the macOS and Linux
+Set these in `managed-config.json` (`C:\ProgramData\LucidAgentIDE\managed-config.json`, the macOS and Linux
 equivalents) or as registry values under `HKLM\Software\Policies\LucidAgentIDE` (Intune custom OMA-URI or GPO).
 The file wins per setting when both exist. LUCID only reads them.
 

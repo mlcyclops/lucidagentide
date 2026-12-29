@@ -47,6 +47,8 @@ pub const PLACEHOLDER: &str = "Ask the agent\u{2026} every tool call is scanned"
 pub struct ComposerOpts {
     /// Placeholder of the empty field.
     pub placeholder: String,
+    /// What a screen reader calls the field.
+    pub name: String,
     /// Rows shown before the field scrolls (app.ts `autosize` grows to 3).
     pub max_rows: usize,
     /// egui id salt; give each composer on screen its own.
@@ -62,6 +64,7 @@ impl Default for ComposerOpts {
     fn default() -> Self {
         Self {
             placeholder: PLACEHOLDER.to_owned(),
+            name: "Message the agent".to_owned(),
             max_rows: 3,
             id_salt: "lucid-composer".to_owned(),
             attachments: None,
@@ -73,8 +76,10 @@ impl Default for ComposerOpts {
 impl ComposerOpts {
     /// The defaults with `placeholder`.
     pub fn with_placeholder(placeholder: impl Into<String>) -> Self {
+        let placeholder = placeholder.into();
         Self {
-            placeholder: placeholder.into(),
+            name: placeholder.clone(),
+            placeholder,
             ..Self::default()
         }
     }
@@ -206,6 +211,24 @@ impl Composer {
     pub fn put_back_images(&mut self, mut staged: Vec<Attachment>) {
         staged.append(&mut self.images);
         self.images = staged;
+    }
+
+    /// Checks pictures that come with a prompt from elsewhere as a pasted one is checked, `held` being
+    /// those the prompt has already. What does not pass is left out.
+    pub fn check_images(
+        &mut self,
+        held: &[Attachment],
+        list: &[(String, Option<String>)],
+    ) -> Vec<Attachment> {
+        let mut all = held.to_vec();
+        for (url, name) in list {
+            self.img_seq += 1;
+            let id = format!("att_{}", self.img_seq);
+            if let Ok(a) = accept_attachment(&all, url, &id, name.as_deref()) {
+                all.push(a);
+            }
+        }
+        all.split_off(held.len())
     }
 
     /// Settles held files from an engine reply.
@@ -428,20 +451,37 @@ impl Composer {
             &cfg,
             ctx,
         );
-        if matches!(act, Some(ComposerAction::Send(_))) && self.tray.pending() > 0 {
-            ctx.toast(
-                ToastOpts::new(
-                    "Files are still being scanned",
-                    "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
-                )
-                .tone(ToastTone::Warn)
-                .timeout(4000.0),
-            );
-            if let Some(ComposerAction::Send(t)) = act.take() {
-                self.text = t;
-            }
+        if matches!(act, Some(ComposerAction::Send(_)))
+            && !self.may_send(ctx)
+            && let Some(ComposerAction::Send(t)) = act.take()
+        {
+            self.text = t;
         }
         act
+    }
+
+    /// Whether a prompt may leave now (app.ts `send()`): not while a file is still being scanned,
+    /// nor while Send is paused ([`Composer::pause`]). A refusal says why in a toast.
+    pub fn may_send(&self, ctx: &AreaCtx<'_>) -> bool {
+        let (title, desc) = if self.tray.pending() > 0 {
+            (
+                "Files are still being scanned",
+                "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
+            )
+        } else if self.paused {
+            (
+                "Checking connection",
+                "Wait for the status check, or reconnect before sending.",
+            )
+        } else {
+            return true;
+        };
+        ctx.toast(
+            ToastOpts::new(title, desc)
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+        );
+        false
     }
 
     /// The "+" button and its menu, first in the tools row under the box, and the chip of the
@@ -478,6 +518,24 @@ impl Composer {
             Some(s) => s.prepare(text, atts, ctx),
             None => Prepared::Send(text.to_owned()),
         }
+    }
+
+    /// The session changed: the prompt that waited for the engine stays in the field and is not sent by itself.
+    pub(in super::super) fn stop_waiting(&mut self) {
+        if let Some(s) = &mut self.slash {
+            s.stop_waiting();
+        }
+    }
+
+    /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).
+    pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
+        let text = self.text.trim();
+        if self.paused || !self.slash.as_mut()?.ready(text, ctx) {
+            return None;
+        }
+        let text = text.to_owned();
+        self.text.clear();
+        Some(text)
     }
 
     /// A command the agent saved joins the "/" list.
@@ -682,6 +740,7 @@ impl Composer {
             })
             .inner;
         ui.ctx().accesskit_node_builder(id, |n| {
+            n.set_label(self.opts.name.as_str());
             n.set_placeholder(self.opts.placeholder.as_str());
         });
         let height = (used + 2.0 * pad.y).max(BOX_H);

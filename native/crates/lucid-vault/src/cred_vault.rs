@@ -577,7 +577,6 @@ pub fn delete_credential(io: &dyn VaultIo, dir: &str, reference: &str) -> bool {
     if !is_valid_ref(reference) {
         return false;
     }
-    // A removal that fails for another reason means the blob is there: TS answers `true` too.
     let existed = !matches!(
         io.remove(&file_path(dir, reference, "bin")),
         Err(e) if e.kind() == io::ErrorKind::NotFound

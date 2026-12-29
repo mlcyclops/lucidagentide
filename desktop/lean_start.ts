@@ -8,7 +8,6 @@
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { listProcesses } from "./leftover_reaper.ts";
-import { subagentPulse } from "./subagent_activity.ts";
 
 export interface IdleStopOptions {
   idleMs: number;
@@ -18,6 +17,8 @@ export interface IdleStopOptions {
   busy(): string | null;
   /** A slower look for the same question, for what `busy` cannot know. */
   look?(): Promise<string | null>;
+  /** Told why the slower look kept it. */
+  stays?(why: string): void;
   /** Lets go of the process before it returns. */
   stop(): void;
 }
@@ -60,6 +61,7 @@ export class IdleStop {
       const why = await this.o.look().catch(() => "the look failed");
       this.looking = false;
       if (why || uses !== this.uses) this.lastUse = performance.now();
+      if (why) this.o.stays?.(why);
       if (!this.idle()) return;
     }
     this.o.stop();
@@ -104,8 +106,9 @@ export function parsePs(text: string): Running[] {
   });
 }
 
-/** What omp may still do outside a turn of ours: a program one of its tools started, a sub-agent, a turn omp began by
- *  itself. Null means none was found. Whatever cannot be seen counts as work. */
+/** What omp may still do outside a turn of ours, as far as it shows outside omp: a program one of its tools started, a
+ *  turn omp began by itself. Null means none was found. Whatever cannot be seen counts as work. What lives inside omp
+ *  (a job of its own shell, a sub-agent) omp says itself: harness/omp/open_work_extension.ts. */
 export async function ompWork(omp: { pid: number | null; firstPrompt: { date: number; performance: number } | null }, sessionFile: string | null, idleMs: number, list: () => Promise<Running[]> = listRunning): Promise<string | null> {
   if (!omp.firstPrompt) return null;
   const rows = await list();
@@ -122,7 +125,6 @@ export async function ompWork(omp: { pid: number | null; firstPrompt: { date: nu
   const work = rows.some((r) => tree.has(r.pid) && r.pid !== omp.pid && r.ageMs <= sincePrompt + AGE_ERROR_MS && !r.command?.includes("__omp_worker_daemon"));
   if (work) return "a program it started runs";
   if (!sessionFile) return "the session has no file to look at";
-  if (subagentPulse(sessionFile, Date.now() - sincePrompt).live > 0) return "a sub-agent runs";
   if (Date.now() - statSync(sessionFile).mtimeMs < idleMs) return "the session was written to";
   return turnEnded(sessionFile) ? null : "the last turn has no end";
 }
@@ -210,12 +212,16 @@ export interface WhisperDeps {
   /** Whether this engine started the server that runs. */
   owned(): boolean;
   stop(): void;
+  /** How long a clip waits for a start. Absent: 45 s, above the 30 s that `startWhisper` gives the server to answer. */
+  startWaitMs?: number;
 }
 
 /** The managed whisper-server, started by the first clip that needs it. */
 export class WhisperOnDemand {
   private using = 0;
   private starting: Promise<void> | null = null;
+  /** The start that a clip has waited for in vain. No later clip waits for that one. */
+  private late: Promise<void> | null = null;
   private off = false;
   private readonly idle: IdleStop;
 
@@ -236,11 +242,15 @@ export class WhisperOnDemand {
   }
 
   private async ready(): Promise<void> {
-    if (this.off || !this.d.wanted()) return;
-    this.starting ??= (async () => {
+    // Stopped by the user: no clip starts it or waits for it. Otherwise a start that is under way is waited for,
+    // whatever the settings say about a new one meanwhile.
+    if (this.off || (this.starting ? this.starting === this.late : !this.d.wanted())) return;
+    const starting = this.starting ??= (async () => {
       if (!(await this.d.answers())) await this.d.start();
     })().catch(() => {}).finally(() => { this.starting = null; });
-    await this.starting;
+    const limit = Promise.withResolvers<void>();
+    const timer = setTimeout(() => { this.late = starting; limit.resolve(); }, this.d.startWaitMs ?? 45_000);
+    await Promise.race([starting, limit.promise]).finally(() => clearTimeout(timer));
   }
 
   /** The user started or stopped the server in the settings. Stopped means that no clip starts it again. */

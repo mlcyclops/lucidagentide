@@ -9,7 +9,7 @@
 //     (idempotently — second run writes nothing) and applies it via ctx.ui.setTheme("lucid");
 // (3) the skin is FAIL-OPEN: a rejecting setTheme / LUCID_THEME=off degrade to "not applied",
 //     never a throw — and it NEVER weakens fail-closed: a dead scanner still means zero spawns;
-// (4) `lucid tui` carries the theme `-e` AFTER the mandatory gate `-e`, policy + passthru unmoved.
+// (4) `lucid tui` loads the theme AFTER the mandatory gate, policy + passthru unmoved.
 //
 // Run: bun run harness/scripts/demo_ptheme1.ts
 
@@ -87,17 +87,16 @@ console.log("3) FAIL-OPEN (cosmetic) — but fail-closed (security) is untouched
   ok("setTheme rejection → not applied (no throw); LUCID_THEME=off honored; dead scanner → 0 spawns");
 }
 
-console.log("4) lucid tui argv — the skin -e rides BEHIND the mandatory gate -e");
+console.log("4) lucid tui argv: the skin loads after the mandatory gate");
 {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, mcpResultGate: a.mcpResultGate, asksage: a.asksage, lucidTheme: a.lucidTheme, passthru: ["-p", "hi"] });
-  if (args[0] !== "-e" || args[1] !== a.gate) fail("the security gate must remain the FIRST -e");
-  const themeIdx = args.indexOf(a.lucidTheme);
-  if (themeIdx < 0 || args[themeIdx - 1] !== "-e") fail("the theme extension must be passed as -e");
-  if (themeIdx < args.indexOf(a.gate)) fail("the theme -e must come after the gate -e");
-  if (args.indexOf("--append-system-prompt") < themeIdx) fail("policy must follow the -e block");
+  const a = assets();
+  const args = buildTuiArgs({ repo: a.repo, passthru: ["-p", "hi"] });
+  if (args[0] !== "--trusted-extension" || args[1] !== a.gate) fail("the security gate must remain the FIRST extension");
+  const at = args.indexOf("--lucid-extensions");
+  if (!(args[at + 1] ?? "").split(",").includes("lucid_theme_extension")) fail("the theme extension must be loaded");
+  if (args.indexOf("--append-system-prompt") < at) fail("policy must follow the extensions");
   if (args.slice(-2).join(" ") !== "-p hi") fail("passthru must stay last");
-  ok("-e gate … -e lucid_theme_extension.ts --append-system-prompt <policy> -p hi");
+  ok("gate … lucid_theme_extension --append-system-prompt <policy> -p hi");
 }
 
 console.log("\npalette (truecolor swatches):");

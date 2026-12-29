@@ -426,7 +426,15 @@ fn evidence_enter_and_wait_states() {
         r#"{"ok":true,"data":{"path":"/run/user/1000/lucid-secret-fake/paste-OpenAI-here.txt"}}"#,
     );
     click(&mut h, "Use a text file instead");
-    evidence("SETTINGS-143-request-wait-dark-wide-after", &mut h);
+    let name = "SETTINGS-143-request-wait-dark-wide-after";
+    if cfg!(windows) {
+        // This step names the editor, here Notepad, and the picture is the one of Linux. The words are compared in
+        // `text_file_fallback_waits_then_stores`; the spacing is checked here.
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{name}: {report:?}");
+    } else {
+        evidence(name, &mut h);
+    }
 }
 
 #[test]

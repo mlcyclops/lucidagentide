@@ -17,6 +17,7 @@
 // Format is versioned `personal-kg.v1` (its own frozen contract; a bump re-encrypts).
 
 import { timingSafeEqual } from "node:crypto";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Snowflake } from "@oh-my-pi/pi-utils";
 import type { Telemetry } from "../telemetry/events.ts";
@@ -243,6 +244,7 @@ export class PersonalStore {
 
   /** Re-encrypt the graph and write it to disk (user-only perms, best-effort). */
   save(): void {
+    mustOwn("personal");
     const env: Envelope = {
       v: this.#version, custody: this.#custody, kdf: this.#kdf, wrappedDek: this.#wrappedDek,
       data: encrypt(JSON.stringify(this.#graph), this.#dek),

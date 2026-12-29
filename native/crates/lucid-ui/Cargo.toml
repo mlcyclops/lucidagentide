@@ -18,6 +18,8 @@ lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-features.workspace = true
 png.workspace = true
+# The read-aloud text rules, ported pattern by pattern from the TypeScript ones.
+regex = "1"
 lucid-scene.workspace = true
 egui.workspace = true
 base64 = "0.22"
@@ -26,6 +28,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 syntect.workspace = true
 two-face.workspace = true

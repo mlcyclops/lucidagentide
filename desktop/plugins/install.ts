@@ -58,7 +58,7 @@ import {
 } from "./installed.ts";
 import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
 import { extractHost } from "../egress_policy.ts";
-import { managedConfig, type ManagedEgressPolicy } from "../managed_config.ts";
+import { managedConfig, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
 import { kbScanner } from "../kb_store.ts";
 import { recordBlock } from "../security_log.ts";
@@ -180,7 +180,7 @@ export async function installPluginFromUrl(url: string, expectId: string, deps: 
   const problem = downloadUrlProblem(url);
   if (problem) return fail("download", problem);
   const host = extractHost(url) ?? "";
-  const ceiling = deps.managedEgress ?? managedConfig().config?.security?.egress;
+  const ceiling = readableEgress(deps.managedEgress ?? managedConfig().config?.security?.egress);
   const allowList = (ceiling?.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean);
   if ((ceiling?.deniedHosts ?? []).some((h) => h.trim().toLowerCase() === host) || (allowList.length && !allowList.includes(host))) {
     return fail("download", `your organization's network policy does not allow downloads from ${host}`);

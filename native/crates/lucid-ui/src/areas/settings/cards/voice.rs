@@ -7,12 +7,14 @@
 //! picker and the read-aloud flags. Every setting is the engine's (`/api/voice-settings`); the card
 //! adopts each reply, so what it shows is what the engine stored.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::hairline;
 use lucid_ui_kit::parts::form::{self, Span, group_label, note_rich};
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge, badge_icon,
+    keyed,
 };
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW, SMALL};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -21,13 +23,13 @@ use serde_json::{Map, Value, json};
 use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
 use super::super::form::{
     bare_row, check_row, field_width, icon_btn, marks, note, note_icon, prov, prov_head, prov_hint,
-    trail_width, voice_row,
+    said_as, trail_width, voice_row,
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
+use crate::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
-use crate::areas::settings::form::clicked_once;
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 /// `KEY_NOT_SAVED` in app.ts.
 const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was saved. Check that you are signed in to this account's keychain, then try again.";
@@ -293,6 +295,7 @@ impl Voice {
             match reply_data(r) {
                 Some(d) => {
                     self.adopt(&d);
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     if self.patch_kind.1 {
                         self.reload_voices(ctx);
                     }
@@ -463,6 +466,7 @@ impl Voice {
                     if let Some(st) = &mut self.st {
                         "dots-tts".clone_into(&mut st.tts);
                     }
+                    ctx.raise(ShellEvent::of(VoiceSettingsSaved));
                     self.endpoints.reload(ctx);
                     self.new_engine_voices();
                     let at = if url.is_empty() {
@@ -583,13 +587,15 @@ impl Voice {
         self.installed_models(ui, ctx, &st);
     }
 
-    /// The status, polled every 500 ms while the long start request runs, so the bar shows live
+    /// The status, polled every 500 ms while the long start request runs or the engine says an
+    /// install is under way (started before Settings was opened again), so the bar shows live
     /// download progress. Best-effort: nothing is drawn until it lands (`card.innerHTML = ""`).
     fn whisper_status(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Option<Value> {
-        // Poll while the long start request runs, so the bar shows live download progress.
         let now = ui.input(|i| i.time);
-        if self.wstart.busy() {
-            if now - self.last_wpoll >= 0.5 {
+        let installing = data(self.whisper.state()).is_some_and(|d| b(&d["install"], "active"));
+        if self.wstart.busy() || installing {
+            // One read at a time: a slow one still lands.
+            if now - self.last_wpoll >= 0.5 && !self.whisper.pending() {
                 self.last_wpoll = now;
                 self.whisper.reload(ctx);
             }
@@ -696,28 +702,32 @@ impl Voice {
                     .unwrap_or(0.0)
                     .round();
                 let row = vec2(ui.available_width(), 26.0);
-                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if running && active == tier {
-                        badge_icon(ui, "check", "in use", Tone::Green);
-                    } else {
-                        let r = ui.add_enabled_ui(!self.wremove.busy(), |ui| {
-                            icon_btn(ui, "close", "Remove", ButtonKind::Danger)
-                        });
-                        let tip = format!("Delete {mb} MB of model weights from disk");
-                        if clicked_once(&tooltip(r.inner, &tip)) {
-                            tier.clone_into(&mut self.wremove_tier);
-                            let body = json!({ "tier": tier }).to_string();
-                            self.wremove
-                                .send(ctx, EngineCall::post("/api/whisper/remove", body));
+                // A finished download adds a row: a press stays with its model.
+                keyed(ui, ("whisper", &tier), |ui| {
+                    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if running && active == tier {
+                            badge_icon(ui, "check", "in use", Tone::Green);
+                        } else {
+                            let r = ui.add_enabled_ui(!self.wremove.busy(), |ui| {
+                                icon_btn(ui, "close", "Remove", ButtonKind::Danger)
+                            });
+                            let tip = format!("Delete {mb} MB of model weights from disk");
+                            let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
+                            if clicked_once(&tooltip(r, &tip)) {
+                                tier.clone_into(&mut self.wremove_tier);
+                                let body = json!({ "tier": tier }).to_string();
+                                self.wremove
+                                    .send(ctx, EngineCall::post("/api/whisper/remove", body));
+                            }
                         }
-                    }
-                    if !b(t, "offered") {
-                        badge(ui, "not offered", Tone::Amber);
-                    }
-                    badge(ui, &format!("{mb} MB"), Tone::Cyan);
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        SMALL.line_label(ui, s(t, "label"), l.txt_2);
+                        if !b(t, "offered") {
+                            badge(ui, "not offered", Tone::Amber);
+                        }
+                        badge(ui, &format!("{mb} MB"), Tone::Cyan);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            SMALL.line_label(ui, s(t, "label"), l.txt_2);
+                        });
                     });
                 });
             }
@@ -918,14 +928,15 @@ fn progress(ui: &mut Ui, share: f32, label: &str) {
 }
 
 impl Card for Voice {
+    /// A save lands, and tells the conversation, with Settings closed too.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.land(ctx);
     }
 
-    // Kept while the key is being saved, so its answer is still told.
+    /// Kept while a save (a setting, an endpoint, the key) is in flight, so its reply still lands.
     fn reopen(&mut self) -> bool {
         self.el_key.0.clear();
-        self.key.busy()
+        self.key.busy() || self.patch.busy() || self.activate.busy()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
@@ -1051,6 +1062,11 @@ impl Voice {
                     ..n
                 };
             }
+            // The conversation's microphone and speech follow the press, not the save.
+            ctx.raise(ShellEvent::of(VoiceFlagsSet {
+                auto: fp.auto,
+                conversation: fp.conv,
+            }));
             let mut body = Map::new();
             for (k, v) in [
                 ("ttsAutoSpeak", fp.auto),

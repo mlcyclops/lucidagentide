@@ -28,7 +28,7 @@ function manager(opts: { snap?: SystemSnapshot; mode?: string; now?: () => numbe
     argv: () => ({ cmd: "bun", args: [FAKE] }),
     masterModel: () => "master-model-a",
     sample: async () => opts.snap ?? healthy,
-    ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.now ? { now: opts.now, tick: opts.now } : {}),
     ...(opts.history ? { history: opts.history } : {}),
     ...(opts.claims ? { claims: opts.claims } : {}),
   });
@@ -280,11 +280,113 @@ test("a permission ask lands needs-approval and DENY resolves it fail-closed", a
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = !!(await live.status()).lanes[0]!.pendingApproval; }
   expect(pending).toBe(true);
   expect((await live.status()).lanes[0]!.status).toBe("needs-approval");
-  expect(live.answer(r.lane!.id, false).ok).toBe(true);
+  expect(live.answer(r.lane!.id, (await live.status()).lanes[0]!.pendingApproval!.id, false).ok).toBe(true);
   await turn;
   const text = events.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("");
   expect(text).toContain("cancelled"); // the fake echoes the outcome: we denied
   expect(events.some((e) => e.type === "permission")).toBe(true);
+}, TIMEOUT);
+
+// P-ASK.2 (ADR-0863): omp's approval form, for every tool it does not ask about with session/request_permission.
+async function approvalForm(tool: string, opts: { allow?: boolean; auto?: boolean; remote?: boolean; webSearch?: "allow" | "ask" | "block" } = {}): Promise<{ asked: string[]; reply: string }> {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    ...(opts.webSearch ? { webSearch: () => opts.webSearch! } : {}),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, ...(opts.remote ? { supervised: true, remote: { approvalHours: 1, offTask: false } } : {}) })).lane!.id;
+  if (opts.auto) live.setAuto(id, true);
+  const asked: string[] = [];
+  let reply = "";
+  await live.prompt(id, `[approve ${tool}]`, (e) => {
+    if (e.type === "token") reply += e.text;
+    if (e.type !== "permission") return;
+    asked.push(`${e.kind}: ${e.summary}`);
+    if (opts.remote) live!.stop(id); else setTimeout(() => live!.answer(id, e.id, opts.allow === true), 600); // an allow counts from 500 ms on
+  });
+  return { asked, reply };
+}
+
+test("a lane asks before eval, and what the user answers is what omp gets", async () => {
+  const no = await approvalForm("eval");
+  expect(no.asked).toEqual(["eval: Details of eval"]);
+  expect(no.reply).toContain("decline");
+  live?.stopAll();
+  const yes = await approvalForm("eval", { allow: true });
+  expect(yes.asked).toHaveLength(1);
+  expect(yes.reply).toContain('"value":"Approve"');
+}, TIMEOUT);
+
+test("a lane works like Agent mode: a write goes on, and full auto runs eval too", async () => {
+  expect(await approvalForm("write")).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+  live?.stopAll();
+  expect(await approvalForm("eval", { auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+}, TIMEOUT);
+
+test("a lane's web search follows the main session's rules", async () => {
+  expect(await approvalForm("web_search", { webSearch: "allow" })).toMatchObject({ asked: [], reply: expect.stringContaining("Approve") });
+  live?.stopAll();
+  expect(await approvalForm("web_search", { webSearch: "block", auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining("decline") });
+  live?.stopAll();
+  expect((await approvalForm("web_search")).asked).toHaveLength(1);
+}, TIMEOUT);
+
+test("a remote lane sends a write to a person, never through on its own", async () => {
+  expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
+}, TIMEOUT);
+
+// P-EGRESS.3 (ADR-0864): what the security gate of a lane's omp, or of a sub-agent of it, asks before opening an address.
+test("a lane's web read: listed sites go on, others ask on its card, lockdown and an unknown lane are a no", async () => {
+  let verdict: "allow" | "ask" | "block" = "allow";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => (verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
+  const answer = async (allow: boolean) => {
+    for (;;) {
+      const open = (await live!.status()).lanes[0]!.pendingApproval;
+      if (open && live!.answer(id, open.id, allow).ok) return open.summary; // an allow counts from 500 ms on
+      await Bun.sleep(50);
+    }
+  };
+  expect(await read("https://a.test/1")).toMatchObject({ allow: true });
+  verdict = "ask";
+  const no = read("https://a.test/1");
+  expect(await answer(false)).toBe("Open https://a.test/1");
+  expect(await no).toMatchObject({ allow: false });
+  const yes = read("https://a.test/2");
+  await answer(true);
+  expect(await yes).toMatchObject({ allow: true });
+  verdict = "block";
+  expect(await read("https://a.test/2")).toEqual({ allow: false, reason: "lockdown" });
+  expect(await live.webRead("lane-nobody", "read", [{ url: "https://a.test", direct: false, reader: true }])).toMatchObject({ allow: false });
+}, TIMEOUT);
+
+test("a remote lane's web read waits for a person, also for a site the user listed", async () => {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => ({ verdict: "allow", decision: { verdict: "allow", via: "whitelist" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+  const read = live.webRead(id, "read", [{ url: "https://a.test/1", direct: false, reader: true }]);
+  while (!(await live.status()).lanes[0]!.pendingApproval) await Bun.sleep(20);
+  live.stop(id);
+  expect(await read).toMatchObject({ allow: false });
+}, TIMEOUT);
+
+test("a long request says it is cut on a lane's card, and a remote lane says why it was refused", async () => {
+  process.env.FAKE_ACP_LONG_FORM = "1";
+  try {
+    expect((await approvalForm("eval")).asked[0]).toMatch(/more characters, not shown here\)$/);
+    live?.stopAll();
+    const said: LaneEvent[] = [];
+    live = manager();
+    const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+    await live.prompt(id, "[approve write]", (e) => said.push(e));
+    expect(said.filter((e) => e.type === "permission")).toEqual([]);
+    expect(said).toContainEqual(expect.objectContaining({ type: "policy", verdict: "blocked", reason: "too large to show for a remote decision" }));
+  } finally { delete process.env.FAKE_ACP_LONG_FORM; }
 }, TIMEOUT);
 
 test("stop kills the lane and dies as a deny for any open ask; stopped lanes refuse prompts", async () => {
@@ -468,7 +570,8 @@ test("retry re-sends the LAST prompt after a crash, without the user asking twic
 }, TIMEOUT);
 
 test("a pre-respawn approval dies as a DENY, and the revived lane RE-ASKS - never auto-grants", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   const first: LaneEvent[] = [];
@@ -490,7 +593,8 @@ test("a pre-respawn approval dies as a DENY, and the revived lane RE-ASKS - neve
   let pending2 = false;
   for (let i = 0; i < 40 && !pending2; i++) { await Bun.sleep(100); pending2 = !!(await live.status()).lanes[0]!.pendingApproval; }
   expect(pending2).toBe(true);                                  // re-asked, not remembered as granted
-  expect(live.answer(id, true).ok).toBe(true);
+  now += 600; // open long enough for an allow to count
+  expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true).ok).toBe(true);
   await turn2;
   const reply = second.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("");
   expect(reply).toContain('"selected"');                        // THIS allow was explicit and fresh
@@ -803,7 +907,8 @@ test("a spoke keeps the hub it was born under after the master starts a new sess
 const RISKY = `[ask {"kind":"execute","title":"bun test","rawInput":{"command":"bun test"}}]`;
 
 test("scope 'session' remembers the ask's KIND - the next identical ask is granted without a human", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   const first: LaneEvent[] = [];
@@ -813,7 +918,8 @@ test("scope 'session' remembers the ask's KIND - the next identical ask is grant
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = (await live.status()).lanes[0]!.pendingApproval; }
   expect(pending).toBeDefined();
   expect(pending!.kind).toBe("execute"); // the fake's toolCall kind, threaded into the view
-  expect(live.answer(id, true, "session").ok).toBe(true);
+  now += 600; // open long enough for an allow to count
+  expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true, "session").ok).toBe(true);
   await turn;
   // Turn 2: the SAME kind of ask is granted silently - no permission event, an auto-approved one instead.
   const second: LaneEvent[] = [];
@@ -870,14 +976,16 @@ test("full auto-mode answers a catastrophic command too: no ask reaches the huma
 }, TIMEOUT);
 
 test("turning auto ON answers an open catastrophic ask; a session grant still stops at the #612 floor", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   // A session grant for the `execute` kind (given on an ordinary command) does not carry a catastrophic one.
   const granted = live.prompt(id, RISKY, () => {});
   let pending: { summary: string; kind: string } | undefined;
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = (await live.status()).lanes[0]!.pendingApproval; }
-  expect(live.answer(id, true, "session").ok).toBe(true);
+  now += 600; // open long enough for an allow to count
+  expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true, "session").ok).toBe(true);
   await granted;
   const events: LaneEvent[] = [];
   const turn = live.prompt(id, "do it", (e) => events.push(e));
@@ -900,7 +1008,7 @@ test("a DENY with scope 'session' records NOTHING - the next ask still lands nee
   let pending = false;
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = !!(await live.status()).lanes[0]!.pendingApproval; }
   expect(pending).toBe(true);
-  expect(live.answer(id, false, "session").ok).toBe(true); // refusals never build allowlists
+  expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, false, "session").ok).toBe(true); // refusals never build allowlists
   await turn1;
   expect((await live.status()).lanes[0]!.sessionAllow).toEqual([]);
   // Turn 2: a FRESH ask surfaces - nothing was remembered from the denied one.
@@ -909,7 +1017,7 @@ test("a DENY with scope 'session' records NOTHING - the next ask still lands nee
   pending = false;
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = !!(await live.status()).lanes[0]!.pendingApproval; }
   expect(pending).toBe(true);
-  expect(live.answer(id, false).ok).toBe(true);
+  expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, false).ok).toBe(true);
   await turn2;
 }, TIMEOUT);
 

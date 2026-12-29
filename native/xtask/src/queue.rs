@@ -154,6 +154,15 @@ fn run_one(job: &Job, log: &Path) -> (bool, String, Vec<u8>) {
     }
 }
 
+/// The lines of a test program's output that name a failed test or say where it stopped, each on its own line.
+fn what_failed(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(text);
+    text.lines()
+        .filter(|l| l.ends_with("... FAILED") || l.contains(" panicked at "))
+        .flat_map(|l| ["\n  ", l])
+        .collect()
+}
+
 /// Runs `jobs`, `width` at a time, writes what each said to `out` as it ends, and gives the failed
 /// ones, each with how it ended.
 fn run(
@@ -203,7 +212,7 @@ fn run(
             writeln!(out, "\n==== {name}: {ended}, {:.0} s", took.as_secs_f32())?;
             out.write_all(&text)?;
             if !ok {
-                failed.push(format!("{name}: {ended}"));
+                failed.push(format!("{name}: {ended}{}", what_failed(&text)));
             }
         }
         Ok::<_, std::io::Error>(())
@@ -230,6 +239,11 @@ fn run_queue(queue: &Path, width: usize) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     for line in &failed {
         writeln!(out, "FAILED: {line}").map_err(|e| e.to_string())?;
+        // GitHub shows such a line on the page of the run, also to who cannot read the log.
+        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+            let line = line.replace('%', "%25").replace('\n', "%0A");
+            writeln!(out, "::error::{line}").map_err(|e| e.to_string())?;
+        }
     }
     if failed.is_empty() {
         Ok(())
@@ -297,6 +311,15 @@ mod tests {
             assert!(out.contains("test result: ok"), "{out}");
         }
         std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    #[test]
+    fn a_failed_program_is_listed_with_its_failed_tests() {
+        let text = b"test a::b ... ok\ntest a::c ... FAILED\nthread 'a::c' (7) panicked at src/a.rs:1:2:\nwhy\n";
+        assert_eq!(
+            what_failed(text),
+            "\n  test a::c ... FAILED\n  thread 'a::c' (7) panicked at src/a.rs:1:2:"
+        );
     }
 
     /// From `native/.cargo/config.toml`: a lavapipe with a thread per CPU of the host loses devices.

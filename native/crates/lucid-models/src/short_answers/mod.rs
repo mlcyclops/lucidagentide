@@ -15,12 +15,8 @@
 //! ended, and every question that needs it waits for that start within its own limits. A restart
 //! begins a new round, and a start of an earlier round never runs.
 
-mod launch;
 mod models;
-mod program;
 mod queue;
-mod sandbox;
-mod start_folder;
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -33,14 +29,12 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use crate::acp::{AbortSignal, AcpClient, AcpError, AcpSpawn, Halves, Handlers, RequestOpts};
+use crate::omp_start::{Launch, Omp, Ready, Sandbox, Session as Kind};
 
-pub use launch::{ConfigOverlays, FoundOmp, Launch, LaunchError, Redact, TellWorkspace, find_omp};
 pub use models::{Lockdown, Managed, ManagedConfig, ModelFacts, ModelRule};
-pub use sandbox::{Carries, Isolation, Sandbox};
 
 use models::NoneAllowed;
 use queue::Queue;
-use start_folder::StartFolder;
 
 /// An answer longer than this ends the question.
 const ANSWER_MAX: usize = 16 * 1024 * 1024;
@@ -70,8 +64,6 @@ pub trait Host: Send + Sync {
     /// The reason it is not known, as the user reads it: that of [`ManagedConfig::read`], or why
     /// the configuration could not be got at all. Every question is refused with it.
     fn models(&self) -> Result<ModelRule, String>;
-    /// The MCP servers of a session that is not text only, as `session/new` takes them.
-    fn mcp_servers(&self) -> Vec<Value>;
     /// Write the settings files and say how to start the process. Called before every start. Two
     /// steps of the original's start belong to the host:
     ///
@@ -159,8 +151,6 @@ pub struct Question {
     /// Give up when neither text nor thinking came for this long. [`Limits::total`] ends an answer
     /// that only thinks.
     pub idle: Option<Duration>,
-    /// Open the session without MCP servers.
-    pub text_only: bool,
     /// Pictures after the text.
     pub images: Vec<Image>,
     /// Give up when this fires.
@@ -171,7 +161,6 @@ impl fmt::Debug for Question {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Question")
             .field("model", &self.model)
-            .field("text_only", &self.text_only)
             .finish_non_exhaustive()
     }
 }
@@ -284,10 +273,8 @@ impl Sink {
 /// The process and what listens to it.
 #[derive(Clone)]
 struct Side {
-    client: AcpClient,
+    omp: Omp,
     sink: Arc<Mutex<Option<Sink>>>,
-    /// Where it started. Removed once the end of the process is confirmed, else with the last user.
-    folder: Arc<Mutex<Option<StartFolder>>>,
 }
 
 impl Side {
@@ -296,7 +283,7 @@ impl Side {
         Arc::ptr_eq(&self.sink, &other.sink)
     }
 
-    fn new(spawn: AcpSpawn, folder: StartFolder, log: Option<PathBuf>) -> Self {
+    fn new(start: Ready, log: Option<PathBuf>) -> Self {
         let sink = Arc::new(Mutex::new(None::<Sink>));
         let halves = Arc::new(Mutex::new(None));
         let (heard, found) = (Arc::clone(&sink), Arc::clone(&halves));
@@ -330,21 +317,13 @@ impl Side {
             ..Handlers::default()
         };
         Self {
-            client: AcpClient::new(spawn, handlers, log),
+            omp: start.connect(handlers, log),
             sink,
-            folder: Arc::new(Mutex::new(Some(folder))),
         }
     }
 
-    /// End the process; true once that is confirmed, and then its folder is gone, whoever else still has this.
-    fn stop(&self) -> bool {
-        if !self.client.stop() {
-            return false;
-        }
-        // Removed under the lock: a second caller returns only after it is gone.
-        let mut folder = locked(&self.folder);
-        drop(folder.take());
-        true
+    fn client(&self) -> &AcpClient {
+        self.omp.client()
     }
 
     fn call(
@@ -363,7 +342,7 @@ impl Side {
             timeout,
             signal: None,
         };
-        self.client
+        self.client()
             .request(method, Some(params), opts)
             .wait_while(go_on)
     }
@@ -372,11 +351,10 @@ impl Side {
     fn open(
         &self,
         cwd: &str,
-        servers: &[Value],
         timeout: Duration,
         go_on: impl FnMut() -> bool,
     ) -> Result<Option<Session<'_>>, AcpError> {
-        let params = json!({ "cwd": cwd, "mcpServers": servers });
+        let params = json!({ "cwd": cwd, "mcpServers": [] });
         let opened = self.call("session/new", params, Some(timeout), go_on)?;
         let id = opened
             .get("sessionId")
@@ -433,13 +411,13 @@ impl Drop for Session<'_> {
         // Else omp keeps writing into a session nobody reads.
         if self.cancel || std::thread::panicking() {
             self.side
-                .client
+                .client()
                 .notify("session/cancel", Some(params.clone()));
         }
         // Nobody waits for this reply.
         drop(
             self.side
-                .client
+                .client()
                 .request("session/close", Some(params), RequestOpts::default()),
         );
     }
@@ -592,7 +570,7 @@ impl ShortAnswers {
         self.0.ask(question, progress)
     }
 
-    /// Open a session for `model` ahead of the next text-only question, unless a fitting one is
+    /// Open a session for `model` ahead of the next question, unless a fitting one is
     /// there. Best effort: a failure only means the question opens its own. Returns at once while
     /// another call is at it.
     pub fn warm(&self, model: Option<&str>) {
@@ -673,6 +651,10 @@ impl Inner {
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Answer, End> {
         let round = self.round();
+        // A question that is refused starts nothing.
+        self.allowed(&self.rule()?, question.model.as_deref())?;
+        let side = self.side(round, clock)?;
+        // Decided now: a start takes time, and the settings may have changed since.
         let rule = self.rule()?;
         let model = self.allowed(&rule, question.model.as_deref())?;
         // Under a lock this may be the same model again; then omp is asked twice, as in TS.
@@ -681,38 +663,31 @@ impl Inner {
             .as_deref()
             .filter(|f| Some(*f) != question.model.as_deref())
             .and_then(|f| rule.choose(Some(f)).ok().flatten());
-        let side = self.side(round, clock)?;
-        let mut session = if let Some(id) = self.take_spare(&side, model.as_deref(), question) {
-            progress(Progress::Model(model));
-            Session::new(&side, id)
+        let (mut session, on) = if let Some(id) = self.take_spare(&side, model.as_deref()) {
+            (Session::new(&side, id), model)
         } else {
             progress(Progress::Starting);
-            let servers = if question.text_only {
-                Vec::new()
-            } else {
-                self.host.mcp_servers()
-            };
+            let cwd = self.host.workspace();
             let session = side
-                .open(
-                    &self.host.workspace(),
-                    &servers,
-                    self.limits.session,
-                    || clock.runs(),
-                )
+                .open(&cwd, self.limits.session, || clock.runs())
                 .map_err(|e| self.failed(&side, &e, clock))?
                 .ok_or_else(|| End::Failed("omp opened a session without an id".into()))?;
-            let on = self.pin_model(&session, &rule, [model, fallback], clock)?;
-            progress(Progress::Model(on));
-            session
+            let on = self.pin_model(&session, [model, fallback], clock)?;
+            (session, on)
         };
+        // The last look before the question leaves.
+        if !matches!(self.rule()?.choose(on.as_deref()), Ok(now) if now == on) {
+            return Err(self.refuse("the rule for models changed meanwhile"));
+        }
+        progress(Progress::Model(on));
         Ok(prompt(&mut session, question, clock, progress))
     }
 
-    /// Put the session on the first model omp takes. Ok(None): omp's own, never under a restriction.
+    /// Put the session on the first model omp takes. Ok(None): omp's own, for a question that names
+    /// none. It never stands in for a model that was asked for.
     fn pin_model(
         self: &Arc<Self>,
         session: &Session<'_>,
-        rule: &ModelRule,
         [model, fallback]: [Option<String>; 2],
         clock: &Clock<'_>,
     ) -> Result<Option<String>, End> {
@@ -724,10 +699,7 @@ impl Inner {
                 Err(error) => return Err(self.failed(session.side, &error, clock)),
             }
         }
-        if rule.restricts() {
-            return Err(End::Refused("omp refused the allowed model".into()));
-        }
-        Ok(None)
+        Err(End::Refused("omp does not take the model".into()))
     }
 
     fn rule(&self) -> Result<ModelRule, End> {
@@ -768,7 +740,7 @@ impl Inner {
                 }
                 if let Some(side) = current.side.as_ref().filter(|side| {
                     // One that ended right after its start says why in the next request.
-                    current.usable && (waited || !side.client.is_dead())
+                    current.usable && (waited || !side.client().is_dead())
                 }) {
                     return Ok(side.clone());
                 }
@@ -829,9 +801,7 @@ impl Inner {
         if before.is_some_and(|before| !self.end(&before)) {
             return Err("the process before could not be confirmed ended".into());
         }
-        let (spawn, folder, release) = self.contained(round)?;
-        let side = Side::new(spawn, folder, self.log.clone());
-        side.client.release_after_start(release);
+        let side = Side::new(self.contained(round)?, self.log.clone());
         let outdated = {
             let mut current = locked(&self.current);
             let outdated = current.outdated(round);
@@ -842,11 +812,11 @@ impl Inner {
         };
         if outdated {
             // Never started, this only runs the release.
-            side.client.stop();
+            side.omp.stop();
             return Err("restarted meanwhile".into());
         }
         // Ended by `close` or `restart` since, it starts nothing.
-        side.client.start();
+        side.client().start();
         let capabilities = json!({
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false } },
@@ -861,22 +831,24 @@ impl Inner {
             })
     }
 
-    /// The start, in the sandbox the host names, and what to run once it started.
-    fn contained(&self, round: u64) -> Result<(AcpSpawn, StartFolder, sandbox::Release), String> {
+    /// The start, in the sandbox the host names.
+    fn contained(&self, round: u64) -> Result<Ready, String> {
         let launch = self.host.launch()?;
         // Given up meanwhile: make no folder and ask for no sandbox.
         if locked(&self.current).outdated(round) {
             return Err("restarted meanwhile".into());
         }
-        let start = launch.spawn().map_err(|e| e.to_string())?;
-        let answer = self.host.sandbox(&start.spawn)?;
-        let (spawn, release) = sandbox::contain(start.spawn, answer).map_err(|e| e.to_string())?;
-        Ok((spawn, start.folder, release))
+        if launch.session != Kind::ShortAnswer {
+            return Err("the start is not one for short answers".into());
+        }
+        let start = launch.check().map_err(|e| e.to_string())?;
+        let answer = self.host.sandbox(start.spawn())?;
+        start.contain(answer).map_err(|e| e.to_string())
     }
 
     /// End this process. Once that is confirmed nothing here keeps it or its folder.
     fn end(&self, side: &Side) -> bool {
-        if !side.stop() {
+        if !side.omp.stop() {
             return false;
         }
         let spare = locked(&self.spare).take_if(|spare| spare.side.is(side));
@@ -898,7 +870,7 @@ impl Inner {
         let current = locked(&self.current);
         current.start.is_none()
             && !current.usable
-            && current.side.as_ref().is_some_and(|s| !s.client.is_dead())
+            && current.side.as_ref().is_some_and(|s| !s.client().is_dead())
     }
 
     /// How a question ends whose request got no result. A process that did not answer in time is
@@ -956,7 +928,7 @@ impl Inner {
                 self.give_up(&side);
             }
         };
-        let session = match side.open(&cwd, &[], limit, || clock.runs()) {
+        let session = match side.open(&cwd, limit, || clock.runs()) {
             Ok(Some(session)) => session,
             Ok(None) => return,
             Err(error) => return failed(error),
@@ -974,21 +946,18 @@ impl Inner {
             opened: SystemTime::now(),
         });
         // Ended before it was put there: nobody else takes it away.
-        locked(&self.spare).take_if(|s| s.side.client.is_dead());
+        locked(&self.spare).take_if(|s| s.side.client().is_dead());
     }
 
     fn fits(&self, spare: &Spare, model: Option<&str>, cwd: &str) -> bool {
-        !spare.side.client.is_dead()
+        !spare.side.client().is_dead()
             && spare.model.as_deref() == model
             && spare.cwd == cwd
             // A clock set back says nothing about the age.
             && spare.opened.elapsed().is_ok_and(|age| age < self.limits.spare)
     }
 
-    fn take_spare(&self, side: &Side, model: Option<&str>, question: &Question) -> Option<String> {
-        if !question.text_only {
-            return None;
-        }
+    fn take_spare(&self, side: &Side, model: Option<&str>) -> Option<String> {
         let cwd = self.host.workspace();
         locked(&self.spare)
             .take_if(|s| s.side.is(side) && self.fits(s, model, &cwd))
@@ -1015,8 +984,38 @@ impl Drop for Reset<'_> {
     }
 }
 
+/// Between an `@` and the name after it: no space a person sees, and a space to omp.
+const JOINT: char = '\u{feff}';
+
+/// Before a `/` at the beginning: nothing a person sees, and no space, which omp would cut off.
+const FIRST: char = '\u{2060}';
+
+/// The text of a question as text only: omp adds a file to a prompt that names it with an `@`, and
+/// takes one that begins with `/` as a command.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + FIRST.len_utf8());
+    if text.trim_start_matches(is_space).starts_with('/') {
+        out.push(FIRST);
+    }
+    let mut before = JOINT;
+    for c in text.chars() {
+        out.push(c);
+        before = if c == '@' && (is_space(before) || "([{<\"'`".contains(before)) {
+            out.push(JOINT);
+            JOINT
+        } else {
+            c
+        };
+    }
+    out
+}
+
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || c == JOINT
+}
+
 fn prompt_blocks(question: &Question) -> Vec<Value> {
-    let text = format!("{}\n\n{}", question.system, question.user);
+    let text = plain(&format!("{}\n\n{}", question.system, question.user));
     let images = question
         .images
         .iter()
@@ -1061,7 +1060,11 @@ fn prompt(
         !ended && clock.runs()
     });
     let sink = locked(&side.sink).take();
-    let (text, too_long) = sink.map_or_else(Default::default, |s| (s.text, s.too_long));
+    let (mut text, too_long) = sink.map_or_else(Default::default, |s| (s.text, s.too_long));
+    if text.contains(JOINT) {
+        // An answer that quotes the question.
+        text = text.replace("@\u{feff}", "@");
+    }
     if !writing && !text.is_empty() {
         progress(Progress::Writing);
     }
@@ -1081,26 +1084,5 @@ struct Listening<'a>(&'a Side);
 impl Drop for Listening<'_> {
     fn drop(&mut self) {
         locked(&self.0.sink).take();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A thread that ends a timed-out process can still have it when the engine is dropped.
-    #[test]
-    fn the_start_folder_goes_when_the_process_ends_not_with_the_last_holder() {
-        let base = std::env::temp_dir().join(format!("lucid-side-{}", std::process::id()));
-        std::fs::create_dir_all(&base).expect("base");
-        let folder = StartFolder::new(&base.join("own")).expect("made");
-        let path = folder.path().to_owned();
-        let spawn = AcpSpawn::new("never-started", Vec::new(), path.clone());
-        let side = Side::new(spawn, folder, None);
-        let other = side.clone();
-        assert!(side.stop());
-        assert!(!path.exists(), "{path:?}");
-        drop(other);
-        std::fs::remove_dir_all(&base).expect("clean up");
     }
 }

@@ -11,9 +11,8 @@
     reason = "test helper mirrors the TS flag parameters"
 )]
 
-use std::cell::Cell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use lucid_base::health_watch::{
     COMPACTION_CEILING_MS, CompactionWatch, HEALTH_ACTION_GAP_MS, HEALTH_DEFAULTS,
@@ -100,15 +99,15 @@ fn ts_health_watch_only_this_session_s_unfinished_context_rewrites_explain_silen
 #[test]
 fn ts_health_watch_a_compaction_that_never_ends_holds_the_watchdog_off_only_up_to_the_ceiling_timed_from_its_first_start()
  {
-    let now = Rc::new(Cell::new(0.0_f64));
-    let clock = Rc::clone(&now);
-    let mut watch = CompactionWatch::new(move || clock.get());
+    let now = Arc::new(Mutex::new(0.0_f64));
+    let clock = Arc::clone(&now);
+    let mut watch = CompactionWatch::new(move || *clock.lock().expect("clock"));
     watch.observe("_omp/compaction/start", "main", Some("main"));
-    now.set(COMPACTION_CEILING_MS - 60_000.0);
+    *now.lock().expect("clock") = COMPACTION_CEILING_MS - 60_000.0;
     // a replacement pass does not restart the clock
     watch.observe("_omp/compaction/start", "main", Some("main"));
     assert!(watch.active());
-    now.set(COMPACTION_CEILING_MS);
+    *now.lock().expect("clock") = COMPACTION_CEILING_MS;
     assert!(!watch.active());
     assert_eq!(
         action(HealthInput {
@@ -121,7 +120,7 @@ fn ts_health_watch_a_compaction_that_never_ends_holds_the_watchdog_off_only_up_t
     watch.observe("_omp/compaction/end", "main", Some("main"));
     watch.observe("_omp/compaction/end", "main", Some("main"));
     watch.observe("_omp/compaction/start", "main", Some("main"));
-    now.set(now.get() + COMPACTION_CEILING_MS - 1.0);
+    *now.lock().expect("clock") += COMPACTION_CEILING_MS - 1.0;
     assert!(watch.active());
 }
 

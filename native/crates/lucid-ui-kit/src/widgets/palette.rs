@@ -36,7 +36,8 @@ pub struct CommandPalette {
     /// The text field that had the focus when it opened; it gets it back.
     back: Option<Id>,
     /// The focus to give back next frame, once the dialog's layer is gone.
-    restore: Option<Id>,
+    /// The number is the frames to wait first.
+    restore: Option<(Id, u8)>,
 }
 
 impl CommandPalette {
@@ -67,7 +68,7 @@ impl CommandPalette {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
             if self.open {
-                self.dismiss(ctx);
+                self.dismiss(ctx, 0);
             } else {
                 self.open_from(ctx);
             }
@@ -93,10 +94,10 @@ impl CommandPalette {
         self.back = back;
     }
 
-    /// Closes without running anything: the field it came from gets the focus back.
-    fn dismiss(&mut self, ctx: &Context) {
+    /// Closes; the field it came from gets the focus back.
+    fn dismiss(&mut self, ctx: &Context, wait: u8) {
         self.close();
-        self.restore = self.back.take();
+        self.restore = self.back.take().map(|id| (id, wait));
         ctx.request_repaint();
     }
 
@@ -109,9 +110,19 @@ impl CommandPalette {
         items: &'a [T],
     ) -> Option<&'a T> {
         if !self.open
-            && let Some(id) = self.restore.take()
+            && let Some((id, frames)) = self.restore.take()
         {
-            ctx.memory_mut(|m| m.request_focus(id));
+            // What a picked row opened keeps the focus it took.
+            let taken = |m: &egui::Memory| m.focused().is_some() || m.top_modal_layer().is_some();
+            match frames {
+                0 => ctx.memory_mut(|m| m.request_focus(id)),
+                1 if ctx.memory(taken) => {}
+                1 => ctx.memory_mut(|m| m.request_focus(id)),
+                _ => {
+                    self.restore = Some((id, frames - 1));
+                    ctx.request_repaint();
+                }
+            }
         }
         self.shortcuts(ctx);
         if !self.open {
@@ -190,9 +201,10 @@ impl CommandPalette {
                 foot(ui, p);
             });
         if picked.is_some() {
-            self.close();
+            // What the row opens takes the focus first.
+            self.dismiss(ctx, 2);
         } else if modal.should_close() {
-            self.dismiss(ctx);
+            self.dismiss(ctx, 0);
         }
         picked
     }

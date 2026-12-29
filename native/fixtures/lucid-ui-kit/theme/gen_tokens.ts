@@ -118,7 +118,7 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .fleet-card | .fleet-card.promoted | .fleet-card.lane-working | .fleet-card.lane-awaiting-input | .fleet-card.lane-needs-approval | .fleet-card.lane-done
 .fleet-card.lane-error | .fleet-card.lane-stopped | .fleet-card.lane-likely-stuck | .fleet-card-head | .fleet-card.lane-needs-approval .fleet-card-head
 .fleet-lane-name | .fleet-card-head .fleet-lane-name | .fleet-model | .fleet-card-head .fleet-model | .fleet-model:focus
-.fleet-card-btn | .fleet-card-btn:hover | .fleet-card-head .fleet-card-btn | .fleet-card-head .fleet-card-btn:hover | .fleet-send
+.fleet-card-btn | .fleet-card-btn:hover | .fleet-card-head .fleet-card-btn | .fleet-card-head .fleet-card-btn:hover | .fleet-compose .fleet-card-btn | .fleet-send
 .fleet-grp-chip | .fleet-grp-chip:hover | .fleet-card-head .fleet-grp-chip | .fleet-grp-chip.named | .fleet-grp-btn | .fleet-grp-btn:hover | .fleet-group-head
 .fleet-usage | .fleet-usage[data-tone="warn"] | .fleet-usage[data-tone="danger"] | .fleet-quiet | .fleet-health
 .fleet-health[data-health-action="quiet"] | .fleet-health[data-health-action="probe"] | .fleet-health[data-health-action="recover"]

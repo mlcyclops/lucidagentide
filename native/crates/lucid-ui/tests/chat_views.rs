@@ -105,8 +105,9 @@ impl Engine for RouteEngine {
             *self.needed.lock().expect("needed") += 1;
             return;
         }
-        // Nor is the profile, asked once for the name that signs the user's messages.
-        if path == "/api/settings" {
+        // Nor is the profile, asked once for the name that signs the user's messages, or the
+        // voice settings (tests/chat_voice.rs covers them).
+        if path == "/api/settings" || path == "/api/voice-settings" {
             reply(Err(EngineError::NotStarted));
             return;
         }
@@ -631,11 +632,9 @@ const REPORT: &str = "Generate engineering report";
 #[test]
 fn a_run_report_is_written_and_opens() {
     let saved = r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
-    let text = r##"{"ok":true,"data":{"kind":"brief","rel":"7-evals.md","markdown":"# Run"}}"##;
     let engine = RouteEngine::new(Some(TURN))
         .route("/api/subagents", RUNS)
-        .route("/api/eval/report", saved)
-        .route("/api/report?kind=brief&rel=7-evals.md", text);
+        .route("/api/eval/report", saved);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "fix the parser");
     assert!(
@@ -654,12 +653,13 @@ fn a_run_report_is_written_and_opens() {
     assert_eq!(body["failures"].as_array().map(Vec::len), Some(2));
     assert_eq!(body["subagents"], 1);
     assert!(h.query_by_label("Run report ready:").is_some());
-    h.get_by_label("Open report").click();
+    h.get_by_label("Open in Reports").click();
     h.run();
-    let opened = h.state().requests.take_events().into_iter().any(
-        |e| matches!(e, lucid_ui::areas::ShellEvent::OpenInIde { code, .. } if code == "# Run"),
-    );
-    assert!(opened, "the report shows in the editor");
+    let opened = h.state().requests.take_events().into_iter().any(|e| {
+        e.get::<lucid_ui::areas::reports::OpenReport>()
+            .is_some_and(|o| o.rel == "7-evals.md")
+    });
+    assert!(opened, "the report opens in the Reports viewer");
 }
 
 /// APPA-352: an answer without a tool call has no footer.
@@ -744,6 +744,7 @@ fn shell(engine: RouteEngine, theme: &str, size: Vec2) -> Harness<'static, Shell
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        .with_max_steps(8)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h

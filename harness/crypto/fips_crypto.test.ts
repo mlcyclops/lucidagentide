@@ -260,6 +260,27 @@ describe("managed policy security.crypto.requireFips", () => {
     expect(merged?.security?.exec?.lock).toBe(true);
   });
 
+  test("a policy file that cannot be used requires a validated module", () => {
+    const savedCfg = process.env.LUCID_MANAGED_CONFIG;
+    const savedFlag = process.env.LUCID_FIPS_REQUIRED;
+    const root = mkdtempSync(join(tmpdir(), "lucid-fips-unusable-"));
+    try {
+      _forceModuleForTest("bun-boringssl");
+      delete process.env.LUCID_FIPS_REQUIRED;
+      process.env.LUCID_MANAGED_CONFIG = join(root, "policy.json");
+      writeFileSync(process.env.LUCID_MANAGED_CONFIG, "{ not json");
+      __resetManagedCache();
+      expect(fipsRequired()).toBe(true);
+      expect(() => sha256(Buffer.from("abc"))).toThrow(FipsRequiredError);
+    } finally {
+      if (savedCfg === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = savedCfg;
+      if (savedFlag === undefined) delete process.env.LUCID_FIPS_REQUIRED; else process.env.LUCID_FIPS_REQUIRED = savedFlag;
+      __resetManagedCache();
+      _forceModuleForTest(null);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("monotonic: a policy file requiring FIPS fails closed without the env flag; a `false` file never relaxes the env flag", () => {
     const savedCfg = process.env.LUCID_MANAGED_CONFIG;
     const root = mkdtempSync(join(tmpdir(), "lucid-fips-mono-"));

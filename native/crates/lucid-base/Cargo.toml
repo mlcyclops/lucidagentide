@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "lucid-appcontainer"
+path = "src/bin/lucid_appcontainer.rs"
+
 [lints]
 workspace = true
 

@@ -1,0 +1,15 @@
+usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>
+  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).
+  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.
+  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).
+                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;
+                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.
+                  Unattended by default: a website not on the allowed list is refused at once, never asked about;
+                  `--attended` or LUCID_ATTENDED=1 asks instead. Allow a site: add it to allowHosts in ~/.omp/lucid-egress.json.
+  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.
+  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.
+  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).
+  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).
+  check           Run the fail-closed preflight (gate + scanner) and exit 0 (ready) / 1 (unavailable).
+  agent-firewall  Serve the stdio MCP firewall proxy to a remote ACP agent (hermes/openclaw) — ADR-0147.
+  Fail-closed: the TUI and `acp` refuse to start if the gate or scanner sidecar is unavailable.

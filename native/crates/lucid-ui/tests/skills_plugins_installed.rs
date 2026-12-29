@@ -191,7 +191,7 @@ fn installed_cards_show_kind_chip_description_and_state() {
         "Stopped with an error",
         "Not running",
         "Version 1.0.2",
-        "Installing from a file needs the LUCID desktop app.",
+        "Install from file",
     ] {
         assert!(
             h.query_all_by_label(text).next().is_some(),
@@ -328,9 +328,9 @@ fn button(h: &mut Harness<'_, Rig>, pos: egui::Pos2, down: bool) {
 }
 
 #[test]
-fn a_press_stays_with_the_card_it_began_on() {
+fn a_card_button_follows_its_plugin_not_its_place() {
     // A press on the first card's Open and its release; with `reread` the list is read again in between and
-    // comes without that card. What was started.
+    // comes without that card, so the next card's Open lies under the pointer. What was started.
     let started = |reread: bool| {
         let e = FakeEngine::standard();
         e.set(Method::Get, "/api/plugins", &alike(true));
