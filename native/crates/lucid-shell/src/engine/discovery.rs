@@ -53,23 +53,9 @@ const NONCE_KEYS: [&str; 7] = [
     "startedAt",
 ];
 
-/// `discoveryDir` (`engine_discovery.ts:59`): `LUCID_DATA_ROOT` when non-empty, else `<home>/.omp`.
-pub fn discovery_dir(data_root: Option<&str>, home: &Path) -> PathBuf {
-    data_root
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| home.join(".omp"), PathBuf::from)
-}
-
 /// `discoveryPath` (`engine_discovery.ts:64`).
 pub fn discovery_path(dir: &Path, port: u16) -> PathBuf {
     dir.join(format!("engine-discovery-{port}.json"))
-}
-
-/// `nonceDir` (`engine_discovery.ts:70`): `LUCID_DISCOVERY_NONCE_DIR` when non-empty, else [`discovery_dir`].
-pub fn nonce_dir(nonce_dir_env: Option<&str>, data_root: Option<&str>, home: &Path) -> PathBuf {
-    nonce_dir_env
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| discovery_dir(data_root, home), PathBuf::from)
 }
 
 /// `noncePath` (`engine_discovery.ts:75`).
@@ -385,32 +371,16 @@ mod tests {
     }
 
     #[test]
-    fn golden_dirs_and_parse() {
+    fn golden_paths_and_parse() {
         let f = fixture();
-        let home = Path::new(f["home"].as_str().expect("home"));
-        for c in f["dirs"].as_array().expect("dirs") {
-            let env = |k: &str| c["env"].get(k).and_then(Value::as_str);
-            assert_eq!(
-                discovery_dir(env("LUCID_DATA_ROOT"), home),
-                Path::new(c["discoveryDir"].as_str().expect("d"))
-            );
-            assert_eq!(
-                nonce_dir(
-                    env("LUCID_DISCOVERY_NONCE_DIR"),
-                    env("LUCID_DATA_ROOT"),
-                    home
-                ),
-                Path::new(c["nonceDir"].as_str().expect("n"))
-            );
-            assert_eq!(
-                discovery_path(Path::new("/d"), 5319),
-                Path::new(c["discoveryPath"].as_str().expect("p"))
-            );
-            assert_eq!(
-                nonce_path(Path::new("/d"), 5320),
-                Path::new(c["noncePath"].as_str().expect("p"))
-            );
-        }
+        assert_eq!(
+            discovery_path(Path::new("/d"), 5319),
+            Path::new(f["discoveryPath"].as_str().expect("p"))
+        );
+        assert_eq!(
+            nonce_path(Path::new("/d"), 5320),
+            Path::new(f["noncePath"].as_str().expect("p"))
+        );
         for c in f["parse"].as_array().expect("parse") {
             let raw = c["raw"].as_str().expect("raw");
             let want = record(&c["discovery"]).map(|r| EngineDiscovery {

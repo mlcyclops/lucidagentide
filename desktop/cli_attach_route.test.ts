@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -26,6 +26,7 @@ import {
   engineFetch,
 } from "../harness/omp/engine_channel.ts";
 import { discoveryDir, listDiscoveries } from "./engine_discovery.ts";
+import { isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-cli-attach-"));
@@ -41,9 +42,12 @@ const t = setInterval(() => {
 }, 50);
 `);
 
-// Isolated engine: its own data root, no inherited LUCID_* (packaged_boot.test.ts explains why).
+// Isolated engine: its own home and data root, no inherited LUCID_* (packaged_boot.test.ts explains why).
 const ENV: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUCID_/i.test(k)));
 ENV.LUCID_DATA_ROOT = join(ROOT, "data");
+const HOME = join(ROOT, "home");
+Object.assign(ENV, isolatedHome(HOME));
+for (const dir of [HOME, ENV.LUCID_DATA_ROOT]) mkdirSync(dir);
 // A port the OS just handed out, so a busy random port cannot fail the boot (ENGINE_EXIT_PORT_BUSY = 48).
 const probe = Bun.serve({ port: 0, fetch: () => new Response() });
 const PORT = probe.port!;
@@ -61,9 +65,10 @@ beforeAll(async () => {
   engine = spawn(process.execPath, ["--preload", PRELOAD, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: ENV, stdio: ["ignore", "pipe", "pipe"] });
   engine.stdout?.on("data", (d) => { engineOut += String(d); });
   engine.stderr?.on("data", (d) => { engineOut += String(d); });
+  const published = discoveryDir(ENV, HOME);
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && engine.exitCode === null) {
-    const found = listDiscoveries(discoveryDir(ENV)).find((f) => f.discovery.port === PORT);
+    const found = listDiscoveries(published).find((f) => f.discovery.port === PORT);
     if (found && existsSync(TOKEN_FILE)) {
       UI = found.discovery.token;
       AGENT = readFileSync(TOKEN_FILE, "utf8").trim();

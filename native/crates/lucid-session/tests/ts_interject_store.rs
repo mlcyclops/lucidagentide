@@ -351,8 +351,10 @@ fn char_a_dropped_or_timed_out_waiter_takes_nothing_later() {
     let s = InterjectStore::new();
     drop(s.await_peer_reply("a", "b"));
     assert_eq!(s.await_peer_reply("a", "b").wait(Duration::ZERO), None);
+    let living = s.await_peer_reply("a", "b");
     s.add_peer_note("a", "b", "n", "late").unwrap();
-    assert_eq!(s.drain_peer_notes("a"), vec![note("b", "n", "late")]);
+    assert_eq!(living.wait(Duration::ZERO), Some(note("b", "n", "late")));
+    assert_eq!(s.drain_peer_notes("a"), vec![]);
 }
 
 #[test]

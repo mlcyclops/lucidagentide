@@ -374,3 +374,32 @@ async fn without_settings_or_a_default_workspace_the_engine_answers() {
         r##"{"ok":true,"data":{"kind":"brief","rel":"k1-executive.md","markdown":"# E"}}"##
     );
 }
+
+#[tokio::test]
+async fn the_reports_are_those_of_the_workspace_in_the_data_roots_settings() {
+    let home = Home::new("dataroot");
+    // The file in `~/.omp` names another workspace, one without reports.
+    let legacy = serde_json::json!({ "workspace": home.root.join("home") });
+    home.put("home/.omp/lucid-gui.json", &legacy.to_string());
+    let named = serde_json::json!({ "workspace": home.root.join("ws") });
+    home.put("data/lucid-gui.json", &named.to_string());
+    home.put(
+        "ws/.omp/loops/aaa-x.report.md",
+        "# After-Action Report: Goal",
+    );
+    let data = home.root.join("data").display().to_string();
+    let reports = Reports::new(Config::new(
+        home.home(),
+        home.root.clone(),
+        |name| (name == "LUCID_DATA_ROOT").then(|| data.clone()),
+        UI.to_owned(),
+    ));
+    let (engine, _seen) = engine().await;
+    let (addr, _keep) = door(&engine, "rust", reports).await;
+    let (_, _, body) = ask(&addr, "GET", "/api/reports", Some(UI), None).await;
+    let list: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(
+        list["data"][0]["rel"], ".omp/loops/aaa-x.report.md",
+        "{body}"
+    );
+}

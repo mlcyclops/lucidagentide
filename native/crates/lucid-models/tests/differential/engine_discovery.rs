@@ -73,8 +73,8 @@ pub(crate) fn run(fx: &Value) {
         assert_eq!(got, c["out"], "resolve_nonce_group {}", c["in"]["spec"]);
     }
     for c in each(fx, "dirs") {
-        let env = |k: &str| c["in"].get(k).and_then(Value::as_str);
-        let home = Path::new("/unused");
+        let env = |k: &str| c["in"]["env"].get(k).and_then(Value::as_str);
+        let home = Path::new(c["in"]["home"].as_str().expect("home"));
         let token_dir = discovery_dir(env("LUCID_DATA_ROOT"), home);
         let nonce = nonce_dir(
             env("LUCID_DISCOVERY_NONCE_DIR"),
@@ -82,12 +82,38 @@ pub(crate) fn run(fx: &Value) {
             home,
         );
         let got = json!({
+            "dataDir": data_dir(env("LUCID_DATA_ROOT"), home),
+            "filesDir": engine_files_dir(home),
             "discoveryDir": token_dir,
             "nonceDir": nonce,
             "discoveryPath": discovery_path(&token_dir, 5319),
             "noncePath": nonce_path(&nonce, 5320),
         });
         assert_eq!(got, c["out"], "dirs {}", c["in"]);
+    }
+    for c in each(fx, "data_dir_key") {
+        let got = data_dir_key(&text(&c["in"], "realDir"), &text(&c["in"], "platform"));
+        assert_eq!(json!(got), c["out"], "data_dir_key {}", c["in"]);
+    }
+    #[cfg(unix)]
+    for c in each(fx, "through_a_link") {
+        let (real, link) = (dir.join("data"), dir.join("link"));
+        std::fs::create_dir(&real).expect("folder");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let home = Path::new("/nowhere/home");
+        let of = |p: &Path| discovery_dir(p.to_str(), home);
+        let real_path = std::fs::canonicalize(&real).expect("real path");
+        let platform = if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        };
+        let key = data_dir_key(real_path.to_str().expect("UTF-8"), platform);
+        let got = json!({
+            "asTheFolderItself": of(&link) == of(&real),
+            "namedByTheRealPath": of(&link) == engine_files_dir(home).join(key),
+        });
+        assert_eq!(got, c["out"], "through_a_link");
     }
     for c in each(fx, "written") {
         let d = EngineDiscovery {

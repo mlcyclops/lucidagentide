@@ -23,7 +23,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resetSandboxStatus } from "./sandbox_status.ts";
 import { listIncidents } from "./incident_store.ts"; // no HOME-derived state at module load, so static is safe
@@ -165,6 +165,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
+const { resolveBackend } = await import("../harness/runs/sandbox_exec.ts");
 const { flushPendingSettings, lastModel, setChosenModel } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
@@ -585,6 +586,48 @@ describe("usage limit flag (P-ACCT.2)", () => {
     expect(events.some((e) => e.usageLimit)).toBe(false);
     expect(events.find((e) => e.type === "done")).toBeDefined();
   }, 30_000);
+});
+
+// A refused sandbox plan starts no agent. A process of its own: the home folder is read from the HOME a process
+// started with. A Windows container is refused by its folders, not by what has the engine folder's name, and only
+// bubblewrap and Seatbelt refuse for omp's daemon folder. On Linux a stand-in bwrap that exits 0 makes the backend
+// count as working: a refusal comes before anything runs in it.
+const found = process.platform === "win32" ? undefined : resolveBackend();
+describe.skipIf(process.platform !== "linux" && !(found?.ok && found.backend.isolates))("a refused sandbox plan", () => {
+  /** What a new session says in a process with the home folder `home` and the variables `vars`; no agent may start. */
+  async function refused(home: string, vars: Record<string, string> = {}): Promise<string> {
+    const pids = join(home, "pids.log"), settings = join(home, ".omp", "lucid-gui.json");
+    mkdirSync(join(home, ".omp"), { recursive: true });
+    writeFileSync(settings, JSON.stringify({ workspace: WS }));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
+    if (process.platform === "linux") {
+      const bin = join(home, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      env.PATH = `${bin}${delimiter}${env.PATH}`;
+    }
+    const code = `const { backend } = await import(${JSON.stringify(join(import.meta.dir, "acp_backend.ts"))});
+console.log(await backend.newSession().then(() => "started", (e) => e.message));
+process.exit(0);`;
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: WS, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 40_000, killSignal: "SIGKILL",
+      env: { ...env, ...vars, HOME: home, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: OMP, FAKE_PID_FILE: pids } });
+    const said = (await new Response(child.stdout).text()).trim();
+    await child.exited;
+    expect(existsSync(pids)).toBe(false);
+    return said;
+  }
+
+  test("a file in place of ~/.lucid-engine: no agent process is spawned and the error names it", async () => {
+    const home = join(ROOT, "refused-engine");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, ".lucid-engine"), "");
+    expect(await refused(home)).toStartWith(`The agent was not started: ${join(home, ".lucid-engine")} is not a folder`);
+  }, 60_000);
+
+  test("a daemon placed elsewhere: no agent process is spawned and the error names it", async () => {
+    const home = join(ROOT, "refused-daemon"), elsewhere = join(home, "elsewhere");
+    expect(await refused(home, { OMP_DAEMON_DIR: elsewhere })).toStartWith(`The agent was not started: OMP_DAEMON_DIR sets omp's daemon folder to ${elsewhere}`);
+  }, 60_000);
 });
 
 describe("ACPClient.stop() ends the whole child tree", () => {
