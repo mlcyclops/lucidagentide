@@ -4,9 +4,9 @@
 // P-SETUX.1 (ADR-0617): the UX PR gate decision. Pure inputs only: no git, no network.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { UX_CHECKLIST, checkboxes, evaluateUxGate, isUiPath, loadPromptBars, naReason, parseAddedLines, promptBarsLine, uxSection } from "./ux_pr_gate.ts";
+import { UX_CHECKLIST, checkboxes, evaluateUxGate, isRustUiPath, isUiPath, loadPromptBars, naReason, parseAddedLines, placeOnlyReason, promptBarTouches, promptBarsLine, stackPulls, uxSection } from "./ux_pr_gate.ts";
 
 const EM = "\u2014";
 const TEMPLATE = readFileSync(join(import.meta.dir, "..", ".github", "pull_request_template.md"), "utf8");
@@ -29,6 +29,92 @@ describe("isUiPath", () => {
       "desktop/dev.ts", "desktop/sub/page.html", "harness/contracts.ts", "tools/ux_pr_gate.ts", "docs/UX-REVIEW.md"]) {
       expect(isUiPath(p)).toBe(false);
     }
+  });
+  test("the Rust app's UI sources and the kit's fonts are UI", () => {
+    for (const p of ["native/crates/lucid-app/src/main.rs", "native/crates/lucid-ui/src/areas/fleet/actions/draw.rs",
+      "native/crates/lucid-ui-kit/src/theme/mod.rs", "native/crates/lucid-ui-kit/fonts/Inter.ttf",
+      "native/crates/lucid-webview/src/geom.rs", "native/crates/lucid-webview/src/frame.html",
+      ".\\native\\crates\\lucid-ui\\src\\lib.rs", "native/crates/lucid-ui/src/contests.rs"]) {
+      expect(isUiPath(p)).toBe(true);
+      expect(isRustUiPath(p)).toBe(true);
+    }
+    expect(isRustUiPath("desktop/renderer/app.ts")).toBe(false);
+  });
+  test("Rust tests, notes, fixtures, evidence and other crates are not", () => {
+    for (const p of ["native/crates/lucid-ui/tests/shell.rs", "native/crates/lucid-ui/src/areas/chat/tests.rs",
+      "native/crates/lucid-ui/src/areas/chat/queue_tests.rs", "native/crates/lucid-ui/src/areas/chat/tests/case.rs",
+      "native/crates/lucid-ui/src/areas/chat/PORTING.md", "native/crates/lucid-ui-kit/PORTING.md",
+      "native/crates/lucid-ui/Cargo.toml", "native/fixtures/lucid-ui/chat/gen_kinds.ts",
+      "docs/parity/evidence/SHELL-settings-overlay.png", "native/crates/lucid-attach/src/lib.rs",
+      "native/crates/lucid-api/src/chat.rs"]) {
+      expect(isUiPath(p)).toBe(false);
+      expect(isRustUiPath(p)).toBe(false);
+    }
+  });
+  test("every crate that depends on a window, GUI or web view library is covered (drift guard)", () => {
+    const crates = join(import.meta.dir, "..", "native", "crates");
+    type Deps = { dependencies?: Record<string, unknown> };
+    const drawing = readdirSync(crates).filter((name) => {
+      const toml = Bun.TOML.parse(readFileSync(join(crates, name, "Cargo.toml"), "utf8")) as Deps & { target?: Record<string, Deps> };
+      return [toml, ...Object.values(toml.target ?? {})].some((t) => Object.keys(t.dependencies ?? {}).some((d) => /^(egui|eframe|wry|wgpu|glow)$/.test(d)));
+    });
+    expect(drawing).toContain("lucid-webview"); // names wry under a target table
+    expect(drawing).toContain("lucid-app");
+    expect(drawing.filter((name) => !isUiPath(`native/crates/${name}/src/x.rs`))).toEqual([]);
+  });
+});
+
+describe("evaluateUxGate: N/A on a Rust UI change must say nothing visible changes", () => {
+  const RUST = "native/crates/lucid-ui/src/shell/mod.rs";
+  const run = (changedFiles: string[], prBody: string) => evaluateUxGate({ changedFiles, prBody, addedLines: [] });
+  // Real N/A reasons from merged Rust port PRs.
+  const PLACE = [
+    "no desktop/renderer change; Rust port only",
+    "the Rust app only; no file under desktop/renderer, desktop/*.html or mockups changes",
+    "no change to the Electron renderer",
+    "native Rust only, no desktop/renderer change",
+    "no file under desktop/renderer, desktop/*.html or mockups",
+    "native egui app only; no file under desktop/renderer, desktop/*.html or mockups changes",
+    "no file under desktop/renderer, desktop/*.html or mockups; the Rust window gets one toast with the kit's existing widget",
+    "Rust app only, nothing under desktop/renderer changes; the visual check is open, see above",
+  ];
+  const NOTHING_VISIBLE = [
+    "no visible change: refactor of native/ only, goldens and evidence byte-identical",
+    "no control, text or layout changed",
+    "doc comment",
+    "no visible change",
+    "models and tests only, no view changes",
+  ];
+
+  test("a reason that names the place of the change does not count, and the first error says why", () => {
+    for (const reason of PLACE) {
+      expect(placeOnlyReason(reason)).toBe(true);
+      const r = run([RUST], `UX: N/A (${reason})`);
+      expect(r).toMatchObject({ ok: false, mode: "checklist" });
+      expect(r.errors[0]).toContain(`"${reason}"`);
+      expect(r.errors[0]).toContain("not what the user sees");
+      expect(r.errors[0]).toContain("UX: N/A (no visible change: ");
+    }
+  });
+  test("a reason that says nothing visible changes counts", () => {
+    for (const reason of NOTHING_VISIBLE) {
+      expect(placeOnlyReason(reason)).toBe(false);
+      expect(run([RUST], `UX: N/A (${reason})`)).toMatchObject({ ok: true, mode: "na" });
+    }
+  });
+  test("a fully ticked checklist passes even beside a place-only line; a half-ticked one reports the line first", () => {
+    const na = "UX: N/A (Rust port only)";
+    expect(run([RUST], `${na}\n\n${allChecked}`)).toMatchObject({ ok: true, mode: "checklist", errors: [] });
+    const r = run([RUST], `${na}\n\n${body((k) => k !== "Spacing")}`);
+    expect(r.errors).toHaveLength(2);
+    expect(r.errors[0]).toContain("\"Rust port only\"");
+    expect(r.errors[1]).toBe("UX review: \"Spacing\" is not checked.");
+  });
+  test("a PR with any Rust UI file is held to it; an Electron-only PR is not", () => {
+    const b = "UX: N/A (the renderer only gained a type)";
+    expect(run(["desktop/renderer/app.ts"], b)).toMatchObject({ ok: true, mode: "na" });
+    expect(run(["desktop/renderer/app.ts", RUST], b).ok).toBe(false);
+    expect(run(["desktop/renderer/app.ts", "native/crates/lucid-api/src/chat.rs"], b).ok).toBe(true);
   });
 });
 
@@ -124,6 +210,15 @@ describe("em dash scan", () => {
     expect(r.errors).toHaveLength(1);
     expect(r.errors[0]).toStartWith("desktop/renderer/app.ts:11:");
   });
+  test("an added em dash in a Rust UI file fails too; in a Rust test it does not", () => {
+    const addedLines = [
+      { file: "native/crates/lucid-ui/src/lib.rs", line: 3, text: `"Saved ${EM} done"` },
+      { file: "native/crates/lucid-ui/tests/shell.rs", line: 4, text: `// ${EM}` },
+    ];
+    const r = evaluateUxGate({ changedFiles: addedLines.map((a) => a.file), prBody: "UX: N/A (no visible change)", addedLines });
+    expect(r.errors).toHaveLength(1);
+    expect(r.errors[0]).toStartWith("native/crates/lucid-ui/src/lib.rs:3:");
+  });
 });
 
 describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
@@ -160,6 +255,35 @@ describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
       for (const sel of Object.values(bar.ui)) expect(src.includes(sel.replace(/^[#.[]|]$/g, ""))).toBe(true);
     }
   });
+  test("every Rust and shared path exists; an entry ending in / is a directory and no other is", () => {
+    for (const f of [...reg.shared, ...reg.bars.flatMap((b) => b.rust ?? [])]) {
+      expect({ f, exists: existsSync(join(ROOT, f)) }).toEqual({ f, exists: true });
+      expect({ f, dir: statSync(join(ROOT, f)).isDirectory() }).toEqual({ f, dir: f.endsWith("/") });
+    }
+    for (const f of reg.bars.flatMap((b) => b.rust ?? [])) expect(f).toStartWith("native/crates/");
+    // Agent Worlds is not in the Rust app.
+    expect(reg.bars.filter((b) => !b.rust).map((b) => b.id)).toEqual(["worlds-panel", "worlds-talk"]);
+  });
+  test("a changed Rust file of a bar is a touch; its tests and notes are not", () => {
+    const touched = (...files: string[]) => promptBarTouches(reg, files, []);
+    const tray = "native/crates/lucid-ui/src/areas/chat/composer/tray.rs";
+    expect(touched(tray)).toEqual([`${tray} (Main composer)`]);
+    expect(touched("native/crates/lucid-ui/src/areas/chat/voice/dictate.rs")).toHaveLength(1);
+    expect(touched("native/crates/lucid-ui/src/areas/ask_lucid/attach.rs")).toEqual(["native/crates/lucid-ui/src/areas/ask_lucid/attach.rs (Ask Lucid)"]);
+    expect(touched("native/crates/lucid-ui/src/areas/fleet/lane/queue.rs")).toEqual(["native/crates/lucid-ui/src/areas/fleet/lane/queue.rs (Fleet lane card)"]);
+    expect(touched("native/crates/lucid-ui/src/areas/fleet/actions/draw.rs")).toHaveLength(1); // the lane's prompt field
+    expect(touched("native/crates/lucid-ui/src/dictation.rs")).toEqual(["native/crates/lucid-ui/src/dictation.rs (shared by every prompt bar)"]);
+    expect(touched("native/crates/lucid-ui/src/areas/chat/composer/tests.rs", "native/crates/lucid-ui/src/areas/chat/composer/tray_tests.rs",
+      "native/crates/lucid-ui/src/areas/chat/composer/NOTES.md", "native/crates/lucid-ui/src/areas/fleet/lane/live.rs")).toEqual([]);
+    const r = gate([tray], "");
+    expect(r.ok).toBe(false);
+    expect(r.errors[0]).toContain("no \"Prompt bars:\" line");
+  });
+  test("a shared entry ending in / matches by prefix", () => {
+    const dirs = { ...reg, bars: [], shared: ["native/crates/x/src/"] };
+    expect(promptBarTouches(dirs, ["native/crates/x/src/a/b.rs", "native/crates/x/src/tests.rs", "native/crates/x/Cargo.toml"], []))
+      .toEqual(["native/crates/x/src/a/b.rs (shared by every prompt bar)"]);
+  });
   test("every renderer module that builds a file tray, a + menu or a Dictate button is a registered bar (a new bar must be added)", () => {
     const dir = join(ROOT, "desktop", "renderer");
     const known = new Set([...reg.bars.map((b) => b.module), ...reg.shared]);
@@ -168,6 +292,22 @@ describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
       .map((f) => `desktop/renderer/${f}`);
     expect(builders.filter((f) => !known.has(f))).toEqual([]);
   }, 30_000); // reads every renderer module (app.ts alone is ~23k lines); bun's 5s default timed out under a loaded full run
+});
+
+describe("stackPulls: one label on the top PR stands for the whole stack", () => {
+  const pull = (number: number, stack: { number: number } | null) => ({ number, state: "open", body: `body ${number}`, base: { ref: "b" }, head: { sha: "s" }, stack });
+  const api = (stack: { number: number; state: string }[]) => async (path: string) =>
+    path === "stacks/9" ? { pull_requests: stack } : pull(Number(path.split("/")[1]), path === "pulls/7" ? null : { number: 9 });
+  const open = (number: number) => ({ number, state: "open" });
+
+  test("every open PR below the labelled one, lowest first, with its own body; none above it", async () => {
+    const prs = await stackPulls(3, api([{ number: 1, state: "closed" }, open(2), open(3), open(4)]));
+    expect(prs.map((p) => [p.number, p.body])).toEqual([[2, "body 2"], [3, "body 3"]]);
+  });
+  test("a PR outside a stack is checked alone; a stack that does not list the PR is an error, not a pass", async () => {
+    expect((await stackPulls(7, api([]))).map((p) => p.number)).toEqual([7]);
+    await expect(stackPulls(3, api([open(2)]))).rejects.toThrow("does not list #3");
+  });
 });
 
 describe("pull_request_template.md stays in sync with the gate", () => {
@@ -188,7 +328,7 @@ describe("pull_request_template.md stays in sync with the gate", () => {
     expect(evaluateUxGate({ changedFiles: ["desktop/renderer/app.ts"], prBody: ticked, addedLines: [] }).ok).toBe(true);
   });
   test("gate sources and docs carry no em dash", () => {
-    for (const f of ["tools/ux_pr_gate.ts", "tools/ux_pr_gate.test.ts", ".github/pull_request_template.md", "docs/UX-PR-CHECKLIST.md", "docs/UX-REVIEW.md"]) {
+    for (const f of ["tools/ux_pr_gate.ts", "tools/ux_pr_gate.test.ts", "tools/prompt_bars.json", ".github/pull_request_template.md", "docs/UX-PR-CHECKLIST.md", "docs/UX-REVIEW.md"]) {
       expect(readFileSync(join(import.meta.dir, "..", f), "utf8").includes(EM)).toBe(false);
     }
   });

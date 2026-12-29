@@ -287,7 +287,9 @@ Covered: isFullyQualified (20), envValue (10), pathEnvFrom (10), findOnPath (21,
 
 ### git_url
 
-Source: `desktop/git_url.ts` @ `8d1800b1c4a343e92240e90a1a92acce2fc3227e`
+Source: `desktop/git_url.ts` @ `2ab22a203202fccaa61d5eb5d76a44fb316a520c` (the head of ADR-0846, `a2fed4c396`)
+
+ADR-0846: `web_host` and `token_host` (the host an address names, and the https host a token may go to), `git_saved_host_env_name`, `git_label_host_env_name` and `host_from_label`; `parse_git_remote` refuses a backslash, white space, a control character, a trailing dot on the host, `?` or `#` before the path, and an http(s) address whose host the URL parser reads differently. Their tests are in `lucid-workspace/tests/ts_clone_token.rs`.
 
 **Test mapping**
 

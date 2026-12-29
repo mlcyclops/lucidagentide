@@ -32,10 +32,12 @@ fn arrows(ui: &Ui, group: &[Response], index: &mut usize) -> bool {
         )
     });
     let last = group.len() - 1;
+    // The choices may have become fewer since the index was set.
+    let at = (*index).min(last);
     let next = match step {
-        (true, _) => index.checked_sub(1).unwrap_or(last),
-        (_, true) if *index >= last => 0,
-        (_, true) => *index + 1,
+        (true, _) => at.checked_sub(1).unwrap_or(last),
+        (_, true) if at == last => 0,
+        (_, true) => at + 1,
         _ => return false,
     };
     *index = next;
