@@ -204,7 +204,12 @@ mod tests {
         assert_eq!(watch.run(&rt, sh).expect("run"), Ended::Code(7));
 
         // SIGHUP before the child: nothing is started.
+        // The system gives it to any thread of this program, on a busy machine a while later: wait for it.
+        let mut hup = rt
+            .block_on(async { tokio::signal::unix::signal(SignalKind::hangup()) })
+            .expect("hangup");
         kill_process(me, Signal::HUP).expect("signal");
+        rt.block_on(hup.recv());
         let marker = std::env::temp_dir().join(format!("lucid-cli-early-{}", std::process::id()));
         let _ = std::fs::remove_file(&marker);
         let mut touch = Command::new("/bin/sh");

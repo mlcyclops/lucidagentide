@@ -7,28 +7,22 @@ name: Settings path
 
 on:
   # Any base branch: port pull requests are stacked on each other.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
-    paths: &settings-paths
-      - "desktop/settings_path*.ts"
-      - "desktop/settings_store.ts"
-      - "desktop/scripts/settings_*.ts"
-      - "docs/parity/settings-path*"
-      - "native/crates/lucid-settings/**"
-      - ".github/workflows/settings-path.yml"
-  push:
-    branches: [staging/rust-integration]
-    paths: *settings-paths
+    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: settings-path-${{ github.ref }}
+  group: settings-path-${{ github.ref }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Settings path (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
