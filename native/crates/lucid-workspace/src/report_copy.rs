@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lucid_base::atomic_file::{err_code, write_atomic};
-use lucid_base::common_lock::{FileLock, group_lock};
+use lucid_base::common_lock::{FileLock, group_lock_no_link};
 use sha2::{Digest, Sha256};
 
 use crate::agent_folder::real_path;
@@ -209,9 +209,10 @@ fn is_folder(p: &Path) -> bool {
 }
 
 /// The lock of the copy `name` kept in `folder`, or `None` when another has it for all of `wait`.
-/// Its file stays: a lock file is never deleted.
+/// Its file stays: a lock file is never deleted. An agent can write `~/.omp`, so a lock path that is
+/// a link is refused.
 fn lock_copy(folder: &Path, name: &str, wait: Duration) -> io::Result<Option<FileLock>> {
-    group_lock(folder, name.strip_suffix(".git").unwrap_or(name), wait)
+    group_lock_no_link(folder, name.strip_suffix(".git").unwrap_or(name), wait)
 }
 
 /// Removes what is at `p`, a link as a link. Nothing there is not an error.
@@ -389,19 +390,21 @@ impl ReportCopies {
     }
 
     /// Runs `work` on the copy `name` unless it is in use, here or in another process; nobody starts
-    /// using it meanwhile.
-    fn idle(&self, name: &str, work: impl FnOnce(&Path)) -> io::Result<()> {
+    /// using it meanwhile. `true` when another holds its lock: that one can end at any time.
+    fn idle(&self, name: &str, work: impl FnOnce(&Path)) -> io::Result<bool> {
         let busy = self
             .shared
             .busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !busy.contains_key(name)
-            && let Some(_held) = lock_copy(&self.dir, name, Duration::ZERO)?
-        {
-            work(&self.dir.join(name));
+        if busy.contains_key(name) {
+            return Ok(false);
         }
-        Ok(())
+        let Some(_held) = lock_copy(&self.dir, name, Duration::ZERO)? else {
+            return Ok(true);
+        };
+        work(&self.dir.join(name));
+        Ok(false)
     }
 
     /// Runs `work` on the copy named `name` after any earlier work on it: two reports never write one
@@ -468,10 +471,11 @@ impl ReportCopies {
     }
 
     /// The engine's start: each copy's config is its plain format. A config younger than `busy`
-    /// ([`CLEAN_BUSY`]) can belong to a fetch of another engine on this data folder, so it is looked
-    /// at once more after that time, on a thread of its own. A clean config is not touched: its date
-    /// is the copy's last use. Only regular files in a copy's own folder are read or written, and
-    /// none is waited for. A copy that cannot be cleaned is logged.
+    /// ([`CLEAN_BUSY`]) can belong to a fetch of another engine on this data folder, and a copy whose
+    /// lock another holds is in one: both are looked at once more after that time, on a thread of its
+    /// own. A clean config is not touched: its date is the copy's last use. Only regular files in a
+    /// copy's own folder are read or written, and none is waited for. A copy that cannot be cleaned
+    /// is logged.
     pub fn clean_copies(&self, busy: Duration) {
         let mut again = false;
         for name in self.copy_names() {
@@ -484,8 +488,9 @@ impl ReportCopies {
                     }
                 }
             });
-            if let Err(e) = looked {
-                failed(&e);
+            match looked {
+                Ok(held) => again |= held,
+                Err(e) => failed(&e),
             }
         }
         if again {
@@ -520,10 +525,15 @@ impl ReportCopies {
                     remove_all(&entry.path())?;
                 } else if is_copy_name(name) {
                     let held = if locked {
-                        let Some(lock) = lock_copy(&self.old, name, Duration::ZERO)? else {
-                            continue;
-                        };
-                        Some(lock)
+                        match lock_copy(&self.old, name, Duration::ZERO) {
+                            Ok(Some(lock)) => Some(lock),
+                            Ok(None) => continue,
+                            // The other copies still go.
+                            Err(e) => {
+                                log_failure(&format!("remove the old copy {name}"), &e);
+                                continue;
+                            }
+                        }
                     } else {
                         None
                     };
