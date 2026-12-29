@@ -18,6 +18,7 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -49,7 +50,7 @@ struct World {
     copies: ReportCopies,
     base: String,
     root: PathBuf,
-    n: std::cell::Cell<u32>,
+    n: AtomicU32,
     _server: Server,
     _tmp: Tmp,
 }
@@ -106,7 +107,7 @@ fn world(tag: &str) -> World {
         copies: ReportCopies::new(None, &root.join("data")),
         host,
         base,
-        n: std::cell::Cell::new(0),
+        n: AtomicU32::new(0),
         _server: Server(child),
         _tmp: tmp,
         root,
@@ -147,8 +148,7 @@ impl World {
     }
 
     fn next(&self) -> u32 {
-        self.n.set(self.n.get() + 1);
-        self.n.get()
+        self.n.fetch_add(1, Ordering::Relaxed)
     }
 
     fn clone_served(&self, options: &[&str]) -> PathBuf {
@@ -238,19 +238,52 @@ impl World {
         .lines()
         .map(str::to_owned)
         .collect();
-        self.copies.with_copy(&self.name_of(work), |dir| {
-            self.copies.fetch_copy(
-                &self.host,
-                &Fetch {
-                    dir,
-                    origin: &origin,
-                    address: &address,
-                    user: &user,
-                    tips: &tips,
-                    timeout: Duration::from_secs(25),
-                },
-            )
-        })
+        self.copies
+            .with_copy(&self.name_of(work), COPY_WAIT, |dir| {
+                self.copies.fetch_copy(
+                    &self.host,
+                    &Fetch {
+                        dir,
+                        origin: &origin,
+                        address: &address,
+                        user: &user,
+                        tips: &tips,
+                        timeout: Duration::from_secs(25),
+                    },
+                )
+            })?
+    }
+
+    /// One fetch of `address` into the copy of `work` with nothing offered, its user settings and
+    /// origin read before `spoil` runs.
+    fn fetch_from(
+        &self,
+        work: &Path,
+        address: &str,
+        timeout: Duration,
+        spoil: impl FnOnce(),
+    ) -> HostGitResult {
+        let origin = self.origin(work);
+        let user =
+            user_settings(&self.host, work, Duration::from_secs(8)).expect("the user's settings");
+        let name = self.name_of(work);
+        spoil();
+        self.copies
+            .with_copy(&name, COPY_WAIT, |dir| {
+                self.copies.fetch_copy(
+                    &self.host,
+                    &Fetch {
+                        dir,
+                        origin: &origin,
+                        address,
+                        user: &user,
+                        tips: &[],
+                        timeout,
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap()
     }
 
     fn report(&self, work: &Path) -> HostGitResult {
@@ -283,11 +316,11 @@ impl World {
         ran.out.lines().map(str::to_owned).collect()
     }
 
-    /// The copies made, the empty repository left out.
+    /// The copies made, the empty repository and the lock files left out.
     fn copy_dirs(&self) -> Vec<String> {
         names(self.copies.dir())
             .into_iter()
-            .filter(|n| n != "empty.git")
+            .filter(|n| n != "empty.git" && n != "locks")
             .collect()
     }
 
@@ -379,7 +412,7 @@ fn ts_report_copy_is_kept_in_the_apps_data_folder_when_there_is_one_the_pickers_
     // A removed one is made again.
     fs::remove_dir_all(&empty).unwrap();
     assert!(w.copies.empty_repo().unwrap().join("config").is_file());
-    let mut kept = vec![w.name_of(&work), "empty.git".to_owned()];
+    let mut kept = vec![w.name_of(&work), "empty.git".to_owned(), "locks".to_owned()];
     kept.sort();
     assert_eq!(names(&app.join("report-copies")), kept);
     assert!(!w.path("data").exists());
@@ -444,17 +477,23 @@ fn char_report_copy_a_copy_in_use_is_neither_pruned_nor_cleaned_and_its_users_ta
     let first = thread::spawn({
         let (copies, name) = (copies.clone(), name.clone());
         move || {
-            copies.with_copy(&name, |_| {
-                entered.send(()).unwrap();
-                held.recv().unwrap();
-            });
+            copies
+                .with_copy(&name, COPY_WAIT, |_| {
+                    entered.send(()).unwrap();
+                    held.recv().unwrap();
+                })
+                .unwrap();
         }
     });
     inside.recv().unwrap();
     let (ran, second_ran) = mpsc::channel();
     let second = thread::spawn({
         let copies = copies.clone();
-        move || copies.with_copy(&name, |_| ran.send(()).unwrap())
+        move || {
+            copies
+                .with_copy(&name, COPY_WAIT, |_| ran.send(()).unwrap())
+                .unwrap();
+        }
     });
     copies.prune_copies(&HashSet::new(), SystemTime::now());
     copies.clean_copies(Duration::ZERO);
@@ -466,6 +505,113 @@ fn char_report_copy_a_copy_in_use_is_neither_pruned_nor_cleaned_and_its_users_ta
     second.join().unwrap();
     copies.prune_copies(&HashSet::new(), SystemTime::now());
     assert!(!dir.exists());
+}
+
+const OTHER_PERSONAL: &str = "LUCID_TEST_OTHER_PERSONAL";
+const OTHER_COPY: &str = "LUCID_TEST_OTHER_COPY";
+
+/// The second process: it prunes, cleans and asks for the copy the first one is fetching into.
+fn other_process(personal: &Path, name: &str) {
+    let copies = ReportCopies::new(None, personal);
+    copies.prune_copies(&HashSet::new(), SystemTime::now());
+    copies.clean_copies(Duration::ZERO);
+    let refused = copies
+        .with_copy(name, Duration::from_millis(100), |_| {})
+        .expect_err("the copy is in use");
+    assert_eq!(
+        refused.to_string(),
+        "another LUCID is using it",
+        "the reason"
+    );
+}
+
+#[test]
+fn char_report_copy_a_copy_another_process_fetches_into_is_left_to_it() {
+    if let (Ok(personal), Ok(name)) = (std::env::var(OTHER_PERSONAL), std::env::var(OTHER_COPY)) {
+        other_process(Path::new(&personal), &name);
+        return;
+    }
+    let w = world("rc-two");
+    let work = w.origin_at("ssh://h.example/w.git");
+    let (started, go) = (w.path("started"), w.path("go"));
+    // ssh that waits in the middle of the fetch for the other process to be done.
+    w.program(
+        "ssh",
+        &format!(
+            "touch \"{}\"\nwhile [ ! -f \"{}\" ]; do sleep 0.02; done\nexec git-upload-pack \"{}\"",
+            started.display(),
+            go.display(),
+            w.path("srv/w.git").display()
+        ),
+    );
+    let name = w.name_of(&work);
+    thread::scope(|scope| {
+        let fetch = scope.spawn(|| w.try_report(&work, &[&work]));
+        let end = Instant::now() + Duration::from_secs(15);
+        while !started.exists() {
+            assert!(Instant::now() < end && !fetch.is_finished(), "no fetch");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let during = w.config_of(&name);
+        let other = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "char_report_copy_a_copy_another_process_fetches_into_is_left_to_it",
+                "--exact",
+            ])
+            .env(OTHER_PERSONAL, w.path("data"))
+            .env(OTHER_COPY, &name)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&other.stdout);
+        assert!(
+            other.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        assert_eq!(w.config_of(&name), during);
+        fs::write(&go, "").unwrap();
+        let ran = fetch.join().unwrap().unwrap();
+        assert!(ran.ok, "{}", ran.err);
+    });
+    // Free again: the copy goes, the lock files stay and are no copy.
+    w.copies.prune_copies(&HashSet::new(), SystemTime::now());
+    assert_eq!(names(w.copies.dir()), ["locks"]);
+}
+
+#[test]
+fn char_report_copy_a_pipe_under_a_copys_name_is_pruned() {
+    let t = Tmp::new("rc-fifo");
+    let copies = ReportCopies::new(None, t.path());
+    let pipe = copies.dir().join(copy_folder_name('a'));
+    fs::create_dir_all(copies.dir()).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    copies.prune_copies(&HashSet::new(), SystemTime::now());
+    assert!(!pipe.exists());
+}
+
+#[test]
+fn char_report_copy_an_old_copy_in_use_stays_until_it_is_free() {
+    let s = start_folder("rc-start-held");
+    let name = copy_folder_name('a');
+    // An engine without a data folder of its own keeps its copies where the others find old ones.
+    let without = ReportCopies::new(None, &s.data);
+    let dir = without.dir().join(&name);
+    let with = ReportCopies::new(Some(&s.app), &s.data);
+    without
+        .with_copy(&name, COPY_WAIT, |dir| {
+            folder_with(dir, FORMAT);
+            with.remove_old_copies();
+            assert!(dir.join("config").exists());
+        })
+        .unwrap();
+    with.remove_old_copies();
+    assert!(!dir.exists());
+    assert_eq!(names(without.dir()), ["locks"]);
 }
 
 // The picker dates a repository through the empty repository: its commits are read, its config never.
@@ -549,37 +695,86 @@ fn ts_report_copy_a_pipe_named_shallow_does_not_keep_the_engine_from_answering()
         &work,
         &["remote", "add", "origin", &format!("{}/w.git", w.base)],
     );
-    let origin = w.origin(&work);
-    let timeout = Duration::from_secs(25);
-    let user = user_settings(&w.host, &work, timeout).expect("settings");
     let shallow = work.join(".git/shallow");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&shallow)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let address = format!("{}/w.git", w.base);
     let started = Instant::now();
-    let ran = w
-        .copies
-        .with_copy("p.git", |dir| {
-            w.copies.fetch_copy(
-                &w.host,
-                &Fetch {
-                    dir,
-                    origin: &origin,
-                    address: &origin.raw_url,
-                    user: &user,
-                    tips: &[],
-                    timeout,
-                },
-            )
-        })
-        .unwrap();
+    let ran = w.fetch_from(&work, &address, Duration::from_secs(25), || {
+        assert!(
+            Command::new("mkfifo")
+                .arg(&shallow)
+                .status()
+                .unwrap()
+                .success()
+        );
+    });
     assert!(ran.ok, "{}", ran.err);
-    assert!(!w.copies.dir().join("p.git/shallow").exists());
+    assert!(!w.copy_of(&work).join("shallow").exists());
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn char_report_copy_a_shallow_file_that_is_no_list_of_ids_is_not_taken_over() {
+    let w = world("rc-shallow-text");
+    let work = w.clone_served(&[]);
+    let address = format!("{}/w.git", w.base);
+    let ran = w.fetch_from(&work, &address, Duration::from_secs(25), || {
+        fs::write(work.join(".git/shallow"), "../x\n").unwrap();
+    });
+    assert!(ran.ok, "{}", ran.err);
+    assert!(!w.copy_of(&work).join("shallow").exists());
+}
+
+#[test]
+fn char_report_copy_a_partial_clones_objects_are_neither_read_nor_offered() {
+    let w = world("rc-partial");
+    let work = w.clone_served(&[]);
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialclone", "origin"),
+        ("remote.origin.promisor", "true"),
+    ] {
+        git(&work, &["config", key, value]);
+    }
+    w.fetched(&work);
+    let copy = w.copy_of(&work);
+    assert_eq!(fs::read_to_string(copy.join("tips")).unwrap(), "");
+    // The copy holds every object itself: git walks them all without the user's folder.
+    let walked = w.host.own_git(
+        &copy,
+        &["rev-list", "--objects", "refs/remotes/origin/main", "--"],
+        &OwnGitOptions::default(),
+    );
+    assert!(walked.ok, "{}", walked.err);
+}
+
+#[test]
+fn char_report_copy_a_fetch_that_fails_or_runs_out_of_time_leaves_the_plain_config() {
+    let w = world("rc-failed");
+    let work = w.clone_served(&[]);
+    let host = w.base.strip_prefix("https://").unwrap();
+    let gone = format!("https://u:tok-71@{host}/gone/w.git");
+    let ran = w.fetch_from(&work, &gone, Duration::from_secs(25), || {});
+    assert!(!ran.ok);
+    assert_eq!(w.config_of(&w.name_of(&work)), FORMAT);
+    w.program("ssh", "exec sleep 30");
+    let slow = "ssh://u:tok-72@h.example/w.git";
+    let ran = w.fetch_from(&work, slow, Duration::from_secs(1), || {});
+    assert_eq!(
+        (ran.ok, ran.err.as_str()),
+        (false, "git gave no answer in time")
+    );
+    assert_eq!(w.config_of(&w.name_of(&work)), FORMAT);
+}
+
+#[test]
+fn char_report_copy_the_repositorys_own_settings_are_not_among_the_users() {
+    let w = world("rc-local");
+    let work = w.clone_served(&[]);
+    git(&work, &["config", "http.postBuffer", "7"]);
+    let user = user_settings(&w.host, &work, Duration::from_secs(8)).expect("settings");
+    let names: Vec<&str> = user.iter().map(|e| e.name.as_str()).collect();
+    assert!(names.contains(&"sslcainfo"), "{names:?}");
+    assert!(!names.contains(&"postbuffer"), "{names:?}");
 }
 
 const HELPER: &str =
@@ -1072,6 +1267,10 @@ fn ts_report_copy_one_data_folder_for_both_keeps_its_copies() {
         FORMAT,
     );
     s.run(Some(&s.data.join("x/..")));
+    assert_eq!(fs::read_to_string(dir.join("config")).unwrap(), FORMAT);
+    let link = s.top.join("link");
+    symlink(&s.data, &link).unwrap();
+    s.run(Some(&link));
     assert_eq!(fs::read_to_string(dir.join("config")).unwrap(), FORMAT);
 }
 

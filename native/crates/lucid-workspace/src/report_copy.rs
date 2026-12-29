@@ -19,6 +19,9 @@
 //!   offered to the server, so only new objects are downloaded. Not for a partial clone, which lacks
 //!   objects itself.
 //! - **ssh**: the user's command, with the options that tell it not to ask (`OwnGitOptions.network`).
+//! - **use**: one user at a time per copy, in this process and in every other one on the folder: a
+//!   group lock in the copies' folder, named by the copy's hash (`ReportCopies::with_copy`). The
+//!   clean-ups leave a copy whose lock is not free.
 //!
 //! Each report removes the copies whose repository left the report list and those not used for 30
 //! days (`ReportCopies::prune_copies`). A copy is made again when it has collected more than 50
@@ -37,6 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lucid_base::atomic_file::{err_code, write_atomic};
+use lucid_base::common_lock::{FileLock, group_lock};
 use sha2::{Digest, Sha256};
 
 use crate::agent_folder::real_path;
@@ -48,6 +52,8 @@ use crate::repo_fs::{GitConfigEntry, RepoOrigin, resolve};
 pub const COPY_MAX_IDLE: Duration = Duration::from_hours(30 * 24);
 /// How long after its date a config that is not clean can still belong to a running fetch.
 pub const CLEAN_BUSY: Duration = Duration::from_secs(60);
+/// How long a report waits for a copy another process uses.
+pub const COPY_WAIT: Duration = Duration::from_secs(60);
 /// Every fetch that brings something adds a pack.
 const MAX_PACKS: usize = 50;
 const EMPTY_NAME: &str = "empty.git";
@@ -202,11 +208,22 @@ fn is_folder(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }
 
+/// The lock of the copy `name` kept in `folder`, or `None` when another has it for all of `wait`.
+/// Its file stays: a lock file is never deleted.
+fn lock_copy(folder: &Path, name: &str, wait: Duration) -> io::Result<Option<FileLock>> {
+    group_lock(folder, name.strip_suffix(".git").unwrap_or(name), wait)
+}
+
 /// Removes what is at `p`, a link as a link. Nothing there is not an error.
 fn remove_all(p: &Path) -> io::Result<()> {
     let removed = match fs::symlink_metadata(p) {
-        Ok(m) if m.is_file() => fs::remove_file(p),
-        Ok(_) => fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        // Windows takes a link to a folder away as a folder.
+        #[cfg(windows)]
+        Ok(m) if std::os::windows::fs::FileTypeExt::is_symlink_dir(&m.file_type()) => {
+            fs::remove_dir(p)
+        }
+        Ok(_) => fs::remove_file(p),
         Err(e) => Err(e),
     };
     match removed {
@@ -331,7 +348,7 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// The copies one engine keeps. Clones share what is in use.
+/// The copies one engine keeps. Clones share the queue of each copy.
 #[derive(Debug, Clone)]
 pub struct ReportCopies {
     dir: PathBuf,
@@ -371,21 +388,35 @@ impl ReportCopies {
             .collect()
     }
 
-    /// Runs `work` on the copy `name` unless it is in use; nobody starts using it meanwhile.
-    fn idle(&self, name: &str, work: impl FnOnce(&Path)) {
+    /// Runs `work` on the copy `name` unless it is in use, here or in another process; nobody starts
+    /// using it meanwhile.
+    fn idle(&self, name: &str, work: impl FnOnce(&Path)) -> io::Result<()> {
         let busy = self
             .shared
             .busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !busy.contains_key(name) {
+        if !busy.contains_key(name)
+            && let Some(_held) = lock_copy(&self.dir, name, Duration::ZERO)?
+        {
             work(&self.dir.join(name));
         }
+        Ok(())
     }
 
     /// Runs `work` on the copy named `name` after any earlier work on it: two reports never write one
-    /// copy at once.
-    pub fn with_copy<T>(&self, name: &str, work: impl FnOnce(&Path) -> T) -> T {
+    /// copy at once. `work` is the fetch and whatever reads the copy after it. A copy another process
+    /// uses is waited for `wait` long ([`COPY_WAIT`]).
+    ///
+    /// # Errors
+    ///
+    /// The copies' folder cannot be made, or the copy's lock is not to be had; `work` did not run.
+    pub fn with_copy<T>(
+        &self,
+        name: &str,
+        wait: Duration,
+        work: impl FnOnce(&Path) -> T,
+    ) -> io::Result<T> {
         let slot = Arc::clone(
             self.shared
                 .busy
@@ -404,7 +435,14 @@ impl ReportCopies {
             .slot
             .as_ref()
             .map(|s| s.lock().unwrap_or_else(PoisonError::into_inner));
-        work(&self.dir.join(name))
+        private_folder(&self.dir)?;
+        let Some(_held) = lock_copy(&self.dir, name, wait)? else {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another LUCID is using it",
+            ));
+        };
+        Ok(work(&self.dir.join(name)))
     }
 
     /// Makes (or completes) a bare repository at `dir`, and writes its config: the format, and `more`.
@@ -437,14 +475,18 @@ impl ReportCopies {
     pub fn clean_copies(&self, busy: Duration) {
         let mut again = false;
         for name in self.copy_names() {
-            self.idle(&name, |dir| {
+            let failed = |e: &io::Error| log_failure(&format!("clean the copy {name}"), e);
+            let looked = self.idle(&name, |dir| {
                 if is_folder(dir) {
                     match clean_copy(dir, busy) {
                         Ok(young) => again |= young,
-                        Err(e) => log_failure(&format!("clean the copy {name}"), &e),
+                        Err(e) => failed(&e),
                     }
                 }
             });
+            if let Err(e) = looked {
+                failed(&e);
+            }
         }
         if again {
             let later = self.clone();
@@ -459,21 +501,34 @@ impl ReportCopies {
     }
 
     /// The engine's start: copies are kept in the engine's data folder, so the ones in LUCID's own
-    /// folder are removed. A link is removed as a link, and anything that is not a copy stays. What
-    /// cannot be removed is logged.
+    /// folder are removed, unless the two are one folder by their real paths. A link is removed as a
+    /// link, anything that is not a copy stays, and so does a copy another process uses. What cannot
+    /// be removed is logged.
     pub fn remove_old_copies(&self) {
-        if self.old == self.dir || !is_folder(&self.old) {
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        if !is_folder(&self.old) || real(&self.old) == real(&self.dir) {
             return;
         }
+        // Without the folder of the lock files no process has kept a copy there under a lock.
+        let locked = is_folder(&self.old.join("locks"));
         let removed = || -> io::Result<()> {
             for entry in fs::read_dir(&self.old)? {
                 let entry = entry?;
                 let name = entry.file_name();
-                if name
-                    .to_str()
-                    .is_some_and(|n| is_copy_name(n) || n == EMPTY_NAME)
-                {
+                let Some(name) = name.to_str() else { continue };
+                if name == EMPTY_NAME {
                     remove_all(&entry.path())?;
+                } else if is_copy_name(name) {
+                    let held = if locked {
+                        let Some(lock) = lock_copy(&self.old, name, Duration::ZERO)? else {
+                            continue;
+                        };
+                        Some(lock)
+                    } else {
+                        None
+                    };
+                    remove_all(&entry.path())?;
+                    drop(held);
                 }
             }
             fs::remove_dir(&self.old)
@@ -506,10 +561,11 @@ impl ReportCopies {
     }
 
     /// Removes the copies whose name is not in `keep` and those unused for [`COPY_MAX_IDLE`] at
-    /// `now`. One in use stays.
+    /// `now`. One in use, here or in another process, stays.
     pub fn prune_copies(&self, keep: &HashSet<String>, now: SystemTime) {
         for name in self.copy_names() {
-            self.idle(&name, |dir| {
+            // A copy whose lock cannot be asked for stays for the next report.
+            let _ = self.idle(&name, |dir| {
                 // The epoch for a link, or a copy that was never finished.
                 let used = Some(dir)
                     .filter(|d| is_folder(d))
