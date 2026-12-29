@@ -2122,7 +2122,7 @@ fn ts_agent_folder_paths_the_rest_of_private_and_private_tmp_themselves_stay_ref
 // macOS: `$TMPDIR` is `/var/folders/...`, whose real path is `/private/var/folders/...`.
 #[cfg(unix)]
 #[test]
-fn ts_agent_folder_paths_the_temp_folder_as_the_system_spells_it_is_open_and_the_system_is_not() {
+fn char_agent_folder_the_temp_folder_as_the_system_spells_it_is_open_and_the_system_is_not() {
     let places = posix_places(
         "/var/folders/ab/T/",
         &["/var", "/etc", "/System", "/private"],
@@ -2299,6 +2299,88 @@ fn ts_agent_folder_paths_mains_folder_saved_as_a_link_to_the_folder_itself_follo
     let seen = host.seen();
     assert_eq!(seen.settings.workspace, Some(join(&r, "moved")));
     assert_eq!(seen.jobs[0].cwd, join(&r, "moved"));
+}
+
+// The three messages that say to choose Point at name the folder as it was typed: its real path may
+// be one that Point at refuses.
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_after_an_unconfirmed_save_the_new_folder_is_named_as_typed() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let to = join(&r, "via/app2");
+    let host = Fake {
+        faults: vec![Fault::StateUnconfirmed],
+        ..Fake::default()
+    }
+    .main_in(&real);
+    let error = run(&via, &to, FolderMode::Move, &host).unwrap_err();
+    assert!(
+        error.contains(&format!("The folder is at {to}: choose Point at")),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_a_folder_that_cannot_be_put_back_is_named_as_typed() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let to = join(&r, "via/app2");
+    let landed = join(&r, "work/app2");
+    let mut host = Fake {
+        faults: vec![Fault::StateWrite],
+        ..Fake::default()
+    }
+    .main_in(&real);
+    host.rename = Some(Box::new(move |from, to| {
+        if s(from) == landed {
+            return Err(denied());
+        }
+        fs::rename(from, to)
+    }));
+    let error = run(&via, &to, FolderMode::Move, &host).unwrap_err();
+    assert!(
+        error.contains(&format!("It is at {to}: choose Point at")),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_recovery_names_the_new_folder_as_typed() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let moved = join(&r, "work/app2");
+    put(&moved, "AGENTS.md", "x");
+    let to = join(&r, "via/app2");
+    let mut j = journal(&real, &moved, FolderMode::Move, JournalPhase::Renaming);
+    j.typed = Some(via);
+    j.typed_to = Some(to.clone());
+    let done = restart(&Fake::default().journal(j)).unwrap().done;
+    assert!(
+        done.contains(&format!("if your files are at {to}, choose Point at")),
+        "{done}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_a_job_saved_under_a_third_spelling_follows_a_move_named_through_a_link() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    link(&join(&r, "work"), &join(&r, "other"));
+    let host =
+        Fake::default()
+            .main_in(&real)
+            .jobs(vec![job("j", &join(&r, "other/app"), "j", None)]);
+    run(&via, &join(&r, "via/app2"), FolderMode::Move, &host).unwrap();
+    assert_eq!(host.seen().jobs[0].cwd, join(&r, "work/app2"));
 }
 
 #[cfg(unix)]
