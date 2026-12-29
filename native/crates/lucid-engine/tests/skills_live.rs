@@ -468,7 +468,7 @@ impl Real {
             .expect("a port");
         let public = listener.local_addr().expect("bound").port();
         let (want, wanted) = watch::channel(OwnerTable::embedded());
-        let (switch, served) = OwnerSwitch::new(&data, wanted);
+        let (mut switch, served) = OwnerSwitch::new(&data, wanted);
         let (state, mut engine) = watch::channel(EngineState::Down("not yet".to_owned()));
         let passing = FrontDoor::new(public, engine.clone(), served, Limits::default());
         tokio::spawn(passing.serve(listener));
@@ -482,20 +482,24 @@ impl Real {
             internal_token: Some(INTERNAL.to_owned()),
         };
         let sockets = SocketFolder::new(&data, public).expect("a socket folder");
-        let old = DataFolder::new(&data, public, "nonce");
+        let mut old = DataFolder::new(&data, public, "nonce");
         let (stop, stopped) = oneshot::channel::<()>();
-        let supervisor = tokio::spawn(supervise(
-            command,
-            FirstStart::GiveUp,
-            what,
-            sockets,
-            old,
-            switch,
-            state,
-            async {
+        let supervisor = tokio::spawn(async move {
+            let stop = async {
                 let _ = stopped.await;
-            },
-        ));
+            };
+            supervise(
+                command,
+                FirstStart::GiveUp,
+                what,
+                sockets,
+                &mut old,
+                &mut switch,
+                state,
+                stop,
+            )
+            .await
+        });
         let up = engine.wait_for(|s| matches!(s, EngineState::Up(_)));
         drop(soon("the engine", up).await.expect("supervised"));
         Self {
