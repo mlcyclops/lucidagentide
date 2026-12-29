@@ -470,6 +470,13 @@ fn run_now_streams_the_automation_and_save_reports_a_refusal() {
     let mut h = harness(&engine);
     open_form(&mut h);
     assert!(has(&h, "daily at 02:00 \u{b7} not run yet"));
+    let switch = h.get_by_role_and_label(Role::Button, "Off").rect();
+    let name = h.get_by_label("nightly lint").rect();
+    let gap = name.left() - switch.right();
+    assert!(
+        gap >= lucid_ui_kit::audit::MIN_GAP,
+        "switch and name: {gap}"
+    );
     press(&mut h, "Run now");
     let (path, body, _) = engine.stream_at(0);
     assert_eq!(path, "/api/automations/run");
