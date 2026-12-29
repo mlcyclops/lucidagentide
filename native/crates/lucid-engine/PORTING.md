@@ -11,6 +11,8 @@ with `lucid_media`'s `whisper_*` modules.
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `7631a99da3b08e3710e516b43d9d8ccc9e5abfba` | `e9cd8d82` |
+| `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
+| `desktop/settings_store.ts` (`settingsFile`) | `c4ed1314673dcfa6d0ba36cad736141d93b5bd7a` | `c7fbd4fe` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -79,6 +81,8 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A transcript line over 64 MiB is left out.
 - Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
   rename.
+- The workspace is read without repairing: a damaged settings file without a copy is refused (`reports` passes the
+  request on). The file is not copied out of `~/.omp` here; the app and the TypeScript engine do that at start.
 
 ## Comparing before a switch
 
