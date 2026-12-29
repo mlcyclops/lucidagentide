@@ -449,7 +449,7 @@ None new.
 
 ## whisper_runtime
 
-TS: `desktop/whisper_runtime.ts`, sha `b9eec438d430ccef03b97440cebb852e36c305c2`.
+TS: `desktop/whisper_runtime.ts`, sha `2673c9d9a7e7c808a4915439d96055f868764643`.
 
 | TS export | Rust |
 |---|---|
@@ -470,6 +470,8 @@ TS: `desktop/whisper_runtime.ts`, sha `b9eec438d430ccef03b97440cebb852e36c305c2`
 | `removeWhisperModel(deps, tier)` | `WhisperRuntime::remove_whisper_model(&self, &WhisperRuntimeDeps, WhisperTier) -> WhisperActionResult` |
 | `shouldAutostartWhisper(status, voice)` | `should_autostart_whisper(&WhisperStatusView, &AutostartVoice { stt_provider, stt_url }) -> bool` |
 | `whisperModelFiles()` | `whisper_model_files() -> Vec<&'static str>` |
+| `whisperOwned()` | `WhisperRuntime::whisper_owned(&self) -> bool` |
+| (none: `DEFAULT_PORT` is read at load) | `WhisperRuntime::set_default_port(&self, u16)`, for a port decided later |
 
 | TS test | Rust test |
 |---|---|
@@ -574,6 +576,38 @@ Differences:
 - The scratch folder is made beside the destination folder, not in the system temp folder.
 
 Not ported: nothing. New deps: none.
+
+## whistle_stage
+
+TS: `desktop/whistle_stage.ts`, sha `ac8af50072df86606e4a1b9ee07b29673d30b830`. Rust: `src/whistle_stage.rs`.
+
+| TS export | Rust |
+|---|---|
+| `StageResult` | `Result<Vec<WhistleAssetName>, String>`: the downloaded names, or the reason; `dir` is the caller's own |
+| `WhistleStageIO` | the `fetch: &dyn Fn(&str) -> Result<HttpResponse, String>` argument; the file system is the real one |
+| `stageWhistleAssets(io, dir, specs)` | `stage_whistle_assets(fetch, &Path, &[WhistleAssetSpec])`; `specs` is always given |
+
+| TS test | Rust test |
+|---|---|
+| downloads all three, writes .part then renames, nothing else left behind | `ts_whistle_stage_downloads_all_three_writes_part_then_renames_nothing_else_left_behind` |
+| a present and verified file is skipped, the rest are fetched | `ts_whistle_stage_a_present_and_verified_file_is_skipped_the_rest_are_fetched` |
+| a present but corrupt file is replaced, not trusted | `ts_whistle_stage_a_present_but_corrupt_file_is_replaced_not_trusted` |
+| a size mismatch is refused by name before hashing and the .part is deleted | `ts_whistle_stage_a_size_mismatch_is_refused_by_name_before_hashing_and_the_part_is_deleted` |
+| a right-sized wrong-content download fails the hash gate and keeps no .part | `ts_whistle_stage_a_right_sized_wrong_content_download_fails_the_hash_gate_and_keeps_no_part` |
+| an HTTP failure reports the status by name and writes nothing for that asset | `ts_whistle_stage_an_http_failure_reports_the_status_by_name_and_writes_nothing_for_that_asset` |
+| a throwing fetch is reported, not thrown | `ts_whistle_stage_a_throwing_fetch_is_reported_not_thrown` |
+| a mkdir failure is reported with the dir | `ts_whistle_stage_a_mkdir_failure_is_reported_with_the_dir` |
+
+char_ tests: `char_whistle_stage_a_folder_that_is_not_whole_is_never_found`, `char_whistle_stage_a_file_that_cannot_take_its_name_leaves_no_part`, `char_whistle_stage_no_part_file_name_is_shared`.
+
+Differential: `diff_whistle_stage_leaves_the_same_folder_and_gives_the_same_answers` runs `stageWhistleAssets` under `bun` and `stage_whistle_assets` over 13 cases with the same seeded files and fake fetch (three of them two stages at once), and compares the answers and every file of the folder.
+
+Differences:
+- A download is checked before it is written, not after.
+- Each download is written with `lucid_base::atomic_file::write_atomic`: a new temporary file `<name>.<pid>.<8 hex>.tmp`, synced, then renamed to `<name>`, which has mode 0600 (best effort on Windows). `<name>.part` is removed when a download for `<name>` arrives. A run killed between the write and the rename leaves its temporary file.
+- The text after `write failed:` and `cannot create <dir>:` is the Rust I/O error.
+
+Not ported: `mustOwn("voice")`, the refusal of an engine that does not own the voice files; the caller of this function holds that group. New deps: none.
 
 ## whisper_manager
 

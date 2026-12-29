@@ -19,6 +19,9 @@
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
+//! The TypeScript engine owns the settings file (`docs/parity/settings-path.md`). This program sends it its changes with
+//! the settings token of the app's line, or with one it makes for the run.
+//!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
 //! no folder and no UI token, so it answers the routes this program owns with 501.
 
@@ -48,6 +51,7 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
@@ -245,7 +249,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut door =
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
-    let mut _whisper = None;
+    let mut whisper = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -269,8 +273,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 told.main_token.clone(),
             );
             let incidents = incidents(&group, told.main_token.clone(), served, switch.guards());
-            let voice = voice_group(&group, &command.folder, &told.main_token);
-            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            let token = told.settings_token.as_deref().ok_or("no settings token")?;
+            let engine = state.subscribe();
+            let voice = voice_group(&group, &command.folder, &told.main_token, token, engine);
+            whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -302,6 +308,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 tokio::spawn(watch_owners(file, want));
             }
             let mut old = DataFolder::new(&folder, port, &nonce);
+            if let Some(StopWhisper(voice)) = &whisper {
+                old = old.with_voice(Arc::clone(voice));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -320,6 +329,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 stop,
             )
             .await;
+            // The server and the downloads end while `old` and `switch` still hold their locks.
+            if let Some(StopWhisper(voice)) = &whisper {
+                let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
             std::mem::forget((old, switch));
@@ -349,9 +362,9 @@ fn incidents(
 }
 
 /// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
-/// start is tried again.
+/// start is tried again. A settings token it was not told is made for the run.
 fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>> {
-    Ok(match told {
+    let (first, mut told) = match told {
         Some(told) => (FirstStart::GiveUp, told),
         None => (
             FirstStart::Repeat,
@@ -360,7 +373,11 @@ fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>>
                 ..Told::default()
             },
         ),
-    })
+    };
+    if told.settings_token.is_none() {
+        told.settings_token = Some(random_hex::<32>()?);
+    }
+    Ok((first, told))
 }
 
 /// Reads `file` again for each line `owners` on standard input.
@@ -399,15 +416,24 @@ impl Drop for StopWhisper {
     }
 }
 
-/// The group `voice`, for the engine installed in `folder`.
-fn voice_group(group: &Config, folder: &Path, ui_token: &str) -> Arc<Voice> {
+/// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine
+/// and changes them there, over `engine`, with `settings_token`.
+fn voice_group(
+    group: &Config,
+    folder: &Path,
+    ui_token: &str,
+    settings_token: &str,
+    engine: watch::Receiver<EngineState>,
+) -> Arc<Voice> {
     let config = voice::Config::new(
         group.home.clone(),
         folder,
         group.env.clone(),
         ui_token.to_owned(),
     );
-    Arc::new(Voice::new(config))
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    let settings = SettingsLink::new(engine, settings_token, file);
+    Arc::new(Voice::new(config).with_settings(settings))
 }
 
 /// The group `skills`, for the engine installed in `folder`.
@@ -434,6 +460,9 @@ fn environment() -> HashMap<String, String> {
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
+
+/// How long the end of this program waits for the server and the downloads of the group `voice` to end.
+const LAST_VOICE: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

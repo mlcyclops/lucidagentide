@@ -44,7 +44,7 @@ const MOMENT: Duration = Duration::from_millis(250);
 
 /// The groups that every front door on a data folder may own at once, because their files stay sound when several
 /// processes write them (`docs/parity/README.md`, "While both engines run"). All others belong to one at a time.
-const SHARED: &[&str] = &["usage", "incidents"];
+const SHARED: &[&str] = &["usage", "incidents", "voice"];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
 /// next one that finds a group shared knows that its holder has looked for TypeScript engines.
@@ -174,6 +174,8 @@ pub struct OwnerSwitch {
     orphan_stays: bool,
     folder: PathBuf,
     held: BTreeMap<String, FileLock>,
+    /// The locks of the groups the last settle gave up, until this program is [done](Self::left) with their files.
+    leaving: Vec<FileLock>,
 }
 
 impl OwnerSwitch {
@@ -199,6 +201,7 @@ impl OwnerSwitch {
             orphan_stays: false,
             folder: folder.to_owned(),
             held: BTreeMap::new(),
+            leaving: Vec::new(),
         };
         (switch, served)
     }
@@ -321,9 +324,15 @@ impl OwnerSwitch {
         }
     }
 
+    /// Nothing of this program writes a file of a group it gave up any more: their locks are let go.
+    pub(crate) fn left(&mut self) {
+        self.leaving.clear();
+    }
+
     /// Makes the wanted owners the real ones. Only while no TypeScript engine of this program runs. When it fails,
     /// nothing has changed. Given up, it has taken nothing. It waits for another front door and for a TypeScript engine
-    /// that is ending. Before a group goes, it needs `hold`, which it takes when the caller has none yet.
+    /// that is ending. Before a group goes, it needs `hold`, which it takes when the caller has none yet. The locks of
+    /// groups it gives up stay until [`Self::left`].
     ///
     /// A TypeScript engine of somebody else that owns groups keeps every other group from coming to this program. Until
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
@@ -409,7 +418,11 @@ impl OwnerSwitch {
         held_up.inspect_err(|_| self.at_work = true)?;
         self.serving.send_replace(table.clone());
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
-        self.held.retain(|name, _| mine(name));
+        let had = std::mem::take(&mut self.held);
+        let (kept, given): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            had.into_iter().partition(|(name, _)| mine(name));
+        self.held = kept;
+        self.leaving.extend(given.into_values());
         taken.retain(|name, _| mine(name));
         self.held.append(&mut taken);
         Ok(table)
@@ -644,6 +657,8 @@ mod tests {
 
         drop(other);
         switch.settle(&mut None).await.expect("free now");
+        assert!(!free(&folder, "a"), "not before its files are let go of");
+        switch.left();
         assert!(free(&folder, "a"), "given back");
         assert!(!free(&folder, "b"), "taken");
         drop(switch);
@@ -791,6 +806,7 @@ mod tests {
         for _start in 0..3 {
             let settled = switch.settle(&mut hold).await.expect("as before");
             assert_eq!(settled.owner_of("GET", "/a"), Owner::Rust);
+            switch.left();
         }
         assert!(!free(&folder, "a"), "kept");
         // While it starts the wish does not count, which would end it.
@@ -805,6 +821,7 @@ mod tests {
         drop(at_work);
         hold = due.await;
         switch.settle(&mut hold).await.expect("nobody is at work");
+        switch.left();
         assert!(free(&folder, "a"), "given back");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
@@ -840,6 +857,7 @@ mod tests {
         let mut hold = None;
         switch.settle(&mut hold).await.expect("nobody is at work");
         assert!(hold.is_some(), "until the engine is up");
+        switch.left();
         assert!(free(&folder, "a"), "given back");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
@@ -965,10 +983,12 @@ mod tests {
                 }
                 4 if !up => match switch.settle(&mut hold).await {
                     Ok(_) if pick(3) > 0 => {
+                        switch.left();
                         switch.worked();
                         (hold, up) = (None, true);
                     }
                     settled => {
+                        switch.left();
                         let why = settled.err().unwrap_or_default();
                         if switch.fall_back(&why) == NextStart::Same {
                             hold = None;
