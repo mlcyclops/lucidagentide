@@ -931,4 +931,5 @@
 //            PRERELEASE: never marked Latest; stable stays on 2.8.1.
 // v2.8.2 = all six 2.8.2 betas plus #1372: play local media from chat, asking once for an export
 //            outside the workspace, and keep Fleet cards in their columns at fractional zoom.
-export const APP_VERSION = "2.8.2";
+// v2.8.3 = a compact main composer for split-screen work, with narrower gutters and on-demand rails.
+export const APP_VERSION = "2.8.3";
