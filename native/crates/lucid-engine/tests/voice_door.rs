@@ -77,6 +77,8 @@ struct Fake {
     stubborn: AtomicBool,
     /// What ends each of those by force.
     forced: Mutex<Vec<End>>,
+    /// Whether no server answers, and the waits for one take their time.
+    silent: AtomicBool,
 }
 
 /// Ends one stand-in server.
@@ -129,6 +131,7 @@ impl Fake {
             specs_gate: Mutex::default(),
             stubborn: AtomicBool::new(false),
             forced: Mutex::default(),
+            silent: AtomicBool::new(false),
         })
     }
 
@@ -269,7 +272,7 @@ impl System for Fake {
             began.send(()).expect("told");
             go.recv().expect("a go");
         }
-        self.serving.load(Ordering::SeqCst)
+        !self.silent.load(Ordering::SeqCst) && self.serving.load(Ordering::SeqCst)
     }
 
     fn reap_port(&self, _port: u16) {}
@@ -293,7 +296,11 @@ impl System for Fake {
         None
     }
 
-    fn sleep(&self, _ms: u64) {}
+    fn sleep(&self, ms: u64) {
+        if self.silent.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+    }
 }
 
 /// Whether `LUCID_WHISPER_BIN` names a whisper-server.
@@ -973,6 +980,7 @@ struct Owner {
     /// The changes it was sent.
     got: mpsc::UnboundedReceiver<Value>,
     refuses: Arc<AtomicBool>,
+    state: watch::Sender<EngineState>,
     _served: SmallEngine,
 }
 
@@ -1028,9 +1036,8 @@ fn owner(folder: &Path, settings: &Value) -> Owner {
         }
     });
     let (state, engine) = watch::channel(EngineState::Up(engine));
-    // Kept up: the link reads where the engine is from the last value.
-    drop(state);
     Owner {
+        state,
         link: SettingsLink::new(
             engine,
             "settings-token-of-this-test-0123456789",
@@ -1769,18 +1776,48 @@ async fn a_server_that_does_not_end_when_asked_is_killed_before_the_group_goes()
     );
 }
 
+/// The start waits up to 30 s for such a server to answer; the change of owner does not wait for that start first.
+#[tokio::test]
+async fn a_server_that_neither_answers_yet_nor_ends_when_asked_does_not_hold_up_the_change() {
+    let home = Folder::new();
+    with_model(&home.0);
+    let fake = Fake::new(200, 0);
+    fake.stubborn.store(true, Ordering::SeqCst);
+    fake.silent.store(true, Ordering::SeqCst);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Given, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+    let clip = send_clip(&front);
+    soon("the server", async {
+        while fake.spawns() == 0 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    let began = std::time::Instant::now();
+    engine_starts(&voice, "typescript", None).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(fake.live(), 0);
+    assert_eq!(soon("the clip", clip).await.expect("answered"), 200);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_owner_does_not_wait_for_the_owner_of_the_settings() {
     let home = Folder::new();
     with_model(&home.0);
-    let file = home.0.join("gui.json");
+    let mut owner = owner(&home.0, &json!({}));
     // No engine is up: the change is tried for some seconds.
-    let (_state, down) = watch::channel(EngineState::Down("it is starting".to_owned()));
-    let link = SettingsLink::new(down, "settings-token-of-this-test-0123456789", file);
+    let down = EngineState::Down("it is starting".to_owned());
+    let up = owner.state.send_replace(down);
     let fake = Fake::new(200, 0);
     let (engine, _got) = engine().await;
     let voice = Arc::into_inner(voice(&home.0, Bin::Given, &fake)).expect("its own");
-    let voice = Arc::new(voice.with_settings(link));
+    let voice = Arc::new(voice.with_settings(owner.link.clone()));
     let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
     engine_starts(&voice, "rust", None).await;
 
@@ -1803,6 +1840,10 @@ async fn a_change_of_owner_does_not_wait_for_the_owner_of_the_settings() {
     let answer = soon("the start", start).await.expect("answered");
     assert_eq!(answer["error"], json!(CHANGING), "{answer}");
     assert_eq!(fake.live(), 0);
+    // The engine that comes now gets nothing of it.
+    owner.state.send_replace(up);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    owner.got.try_recv().expect_err("the change was given up");
 }
 
 #[tokio::test]

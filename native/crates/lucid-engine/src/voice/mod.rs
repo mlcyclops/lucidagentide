@@ -412,8 +412,11 @@ impl Voice {
         if let Some(on_demand) = on_demand {
             on_demand.released().await;
         }
-        // A start that waits for its server ends with the server.
+        // Before the wait for the starts: one that waits for its server ends with the server, also a server that has to
+        // be killed.
         self.core.end_server();
+        self.core.system.cancel_downloads();
+        self.core.servers_ended().await;
         let whistle = lock(&self.core.whistle)
             .as_ref()
             .map(|fetching| fetching.ended.clone());
@@ -433,7 +436,6 @@ impl Voice {
         }
         // What a start stored after the server was ended.
         self.core.end_server();
-        self.core.servers_ended().await;
     }
 
     /// What the engine needs to transcribe a clip, if the group is this program's: the server up, when the settings ask
@@ -882,14 +884,19 @@ impl Core {
             return Err(CHANGING.to_owned());
         }
         let url = url.to_owned();
-        let change = settings.change(move |values| {
+        let unwanted = Arc::new(AtomicBool::new(false));
+        let change = settings.change_unless(Arc::clone(&unwanted), move |values| {
             values.insert("sttProvider".to_owned(), "whisper".into());
             values.insert("sttUrl".to_owned(), url.into());
         });
         Handle::current().block_on(async {
             tokio::select! {
                 changed = change => changed.map_err(|e| e.to_string()),
-                _ = given_up.changed() => Err(CHANGING.to_owned()),
+                _ = given_up.changed() => {
+                    // The start is told that it did not happen, so the change must not land later.
+                    unwanted.store(true, Ordering::SeqCst);
+                    Err(CHANGING.to_owned())
+                }
             }
         })
     }

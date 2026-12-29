@@ -50,6 +50,10 @@ struct Inner<E> {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the clips, the share and the server"
+)]
 struct State {
     /// The clips that wait for the server or are transcribed.
     using: usize,
