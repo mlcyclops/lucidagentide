@@ -10,7 +10,7 @@
 // Defaults: 100 folders into tests/fixtures/skill_routes.json.
 //
 // Each case is one a fresh install reaches: inputs where the Rust routes answer differently on purpose are
-// covered by the Rust tests instead, but a draft the port refuses carries the answer the port is to give.
+// covered by the Rust tests instead, but a draft carries what the port is to save and, where it differs, answer.
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -114,10 +114,8 @@ interface EngineCall {
   send?: string;
   status: number;
   reply: string;
-  /** The SKILL.md a draft wrote, hashed. */
-  file?: string;
-  /** Set where the port answers differently on purpose: its data, and the SKILL.md `slug` then has there. */
-  port?: { data: { ok: boolean; name: string; reason: string }; slug: string; file: string | null };
+  /** For a candidate: the SKILL.md the port then has under `slug`, and its answer's data where it differs. */
+  port?: { slug: string; file: string | null; data?: object };
 }
 
 interface Engine {
@@ -161,8 +159,14 @@ interface Draft {
   refused?: "exists" | "invalid";
 }
 
+interface Held {
+  name: string;
+  /** The SKILL.md in the workspace's folder of that name, hashed. */
+  file: string | null;
+}
+
 /** The draft bodies sent: what the route refuses, what buildSkillMd reshapes, and what the gate blocks. */
-function drafts(w: number): Draft[] {
+function drafts(w: number, held: Held | undefined): Draft[] {
   const c = (name: string, description: string, body: string) => ({ candidate: { name, description, body } });
   const again = JSON.stringify(c(`draft-${w}-notes`, "again", "second"));
   const lines = JSON.stringify(c(`draft-${w}-lines\nand more`, "two lines", "body"));
@@ -175,6 +179,8 @@ function drafts(w: number): Draft[] {
     c("", `draft-${w} nameless`, "body"),
     c(`../../draft-${w}-up/..`, "a path", "body"),
     c(`draft-${w}-long-${"a".repeat(46)}-tail`, "long", "body"),
+    c(`draft-${w}-hash #x`, "a comment to YAML", "body"),
+    c(`00${w}`, "a number to YAML", "body"),
     c(`draft-${w}-hidden`, "hidden", "zero\u200bwidth\n"),
     c(`draft-${w}-bidi`, "bi\u202edi", "body"),
     {}, { candidate: null }, { candidate: "draft" }, { candidate: [] }, { candidate: { name: "a", description: "b" } },
@@ -184,11 +190,12 @@ function drafts(w: number): Draft[] {
     ...[...bodies.map((b) => JSON.stringify(b)), "not json", ""].map((send) => ({ send })),
     { send: again, refused: "exists" },
     { send: lines, refused: "invalid" },
+    ...(held ? [{ send: JSON.stringify(c(held.name, "the name of another skill", "body")), refused: "exists" as const }] : []),
   ];
 }
 
 /** The calls only dev.ts answers. */
-async function engineCalls(base: string, w: number, rnd: () => number, decide: (content: string) => Promise<unknown>): Promise<EngineCall[]> {
+async function engineCalls(base: string, w: number, rnd: () => number, decide: (content: string) => Promise<unknown>, held: Held | undefined): Promise<EngineCall[]> {
   const calls: EngineCall[] = [];
   const switches = join(base, "home", ".omp", "lucid-skill-enabled.json");
   const some = () => JSON.stringify(Object.fromEntries(shopping.BUILTIN_SKILLS.filter(() => rnd() < 0.7).map((n) => [`builtin:${n}`, rnd() < 0.3]).reverse()));
@@ -203,26 +210,35 @@ async function engineCalls(base: string, w: number, rnd: () => number, decide: (
     for (const stored of [null, some(), some(), some(), '{"other":1}', "{", "[]", '{"builtin:lucid-sketch":"no"}']) await overrides(engine, true, stored);
     await overrides(engine, true, some(), "POST");
     const saved = new Map<string, string>();
-    for (const { send, refused } of drafts(w)) {
+    if (held?.file) saved.set(held.name, held.file);
+    for (const { send, refused } of drafts(w, held)) {
       let candidate: SkillCandidate | undefined;
       try { candidate = JSON.parse(send)?.candidate; } catch { /* the engine answers it */ }
-      if (candidate && [candidate.name, candidate.description, candidate.body].every((f) => typeof f === "string")) await decide(buildSkillMd(candidate));
+      if (candidate && ![candidate.name, candidate.description, candidate.body].every((f) => typeof f === "string")) candidate = undefined;
+      if (candidate) await decide(buildSkillMd(candidate));
       const answer = await engine.request("POST", "/api/skill-studio/draft", send);
-      const data = JSON.parse(answer.reply).data as { ok: boolean; name: string } | undefined;
-      let file: string | undefined;
-      if (data?.ok) {
-        // The original imports into the engine's own folder; the port into the workspace. Same bytes.
-        const written = Object.entries(tree(engine.cwd)).filter(([path]) => path.endsWith(`/${data.name}/SKILL.md`));
-        if (written.length !== 1) throw new Error(`draft ${data.name}: ${written.length} files written`);
-        file = written[0]![1];
-      }
       let port: EngineCall["port"];
-      if (refused) {
-        if (!data?.ok) throw new Error(`the original refuses ${send} too`);
-        const reason = refused === "exists" ? `a skill named "${data.name}" already exists; remove it or rename the draft` : "invalid candidate";
-        port = { data: { ok: false, name: refused === "exists" ? data.name : "", reason }, slug: data.name, file: saved.get(data.name) ?? null };
-      } else if (data?.ok) saved.set(data.name, file!);
-      calls.push({ route: "draft", send, ...answer, ...(file ? { file } : {}), ...(port ? { port } : {}) });
+      if (candidate) {
+        const data = JSON.parse(answer.reply).data as { ok: boolean; name: string; path?: string };
+        // The port writes the slug as the name. The original takes a nameless draft's from the next line.
+        const slug = candidate.name === "" ? "skill" : data.name;
+        const content = buildSkillMd({ ...candidate, name: slug });
+        await decide(content);
+        if (refused) {
+          if (!data.ok) throw new Error(`the original refuses ${send} too`);
+          const reason = refused === "exists" ? `a skill named "${slug}" already exists; remove it or rename the draft` : "invalid candidate";
+          port = { slug, file: saved.get(slug) ?? null, data: { ok: false, name: refused === "exists" ? slug : "", reason } };
+        } else if (!data.ok) port = { slug, file: null };
+        else {
+          // The original imports into the engine's own folder; a name that is its slug gives the same bytes.
+          const written = Object.entries(tree(engine.cwd)).filter(([path]) => path.endsWith(`/${data.name}/SKILL.md`));
+          if (written.length !== 1) throw new Error(`draft ${data.name}: ${written.length} files written`);
+          if (candidate.name === slug && written[0]![1] !== sha(content)) throw new Error(`draft ${slug}: not the original's bytes`);
+          saved.set(slug, sha(content));
+          port = { slug, file: sha(content), ...(slug === data.name ? {} : { data: { ...data, name: slug, path: `.omp/skills/${slug}/SKILL.md` } }) };
+        }
+      }
+      calls.push({ route: "draft", send, ...answer, ...(port ? { port } : {}) });
     }
   } finally {
     await engine.stop();
@@ -368,7 +384,9 @@ async function child(w: number, count: number, out: string): Promise<void> {
     call("install", { artifact }, result, result.installed ? tree(join(ws, ".omp", "skills", name)) : undefined);
   }
 
-  const engine = await engineCalls(base, w, rnd, decide);
+  // A skill from outside the workspace's own folders, for a draft of its name.
+  const other = second.find((s) => !s.filePath.startsWith(join(ws, ".omp")) && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.name));
+  const engine = await engineCalls(base, w, rnd, decide, other && { name: other.name, file: null });
 
   // Paths differ between the two runs: name them.
   const places: [string, string][] = [[base, "$BASE"], [REPO, "$REPO"]];

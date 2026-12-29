@@ -11,8 +11,9 @@ use std::sync::LazyLock;
 use lucid_session::util::{is_js_ws, js_trim};
 use regex::Regex;
 
+use crate::gov::bare_name;
 use crate::host::SkillsHost;
-use crate::import::{Existing, Import, gated_import};
+use crate::import::{Existing, Import, gated_import, slugify, taken};
 
 /// One reviewed candidate (`SkillCandidate`; its rationale is not written). The name is one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,8 +41,9 @@ impl<'a> Candidate<'a> {
         })
     }
 
-    /// The whole `SKILL.md`: a frontmatter with the name and the description on one line, then the body without
-    /// frontmatter of its own.
+    /// The whole `SKILL.md`: a frontmatter with the name, as the slug of the one given, and the description on
+    /// one line, then the body without frontmatter of its own. The slug is what omp reads as the name and what
+    /// the skill's folder is called.
     #[must_use]
     pub fn skill_md(&self) -> String {
         let front = FRONTMATTER.as_ref().and_then(|r| r.find(self.body));
@@ -52,18 +54,20 @@ impl<'a> Candidate<'a> {
             .filter(|w| !w.is_empty())
             .collect();
         let description = words.join(" ").replace('\\', "\\\\").replace('"', "\\\"");
-        format!(
-            "---\nname: {}\ndescription: \"{description}\"\n---\n\n{body}\n",
-            self.name
-        )
+        let name = slugify(self.name);
+        format!("---\nname: {name}\ndescription: \"{description}\"\n---\n\n{body}\n")
     }
 
-    /// Saves it under the workspace's `.omp/skills` when the gate passes it and no skill folder of its name is
-    /// there.
+    /// Saves it under the workspace's `.omp/skills` when the gate passes it. Refused when omp already has a
+    /// skill of its name, in any folder, or something is where its folder would go.
     #[must_use]
     pub fn codify(&self, workspace: &Path, host: &dyn SkillsHost) -> Import {
-        let file = format!("{}.md", self.name);
-        gated_import(&file, &self.skill_md(), workspace, host, Existing::Keep)
+        let slug = slugify(self.name);
+        let found = host.discover(workspace);
+        if found.iter().any(|s| bare_name(&s.name) == slug) {
+            return taken(slug);
+        }
+        gated_import(slug, &self.skill_md(), workspace, host, Existing::Keep)
     }
 }
 
