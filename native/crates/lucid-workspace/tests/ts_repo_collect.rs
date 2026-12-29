@@ -775,6 +775,48 @@ fn char_repo_collect_no_git_fetches_missing_objects_on_its_own() {
     assert!(reads > 3, "{all}");
 }
 
+/// After a fetch the origin's branches are read from LUCID's copy, so one the user's repository lost
+/// is no gap; a local one still is.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_after_a_fetch_only_local_lost_branches_are_named() {
+    let t = Tmp::new("lost-origin");
+    let work = with_origin(&t);
+    let refs = Path::new(&work).join(".git/refs");
+    let mut lost = Vec::new();
+    for name in ["heads/gone", "remotes/origin/gone"] {
+        git(&work, &["checkout", "-q", "-b", "side", "main"]);
+        commit(&work, "s.txt", lost.len() + 1, name, 0);
+        git(&work, &["update-ref", &format!("refs/{name}"), "side"]);
+        lost.push(std::fs::read_to_string(refs.join("heads/side")).unwrap());
+        git(&work, &["checkout", "-q", "main"]);
+        git(&work, &["branch", "-q", "-D", "side"]);
+    }
+    for id in lost {
+        let (folder, file) = id.trim().split_at(2);
+        std::fs::remove_file(
+            Path::new(&work)
+                .join(".git/objects")
+                .join(folder)
+                .join(file),
+        )
+        .unwrap();
+    }
+    let named = |want| {
+        let gaps = collect(&Fake::default(), &work, want).gaps;
+        gaps.into_iter().map(|g| g.text).collect::<Vec<_>>()
+    };
+    let local = "the branch gone: its newest commit is missing";
+    assert_eq!(named(Want::Fetch), [local]);
+    assert_eq!(
+        named(Want::History),
+        [
+            local,
+            "the branch origin/gone: its newest commit is missing"
+        ]
+    );
+}
+
 /// A partial clone lacks objects itself, so the reads of LUCID's copy borrow none of its.
 #[cfg(unix)]
 #[test]
