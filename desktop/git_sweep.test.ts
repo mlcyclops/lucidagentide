@@ -146,8 +146,14 @@ describe("gitSweeps: the shell syntax around a git call", () => {
   test("a path the shell has yet to expand counts as the whole tree, under -A or -u only", () => {
     for (const cmd of [
       "git add -A $PWD", 'git add -A "$PWD"', "git add -A ${PWD}", "git add -A $FILES", "git add -A ~/w", "git add -A {src,a.ts}",
-      "git add -A $'src'", "git add -A src $(echo x)", "git -C $(pwd) add -A",
+      "git add -A src $(echo x)", "git -C $(pwd) add -A",
     ]) expect(whole(cmd)).toContain("add-all");
+    // `$'src'` is plain `src` to bash.
+    expect(gitSweeps("git add -A $'src'").map((s) => s.paths)).toContainEqual(["src"]);
+    // What is no path stays out of the rule: each of these stages `src` alone.
+    for (const cmd of ["git add -A src > $LOG", "git add -A src > ~/o", 'git add -A src <<< "$A"', "git add -u src/m.ts # costs $5"]) {
+      expect(whole(cmd)).toEqual([]);
+    }
     expect(whole("git add -u $(git diff --name-only)")).toContain("add-update");
     expect(gitSweeps('for f in a b; do git add "$f"; done')).toEqual([]);
     expect(gitSweeps("git add $(git ls-files -m)")).toEqual([]);

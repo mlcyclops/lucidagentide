@@ -375,8 +375,9 @@ function wideSpec(a: string): boolean {
  *  their long forms, or a whole-tree pathspec). With plain paths only, the sweep is scoped to them, so
  *  `git add -u -- src/mine.ts` is weighed against src/mine.ts alone. A path the shell has yet to expand
  *  (`$`, `{a,b}`, a leading `~`) names nothing the gate can weigh, so under `-A` or `-u` it counts as the
- *  whole tree; without them it stays no sweep, as in `for f in *.ts; do git add "$f"; done`. */
-function classifyAdd(args: string[]): { kind: SweepKind; paths?: string[] } | null {
+ *  whole tree; without them it stays no sweep, as in `for f in *.ts; do git add "$f"; done`. Only the reading
+ *  that follows bash (`asBash`) applies this: as written, a redirection or a comment is a path too. */
+function classifyAdd(args: string[], asBash: boolean): { kind: SweepKind; paths?: string[] } | null {
   let kind: SweepKind | null = null;
   let afterDashDash = false;
   let wide = false;
@@ -397,7 +398,8 @@ function classifyAdd(args: string[]): { kind: SweepKind; paths?: string[] } | nu
   }
   if (wide) return { kind: kind ?? "add-all" };
   if (!kind) return null;
-  return paths.length && !paths.some((p) => p.includes("$") || p.includes("{") || p.startsWith("~")) ? { kind, paths } : { kind };
+  const unexpanded = asBash && paths.some((p) => p.includes("$") || p.includes("{") || p.startsWith("~"));
+  return paths.length && !unexpanded ? { kind, paths } : { kind };
 }
 
 function classifyCommit(args: string[]): SweepKind | null {
@@ -439,7 +441,7 @@ function sweepsIn(segments: string[], asBash: boolean, run: (script: string) => 
     if (script !== null) { run(script); continue; }
     const inv = gitInvocation(tokens, asBash);
     if (!inv) continue;
-    const add = inv.sub === "add" ? classifyAdd(inv.args) : null;
+    const add = inv.sub === "add" ? classifyAdd(inv.args, asBash) : null;
     const kind = add?.kind ?? (inv.sub === "commit" ? classifyCommit(inv.args) : inv.sub === "stash" ? classifyStash(inv.args) : inv.sub === "?" ? "add-all" : null);
     if (kind) out.push({ kind, text: segment, ...(inv.dir ? { dir: inv.dir } : {}), ...(add?.paths ? { paths: add.paths } : {}) });
   }
