@@ -306,7 +306,7 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
 
 /// The bar of a window that shows no shell yet (the splash, a failed start): the mark and the
 /// window buttons, so the frameless window can still be moved and closed.
-pub fn bare_titlebar(ui: &mut Ui, theme_id: &str) {
+pub(super) fn bare_titlebar(ui: &mut Ui, theme_id: &str) {
     let p = theme::palette(theme_id).unwrap_or_else(theme::lucid_dark);
     egui::Panel::top("lucid-bare-titlebar")
         .frame(egui::Frame::NONE)
