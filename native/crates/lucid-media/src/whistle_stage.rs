@@ -8,8 +8,8 @@
 
 use std::io::Read as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use lucid_base::atomic_file::write_atomic;
 use sha2::{Digest as _, Sha256};
 
 use crate::whisper_manager::HttpResponse;
@@ -40,8 +40,7 @@ pub fn stage_whistle_assets(
         // The part file of a TypeScript run that stopped.
         let _ = std::fs::remove_file(dir.join(format!("{name}.part")));
         verify(spec, &bytes)?;
-        place(&bytes, &path, &dir.join(own_part(name)))
-            .map_err(|e| format!("{name}: write failed: {e}"))?;
+        write_atomic(&path, &bytes).map_err(|e| format!("{name}: write failed: {e}"))?;
         staged.push(spec.name);
     }
     Ok(staged)
@@ -66,22 +65,4 @@ fn download(
         body.read_to_end(&mut bytes).map_err(|e| failed(&e))?;
     }
     Ok(bytes)
-}
-
-/// A part file name no other call writes to, in this process or another.
-fn own_part(name: &str) -> String {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    format!("{name}.{}-{n}.part", std::process::id())
-}
-
-/// Writes `bytes` to `part` and renames it to `path`, so `path` only ever holds all of them.
-// ponytail: a run killed between the two leaves its part file; sweep the folder if that ever adds up.
-fn place(bytes: &[u8], path: &Path, part: &Path) -> std::io::Result<()> {
-    std::fs::write(part, bytes)
-        .and_then(|()| std::fs::rename(part, path))
-        .inspect_err(|_| {
-            // Best effort: the write error is what is reported.
-            let _ = std::fs::remove_file(part);
-        })
 }
