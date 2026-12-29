@@ -262,7 +262,7 @@ mod unix {
     fn a_process_of_another_user_counts() {
         let d = Dir::new();
         link_lock(&d.0, &format!("{}-1", host()));
-        // Linux says when process 1 started; macOS does not tell an ordinary user.
+        // Where the system does not say when process 1 started, it cannot be told.
         let got = holder(&d.0);
         assert!(
             matches!(

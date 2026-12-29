@@ -421,12 +421,20 @@ impl CollabGuest {
             })
     }
 
-    /// Answers a lane's approval (edit access).
+    /// Answers a lane's approval (edit access). `ask_id` is the id of the request that was shown, empty when the
+    /// host's status carries none.
     #[expect(clippy::fn_params_excessive_bools, reason = "the TS method")]
-    pub fn fleet_answer(&self, lane_id: &str, allow: bool, scope: Option<AnswerScope>) -> bool {
+    pub fn fleet_answer(
+        &self,
+        lane_id: &str,
+        ask_id: &str,
+        allow: bool,
+        scope: Option<AnswerScope>,
+    ) -> bool {
         !lane_id.is_empty()
             && self.drive(GuestFrame::FleetAnswer {
                 lane_id: lane_id.to_owned(),
+                ask_id: (!ask_id.is_empty()).then(|| ask_id.to_owned()),
                 allow,
                 scope,
             })

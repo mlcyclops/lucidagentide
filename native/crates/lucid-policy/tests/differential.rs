@@ -6,6 +6,10 @@
 mod account_policy;
 #[path = "diff/common.rs"]
 mod common;
+#[path = "diff/egress_policy.rs"]
+mod egress_policy;
+#[path = "diff/exec_policy.rs"]
+mod exec_policy;
 #[path = "diff/gate_audit.rs"]
 mod gate_audit;
 #[path = "diff/incident_report.rs"]
@@ -14,6 +18,8 @@ mod incident_report;
 mod judgment_policy;
 #[path = "diff/lockdown_route.rs"]
 mod lockdown_route;
+#[path = "diff/managed_config.rs"]
+mod managed_config;
 #[path = "diff/network_whitelist.rs"]
 mod network_whitelist;
 #[path = "diff/sandbox_control.rs"]
@@ -38,9 +44,12 @@ macro_rules! module_test {
     };
 }
 module_test!(account_policy);
+module_test!(egress_policy);
+module_test!(exec_policy);
 module_test!(gate_audit);
 module_test!(incident_report);
 module_test!(judgment_policy);
 module_test!(lockdown_route);
+module_test!(managed_config);
 module_test!(network_whitelist);
 module_test!(sandbox_control);

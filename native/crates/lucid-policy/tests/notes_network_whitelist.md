@@ -35,7 +35,7 @@
 - `lucid_policy::json::Value` { Null, Bool(bool), Number(f64), String(String), Array(Vec<Value>), Object(Vec<(String, Value)>) }, `Value::parse(&str) -> Result<Value, _>`. `sanitize_store(&Value)`, `sanitize_posture(&Value)`.
 - `WhitelistEntry { id, kind: EntryKind, pattern: String, zone: NetZone, scope: TrustScope, project: Option<String>, call_budget: Option<f64>, auth: Option<AuthRef>, added_at: Option<f64> }`, derives Clone, Debug, PartialEq.
 - `AuthRef { kind: AuthKind, vault_ref, username, header, note: Option<String> }`.
-- `WhitelistStore { version: u32 (or any int compared to 1), entries: Vec<WhitelistEntry>, posture: EgressPosture }`, Debug.
+- `WhitelistStore { version: u32 (or any int compared to 1), entries: Vec<WhitelistEntry>, posture: EgressPosture, unreadable: bool }`, Debug.
 - `EgressPosture { allow_all: bool, allow_web_search: bool }` Copy + PartialEq + Debug; `pub const DEFAULT_POSTURE: EgressPosture`.
 - `PartialEgressPosture { allow_all: Option<bool>, allow_web_search: Option<bool> }` for `set_posture(&WhitelistStore, &PartialEgressPosture)`.
 - `WhitelistContext { project: Option<String>, r#loop: Option<bool> }` (field `loop` is a keyword, so `r#loop`).
@@ -46,7 +46,7 @@ Ambiguity choices:
 - TS null vs undefined store both map to `None`; the `undefined` assertion is folded into the `None` one.
 - TS "malformed entry with no pattern" becomes an entry with `pattern: ""` (a Rust struct cannot omit the field). TS skips it via `typeof pattern !== "string"`; with "" `match_domain` returns false, so the verdict is the same.
 - "never stores a raw secret" asserts on `format!("{:?}")` instead of JSON.stringify.
-- load_whitelist / save_whitelist touch the fixed `~/.omp/lucid-whitelist.json`; not tested, not diffed (real home file).
+- load_whitelist / save_whitelist take the path; covered by `network_store.rs`, `network_cases.rs` and `files.rs` in temp dirs, not diffed.
 
 ## Differential cases JSON shape (diff/cases_network_whitelist.ts)
 

@@ -10,6 +10,7 @@
 // guarded (COMMAND_NAME_RE ⇒ no separators, no `..`) so a write can never escape `.omp/commands/`.
 
 import { readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { join } from "node:path";
 import { ensureDir } from "../fs_dirs.ts"; // tolerates Bun-on-Windows EEXIST when the dir already exists
 import { COMMAND_NAME_RE, validateUserCommand, type UserCommand } from "./spec.ts";
@@ -24,6 +25,7 @@ function safeName(name: unknown): string | null {
 
 /** Validate then write a command to `<root>/.omp/commands/<name>.json`. Throws (fail-closed) if invalid. */
 export function saveCommandFile(root: string, command: UserCommand): void {
+  mustOwn("skills");
   const v = validateUserCommand(command);
   if (!v.ok) throw new Error(`refusing to save invalid command: ${v.errors.join("; ")}`);
   const name = safeName(v.command!.name);
@@ -71,6 +73,7 @@ export function listCommandFiles(root: string): UserCommand[] {
 
 /** Delete a command file by name. Returns true if a file was removed. */
 export function deleteCommandFile(root: string, name: string): boolean {
+  mustOwn("skills");
   const nm = safeName(name);
   if (!nm) return false;
   try {

@@ -288,6 +288,34 @@ describe("gatherProbes (isolated host state)", () => {
   });
 });
 
+describe("gatherProbes with a policy file that cannot be used", () => {
+  const saved = { cfg: process.env.LUCID_MANAGED_CONFIG, settings: process.env.LUCID_GUI_SETTINGS_FILE, audit: process.env.LUCID_AUDIT_PATH };
+  let dir = "";
+  afterAll(() => {
+    if (saved.cfg === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved.cfg;
+    if (saved.settings === undefined) delete process.env.LUCID_GUI_SETTINGS_FILE; else process.env.LUCID_GUI_SETTINGS_FILE = saved.settings;
+    if (saved.audit === undefined) delete process.env.LUCID_AUDIT_PATH; else process.env.LUCID_AUDIT_PATH = saved.audit;
+    __resetManagedCache();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("reports the policy as present, by path, with the strictest settings", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lucid-comply-policy-"));
+    const p = join(dir, "policy.json");
+    writeFileSync(p, "{ not json");
+    process.env.LUCID_MANAGED_CONFIG = p;
+    process.env.LUCID_GUI_SETTINGS_FILE = join(dir, "lucid-gui.json");
+    process.env.LUCID_AUDIT_PATH = join(dir, "audit.jsonl");
+    __resetManagedCache();
+    const r = buildReport(await gatherProbes({ skipOsProbes: true }));
+    expect(r.policy).toMatchObject({ present: true, path: p });
+    expect(r.cui.managed).toBe(true);
+    expect(r.crypto.required).toBe(true);
+    expect(r.egress).toMatchObject({ allowAll: false, dangerModeDisabled: true });
+    expect(r.sandbox).toMatchObject({ requireIsolation: true, locksOn: true, foldersLocked: true });
+  });
+});
+
 describe("GET /api/compliance/report", () => {
   test("ignores other paths and refuses non-GET", async () => {
     expect(await handleComplianceRoutes(new Request("http://127.0.0.1/api/audit"), "/api/audit")).toBeNull();

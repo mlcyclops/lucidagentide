@@ -9,6 +9,7 @@
 //! raw HTML shows as its literal text, and a link whose href `DOMPurify` would drop renders as plain text.
 
 pub mod math;
+pub mod prose;
 pub mod sanitize;
 pub mod table_fit;
 
@@ -80,6 +81,8 @@ pub enum Block {
         start: Option<u64>,
         /// Each item's blocks.
         items: Vec<Vec<Block>>,
+        /// Its items are paragraphs of their own (blank lines between them).
+        loose: bool,
     },
     /// `>` quote.
     Quote(Vec<Block>),
@@ -218,6 +221,8 @@ enum FrameKind {
 struct Frame {
     kind: FrameKind,
     blocks: Vec<Block>,
+    /// A list whose items hold real paragraphs.
+    loose: bool,
 }
 
 /// Inline target being filled.
@@ -277,7 +282,7 @@ impl Builder<'_> {
         }
         self.frames.push(Frame {
             kind,
-            blocks: Vec::new(),
+            ..Frame::default()
         });
     }
 
@@ -382,6 +387,11 @@ impl Builder<'_> {
         match tag {
             Tag::Paragraph => {
                 self.flush_inline();
+                if let [.., list, item] = &mut self.frames[..]
+                    && matches!(item.kind, FrameKind::Item)
+                {
+                    list.loose = true;
+                }
                 self.inline = Some((InlineKind::Paragraph, Vec::new()));
             }
             Tag::Heading { level, .. } => {
@@ -466,7 +476,11 @@ impl Builder<'_> {
             TagEnd::List(_) => {
                 let f = self.close();
                 if let FrameKind::List(start, items) = f.kind {
-                    self.push_block(Block::List { start, items });
+                    self.push_block(Block::List {
+                        start,
+                        items,
+                        loose: f.loose,
+                    });
                 }
             }
             TagEnd::TableCell => {
@@ -741,7 +755,7 @@ fn block(ui: &mut Ui, b: &Block, id: Id, depth: u32) {
                     });
                 });
         }
-        Block::List { start, items } => {
+        Block::List { start, items, .. } => {
             for (n, item) in (start.unwrap_or(1)..).zip(items) {
                 ui.horizontal_top(|ui| {
                     let marker = if start.is_some() {

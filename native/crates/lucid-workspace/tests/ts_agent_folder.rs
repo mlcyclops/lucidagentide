@@ -1334,7 +1334,7 @@ fn ts_agent_folder_the_journal_round_trips_through_its_file() {
     assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
 }
 
-/// Stricter than the original: what is not a journal this version knows is "cannot tell".
+/// What is not a journal this version knows is "cannot tell".
 #[test]
 fn char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told() {
     let t = tmp();
@@ -1667,7 +1667,13 @@ fn char_agent_folder_a_socket_in_the_folder_refuses_the_copy() {
     let r = s(t.path());
     let from = join(&r, "a");
     fs::create_dir(&from).unwrap();
-    let _socket = std::os::unix::net::UnixListener::bind(join(&from, "s")).unwrap();
+    // The folder stays in the user's own temporary folder: LUCID copies no folder the system owns, and the short
+    // folder lies under /tmp (/private/tmp on macOS). Only the path the socket is bound by is short, through a link.
+    let short = lucid_base::short_folder::ShortFolder::new().unwrap();
+    let link = short.path().join("a");
+    std::os::unix::fs::symlink(&from, &link).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(link.join("s")).unwrap();
+    assert!(exists(&join(&from, "s")));
     let error = run(&from, &join(&r, "b"), FolderMode::Copy, &Fake::default()).unwrap_err();
     assert!(error.contains("device, socket or pipe"), "{error}");
     assert!(!exists(&join(&r, "b")));
@@ -1699,7 +1705,7 @@ fn char_agent_folder_a_copy_keeps_links_modes_and_times() {
     assert_eq!(copied.modified().unwrap(), then);
 }
 
-/// Stricter than the original: an old folder that changed after the check is kept.
+/// An old folder that changed after the check is kept.
 #[test]
 fn char_agent_folder_a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check() {
     let t = tmp();
@@ -1775,7 +1781,7 @@ fn char_agent_folder_a_stop_outside_a_copy_is_answered_no() {
     }
 }
 
-// ── stricter than the original: links are resolved ────────────────────────
+// ── links are resolved ────────────────────────
 
 #[cfg(unix)]
 fn link(target: &str, at: &str) {

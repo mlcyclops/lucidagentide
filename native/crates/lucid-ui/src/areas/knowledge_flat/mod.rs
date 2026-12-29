@@ -14,19 +14,19 @@ use std::collections::{HashMap, HashSet};
 use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use self::canvas::{Canvas, CanvasEvent, Marks};
 use super::settings::fetch::Call;
-use super::settings::security::perf_tier::{
-    CapNode, PerfSignals, Power, cap_graph, graph_opts, normalize_perf_mode, resolve_tier,
-};
+use super::settings::security::perf_tier::{CapNode, cap_graph, graph_opts, tier_of};
 use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
 };
 use super::{Area, AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use crate::kg::ops::{self, Edge, Fact, GraphData, Node};
 use crate::kg_picker::{GraphMode, KgViewState};
 
@@ -34,9 +34,6 @@ use crate::kg_picker::{GraphMode, KgViewState};
 pub fn area() -> Box<dyn Area> {
     Box::new(Knowledge::default())
 }
-
-/// The preference the renderer keeps the performance mode under (`perf_tier.ts`).
-const PERF_KEY: &str = "lucid.perfMode";
 
 /// One fact as the side panel shows it.
 struct FactText {
@@ -307,20 +304,7 @@ impl Knowledge {
 
     /// Lays the shown graph out again, capped for the performance tier, keeping positions.
     fn remount(&mut self, ctx: &AreaCtx<'_>) {
-        let cores = std::thread::available_parallelism()
-            .ok()
-            .and_then(|n| u32::try_from(n.get()).ok())
-            .map(f64::from);
-        let tier = resolve_tier(
-            normalize_perf_mode(ctx.prefs().get(PERF_KEY).as_deref()),
-            &PerfSignals {
-                power: Power::Ac,
-                cores,
-                reduced_motion: false,
-                gpu: None,
-            },
-        );
-        let knobs = graph_opts(tier);
+        let knobs = graph_opts(tier_of(ctx.prefs()));
         let graph = &self.shown.graph;
         let nodes: Vec<CapNode> = graph
             .nodes
@@ -557,7 +541,6 @@ impl Knowledge {
     fn header(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            ui.label(RichText::new("KG").strong());
             let mut scope = self.scope.clone();
             if let Some(shown) = self.capped {
                 scope = format!(
@@ -747,15 +730,16 @@ impl Knowledge {
                 any = true;
                 ui.separator();
                 ui.label(text.statement.as_str());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    one_line_label(
-                        ui,
-                        &format!("{} \u{b7} conf {:.0}%", text.trust, text.confidence * 100.0),
-                    );
-                    if button(ui, "forget").clicked() {
-                        forget = Some(f.id.clone());
-                    }
+                // The graph is read again while the panel is open: a press stays with its fact.
+                keyed(ui, ("fact", &f.id), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let conf = text.confidence * 100.0;
+                        one_line_label(ui, &format!("{} \u{b7} conf {conf:.0}%", text.trust));
+                        if clicked_once(&button(ui, "forget")) {
+                            forget = Some(f.id.clone());
+                        }
+                    });
                 });
             }
             if personal && !any {
@@ -786,13 +770,15 @@ impl Knowledge {
                 } else {
                     ("from", &e.from)
                 };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    // The button first, so a long name truncates instead of pushing it out.
-                    if personal && button(ui, "Remove").clicked() {
-                        unrelate = Some(e.clone());
-                    }
-                    one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));
+                keyed(ui, ("edge", &e.from, &e.to, &e.relation), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // The button first, so a long name truncates instead of pushing it out.
+                        if personal && clicked_once(&button(ui, "Remove")) {
+                            unrelate = Some(e.clone());
+                        }
+                        one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));
+                    });
                 });
             }
         });

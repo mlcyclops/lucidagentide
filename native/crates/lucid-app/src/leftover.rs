@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui::{self, Align, Layout, RichText};
 use lucid_base::leftover_lock::{self, Holder, Leftover, Refusal};
+use lucid_ui::shell::bare_titlebar;
 
 /// What the user chose, when the dialog is done with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,8 +132,15 @@ impl Gate {
         None
     }
 
-    /// One frame of the dialog.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
+    /// One frame of the window while the dialog is up: the title bar, which the window has no other of, and the words.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, theme_id: &str) -> Option<Choice> {
+        bare_titlebar(ui, theme_id);
+        egui::CentralPanel::default()
+            .show(ui, |ui| self.body(ui))
+            .inner
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
         let (heading, before, after) = self.words();
         let paths = if self.refused.is_some() {
             String::new()
@@ -213,11 +221,9 @@ mod tests {
             .with_step_dt(0.0)
             .build_ui_state(
                 |ui, (gate, chosen): &mut Shown| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        if let Some(c) = gate.show(ui) {
-                            *chosen = Some(c);
-                        }
-                    });
+                    if let Some(c) = gate.show(ui, "lucid-dark") {
+                        *chosen = Some(c);
+                    }
                 },
                 (gate, None),
             );

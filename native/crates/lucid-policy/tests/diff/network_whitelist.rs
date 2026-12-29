@@ -4,6 +4,7 @@
 //! `sanitize_store`, the module's own JSON reader (fixture stores are already sanitized shape).
 use super::common::*;
 use lucid_policy::json::Value;
+use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::*;
 
 const M: &str = "network_whitelist";
@@ -29,6 +30,12 @@ fn entry_v(e: &WhitelistEntry) -> Value {
         ("callBudget", e.call_budget.map_or(Value::Null, vn)),
         ("auth", e.auth.as_ref().map_or(Value::Null, auth_v)),
         ("addedAt", e.added_at.map_or(Value::Null, vn)),
+        ("localAddress", e.local_address.map_or(Value::Null, vb)),
+        (
+            "loopbackAddress",
+            e.loopback_address.map_or(Value::Null, vb),
+        ),
+        ("noLookup", e.no_lookup.map_or(Value::Null, vb)),
     ])
 }
 
@@ -39,11 +46,37 @@ fn posture_v(p: EgressPosture) -> Value {
     ])
 }
 
+/// The lists as they stand, not as a loaded policy reads them.
+fn managed_of(v: &Value) -> Option<ManagedEgressPolicy> {
+    let Value::Object(_) = v else { return None };
+    Some(ManagedEgressPolicy {
+        allowed_hosts: PolicyList::from_value(v.get("allowedHosts")),
+        denied_hosts: PolicyList::from_value(v.get("deniedHosts")),
+        ..ManagedEgressPolicy::default()
+    })
+}
+
+fn host_entry_v(e: &HostEntry) -> Value {
+    vobj(vec![
+        ("host", vs(&e.host)),
+        ("sub", vb(e.sub)),
+        ("cidr", vopt(e.cidr.as_deref())),
+    ])
+}
+
 fn store_v(st: &WhitelistStore) -> Value {
     vobj(vec![
         ("version", vn(f64::from(st.version))),
         ("entries", varr(st.entries.iter().map(entry_v).collect())),
         ("posture", posture_v(st.posture)),
+        (
+            "dropped",
+            if st.dropped.is_empty() {
+                Value::Null
+            } else {
+                varr(st.dropped.iter().map(|p| vs(p)).collect())
+            },
+        ),
     ])
 }
 
@@ -76,6 +109,9 @@ fn entry_of(v: &Value) -> WhitelistEntry {
         call_budget: get(v, "callBudget").as_f64(),
         auth,
         added_at: get(v, "addedAt").as_f64(),
+        local_address: get(v, "localAddress").as_bool(),
+        loopback_address: get(v, "loopbackAddress").as_bool(),
+        no_lookup: get(v, "noLookup").as_bool(),
     }
 }
 
@@ -116,6 +152,18 @@ pub(crate) fn run(m: &Value) {
             let a = arr(i);
             let got = match func.as_str() {
                 "normalizeHost" => vopt(normalize_host(str_of(i)).as_deref()),
+                "parseHostEntry" => {
+                    parse_host_entry(str_of(i)).map_or(Value::Null, |e| host_entry_v(&e))
+                }
+                "ipv4Of" => vopt(ipv4_of(str_of(i)).as_deref()),
+                "ipv6Groups" => ipv6_groups(str_of(i)).map_or(Value::Null, |g| {
+                    varr(g.into_iter().map(|x| vn(f64::from(x))).collect())
+                }),
+                "isMetadataHost" => vb(is_metadata_host(str_of(i))),
+                "managedHostProblem" => vopt(
+                    managed_host_problem(managed_of(&a[0]).as_ref(), str_of(&a[1]))
+                        .map(ManagedHostProblem::as_str),
+                ),
                 "isIpv4" => vb(is_ipv4(str_of(i))),
                 "ipv4ToInt" => ipv4_to_int(str_of(i)).map_or(Value::Null, |x| vn(f64::from(x))),
                 "matchDomain" => vb(match_domain(str_of(&a[0]), str_of(&a[1]))),

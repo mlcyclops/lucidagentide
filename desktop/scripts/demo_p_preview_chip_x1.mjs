@@ -181,7 +181,7 @@ export async function verifyPreviewChipX(page) {
       const l = ((await api("/api/fleet/status"))?.lanes ?? []).find((x) => x.id === laneId);
       lastStatus = l?.status ?? "gone";
       // The scripted turn ends on an approval (its publish step); deny it so the turn finishes.
-      if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId, allow: false });
+      if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId, askId: l.pendingApproval?.id, allow: false });
       return !!l && !["working", "needs-approval", "starting"].includes(l.status);
     };
     await until(idle, "the QA lane never went idle", 120_000);

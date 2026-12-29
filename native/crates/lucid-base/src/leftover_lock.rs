@@ -165,7 +165,7 @@ fn judge(folder: &Path, lock: &Seen) -> Holder {
             pid,
         };
     }
-    if exists(pid) {
+    if crate::processes::pid_alive(pid.into()) {
         let Some(started) = started(pid) else {
             return unknown(
                 Some(pid),
@@ -187,47 +187,25 @@ fn judge(folder: &Path, lock: &Seen) -> Holder {
     }
 }
 
-/// Whether a process has this number, of any user.
+/// When process `pid` started, in whole seconds as the process list has it; `None` when the system does not say.
 #[cfg(unix)]
-fn exists(pid: i32) -> bool {
-    use rustix::io::Errno;
-    rustix::process::Pid::from_raw(pid)
-        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(Errno::SRCH))
-}
-
-/// When process `pid` started, `None` when the system does not say.
-#[cfg(target_os = "linux")]
 fn started(pid: i32) -> Option<SystemTime> {
-    let (_, ticks) = crate::leftover_reaper::proc_stat(u32::try_from(pid).ok()?).ok()?;
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let booted: u64 = stat
-        .lines()
-        .find_map(|l| l.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    let per_second = rustix::param::clock_ticks_per_second();
-    let since_boot =
-        std::time::Duration::from_millis(ticks.checked_mul(1000)?.checked_div(per_second)?);
-    SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(booted) + since_boot)
-}
-
-/// When process `pid` started, `None` when the system does not say.
-#[cfg(target_os = "macos")]
-fn started(pid: i32) -> Option<SystemTime> {
-    // SAFETY: a zeroed proc_bsdinfo is a valid value of this plain C struct.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
-    // SAFETY: `info` is writable for `size` bytes.
-    let got =
-        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (got == size)
-        .then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(info.pbi_start_tvsec))
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn started(_pid: i32) -> Option<SystemTime> {
-    None
+    let pid = u32::try_from(pid).ok()?;
+    // On Linux the number of a thread counts too, which the list does not have.
+    #[cfg(target_os = "linux")]
+    let ms = crate::processes::start_ms(pid).ok()?;
+    #[cfg(target_os = "macos")]
+    let ms = crate::processes::list(Some(pid))
+        .ok()?
+        .first()?
+        .started_at?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let ms: f64 = {
+        let _ = pid;
+        return None;
+    };
+    let since_1970 = std::time::Duration::try_from_secs_f64(ms / 1000.0).ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(since_1970)
 }
 
 /// Whether somebody listens on the socket behind `link`. Does not wait: a full queue counts as somebody.
@@ -299,6 +277,10 @@ fn take_away(seen: &Seen) -> io::Result<bool> {
     let mut aside = seen.path.clone().into_os_string();
     aside.push(format!(".{}.removing", std::process::id()));
     let aside = PathBuf::from(aside);
+    // A rename replaces what has the new name already.
+    if std::fs::symlink_metadata(&aside).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
     match std::fs::rename(&seen.path, &aside) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
@@ -375,6 +357,27 @@ mod tests {
             std::fs::read_dir(&d).expect("list").count(),
             1,
             "nothing left aside"
+        );
+        std::fs::remove_dir_all(d).expect("cleanup");
+    }
+
+    #[test]
+    fn a_file_under_the_name_aside_is_not_replaced() {
+        let d = folder("aside-taken");
+        let lock = d.join(LOCK);
+        symlink("host-1", &lock).expect("link");
+        let seen = Seen::of(lock.clone()).expect("seen");
+        let aside = d.join(format!("{LOCK}.{}.removing", std::process::id()));
+        std::fs::write(&aside, "somebody else's").expect("file");
+        let got = take_away(&seen).expect_err("the name is taken");
+        assert_eq!(got.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read_link(&lock).expect("kept"),
+            Path::new("host-1")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&aside).expect("kept"),
+            "somebody else's"
         );
         std::fs::remove_dir_all(d).expect("cleanup");
     }

@@ -67,8 +67,8 @@ interface Session {
 let session: Session | null = null;
 let openVoiceSettings: () => void = () => { /* set by configureDictation */ };
 const TICK_MS = 100;
-const WAVE_BUCKET_MS = 90; // one waveform bar per bucket; about 4s of history across the strip
-const WAVE_CAP = 64; // ring-buffer bound; wider than any strip at 3px pitch
+const WAVE_BUCKET_MS = 90; // one waveform bar per bucket; about 4s of history across the composer's strip
+const WAVE_CAP = 400; // ring-buffer bound; wider than any strip at 3px pitch (a lane's prompt box can be 1000px)
 let waveColors = { voiced: "#e05a5a", quiet: "#8a93a5", grid: "rgba(255,255,255,.1)" };
 
 /** The app's Settings > Voice opener, for the failure toast's button. */

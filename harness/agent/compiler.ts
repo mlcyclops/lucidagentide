@@ -16,8 +16,9 @@
 //     touches the frozen prompt prefix (invariant #6).
 //
 // v1 emits an ALLOW-LIST enforcement extension: a `tool_call` pre-hook that denies any tool the spec didn't
-// allow-list (matching the live security gate's shape — `event?.toolName`, return `{ block, reason }`). This
-// is defense-in-depth on top of LUCID's own fail-closed gate, scoped to this one agent.
+// allow-list (matching the live security gate's shape: `event?.toolName`, return `{ block, reason }`). It is for an
+// exported agent (export.ts); inside LUCID the same list is an argument of harness/omp/agent_tools_extension.ts
+// (P-GATE.2, ADR-0853).
 
 import { validateSpec, type AgentSpec, type AgentNode, type SelfEditPolicy } from "./spec.ts";
 import { assertSecretFree } from "./secret_guard.ts";

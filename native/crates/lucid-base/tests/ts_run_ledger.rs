@@ -26,6 +26,7 @@ fn engine() -> EngineRecord {
     EngineRecord {
         pid: 4100,
         started_at: 1_790_000_001_234.0,
+        start_ticks: None,
         exe: "C:\\app\\bin\\lucid-engine.exe".into(),
     }
 }

@@ -14,8 +14,7 @@
     reason = "test code: a panic is the assertion, fixtures are known-good"
 )]
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use lucid_base::health_watch::{
     CompactionWatch, HealthAction, HealthConfig, HealthEpisode, HealthInput, HealthVerdict,
@@ -161,9 +160,9 @@ fn run_case(fn_name: &str, input: &Value) -> Value {
             max: dec(&input["max"]),
         })),
         "CompactionWatch" => {
-            let now = Rc::new(Cell::new(0.0_f64));
-            let clock = Rc::clone(&now);
-            let mut w = CompactionWatch::new(move || clock.get());
+            let now = Arc::new(Mutex::new(0.0_f64));
+            let clock = Arc::clone(&now);
+            let mut w = CompactionWatch::new(move || *clock.lock().expect("clock"));
             let mut out = Vec::new();
             for op in input.as_array().unwrap() {
                 match op["t"].as_str().unwrap() {
@@ -172,11 +171,11 @@ fn run_case(fn_name: &str, input: &Value) -> Value {
                         out.push(Value::Null);
                     }
                     "active" => {
-                        now.set(dec(&op["at"]));
+                        *now.lock().expect("clock") = dec(&op["at"]);
                         out.push(json!(w.active()));
                     }
                     _ => {
-                        now.set(dec(&op["at"]));
+                        *now.lock().expect("clock") = dec(&op["at"]);
                         out.push(json!(w.observe(
                             op["method"].as_str().unwrap(),
                             op["session"].as_str().unwrap(),

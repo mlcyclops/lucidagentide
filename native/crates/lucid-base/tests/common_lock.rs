@@ -189,11 +189,25 @@ fn child() {
                 }
                 Err(e) => say(&format!("error {e}")),
             },
+            ("go", "tries") => {
+                let (mut won, mut errors) = (0, Vec::new());
+                let end = std::time::Instant::now() + wait;
+                while std::time::Instant::now() < end {
+                    match group_lock(dir, value, Duration::ZERO) {
+                        Ok(got) => won += usize::from(got.is_some()),
+                        Err(e) => errors.push(e.to_string()),
+                    }
+                }
+                say(&format!("{} {errors:?}", won > 0));
+            }
             ("go", _) => {
                 let then = Arc::clone(&then);
                 let on_second = move |argv: Vec<String>| {
                     let then = then.lock().expect("then").clone();
-                    assert_ne!(then, "throw", "asked to");
+                    if then == "throw" {
+                        // Unwinds as a panic does, without the report that reads like a failed test.
+                        std::panic::resume_unwind(Box::new("this helper fails on purpose"));
+                    }
                     if then == "slow" {
                         std::thread::sleep(Duration::from_millis(20));
                     }
@@ -291,13 +305,18 @@ fn race(a: Runtime, b: Runtime) {
             std::hint::spin_loop();
         }
         p[1 - first].say("go");
-        // The winner says "primary" and then "second <name of the other>".
-        let said = [p[0].hear(), p[1].hear()];
+        // The winner says "primary" and "second <name of the other>", in either order: it can hear the other on its
+        // listening thread before its own `app_lock` call has returned.
+        let mut said = [p[0].hear(), p[1].hear()];
+        let early = said
+            .iter()
+            .position(|s| s.starts_with("second "))
+            .map(|i| std::mem::replace(&mut said[i], p[i].hear()));
         let winner = said.iter().position(|s| s == "primary");
         let winner = winner.unwrap_or_else(|| panic!("round {round}: nobody won: {said:?}"));
         assert_eq!(said[1 - winner], "handed-over", "round {round}: {said:?}");
         assert_eq!(
-            p[winner].hear(),
+            early.unwrap_or_else(|| p[winner].hear()),
             ["second b", "second a"][winner],
             "round {round}"
         );
@@ -489,10 +508,17 @@ fn a_failing_callback_does_not_end_the_listening() {
         let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, SHORT, "second");
         assert_eq!(got, "held", "{r:?}");
         first.say("take");
-        assert_eq!(first.hear(), "take");
+        // A try of the second launch that the holder had not got to when it gave up can be taken from now on,
+        // before or after anything else the holder says.
+        let next = |first: &Proc| {
+            std::iter::repeat_with(|| first.hear())
+                .find(|l| l != "second second")
+                .expect("endless")
+        };
+        assert_eq!(next(&first), "take");
         let (_third, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "third");
         assert_eq!(got, "handed-over", "{r:?}");
-        assert_eq!(first.hear(), "second third", "{r:?}");
+        assert_eq!(next(&first), "second third", "{r:?}");
     }
 }
 
@@ -808,6 +834,98 @@ fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
         assert_eq!(got, "held", "{r:?}");
     }
     drop(lock);
+}
+
+/// On Linux and macOS the file of a group opens only for its lock, in each runtime's way to take it.
+#[cfg(unix)]
+#[test]
+fn a_group_file_has_no_rights_while_it_is_held() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (first, answer) = Proc::ask(a, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "primary", "{a:?}");
+        let mode = || {
+            let file = std::fs::metadata(dir.0.join("locks/usage.lock")).expect("there");
+            file.permissions().mode() & 0o777
+        };
+        assert_eq!(mode(), 0, "{a:?}");
+        let (second, answer) = Proc::ask(b, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "held", "{a:?} {b:?}");
+        assert_eq!(mode(), 0, "{a:?} {b:?}");
+        drop(second);
+        first.kill();
+        let (_third, answer) = Proc::ask(b, "group", &dir.0, Duration::from_secs(5), "usage");
+        assert_eq!(
+            answer, "primary",
+            "{a:?} {b:?}: free after the holder's end"
+        );
+    }
+}
+
+/// Whoever tries a lock at the same time as others gets it or is told that it is taken.
+#[test]
+fn many_tries_at_once_are_never_an_error() {
+    for n in [2, 3, 8] {
+        let dir = Dir::new();
+        let run = Duration::from_secs(2);
+        let mut all: Vec<_> = (0..n)
+            .map(|i| Proc::new(RUNTIMES[i % RUNTIMES.len()], "tries", &dir.0, run, "usage"))
+            .collect();
+        for p in &mut all {
+            p.say("go");
+        }
+        for p in all {
+            assert_eq!(p.hear(), "true []", "{n} processes");
+        }
+    }
+}
+
+/// One error is not enough to give up, and one that stays is not hidden behind "held".
+#[test]
+fn an_error_that_stays_is_told() {
+    let dir = Dir::new();
+    std::fs::create_dir_all(dir.0.join("locks/usage.lock")).expect("a folder in its place");
+    for &r in RUNTIMES.iter() {
+        for wait in [Duration::ZERO, Duration::from_secs(20)] {
+            let began = std::time::Instant::now();
+            let (_p, answer) = Proc::ask(r, "group", &dir.0, wait, "usage");
+            assert!(answer.starts_with("error "), "{r:?}: {answer}");
+            assert!(began.elapsed() < Duration::from_secs(15), "{r:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_programs() {
+    let dir = Dir::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let mut c = Command::new("/bin/true");
+                    // SAFETY: only sleeps, which is async-signal-safe.
+                    unsafe {
+                        std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+                            std::thread::sleep(Duration::from_millis(5));
+                            Ok(())
+                        });
+                    }
+                    let _ = c.status();
+                }
+            });
+        }
+        let mut free = 0;
+        for _ in 0..200 {
+            let held = FileLock::try_acquire(&dir.0.join("a.lock")).expect("a lock file");
+            free += u32::from(held.is_some());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(free, 200);
+    });
 }
 
 #[test]

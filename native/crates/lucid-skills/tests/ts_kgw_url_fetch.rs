@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use lucid_policy::address::blocked_address;
 use lucid_skills::kgw_url_fetch::*;
 use std::time::{Duration, Instant};
 

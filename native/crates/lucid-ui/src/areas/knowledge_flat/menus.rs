@@ -547,7 +547,9 @@ impl Menus {
             cancel_requested_at: j.cancel_requested_at.map(|t| t as f64),
             now: now_ms(),
         });
+        // Over the graph's own side panel.
         egui::Area::new(Id::unique("kg-import"))
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -16.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {

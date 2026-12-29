@@ -7,12 +7,30 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lucid-base.workspace = true
 regex = "1"
 idna = "1.1"
+# The matcher reqwest reads the proxy variables with, so a decision sees what the client will do.
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
+http = "1"
+# The URL of a plain HTTP request the egress proxy rewrites.
+url.workspace = true
+# The egress proxy and the lookups: tasks on the caller's runtime, no threads of their own.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+lucid-attach.workspace = true
+lucid-base.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-url.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

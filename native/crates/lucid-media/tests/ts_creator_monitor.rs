@@ -578,5 +578,6 @@ fn char_creator_monitor_many_dcgm_devices_fold_in_linear_time() {
     let started = std::time::Instant::now();
     let g = gpu_from_dcgm(&text);
     assert_eq!(g.devices.len(), 200_000);
-    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    // About 11 s unoptimized on an idle machine and over 30 s on a loaded one. Quadratic work would take hours.
+    assert!(started.elapsed().as_secs() < 120, "{:?}", started.elapsed());
 }

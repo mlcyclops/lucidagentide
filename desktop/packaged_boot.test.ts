@@ -105,6 +105,9 @@ function buildFilteredInstall(): string {
   cpSync(join(REPO, "package.json"), join(sim, "package.json"));
   copyDesktopSources(join(REPO, "desktop"), join(sim, "desktop")); // desktop/**/*.ts + renderer/** + package.json
   if (filter.includes("skills/**/*")) cpSync(join(REPO, "skills"), join(sim, "skills"), { recursive: true });
+  // The owner table, which an engine reads before it listens (engine_owners.ts).
+  const OWNERS = "docs/parity/engine-owners.json";
+  if (filter.includes(OWNERS)) { mkdirSync(join(sim, "docs/parity"), { recursive: true }); cpSync(join(REPO, OWNERS), join(sim, OWNERS)); }
   for (const top of ["harness", "tools"]) cpSync(join(REPO, top), join(sim, top), { recursive: true });
   if (existsSync(join(REPO, "bin"))) cpSync(join(REPO, "bin"), join(sim, "bin"), { recursive: true });
 

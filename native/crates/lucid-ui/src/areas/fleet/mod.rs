@@ -12,9 +12,10 @@
 mod actions;
 pub mod activate;
 mod agents;
-pub(crate) use agents::{Purpose, purpose_of};
+pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 mod allowed;
 pub mod builder;
+mod card_models;
 mod dock;
 mod headroom;
 mod lane;
@@ -23,6 +24,7 @@ mod policy;
 mod review;
 pub mod sched;
 pub mod shots;
+mod skin;
 mod spawn;
 pub(crate) use spawn::parse_spawn;
 pub mod status;
@@ -33,8 +35,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::Ui;
+use lucid_ui_kit::look::reduced_motion;
 
-use super::{Area, AreaCtx, AreaId, EngineCall};
+use super::providers::ModelsRefreshed;
+use super::settings::security::perf_tier::{PerfTier, tier_of};
+use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
@@ -77,12 +82,14 @@ struct Fleet {
     automations: shots::automations::Automations,
     /// The Jobs sheet (scheduled jobs that wake a lane).
     jobs: sched::JobsSheet,
-    /// The Agent Builder, opened from the header.
-    builder: builder::Builder,
+    /// The More menu's Agent Builder row was picked: the shell opens its side panel.
+    builder_asked: bool,
     /// The New agent form.
     spawn: spawn::SpawnForm,
     /// The settings that decide which models the form and the cards offer.
     policy: policy::PolicyReads,
+    /// The models a card can change to.
+    card_models: card_models::CardModels,
     /// The card and header actions.
     acts: actions::Actions,
     /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
@@ -190,6 +197,43 @@ impl Area for FleetArea {
         AreaId::Fleet
     }
 
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::FirstRoleChosen) {
+            self.agents.adopt_first_run_default();
+        }
+        if event.get::<ModelsRefreshed>().is_some() {
+            self.fleet.card_models.reread();
+        }
+        if event.get::<ShowDock>().is_some() {
+            dock::show(&mut self.fleet);
+        }
+    }
+
+    /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
+    /// Agents in place of the metrics. It works with the Fleet panel closed too.
+    fn metrics_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // An Activate can put its lane on a board before the panel was ever shown.
+        dock::restore(&mut self.fleet, ctx);
+        let now = ui.input(|i| i.time);
+        let panel_polls = self
+            .fleet
+            .drawn_at
+            .is_some_and(|t| now - t <= 2.0 * POLL.as_secs_f64());
+        if self.agents.is_shown() && !panel_polls {
+            self.poll(now, ctx);
+            self.land();
+            ui.ctx().request_repaint_after(POLL);
+        }
+        if self.fleet.offline {
+            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
+        }
+        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        if let Some(lane) = self.agents.take_reveal() {
+            dock::reveal(&mut self.fleet, &lane, now);
+            ctx.open(AreaId::Fleet);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         dock::restore(&mut self.fleet, ctx);
         if self.fleet.current.is_empty() {
@@ -207,8 +251,9 @@ impl Area for FleetArea {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
-            // Lockdown may have changed there.
+            // Lockdown and the providers may have changed there.
             self.fleet.policy.reset();
+            self.fleet.card_models.reread();
         }
         self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
@@ -217,34 +262,29 @@ impl Area for FleetArea {
             self.fleet.policy.reset();
         }
         self.fleet.policy.pump(now, ctx);
+        self.fleet.card_models.pump(now, ctx, &self.fleet.policy);
         if self.fleet.spawn.pump(now, ctx, &self.fleet.policy) {
             self.fleet.status_at = None;
         }
         if let Some(st) = &self.fleet.last {
-            self.fleet.lanes.poll(ctx, &st.lanes, now);
+            self.fleet.lanes.poll(ctx, st, now);
+            if self.fleet.lanes.take_wake() {
+                self.fleet.status_at = None;
+            }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
+        self.fleet.spinups.calm =
+            reduced_motion(ui.ctx()) || tier_of(ctx.prefs()) == PerfTier::Minimal;
         ui.ctx().request_repaint_after(POLL);
-        if self.fleet.builder.is_open() {
-            self.fleet.builder.ui(ui, ctx);
-            return;
-        }
         if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
             self.review
                 .prune(st.lanes.iter().map(|l| l.id.as_str()), ctx);
         }
         // The review dialog takes Esc before the dock reads it as minimize.
         self.review.ui(ui, ctx);
-        if self.fleet.offline {
-            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
-        }
-        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
-        if let Some(lane) = self.agents.take_reveal() {
-            dock::reveal(&mut self.fleet, &lane, ui.input(|i| i.time));
-        }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
-            dock::pill(ui, ctx.palette(), &mut self.fleet);
+            dock::pill(ui, &mut self.fleet);
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }
@@ -253,14 +293,22 @@ impl Area for FleetArea {
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);
         self.fleet.acts = acts;
         dock::remember(&mut self.fleet, ctx);
+        crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
-        self.fleet.automations.show(ui, ctx.palette(), ctx);
+        self.fleet.automations.show(ui, ctx);
+        if std::mem::take(&mut self.fleet.builder_asked) {
+            ctx.open(AreaId::AgentBuilder);
+        }
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
         if shots::take_open_preview(ui.ctx()).is_some() {
             ctx.open(super::AreaId::Preview);
         }
     }
 }
+
+/// The Fleet was asked for: a minimized dock comes back ([`model::dock::FleetButtonAction::RestoreGrid`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowDock;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
