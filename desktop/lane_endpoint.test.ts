@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHANNEL_ENV, ChannelProofError, engineFetch, mintChannelKey } from "../harness/omp/engine_channel.ts";
-import { ENDPOINT_ENV, readEnginePort, retargetToEngine, writeEngineEndpoint } from "../harness/omp/engine_endpoint.ts";
+import { ENDPOINT_ENV, namesAnotherEngine, readEnginePort, retargetToEngine, writeEngineEndpoint } from "../harness/omp/engine_endpoint.ts";
+import { pidAlive } from "./engine_discovery.ts";
 import { answerChannel, LaneChannels } from "./lane_channel.ts";
 import { HolderPool } from "./lane_holder.ts";
 
@@ -142,6 +143,29 @@ describe("the endpoint file", () => {
     const remote = new URL("https://example.com:8443/api/x");
     retargetToEngine(remote, path);
     expect(remote.toString()).toBe("https://example.com:8443/api/x");
+  });
+
+  test("names another engine only while its pid lives and its port accepts a connection", async () => {
+    const path = join(tempDir(), "engine-endpoint.json");
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+    cleanup.push(() => srv.stop(true));
+    const ended = Bun.spawn([process.execPath, "-e", ""]);
+    await ended.exited;
+    const other = process.ppid; // alive, and not this process
+    const named = async (port: number, pid: number): Promise<boolean> => {
+      writeEngineEndpoint(path, port, pid);
+      return namesAnotherEngine(path, pidAlive);
+    };
+    expect(await named(srv.port!, other)).toBe(true);
+    expect(await named(srv.port!, ended.pid)).toBe(false);
+    expect(await named(deadPort(), other)).toBe(false);
+    expect(await named(srv.port!, process.pid)).toBe(false);
+    for (const bad of ["{\"v\":1,\"po", `{"v":1,"port":${srv.port}}`, `{"v":1,"port":${srv.port},"pid":0}`]) {
+      writeFileSync(path, bad);
+      expect(await namesAnotherEngine(path, pidAlive)).toBe(false);
+    }
+    rmSync(path);
+    expect(await namesAnotherEngine(path, pidAlive)).toBe(false);
   });
 
   test("lives beside the holder records and is not taken for one", () => {

@@ -17,6 +17,7 @@
 // credential.
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
 
 /** The variable a held lane finds the endpoint file in. */
@@ -48,14 +49,34 @@ export function writeEngineEndpoint(path: string, port: number, pid: number = pr
   }
 }
 
-/** The port the file names, or null when there is no file or it is unreadable or off-shape. */
-export function readEnginePort(path: string | undefined): number | null {
-  if (!path) return null;
+/** The file's record (its pid unchecked), or null when there is no file or it is unreadable or off-shape. */
+function readEndpoint(path: string): { port: number; pid?: unknown } | null {
   let d: unknown;
   try { d = JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
-  if (!d || typeof d !== "object") return null;
-  const r = d as Record<string, unknown>;
-  return r.v === 1 && validPort(r.port) ? r.port : null;
+  const r = d as { v?: unknown; port?: unknown } | null;
+  return r?.v === 1 && validPort(r.port) ? (r as { port: number }) : null;
+}
+
+/** The port the file names, or null when there is no file or it is unreadable or off-shape. */
+export function readEnginePort(path: string | undefined): number | null {
+  return (path && readEndpoint(path)?.port) || null;
+}
+
+/** Whether the file names another engine that runs: its pid lives and is not this process's, and its port accepts a
+ *  connection within a second. Both, since the pid can be another program's by now, and nobody answers the lanes on a
+ *  dead port. A busy engine still accepts. `alive` is pidAlive of desktop/engine_discovery.ts, handed in because the
+ *  lanes' omp extensions load this module. */
+export async function namesAnotherEngine(path: string, alive: (pid: number) => boolean): Promise<boolean> {
+  const e = readEndpoint(path);
+  const pid = e?.pid;
+  if (!e || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid || !alive(pid)) return false;
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const socket = connect({ host: "127.0.0.1", port: e.port });
+  const end = (accepted: boolean): void => { socket.destroy(); resolve(accepted); };
+  socket.setTimeout(1000, () => end(false));
+  socket.once("connect", () => end(true));
+  socket.once("error", () => end(false));
+  return promise;
 }
 
 /** Point a loopback `url` at the port the endpoint file names. A URL that is not loopback, or no readable file, is

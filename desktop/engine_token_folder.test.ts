@@ -5,7 +5,8 @@
 // its data folder, both go when it ends, and an engine that cannot publish them ends only when the lucid CLI started it
 // for itself. The page at GET / of an engine the lucid CLI started holds no token. An engine the lucid CLI started has
 // no lane holders: the endpoint file of the data folder stays with the engine that has them. A `lucid job wake` engine
-// has them unless LUCID_LANE_HOLDERS=0, and a data folder has one such engine. Home and data folder are temporary.
+// has them unless LUCID_LANE_HOLDERS=0 or that file names another engine that runs, and a data folder has one such
+// engine. Home and data folder are temporary.
 
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -140,6 +141,27 @@ test.each([["1", true], ["0", false]])("a wake engine started with LUCID_LANE_HO
   await e.up();
   expect(readEnginePort(endpointPath(join(h.data, "lane-holders")))).toBe(writes ? e.port : null);
 }, 90_000);
+
+test("a wake engine leaves the endpoint file of another engine that runs; once that one is killed, the next wake engine writes its own port", async () => {
+  const h = newHome();
+  const holders = { LUCID_HOLDER_BIN: process.execPath }; // any existing file turns lane holders on; no lane starts here
+  const other = boot(h, holders);
+  await other.up();
+  const file = endpointPath(join(h.data, "lane-holders"));
+  expect(readEnginePort(file)).toBe(other.port);
+  const wake = { ...holders, LUCID_ENGINE_WAKE_SPAWNED: "1" };
+  const beside = boot(h, wake);
+  await beside.up();
+  expect(readEnginePort(file)).toBe(other.port);
+  beside.proc.kill("SIGTERM");
+  await beside.proc.exited;
+  expect(readEnginePort(file)).toBe(other.port);
+  other.proc.kill("SIGKILL");
+  await other.proc.exited;
+  const next = boot(h, wake);
+  await next.up();
+  expect(readEnginePort(file)).toBe(next.port);
+}, 180_000);
 
 /** Resolves true once `e` has published its token file, false once it has ended without. */
 async function published(h: Home, e: ReturnType<typeof boot>): Promise<boolean> {
