@@ -18,7 +18,9 @@ use std::time::Duration;
 use common::{AGAIN, Conn, Folder, connect_when_up, door, repo, soon, up};
 use lucid_base::common_lock::group_lock;
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
-use lucid_engine::internal::{Block, CallError, InternalCalls};
+use lucid_engine::internal::{
+    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
+};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
 use lucid_engine::owner_switch::OwnerSwitch;
@@ -55,11 +57,21 @@ const calls = {
   restartAgent: () => { note("calls", "restart"); session = null; },
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
+  securityEvent: (e) => note("calls", JSON.stringify(e)),
+  commandEvent: (event, fields) => note("calls", JSON.stringify({ event, ...fields })),
+  // The folder asked for decides how long the list is.
+  discoverSkills: async (workspace) => {
+    const one = { name: "one", description: "", source: "native:project", filePath: workspace + "/SKILL.md", baseDir: workspace };
+    if (workspace.endsWith("large")) return Array(1000).fill({ ...one, description: "x".repeat(1000) });
+    if (workspace.endsWith("huge")) return Array(5000).fill({ ...one, description: "x".repeat(1000) });
+    return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
+  },
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
     if (how === "refuse") throw new Error("this test refuses the answer");
     while (how === "hang") Bun.sleepSync(1000);
+    if (how === "long") return "x".repeat(65536);
     return how === null ? null : "a test is running";
   },
   cloneRepo: async (url) => {
@@ -563,6 +575,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         session_id: Some("s1"),
     };
 
+    let project = data.0.join("project");
+
     // The page's token and any other are refused, and nothing is done.
     for wrong in ["", &"m".repeat(32), "another-token-of-this-start-01234"] {
         let calls = running.calls(wrong);
@@ -576,6 +590,10 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
             Err(CallError::Refused("status 403".to_owned()))
         );
         assert!(calls.clone_repository("good").await.is_err());
+        let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+        assert_eq!(fetch.await, refused);
+        assert_eq!(calls.command_event(CREATED).await, refused);
+        assert!(calls.discover_skills(&project).await.is_err());
     }
     // Neither does the public port pass them on, whatever the token.
     let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
@@ -586,6 +604,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/session",
         "/internal/busy",
         "/internal/workspace/clone",
+        "/internal/security/event",
+        "/internal/command/event",
+        "/internal/skills/discover",
         "/x/../internal/session",
         "/%2e/internal/session",
     ] {
@@ -615,6 +636,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("good").await, Ok(data.0.clone()));
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
+
+    events_are_noted(&calls, &done).await;
+    skills_are_found(&calls, &data.0).await;
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
@@ -637,7 +661,83 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 3, "nothing was asked twice");
+    assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+}
+
+const FETCHED: &str = "report: git fetch host.invalid (ok)";
+const CREATED: CommandEvent<'static> = CommandEvent::Created {
+    name: "fix",
+    mode: CommandMode::Send,
+};
+
+/// The calls that only write something down, each as the engine's functions get it.
+async fn events_are_noted(calls: &InternalCalls, done: &Path) {
+    let before = lines(done).len();
+    let fetch = calls.record_reachout(ReachoutKind::ReportFetch, FETCHED);
+    assert_eq!(fetch.await, Ok(()), "a fetch");
+    let long = "x".repeat(301);
+    let listed = calls.record_reachout(ReachoutKind::ReportPrList, &long);
+    let refused = Err(CallError::Refused("not a security event".to_owned()));
+    assert_eq!(listed.await, refused, "too long");
+    assert_eq!(calls.command_event(CREATED).await, Ok(()), "created");
+    let rejected = CommandEvent::Rejected {
+        name: "",
+        reason: "invalid",
+    };
+    assert_eq!(calls.command_event(rejected).await, Ok(()), "rejected");
+    let noted: Vec<Value> = lines(done)[before..]
+        .iter()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    assert_eq!(
+        noted,
+        [
+            json!({ "category": "egress", "decision": "allow", "severity": "info", "type": "report_fetch", "tool": "git", "reason": "report: git fetch host.invalid (ok)" }),
+            json!({ "event": "command_created", "name": "fix", "mode": "send" }),
+            json!({ "event": "command_rejected", "name": "", "reason": "invalid" }),
+        ],
+        "the refused one is not among them"
+    );
+}
+
+async fn skills_are_found(calls: &InternalCalls, data: &Path) {
+    let project = data.join("project");
+    let found = calls.discover_skills(&project).await.expect("found");
+    let [first, second] = &found[..] else {
+        panic!("two skills: {found:?}");
+    };
+    assert_eq!(
+        (&*first.name, &*first.source),
+        ("one", "native:project"),
+        "the texts"
+    );
+    assert_eq!(
+        (&first.base_dir, &first.file_path),
+        (&project, &project.join("SKILL.md")),
+        "the paths"
+    );
+    let invoked = [&first.native_invocation, &second.native_invocation];
+    assert_eq!(
+        invoked.map(Option::as_deref),
+        [Some("/skill:one"), None],
+        "one has a name of its own"
+    );
+    // More than any other answer may have, and more than this one may.
+    let large = calls.discover_skills(&data.join("large")).await;
+    assert_eq!(large.map(|s| s.len()), Ok(1000), "about 1 MiB");
+    let huge = calls.discover_skills(&data.join("huge")).await;
+    assert!(matches!(huge, Err(CallError::NoAnswer(_))), "{huge:?}");
+    // The larger limit is for this list alone.
+    std::fs::write(data.join("busy"), "long").expect("written");
+    let busy = calls.busy().await;
+    assert!(matches!(busy, Err(CallError::NoAnswer(_))), "{busy:?}");
+    std::fs::remove_file(data.join("busy")).expect("removed");
+    let relative = calls.discover_skills(Path::new("project")).await;
+    assert_eq!(
+        relative,
+        Err(CallError::Refused("no full path".to_owned())),
+        "a relative path"
+    );
 }
 
 /// The token goes only to the engine this program has started.
