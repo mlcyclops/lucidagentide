@@ -45,5 +45,6 @@ pub mod settings_link;
 pub mod start_line;
 pub mod usage;
 pub mod voice;
+pub mod workspace;
 
 use log::log;

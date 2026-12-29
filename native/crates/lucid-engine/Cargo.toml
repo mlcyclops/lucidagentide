@@ -16,6 +16,8 @@ lucid-base.workspace = true
 lucid-jobs.workspace = true
 lucid-settings.workspace = true
 lucid-skills.workspace = true
+# The workspace (`src/workspace.rs`): a path with its links resolved, as other programs take it.
+lucid-workspace.workspace = true
 # The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
