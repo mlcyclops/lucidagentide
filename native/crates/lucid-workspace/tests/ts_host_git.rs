@@ -655,6 +655,184 @@ fn char_host_git_another_objects_folder_is_read_whatever_its_name() {
     assert_eq!(r.out, "a\n", "{}", r.err);
 }
 
+#[test]
+fn char_host_git_a_ref_format_other_than_gits_two_names_is_refused() {
+    let t = Tmp::new("hg-refs");
+    let other = repo(t.path(), "other");
+    let d = repo(t.path(), "r");
+    git(&d, &["config", "core.repositoryformatversion", "1"]);
+    let h = host(t.path());
+    git(&d, &["config", "extensions.refStorage", "files"]);
+    let plain = run(&h, &d, &["status"]);
+    assert!(plain.ok, "{}", plain.err);
+    let elsewhere = format!("files://{}", slashed(&other.join(".git")));
+    git(&d, &["config", "extensions.refStorage", &elsewhere]);
+    let r = run(&h, &d, &["log", "--format=%s"]);
+    assert!(!r.ok);
+    assert_eq!(r.refused_key.as_deref(), Some("extensions.refstorage"));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_host_git_objects_borrowed_from_outside_the_repository_are_refused() {
+    let t = Tmp::new("hg-borrow");
+    let other = repo(t.path(), "other");
+    let d = repo(t.path(), "r");
+    let tree = t.path().join("r.trees/one");
+    git(&d, &["worktree", "add", "-q", &slashed(&tree)]);
+    fs::create_dir_all(d.join(".git/more/objects/info")).expect("made");
+    let list = d.join(".git/objects/info/alternates");
+    let h = host(t.path());
+    let status = |dir: &Path, lines: &str| {
+        fs::write(&list, lines).expect("written");
+        run(&h, dir, &["status"])
+    };
+    for inside in [
+        "../more/objects\n",
+        "# a comment\n\n../more/objects\n",
+        &format!("{}\n", slashed(&d.join(".git/more/objects"))),
+    ] {
+        for dir in [&d, &tree] {
+            let r = status(dir, inside);
+            assert!(r.ok, "{inside:?}: {}", r.err);
+        }
+    }
+    let away = slashed(&other.join(".git/objects"));
+    std::os::unix::fs::symlink(&away, d.join("link")).expect("linked");
+    for outside in [
+        format!("{away}\n"),
+        "../../../other/.git/objects\n".to_owned(),
+        format!("\"{away}\"\n"),
+        "../../link\n".to_owned(),
+        "../../link/../objects\n".to_owned(),
+        "../nothing\n".to_owned(),
+    ] {
+        for dir in [&d, &tree] {
+            let r = status(dir, &outside);
+            assert!(
+                !r.ok
+                    && r.refused
+                        .as_deref()
+                        .is_some_and(|w| w.contains("alternates")),
+                "{outside:?}: {:?} {}",
+                r.refused,
+                r.err
+            );
+        }
+    }
+    // A borrowed folder's own list counts too.
+    fs::write(d.join(".git/more/objects/info/alternates"), &away).expect("written");
+    assert!(status(&d, "../more/objects\n").refused.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn char_host_git_a_lazy_fetch_asks_for_no_password() {
+    let t = Tmp::new("hg-ask");
+    let d = repo(t.path(), "r");
+    let id = commit_file(&d);
+    let (url, asked) = answering("401 Unauthorized");
+    lack(&d, &url, &id);
+    let marker = t.path().join("asked");
+    let ask = t.path().join("ask.sh");
+    script(
+        &ask,
+        &format!("echo \"$1\" >> \"{}\"; echo x", slashed(&marker)),
+    );
+    let global = t.path().join("global");
+    fs::write(&global, format!("[core]\n\taskPass = {}\n", slashed(&ask))).expect("written");
+    let mut h = host(t.path());
+    h.env.insert("SSH_ASKPASS".into(), slashed(&ask));
+    let read = |env: &[(&str, &str)]| {
+        h.run(
+            &d,
+            &["-c", "protocol.http.allow=always", "cat-file", "-p", &id],
+            &HostGitOptions {
+                lazy_fetch: true,
+                env,
+                ..HostGitOptions::default()
+            },
+        )
+    };
+    assert!(!read(&[]).ok);
+    assert!(!read(&[("GIT_CONFIG_GLOBAL", &slashed(&global))]).ok);
+    assert!(asked.load(Ordering::SeqCst) > 0, "the remote was reached");
+    assert!(!marker.exists(), "a password was asked for");
+}
+
+/// Runs itself again with a temporary folder that holds a `.git` file.
+#[cfg(unix)]
+#[test]
+fn char_host_git_the_config_check_does_not_depend_on_the_temporary_folder() {
+    const NAME: &str = "char_host_git_the_config_check_does_not_depend_on_the_temporary_folder";
+    if std::env::var_os("LW_OWN_TMP").is_some() {
+        let t = Tmp::new("hg-tmp");
+        let d = repo(t.path(), "r");
+        let r = run(&host(t.path()), &d, &["status"]);
+        assert!(r.ok, "{:?} {}", r.refused, r.err);
+        return;
+    }
+    let t = Tmp::new("hg-tmp-outer");
+    fs::write(t.path().join(".git"), "not a gitfile\n").expect("written");
+    let again = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", NAME])
+        .env("TMPDIR", t.path())
+        .env("LW_OWN_TMP", "1")
+        .output()
+        .expect("ran");
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_host_git_a_hook_that_ignores_the_stop_signal_is_killed_at_the_limit() {
+    use std::time::{Duration, Instant};
+
+    let t = Tmp::new("hg-kill");
+    let d = repo(t.path(), "r");
+    let pids = t.path().join("pids");
+    let file = slashed(&pids);
+    script(
+        &d.join(".git/hooks/pre-commit"),
+        &format!("trap '' TERM\necho $$ > \"{file}\"\nsleep 30 &\necho $! >> \"{file}\"\nwait"),
+    );
+    let started = Instant::now();
+    let r = commit(
+        &host(t.path()),
+        &d,
+        &HostGitOptions {
+            timeout: Duration::from_secs(2),
+            ..with_hooks()
+        },
+    );
+    assert!(!r.ok);
+    assert_eq!(r.err, "git gave no answer in time");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let alive = |pid: &str| {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("kill ran")
+            .success()
+    };
+    let pids = fs::read_to_string(&pids).expect("the hook ran");
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    assert_eq!(pids.len(), 2);
+    // A killed process stays listed until it is reaped.
+    let until = Instant::now() + Duration::from_secs(3);
+    while pids.iter().any(|p| alive(p)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for pid in pids {
+        assert!(!alive(pid), "{pid} is still running");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn char_host_git_a_folder_name_is_taken_as_git_prints_it() {

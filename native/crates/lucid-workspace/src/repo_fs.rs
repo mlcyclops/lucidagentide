@@ -616,7 +616,7 @@ fn packed_branch(line: &str) -> Option<(&str, &str)> {
 
 /// The commit of every local and remote-tracking branch, from the loose ref files and `packed-refs`
 /// (not for a reftable repository), each once, in the order of the branch names. Only regular files
-/// are read, and only object ids are returned.
+/// in folders that lie in `common` are read, and only object ids are returned.
 pub fn branch_tips(common: &Path) -> Vec<String> {
     let mut tips: BTreeMap<String, String> = read(&common.join("packed-refs"))
         .unwrap_or_default()
@@ -627,12 +627,16 @@ pub fn branch_tips(common: &Path) -> Vec<String> {
     let refs = common.join("refs");
     // A linked folder is listed once however many links lead to it, so a loop of links ends.
     let mut listed = BTreeSet::new();
+    let inside = fs::canonicalize(common).ok();
     let mut folders = vec![
         (refs.join("heads"), "refs/heads".to_owned()),
         (refs.join("remotes"), "refs/remotes".to_owned()),
     ];
     while let Some((folder, name)) = folders.pop() {
-        if !fs::canonicalize(&folder).is_ok_and(|real| listed.insert(real)) {
+        let Ok(real) = fs::canonicalize(&folder) else {
+            continue;
+        };
+        if !inside.as_ref().is_some_and(|dir| real.starts_with(dir)) || !listed.insert(real) {
             continue;
         }
         for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
