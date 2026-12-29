@@ -34,6 +34,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use crate::log::log;
+use crate::owner_switch::Guards;
 use crate::owners::{Owner, OwnerTable};
 
 /// The longest note of an update (`INCIDENT_NOTE_MAX`).
@@ -175,21 +176,34 @@ impl Incidents {
     }
 
     /// Deletes the old incidents each time `served`, the owners that count, gives this program the group: at the start,
-    /// if it has the group, and at each change of owner that gives it. Returns when the sender of `served` is gone.
-    pub async fn prune_when_owned(self: Arc<Self>, mut served: watch::Receiver<OwnerTable>) {
+    /// if it has the group, and at each change of owner that gives it. The group does not go while they are being
+    /// deleted, for which it takes a guard of `guards`. Returns when the sender of `served` is gone.
+    pub async fn prune_when_owned(
+        self: Arc<Self>,
+        mut served: watch::Receiver<OwnerTable>,
+        guards: Guards,
+    ) {
         let mut owned = false;
         // The owners are sent anew at every start of the engine, once the group's lock is taken, so the first change
-        // is the start of this program.
+        // is the start of this program. They are sent once more when the engine is back from a change of owner.
         while served.changed().await.is_ok() {
             let owns = served
                 .borrow_and_update()
                 .groups()
                 .any(|g| g.name() == "incidents" && g.owner() == Owner::Rust);
-            if owns && !owned {
+            if !owns {
+                owned = false;
+            } else if !owned
+                // No guard while a change of owner is under way: the next send of the owners asks again.
+                && let Some(at_work) = guards.take(&served, "incidents")
+            {
+                owned = true;
                 let incidents = Arc::clone(&self);
-                tokio::task::spawn_blocking(move || drop(incidents.pruned()));
+                tokio::task::spawn_blocking(move || {
+                    let _at_work = at_work;
+                    drop(incidents.pruned());
+                });
             }
-            owned = owns;
         }
     }
 
