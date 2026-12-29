@@ -19,6 +19,13 @@ fn key_work() -> StoredAccount {
     }
 }
 
+#[test]
+fn debug_text_of_a_stored_account_gives_the_length_of_its_key() {
+    let shown = format!("{:?}", key_work());
+    assert!(!shown.contains("1234"), "{shown}");
+    assert!(shown.contains("key_len: Some(12)"), "{shown}");
+}
+
 fn key_pers() -> StoredAccount {
     StoredAccount {
         id: "key:p".into(),
