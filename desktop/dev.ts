@@ -2242,6 +2242,7 @@ const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
   laneBusy: (id) => fleet.laneRunning(id),
   heldElsewhere,
+  sessionElsewhere: (id) => otherEnginesSessions().has(id),
   prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
   recover: async (hit) => {
     let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
@@ -2257,6 +2258,7 @@ const jobScheduler = new JobScheduler({
       resume = { sessionId: hit.sessionId, transcript, turns: page.userTotal };
     }
     const r = await fleet.spawn({ cwd: hit.cwd, name: hit.name, model: hit.model, ...(resume ? { resume } : {}) });
+    if (r.ok) publishLiveSessions(ownSessionIds()); // other engines see the session is open here now, not at the next beat
     return r.ok && r.lane ? { ok: true, lane: { id: r.lane.id, name: r.lane.name, cwd: r.lane.cwd, model: r.lane.model, status: r.lane.status, autoApprove: r.lane.autoApprove } } : { ok: false, reason: r.reason };
   },
   ledgerLookup,
