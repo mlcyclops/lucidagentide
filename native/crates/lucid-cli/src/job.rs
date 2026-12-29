@@ -252,7 +252,7 @@ pub struct WakeEngine<'a> {
 /// ([`crate::data_root::relative_value`]).
 ///
 /// The started engine first takes the caller's port, where it is the only engine and has the lane holders.
-/// When it ends with [`PORT_BUSY`] and no engine appears within [`BOUND_TO_PUBLISHED`], one more is started
+/// When it ends with `PORT_BUSY` and no engine appears within `BOUND_TO_PUBLISHED`, one more is started
 /// on a free port, without lane holders; when that one ends the same way, the engine that has the data
 /// folder is looked for until [`crate::attach::START_WAIT`] after the first start. An engine this command
 /// did not start has no `stop`.
