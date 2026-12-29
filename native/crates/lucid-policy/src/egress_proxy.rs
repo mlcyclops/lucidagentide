@@ -9,14 +9,21 @@
 //! A name that is allowed by itself is looked up once and decided again with its addresses, and the proxy dials
 //! exactly those addresses. It runs as tasks on the caller's tokio runtime. Dropping the [`EgressProxy`] ends it, and
 //! a child steered at it can then neither resolve nor connect.
+//!
+//! [`ensure_egress_proxy`] keeps the one proxy of a process (`ensureEgressProxy`), and [`audit_sink`] reports the
+//! first refusal of each host to a callback (`desktop/egress_audit.ts`).
 
 pub mod dns;
+mod shared;
+
+pub use shared::{audit_sink, ensure_egress_proxy, running_egress_proxy_url, stop_egress_proxy};
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,10 +35,17 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
-use crate::egress_policy::{EgressDecision, EgressVerdict, EgressVia, extract_host, is_ip_literal};
-use crate::network_whitelist::{MAX_AUTHORITY, WhitelistContext};
+use crate::egress_policy::{
+    EgressDecision, EgressStore, EgressVerdict, EgressVia, always_asks, clamp_egress, extract_host,
+    is_ip_literal,
+};
+use crate::jsutil::js_trim;
+use crate::managed_config::PolicyList;
+use crate::network_whitelist::{
+    EntryKind, MAX_AUTHORITY, WhitelistContext, WhitelistEntry, entry_applies, ipv4_to_int,
+};
 use crate::resolved::{
-    Resolver, decide_resolved, look_up, system_resolver, texts, with_live_lists,
+    Lists, Resolver, decide_resolved, look_up, org_denies, system_resolver, texts, with_live_lists,
 };
 
 /// The longest DNS name, without its trailing dot.
@@ -80,7 +94,7 @@ pub struct ProxyDecision {
     /// The host that was decided on, at most 253 characters.
     pub host: String,
     /// `allowed`, `prompt-not-auto-allowed` (with the sentence after a colon), `refused: ...`, `unparseable-host`,
-    /// `lookup-failed` or `unsupported-request`.
+    /// `decision-error`, `lookup-failed` or `unsupported-request`.
     pub reason: String,
     /// The layer of the rules that decided; `None`: the proxy refused by itself.
     pub via: Option<EgressVia>,
@@ -120,6 +134,8 @@ pub struct BlockAudit {
     pub kind: &'static str,
     /// `subprocess-dns` or `subprocess-connect`.
     pub tool: &'static str,
+    /// The listener that refused.
+    pub channel: Channel,
     /// The host, `(unparsed)` when there is none.
     pub host: String,
     /// The sentence.
@@ -144,6 +160,7 @@ pub fn block_audit(event: &ProxyEvent) -> Option<BlockAudit> {
     Some(BlockAudit {
         kind,
         tool,
+        channel: event.channel,
         host: host.to_owned(),
         reason: format!("subprocess {what} to {host} denied ({})", d.reason),
     })
@@ -200,21 +217,140 @@ pub type Observer = Arc<dyn Fn(&ProxyEvent) + Send + Sync>;
 /// The rules of the browser and web tools over the live policy and the user's files (`defaultDecide`).
 pub fn live_decide(ctx: WhitelistContext) -> Decide {
     Arc::new(move |host, addresses| {
-        let url = if host.contains(':') {
-            format!("https://[{host}]/")
-        } else {
-            format!("https://{host}/")
-        };
-        with_live_lists(&ctx, |lists| decide_resolved(&url, lists, addresses))
+        with_live_lists(&ctx, |lists| decide_for_child(host, lists, addresses))
     })
 }
 
-/// Decides one target. Only an `allow` passes: a question for the user refuses.
+/// The decision for a normalized `host` a child asks for, over the given lists: [`decide_resolved`], and an allow
+/// stands only when `desktop/egress_policy.ts`, the gate of the session's own tools, allows the host too. That file
+/// takes a list entry as written: an entry of `allowHosts` or of the organization's `allowedHosts` opens the host it
+/// spells out, and a whitelist entry is an IPv4 address or block, a name or `*.name`. A whitelist entry that names the
+/// host only when read more loosely is left out, so the decision goes on to the next rule, as it does there.
+///
+/// A name that `allowHosts` spells out is decided by the name, whatever address it has, unless the organization's
+/// denied list holds one of its addresses. An address typed as is, or one that carries a denied IPv4 address, is
+/// refused the same way.
+pub fn decide_for_child(host: &str, lists: Lists<'_>, addresses: &[String]) -> EgressDecision {
+    let url = if host.contains(':') {
+        format!("https://[{host}]/")
+    } else {
+        format!("https://{host}/")
+    };
+    let loose =
+        |e: &WhitelistEntry| entry_applies(e, host, lists.ctx) && !matches_as_written(e, host);
+    let kept;
+    let lists = if lists.whitelist.entries.iter().any(loose) {
+        let mut whitelist = lists.whitelist.clone();
+        whitelist.entries.retain(|e| !loose(e));
+        kept = whitelist;
+        Lists {
+            whitelist: &kept,
+            ..lists
+        }
+    } else {
+        lists
+    };
+    let listed = listed_name(host, lists);
+    if lists.managed.is_some_and(|m| {
+        (is_ip_literal(host) && org_denies(m, host))
+            || (listed && addresses.iter().any(|a| org_denies(m, a)))
+    }) {
+        return EgressDecision::new(EgressVerdict::Prompt, EgressVia::Host);
+    }
+    let judged = if listed { &[] } else { addresses };
+    let decision = decide_resolved(&url, lists, judged);
+    if decision.verdict == EgressVerdict::Allow && !tools_gate_allows(host, decision.via, lists) {
+        return EgressDecision::new(EgressVerdict::Prompt, EgressVia::Host);
+    }
+    decision
+}
+
+/// Whether `allowHosts` holds `host` as it is spelled, and neither the always-ask list nor the organization takes it
+/// back. A subdomain, another spelling of an entry and an address a listed name has are not that name.
+fn listed_name(host: &str, lists: Lists<'_>) -> bool {
+    let held = |store: &EgressStore| store.allow_hosts.iter().any(|h| h == host);
+    if !held(lists.egress) {
+        return false;
+    }
+    let egress = clamp_egress(lists.egress, lists.managed);
+    held(&egress) && !always_asks(&egress, host)
+}
+
+/// Whether `desktop/egress_policy.ts` allows `host` too. The tools of a session the lucid CLI starts are gated by that
+/// file, and a child reaches no host its session's tools would be asked about. Called for a host [`decide_resolved`]
+/// allows, so only the entries that file reads more narrowly are looked at again: it takes a list entry as written.
+fn tools_gate_allows(host: &str, via: EgressVia, lists: Lists<'_>) -> bool {
+    // The host as that file names it: an IPv6 address keeps its brackets.
+    let written = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    // A non-empty allow list of the organization holds the host itself.
+    if let Some(PolicyList::Strings(allowed)) = lists.managed.map(|m| &m.allowed_hosts) {
+        let mut names = allowed
+            .iter()
+            .map(|h| js_trim(h).to_lowercase())
+            .filter(|h| !h.is_empty())
+            .peekable();
+        if names.peek().is_some() && !names.any(|h| h == written) {
+            return false;
+        }
+    }
+    match via {
+        EgressVia::AllowAll => true,
+        EgressVia::Whitelist => lists
+            .whitelist
+            .entries
+            .iter()
+            .any(|e| entry_applies(e, host, lists.ctx) && matches_as_written(e, host)),
+        EgressVia::Host => {
+            lists.egress.allow_hosts.contains(&written)
+                || clamp_egress(lists.egress, lists.managed).danger_mode
+        }
+    }
+}
+
+/// A whitelist entry read as written: an IPv4 address or block for a dotted address, a name or `*.name` for a name.
+fn matches_as_written(e: &WhitelistEntry, host: &str) -> bool {
+    let pattern = js_trim(&e.pattern).to_lowercase();
+    if e.kind == EntryKind::Ip {
+        // Every number is decimal: `010` is ten.
+        let Some(address) = ipv4_to_int(host) else {
+            return false;
+        };
+        return match pattern.split_once('/') {
+            None => ipv4_to_int(&pattern) == Some(address),
+            Some((base, bits)) => match (ipv4_to_int(base), bits.parse::<u32>()) {
+                (Some(_), Ok(0)) => true,
+                (Some(base), Ok(bits @ 1..=32)) => {
+                    let mask = u32::MAX << (32 - bits);
+                    base & mask == address & mask
+                }
+                _ => false,
+            },
+        };
+    }
+    let name = pattern.strip_prefix('.').unwrap_or(&pattern);
+    match name.strip_prefix("*.") {
+        Some(suffix) => {
+            !suffix.is_empty()
+                && host
+                    .strip_suffix(suffix)
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        }
+        None => host == name,
+    }
+}
+
+/// Decides one target. Only an `allow` passes: a question for the user refuses, and so does a decision that panics.
 pub fn judge_target(target: &str, decide: &Decide, addresses: &[String]) -> ProxyDecision {
     let Some(host) = target_host(target) else {
         return ProxyDecision::refused(target.trim(), "unparseable-host");
     };
-    let d = decide(&host, addresses);
+    let Ok(d) = catch_unwind(AssertUnwindSafe(|| decide(&host, addresses))) else {
+        return ProxyDecision::refused(&host, "decision-error");
+    };
     let (action, reason) = match (d.verdict, d.refused, d.question) {
         (EgressVerdict::Allow, ..) => (Action::Allow, "allowed".to_owned()),
         (_, Some(refused), _) => (Action::Deny, format!("refused: {refused}")),
@@ -276,6 +412,15 @@ pub struct Options {
 }
 
 impl Options {
+    /// [`Options::new`] over the live rules ([`live_decide`]) with `on_event` told of every decision: what
+    /// [`ensure_egress_proxy`] starts the proxy of the process with.
+    pub fn live(on_event: Option<Observer>) -> Self {
+        Self {
+            on_event,
+            ..Self::new(live_decide(WhitelistContext::default()))
+        }
+    }
+
     /// The system resolver and its first DNS server, and the default limits.
     pub fn new(decide: Decide) -> Self {
         Self {
@@ -331,6 +476,14 @@ pub struct Endpoint {
     pub http_proxy_url: String,
 }
 
+impl Endpoint {
+    /// The `resolv.conf` to bind over the child's: only when the DNS listener has port 53, the one a stub resolver
+    /// asks. `None`: the child keeps its own resolver, and HTTP and HTTPS are still mediated.
+    pub fn resolv_conf_to_bind(&self) -> Option<&Path> {
+        (self.dns_port == 53).then_some(self.resolv_conf.as_path())
+    }
+}
+
 /// Where to listen; port 0 takes a free one.
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_structs, reason = "the TS `start` options")]
@@ -373,7 +526,8 @@ impl Shared {
             }
         }
         if let Some(observer) = &self.options.on_event {
-            observer(&event);
+            // An observer that panics does not end mediation.
+            let _ = catch_unwind(AssertUnwindSafe(|| observer(&event)));
         }
         event.decision
     }
@@ -465,6 +619,11 @@ impl EgressProxy {
     /// Where it listens.
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
+    }
+
+    /// Whether both listeners are still served. They end with the runtime that started them.
+    pub fn running(&self) -> bool {
+        !self.tasks.iter().any(JoinHandle::is_finished)
     }
 
     /// The kept events, oldest first.

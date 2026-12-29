@@ -36,7 +36,8 @@ export interface HerdLaunch { cmd: string; args: string[]; env: Record<string, s
 /** Electron's userData folder for the packaged IDE (named after desktop/package.json's name). */
 export const IDE_USER_DATA = "lucidagentide-desktop";
 
-/** The IDE's data root: where it installs plugins and its engine writes discovery. LUCID_DATA_ROOT when
+/** The IDE's data root: where it installs plugins, and the folder its engine is known by (the engine's token files lie
+ *  in ~/.lucid-engine under this folder's key, ADR-R014). LUCID_DATA_ROOT when
  *  the IDE started this process (it sets it for its children); else the installed IDE's own userData
  *  folder when it exists; else ~/.omp (a standalone dev engine). A plain terminal has no
  *  LUCID_DATA_ROOT, so `lucid herd` used to look in ~/.omp and call an installed Herd missing (found on

@@ -49,7 +49,7 @@ Neovim ──spawn──► lucid [tui] / lucid acp ──► omp -e security_ex
 
 ## Path 1 — bare `lucid`: zero-dependency, works in any Neovim
 
-Bare `lucid` starts the gated agent (ADR-0161 — `lucid tui` remains an explicit alias) in **omp's native terminal UI** — the same gated command as `lucid acp`,
+Bare `lucid` starts the gated agent (ADR-0161 — `lucid session` is its explicit spelling) in **omp's native terminal UI** — the same gated command as `lucid acp`,
 minus the ACP stdio passthrough, so omp owns the tty. Everything omp's TUI does (token streaming, thinking
 blocks, tool-call rendering, Plan/Ask/Agent modes, tool-approval prompts) works, all behind the gate. It
 takes the same fail-closed preflight as every other LUCID surface.
@@ -95,26 +95,26 @@ require("toggleterm.terminal").Terminal
 
 ### The LUCID skin (P-THEME.1)
 
-Gated terminal sessions wear the desktop design system: `lucid tui` loads a small theme extension that
+Gated terminal sessions wear the desktop design system: lucid in a terminal loads a small theme extension that
 installs `lucid` into omp's custom-themes dir (`~/.omp/agent/themes/lucid.json`) and applies it **for
 that session only** — it never persists `theme.dark`, so a bare `omp` keeps your own theme. The magenta
 accent doubles as the visible tell that you're in a *gated* terminal. Purely cosmetic and fail-open: if
 theming ever fails, the session runs on omp's default theme (the security gate is unaffected).
 
-- `LUCID_THEME=off lucid tui` — disable the skin.
-- `LUCID_THEME=<name> lucid tui` — wear another omp theme instead.
+- `LUCID_THEME=off lucid` — disable the skin.
+- `LUCID_THEME=<name> lucid` — wear another omp theme instead.
 - Because `lucid` is also a normal omp custom theme, you can select it for bare omp too
   (omp Settings → Appearance), or live-tweak `~/.omp/agent/themes/lucid.json` — omp hot-reloads it.
 
 ### The LUCID welcome (P-BRAND.1)
 
-`lucid tui` replaces omp's built-in welcome box (its block-π logo and `omp v…` title) with the LUCID
+Lucid in a terminal replaces omp's built-in welcome box (its block-π logo and `omp v…` title) with the LUCID
 brand. omp's welcome is suppressed per-session via a `--config` overlay (`startup.quiet`) — bare `omp`
 keeps its own — and a small welcome extension paints the LUCID wordmark, version, and model above the
 editor at startup, clearing it once you send the first message. Cosmetic and fail-open: if it ever
 fails the session still runs (the security gate is unaffected).
 
-- `LUCID_WELCOME=off lucid tui` — restore omp's own welcome box.
+- `LUCID_WELCOME=off lucid` — restore omp's own welcome box.
 
 ---
 

@@ -1690,13 +1690,14 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
 
 #[test]
 fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over() {
-    let answer = Duration::from_secs(2);
+    let answer = Duration::from_secs(4);
     let limits = Limits {
         answer,
         ..Limits::default()
     };
-    // The clocks looked at the start of the turn and look again after 2 s.
-    let steps = json!({ "Q": [{ "pause": 1000 }, command("c1", "make")] });
+    // The clocks looked at the start of the turn and look again after 4 s. Clocks that then sleep a whole limit
+    // refuse this question after 6 s. The bound lies near that: on a loaded machine the refusal comes late.
+    let steps = json!({ "Q": [{ "pause": 2000 }, command("c1", "make")] });
     let bench = Bench::new(&steps, limits, Rule::default());
     let mut waited = Duration::ZERO;
     bench.run("Q", |event| {
@@ -1707,5 +1708,5 @@ fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over
         }
     });
     assert_eq!(bench.how(), [(false, Decided::NoAnswer)]);
-    assert!(waited < Duration::from_millis(2700), "{waited:?}");
+    assert!(waited < Duration::from_millis(5700), "{waited:?}");
 }

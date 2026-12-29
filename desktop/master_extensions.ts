@@ -31,8 +31,8 @@ const NEEDS_MAIN = ["browser_extension", "secret_intake_extension"];
 /** Need a Creator build. */
 const NEEDS_CREATOR = ["design_extension", "drift_extension", "openfilm_extension", "img2threejs_extension"];
 
-export interface TuiMasterOpts { hasMain: boolean; creator: boolean; codeGraph: boolean }
-export interface TuiMasterSession {
+export interface CliMasterOpts { hasMain: boolean; creator: boolean; codeGraph: boolean }
+export interface CliMasterSession {
   protects: SessionStart["protects"];
   convenience: string[];
   /** The chat session's extensions this TUI does not load, each with why. */
@@ -40,7 +40,7 @@ export interface TuiMasterSession {
 }
 
 /** The engine-attached TUI's session: the GUI master's chatSession, minus TUI_EXCLUDED and what the engine lacks. */
-export function tuiMasterSession(o: TuiMasterOpts): TuiMasterSession {
+export function cliMasterSession(o: CliMasterOpts): CliMasterSession {
   const chat = chatSession({ codeGraph: o.codeGraph });
   const convenience: string[] = [];
   const omitted: { name: string; reason: string }[] = [];

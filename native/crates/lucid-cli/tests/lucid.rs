@@ -6,7 +6,8 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -24,6 +25,34 @@ fn repo() -> String {
     let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
     let root = root.canonicalize().expect("repo root");
     root.to_string_lossy().into_owned()
+}
+
+/// `lucid` with no Bun beside its repo, where an install ships one (`<repo>/../runtimes/bun`). A dev build takes
+/// its checkout for its repo, so a Bun the checkout has there is hidden from this one program by an empty folder
+/// mounted over `runtimes`. `None`, outside CI only, when there is one and nothing here can mount for one program.
+fn lucid_without_a_bun_beside() -> Option<Command> {
+    let runtimes = PathBuf::from(repo()).join("../runtimes");
+    if !runtimes.join("bun").is_file() {
+        return Some(lucid());
+    }
+    let bwrap_works = cfg!(target_os = "linux")
+        && Command::new("/usr/bin/bwrap")
+            .args(["--ro-bind", "/", "/", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|s| s.success());
+    if !bwrap_works {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "a Bun lies beside the checkout of a CI machine and cannot be hidden from lucid"
+        );
+        return None;
+    }
+    let mut cmd = Command::new("/usr/bin/bwrap");
+    cmd.args(["--dev-bind", "/", "/", "--tmpfs"])
+        .arg(runtimes.canonicalize().expect("runtimes folder"))
+        .arg(env!("CARGO_BIN_EXE_lucid"))
+        .env_remove("LUCID_BUN_BIN");
+    Some(cmd)
 }
 
 /// A fresh empty folder, with its links resolved as `pwd -P` prints it.
@@ -45,19 +74,11 @@ fn code(out: &Output) -> Option<i32> {
 fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
     let repo = repo();
     let cwd = scratch("delegate");
-    // The word the TypeScript launcher knows the explicit session by: still accepted, and what it is handed.
-    let old = "tui";
-    let modes: [&[&str]; 10] = [
-        &[],
-        &["session", "--model", "haiku", "two words"],
-        &[old, "--continue"],
-        &["--model", "haiku", "-p", "hi"],
-        &["acp", "--isolate"],
-        &["--mode", "rpc", "--resume", "s1"],
-        &["check"],
-        &["job", "wake", "j1"],
-        &["herd"],
+    let modes: [&[&str]; 4] = [
+        &["herd", "session"],
         &["browser-relay", "native-host"],
+        &["kb", "search", "two words", "--limit", "3"],
+        &["agent-firewall", "--conn", "c1"],
     ];
     for argv in modes {
         let out = lucid()
@@ -74,7 +95,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
             format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
             format!("{repo}/harness/launcher/lucid_acp.ts"),
         ];
-        expected.extend(argv.iter().map(|a| (*a).replace("session", old)));
+        expected.extend(argv.iter().map(|a| (*a).to_owned()));
         expected.push("mark=kept".to_owned());
         // Bun reads flags from this variable too, so the child does not get it.
         expected.push("bun_options=unset".to_owned());
@@ -89,9 +110,15 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
 
 #[test]
 fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
+    let Some(mut cmd) = lucid_without_a_bun_beside() else {
+        eprintln!(
+            "skipped: a Bun lies beside the checkout, and only bubblewrap can hide it from lucid"
+        );
+        return;
+    };
     let empty = scratch("no-bun");
-    let out = lucid()
-        .arg("session")
+    let out = cmd
+        .arg("herd")
         .env("PATH", &empty)
         .output()
         .expect("run lucid");
@@ -107,7 +134,7 @@ fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
 #[test]
 fn a_bun_that_cannot_start_exits_127() {
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("LUCID_BUN_BIN", "/nonexistent/lucid-cli/bun")
         .output()
         .expect("run lucid");
@@ -119,26 +146,114 @@ fn a_bun_that_cannot_start_exits_127() {
     );
 }
 
+/// `cmd` started with the fake Bun waiting for a signal, once that has set its traps; and its process id.
+fn waiting(cmd: &mut Command) -> (Child, Pid) {
+    let mut child = cmd
+        .env("LUCID_BUN_BIN", FAKE_BUN)
+        .env("FAKE_BUN_WAIT", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("run lucid");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("read");
+    assert_eq!(line, "ready\n", "the child waits with its traps set");
+    let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+    (child, pid)
+}
+
+/// The exit code of `child`, or `None` when it is still running after `within`: it is then ended.
+fn exit_within(child: &mut Child, pid: Pid, within: Duration) -> Option<i32> {
+    let end = Instant::now() + within;
+    loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            return status.code();
+        }
+        if Instant::now() > end {
+            let _ = kill_process(pid, Signal::TERM);
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn sigterm_and_sighup_are_passed_on_to_the_child() {
     for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
-        let mut child = lucid()
-            .arg("session")
-            .env("LUCID_BUN_BIN", FAKE_BUN)
-            .env("FAKE_BUN_WAIT", "1")
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("run lucid");
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().expect("stdout"))
-            .read_line(&mut line)
-            .expect("read");
-        assert_eq!(line, "ready\n", "the child waits with its traps set");
-        let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+        let (mut child, pid) = waiting(lucid().arg("herd"));
         kill_process(pid, signal).expect("signal lucid");
         let status = child.wait().expect("wait");
         assert_eq!(status.code(), Some(exit), "{signal:?}");
     }
+}
+
+#[test]
+fn sigint_sent_to_lucid_alone_is_passed_on_when_stdin_is_not_a_terminal() {
+    // What a program that started `lucid acp` does to stop it. No terminal sends the child the signal.
+    let (mut child, pid) = waiting(lucid().arg("kb"));
+    kill_process(pid, Signal::INT).expect("signal lucid");
+    assert_eq!(
+        exit_within(&mut child, pid, Duration::from_secs(5)),
+        Some(44)
+    );
+}
+
+#[test]
+fn a_signal_that_was_ignored_at_the_start_stays_ignored_in_lucid_and_in_the_child() {
+    // As `nohup lucid ...` starts it: the shell sets SIGHUP to be ignored and becomes lucid.
+    let mut nohup = Command::new("/bin/sh");
+    nohup
+        .args(["-c", "trap '' HUP; exec \"$0\" herd"])
+        .arg(env!("CARGO_BIN_EXE_lucid"));
+    let (mut child, pid) = waiting(&mut nohup);
+    kill_process(pid, Signal::HUP).expect("signal lucid");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        child.try_wait().expect("wait").map(|s| s.code()),
+        None,
+        "the hangup ended it"
+    );
+    // It still ends on SIGTERM, and the child's own exit code comes back.
+    kill_process(pid, Signal::TERM).expect("signal lucid");
+    assert_eq!(
+        exit_within(&mut child, pid, Duration::from_secs(5)),
+        Some(42)
+    );
+}
+
+#[test]
+fn a_child_that_a_signal_ended_gives_128_plus_the_signal() {
+    let out = lucid()
+        .arg("herd")
+        .env("LUCID_BUN_BIN", FAKE_BUN)
+        .env("FAKE_BUN_WAIT", "kill")
+        .output()
+        .expect("run lucid");
+    assert_eq!(code(&out), Some(137));
+}
+
+#[test]
+fn lucid_started_through_a_link_runs_the_launcher_of_its_repo() {
+    let dir = scratch("link");
+    let link = dir.join("lucid");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_lucid"), &link).expect("link");
+    let out = Command::new(&link)
+        .arg("herd")
+        .env("LUCID_BUN_BIN", FAKE_BUN)
+        .output()
+        .expect("run lucid");
+    let launcher = format!("{}/harness/launcher/lucid_acp.ts", repo());
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.lines().any(|l| l == launcher),
+        "{stdout}{}",
+        text(&out.stderr)
+    );
+    assert_eq!(code(&out), Some(7));
+    std::fs::remove_dir_all(&dir).expect("remove scratch");
 }
 
 #[test]

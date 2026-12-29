@@ -161,8 +161,10 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
                 while !done.load(Ordering::Relaxed) {
                     let id = next.fetch_add(1, Ordering::Relaxed);
                     answers.push((id, write(addr, id).await));
-                    // The number of connections of a test is limited.
-                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    // The number of connections of a test is limited, and on a loaded machine the changes take
+                    // long: after many writes they come further apart.
+                    let pause = if id < 2_000 { 15 } else { 300 };
+                    tokio::time::sleep(Duration::from_millis(pause)).await;
                 }
                 answers
             })

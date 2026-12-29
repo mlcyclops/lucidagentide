@@ -10,23 +10,30 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-use lucid_base::exe_path::{is_executable, program_path};
-use lucid_base::repo_root::{join_path, resolved_repo};
+use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
+use lucid_base::repo_root::{RepoCandidateInput, RepoResolution, join_path, resolve_repo};
 
-/// The environment as text. A name or value that is not Unicode is left out.
+/// The environment as text, as the TypeScript sees it: what is not Unicode in a value shows as U+FFFD, so
+/// that a variable which names nothing is refused rather than taken for not set. A variable whose name is not
+/// Unicode is left out, as Bun 1.4.4 leaves it out; no name this program reads is one.
 pub type Env = HashMap<String, String>;
 
 /// This process's environment.
 pub fn process_env() -> Env {
     std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter_map(|(name, value)| {
+            let value = value.to_string_lossy().into_owned();
+            Some((name.into_string().ok()?, value))
+        })
         .collect()
 }
 
 /// Node's `process.platform` of this build.
-fn platform() -> &'static str {
+pub(crate) fn platform() -> &'static str {
     if cfg!(windows) {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -36,10 +43,87 @@ fn platform() -> &'static str {
     }
 }
 
+/// JavaScript's `String.prototype.trim`: its white space is not Rust's (U+FEFF counts, U+0085 does not).
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c| {
+        matches!(
+            c,
+            '\t'..='\r'
+                | ' '
+                | '\u{a0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+        )
+    })
+}
+
+/// The executable's own path as text, with every link on the way resolved: a program started through a
+/// link (`/opt/homebrew/bin/lucid`) lies where the link points. Empty when it cannot be told.
+fn real_exe(exe: io::Result<PathBuf>) -> String {
+    exe.and_then(|p| p.canonicalize())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn parent(path: &str) -> String {
+    join_path(&[path, ".."])
+}
+
+/// The repo for the executable at `exec_path`, which lies at `<repo>/bin/lucid`. `checkout` is the
+/// folder under the repo root that a dev build was made in, asked first. Only a root whose gate file is
+/// there under an absolute path is proven, so an unknown executable path never turns into a lookup in
+/// the working folder.
+fn resolve_at(exec_path: String, checkout: Option<&str>) -> RepoResolution {
+    let input = RepoCandidateInput {
+        source_dir: checkout.map_or_else(|| parent(&exec_path), str::to_owned),
+        exec_path,
+        join: join_path,
+        dirname: parent,
+    };
+    resolve_repo(&input, |p| {
+        let p = Path::new(p);
+        Ok(p.is_absolute() && p.try_exists()?)
+    })
+}
+
 /// The repo root: the folder that holds `harness/`. A release build takes it from the executable, which
-/// lies at `<repo>/bin/lucid`; a dev build also knows its checkout (`lucid_base::repo_root`).
-pub fn repo_root() -> &'static str {
-    &resolved_repo().root
+/// lies at `<repo>/bin/lucid`; a dev build asks its checkout first.
+///
+/// # Errors
+/// The reason, for the user, when no folder with the security gate file was found: nothing of LUCID's
+/// may then be started.
+pub fn repo_root() -> Result<&'static str, String> {
+    static FOUND: LazyLock<RepoResolution> = LazyLock::new(|| {
+        let checkout =
+            cfg!(debug_assertions).then(|| join_path(&[env!("CARGO_MANIFEST_DIR"), "../.."]));
+        resolve_at(real_exe(std::env::current_exe()), checkout.as_deref())
+    });
+    proven_root(&FOUND)
+}
+
+/// The value of `name` in `env` when it is an absolute path. Any other value counts as not set: the working
+/// folder, which is the user's project, would decide what it names.
+pub(crate) fn absolute<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
+    env.get(name)
+        .map(String::as_str)
+        .filter(|v| is_fully_qualified(v, platform()))
+}
+
+/// The root of `found` when its gate file was found and it is an absolute path.
+fn proven_root(found: &RepoResolution) -> Result<&str, String> {
+    if found.proven && Path::new(&found.root).is_absolute() {
+        return Ok(&found.root);
+    }
+    Err(format!(
+        "LUCID's files were not found beside this program (looked for {}). Install LUCID again: your settings and sessions stay",
+        found.rejected.join(", ")
+    ))
 }
 
 /// LUCID's files a session start names.
@@ -66,7 +150,7 @@ pub fn assets(repo: &str) -> LaunchAssets {
         repo: repo.to_owned(),
         gate: omp("security_extension.ts"),
         acp_config: omp("acp_config.yml"),
-        terminal_config: omp("lucid_tui.config.yml"),
+        terminal_config: omp("lucid_cli.config.yml"),
         cache_config: omp("cache_config.yml"),
         browser_approval: omp("browser_approval.yml"),
     }
@@ -86,18 +170,20 @@ fn exe(name: &str) -> String {
 pub fn resolve_omp(env: &Env, repo: &str, home: &str) -> Option<String> {
     if let Some(only) = env
         .get("LUCID_OMP_ONLY")
-        .map(|s| s.trim())
+        .map(|s| js_trim(s))
         .filter(|s| !s.is_empty())
     {
-        return exists(only).then(|| only.to_owned());
+        // That one or none: a value that is not an absolute path names none.
+        return (is_fully_qualified(only, platform()) && exists(only)).then(|| only.to_owned());
     }
-    let named = env.get("LUCID_OMP_BIN").filter(|s| !s.is_empty()).cloned();
+    let named = absolute(env, "LUCID_OMP_BIN").map(str::to_owned);
     let bundled = join_path(&[repo, "node_modules", ".bin", &exe("omp")]);
     let users = join_path(&[home, ".bun", "bin", &exe("omp")]);
     named
         .into_iter()
         .chain([bundled, users])
-        .find(|c| exists(c))
+        // With a relative repo or home folder the working folder would supply the program.
+        .find(|c| is_fully_qualified(c, platform()) && exists(c))
         .or_else(|| program_path("omp", env, platform(), is_executable))
 }
 
@@ -134,18 +220,25 @@ impl std::error::Error for NoBun {}
 /// [`NoBun`] when `LUCID_BUN_BIN` is not an absolute path, or when none of the three is there. A path
 /// `LUCID_BUN_BIN` names is returned unchecked: the start says so when nothing is there.
 pub fn launcher_bun(env: &Env, repo: &str) -> Result<String, NoBun> {
+    bun_and_origin(env, repo).map(|(bun, _)| bun)
+}
+
+/// [`launcher_bun`], and whether it is the copy the install brings.
+pub(crate) fn bun_and_origin(env: &Env, repo: &str) -> Result<(String, bool), NoBun> {
     if let Some(given) = env.get("LUCID_BUN_BIN").filter(|s| !s.is_empty()) {
         return if Path::new(given).is_absolute() {
-            Ok(given.clone())
+            Ok((given.clone(), false))
         } else {
             Err(NoBun::NotAbsolute(given.clone()))
         };
     }
     let bundled = join_path(&[repo, "..", "runtimes", &exe("bun")]);
-    if exists(&bundled) {
-        return Ok(bundled);
+    if Path::new(&bundled).is_file() {
+        return Ok((bundled, true));
     }
-    program_path("bun", env, platform(), is_executable).ok_or(NoBun::NotFound)
+    program_path("bun", env, platform(), is_executable)
+        .map(|bun| (bun, false))
+        .ok_or(NoBun::NotFound)
 }
 
 // The paths and the PATH separator of these tests are those of Linux and macOS.
@@ -208,11 +301,107 @@ mod tests {
             "/repo/harness/omp/cache_config.yml"
         );
         // The repo root of a dev build is a real repo: the gate file lies under it.
-        assert!(
-            exists(&assets(repo_root()).gate),
-            "no gate under {}",
-            repo_root()
+        let root = repo_root().expect("repo root");
+        assert!(exists(&assets(root).gate), "no gate under {root}");
+    }
+
+    /// A folder that passes for an installed repo, with a program at `repo/bin/lucid`, and a link to that
+    /// program at `bin/lucid`.
+    fn installed(dir: &Scratch) -> (String, PathBuf) {
+        let program = dir.program("repo/bin/lucid");
+        dir.program("repo/harness/omp/security_extension.ts");
+        let link = PathBuf::from(dir.path("bin/lucid"));
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("folder");
+        std::os::unix::fs::symlink(&program, &link).expect("link");
+        let repo = PathBuf::from(dir.path("repo"))
+            .canonicalize()
+            .expect("repo");
+        (repo.to_string_lossy().into_owned(), link)
+    }
+
+    #[test]
+    fn a_program_started_through_a_link_finds_the_repo_where_the_link_points() {
+        let dir = Scratch::new();
+        let (repo, link) = installed(&dir);
+        let found = resolve_at(real_exe(Ok(link)), None);
+        assert_eq!(
+            (found.root.as_str(), found.proven),
+            (repo.as_str(), true),
+            "{found:?}"
         );
+    }
+
+    #[test]
+    fn without_a_known_executable_path_no_repo_is_proven() {
+        let gone = real_exe(Err(io::Error::other("no /proc")));
+        assert_eq!(gone, "");
+        let found = resolve_at(gone, None);
+        assert!(!found.proven, "{found:?}");
+        assert!(!Path::new(&found.root).is_absolute(), "{found:?}");
+        // A path that names nothing is no path either.
+        assert_eq!(real_exe(Ok(PathBuf::from("/no/such/lucid"))), "");
+    }
+
+    #[test]
+    fn an_omp_named_by_a_relative_path_is_not_taken() {
+        // A file of that name is there, seen from the folder these tests run in.
+        assert!(exists("Cargo.toml"));
+        let dir = Scratch::new();
+        let (repo, home) = (dir.path("repo"), dir.path("home"));
+        let named = env(&[("LUCID_OMP_BIN", "Cargo.toml"), ("PATH", "/nonexistent")]);
+        assert_eq!(resolve_omp(&named, &repo, &home), None);
+        let only = env(&[("LUCID_OMP_ONLY", "Cargo.toml"), ("PATH", "/nonexistent")]);
+        assert_eq!(resolve_omp(&only, &repo, &home), None);
+        // LUCID_OMP_ONLY still means that one or none: the others are not asked.
+        let fake = dir.program("omp");
+        let both = env(&[("LUCID_OMP_ONLY", "Cargo.toml"), ("LUCID_OMP_BIN", &fake)]);
+        assert_eq!(resolve_omp(&both, &repo, &home), None);
+    }
+
+    #[test]
+    fn a_relative_or_empty_home_or_repo_gives_no_omp() {
+        // A folder inside the one these tests run in, so that a relative path leads to it.
+        let name = format!("tests/scratch-omp-{}", std::process::id());
+        let dir = Scratch(PathBuf::from(&name));
+        dir.program(".bun/bin/omp");
+        dir.program("node_modules/.bin/omp");
+        assert!(exists(&format!("{name}/.bun/bin/omp")));
+        let none = env(&[("PATH", "/nonexistent")]);
+        assert_eq!(resolve_omp(&none, "/repo", &name), None);
+        assert_eq!(resolve_omp(&none, &name, "/home/nobody"), None);
+        assert_eq!(resolve_omp(&none, "/repo", ""), None);
+    }
+
+    #[test]
+    fn a_root_without_its_proof_or_a_relative_root_is_refused() {
+        let root = |root: &str, proven| RepoResolution {
+            root: root.to_owned(),
+            proven,
+            rejected: vec!["../harness/omp/security_extension.ts".to_owned()],
+        };
+        assert_eq!(
+            proven_root(&root("/opt/lucid/repo", true)),
+            Ok("/opt/lucid/repo")
+        );
+        let why = "LUCID's files were not found beside this program (looked for ../harness/omp/security_extension.ts). Install LUCID again: your settings and sessions stay";
+        assert_eq!(proven_root(&root("..", false)), Err(why.to_owned()));
+        assert_eq!(
+            proven_root(&root("/opt/lucid/repo", false)),
+            Err(why.to_owned())
+        );
+        assert_eq!(proven_root(&root("..", true)), Err(why.to_owned()));
+    }
+
+    #[test]
+    fn lucid_omp_only_is_trimmed_as_javascript_trims() {
+        let dir = Scratch::new();
+        let fake = dir.program("omp");
+        let (repo, home) = (dir.path("repo"), dir.path("home"));
+        let padded = env(&[("LUCID_OMP_ONLY", &format!("\u{feff} {fake}\n"))]);
+        assert_eq!(resolve_omp(&padded, &repo, &home), Some(fake.clone()));
+        // U+0085 is not white space to JavaScript: the value names no file.
+        let nel = env(&[("LUCID_OMP_ONLY", &format!("\u{85}{fake}"))]);
+        assert_eq!(resolve_omp(&nel, &repo, &home), None);
     }
 
     #[test]
@@ -270,6 +459,16 @@ mod tests {
         // An empty value is no value.
         let empty = env(&[("PATH", &path), ("LUCID_BUN_BIN", "")]);
         assert_eq!(launcher_bun(&empty, &repo), Ok(bundled));
+    }
+
+    #[test]
+    fn a_folder_where_the_bundled_bun_would_be_is_not_taken() {
+        let dir = Scratch::new();
+        let repo = dir.path("install/repo");
+        let on_path = dir.program("bin/bun");
+        dir.program("install/runtimes/bun/inside");
+        let e = env(&[("PATH", &dir.path("bin"))]);
+        assert_eq!(launcher_bun(&e, &repo), Ok(on_path));
     }
 
     #[test]

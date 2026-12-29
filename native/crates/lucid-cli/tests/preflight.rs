@@ -9,8 +9,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lucid_cli::preflight::{check, preflight, resolve_scanner_env};
-use lucid_cli::repo::{Env, assets};
-use lucid_cli::scanner_probe::{PROBE_TIMEOUT, probe_scanner};
+use lucid_cli::repo::{Env, assets, resolve_omp};
+use lucid_cli::scanner_probe::{
+    PROBE_TIMEOUT, choose_sidecar_dir, probe_scanner, scanner_spawn_spec,
+};
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use serde_json::Value;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_sidecar.sh");
@@ -77,6 +81,7 @@ fn check_prints_what_the_typescript_launcher_prints_for_each_answer_of_the_sidec
         "wrong_id_exit",
         "exit3",
         "killed",
+        "bus",
     ];
     for mode in modes {
         assert_eq!(check_with(fake_env(mode)), golden(mode), "{mode}");
@@ -94,38 +99,107 @@ fn check_refuses_after_4000_ms_without_an_answer_and_kills_the_sidecar() {
     );
 }
 
-#[test]
-fn check_refuses_when_scanner_python_names_no_file() {
-    let mut env = fake_env("ok");
-    env.insert("SCANNER_PYTHON".to_owned(), "/no/such/python".to_owned());
-    // No Python on PATH either, whatever this machine has.
-    env.insert("PATH".to_owned(), "/nonexistent".to_owned());
-    let repo = repo();
-    resolve_scanner_env(&mut env, &repo, "/home/nobody");
-    if env["SCANNER_PYTHON"] != "/no/such/python" {
-        println!(
-            "skipped: this checkout has a Python of its own at {}",
-            env["SCANNER_PYTHON"]
-        );
-        return;
+/// A folder with the two files a check looks for and no Python of its own, as the exporter makes it.
+fn bare_repo(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    for file in [
+        "harness/omp/security_extension.ts",
+        "scanner-sidecar/server.py",
+    ] {
+        std::fs::create_dir_all(dir.join(file).parent().expect("parent")).expect("folders");
+        std::fs::write(dir.join(file), "").expect("file");
     }
-    assert_eq!(check_with(env), golden("no_python_file"));
+    dir
 }
 
 #[test]
-fn no_answer_in_time_refuses() {
-    for mode in ["hang", "garbage_hang", "wrong_id_hang"] {
+fn check_refuses_when_scanner_python_names_no_file() {
+    let repo = bare_repo("no-python-file");
+    let mut env = fake_env("ok");
+    env.insert("SCANNER_PYTHON".to_owned(), "/no/such/python".to_owned());
+    let mut out = Vec::new();
+    let code = check(&mut env, &repo.to_string_lossy(), "/home/nobody", &mut out);
+    let printed = String::from_utf8(out).expect("UTF-8");
+    assert_eq!((printed, i64::from(code)), golden("no_python_file"));
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn no_answer_in_time_refuses_and_the_sidecar_is_gone_afterwards() {
+    let dir = scratch("hang");
+    // On a loaded machine the time can be over before the fake has written its process id, and then there is no
+    // process to look for: the same again with more time.
+    let mut limits = [SHORT, SHORT * 10, SHORT * 50].into_iter();
+    let mut limit = limits.next().expect("a limit");
+    let mut modes = ["hang", "garbage_hang", "wrong_id_hang", "flood"].into_iter();
+    let mut next = modes.next();
+    while let Some(mode) = next {
+        let pid_file = dir.join(mode);
+        let mut env = fake_env(mode);
+        env.insert(
+            "SCANNER_FAKE_OUT".to_owned(),
+            pid_file.to_string_lossy().into_owned(),
+        );
         let start = Instant::now();
         assert_eq!(
-            probe(mode, SHORT),
-            Err("scan timeout after 400ms".to_owned()),
+            probe_scanner(&env, &repo(), limit),
+            Err(format!("scan timeout after {}ms", limit.as_millis())),
             "{mode}"
         );
+        // The fake sleeps 30 s.
         assert!(
-            start.elapsed() < SHORT + Duration::from_secs(3),
+            start.elapsed() < limit + Duration::from_secs(8),
             "{mode}: the sidecar was not killed"
         );
+        let Ok(pid) = std::fs::read_to_string(&pid_file).map(|p| p.trim().parse::<i32>()) else {
+            limit = limits.next().expect("the fake's process id");
+            continue;
+        };
+        let pid = pid.expect("a number");
+        let pid = Pid::from_raw(pid).expect("pid");
+        assert_eq!(
+            test_kill_process(pid),
+            Err(Errno::SRCH),
+            "{mode}: the sidecar lives on"
+        );
+        next = modes.next();
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_repo_or_a_python_named_by_a_relative_path_starts_nothing() {
+    // From the folder these tests run in, both relative paths name what an absolute one would.
+    let relative_repo = "../../..";
+    assert!(
+        Path::new(relative_repo)
+            .join("scanner-sidecar/server.py")
+            .is_file()
+    );
+    let not_started = |why: &str| {
+        Err(format!(
+            "scanner not running (last exit: not started: {why}; restart pending)"
+        ))
+    };
+    assert_eq!(
+        probe_scanner(&fake_env("ok"), relative_repo, SHORT),
+        not_started(
+            "no server.py in the probed ../../../scanner-sidecar (LUCID_SCANNER_DIR is not set)"
+        )
+    );
+    let mut env = fake_env("ok");
+    env.insert(
+        "SCANNER_PYTHON".to_owned(),
+        "tests/fake_sidecar.sh".to_owned(),
+    );
+    let repo = bare_repo("relative-python");
+    assert_eq!(
+        probe_scanner(&env, &repo.to_string_lossy(), SHORT),
+        not_started(
+            "SCANNER_PYTHON must be the absolute path of Python, and it is tests/fake_sidecar.sh"
+        )
+    );
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]
@@ -276,7 +350,7 @@ fn real_env() -> Env {
     env.remove("SCANNER_PYTHON");
     env.remove("SCANNER_FAKE");
     let home = env.get("HOME").cloned().unwrap_or_default();
-    resolve_scanner_env(&mut env, &repo(), &home);
+    resolve_scanner_env(&mut env, &repo(), &home).expect("scanner env");
     env
 }
 
@@ -287,6 +361,11 @@ fn the_real_sidecar_answers_the_probe() {
     let on_path = std::env::split_paths(env.get("PATH").map_or("", String::as_str))
         .any(|d| d.is_absolute() && d.join("python3").exists());
     if !env.contains_key("SCANNER_PYTHON") && !on_path {
+        // Where the checks run for everyone there is a Python: without one this test would prove nothing.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "no Python for the scanner on a CI machine: the real sidecar was not asked"
+        );
         println!(
             "skipped: no Python for the scanner (no bundled runtime, no venv, no python3 on PATH)"
         );
@@ -304,4 +383,363 @@ fn the_real_sidecar_answers_the_probe() {
         )),
         Ok(())
     );
+}
+
+const CASES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/lucid-cli/preflight_cases.json"
+);
+
+/// The cases where this program is stricter than the TypeScript: it refuses, or leaves out, what the
+/// TypeScript lets through. A case that joins or leaves this list is a change to look at.
+const STRICTER: [&str; 9] = [
+    "check: SCANNER_PYTHON a relative path that names nothing, a bundled Python",
+    "check: SCANNER_PYTHON the bare name python3, which PATH holds",
+    "environment: SCANNER_PYTHON is a bare name that PATH holds",
+    "omp: LUCID_OMP_BIN a relative path to a file that is there",
+    "omp: LUCID_OMP_ONLY a relative path to a file that is there",
+    "reply: a good answer over 1 MiB long",
+    "reply: a lone surrogate escape",
+    "reply: a number beyond a double",
+    "reply: nesting 200 deep",
+];
+
+fn strings(v: &Value) -> Vec<String> {
+    let items = v.as_array().expect("array").iter();
+    items
+        .map(|s| s.as_str().expect("string").to_owned())
+        .collect()
+}
+
+fn flag(case: &Value, key: &str) -> bool {
+    case[key].as_bool().expect(key)
+}
+
+/// The cases the two sides decide differently.
+#[derive(Default)]
+struct Differences {
+    /// This program lets through what the TypeScript refuses.
+    looser: Vec<String>,
+    /// This program refuses what the TypeScript lets through.
+    stricter: Vec<String>,
+}
+
+impl Differences {
+    /// Sorts one case by `(what the TypeScript decided, what this program decides)`, true for let through.
+    fn sort(&mut self, name: String, decided: (bool, bool)) {
+        match decided {
+            (false, true) => self.looser.push(name),
+            (true, false) => self.stricter.push(name),
+            _ => {}
+        }
+    }
+}
+
+/// Each reply is the one thing a started sidecar writes. They run side by side: a refused one takes as long
+/// as the fake stays.
+fn sort_replies(all: &Value, repo: &str, found: &mut Differences) {
+    let replies = all["replies"].as_array().expect("replies");
+    assert!(
+        replies.len() >= 50,
+        "the case list shrank to {}",
+        replies.len()
+    );
+    let ours: Vec<bool> = std::thread::scope(|scope| {
+        let runs: Vec<_> = replies
+            .iter()
+            .map(|case| {
+                let mut env = fake_env(case["mode"].as_str().expect("mode"));
+                let line = case["line"].as_str().expect("line");
+                env.insert("SCANNER_FAKE_LINE".to_owned(), line.to_owned());
+                scope.spawn(move || probe_scanner(&env, repo, PROBE_TIMEOUT).is_ok())
+            })
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().expect("probe"))
+            .collect()
+    });
+    for (case, ours) in replies.iter().zip(ours) {
+        let name = format!("reply: {}", case["name"].as_str().expect("name"));
+        found.sort(name, (flag(case, "pass"), ours));
+    }
+}
+
+/// One probe per environment: what `SCANNER_PYTHON`, PATH and `LUCID_SCANNER_DIR` hold. The fake answers
+/// well whenever it is started.
+fn sort_probes(all: &Value, repo: &str, found: &mut Differences) {
+    let dir = scratch("environments");
+    let sidecar = dir.join("sidecar");
+    for folder in ["sidecar", "empty", "pybin"] {
+        std::fs::create_dir_all(dir.join(folder)).expect("folder");
+    }
+    std::fs::write(sidecar.join("server.py"), "").expect("server.py");
+    std::os::unix::fs::symlink(FAKE, dir.join("pybin/python3")).expect("link");
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    for case in all["environments"].as_array().expect("environments") {
+        let path = match case["path"].as_str().expect("path") {
+            "none" => "/nonexistent".to_owned(),
+            "python3" => text(&dir.join("pybin")),
+            "fake" => text(Path::new(FAKE).parent().expect("parent")),
+            other => panic!("PATH kind {other}"),
+        };
+        let folder = match case["dir"].as_str().expect("dir") {
+            "<sidecar>" => text(&sidecar),
+            "<empty>" => text(&dir.join("empty")),
+            other => other.to_owned(),
+        };
+        let mut env = Env::from([
+            ("SCANNER_FAKE".to_owned(), "ok".to_owned()),
+            ("PATH".to_owned(), path),
+            ("LUCID_SCANNER_DIR".to_owned(), folder),
+        ]);
+        if let Some(python) = case["python"].as_str() {
+            env.insert("SCANNER_PYTHON".to_owned(), python.replace("<fake>", FAKE));
+        }
+        let name = format!("environment: {}", case["name"].as_str().expect("name"));
+        let ours = probe_scanner(&env, repo, PROBE_TIMEOUT).is_ok();
+        found.sort(name, (flag(case, "pass"), ours));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A made-up install for the cases that look for a Python or for omp: a repo with the gate file and a
+/// server.py, a home folder beside it, and programs that are links to the fake, there for one case at a time.
+struct Install {
+    dir: PathBuf,
+}
+
+impl Install {
+    fn new() -> Self {
+        Self {
+            dir: scratch("install"),
+        }
+    }
+
+    fn at(&self, path: &str) -> String {
+        self.dir.join(path).to_string_lossy().into_owned()
+    }
+
+    fn repo(&self) -> String {
+        for file in [
+            "repo/harness/omp/security_extension.ts",
+            "repo/scanner-sidecar/server.py",
+        ] {
+            let file = self.dir.join(file);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folders");
+            std::fs::write(file, "").expect("file");
+        }
+        self.at("repo")
+    }
+}
+
+/// Runs `run` with a link to the fake at each of `paths`.
+fn with_links<T>(paths: &[String], run: impl FnOnce() -> T) -> T {
+    for path in paths {
+        std::fs::create_dir_all(Path::new(path).parent().expect("parent")).expect("folders");
+        std::os::unix::fs::symlink(FAKE, path).expect("link");
+    }
+    let out = run();
+    for path in paths {
+        std::fs::remove_file(path).expect("unlink");
+    }
+    out
+}
+
+impl Drop for Install {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The path a `path` kind of a case stands for.
+fn path_of(kind: &str, python3: String) -> String {
+    match kind {
+        "none" => "/nonexistent".to_owned(),
+        "python3" => python3,
+        "fake" => Path::new(FAKE)
+            .parent()
+            .expect("parent")
+            .to_string_lossy()
+            .into_owned(),
+        other => panic!("PATH kind {other}"),
+    }
+}
+
+/// The whole `check` in a made-up install and home folder: which Python is looked for, and whether a start
+/// would pass. The exporter's relative file that is there is `export.ts`; here it is `Cargo.toml`, in the
+/// folder the tests run in.
+fn sort_checks(all: &Value, found: &mut Differences) {
+    let install = Install::new();
+    let repo = install.repo();
+    let home = install.at("home");
+    let venv = "LucidAgentIDE/runtimes/scanner-venv/bin/python";
+    let mac = cfg!(target_os = "macos");
+    let (platform, app_data) = if mac {
+        ("darwin", "Library/Application Support")
+    } else {
+        ("linux", ".config")
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    for case in all["checks"].as_array().expect("checks") {
+        let files: Vec<String> = strings(&case["files"])
+            .iter()
+            .map(|file| match file.as_str() {
+                "bundled" => install.at(&format!("runtimes/python-{platform}-{arch}/bin/python3")),
+                "sidecar venv" => install.at("repo/scanner-sidecar/.venv/bin/python"),
+                "home venv" => install.at(&format!("home/{app_data}/{venv}")),
+                "xdg venv" => install.at(&format!("xdg/{venv}")),
+                other => panic!("file kind {other}"),
+            })
+            .collect();
+        let path = path_of(case["path"].as_str().expect("path"), install.at("pybin"));
+        let mut env = Env::from([
+            ("SCANNER_FAKE".to_owned(), "ok".to_owned()),
+            ("PATH".to_owned(), path),
+        ]);
+        if let Some(python) = case["python"].as_str() {
+            let python = python.replace("<fake>", FAKE);
+            let python = python.replace("export.ts", "Cargo.toml");
+            env.insert("SCANNER_PYTHON".to_owned(), python);
+        }
+        if let Some(xdg) = case["xdg"].as_str() {
+            let xdg = xdg.replace("<xdg>", &install.at("xdg"));
+            env.insert("XDG_CONFIG_HOME".to_owned(), xdg);
+        }
+        let mut programs = files;
+        programs.push(install.at("pybin/python3"));
+        let code = with_links(&programs, || check(&mut env, &repo, &home, &mut Vec::new()));
+        let name = format!("check: {}", case["name"].as_str().expect("name"));
+        let theirs = MACOS_CHECKS
+            .iter()
+            .find(|(of, _)| mac && case["name"] == *of)
+            .map_or_else(|| flag(case, "pass"), |(_, pass)| *pass);
+        found.sort(name, (theirs, code == 0));
+    }
+}
+
+/// The `checks` of the case file are what the TypeScript decides on Linux. On macOS its `userDataDir` does
+/// not read `XDG_CONFIG_HOME`, so these, which set it, are decided the other way.
+const MACOS_CHECKS: [(&str, bool); 3] = [
+    ("the app's venv under XDG_CONFIG_HOME", false),
+    (
+        "XDG_CONFIG_HOME set, the app's venv only under the home folder",
+        true,
+    ),
+    (
+        "XDG_CONFIG_HOME relative, the app's venv only under the home folder",
+        true,
+    ),
+];
+
+/// Which omp is found in the same made-up install.
+fn sort_omps(all: &Value, found: &mut Differences) {
+    let install = Install::new();
+    let repo = install.repo();
+    let home = install.at("home");
+    let named = install.at("named/omp");
+    for case in all["omps"].as_array().expect("omps") {
+        let mut programs = vec![named.clone()];
+        programs.extend(
+            strings(&case["files"])
+                .iter()
+                .map(|file| match file.as_str() {
+                    "bundled" => install.at("repo/node_modules/.bin/omp"),
+                    "home" => install.at("home/.bun/bin/omp"),
+                    "path" => install.at("ompbin/omp"),
+                    other => panic!("file kind {other}"),
+                }),
+        );
+        let mut env = Env::from([("PATH".to_owned(), install.at("ompbin"))]);
+        for (key, variable) in [("only", "LUCID_OMP_ONLY"), ("bin", "LUCID_OMP_BIN")] {
+            if let Some(value) = case[key].as_str() {
+                let value = value.replace("<omp>", &named);
+                let value = value.replace("export.ts", "Cargo.toml");
+                env.insert(variable.to_owned(), value);
+            }
+        }
+        let ours = with_links(&programs, || resolve_omp(&env, &repo, &home).is_some());
+        let name = format!("omp: {}", case["name"].as_str().expect("name"));
+        found.sort(name, (flag(case, "found"), ours));
+    }
+}
+
+/// Which variables the sidecar's Python gets, and which folder the sidecar is started from.
+fn sort_environments(all: &Value, found: &mut Differences) {
+    for case in all["env"].as_array().expect("env") {
+        let platform = case["platform"].as_str().expect("platform");
+        let names = strings(&case["names"]);
+        let kept = strings(&case["kept"]);
+        let env: Env = names.iter().map(|n| (n.clone(), "v".to_owned())).collect();
+        let spec = scanner_spawn_spec("/py", "/dir", &env, platform);
+        for name in &names {
+            let label = format!("env {platform}: {name:?}");
+            found.sort(label, (kept.contains(name), spec.env.contains_key(name)));
+        }
+    }
+    for case in all["dirs"].as_array().expect("dirs") {
+        let holds = strings(&case["holds"]);
+        let chosen = choose_sidecar_dir(case["override"].as_str(), "/repo/scanner-sidecar", |d| {
+            holds.iter().any(|h| h == d)
+        });
+        let label = format!("folder: {} with {holds:?}", case["override"]);
+        let theirs = flag(case, "usable");
+        // Both start a sidecar: it has to be the same one.
+        if theirs && chosen.usable && chosen.dir != case["dir"].as_str().expect("dir") {
+            found
+                .looser
+                .push(format!("{label}: another folder, {}", chosen.dir));
+        }
+        found.sort(label, (theirs, chosen.usable));
+    }
+}
+
+/// Every case of `preflight_cases.json`, decided by the TypeScript when the exporter ran, decided again here:
+/// what a sidecar's line means for the scan, which variables the sidecar's Python gets, which folder the
+/// sidecar is started from, whether the check passes for a gate file and a probe, the whole check in made-up
+/// installs, and which omp is found.
+#[test]
+fn this_program_lets_nothing_through_that_the_typescript_refuses() {
+    let cases = std::fs::read_to_string(CASES).expect("preflight_cases.json");
+    let all: Value = serde_json::from_str(&cases).expect("JSON");
+    let repo = repo();
+    let mut found = Differences::default();
+    sort_replies(&all, &repo, &mut found);
+    sort_probes(&all, &repo, &mut found);
+    sort_environments(&all, &mut found);
+    sort_checks(&all, &mut found);
+    sort_omps(&all, &mut found);
+    for case in all["gates"].as_array().expect("gates") {
+        let (there, scanner) = (flag(case, "gate"), flag(case, "scanner"));
+        let gate = if there {
+            assets(&repo).gate
+        } else {
+            "/gone/security_extension.ts".to_owned()
+        };
+        let probe = || {
+            if scanner {
+                Ok(())
+            } else {
+                Err("down".to_owned())
+            }
+        };
+        let label = format!("check: gate file {there}, scanner {scanner}");
+        found.sort(label, (flag(case, "pass"), preflight(&gate, probe).is_ok()));
+    }
+    found.stricter.sort();
+    println!(
+        "looser={} stricter={}",
+        found.looser.len(),
+        found.stricter.len()
+    );
+    assert_eq!(
+        found.looser.len(),
+        0,
+        "this program lets through what the TypeScript refuses: {:#?}",
+        found.looser
+    );
+    assert_eq!(found.stricter, STRICTER, "the stricter cases changed");
 }
