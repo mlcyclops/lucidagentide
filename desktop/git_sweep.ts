@@ -191,7 +191,7 @@ function shellReading(command: string): string[] {
       } else if (ch === "#" && start && !braces) {
         // Inside backticks the closing one ends a comment too.
         while (i < command.length && command[i] !== "\n" && !(close === "`" && command[i] === "`")) i++;
-      } else if (ch === "`" || ((ch === "<" || ch === ">") && next === "(")) {
+      } else if (ch === "`" || ((ch === "<" || ch === ">" || (ch === "$" && command[i + 2] !== "(")) && next === "(")) {
         substitution();
         out.push("$");
         start = false;
@@ -360,7 +360,9 @@ function wideSpec(a: string): boolean {
 
 /** `git add`: a sweep when it stages everything under its pathspecs without naming files (`-A`, `-u`,
  *  their long forms, or a whole-tree pathspec). With plain paths only, the sweep is scoped to them, so
- *  `git add -u -- src/mine.ts` is weighed against src/mine.ts alone. */
+ *  `git add -u -- src/mine.ts` is weighed against src/mine.ts alone. A path the shell has yet to expand
+ *  (`$`, `{a,b}`, a leading `~`) names nothing the gate can weigh, so under `-A` or `-u` it counts as the
+ *  whole tree; without them it stays no sweep, as in `for f in *.ts; do git add "$f"; done`. */
 function classifyAdd(args: string[]): { kind: SweepKind; paths?: string[] } | null {
   let kind: SweepKind | null = null;
   let afterDashDash = false;
@@ -382,7 +384,7 @@ function classifyAdd(args: string[]): { kind: SweepKind; paths?: string[] } | nu
   }
   if (wide) return { kind: kind ?? "add-all" };
   if (!kind) return null;
-  return paths.length ? { kind, paths } : { kind };
+  return paths.length && !paths.some((p) => p.includes("$") || p.includes("{") || p.startsWith("~")) ? { kind, paths } : { kind };
 }
 
 function classifyCommit(args: string[]): SweepKind | null {

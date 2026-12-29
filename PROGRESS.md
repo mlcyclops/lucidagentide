@@ -7292,6 +7292,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** the checkout gate reads each command a second time the way bash does (redirections, comments, here-documents, continuations, substitutions, `bash -c`, more wrappers) and keeps what either reading finds, and the git broker quotes each argument of the line it hands the gate (`bun test desktop/git_sweep.test.ts desktop/git_broker.test.ts harness/omp/git_sweep_bash.test.ts`).
 - **stubbed:** nothing.
 - **next:** the Rust port of this parser takes the same cases.
+## Fix: expanded paths at the checkout gate
+- **shipped:** under `git add -A` or `-u`, a path the shell has yet to expand (`$`, `{a,b}`, a leading `~`, a `$(...)`) counts as the whole tree (`bun test desktop/git_sweep.test.ts`).
+- **stubbed:** nothing.
+- **next:** same cases for the Rust port of the parser.
+
 
 ## Release cut: v2.8.2 (stable)
 - **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
