@@ -284,6 +284,8 @@ struct Stand {
     clone: Mutex<Value>,
     /// The settings owner stores nothing.
     refuses: AtomicBool,
+    /// The vault does not name its keys.
+    vault_shut: AtomicBool,
 }
 
 impl Stand {
@@ -318,6 +320,9 @@ impl Stand {
                 .expect("lock poisoned")
                 .push((request, head.clone(), body));
             let (code, answer) = match &*path {
+                "/api/vault/list" if self.vault_shut.load(Ordering::Relaxed) => {
+                    (200, json!({ "ok": false, "error": "no" }).to_string())
+                }
                 "/api/vault/list" => {
                     let entries = json!([{ "ref": "key:SAVED_KEY" }, { "ref": "turn:credential" }]);
                     (
@@ -412,6 +417,7 @@ impl Front {
             speak: Mutex::default(),
             clone: Mutex::new(json!({ "ok": false, "error": "no clone was expected" })),
             refuses: AtomicBool::default(),
+            vault_shut: AtomicBool::default(),
         });
         let socket = format!("{}.sock", STARTED.fetch_add(1, Ordering::Relaxed));
         let file = home.folder.0.join(socket);
@@ -1441,4 +1447,60 @@ async fn a_young_copy_is_looked_at_again_only_while_the_group_is_this_program_s(
     // The other one's time has passed as well.
     tokio::time::sleep(busy / 2).await;
     assert!(goes.text(&looked[1].1).contains("example.test"));
+}
+
+/// A `git` in the test's `bin` that writes down its environment before it runs the real one. Returns the notes.
+#[cfg(unix)]
+fn watched_git(home: &Home) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let found = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("sh runs");
+    let real = String::from_utf8(found.stdout).expect("UTF-8");
+    let seen = home.root.join("seen");
+    let git = home.root.join("bin/git");
+    let script = format!(
+        "#!/bin/sh\nenv >> '{}'\nexec '{}' \"$@\"\n",
+        seen.display(),
+        real.trim()
+    );
+    std::fs::write(&git, script).expect("written");
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    seen
+}
+
+/// A front door whose environment has the variable of a saved key and another one.
+#[cfg(unix)]
+async fn with_a_saved_key(home: &Home) -> Front {
+    let mut env = home.env();
+    env.insert("SAVED_KEY".to_owned(), "x1".to_owned());
+    env.insert("UNRELATED".to_owned(), "x2".to_owned());
+    Front::with(home, "rust", env, Came::Up).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_does_not_get_the_variables_of_the_saved_keys() {
+    let home = Home::new();
+    let repo = home.repo("picked");
+    let seen = watched_git(&home);
+    let front = with_a_saved_key(&home).await;
+    front.brief(&[&repo], "developer").await;
+    let got = std::fs::read_to_string(seen).expect("git ran");
+    assert!(got.contains("UNRELATED=x2"), "{got}");
+    assert!(!got.contains("SAVED_KEY="), "{got}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_does_not_run_while_the_saved_keys_are_not_named() {
+    let home = Home::new();
+    let repo = home.repo("picked");
+    let seen = watched_git(&home);
+    let front = with_a_saved_key(&home).await;
+    front.stand.vault_shut.store(true, Ordering::Relaxed);
+    let brief = front.brief(&[&repo], "developer").await;
+    assert!(brief.contains("the saved keys cannot be read"), "{brief}");
+    assert!(!seen.exists(), "git ran");
 }
