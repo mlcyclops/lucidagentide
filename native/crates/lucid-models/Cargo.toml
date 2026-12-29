@@ -17,6 +17,7 @@ lucid-vault.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+sha2 = "0.10"
 url = "2"
 regex = "1"
 tokio = { workspace = true, features = ["rt"] }

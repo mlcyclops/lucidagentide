@@ -87,7 +87,7 @@ function removableRootDir(root: SkillRoot, workspace: string, home: string): str
  *  module load, so dev.ts died at BOOT and the engine never bound its port. An optional feature
  *  dependency must degrade the feature, never kill the engine. */
 type DirectorySkill = OmpSkill & { nativeInvocation?: string };
-async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
+export async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
   try {
     const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
     const enabled = await shoppingSkillSettings(workspace);

@@ -6,7 +6,11 @@
 // from the ledger, missing folder, autoApprove snapshot, maxMinutes timeout, disarmed never fires).
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { JobScheduler, type JobSchedulerDeps, type SchedulerLaneView } from "./job_scheduler.ts";
+import { heldLaneAlive, processStartId } from "./lane_holder.ts";
 import { armSnapshot } from "./job_wake.ts";
 import { createJob, dueVerdict, jobTargetRepo, normalizeJobSpec, withRun, type ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -86,6 +90,9 @@ function fakeDeps(over: Partial<JobSchedulerDeps> & { laneList?: SchedulerLaneVi
     ledgerLookup: over.ledgerLookup ?? (() => ({ laneId: "lane-old", name: "Lane A", cwd: "C:\\work\\a", model: "anthropic/claude", sessionId: "sess-1" })),
     setAuto: (id, on) => { calls.auto.push([id, on]); const l = lanes.find((x) => x.id === id); if (l) l.autoApprove = on; },
     setModel: over.setModel ?? (async (id, model) => { calls.models.push(model); const l = lanes.find((x) => x.id === id); if (l) l.model = model; return { ok: true }; }),
+    ...(over.heldElsewhere ? { heldElsewhere: over.heldElsewhere } : {}),
+    ...(over.sessionElsewhere ? { sessionElsewhere: over.sessionElsewhere } : {}),
+    ...(over.stopBroughtBack ? { stopBroughtBack: over.stopBroughtBack } : {}),
     ...(over.report ? { report: over.report } : {}),
     ...(over.ownReport ? { ownReport: over.ownReport } : {}),
     cancel: (id) => { calls.cancel.push(id); },
@@ -111,6 +118,85 @@ describe("JobScheduler", () => {
     expect(f.calls.audit).toEqual(["nightly:started", "nightly:ok"]);
     await new JobScheduler(f.deps).tick();
     expect(f.calls.prompts.length).toBe(1); // not fired twice for the same 02:00
+  });
+  test("a lane another engine's holder runs counts as busy: nothing is recovered, the fire stays owed, and it runs once the holder has ended", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lucid-held-"));
+    const holder = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
+    try {
+      writeFileSync(join(dir, "lane-old.lane.json"), JSON.stringify({ pid: holder.pid, start: processStartId(holder.pid), childPid: 0, childStart: null }));
+      const f = fakeDeps({ laneList: [], heldElsewhere: (id) => heldLaneAlive(dir, id) });
+      const s = new JobScheduler(f.deps);
+      await s.tick();
+      await s.tick();
+      expect(f.calls.recovered).toEqual([]);
+      expect(f.calls.prompts).toEqual([]);
+      expect(f.calls.audit).toEqual([]);
+      expect(f.jobs()[0]!.lastOutcome).toBe("waiting");
+      expect(f.jobs()[0]!.lastFireAt).toBeUndefined();
+      expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId, h.note])).toEqual([["waiting", "lane-old", "another engine's holder runs the agent; the run starts when that has ended"]]);
+      holder.kill("SIGKILL");
+      await holder.exited;
+      f.advance(30_000);
+      await s.tick();
+      expect(f.calls.recovered).toEqual(["Lane A"]);
+      expect(f.calls.prompts.map((p) => p.laneId)).toEqual(["lane-new"]);
+      expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+    } finally {
+      holder.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  test("a session another engine has open is not opened again: the job waits, the fire stays owed, and it runs once it is closed there", async () => {
+    const open = new Set(["sess-1"]);
+    const f = fakeDeps({ laneList: [], sessionElsewhere: (id) => open.has(id) });
+    const s = new JobScheduler(f.deps);
+    await s.tick();
+    await s.tick();
+    expect(f.calls.recovered).toEqual([]);
+    expect(f.calls.prompts).toEqual([]);
+    expect(f.calls.audit).toEqual([]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("waiting");
+    expect(f.jobs()[0]!.lastFireAt).toBeUndefined();
+    expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId, h.note])).toEqual([["waiting", "lane-old", "another LUCID has the agent's session open; the run starts when it is closed there"]]);
+    open.clear();
+    f.advance(30_000);
+    await s.tick();
+    expect(f.calls.recovered).toEqual(["Lane A"]);
+    expect(f.calls.prompts.map((p) => p.laneId)).toEqual(["lane-new"]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+  });
+  test("a lane whose ledger line names no session is brought back, whatever other engines have open", async () => {
+    const f = fakeDeps({ laneList: [], sessionElsewhere: () => true, ledgerLookup: () => ({ laneId: "lane-old", name: "Lane A", cwd: "C:\\work\\a" }) });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.recovered).toEqual(["Lane A"]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+  });
+  test("a lane the run brought back is stopped once the run has ended, a failed run too; a lane that was there already is not", async () => {
+    for (const fails of [false, true]) {
+      const order: string[] = [];
+      const f = fakeDeps({ laneList: [], prompt: async (id) => { order.push(`run ${id}`); if (fails) throw new Error("boom"); }, stopBroughtBack: (id) => { order.push(`stop ${id}`); } });
+      await new JobScheduler(f.deps).tick();
+      expect(order).toEqual(["run lane-new", "stop lane-new"]);
+    }
+    const stopped: string[] = [];
+    const f = fakeDeps({ stopBroughtBack: (id) => { stopped.push(id); } });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.prompts.length).toBe(1);
+    expect(stopped).toEqual([]);
+  });
+  test("a lane brought back that cannot switch to the job's model is stopped too", async () => {
+    const stopped: string[] = [];
+    const f = fakeDeps({
+      laneList: [],
+      recover: async (hit) => ({ ok: true, lane: { id: "lane-new", name: hit.name, cwd: hit.cwd, model: "other/model", status: "done", autoApprove: false } }),
+      setModel: async () => ({ ok: false, reason: "not signed in" }),
+      stopBroughtBack: (id) => { stopped.push(id); },
+    });
+    const j = Object.assign(f.jobs()[0]!, { model: "openai/gpt-5.6" });
+    j.armedSnapshot = armSnapshot(j);
+    await new JobScheduler(f.deps).tick();
+    expect(f.jobs()[0]!.lastOutcome).toBe("error");
+    expect(stopped).toEqual(["lane-new"]);
   });
   test("a busy lane is never preempted: the job waits, the fire stays owed, and it runs once the lane is idle", async () => {
     const busy = new Set(["lane-a"]);

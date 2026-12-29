@@ -505,7 +505,7 @@ fn write(
             "the workspace's .omp/skills is not a real folder, so nothing was installed",
         )
     })?;
-    let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
+    let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
     let skill = root.join(name);
     let tag = tag()?;
     let fresh = root.join(format!(".{name}.{tag}.new"));

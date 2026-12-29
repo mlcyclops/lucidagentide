@@ -50,7 +50,7 @@ Notes:
 
 ### Where `FilePrefs` keeps its file
 
-`$LUCID_DATA_ROOT/lucid-native-ui-prefs.json`, else `~/.omp/lucid-native-ui-prefs.json`, the same folder rule as `discoveryDir` (desktop/engine_discovery.ts:57). Electron keeps `localStorage` in Chromium's own store under userData; the Rust app has no Chromium, so this is new state. The name collides with nothing the app writes there: the engine's files are `lucid-gui.json` (settings_store.ts:44), `lucid-last-session-<port>.json`, `lucid-*.jsonl` logs, `lucid-briefs/`, `engine-discovery-<port>.json`, `run-state.json`, `incidents/`, `secrets.lock`. Writes go to a temp file in the same folder, are synced, then renamed over the file.
+`$LUCID_DATA_ROOT/lucid-native-ui-prefs.json`, else `~/.omp/lucid-native-ui-prefs.json`, the same folder rule as `engineDataDir` (desktop/engine_discovery.ts:63). Electron keeps `localStorage` in Chromium's own store under userData; the Rust app has no Chromium, so this is new state. The name collides with nothing the app writes there: the engine's files are `lucid-gui.json` (settings_store.ts:44), `lucid-last-session-<port>.json`, `lucid-*.jsonl` logs, `lucid-briefs/`, `run-state.json`, `incidents/`, `secrets.lock`. Writes go to a temp file in the same folder, are synced, then renamed over the file.
 
 Quirk kept for later: keys in `desktop/renderer/ui_pref_keys.ts` are mirrored to the engine (`/api/ui/prefs`, ui_prefs_store.ts, ADR-0697) with the engine as source of truth. `FilePrefs` is only the local mirror; syncing those keys with the engine is the engine unit's work.
 
