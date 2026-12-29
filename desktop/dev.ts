@@ -166,7 +166,7 @@ import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy, managedMcpListed } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
-import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
+import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
@@ -2244,7 +2244,9 @@ const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
   laneBusy: (id) => fleet.laneRunning(id),
   heldElsewhere,
-  sessionElsewhere: (id) => otherEnginesSessions().has(id),
+  sessionElsewhere: (id) => otherEnginesOpenSessions().has(id),
+  // An engine the lucid CLI started has no scheduler to run the lane again and no page to stop it with.
+  ...(CLI_SPAWNED ? { stopBroughtBack: (laneId: string) => { fleet.stop(laneId); publishOwnSessions(); } } : {}),
   prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
   recover: async (hit) => {
     let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
@@ -2260,7 +2262,7 @@ const jobScheduler = new JobScheduler({
       resume = { sessionId: hit.sessionId, transcript, turns: page.userTotal };
     }
     const r = await fleet.spawn({ cwd: hit.cwd, name: hit.name, model: hit.model, ...(resume ? { resume } : {}) });
-    if (r.ok) publishLiveSessions(ownSessionIds()); // other engines see the session is open here now, not at the next beat
+    if (r.ok) publishOwnSessions(); // other engines see the session is open here now, not at the next beat
     return r.ok && r.lane ? { ok: true, lane: { id: r.lane.id, name: r.lane.name, cwd: r.lane.cwd, model: r.lane.model, status: r.lane.status, autoApprove: r.lane.autoApprove } } : { ok: false, reason: r.reason };
   },
   ledgerLookup,
@@ -2325,6 +2327,15 @@ function ownSessionIds(): Set<string> {
   for (const l of fleet.owners()) if (l.sessionId) ids.add(l.sessionId);
   return ids;
 }
+/** Publish what this engine holds (live_sessions.ts). An id is `stopped` when only stopped lanes hold it. */
+function publishOwnSessions(): void {
+  const ids = ownSessionIds();
+  const stopped = new Set(ids);
+  const main = backend.currentSessionId();
+  if (main) stopped.delete(main);
+  for (const l of fleet.owners()) if (l.sessionId && l.status !== "stopped") stopped.delete(l.sessionId);
+  publishLiveSessions(ids, stopped);
+}
 /** This engine's sessions plus every session another running engine publishes (live_sessions.ts): omp does
  *  not keep a session file open, so the OS would let another engine's session be moved out from under it. */
 function liveSessionIds(): Set<string> {
@@ -2335,8 +2346,8 @@ function liveSessionIds(): Set<string> {
 let liveHeartbeat: Timer | null = null;
 /** Publish what this engine holds, now and every LIVE_HEARTBEAT_MS; withdrawn on exit. */
 function startLiveHeartbeat(): void {
-  publishLiveSessions(ownSessionIds());
-  liveHeartbeat = setInterval(() => publishLiveSessions(ownSessionIds()), LIVE_HEARTBEAT_MS);
+  publishOwnSessions();
+  liveHeartbeat = setInterval(publishOwnSessions, LIVE_HEARTBEAT_MS);
   liveHeartbeat.unref();
   process.on("exit", () => { withdrawLiveSessions(); flushSessionIndex(); });
 }
@@ -6199,7 +6210,7 @@ return Bun.serve({
         // Not 409: that status means "busy or held" to the client. Any other non-2xx is a plain failed switch.
         if (!back.ok && back.error !== "session not found") return Response.json({ ok: false, error: `Could not restore the archived session: ${back.error}` }, { status: 422, headers: { "cache-control": "no-store" } });
         await backend.loadSession(String(id));
-        publishLiveSessions(ownSessionIds()); // other engines must not archive it from this moment
+        publishOwnSessions(); // other engines must not archive it from this moment
         return json({ ok: true });
       }
       // P-SESS-ARCHIVE.1 (ADR-0517): archive / restore one session, the Archived group, the auto-archive rule.
@@ -7579,7 +7590,7 @@ return Bun.serve({
         const busy = force === true ? null : backend.switchBlocker(); // P-SWITCH.1 (ADR-0403)
         if (busy) return switchRefused(busy, backend.currentSessionId());
         await backend.newSession(); await refreshRecall();
-        publishLiveSessions(ownSessionIds()); // P-SESS-ARCHIVE.1: other engines see the switch now, not at the next beat
+        publishOwnSessions(); // P-SESS-ARCHIVE.1: other engines see the switch now, not at the next beat
         return json({ ok: true });
       }
       // P-FLEET.L5 (ADR-0274): the reviewable timeline - every session on this machine (master chats,

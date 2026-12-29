@@ -92,6 +92,7 @@ function fakeDeps(over: Partial<JobSchedulerDeps> & { laneList?: SchedulerLaneVi
     setModel: over.setModel ?? (async (id, model) => { calls.models.push(model); const l = lanes.find((x) => x.id === id); if (l) l.model = model; return { ok: true }; }),
     ...(over.heldElsewhere ? { heldElsewhere: over.heldElsewhere } : {}),
     ...(over.sessionElsewhere ? { sessionElsewhere: over.sessionElsewhere } : {}),
+    ...(over.stopBroughtBack ? { stopBroughtBack: over.stopBroughtBack } : {}),
     ...(over.report ? { report: over.report } : {}),
     ...(over.ownReport ? { ownReport: over.ownReport } : {}),
     cancel: (id) => { calls.cancel.push(id); },
@@ -169,6 +170,33 @@ describe("JobScheduler", () => {
     await new JobScheduler(f.deps).tick();
     expect(f.calls.recovered).toEqual(["Lane A"]);
     expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+  });
+  test("a lane the run brought back is stopped once the run has ended, a failed run too; a lane that was there already is not", async () => {
+    for (const fails of [false, true]) {
+      const order: string[] = [];
+      const f = fakeDeps({ laneList: [], prompt: async (id) => { order.push(`run ${id}`); if (fails) throw new Error("boom"); }, stopBroughtBack: (id) => { order.push(`stop ${id}`); } });
+      await new JobScheduler(f.deps).tick();
+      expect(order).toEqual(["run lane-new", "stop lane-new"]);
+    }
+    const stopped: string[] = [];
+    const f = fakeDeps({ stopBroughtBack: (id) => { stopped.push(id); } });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.prompts.length).toBe(1);
+    expect(stopped).toEqual([]);
+  });
+  test("a lane brought back that cannot switch to the job's model is stopped too", async () => {
+    const stopped: string[] = [];
+    const f = fakeDeps({
+      laneList: [],
+      recover: async (hit) => ({ ok: true, lane: { id: "lane-new", name: hit.name, cwd: hit.cwd, model: "other/model", status: "done", autoApprove: false } }),
+      setModel: async () => ({ ok: false, reason: "not signed in" }),
+      stopBroughtBack: (id) => { stopped.push(id); },
+    });
+    const j = Object.assign(f.jobs()[0]!, { model: "openai/gpt-5.6" });
+    j.armedSnapshot = armSnapshot(j);
+    await new JobScheduler(f.deps).tick();
+    expect(f.jobs()[0]!.lastOutcome).toBe("error");
+    expect(stopped).toEqual(["lane-new"]);
   });
   test("a busy lane is never preempted: the job waits, the fire stays owed, and it runs once the lane is idle", async () => {
     const busy = new Set(["lane-a"]);
