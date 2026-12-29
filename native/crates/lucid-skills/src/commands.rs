@@ -294,9 +294,16 @@ pub fn secret_leaks(text: &str) -> Vec<&'static str> {
     detectors()
         .iter()
         .filter(|(_, pattern)| {
-            pattern
-                .captures_iter(text)
-                .any(|found| found.get(1).is_none_or(|v| len_utf16(v.as_str()) >= 8))
+            let mut from = 0;
+            while let Some(found) = pattern.captures_at(text, from) {
+                if found.get(1).is_none_or(|v| len_utf16(v.as_str()) >= 8) {
+                    return true;
+                }
+                // As `{8,}` there: after a short value, go on one character behind the start of its match.
+                let start = found.get_match().start();
+                from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+            }
+            false
         })
         .map(|(label, _)| *label)
         .collect()
@@ -487,6 +494,10 @@ mod tests {
             "Password = 'hunter2secret'",
             "api_key:abc123def456",
             "password: x, client_secret=0123456789",
+            "api_key: secret: value12value12",
+            "secret: pass: value12value12",
+            "secret=pass=\"value12value12\"",
+            "a\u{17f}ecret: pass: value12value12",
         ] {
             assert!(!secret_leaks(leak).is_empty(), "{leak}");
         }
