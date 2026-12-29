@@ -37,3 +37,4 @@ pub mod whisper_install;
 pub mod whisper_manager;
 pub mod whisper_runtime;
 pub mod whistle_assets;
+pub mod whistle_stage;
