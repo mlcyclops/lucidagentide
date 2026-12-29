@@ -1025,8 +1025,8 @@ Deliberate differences:
 - Nothing is reported or logged when a sidecar ends (`onExit`): the next refusal names the reason. Its stderr is discarded, where the TypeScript keeps the tail for that report.
 - One request at a time. A call waits for the one before it and its time starts when it is sent; the TypeScript sends them side by side and counts from the call. A call that waited behind a hung one is refused with `scanner not running (last exit: no response within 5000ms, killed; restart pending)`.
 - A sidecar that ended between two requests is noticed by the next one, or by `running_pid`; the pause before the restart counts from when its output ended.
-- A line that was there before a request was sent is dropped, whatever id it has.
-- A failed write is not a reason of its own: the sidecar's end or the time gives it. A Python that cannot be started gives `scanner stdin not writable`.
+- A scan's request has the id `s<count>-<16 hex>`, the hex from the system's random source, so a line the sidecar wrote before it had the request answers nothing; without a random id there is no scan. `Scanner::check`, which judges no text, sends `s<count>` as the TypeScript does.
+- A failed write is not a reason of its own: the sidecar's end or the time gives it. A Python that cannot be started, or a thread for its pipes, gives `scanner stdin not writable`, and no process is left.
 - A line over `Limits::max_answer` (64 MiB by default) is passed over like a line that is not JSON; the TypeScript has no limit. So is a line `serde_json` does not take and `JSON.parse` does (a lone surrogate escape, nesting over 128).
 - `SCANNER_PYTHON` that is not an absolute path refuses, and only an absolute `LUCID_SCANNER_DIR` or repo holds a `server.py`: any other would be looked up in the working folder.
 - On Windows the sidecar is started without a console window.

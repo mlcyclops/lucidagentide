@@ -3,6 +3,9 @@
 
 //! The client of the sidecar (`ScannerClient`): one request at a time, a sidecar that hangs is killed, one
 //! that died is started again after a pause that doubles while it keeps dying.
+//!
+//! A scan's request has an id nobody can write in advance, so a line the sidecar wrote before it had the
+//! request answers nothing.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -176,13 +179,16 @@ impl Scanner {
     /// Scans `text`.
     ///
     /// # Errors
-    /// Every way of not getting a well-formed answer: the client is stopped, no folder or no Python, a
-    /// sidecar that does not start or ends, an `error` answer, a malformed one, or none in time.
+    /// Every way of not getting a well-formed answer: the client is stopped, the system gives no random
+    /// id, no folder or no Python, a sidecar that does not start or ends, an `error` answer, a malformed
+    /// one, or none in time.
     ///
     /// # Panics
     /// When an earlier call panicked while it held the client. [`super::scan_and_decide`] blocks then.
     pub fn scan(&self, text: &str) -> Result<ScanAnswer, ScanUnavailable> {
-        let reply = self.request(text)?;
+        let unguessable = getrandom::u64()
+            .map_err(|e| ScanUnavailable::new(format!("no random request id: {e}")))?;
+        let reply = self.request(text, &format!("-{unguessable:016x}"))?;
         let findings = reply
             .findings
             .into_iter()
@@ -196,7 +202,7 @@ impl Scanner {
     }
 
     /// Asks for a scan of `text` and reads only that it was answered, for the check before a session
-    /// starts. It says nothing about the text.
+    /// starts. It says nothing about the text, and its id is the request's count alone (`s1` first).
     ///
     /// # Errors
     /// As [`Self::scan`], without looking into the findings.
@@ -204,7 +210,7 @@ impl Scanner {
     /// # Panics
     /// As [`Self::scan`].
     pub fn check(&self, text: &str) -> Result<(), ScanUnavailable> {
-        self.request(text).map(drop)
+        self.request(text, "").map(drop)
     }
 
     /// The process id of the sidecar that runs, when one does.
@@ -227,7 +233,8 @@ impl Scanner {
         state.sidecar = None;
     }
 
-    fn request(&self, text: &str) -> Result<Reply, ScanUnavailable> {
+    /// Sends `text` under the id `s<count><id_end>`.
+    fn request(&self, text: &str, id_end: &str) -> Result<Reply, ScanUnavailable> {
         let mut state = self.state.lock().expect("lock poisoned");
         if state.stopped {
             return Err(ScanUnavailable::new("scanner not running"));
@@ -255,7 +262,7 @@ impl Scanner {
             }
         };
         state.sent += 1;
-        let id = format!("s{}", state.sent);
+        let id = format!("s{}{id_end}", state.sent);
         match sidecar.ask(&id, text, self.limits.timeout) {
             Outcome::Answered(reply) => {
                 if reply.is_ok() {
