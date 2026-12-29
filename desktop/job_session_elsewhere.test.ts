@@ -1,10 +1,12 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// A scheduled job never opens a session another running engine has open. Two REAL dev.ts engines on one home and data
-// folder, both without lane holders: X brings the job's lane back, which it publishes at once, and Y, a `lucid job wake`
-// engine asked to run the same job, leaves the session alone until X has ended. omp is a stand-in that keeps its
-// sessions on disk (harness/mcp/testing/fake_session_omp.ts). Home and data folder are temporary.
+// A scheduled job never opens a session another running engine has open. REAL dev.ts engines on one home and data
+// folder, without lane holders. X brings the job's lane back, which it publishes at once, and Y, a `lucid job wake`
+// engine asked to run the same job, leaves the session alone until X has ended. An engine the lucid CLI started stops
+// the lane it brought back once the run has ended, so the session is not open there and another engine runs the job.
+// omp is a stand-in that keeps its sessions on disk (harness/mcp/testing/fake_session_omp.ts). Home and data folder
+// are temporary.
 
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,9 +38,10 @@ function standIn(root: string): string {
 }
 
 interface Data { id?: string; lane?: { id: string }; jobs?: { lastOutcome?: string; history: { startedAt: number; endedAt?: number; note?: string }[] }[] }
-interface Engine { proc: Bun.Subprocess; call: (path: string, body?: unknown) => Promise<Data> }
+interface Engine { proc: Bun.Subprocess; port: number; token: string; call: (path: string, body?: unknown) => Promise<Data> }
 
-test.each(["SIGTERM", "SIGKILL"] as const)("a job waits while another engine has its session open, and runs once that engine has ended (%s)", async (signal) => {
+/** A home, a data folder and a job whose lane does not run, for engines started with `boot`. */
+function world() {
   const root = mkdtempSync(join(tmpdir(), "lucid-elsewhere-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const [home, data, ws] = ["home", "data", "ws"].map((d) => { const p = join(root, d); mkdirSync(p); return p; }) as [string, string, string];
@@ -52,7 +55,7 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a job waits while another engine has
   });
 
   /** A real engine, up once it has published its token file. */
-  async function boot(more: Record<string, string>): Promise<Engine> {
+  async function boot(more: Record<string, string> = {}): Promise<Engine> {
     const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: { ...env, ...more }, stdin: "ignore", stdout: "ignore", stderr: "inherit" });
     cleanup.push(async () => { proc.kill("SIGKILL"); await proc.exited; });
     // Another process writes the file: there is no event to await.
@@ -66,7 +69,7 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a job waits while another engine has
         expect(reply.ok).toBe(true);
         return reply.data ?? {};
       };
-      return { proc, call };
+      return { proc, port, token, call };
     }
     throw new Error(`the engine did not come up (exit=${proc.exitCode})`);
   }
@@ -83,21 +86,46 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a job waits while another engine has
     throw new Error("the run did not end");
   }
   const opens = (): number => readFileSync(log, "utf8").split("\n").filter((l) => /"event":"session\/(load|resume)"/.test(l)).length;
+  /** Make a lane on `engine`, remove it, and arm nothing: the job that names it, run only by hand. */
+  async function makeJob(engine: Engine): Promise<string> {
+    const lane = (await engine.call("/api/fleet/spawn", { cwd: ws, name: "Night" })).lane!;
+    await engine.call("/api/fleet/remove", { laneId: lane.id });
+    return (await engine.call("/api/jobs", { name: "nightly", prompt: "run", target: { name: "Night", cwd: ws, laneId: lane.id }, cron: "0 2 * * *" })).id!;
+  }
+  return { boot, run, opens, makeJob };
+}
 
-  const x = await boot({});
-  const lane = (await x.call("/api/fleet/spawn", { cwd: ws, name: "Night" })).lane!;
-  await x.call("/api/fleet/remove", { laneId: lane.id });
-  const { id } = await x.call("/api/jobs", { name: "nightly", prompt: "run", target: { name: "Night", cwd: ws, laneId: lane.id }, cron: "0 2 * * *" });
-  expect((await run(x, id!)).lastOutcome).toBe("ok"); // X has brought the lane back, on its recorded session
+test.each(["SIGTERM", "SIGKILL"] as const)("a job waits while another engine has its session open, and runs once that engine has ended (%s)", async (signal) => {
+  const { boot, run, opens, makeJob } = world();
+  const x = await boot();
+  const id = await makeJob(x);
+  expect((await run(x, id)).lastOutcome).toBe("ok"); // X has brought the lane back, on its recorded session
   expect(opens()).toBe(1);
 
   const y = await boot({ LUCID_ENGINE_WAKE_SPAWNED: "1" });
-  const waited = await run(y, id!);
+  const waited = await run(y, id);
   expect([waited.lastOutcome, waited.history[0]!.note]).toEqual(["waiting", "another LUCID has the agent's session open; the run starts when it is closed there"]);
   expect(opens()).toBe(1);
 
   x.proc.kill(signal);
   await x.proc.exited;
-  expect((await run(y, id!)).lastOutcome).toBe("ok");
+  expect((await run(y, id)).lastOutcome).toBe("ok");
+  expect(opens()).toBe(2);
+}, 180_000);
+
+test("a job run in an engine the lucid CLI started leaves its session free: another engine runs it while that one lives", async () => {
+  const { boot, run, opens, makeJob } = world();
+  const c = await boot({ LUCID_CLI_SPAWNED: "1" });
+  // The terminal session: a live process attached as the engine's client, so the engine stays.
+  const session = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  cleanup.push(async () => { session.kill("SIGKILL"); await session.exited; });
+  const attached = await fetch(`http://127.0.0.1:${c.port}/api/cli/attach`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": c.token }, body: JSON.stringify({ pid: session.pid }) });
+  expect(attached.status).toBe(200);
+  const id = await makeJob(c);
+  expect((await run(c, id)).lastOutcome).toBe("ok");
+
+  const x = await boot();
+  expect((await run(x, id)).lastOutcome).toBe("ok");
+  expect(c.proc.exitCode).toBeNull();
   expect(opens()).toBe(2);
 }, 180_000);
