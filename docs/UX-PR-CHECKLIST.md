@@ -11,7 +11,7 @@ Any changed path under `desktop/renderer/**` (except `*.test.ts`, `*.bundle.js`,
 `native/crates/lucid-ui-kit/fonts/**` (except `*.md`, `tests.rs`, `*_tests.rs` and anything under a
 `tests/` directory). `lucid-webview` counts because it places and shows web pages over the window.
 CI (`tools/ux_pr_gate.ts`, job "UX review gate (PR)" in
-`.github/workflows/ci.yml`) then requires the "UX review" section of
+`.github/workflows/ux-gate.yml`) then requires the "UX review" section of
 `.github/pull_request_template.md` in the PR body with every box ticked, or one line:
 
 ```
