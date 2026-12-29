@@ -19,7 +19,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::Tmp;
 use lucid_workspace::repo_activity::{
-    AnnexOptions, PrStatus, RemoteRef, RepoActivity, parse_remote_url, render_repo_activity_annex,
+    AnnexOptions, GapKind, PrStatus, RemoteRef, RepoActivity, RepoGap, parse_remote_url,
+    render_repo_activity_annex,
 };
 use lucid_workspace::repo_collect::*;
 
@@ -812,6 +813,10 @@ fn char_repo_collect_what_could_not_be_read_is_said() {
         assert!(!annex.contains(claim), "{annex}");
     }
     assert!(annex.contains("could not be read"), "{annex}");
+    assert_eq!(
+        activity.not_read.as_deref(),
+        Some("its git settings could not be read")
+    );
 
     // One branch whose commit is gone: the others are listed and it is named.
     std::fs::write(&config, good).unwrap();
@@ -823,8 +828,15 @@ fn char_repo_collect_what_could_not_be_read_is_said() {
     let (dir, file) = sha.trim().split_at(2);
     std::fs::remove_file(Path::new(&work).join(".git/objects").join(dir).join(file)).unwrap();
     let activity = collect(&Fake::default(), &work, Want::History);
+    assert_eq!(
+        activity.gaps,
+        [RepoGap {
+            what: GapKind::Branches,
+            text: "its branches".to_owned(),
+        }]
+    );
     let annex = render_repo_activity_annex(&[activity], AnnexOptions::default());
-    assert!(annex.contains("could not be read"), "{annex}");
+    assert!(annex.contains("_Could not read its branches_"), "{annex}");
     assert!(!annex.contains("No recent commits"), "{annex}");
 }
 
@@ -1066,7 +1078,7 @@ fn char_repo_collect_a_sha256_repo_is_reported() {
     let activity = collect(&Fake::default(), &work, Want::Fetch);
     assert!(activity.fetch.ok, "{:?}", activity.fetch);
     assert_eq!((activity.totals.commits, activity.totals.added), (1, 3));
-    assert_eq!(activity.unread, Vec::<String>::new());
+    assert_eq!((activity.not_read, activity.gaps), (None, Vec::new()));
 }
 
 /// Two adds at once: the host's update is one step, so neither is lost.
