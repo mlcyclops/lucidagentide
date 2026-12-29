@@ -244,8 +244,8 @@ impl Transport for OverSocket {
     }
 }
 
-/// No secret is read or written: the sender refuses a change of one.
-struct NoVault;
+/// No secret is read or written: the settings are read without the vault, and the sender refuses a change of one.
+pub(crate) struct NoVault;
 
 impl Vault for NoVault {
     fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {

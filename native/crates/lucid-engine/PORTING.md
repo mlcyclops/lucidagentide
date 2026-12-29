@@ -124,18 +124,18 @@ What this program asks the engine it started, over its socket file:
 
 | What | How, and without an answer |
 |---|---|
-| The names of the saved keys, which git never sees | `GET /api/vault/list` with the UI token; no git runs, and while the engine is down the brief and the picker answer as a request to an engine that is starting |
+| The names of the saved keys, which git never sees | `GET /api/vault/list` with the UI token. Without an answer no git runs, and the brief and the picker answer as a request that could not be passed on: `engine_down` while the engine is not running, `engine_no_answer` when it breaks off or takes over 30 s |
 | The speech of the podcast | `POST /api/tts/speak`, one per turn, with the mark of a lent route |
 | A clone | `/internal/workspace/clone` |
-| The audit record of a fetch or a PR list | `/internal/security/event`; one the engine did not get is sent again for up to two minutes, and the log says when it is lost |
+| The audit record of a fetch or a PR list | `/internal/security/event`; one the engine did not get is sent once more after 1 s, and the log says when it is lost |
 | `reportRepos` | the settings link (`src/settings_link.rs`), confirmed before the answer |
 
 The last brief's update is kept in memory, as the engine does, for the two exports and the audio. Until the
 TypeScript engine has come up once in this run, a route that reads the settings or the workspace answers 503
 (`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group.
 A route that runs git or writes a file takes the group's guard once its body is in and holds it to its end
-(`owner_switch`). The switch waits up to 30 s for it and then refuses the change: the collector's git runs are not ended
-for it, so a long collection has that effect.
+(`owner_switch`). A change of owner waits up to 30 s for it, with the TypeScript engine still running, and is then
+refused: the collector's git runs are not ended for it, so a long collection has that effect.
 
 Differences from the TypeScript engine, beside those of `lucid-workspace`, `lucid-features` and `lucid-media`:
 

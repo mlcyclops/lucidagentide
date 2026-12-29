@@ -23,7 +23,7 @@ use lucid_workspace::repo_activity::{
     AnnexOptions, EngineeringUpdate, clean, fold_activity, render_repo_activity_annex,
 };
 use lucid_workspace::repo_collect::{
-    CollectOptions, RepoSelection, period_start, report_period, window_diff,
+    CollectOptions, RepoSelection, period_start, report_period, window_diff, ws_name,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -169,7 +169,7 @@ impl Reports {
         };
         let names = match self.saved_key_names().await {
             Ok(names) => names,
-            Err(down) => return Ok(Answer::Down(down)),
+            Err(refusal) => return Ok(Answer::Refused(refusal)),
         };
         self.blocking(move |reports| reports.make_brief(&query, &body, names))
             .await
@@ -276,7 +276,7 @@ impl Reports {
         days: u32,
     ) -> EngineeringUpdate {
         let since = period_start(days, SystemTime::now());
-        let parts: Vec<(&str, EngineeringUpdate)> = repos
+        let parts: Vec<(String, EngineeringUpdate)> = repos
             .map(|repo| {
                 let folder = self.config.folder.join(repo);
                 let read = |name: &str| {
@@ -291,7 +291,7 @@ impl Reports {
                 };
                 let name = ws_name(repo);
                 let update = build_engineering_update(&UpdateArgs {
-                    label: name,
+                    label: &name,
                     progress_md: &read("PROGRESS.md"),
                     decisions_md: &read("DECISIONS.md"),
                     aar: None,
@@ -301,8 +301,10 @@ impl Reports {
                 (name, update)
             })
             .collect();
-        let parts: Vec<(&str, &EngineeringUpdate)> =
-            parts.iter().map(|(name, update)| (*name, update)).collect();
+        let parts: Vec<(&str, &EngineeringUpdate)> = parts
+            .iter()
+            .map(|(name, update)| (name.as_str(), update))
+            .collect();
         merge_updates(&parts)
     }
 
@@ -369,16 +371,6 @@ impl Reports {
     }
 }
 
-/// `wsName()`: the last part of a path.
-fn ws_name(path: &str) -> &str {
-    let separator = |c: char| c == '/' || (cfg!(windows) && c == '\\');
-    path.trim_end_matches(['/', '\\'])
-        .rsplit(separator)
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(path)
-}
-
 /// A file-name stem from a report label.
 fn export_slug(label: &str) -> String {
     let mut slug = String::new();
@@ -432,7 +424,5 @@ mod tests {
         // `(1700000000000).toString(36)`.
         assert_eq!(base36(1_700_000_000_000), "loyw3v28");
         assert_eq!(base36(0), "0");
-        assert_eq!(ws_name("/a/b/"), "b");
-        assert_eq!(ws_name("/"), "/");
     }
 }

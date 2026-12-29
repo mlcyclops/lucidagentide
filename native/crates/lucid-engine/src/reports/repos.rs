@@ -12,7 +12,7 @@ use std::time::Duration;
 use hyper::body::Bytes;
 use hyper::{Method, StatusCode};
 use lucid_base::exe_path::{is_executable, program_path};
-use lucid_session::util::js_string;
+use lucid_session::util::{js_string, slice_utf16};
 use lucid_settings::change::Object;
 use lucid_vault::env_name_policy::provider_config_envs;
 use lucid_workspace::host_git::HostGit;
@@ -23,17 +23,18 @@ use lucid_workspace::report_copy::ReportCopies;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
 use super::{Answer, Reports, internal_error, json, posted, sorted};
 use crate::internal::{CallError, ReachoutKind};
 use crate::log::log;
+use crate::proxy::Refusal;
 use crate::usage::git_exe;
 
 /// How long the engine may take to name the saved keys.
 const NAMES_WAIT: Duration = Duration::from_secs(30);
-/// How long an audit record that the engine did not get is sent again.
-const RECORD_WAIT: Duration = Duration::from_secs(120);
+/// How long after an audit record that the engine did not get it is sent once more.
+const AGAIN_AFTER: Duration = Duration::from_secs(1);
 /// The longest reason of an audit record, in UTF-16 units (`REASON_MAX`, `desktop/internal_routes.ts`).
 const REASON_MAX: usize = 300;
 /// The list of the settings that names the repositories of reports.
@@ -52,6 +53,11 @@ struct Picker {
 struct Listed {
     ok: bool,
     data: Picker,
+}
+
+/// The reason of an audit record, cut as the engine cuts it.
+fn audit_reason(reason: &str) -> &str {
+    slice_utf16(reason, REASON_MAX)
 }
 
 fn lost(why: &dyn std::fmt::Display) {
@@ -191,37 +197,24 @@ impl ReportHost for Host<'_> {
             "report_fetch" => ReachoutKind::ReportFetch,
             _ => ReachoutKind::ReportPrList,
         };
-        let mut units = 0;
-        let end = event.reason.find(|c: char| {
-            units += c.len_utf16();
-            units > REASON_MAX
-        });
-        let reason = &event.reason[..end.unwrap_or(event.reason.len())];
+        let reason = audit_reason(&event.reason);
         let Some(engine) = &self.reports.engine else {
             return lost(&"there is no engine");
         };
-        match self
-            .runtime
-            .block_on(engine.calls.record_reachout(kind, reason))
-        {
-            Ok(()) => {}
-            // It did not get it, so it can be sent again. The engine is away while the owners change, which may wait
-            // for this very report: a task of its own sends it once the engine is back.
+        let record = || {
+            self.runtime
+                .block_on(engine.calls.record_reachout(kind, reason))
+        };
+        let sent = match record() {
+            // It did not get it, so it can be sent again.
             Err(CallError::NotSent(_)) => {
-                let (calls, reason) = (engine.calls.clone(), reason.to_owned());
-                self.runtime.spawn(async move {
-                    let began = Instant::now();
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        match calls.record_reachout(kind, &reason).await {
-                            Err(CallError::NotSent(_)) if began.elapsed() < RECORD_WAIT => {}
-                            Ok(()) => return,
-                            Err(e) => return lost(&e),
-                        }
-                    }
-                });
+                std::thread::sleep(AGAIN_AFTER);
+                record()
             }
-            Err(e) => lost(&e),
+            sent => sent,
+        };
+        if let Err(e) = sent {
+            lost(&e);
         }
     }
 }
@@ -253,12 +246,12 @@ impl Reports {
     }
 
     /// The names of the keys the user saved in the vault, which only the engine that owns the settings reads. The outer
-    /// error: it was not reached. The inner one: it did not name them, and then no git runs.
-    pub(super) async fn saved_key_names(&self) -> Result<Result<Vec<String>, String>, String> {
+    /// error: it did not answer. The inner one: it did not name them, and then no git runs.
+    pub(super) async fn saved_key_names(&self) -> Result<Result<Vec<String>, String>, Refusal> {
         let asked = self.ask(Method::GET, "/api/vault/list", Bytes::new());
         let (status, body) = timeout(NAMES_WAIT, asked)
             .await
-            .map_err(|_| "the engine did not name the saved keys in time".to_owned())??;
+            .map_err(|_| Refusal::Broken("it did not name the saved keys in time".to_owned()))??;
         let answer: Option<Value> = serde_json::from_slice(&body).ok();
         let entries = answer
             .as_ref()
@@ -288,7 +281,7 @@ impl Reports {
     pub(super) async fn repos(self: &Arc<Self>) -> Result<Answer, String> {
         let names = match self.saved_key_names().await {
             Ok(names) => names,
-            Err(down) => return Ok(Answer::Down(down)),
+            Err(refusal) => return Ok(Answer::Refused(refusal)),
         };
         self.blocking(move |reports| match reports.host(names) {
             Ok(host) => json(&Listed {
@@ -307,7 +300,7 @@ impl Reports {
         };
         let names = match self.saved_key_names().await {
             Ok(names) => names,
-            Err(down) => return Ok(Answer::Down(down)),
+            Err(refusal) => return Ok(Answer::Refused(refusal)),
         };
         self.blocking(move |reports| {
             let text = |name: &str| {
@@ -329,5 +322,20 @@ impl Reports {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_audit_reason_is_cut_at_300_utf_16_units_between_characters() {
+        assert_eq!(audit_reason("report: git fetch"), "report: git fetch");
+        let long = "r".repeat(REASON_MAX + 1);
+        assert_eq!(audit_reason(&long), "r".repeat(300));
+        // A character of two units over the limit goes whole.
+        let pair = format!("{}\u{1F600}rest", "r".repeat(299));
+        assert_eq!(audit_reason(&pair), "r".repeat(299));
     }
 }

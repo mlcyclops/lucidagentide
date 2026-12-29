@@ -746,7 +746,8 @@ fn is_git_repo(p: &str) -> bool {
     Path::new(p).join(".git").exists()
 }
 
-fn ws_name(p: &str) -> String {
+/// `wsName()`: the last part of a path, or all of one that has none.
+pub fn ws_name(p: &str) -> String {
     let stripped = without_trailing_separators(p);
     let name = if cfg!(windows) {
         w::basename(stripped)

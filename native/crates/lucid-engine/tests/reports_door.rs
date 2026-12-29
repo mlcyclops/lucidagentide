@@ -10,7 +10,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -33,7 +33,7 @@ use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_workspace::report_copy::{ObjectFormat, copy_name};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 const UI: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const INTERNAL: &str = "internal-token-of-this-start-0123";
@@ -277,10 +277,16 @@ struct Stand {
     /// `METHOD path`, the head and the body of each request after the health question.
     seen: Mutex<Vec<(String, String, Value)>>,
     settings: Owner,
-    /// The answers to `/api/tts/speak`, in order; then a short WAV.
+    /// The answers to `/api/tts/speak`, in order; then a short WAV. `null`: the connection closes without one.
     speak: Mutex<VecDeque<Value>>,
     /// The answer to `/internal/workspace/clone`.
     clone: Mutex<Value>,
+    /// The settings owner stores nothing.
+    refuses: AtomicBool,
+    /// Holds the next answer to `/api/vault/list` until it is let go.
+    held: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next connection closes before it has proven itself: its request is not sent.
+    away: AtomicBool,
 }
 
 impl Stand {
@@ -302,7 +308,7 @@ impl Stand {
     }
 
     async fn serve(self: Arc<Self>, mut c: Conn, who: Identity) {
-        if !prove(&mut c, &who).await {
+        if self.away.swap(false, Ordering::Relaxed) || !prove(&mut c, &who).await {
             return;
         }
         while let Some(head) = c.head().await {
@@ -316,6 +322,10 @@ impl Stand {
                 .push((request, head.clone(), body));
             let (code, answer) = match &*path {
                 "/api/vault/list" => {
+                    let held = self.held.lock().expect("lock poisoned").take();
+                    if let Some(let_go) = held {
+                        let _ = let_go.await;
+                    }
                     let entries = json!([{ "ref": "key:SAVED_KEY" }, { "ref": "turn:credential" }]);
                     (
                         200,
@@ -325,6 +335,9 @@ impl Stand {
                 }
                 "/api/tts/speak" => {
                     let next = self.speak.lock().expect("lock poisoned").pop_front();
+                    if next == Some(Value::Null) {
+                        return;
+                    }
                     (
                         200,
                         next.unwrap_or_else(|| spoken(&wav(&[1, 0]), "audio/wav"))
@@ -336,6 +349,9 @@ impl Stand {
                 }
                 "/internal/security/event" => {
                     (200, json!({ "ok": true, "data": null }).to_string())
+                }
+                "/internal/settings/change" if self.refuses.load(Ordering::Relaxed) => {
+                    (500, json!({ "v": 1, "result": "failed" }).to_string())
                 }
                 "/internal/settings/change" => {
                     let shape = ReqShape {
@@ -402,6 +418,9 @@ impl Front {
             settings,
             speak: Mutex::default(),
             clone: Mutex::new(json!({ "ok": false, "error": "no clone was expected" })),
+            refuses: AtomicBool::default(),
+            held: Mutex::default(),
+            away: AtomicBool::default(),
         });
         let socket = format!("{}.sock", STARTED.fetch_add(1, Ordering::Relaxed));
         let file = home.folder.0.join(socket);
@@ -1088,22 +1107,95 @@ async fn repositories_are_listed_and_added_through_the_engine() {
 async fn a_setting_the_engine_does_not_confirm_is_not_said_to_be_saved() {
     let home = Home::new();
     let local = home.repo("local");
-    let mut env = home.env();
-    env.remove("LUCID_DATA_ROOT");
-    let front = Front::with(&home, "rust", env, Came::Up).await;
-    // The settings link sends to an engine that is up.
-    front
-        .state
-        .send_replace(EngineState::Down("it starts again".to_owned()));
-    let (code, _, body) = front
-        .send(
-            "POST",
-            "/api/report/repos/add",
-            &json!({ "path": local }).to_string(),
-        )
+    let front = Front::start(&home).await;
+    front.stand.refuses.store(true, Ordering::Relaxed);
+    let add = front
+        .json("POST", "/api/report/repos/add", &json!({ "path": local }))
         .await;
-    assert_eq!(code, 503, "{body}");
+    assert!(
+        !front
+            .stand
+            .bodies("POST /internal/settings/change")
+            .is_empty(),
+        "{add}"
+    );
+    assert_eq!(add["ok"], false, "{add}");
+    assert!(
+        add["data"]["error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{add}"
+    );
     assert!(home.read_settings().get("reportRepos").is_none());
+}
+
+#[tokio::test]
+async fn an_audit_record_the_engine_did_not_get_is_sent_once_more() {
+    let home = Home::new();
+    let repo = home.repo("fetched");
+    let origin = "https://127.0.0.1:1/nobody/there.git";
+    home.git(&repo, &["remote", "add", "origin", origin]);
+    let front = Front::start(&home).await;
+    let (let_go, held) = oneshot::channel();
+    *front.stand.held.lock().expect("lock poisoned") = Some(held);
+    let body = json!({ "repos": [{ "path": repo }] });
+    let (brief, ()) = tokio::join!(front.json("POST", "/api/brief", &body), async {
+        soon("the question for the saved keys", async {
+            while front.stand.asked().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        // The next connection is the one of the record.
+        front.stand.away.store(true, Ordering::Relaxed);
+        let_go.send(()).expect("held");
+    });
+    assert_eq!(brief["ok"], true, "{brief}");
+    assert!(!front.stand.away.load(Ordering::Relaxed));
+    assert_eq!(
+        front.stand.bodies("POST /internal/security/event").len(),
+        1,
+        "{:?}",
+        front.stand.asked()
+    );
+}
+
+#[tokio::test]
+async fn an_engine_that_breaks_off_is_not_said_to_be_down() {
+    let home = Home::new();
+    let front = Front::start(&home).await;
+    front
+        .stand
+        .speak
+        .lock()
+        .expect("lock poisoned")
+        .push_back(Value::Null);
+    let (code, _, body) = front.send("POST", "/api/brief/audio", "{}").await;
+    assert_eq!(code, 502, "{body}");
+    assert!(body.contains("engine_no_answer"), "{body}");
+}
+
+#[tokio::test]
+async fn the_last_brief_is_forgotten_when_the_group_goes() {
+    let home = Home::new();
+    let repo = home.repo("first-repo");
+    let front = Front::start(&home).await;
+    let (serving, served) = watch::channel(table("typescript"));
+    tokio::spawn(Arc::clone(&front.reports).clean_when_owned(served));
+    serving.send_replace(table("rust"));
+    front.brief(&[&repo], "executive").await;
+    let filename = async || {
+        let ckl = front.json("GET", "/api/brief/ckl", &Value::Null).await;
+        ckl["data"]["filename"].clone()
+    };
+    assert_eq!(filename().await, "first-repo-crosswalk.ckl");
+    serving.send_replace(table("typescript"));
+    soon("the brief to be forgotten", async {
+        while filename().await != "ws-crosswalk.ckl" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    serving.send_replace(table("rust"));
+    assert_eq!(filename().await, "ws-crosswalk.ckl");
 }
 
 /// The turns of the last brief's podcast, as `/api/tts/speak` got them.

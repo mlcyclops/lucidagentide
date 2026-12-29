@@ -25,7 +25,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyper::body::Bytes;
@@ -38,7 +38,6 @@ use lucid_session::util::{js_num as number, js_string};
 use lucid_settings::FileError;
 use lucid_settings::change::Object;
 use lucid_settings::sender::Reader;
-use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_workspace::repo_collect::ReportCollector;
 use lucid_workspace::report_copy::{CLEAN_BUSY, ReportCopies};
 use serde::Serialize;
@@ -48,7 +47,8 @@ use tokio::sync::watch;
 use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::owners::{Owner, OwnerTable};
-use crate::settings_link::SettingsLink;
+use crate::proxy::Refusal;
+use crate::settings_link::{NoVault, SettingsLink};
 use crate::workspace::{Workspace, settings_file};
 
 /// The largest body of a brief's archive, restore or delete. A larger one is refused.
@@ -67,8 +67,9 @@ pub struct Config {
     pub settings: PathBuf,
     /// The UI token of this start.
     pub ui_token: String,
-    /// The engine's environment: git, `gh` and the programs they start get it without the keys, and the data folder
-    /// and the addresses of the speech servers are read from it.
+    /// The engine's environment: git and the programs it starts get it without the keys, and the data folder and the
+    /// addresses of the speech servers are read from it. `gh` inherits the whole environment of this program, keys
+    /// and all, as the engine's does.
     pub env: HashMap<String, String>,
 }
 
@@ -215,22 +216,22 @@ pub(crate) struct Asked<'a> {
 }
 
 /// An answer of this program.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum Answer {
     /// As `json()` of the engine writes it.
     Json(Bytes),
-    /// It cannot be made now, for this reason: what a request to an engine that is starting gets.
-    Down(String),
+    /// It cannot be made: what the front door answers to a request it could not pass on for this reason.
+    Refused(Refusal),
 }
 
 /// How the front door asks the engine of this program: method, path and JSON body, with the UI token and the mark of
-/// a request this program passes on. It gives the status and the body, or why the engine was not reached.
+/// a request this program passes on. It gives the status and the body, or why there is no answer.
 pub(crate) type AskEngine = Box<
     dyn Fn(
             Method,
             &'static str,
             Bytes,
-        ) -> Pin<Box<dyn Future<Output = Result<(StatusCode, Bytes), String>> + Send>>
+        ) -> Pin<Box<dyn Future<Output = Result<(StatusCode, Bytes), Refusal>> + Send>>
         + Send
         + Sync,
 >;
@@ -316,7 +317,8 @@ impl Reports {
     }
 
     /// Makes the two clean-ups of the report copies (`cleanCopies`, `removeOldCopies`) each time `served`, the owners
-    /// that count, gives this program the group. Returns when the sender of `served` is gone.
+    /// that count, gives this program the group, and forgets the last brief when the group goes: the next one is made
+    /// by the TypeScript engine. Returns when the sender of `served` is gone.
     pub async fn clean_when_owned(self: Arc<Self>, mut served: watch::Receiver<OwnerTable>) {
         let mut owned = false;
         // As for the incidents: the owners are sent anew at every start of the engine, once the group's lock is taken.
@@ -325,6 +327,10 @@ impl Reports {
                 .borrow_and_update()
                 .groups()
                 .any(|g| g.name() == "reports" && g.owner() == Owner::Rust);
+            // No request of the group is at work here when it goes, so none sets the brief after this.
+            if !owns {
+                *self.last.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
             if owns && !owned {
                 let reports = Arc::clone(&self);
                 tokio::task::spawn_blocking(move || {
@@ -427,10 +433,10 @@ impl Reports {
         method: Method,
         path: &'static str,
         body: Bytes,
-    ) -> Result<(StatusCode, Bytes), String> {
+    ) -> Result<(StatusCode, Bytes), Refusal> {
         match self.ask.get() {
             Some(ask) => ask(method, path, body).await,
-            None => Err("there is no way to the engine".to_owned()),
+            None => Err(Refusal::Unreachable("there is no way to it".to_owned())),
         }
     }
 
@@ -444,7 +450,7 @@ impl Reports {
                     Arc::new(|line: &str| log(format_args!("reports: the settings: {line}")));
                 empty.insert(Reader::open(
                     &self.config.settings,
-                    Arc::new(NoSecrets),
+                    Arc::new(NoVault),
                     note,
                 )?)
             }
@@ -598,27 +604,6 @@ fn quote(s: &str) -> String {
 /// The git settings' environment, which git takes in a fixed order.
 fn sorted(env: &HashMap<String, String>) -> BTreeMap<String, String> {
     env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-}
-
-/// The settings are read without the vault: no route of the group needs a secret.
-struct NoSecrets;
-
-impl Vault for NoSecrets {
-    fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
-        Ok(BTreeMap::new())
-    }
-
-    fn write(&self, _: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
-    }
-
-    fn update(&self, _: &mut VaultChange<'_>) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
-    }
 }
 
 #[cfg(test)]

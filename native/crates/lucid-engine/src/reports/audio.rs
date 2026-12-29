@@ -294,7 +294,7 @@ impl Reports {
             let (status, reply) = match self.ask(Method::POST, "/api/tts/speak", speak.into()).await
             {
                 Ok(reply) => reply,
-                Err(down) => return Ok(Answer::Down(down)),
+                Err(refusal) => return Ok(Answer::Refused(refusal)),
             };
             let reply: Value = serde_json::from_slice(&reply).unwrap_or(Value::Null);
             let data = &reply["data"];

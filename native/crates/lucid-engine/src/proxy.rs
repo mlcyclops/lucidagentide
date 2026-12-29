@@ -331,6 +331,7 @@ impl FrontDoor {
             .into();
         Box::new(move |method, path, body| {
             let way = way.clone();
+            let not_sent = |e: String| Refusal::Unreachable(e);
             let request = Request::builder()
                 .method(method)
                 .uri(path)
@@ -338,25 +339,18 @@ impl FrontDoor {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("x-lucid-token", &*token)
                 .body(Full::new(body))
-                .map_err(|e| e.to_string())
+                .map_err(|e| not_sent(e.to_string()))
                 .and_then(|mut request| {
                     if let Some(calls) = &internal {
                         calls
                             .mark(request.headers_mut())
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| not_sent(e.to_string()))?;
                     }
                     Ok(request)
                 });
             Box::pin(async move {
-                let request = request?;
-                let answer = async { way.delivery(path.into())?.ask_whole(request).await };
-                match answer.await {
-                    Ok(answer) => Ok((answer.status(), answer.into_body())),
-                    Err(refusal) => {
-                        refusal.log(path);
-                        Err(refusal.to_string())
-                    }
-                }
+                let answer = way.delivery(path.into())?.ask_whole(request?).await?;
+                Ok((answer.status(), answer.into_body()))
             })
         })
     }
@@ -571,7 +565,7 @@ impl FrontDoor {
             let _at_work = guard.map(|guard| guard()).transpose()?;
             match reports.run(job, body).await {
                 Ok(reports::Answer::Json(body)) => Ok(data_reply(body)),
-                Ok(reports::Answer::Down(reason)) => Err(Refusal::EngineDown(reason)),
+                Ok(reports::Answer::Refused(refusal)) => Err(refusal),
                 Err(broken) => Err(Refusal::Broken(broken)),
             }
         })
@@ -1156,7 +1150,7 @@ enum Admission {
 
 /// Why the front door answered a request itself.
 #[derive(Debug, thiserror::Error)]
-enum Refusal {
+pub(crate) enum Refusal {
     #[error("too many open connections to the LUCID engine")]
     Full,
     #[error("forbidden")]
