@@ -63,6 +63,18 @@ describe("the part an engine is given", () => {
     expect(owns("no-such-group")).toBe(false);
   });
 
+  test("a request goes with the group whose files it writes, and the Rust engine may ask only for what is lent", () => {
+    takeOwners(without("skills", "voice", "assist", "reports"), TABLE_TEXT);
+    for (const [method, path] of [["POST", "/api/voice-settings"], ["GET", "/api/voice/endpoints"], ["POST", "/api/voice/endpoints/import"], ["POST", "/api/voice/endpoints/activate"], ["POST", "/api/voice/endpoints/remove"], ["GET", "/api/left-out"], ["POST", "/api/skill/activated"]] as const) {
+      expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} undefined`);
+    }
+    expect(refusedRequest("POST", "/api/skill-studio/draft")).toMatchObject({ group: "skills" });
+    for (const [method, path, group] of [["GET", "/api/voices", "voice"], ["POST", "/api/tts/speak", "voice"], ["POST", "/api/transcribe", "voice"], ["GET", "/api/compliance/report", "reports"], ["POST", "/api/report/archive", "reports"], ["POST", "/api/report/restore", "reports"], ["POST", "/api/report/delete", "reports"]] as const) {
+      expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} ${group}`);
+      expect(`${path} ${refusedRequest(method, path, true)?.group}`).toBe(`${path} undefined`);
+    }
+  });
+
   test("it is refused as a whole when a group is unknown, missing or nobody's, or the table cannot be used", () => {
     expect(refusal({ ...without(), games: "typescript" })).toContain('names the group "games"');
     const { skills: _, ...short } = without();
@@ -387,7 +399,7 @@ describe("the real engine", () => {
   test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing", async () => {
     const h = newHome();
     seed(h);
-    const e = await boot(h, { owners: without("usage", "skills") });
+    const e = await boot(h, { owners: without("usage", "skills", "reports", "voice") });
     const before = snapshot(...places(h));
     const mark = { [INTERNAL_HEADER]: e.internal };
     const page = { "x-lucid-token": e.ui };
@@ -403,7 +415,13 @@ describe("the real engine", () => {
     // Nothing else of these groups, not even another method of the same path.
     for (const [m, p] of [["POST", "/api/memory"], ["GET", "/api/usage"], ["GET", "/api/usage/limits"], ["POST", "/api/skills/remove"]] as const) expect(`${m} ${p} ${(await ask(e, m, p, { ...mark, ...page })).json?.code}`).toBe(`${m} ${p} not_owner`);
     expect((await ui(e, "GET", "/api/ratelimits")).status).toBe(200); // it reads and writes a setting
-    expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill)|skills\//.test(f))).toEqual([]);
+    // The lent requests of the reports and the voice are answered, and leave the files of both groups alone.
+    for (const [m, p, body] of [["GET", "/api/compliance/report"], ["POST", "/api/report/archive", { kind: "brief", rel: "seed-evals.md" }], ["POST", "/api/report/restore", { kind: "brief", rel: "old-evals.md" }],
+      ["POST", "/api/report/delete", { kind: "brief", rel: "gone-evals.md" }], ["GET", "/api/voices"], ["POST", "/api/tts/speak", { text: "" }], ["POST", "/api/transcribe", {}]] as const) {
+      expect(`${p} ${(await ask(e, m, p, page, body)).json?.code}`).toBe(`${p} not_owner`);
+      expect(`${p} ${(await ask(e, m, p, { ...mark, ...page }, body)).status}`).toBe(`${p} 200`);
+    }
+    expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill|briefs|eval-metrics)|skills\/|report-copies|whisper|whistle/.test(f))).toEqual([]);
   }, 120_000);
 
   test("does not start with a part it cannot take", async () => {

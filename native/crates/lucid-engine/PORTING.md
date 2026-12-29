@@ -74,14 +74,12 @@ a group in use that this program holds.
 
 Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
 `start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`. The group
-cannot move yet: the rest of it writes `lucid-gui.json`, a file of the group `settings`, or needs the stored keys, the
-sign-ins in `agent.db` and the CUI lockdown.
+cannot move yet: the rest of it needs the stored keys, the sign-ins in `agent.db` and the CUI lockdown. `/api/voice-settings`
+and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
 
-| Request | Why it stays with the TypeScript engine |
+| Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|
-| `/api/voice-settings`, `POST /api/voice/endpoints/import`, `activate`, `remove` | They write the voice settings in `lucid-gui.json`. |
-| `/api/voice/endpoints` | It imports what the handoff folder holds into `lucid-gui.json`. |
-| `/api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
+| `GET /api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
 
 What a start does not do here, and the TypeScript engine does:
 

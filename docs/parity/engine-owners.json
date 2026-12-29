@@ -50,10 +50,12 @@
         "POST /api/report/restore",
         "ANY /api/reports"
       ],
+      "lent": ["GET /api/compliance/report", "POST /api/report/archive", "POST /api/report/delete", "POST /api/report/restore"],
       "files": [
         { "file": "omp:lucid-briefs/**", "by": ["desktop/report_store.ts"] },
         { "file": "data:report-copies/**", "by": ["desktop/report_copy.ts"] },
-        { "file": "temp:*/rollup.duckdb", "by": ["desktop/dev.ts"] }
+        { "file": "temp:*/rollup.duckdb", "by": ["desktop/dev.ts"] },
+        { "file": "omp:lucid-eval-metrics.jsonl", "by": ["desktop/eval_metrics_log.ts"] }
       ]
     },
     {
@@ -61,8 +63,7 @@
       "step": 1,
       "owner": "typescript",
       "routes": [
-        "ANY /api/left-out",
-        "POST /api/skill/activated",
+        "POST /api/skill-studio/draft",
         "ANY /api/skills",
         "ANY /api/skills/overrides",
         "POST /api/skills",
@@ -85,8 +86,7 @@
         { "file": "omp:skill-registry/*/*/artifact.json", "by": ["desktop/skill_publish.ts"] },
         { "file": "omp:lucid-skill-scans.jsonl", "by": ["desktop/skills_scan_log.ts"] },
         { "file": "settings:lucid-skill-enabled.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] },
-        { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }
+        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] }
       ]
     },
     {
@@ -96,11 +96,6 @@
       "routes": [
         "POST /api/transcribe",
         "POST /api/tts/speak",
-        "ANY /api/voice-settings",
-        "ANY /api/voice/endpoints",
-        "POST /api/voice/endpoints/activate",
-        "POST /api/voice/endpoints/import",
-        "POST /api/voice/endpoints/remove",
         "ANY /api/voices",
         "POST /api/whisper/install",
         "POST /api/whisper/remove",
@@ -108,6 +103,7 @@
         "ANY /api/whisper/status",
         "POST /api/whisper/stop"
       ],
+      "lent": ["GET /api/voices", "POST /api/transcribe", "POST /api/tts/speak"],
       "files": [
         { "file": "omp:whisper/**", "by": ["desktop/whisper_binary_stage.ts", "desktop/dev.ts"] },
         { "file": "omp:whistle/**", "by": ["desktop/whistle_stage.ts"] }
@@ -299,7 +295,6 @@
         "ANY /api/git-ai/draft",
         "ANY /api/git-ai/status",
         "POST /api/skill-studio/analyze",
-        "POST /api/skill-studio/draft",
         "POST /api/voice/digest"
       ],
       "files": []
@@ -367,7 +362,12 @@
         "ANY /api/vault/push",
         "ANY /api/vault/put",
         "ANY /api/vault/restore",
-        "ANY /api/vault/rotate"
+        "ANY /api/vault/rotate",
+        "ANY /api/voice-settings",
+        "ANY /api/voice/endpoints",
+        "POST /api/voice/endpoints/activate",
+        "POST /api/voice/endpoints/import",
+        "POST /api/voice/endpoints/remove"
       ],
       "files": [
         { "file": "settings:lucid-gui.json", "by": ["desktop/settings_store.ts"] },
@@ -561,6 +561,7 @@
         "GET /api/jobs/targets",
         "POST /api/jobs/update",
         "POST /api/judgment/trace",
+        "ANY /api/left-out",
         "POST /api/liveness/stop-call",
         "ANY /api/market/auth",
         "ANY /api/market/auth/clear",
@@ -648,6 +649,7 @@
         "ANY /api/sessions/transfer",
         "POST /api/setConfig",
         "POST /api/skill",
+        "POST /api/skill/activated",
         "ANY /api/subagents",
         "ANY /api/system",
         "ANY /api/timeline",
@@ -697,7 +699,6 @@
         { "file": "omp:lucid-turns.jsonl", "by": ["desktop/turns_log.ts"] },
         { "file": "omp:lucid-steps/**", "by": ["desktop/session_steps.ts"] },
         { "file": "omp:lucid-latency.jsonl", "by": ["desktop/latency_log.ts"] },
-        { "file": "omp:lucid-eval-metrics.jsonl", "by": ["desktop/eval_metrics_log.ts"] },
         { "file": "omp:lucid-ailoc.jsonl", "by": ["desktop/ailoc_log.ts"] },
         { "file": "omp:lucid-events.ndjson", "by": ["desktop/skills_log.ts", "desktop/turns_log.ts", "desktop/user_commands.ts", "desktop/collab/collab_audit.ts", "desktop/controller/routes.ts"] },
         { "file": "omp:lucid-blocks.jsonl", "by": ["desktop/security_log.ts"] },
@@ -726,6 +727,7 @@
         { "file": "omp:lucid-folder-change.json", "by": ["desktop/agent_folder.ts"] },
         { "file": "workspace:.mcp.json", "by": ["desktop/agent_folder.ts"] },
         { "file": "data:attention-inbox.json", "by": ["desktop/attention_center.ts"] },
+        { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
         { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] },
