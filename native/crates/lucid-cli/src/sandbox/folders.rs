@@ -62,7 +62,7 @@ pub(crate) fn dirname(path: &str) -> &str {
 }
 
 /// Node's `posix.basename`.
-fn basename(path: &str) -> &str {
+pub(crate) fn basename(path: &str) -> &str {
     let name = path.trim_end_matches('/');
     name.rfind('/')
         .and_then(|i| name.get(i + 1..))
@@ -99,6 +99,52 @@ pub(crate) fn real_or(p: &str) -> String {
         .ok()
         .and_then(|r| r.into_os_string().into_string().ok())
         .unwrap_or_else(|| p.to_owned())
+}
+
+/// Where `p` really is (`realPlace`): its real path, or, for what is not there, the real place of its folder
+/// joined with its name, and for a link to nothing the place it names.
+pub fn real_place(p: &str) -> String {
+    place(p, 40)
+}
+
+/// [`real_place`], through at most `links` links to nothing.
+fn place(p: &str, links: u8) -> String {
+    let text = |r: std::path::PathBuf| r.into_os_string().into_string().ok();
+    if let Some(real) = std::fs::canonicalize(p).ok().and_then(text) {
+        return real;
+    }
+    let folder = dirname(p);
+    if folder == p {
+        return p.to_owned();
+    }
+    let folder = place(folder, links);
+    let to = std::fs::read_link(p).ok().and_then(text);
+    match to.filter(|_| links > 0) {
+        Some(to) if to.starts_with('/') => place(&join(&[&to]), links - 1),
+        Some(to) => place(&join(&[&folder, &to]), links - 1),
+        None => join(&[&folder, basename(p)]),
+    }
+}
+
+/// The names the sandbox shows the folder or file `folder` under (`mountNames`): one for each mount of `args`
+/// that puts a path onto itself and holds it, and the mount itself when it lies inside the folder. Paths are
+/// compared by their real places and by their parts. Nothing that no mount shows has a name.
+pub fn mount_names(args: &[String], folder: &str) -> Vec<String> {
+    let real = real_place(folder);
+    let names = args.windows(3).filter_map(|mount| {
+        let [flag, from, to] = mount else { return None };
+        let binds = ["--bind", "--bind-try", "--ro-bind", "--ro-bind-try"];
+        if from != to || !binds.contains(&flag.as_str()) {
+            return None;
+        }
+        // As `real`: a path that is not on disk may still lie below a link.
+        let shown = real_place(to);
+        match Path::new(&real).strip_prefix(&shown) {
+            Ok(rest) => Some(join(&[to, rest.to_str()?])),
+            Err(_) => Path::new(&shown).starts_with(&real).then(|| to.clone()),
+        }
+    });
+    unique(names)
 }
 
 /// `p` without the slashes at its end and with `/` for every `\`; `/` for what is left empty.
@@ -218,7 +264,7 @@ pub fn install_folders(
 /// Where `root` can be reached through the mount of `folder`, when it lies inside it (`pathThrough`). `folder`
 /// itself is not an answer.
 fn path_through(folder: &str, root: &str) -> Option<String> {
-    let rel = relative(&real_or(folder), &real_or(root));
+    let rel = relative(&real_place(folder), &real_place(root));
     let first = rel.split(['\\', '/']).next().unwrap_or("");
     if rel.is_empty() || first == ".." || rel.starts_with('/') {
         return None;
@@ -261,15 +307,26 @@ pub(crate) struct OwnFolders {
 
 /// The paths of LUCID's folders that stay read-only, in two steps: after the home folder, which may hold them,
 /// and again after the workspace, for one that lies inside it (`readOnlyRoots`). A workspace inside one of them,
-/// or the same, stays writable.
+/// or the same, stays writable. The folders on the way to each of `extra` keep their place and name too.
 pub(crate) fn read_only_roots(
     install_roots: &[String],
     home: &str,
     workspace: &str,
+    extra: &[String],
 ) -> (OwnFolders, OwnFolders) {
     let through =
         |folder: &str| unique(install_roots.iter().filter_map(|r| path_through(folder, r)));
-    let above = |folder: &str| unique(through(folder).iter().flat_map(|p| between(folder, p)));
+    let above = |folder: &str| {
+        let kept = extra
+            .iter()
+            .filter_map(|d| path_through(folder, &real_place(d)));
+        unique(
+            through(folder)
+                .into_iter()
+                .chain(kept)
+                .flat_map(|p| between(folder, &p)),
+        )
+    };
     // A name that is a link inside the home folder is seen there already, and leads to the real folder.
     let named = install_roots
         .iter()
@@ -437,13 +494,13 @@ mod tests {
         let home = join(&[&root.0, "home"]);
         symlink(&real_home, &home).expect("link");
         let ws = root.dir("ws");
-        let (after_home, after_ws) = read_only_roots(std::slice::from_ref(&repo), &home, &ws);
+        let (after_home, after_ws) = read_only_roots(std::slice::from_ref(&repo), &home, &ws, &[]);
         let through = join(&[&home, "src/lucid"]);
         assert_eq!(after_home.roots, [repo.clone(), through]);
         assert_eq!(after_home.above, [join(&[&home, "src"])]);
         assert_eq!(after_ws, OwnFolders::default());
         // A workspace that holds the folder names it again, after its own mount.
-        let (_, after_ws) = read_only_roots(std::slice::from_ref(&repo), &home, &real_home);
+        let (_, after_ws) = read_only_roots(std::slice::from_ref(&repo), &home, &real_home, &[]);
         assert_eq!(after_ws.roots, [repo]);
         assert_eq!(after_ws.above, [join(&[&real_home, "src"])]);
     }

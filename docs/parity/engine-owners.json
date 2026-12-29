@@ -739,6 +739,8 @@
         { "file": "temp:lucid-egress-*/resolv.conf", "by": ["harness/runs/egress_proxy.ts"] },
         { "file": "data:sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
         { "file": "omp:lucid-sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
+        { "file": "omp:run/contained/**", "by": ["harness/runs/sandbox_exec.ts"] },
+        { "file": "omp:run/daemon/", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:lucid-exec.json", "by": ["desktop/exec_policy.ts"] },
         { "file": "omp:lucid-egress.json", "by": ["desktop/egress_policy.ts"] },
         { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] },

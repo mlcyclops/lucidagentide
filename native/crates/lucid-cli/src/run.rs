@@ -28,8 +28,9 @@ use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
 use crate::sandbox::folders::{install_folders, real_or};
 use crate::sandbox::{
-    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
-    sandbox_disclosure, wrap_for_profile,
+    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy,
+    daemon::{Cover, Daemons, in_its_place},
+    host_platform, sandbox_disclosure, wrap_for_profile,
 };
 use crate::session_args::{SessionKind, SessionRefusal, on_disk};
 use crate::signals::Ended;
@@ -257,9 +258,52 @@ fn trusted(
     trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home, workspace)
 }
 
+/// The folder of the session's own omp daemon, after what a contained start needs on disk was made. When
+/// macOS gives none, omp's background services are off in the session, and one line says so.
+///
+/// # Errors
+/// The line of the refusal: with bubblewrap, a folder in the home folder that the plan binds, for a folder of
+/// its list to be mounted below it, cannot be made.
+fn daemon_dir(
+    g: &Gated<'_>,
+    home: &str,
+    daemons: &Daemons,
+    resolution: &BackendResolution,
+    err: &mut dyn Write,
+) -> Result<Option<String>, String> {
+    let Some(by) = resolution.as_ref().ok().and_then(|r| r.backend.cover()) else {
+        return Ok(None);
+    };
+    let dir = daemons.prepare(by);
+    let label = g.label;
+    match by {
+        Cover::Bwrap => {
+            let unmade = daemons.covered(by).into_iter().find(|f| {
+                Path::new(f).starts_with(home)
+                    && in_its_place(f)
+                    && Path::new(f).parent().is_some_and(|up| !up.exists())
+            });
+            if let Some(up) = unmade.as_deref().and_then(|f| Path::new(f).parent()) {
+                let up = up.display();
+                return Err(format!(
+                    "[{label}] omp's folder {up} cannot be made, and a contained session needs it - refusing to start\n"
+                ));
+            }
+        }
+        Cover::Seatbelt if dir.is_none() => say(
+            err,
+            &format!(
+                "[{label}] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n"
+            ),
+        ),
+        Cover::Seatbelt => {}
+    }
+    Ok(dir)
+}
+
 /// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
 /// the spawn): the proxy when the sandbox contains and the session may use the network, LUCID's start
-/// folder, the launch on LUCID's Bun, then the sandbox's decision.
+/// folder, the launch on LUCID's Bun, omp's daemon folders, then the sandbox's decision.
 ///
 /// # Errors
 /// The lines of the refusal.
@@ -298,6 +342,8 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         .into_iter()
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
+    let daemons = Daemons::find(g.env, home);
+    let daemon_dir = daemon_dir(g, home, &daemons, &resolution, err)?;
     let ctx = SandboxCtx {
         workspace,
         start_folder: Some(start.cwd.clone()),
@@ -306,6 +352,8 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         install_roots: install_folders(host.repo, lucid_bun, None, g.env, home),
         read_only,
         hidden,
+        daemons,
+        daemon_dir,
     };
     let not_contained = |reason: &str| {
         format!(

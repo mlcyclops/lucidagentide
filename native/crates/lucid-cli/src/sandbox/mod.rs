@@ -16,13 +16,14 @@
 //! start.
 
 pub mod bwrap;
+pub mod daemon;
 pub mod folders;
 mod lookup;
 pub mod seatbelt;
 
 use std::path::Path;
 
-use folders::{dirname, real_or, unique};
+use folders::{dirname, real_or, real_place, unique};
 use lucid_base::exe_path::is_fully_qualified;
 use lucid_policy::managed_config::{env_value, managed_config, managed_require_isolation};
 
@@ -93,6 +94,25 @@ pub struct SandboxCtx {
     /// yet only under the name as given. A relative path, a path that ends in `/` and anything that exists and is
     /// not a regular file are a refusal. The passthrough hides nothing.
     pub hidden: Vec<String>,
+    /// What is known about omp's daemons. The child is kept from the folders of its backend's list
+    /// ([`daemon::Daemons::covered`]): bubblewrap puts an empty folder over each, Seatbelt denies their use. A
+    /// folder a variable names outside them, or one of them that is a link to another folder, is a refusal
+    /// under both. The passthrough leaves them.
+    pub daemons: daemon::Daemons,
+    /// The folder of the session's own daemon ([`daemon::Daemons::prepare`], macOS), which the child may use. `None`:
+    /// under Seatbelt omp has no daemon and refuses services. Bubblewrap does not read it.
+    pub daemon_dir: Option<String>,
+}
+
+/// The variables that say where omp's daemon is, set for every contained child: the folder of its own, else
+/// the one in the home folder `home`, which the sandbox hides, and a blank for no TCP address. Neither is
+/// empty: omp fills an empty variable from the user's env files.
+fn daemon_env(own: Option<String>, home: &str) -> Vec<(String, String)> {
+    let dir = own.unwrap_or_else(|| folders::join(&[home, ".omp/run/daemon"]));
+    vec![
+        ("OMP_DAEMON_DIR".to_owned(), dir),
+        ("OMP_DAEMON_TCP".to_owned(), " ".to_owned()),
+    ]
 }
 
 /// The folders a plan keeps read-only: LUCID's own, the caller's, and the folder of the program a start names
@@ -170,6 +190,16 @@ impl Backend {
             Self::Bwrap(_) => "bwrap",
             Self::Seatbelt(_) => "seatbelt",
             Self::Noop => "noop",
+        }
+    }
+
+    /// The list of omp's daemon folders this backend keeps a session from. `None`: it keeps it from none.
+    #[must_use]
+    pub const fn cover(&self) -> Option<daemon::Cover> {
+        match self {
+            Self::Bwrap(_) => Some(daemon::Cover::Bwrap),
+            Self::Seatbelt(_) => Some(daemon::Cover::Seatbelt),
+            Self::Noop => None,
         }
     }
 
@@ -476,6 +506,20 @@ pub fn wrap_for_profile(
         return refuse(&format!(
             "{path} cannot be hidden: only a regular file named by an absolute path without a slash at its end can - refusing to start"
         ));
+    }
+    if let Some(by) = backend.cover() {
+        if let Some(dir) = ctx.daemons.elsewhere(by) {
+            return refuse(&format!(
+                "OMP_DAEMON_DIR sets omp's daemon folder to {dir}, in the environment or in one of omp's env files. A contained session can be kept from that daemon only in its usual place: remove the setting to start - refusing to start"
+            ));
+        }
+        let folders = ctx.daemons.covered(by);
+        if let Some(folder) = folders.iter().find(|f| !daemon::in_its_place(f)) {
+            let real = real_place(folder);
+            return refuse(&format!(
+                "omp's daemon folder {folder} is a link to another folder ({real}), which cannot be hidden in its place: remove the link to start - refusing to start"
+            ));
+        }
     }
     let plan = match backend {
         Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, ctx),

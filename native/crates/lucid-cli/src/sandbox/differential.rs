@@ -14,8 +14,11 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use super::daemon::Daemons;
 use super::folders::dirname;
-use super::tests::{golden, list, plan_of, text};
+use super::tests::{env_of, golden, list, plan_of, text};
+#[cfg(target_os = "linux")]
+use super::{Backend, Resolved};
 use super::{
     Located, ProfileCaps, ResolveOpts, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
     resolve_backend, wrap_for_profile,
@@ -72,7 +75,10 @@ fn bwrap_of(args: &[String]) -> Bwrap {
             "--tmpfs" => out.mounts.push((value(), Access::Absent)),
             "--bind" | "--bind-try" | "--ro-bind" | "--ro-bind-try" => {
                 let (from, to) = (value(), value());
-                let access = if flag.starts_with("--ro") {
+                // Nothing of what was there is read through `/dev/null`.
+                let access = if from == "/dev/null" {
+                    Access::Absent
+                } else if flag.starts_with("--ro") {
                     Access::ReadOnly
                 } else {
                     Access::Writable
@@ -85,7 +91,7 @@ fn bwrap_of(args: &[String]) -> Bwrap {
                 }
                 out.mounts.push((to, access));
             }
-            "--die-with-parent" => out.rest.push(flag.clone()),
+            "--die-with-parent" | "--unshare-user-try" => out.rest.push(flag.clone()),
             "--proc" | "--dev" | "--chdir" | "--remount-ro" => {
                 out.rest.extend([flag.clone(), value()]);
             }
@@ -113,14 +119,18 @@ enum Rule {
     AllowWrite,
     /// The folder itself may not be removed or renamed.
     DenyUnlink,
+    /// Neither read nor write.
+    DenyAll,
+    AllowAll,
 }
 
-/// What a Seatbelt profile means for writing.
+/// What a Seatbelt profile means for reading and writing.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Seatbelt {
     /// The file rules in order: the later one wins, and without one everything is allowed.
     rules: Vec<(Rule, String)>,
-    /// Every other line, which must be the same on both sides: the network rules.
+    /// Every other line, which must be the same on both sides: the network rules, and the reading of the folder
+    /// above the session's own daemon folder.
     rest: Vec<String>,
 }
 
@@ -130,6 +140,8 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
         ("(deny file-write* (subpath ", Rule::DenyWrite),
         ("(allow file-write* (subpath ", Rule::AllowWrite),
         ("(deny file-write-unlink (literal ", Rule::DenyUnlink),
+        ("(deny file* (subpath ", Rule::DenyAll),
+        ("(allow file* (subpath ", Rule::AllowAll),
     ];
     for line in profile.split('\n') {
         let rule = heads.iter().find_map(|(head, rule)| {
@@ -139,8 +151,9 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
         if let Some(rule) = rule {
             out.rules.push(rule);
         } else {
+            let file_rule = line.contains("file-") || line.contains("file*");
             assert!(
-                !line.contains("file-"),
+                !file_rule || line.starts_with("(allow file-read* (literal "),
                 "a file rule this test does not know: {line}"
             );
             out.rest.push(line.to_owned());
@@ -150,11 +163,12 @@ fn seatbelt_of(profile: &str) -> Seatbelt {
 }
 
 impl Seatbelt {
-    /// Whether files at `path` can be written.
+    /// Whether files at `path` can be read, and written.
     fn access(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
+            Rule::DenyAll if held(path, &[p]) => Some(Access::Absent),
             Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
+            Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -164,8 +178,8 @@ impl Seatbelt {
     fn removable(&self, path: &str) -> Access {
         let rule = self.rules.iter().rev().find_map(|(rule, p)| match rule {
             Rule::DenyUnlink if p == path => Some(Access::ReadOnly),
-            Rule::DenyWrite if held(path, &[p]) => Some(Access::ReadOnly),
-            Rule::AllowWrite if held(path, &[p]) => Some(Access::Writable),
+            Rule::DenyWrite | Rule::DenyAll if held(path, &[p]) => Some(Access::ReadOnly),
+            Rule::AllowWrite | Rule::AllowAll if held(path, &[p]) => Some(Access::Writable),
             _ => None,
         });
         rule.unwrap_or(Access::Writable)
@@ -367,6 +381,8 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         install_roots: list(&case["ctx"]["installRoots"]),
         read_only: Vec::new(),
         hidden: Vec::new(),
+        daemons: Daemons::find(&env_of(case), &text(&case["ctx"]["home"])),
+        daemon_dir: case["ctx"].get("daemonDir").map(text),
     }
 }
 
@@ -431,7 +447,14 @@ fn rust_decision(case: &Value) -> SandboxDecision {
 fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let golden = golden();
     let cases = golden["decisions"].as_array().expect("decisions");
-    assert_eq!(cases.len(), 1524);
+    assert_eq!(cases.len(), 1612);
+    let with = |key: fn(&Value) -> &Value| cases.iter().filter(|c| !key(c).is_null()).count();
+    assert_eq!(with(|c| &c["env"]), 88, "the cases with variables");
+    assert_eq!(
+        with(|c| &c["ctx"]["daemonDir"]),
+        44,
+        "the cases with a folder of the session's own"
+    );
     let mut looser = Vec::new();
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
@@ -460,7 +483,7 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
-    assert_eq!(plans, 196, "the cases where both sides start");
+    assert_eq!(plans, 252, "the cases where both sides start");
     let listed: BTreeSet<String> = [
         EMPTY,
         HELPER,
@@ -491,14 +514,15 @@ fn linked_layout() -> &'static str {
     ] {
         std::fs::create_dir_all(format!("{ROOT}/{dir}")).expect("folder");
     }
-    let file = format!("{ROOT}/disk/u/tools/omp");
-    if !std::path::Path::new(&file).exists() {
-        std::fs::write(&file, "").expect("file");
+    let program = format!("{ROOT}/disk/u/tools/omp");
+    if !std::path::Path::new(&program).exists() {
+        std::fs::write(&program, "").expect("file");
     }
     for (to, at) in [
         ("disk/u", "home"),
         ("disk/u/src/lucid", "lucid"),
         ("../../tools/omp", "disk/u/.bun/bin/omp"),
+        ("disk", "disk-link"),
     ] {
         match symlink(to, format!("{ROOT}/{at}")) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {at}: {e}"),
@@ -506,6 +530,82 @@ fn linked_layout() -> &'static str {
         }
     }
     ROOT
+}
+
+/// The homes of `sandbox_export.ts` whose env files and links decide, made like [`linked_layout`].
+#[cfg(target_os = "linux")]
+fn files_layout() {
+    let files = format!("{}/files", linked_layout());
+    let at = |rel: &str| format!("{files}/{rel}");
+    for dir in [
+        "lucid",
+        "state/omp",
+        "away",
+        "root",
+        "told/.omp",
+        "state/.omp/profiles/work/agent",
+        "daemons-link/.omp/run",
+        "omp-link",
+        "omp-there",
+        "fold/.omp/run/daemon/sub",
+    ] {
+        std::fs::create_dir_all(at(dir)).expect("folder");
+    }
+    for (file, line) in [
+        ("root/.env", "PI_CONFIG_DIR=.pi\n".to_owned()),
+        (
+            "told/.omp/.env",
+            format!("OMP_DAEMON_DIR={}\n", at("told/.omp/run/contained/x")),
+        ),
+        (
+            "state/.omp/profiles/work/agent/.env",
+            format!("XDG_STATE_HOME={}\n", at("state")),
+        ),
+        (
+            "fold/.env",
+            format!("OMP_DAEMON_DIR={}\n", at("fold/link/../x")),
+        ),
+    ] {
+        std::fs::write(at(file), line).expect("env file");
+    }
+    for (to, link) in [
+        ("../../../away", "daemons-link/.omp/run/daemons"),
+        ("../omp-there", "omp-link/.omp"),
+        (".omp/run/daemon/sub", "fold/link"),
+    ] {
+        match std::os::unix::fs::symlink(to, at(link)) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link {link}: {e}"),
+            _ => {}
+        }
+    }
+}
+
+// What the env files of a home and the links in it say: the decisions equal the TypeScript's for the same
+// folders on disk, under both backends.
+#[cfg(target_os = "linux")]
+#[test]
+fn with_env_files_and_links_on_disk_no_decision_is_looser_than_the_typescripts() {
+    files_layout();
+    let golden = golden();
+    let cases = golden["files"].as_array().expect("files");
+    assert_eq!(cases.len(), 12);
+    for case in cases {
+        let bwrap = case["platform"] == "linux";
+        let backend = if bwrap {
+            Backend::Bwrap("/usr/bin/bwrap".to_owned())
+        } else {
+            Backend::Seatbelt("/usr/bin/sandbox-exec".to_owned())
+        };
+        let resolution = Ok(Resolved {
+            backend,
+            disclosed: false,
+        });
+        let argv = list(&case["argv"]);
+        let rust = wrap_for_profile(&argv, caps_of(case), &ctx_of(case), &resolution);
+        let kind = judge(&decision_of(&case["decision"]), &rust, &[])
+            .unwrap_or_else(|why| panic!("looser, {why}: {case}\nRust: {rust:?}"));
+        assert_eq!(kind, None, "{case}");
+    }
 }
 
 // Real paths that differ from the names: the plans for a home folder that is a link, a program that is a link,
@@ -516,7 +616,7 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
     let root = linked_layout();
     let golden = golden();
     let cases = golden["linked"].as_array().expect("linked");
-    assert_eq!(cases.len(), 27);
+    assert_eq!(cases.len(), 28);
     // Where the program of the cases inside the home folder is, by every name it has.
     let folders: Vec<String> = [
         "home/.bun/bin",
@@ -567,5 +667,5 @@ fn with_links_on_disk_no_plan_is_looser_than_the_typescripts() {
             }
         }
     }
-    assert_eq!((equal, stricter), (18, 36));
+    assert_eq!((equal, stricter), (20, 36));
 }

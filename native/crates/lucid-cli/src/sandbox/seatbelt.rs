@@ -5,14 +5,18 @@
 //! wrapped in `sandbox-exec -p <profile>`.
 //!
 //! The profile allows everything, then takes away the network (all of it, or all but loopback when a proxy
-//! mediates it), writing to LUCID's own folders and the start folder, and all use of the hidden files.
+//! mediates it), writing to LUCID's own folders and the start folder, all use of omp's daemon folders but the
+//! session's own and of the hidden files.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::folders::{OwnFolders, read_only_roots, real_or, unique};
-use super::{ProfileCaps, SandboxCtx, SandboxPlan, kept_read_only, proxy_child_env};
+use super::folders::{OwnFolders, dirname, read_only_roots, real_or, real_place, unique};
+use super::{
+    ProfileCaps, SandboxCtx, SandboxPlan, daemon::Cover, daemon_env, kept_read_only,
+    proxy_child_env,
+};
 
 /// The name `sandbox-exec` is looked for by. It is started by the absolute path the lookup gave.
 pub const PROGRAM: &str = "sandbox-exec";
@@ -54,6 +58,54 @@ fn rules(o: &OwnFolders) -> Vec<String> {
     unique(keep.chain(deny))
 }
 
+/// The folder of the session's own daemon, by its real place.
+fn own_daemon(ctx: &SandboxCtx) -> Option<String> {
+    ctx.daemon_dir
+        .as_deref()
+        .filter(|d| !d.is_empty())
+        .map(real_place)
+}
+
+/// The rules of omp's daemon folders: none of Seatbelt's list can be used, then the session's own is allowed
+/// again. No folder above one of these may be renamed.
+fn daemon_rules(caps: ProfileCaps, ctx: &SandboxCtx) -> Vec<String> {
+    let folders = ctx.daemons.covered(Cover::Seatbelt);
+    let denied = unique(folders.iter().flat_map(|f| [f.clone(), real_place(f)]));
+    let mut lines: Vec<String> = denied
+        .iter()
+        .flat_map(|n| {
+            let n = quoted(n);
+            [
+                format!("(deny file* (subpath {n}))"),
+                format!("(deny network-outbound (subpath {n}))"),
+            ]
+        })
+        .collect();
+    if let Some(own) = own_daemon(ctx) {
+        let (parent, own) = (quoted(dirname(&own)), quoted(&own));
+        lines.push(format!("(allow file-read* (literal {parent}))"));
+        lines.push(format!("(allow file* (subpath {own}))"));
+        if caps.can_network && ctx.proxy.is_some() {
+            lines.push(format!("(allow network-outbound (subpath {own}))"));
+        }
+    }
+    lines.extend(keep_in_place(&denied));
+    lines
+}
+
+/// The rules that keep every folder above one of `paths` in its place and name: renaming one would give what
+/// lies inside it a path the other rules do not name.
+fn keep_in_place(paths: &[String]) -> Vec<String> {
+    unique(
+        paths
+            .iter()
+            .flat_map(|p| Path::new(p).ancestors().skip(1))
+            .filter_map(Path::to_str)
+            .filter(|folder| *folder != "/")
+            .map(|folder| format!("(deny file-write-unlink (literal {}))", quoted(folder))),
+    )
+}
+
 /// The Seatbelt profile for a start of `argv` (`seatbeltProfile`). The later rule wins.
 pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
     let mut lines = vec!["(version 1)".to_owned(), "(allow default)".to_owned()];
@@ -78,7 +130,7 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
         );
     }
     let (after_home, after_workspace) =
-        read_only_roots(&kept_read_only(argv, ctx), &ctx.home, &ctx.workspace);
+        read_only_roots(&kept_read_only(argv, ctx), &ctx.home, &ctx.workspace, &[]);
     if !after_home.roots.is_empty() {
         lines.extend(rules(&after_home));
         lines.push(format!(
@@ -90,33 +142,24 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
     if let Some(start) = ctx.start_folder.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("(deny file-write* (subpath {}))", quoted(start)));
     }
-    // After every allow. A folder above a hidden file may not be renamed, which would give the file a path the
-    // rule does not name.
+    lines.extend(daemon_rules(caps, ctx));
+    // After every allow.
     let hidden = unique(ctx.hidden.iter().flat_map(|p| [p.clone(), real_or(p)]));
     lines.extend(
         hidden
             .iter()
             .map(|p| format!("(deny file-read* file-write* (literal {}))", quoted(p))),
     );
-    lines.extend(unique(
-        hidden
-            .iter()
-            .flat_map(|p| Path::new(p).ancestors().skip(1))
-            .filter_map(Path::to_str)
-            .filter(|folder| *folder != "/")
-            .map(|folder| format!("(deny file-write-unlink (literal {}))", quoted(folder))),
-    ));
+    lines.extend(keep_in_place(&hidden));
     lines.join("\n")
 }
 
 /// The plan that runs `argv` under the profile, with the `sandbox-exec` at `program` (`SeatbeltBackend.wrap`).
 pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
-    let env = ctx
-        .proxy
-        .as_ref()
-        .filter(|_| caps.can_network)
-        .map(|proxy| proxy_child_env(&proxy.http_proxy_url))
-        .unwrap_or_default();
+    let mut env = daemon_env(own_daemon(ctx), &ctx.home);
+    if let Some(proxy) = ctx.proxy.as_ref().filter(|_| caps.can_network) {
+        env.extend(proxy_child_env(&proxy.http_proxy_url));
+    }
     let mut tail = vec!["-p".to_owned(), profile(argv, caps, ctx)];
     tail.extend(argv.iter().cloned());
     SandboxPlan {

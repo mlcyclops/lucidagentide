@@ -9,7 +9,7 @@
 // is needed — the launcher is structured so the gate can't be bypassed.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -402,6 +402,26 @@ test("an isolating backend WRAPS the spawn: cmd becomes bwrap, the omp argv pres
   expect(sep).toBeGreaterThan(0);
   expect(call.args[sep + ompHeadLength(call.args.slice(sep + 1)) + 1]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
   expect(call.args).not.toContain("--unshare-net"); // trusted-local session keeps network (proxy = P-SANDBOX.2)
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a contained start whose omp folder cannot be made starts nothing and says which", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-unmade-"));
+  mkdirSync(join(home, ".omp"), { mode: 0o500 });
+  try {
+    // A process of its own: the home folder is the one it is started with.
+    const script = `
+      import { runAcp } from ${JSON.stringify(join(import.meta.dir, "lucid_acp.ts"))};
+      import { BwrapBackend } from ${JSON.stringify(join(import.meta.dir, "..", "runs", "sandbox_exec.ts"))};
+      let started = 0, said = "";
+      const code = await runAcp({ scannerProbe: async () => ({ ok: true }), spawnFn: () => { started++; return { on() {} }; }, cwd: "/work/dir", env: {}, sandbox: { ok: true, backend: new BwrapBackend(() => true), disclosed: false }, proxyStart: async () => ({ host: "127.0.0.1", httpPort: 9, httpProxyUrl: "http://127.0.0.1:9" }), stderr: (s) => { said += s; } });
+      console.log(JSON.stringify({ code, started, said }));
+      process.exit(0);`;
+    const run = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+    expect(JSON.parse(run.stdout.toString().trim().split("\n").at(-1) || run.stderr.toString())).toEqual({ code: 1, started: 0, said: `[lucid acp] omp's folder ${join(home, ".omp", "run")} cannot be made, and a contained session needs it - refusing to start\n` });
+  } finally {
+    chmodSync(join(home, ".omp"), 0o700);
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("a relative LUCID_WORKSPACE is taken from the folder the user is in, for omp and for the sandbox", async () => {

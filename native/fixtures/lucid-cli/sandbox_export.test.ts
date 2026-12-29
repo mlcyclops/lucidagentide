@@ -14,8 +14,9 @@ test.skipIf(process.platform !== "linux")("sandbox.json equals what sandbox_expo
   const onDisk = readFileSync(join(import.meta.dir, "sandbox.json"), "utf8");
   // Compared by a boolean first: a mismatch would print two files of a megabyte.
   expect(built === onDisk).toBe(true);
-  const golden = JSON.parse(built) as { plans: unknown[]; decisions: unknown[]; linked: unknown[] };
-  expect(golden.plans.length).toBe(10);
-  expect(golden.decisions.length).toBe(1524);
-  expect(golden.linked.length).toBe(27);
+  const golden = JSON.parse(built) as { plans: unknown[]; decisions: unknown[]; linked: unknown[]; files: unknown[] };
+  expect(golden.plans.length).toBe(11);
+  expect(golden.decisions.length).toBe(1612);
+  expect(golden.linked.length).toBe(28);
+  expect(golden.files.length).toBe(12);
 });
