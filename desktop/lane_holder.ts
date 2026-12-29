@@ -181,6 +181,20 @@ export function heldLaneAlive(dir: string, laneId: string, platform: NodeJS.Plat
   return holderProcessAlive(r.pid, r.start ?? null) || (platform !== "win32" && holderProcessAlive(r.childPid, r.childStart ?? null));
 }
 
+/** Whether a record in the pool folder `dir` whose holder or agent still runs names one of `sessions`. An unreadable
+ *  record is skipped. No pool is made. */
+export function heldSessionIn(dir: string, sessions: ReadonlySet<string>): boolean {
+  let names: string[];
+  try { names = sessions.size ? readdirSync(dir) : []; } catch { return false; }
+  return names.some((n) => {
+    if (!n.endsWith(".lane.json")) return false;
+    try {
+      const { sessionId } = JSON.parse(readFileSync(join(dir, n), "utf8")) as HeldLaneRecord;
+      return !!sessionId && sessions.has(sessionId) && heldLaneAlive(dir, n.slice(0, -".lane.json".length));
+    } catch { return false; }
+  });
+}
+
 /** LH-05: the last resort when a holder did not confirm a KILL. Ending the holder ends the agent's tree on Windows
  *  (its job object kills on close). Elsewhere the agent leads its own process group, signaled first, while the
  *  holder is alive: the holder never reaps the agent before its own group kill (serve.rs), so a live holder keeps
