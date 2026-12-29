@@ -11,6 +11,7 @@ pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
 pub mod attention;
 pub mod attention_center;
+pub mod brief;
 pub mod browser_control;
 pub mod browser_snapshot;
 pub mod call_pulse;
