@@ -18,6 +18,8 @@
 // LUCID_DEMO_SHOTS=<folder> keeps a picture of each step.
 
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { auditBoxes } from "./demo_p_spacing_1.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,14 +46,20 @@ export async function verifyChatLinks(page, base, shots) {
   };
   const { workspace, root } = JSON.parse(readFileSync(join(tmpdir(), `lucid-qa-fleet-${new URL(base).port}`, "fleet.json"), "utf8"));
   const project = join(root, "home", "project"); // the editor opens files of the home folder only (desktop/editor.ts)
-  cpSync(workspace, project, { recursive: true });
+  cpSync(workspace, project, { recursive: true, filter: (src) => src !== join(workspace, ".git") });
+  const movie = join(project, "cut.mp4");
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=3", "-c:v", "libx264", "-preset", "ultrafast", movie]);
+  const exported = join(root, "home", "city film.mp4");
+  cpSync(movie, exported);
   await api("/api/workspace", { path: project });
   const other = join(root, "home", "agent-folder"); // the agent's own copy says something else
   mkdirSync(join(other, "src"), { recursive: true });
   writeFileSync(join(other, "src", "server.ts"), "// the agent's own server\n");
   const errors = [], asked = [], web = [];
+  let streams = 0;
   page.on("pageerror", (e) => errors.push(String(e?.message ?? e)));
   page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/chat/media") streams++;
     if (r.url().endsWith("/api/chat/file-link")) asked.push(JSON.parse(r.postData() ?? "{}"));
     if (/open-external|open-url|auth\/open/.test(r.url())) web.push(r.postData() ?? "");
   });
@@ -89,15 +97,24 @@ export async function verifyChatLinks(page, base, shots) {
     let p = await at(LINK, text);
     assert(p, `no link "${text}" in the answer`);
     for (let was = null; !was || was.x !== p.x || was.y !== p.y;) { was = p; await pause(250); p = await at(LINK, text); } // a panel slides in
+    if (!p.top && await click("#emailGateSkip")) {
+      await until(async () => (await at(LINK, text))?.top, "late e-mail prompt closes");
+      p = await at(LINK, text);
+    }
     assert(p.top, `the link "${text}" is covered`);
     await page.mouse.click(p.x, p.y);
   };
   const ask = async () => {
     const before = await page.evaluate((q) => document.querySelectorAll(q).length, LINK);
-    await click("#input");
+    await until(async () => {
+      const p = await at("#input");
+      if (!p?.top) return false;
+      await page.mouse.click(p.x, p.y);
+      return page.evaluate(() => document.activeElement?.id === "input");
+    }, "composer focus after resize");
     await page.keyboard.type("[script file-links]");
     await page.keyboard.press("Enter");
-    await until(() => page.evaluate((q, n) => document.querySelectorAll(q).length >= n + 7, LINK, before), "the answer with its links", 60_000);
+    await until(() => page.evaluate((q, n) => document.querySelectorAll(q).length >= n + 9, LINK, before), "the answer with its links", 60_000);
     await pause(800);
   };
   const quiet = () => page.evaluate(() => document.querySelectorAll("#toasts .toast").forEach((t) => t.remove()));
@@ -106,6 +123,37 @@ export async function verifyChatLinks(page, base, shots) {
     await page.setViewport(size);
     await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
     await ask();
+    const action = async (selector, label) => {
+      await until(async () => (await at(selector, label))?.top, `uncovered ${label}`);
+      await pause(350);
+      const p = await at(selector, label);
+      assert(p?.top, `${label} is covered`);
+      await page.mouse.click(p.x, p.y);
+    };
+    const playing = async (title) => {
+      await until(() => page.evaluate((name) => {
+        const v = document.querySelector(".chat-media video");
+        return document.querySelector("#chatMediaTitle")?.textContent === name && v?.videoWidth === 320 && v.currentTime > 0;
+      }, title), `decoded frames of ${title}`, 8000);
+      const issues = await page.evaluate(auditBoxes, ".chat-media", 4);
+      assert(!issues.length, issues.join(" | "));
+      await shot(`${look}-${title}`);
+      await action(".chat-media button", "Close");
+      await until(() => page.evaluate(() => !document.querySelector(".chat-media")), "player closes");
+    };
+    await link("the local cut");
+    await playing("cut.mp4");
+    const before = streams;
+    for (const label of ["Cancel", "Play once"]) {
+      await link("the exported film");
+      await until(async () => slash((await seen()).toasts).includes(slash(exported)), "outside file named before playback", 5000);
+      assert(streams === before, "read outside the workspace before approval");
+      const issues = await page.evaluate(auditBoxes, "#toasts .toast .acts", 4);
+      assert(!issues.length, issues.join(" | "));
+      await action("#toasts .toast .acts button", label);
+      await until(async () => !slash((await seen()).toasts).includes(slash(exported)), "confirmation closes");
+    }
+    await playing("city film.mp4");
     await link("the controls");
     await until(async () => slash((await seen()).preview).endsWith("docs/compliance/soc2-controls.md"), "the document in Preview");
     await shot(`${look}-1-preview`);

@@ -7283,3 +7283,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-28):** v2.8.2-beta.6 = 2.8.2-beta.5 plus #912 (ADR-0867), #1345 and #1346 (ADR-0870), #1294 (ADR-0865), #1295 (ADR-0866), #1290 and #1291 (ADR-0863), #1292 (ADR-0864), #1271 (#1142 ADR-0843, #1167 ADR-0841), #905 and #1299 (ADR-0837), #1311 (ADR-0869), #1313, #1283, #903 (ADR-0483) and #1337; quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** the Smart App Control proof is an install on a PC with it on (Jules or Ken).
 - **next:** that install, then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+- **shipped:** P-CHATFLEET.1: play media links in chat, with a one-time choice for local exports outside the workspace. Fleet Side by side and Grid of four use both columns when space permits.
+- **stubbed:** nothing.
+- **next:** include both fixes in the next desktop build.

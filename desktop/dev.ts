@@ -674,7 +674,7 @@ import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, curr
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
-import { resolveChatLink } from "./chat_link.ts";
+import { chatMediaResponse, resolveChatLink } from "./chat_link.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
@@ -1921,6 +1921,7 @@ const usageMeter = new UsageMeterStore();
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
 // request) so adding a self-report route is a one-line edit and costs no per-request allocation.
 const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
+  "/api/chat/media",          // Local player src, UI token only, like /api/preview/serve.
   "/api/preview/serve", "/api/preview/shot", "/api/preview/open", "/api/preview/inspect", "/api/preview/act",
   "/api/kb/retrieve",        // ADR-0220: the knowledge_search tool grounds on the local compiled KB
   "/api/fleet/status",       // P-FLEET.L1: the master's fleet_status tool
@@ -1954,7 +1955,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
 // P-SANDBOX.15 (ADR-0396): the routes the AGENT token opens - every child-called route above. /api/preview/serve,
 // /api/worlds/export, /api/viz/artifact/frame and /api/kgw/asset are left out: the renderer loads them with the UI
 // token, and no child calls them.
-const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame" && r !== "/api/kgw/asset"));
+const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/chat/media" && r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame" && r !== "/api/kgw/asset"));
 // LH-03 (ADR-0544 as amended): the routes a held lane's channel opens. lane_channel.ts CHANNEL_ROUTES lists them with
 // the speaker each one names; only agent routes count, so the channel never reaches a route the agent token cannot.
 const CHANNEL_AUTH_ROUTES: ReadonlySet<string> = new Set(Object.keys(CHANNEL_ROUTES).filter((r) => AGENT_ROUTES.has(r)));
@@ -7277,10 +7278,12 @@ return Bun.serve({
         return json({ ok: true, data: await estimateChatExport(String(b.path ?? "")) });
       }
       // UI token only. A closed lane must never fall back to Main's copy of the file.
-      if (p === "/api/chat/file-link" && req.method === "POST") {
-        const b = await readBody<{ href?: unknown; laneId?: unknown }>(req);
-        const root = b.laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === b.laneId)?.cwd;
-        return json({ ok: true, data: await resolveChatLink(root, String(b.href ?? "")) });
+      if ((p === "/api/chat/file-link" && req.method === "POST") || (p === "/api/chat/media" && req.method === "GET")) {
+        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown }>(req) : null;
+        const laneId = body ? body.laneId : url.searchParams.get("laneId") ?? undefined;
+        const root = laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === laneId)?.cwd;
+        if (!body) return chatMediaResponse(root, url, req.headers.get("range"));
+        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? "")) });
       }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.

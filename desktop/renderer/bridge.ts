@@ -1706,6 +1706,7 @@ export interface LucidBridge {
   personalImportEstimate(path: string): Promise<PersonalImportEstimate | null>;
   // P-IDE.5: in-app editor - read a workspace file, and save the buffer THROUGH the scanner gate.
   chatFileLink(href: string, laneId?: string): Promise<ChatLink | null>;
+  chatMediaUrl(href: string, link: Extract<ChatLink, { media: string }>, laneId?: string): string;
   editorRead(path: string): Promise<EditorReadResult | null>;
   editorSave(opts: { path: string; content: string; baseSha?: string; overwrite?: boolean }): Promise<EditorSaveResult | null>;
   // P9.4: audited Obsidian vault export + NARA-aligned CUI archive
@@ -2862,6 +2863,12 @@ export const bridge: LucidBridge = {
   personalImportCancel: (jobId) => post("/api/personal/import/cancel", { jobId }),
   personalImportEstimate: (path) => post("/api/personal/import/estimate", { path }),
   chatFileLink: (href, laneId) => post("/api/chat/file-link", { href, laneId }),
+  chatMediaUrl: (href, link, laneId) => {
+    const params = new URLSearchParams({ href, path: link.path, t: TOKEN });
+    if (laneId !== undefined) params.set("laneId", laneId);
+    if (link.outside) params.set("outside", "yes");
+    return "/api/chat/media?" + params;
+  },
   editorRead: (path) => post("/api/editor/file", { path }),
   editorSave: (opts) => post("/api/editor/save", opts),
   personalExportVault: (opts) => post("/api/personal/vault", opts),
