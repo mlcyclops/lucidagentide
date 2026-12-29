@@ -7,7 +7,7 @@ The standing check for every pull request that touches a UI or UX surface of LUC
 
 Any changed path under `desktop/renderer/**` (except `*.test.ts`, `*.bundle.js`, `vendor/`),
 `desktop/*.html`, or `mockups/**`. CI (`tools/ux_pr_gate.ts`, job "UX review gate (PR)" in
-`.github/workflows/ci.yml`) then requires the "UX review" section of
+`.github/workflows/ux-gate.yml`) then requires the "UX review" section of
 `.github/pull_request_template.md` in the PR body with every box ticked, or one line:
 
 ```
