@@ -170,6 +170,32 @@ describe("gitSweeps: the shell syntax around a git call", () => {
     expect(kinds("bash build.sh -c 'git add -A'")).toEqual([]); // the script's own -c, not the shell's
   });
 
+  test("text in a here-document is refused for no more than before the second reading", () => {
+    for (const line of ["$ git add -A", "if ok; then git add -A; fi", "ship() { git add -A; }", "timeout 60 git commit -am wip", "bash -c 'git add -A'", "exec -a x git add -A"]) {
+      expect(gitSweeps(`cat > notes <<'E'\n${line}\nE`)).toEqual([]);
+    }
+    expect(kinds("constructor git add -A")).toEqual(["add-all"]); // as before: an object's own name is skipped
+  });
+
+  test("the smaller rules of the second reading each hold", () => {
+    // A quote in a comment leaves only that reading to find what follows.
+    for (const cmd of [
+      "# it's\necho `ls # x`; git add -A", // a backtick ends the comment inside it
+      "# it's\necho $((x<<y))\ngit add -A\ny", // arithmetic: `<<` opens no here-document
+      "echo ${x:->}\n# it's\ngit add -A", // no redirection inside `${}`
+      "cat <<E\nit's $(git add -A)\nE", // bash runs this in an unquoted here-document
+      "cat <<E\nit's `git add -A`\nE",
+    ]) expect(whole(cmd)).toEqual(["add-all"]);
+  });
+
+  test("calls that differ in their folder alone are both kept", () => {
+    expect(gitSweeps("git -C $'sub' add -A").map((s) => s.dir)).toEqual(["$sub", "sub"]);
+  });
+
+  test("a command nested past the stack is still read as written", () => {
+    expect(whole(`git add -A; echo ${'"$('.repeat(200_000)}`)).toEqual(["add-all"]);
+  });
+
   test("one call read twice counts once, and calls written twice stay two", () => {
     expect(kinds("git add -A; git add -A")).toEqual(["add-all", "add-all"]);
     expect(gitSweeps("git add -A # x").map((s) => s.paths)).toEqual([["#", "x"], undefined]); // as written, then as bash reads it
