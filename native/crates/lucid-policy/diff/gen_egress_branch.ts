@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildRefusal, decideEgress, defaultDecide, egressBlockAudit, hostFromAbsoluteUri, normalizeHost, parseDnsQuestion, type DecideFn, type ProxyEvent } from "../../../../harness/runs/egress_proxy.ts";
+import { buildRefusal, decideEgress, defaultDecide, egressBlockAudit, holdDenied, hostFromAbsoluteUri, normalizeHost, parseDnsQuestion, type DecideFn, type ProxyEvent } from "../../../../harness/runs/egress_proxy.ts";
 import { egressDecide, loadEgress, type EgressStore } from "../../../../desktop/egress_policy.ts";
 import { loadWhitelist, type WhitelistStore } from "../../../../desktop/network_whitelist.ts";
 
@@ -171,12 +171,13 @@ const OUTCOMES = [
   "deny|unparseable-host|fail-closed", "deny|decision-error|fail-closed",
 ];
 
-/** `defaultDecide` of egress_proxy.ts with the lists handed in: the same URL goes to the same `egressDecide`. */
+/** `defaultDecide` of egress_proxy.ts with the lists handed in: the same URL goes to the same `egressDecide`, and an
+ *  allow is held to the organization's denied addresses. */
 function brain(whitelist: WhitelistStore, egress: EgressStore, managed: object | null): DecideFn {
   return (host) => {
     const url = host.includes(":") && !host.startsWith("[") ? `https://[${host}]/` : `https://${host}/`;
     const d = egressDecide({ url, whitelist, egress, managed: managed ?? undefined });
-    return { verdict: d.verdict, via: d.via };
+    return holdDenied({ verdict: d.verdict, via: d.via }, managed ?? undefined);
   };
 }
 
