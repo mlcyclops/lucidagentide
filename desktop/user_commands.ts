@@ -53,7 +53,7 @@ export interface CommandCreateResult {
 
 // Metadata-only telemetry (name/mode/reason) — NEVER the command body. Best-effort: a write failure never
 // affects command creation. Same append-only NDJSON sink the skill-activation telemetry uses.
-function emitCommandEvent(event: "command_created" | "command_rejected", fields: Record<string, unknown>): void {
+export function emitCommandEvent(event: "command_created" | "command_rejected", fields: Record<string, unknown>): void {
   try {
     new Telemetry({ runId: Snowflake.next(), sessionId: "gui", sink: EVENTS_LOG_PATH }).emit(event, fields);
   } catch {

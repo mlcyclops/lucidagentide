@@ -17,10 +17,11 @@
 //   deny        → block this call (no persistence).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
-import { DEFAULT_POSTURE, type EgressPosture, isIpv4, loadWhitelist, matchIp, whitelistMatch, type WhitelistContext, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
+import { managedConfig, type ManagedEgressPolicy, NO_MATCH, readableEgress } from "./managed_config.ts";
+import { DEFAULT_POSTURE, type EgressPosture, ipv4ToInt, isIpv4, loadWhitelist, matchIp, whitelistMatch, type WhitelistContext, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
 
@@ -115,6 +116,55 @@ export function clampEgress(store: EgressStore, managed?: ManagedEgressPolicy): 
   // A restrictive allow-list or an explicit disable both kill allow-all (tighten only).
   const danger = managed.disableDangerMode || allowWhitelist ? false : store.dangerMode ?? false;
   return { dangerMode: danger, allowHosts: [...new Set(allow)], alwaysAskHosts: [...ask] };
+}
+
+/** The address rule of the organization's `deniedHosts`, for what a name resolves to. An entry that is an address
+ *  (any spelling a URL accepts) or a block (`base/bits`) is covered; an IPv4 entry also covers the `::ffff:` and
+ *  `64:ff9b::` forms of its addresses. A name adds no address rule. An entry is a URL only when it starts with
+ *  `scheme://`, and only a web scheme is readable. With any address or block in the list the unspecified addresses
+ *  are denied too (dialing them reaches this machine). Undefined when no entry is an address, null when the list
+ *  cannot be read (a wrong type, or an entry that is neither a name, an address nor a block). The returned check
+ *  counts text that is not an address as denied. Pure. */
+export function deniedAddresses(managed: ManagedEgressPolicy | undefined): ((address: string) => boolean) | null | undefined {
+  const list = new BlockList();
+  let some = false;
+  try {
+    for (const raw of readableEgress(managed)?.deniedHosts ?? []) {
+      if (raw === NO_MATCH) return null;
+      const t = raw.trim().replace(/^\*?\./, "");
+      const web = /^(?:https?|wss?):/i.test(t);
+      // another scheme; a dotted name or `localhost` before `://` is a host with an empty port, not a scheme
+      if (!web && /^(?!localhost:)[a-z][a-z0-9+-]*:\/\//i.test(t)) return null;
+      const cut = web ? -1 : t.indexOf("/");
+      const base = cut < 0 ? t : t.slice(0, cut);
+      const v6 = /^[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*$/i.test(base);
+      const host = new URL(web ? t : `http://${v6 ? `[${base}]` : base}`).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+      const v = isIP(host);
+      if (!v) {
+        if (!/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(host)) return null;
+        continue;
+      }
+      const bits = cut < 0 ? (v === 4 ? "32" : "128") : t.slice(cut + 1);
+      if (!/^\d{1,3}$/.test(bits) || (v === 4 && cut >= 0 && ipv4ToInt(base) === null)) return null;
+      const ip = v === 4 && cut >= 0 ? base.split(".").map(Number).join(".") : host;
+      list.addSubnet(ip, Number(bits), v === 4 ? "ipv4" : "ipv6"); // throws when the prefix is too long
+      if (v === 4) list.addSubnet(`64:ff9b::${ip}`, 96 + Number(bits), "ipv6");
+      // `::ffff:a.b.c.d` is that IPv4 address
+      else if (host.startsWith("::ffff:") && Number(bits) >= 96) list.addSubnet(`64:ff9b::${host.slice(7)}`, Number(bits), "ipv6");
+      some = true;
+    }
+  } catch {
+    return null;
+  }
+  if (!some) return undefined;
+  list.addAddress("0.0.0.0", "ipv4"); // and `::ffff:0.0.0.0`
+  list.addAddress("::", "ipv6");
+  list.addAddress("64:ff9b::", "ipv6");
+  return (address) => {
+    const a = address.split("%")[0]!; // without a zone
+    const v = isIP(a);
+    return !v || list.check(a, v === 4 ? "ipv4" : "ipv6");
+  };
 }
 
 // ── thin persistence (machine-level, like settings) ─────────────────────────────────────────────────

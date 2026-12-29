@@ -3,12 +3,14 @@
 
 //! How a terminal client finds a running engine (port of `desktop/engine_discovery.ts`, ADR-0419,
 //! ADR-0503): the engine publishes one file per launch, and a client PROVES the engine behind it
-//! with the nonce handshake. Fail-closed: any parse, read, ownership or health problem is "no
+//! with the nonce handshake. The files of every engine lie in `~/.lucid-engine/<key>/`, one folder
+//! per data folder (ADR-R014). Fail-closed: any parse, read, ownership or health problem is "no
 //! engine". The one exception points the other way: a process check that cannot answer says ALIVE,
 //! so a running engine's file is never pruned.
 //!
 //! `lucid-shell/src/engine/discovery.rs` holds an earlier port of the reading half.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -17,12 +19,14 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use serde_json::Value;
 use serde_json::value::RawValue;
+use sha2::{Digest as _, Sha256};
 
 #[cfg(unix)]
 use crate::proc::run_bounded;
@@ -106,11 +110,161 @@ impl fmt::Debug for EngineDiscovery {
     }
 }
 
-/// The install's data folder (`LUCID_DATA_ROOT`) when set, else `<home>/.omp`.
-pub fn discovery_dir(data_root: Option<&str>, home: &Path) -> PathBuf {
+/// The engine's data folder (`engineDataDir`): `LUCID_DATA_ROOT` when set, else `<home>/.omp`. It
+/// tells one of the user's engines from another. Its token files lie in its folder of
+/// [`engine_files_dir`].
+pub fn data_dir(data_root: Option<&str>, home: &Path) -> PathBuf {
     data_root
         .filter(|s| !s.is_empty())
         .map_or_else(|| home.join(".omp"), PathBuf::from)
+}
+
+/// The folder of every engine's token files (ADR-R014). Directly in the home folder: a sandbox
+/// mounts that one, so no folder on the way can be renamed from inside.
+pub fn engine_files_dir(home: &Path) -> PathBuf {
+    home.join(".lucid-engine")
+}
+
+/// `error` with the folder it is about.
+fn cannot_make(dir: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!("cannot make {}: {error}", dir.display()),
+    )
+}
+
+/// Make the folder `dir` with mode 0700 on Unix, and what is missing above it.
+fn make_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Make [`engine_files_dir`] (0700) when it is not there, for the engine that writes in it and for a
+/// sandbox that covers it: an absent folder cannot be covered. `Ok(None)` when there is no home
+/// folder to hold it.
+///
+/// # Errors
+/// Naming the folder: it cannot be made, or a link or a file has its name.
+pub fn make_engine_files_dir(home: &Path) -> io::Result<Option<PathBuf>> {
+    if !home.exists() {
+        return Ok(None);
+    }
+    let dir = engine_files_dir(home);
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(&dir) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(cannot_make(&dir, &e)),
+        _ => {}
+    }
+    if !fs::symlink_metadata(&dir)
+        .map_err(|e| cannot_make(&dir, &e))?
+        .is_dir()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            format!("{} is not a folder; remove it", dir.display()),
+        ));
+    }
+    Ok(Some(dir))
+}
+
+/// The name of a data folder in [`engine_files_dir`] (`dataDirKey`): 16 hex digits of the SHA-256
+/// of its real path, in lower case where the file system ignores case. `platform` is `linux`,
+/// `darwin` or `win32`.
+pub fn data_dir_key(real_dir: &str, platform: &str) -> String {
+    let path = if platform == "win32" {
+        Cow::from(real_dir.replace('\\', "/"))
+    } else {
+        Cow::from(real_dir)
+    };
+    let path = path.trim_end_matches('/');
+    let digest = if matches!(platform, "win32" | "darwin") {
+        Sha256::digest(path.to_lowercase())
+    } else {
+        Sha256::digest(path)
+    };
+    let mut head = [0; 8];
+    head.copy_from_slice(&digest[..8]);
+    format!("{:016x}", u64::from_be_bytes(head))
+}
+
+/// Windows' canonical form without its `\\?\` prefix, as Node's `realpathSync.native` gives it.
+fn without_verbatim(real: &str) -> Cow<'_, str> {
+    match real.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => real.strip_prefix(r"\\?\").unwrap_or(real).into(),
+    }
+}
+
+/// Where the token files of the engines on this data folder lie (`discoveryDir`): the folder in
+/// [`engine_files_dir`] named by the real path of [`data_dir`], or by the path as given when the
+/// data folder is not there.
+pub fn discovery_dir(data_root: Option<&str>, home: &Path) -> PathBuf {
+    let data = data_dir(data_root, home);
+    let real = fs::canonicalize(&data);
+    let real = real.as_deref().unwrap_or(&data).to_string_lossy();
+    let platform = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    engine_files_dir(home).join(data_dir_key(&without_verbatim(&real), platform))
+}
+
+/// `write` once more when a folder it made is gone under it: an engine that ends removes its empty
+/// key folder.
+fn again_if_gone<T>(mut write: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    match write() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => write(),
+        done => done,
+    }
+}
+
+/// Make a file of a new name in `dir` and remove it.
+fn prove_writable(dir: &Path) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let probe = dir.join(format!(".probe-{}-{n}", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(_) => return fs::remove_file(probe),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// [`discovery_dir`] for the one who is about to start an engine or is one: makes the data folder
+/// and the home folder when they are missing, [`make_engine_files_dir`] and the key folder (0700),
+/// and proves that a file can be made in it. A data folder that cannot be made is no error here, as
+/// in `dev.ts`: the engine is started and ends by its own error.
+///
+/// # Errors
+/// Naming the folder: the home folder, [`engine_files_dir`] or the key folder cannot be made or
+/// written in. An empty `home` names none.
+pub fn prepare_discovery_dir(data_root: Option<&str>, home: &Path) -> io::Result<PathBuf> {
+    let _ = fs::create_dir_all(data_dir(data_root, home));
+    fs::create_dir_all(home).map_err(|e| cannot_make(home, &e))?;
+    if make_engine_files_dir(home)?.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "there is no home folder",
+        ));
+    }
+    let dir = discovery_dir(data_root, home);
+    again_if_gone(|| make_private_dir(&dir).and_then(|()| prove_writable(&dir)))
+        .map_err(|e| io::Error::new(e.kind(), format!("cannot write in {}: {e}", dir.display())))?;
+    Ok(dir)
 }
 
 /// One token file per bound port.
@@ -215,14 +369,20 @@ fn make_parent(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Write the token file, mode 0600, through a temp file and a rename.
+/// Write the token file, mode 0600, through a temp file and a rename. A missing folder is made,
+/// 0700 on Unix (ADR-R014).
 ///
 /// # Errors
 /// Any I/O error creating the folder, writing or renaming; no temp file is left.
 pub fn write_discovery(path: &Path, d: &EngineDiscovery) -> io::Result<()> {
-    make_parent(path)?;
     let body = to_json(&d.record, Some(&d.token));
-    fsio::replace_file(path, body.as_bytes(), |_| Ok(()))
+    again_if_gone(|| {
+        match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => make_private_dir(dir)?,
+            _ => {}
+        }
+        fsio::replace_file(path, body.as_bytes(), |_| Ok(()))
+    })
 }
 
 /// Write the nonce-only record. `gid` None: 0600, owner only. A gid: the temp file is given to that

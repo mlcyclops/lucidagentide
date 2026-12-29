@@ -38,8 +38,32 @@ impl Scratch {
         Self(ws)
     }
 
+    /// macOS can go on resolving a name that the link and unlink of the other process removed, though no folder lists
+    /// it: both moves then find the new name taken, for good. Renaming the file away and back makes it forget. A name
+    /// that a folder does list is left alone, so two copies stay two.
+    fn forget_removed_name(&self) {
+        let (active, archived) = (self.0.join(ACTIVE), self.0.join(ARCHIVED));
+        if !cfg!(target_os = "macos") || !active.exists() || !archived.exists() {
+            return;
+        }
+        let listed = |path: &Path| {
+            let entries = fs::read_dir(path.parent().expect("shelf")).expect("listed");
+            entries.flatten().any(|entry| entry.file_name() == NAME)
+        };
+        let there = match (listed(&active), listed(&archived)) {
+            (true, false) => active,
+            (false, true) => archived,
+            _ => return,
+        };
+        let aside = there.with_extension("aside");
+        if fs::rename(&there, &aside).is_ok() {
+            fs::rename(&aside, &there).expect("back");
+        }
+    }
+
     /// Exactly one name, whole, and nothing left beside it. A move that stopped half way counts as one.
     fn assert_kept(&self) {
+        self.forget_removed_name();
         if two_names(&self.0.join(ACTIVE), &self.0.join(ARCHIVED)) {
             fs::remove_file(self.0.join(ACTIVE)).expect("second name");
         }
@@ -183,9 +207,16 @@ fn against(peer: &str) {
     let (active, archived) = (s.0.join(ACTIVE), s.0.join(ARCHIVED));
     let mut trace = Trace::new(&active, &archived);
     let mut lost = None;
+    // Rounds in a row with no move: a name macOS has not forgotten stops both processes for good.
+    let mut stalled = 0;
     for round in 0..ROUNDS {
-        moved += u32::from(trace.note("archive", &store.archive_report(ACTIVE)));
-        moved += u32::from(trace.note("restore", &store.restore_report(ARCHIVED)));
+        let away = trace.note("archive", &store.archive_report(ACTIVE));
+        let back = trace.note("restore", &store.restore_report(ARCHIVED));
+        moved += u32::from(away) + u32::from(back);
+        stalled = if away || back { 0 } else { stalled + 1 };
+        if stalled % 100 == 99 {
+            s.forget_removed_name();
+        }
         lost = trace.lost();
         if lost.is_some() {
             break;
