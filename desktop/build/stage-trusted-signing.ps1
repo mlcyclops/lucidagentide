@@ -1,8 +1,9 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 
-# desktop/build/stage-trusted-signing.ps1 - P-RELEASE.6 (ADR-0447). Runs on a windows-latest runner BEFORE
-# electron-builder, only when Azure Artifact Signing is switched on.
+# desktop/build/stage-trusted-signing.ps1 - P-RELEASE.6 (ADR-0447). Runs on the release-windows machine BEFORE
+# electron-builder, only when Azure Artifact Signing is switched on. Every run stages the tools afresh, so
+# each build signs with files whose hash it has just checked.
 #
 # Why: electron-builder signs four files at once, and each Invoke-TrustedSigning (TrustedSigning 0.4.1)
 # installs its two NuGet dependencies on first use: NugetInstall.psm1 Install-NugetPackage runs
@@ -29,7 +30,6 @@ $root = Join-Path $env:LOCALAPPDATA "TrustedSigning"
 foreach ($p in $packages) {
   $versions = Join-Path $root $p.Name
   $install = Join-Path $versions "$($p.Name).$($p.Version)"
-  if (Test-Path -LiteralPath (Join-Path $install $p.Probe)) { Write-Host "already staged: $($p.Name) $($p.Version)"; continue }
 
   $id = $p.Name.ToLowerInvariant()
   $url = "https://api.nuget.org/v3-flatcontainer/$id/$($p.Version)/$id.$($p.Version).nupkg"

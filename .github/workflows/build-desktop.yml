@@ -6,6 +6,66 @@
 # Ubuntu for the AppImage. All bundle the repo
 # into the app (extraResources) per desktop/package.json.
 #
+# THE BUILD MACHINES (self-hosted). They hold the signing secrets while a job runs, so they are not the
+# machines that run pull request jobs. Register each with the labels `self-hosted` and its release label
+# only, without the default OS and arch labels, so no other job lands on it. A run queues until a machine
+# with its label is online, and GitHub cancels a job that has waited 24 hours. All four must exist: the jobs
+# after `build` need every row of it (see release-linux-arm64).
+#
+# Every machine:
+#   - GitHub Actions runner 2.327.1 or newer (the actions here run on node24).
+#   - git, bash, curl, tar.
+#   - Node.js 22.12 or newer as `node` (version stamp, electron-builder).
+#   - gh, the GitHub CLI (test build version stamp, "Latest" mark, cask pin, rolling release).
+#   - Rust stable through rustup, `cargo` on PATH (lucid-holder is built from source).
+#   - Bun is NOT needed: setup-bundled-bun installs the pinned version (it unpacks with `unzip` on Linux
+#     and macOS).
+#   - Outbound HTTPS to github.com and its release downloads, registry.npmjs.org, index.crates.io,
+#     static.crates.io, huggingface.co, and GitHub's artifact storage.
+#   - About 30 GB free disk (estimate).
+#
+# release-linux (also runs the three release jobs):
+#   - Ubuntu 24.04 x64. Not 26.04: its tmpfs /tmp fails rpm packaging (ADR-0459).
+#   - build-essential (compiler, linker, binutils), xz-utils, unzip, dpkg, sha256sum, sed.
+#   - Passwordless sudo for apt-get (the job installs `rpm`, which brings rpmbuild).
+#   - fpm, the AppImage tools and Electron are downloaded by electron-builder; nothing to install.
+#
+# release-linux-arm64:
+#   - The same on Ubuntu 24.04 arm64. It builds the AppImage only.
+#   - No such machine exists. Without it this job waits 24 hours and is cancelled, and then the "Latest"
+#     mark, the Homebrew cask pin and the rolling release are all skipped. The cheapest way to have one is
+#     an Ubuntu arm64 virtual machine on an Apple silicon Mac.
+#   - To build this row on release-linux instead, the build scripts would have to
+#     cross-build: a linker for aarch64 and `rustup target add aarch64-unknown-linux-gnu` for lucid-holder;
+#     `--target=bun-linux-arm64` for compile-lucid and compile-engine; RUNTIME_ARCH and WHISPER_ARCH=arm64
+#     and copy-natives `--arch=arm64`; the linux-arm64 addon packages installed from bun.lock and packed in
+#     place of the x64 ones (what stage-mac-arch.ts does for macOS); and qemu-user so the air-gap smoke test
+#     can still run the packed binaries. None of that exists today.
+#
+# release-macos:
+#   - Apple silicon, macOS 26 (what the hosted image was) with Xcode 26 selected (swiftc, codesign, lipo,
+#     pkgbuild, productbuild, notarytool), and Rosetta 2.
+#   - cmake (whisper.cpp is built from source).
+#   - rustup targets aarch64-apple-darwin and x86_64-apple-darwin (the job adds them if missing).
+#   - No sudo.
+#
+# release-windows:
+#   - Windows Server 2025 x64 (what the hosted image was).
+#   - The runner runs as an administrator, elevated: the Program Files boot gate writes under
+#     C:\Program Files, and electron-builder unpacks tools that contain symlinks.
+#   - Git for Windows (its bash first on PATH), PowerShell 7 as `pwsh`, Windows PowerShell 5.1.
+#   - Visual Studio Build Tools (2022 or newer) with the C++ workload and a Windows SDK; the
+#     x86_64-pc-windows-msvc Rust toolchain.
+#   - Long paths enabled (Windows policy and `git config --system core.longpaths true`).
+#   - .NET Framework 4.8 and VBScript (WiX builds and validates the .msi); .NET 8 runtime (the Azure
+#     signing library).
+#   - For signing, outbound HTTPS also to powershellgallery.com (the TrustedSigning module), api.nuget.org,
+#     login.microsoftonline.com, eus.codesigning.azure.net and timestamp.acs.microsoft.com.
+#   - NSIS, WiX, makeappx and signtool are downloaded during the build; nothing to install. The
+#     TrustedSigning module stays in the runner account's profile; its tools are staged afresh by every
+#     build.
+#   - One runner on the machine: builds share the signing tools folder and the Program Files test folder.
+#
 # (macOS ships .zip, not .dmg: the default DMG layout drives a Finder/AppleScript
 #  background pass that is fragile on headless Apple-Silicon runners. The .zip is a
 #  complete, auto-updatable app bundle — see desktop/README.md.)
@@ -13,13 +73,14 @@
 # Triggers:
 #   - Manual:  Actions -> "Build desktop installers" -> Run workflow.
 #   - On tag:  push a tag like v0.1.0 and the installers are attached to the
-#              GitHub Release for that tag.
+#              GitHub Release for that tag. A stable release is marked "Latest" once every build is done.
 #
 # Output: downloadable artifacts on every run; release assets on tag builds.
 # Windows bytes are Authenticode-signed by TECHLEAD 187 LLC through Azure Artifact Signing
 # (P-RELEASE.6, ADR-0447; desktop/SIGNING.md). A RELEASE run (tag push, publish_latest, beta_release)
 # FAILS if the Windows signer is not configured (P-RELEASE.7, ADR-0450); a plain test dispatch may build
-# unsigned. macOS is not signed or notarized (no Apple certificate yet).
+# unsigned. macOS is not signed or notarized (no Apple certificate yet). Azure is reached with a client
+# secret, not OIDC.
 
 name: Build desktop installers
 
@@ -52,17 +113,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: [self-hosted, release-macos]
             label: macOS (.zip, arm64+x64)
             script: dist:mac
-          - os: windows-latest
+          - os: [self-hosted, release-windows]
             label: Windows (NSIS + portable + MSI + AppX, x64)
             script: dist:win
-          # ADR-0459: pinned. ubuntu-latest moved to 26.04, whose 7.9 GB tmpfs /tmp fails rpm packaging.
-          - os: ubuntu-24.04
+          # ADR-0459: Ubuntu 24.04, not 26.04, whose 7.9 GB tmpfs /tmp fails rpm packaging.
+          - os: [self-hosted, release-linux]
             label: Linux (AppImage + deb + rpm, x64)
             script: dist:linux
-          # P-ARM64.B: GitHub's native arm64 Linux runner, so no cross-build and no QEMU. Everything
+          # P-ARM64.B: a native arm64 Linux machine, so no cross-build and no QEMU (the header says what a
+          # cross-build on x64 would take). Everything
           # downstream is already arch-keyed: fetch-runtimes.ts resolves each spec by `platform` +
           # process.arch, runtime.ts bundled() looks for `bun-${platform}-${arch}`, and airgap-smoke.ts
           # asserts `python-${PLAT}-${ARCH}`, `bun-${PLAT}-${ARCH}` and `pi_natives.${PLAT}-${ARCH}*.node`.
@@ -84,12 +146,20 @@ jobs:
           # So arm64 ships the target that demonstrably works. arm64 deb/rpm needs either USE_SYSTEM_FPM
           # with a gem-installed fpm, or a newer electron-builder. NEITHER is verified here, so it stays
           # a named follow-up rather than a guess baked into a release.
-          - os: ubuntu-24.04-arm
+          - os: [self-hosted, release-linux-arm64]
             label: Linux (AppImage, arm64)
             script: dist:linux:arm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The machine stays between runs: keep temporary files (the whisper.cpp source build among them) in the
+      # runner's own temp folder, which it empties for every job.
+      - name: Temporary files in the runner's temp folder (macOS)
+        if: runner.os == 'macOS'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: ./.github/actions/setup-bundled-bun
 
@@ -176,7 +246,7 @@ jobs:
           echo "build version = $V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      # electron-builder's deb/rpm targets shell out to fpm; building an .rpm on the Ubuntu runner needs
+      # electron-builder's deb/rpm targets shell out to fpm; building an .rpm on Ubuntu needs
       # the `rpm` toolchain (rpmbuild), which isn't installed by default. (.deb needs only fpm + dpkg,
       # already present.) No-op on macOS/Windows.
       - name: Install rpm tooling (Linux)
@@ -184,12 +254,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm
 
       # macOS builds whisper.cpp from source (upstream publishes no prebuilt server binary, only an
-      # xcframework), so the runner needs cmake. GitHub's macOS image ships it; make it explicit + resilient
-      # so an image change can't silently drop the bundled offline-STT binary. Win/Linux fetch a pinned,
+      # xcframework), so the machine needs cmake. Fail here, before the build, when it is missing: the job
+      # does not install software on a machine that stays. Win/Linux fetch a pinned,
       # SHA-256-verified prebuilt release instead (no toolchain needed) - see desktop/build/fetch-whisper.ts.
       - name: Ensure cmake (macOS, for the whisper.cpp source build)
         if: runner.os == 'macOS'
-        run: cmake --version || brew install cmake
+        run: cmake --version
 
       # #614 (ADR-0569): this one job packages BOTH mac apps, and it runs on an arm64 runner. dist:mac's
       # stage-mac step (desktop/build/stage-mac-arch.ts) builds lucid-holder once per arch with
@@ -330,8 +400,8 @@ jobs:
         run: bun run build/release-identity-gate.ts --flavor agent
         working-directory: desktop
 
-      # Name carries the ARCH, not just the OS. `runner.os` is "Linux" for BOTH ubuntu-latest and
-      # ubuntu-24.04-arm, so the two Linux legs uploaded artifacts with the SAME name, and v7 permits
+      # Name carries the ARCH, not just the OS. `runner.os` is "Linux" for BOTH the x64 and the arm64
+      # Linux legs, so they uploaded artifacts with the SAME name, and v7 permits
       # that rather than erroring: run 35178241843 ended up with two `LucidAgentIDE-Linux` artifacts
       # (693 MB arm64, 1.94 GB x64). Nothing is lost, because the FILES inside are arch-named, but the
       # artifacts become unaddressable: `gh run download --pattern '*arm64*'` matches neither, and a
@@ -373,7 +443,8 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.stamp.outputs.version) }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ (inputs.beta_release || contains(github.ref_name, '-')) && 'true' || 'false' }}
-          make_latest: ${{ (inputs.beta_release || contains(github.ref_name, '-')) && 'false' || 'true' }}
+          # Never here: builds finish at different times. `mark-latest` does it for a stable tag.
+          make_latest: "false"
           # Installers + the electron-updater feed (latest*.yml + .blockmap) so
           # in-app auto-update can find new versions.
           files: |
@@ -390,6 +461,21 @@ jobs:
             desktop/release/*.blockmap
             desktop/release/latest*.yml
 
+  # /releases/latest must not serve a release that still lacks a platform's installers or update feed, so a
+  # stable tag's release is marked "Latest" here, once every build has attached its files. A beta never is.
+  mark-latest:
+    name: Mark the stable release as Latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: [self-hosted, release-linux]
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the tag's release as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest
+
   # Homebrew ships from THIS repo's Casks/lucidagentide.rb (the repo doubles as the tap:
   # `brew tap mlcyclops/lucid https://github.com/mlcyclops/lucidagentide`). The cask is PINNED
   # per release (version + per-arch sha256) because the in-app updater cannot install updates
@@ -404,15 +490,14 @@ jobs:
   # rolling "latest" release, which tag builds never refresh, so `brew install` served a
   # weeks-old build - see ADR-0258).
   # Stable tags only: a beta tag (`v2.3.0-beta.1`) must not move every `brew upgrade` user onto the beta.
-  # Token: a PR pushed with the workflow's own GITHUB_TOKEN gets NO CI runs (GitHub never triggers
-  # workflows from that token), so it cannot satisfy the required checks and needs an admin merge.
-  # Add a fine-grained PAT (contents + pull-requests: write) as the CASK_PR_TOKEN secret and the
-  # PR gets CI like any other and merges normally; without it the job still opens the PR and says so.
+  # CI on the pin PR starts when a person puts the label ci-batch on it, as on any PR.
+  # Token: the CASK_PR_TOKEN secret (fine-grained PAT, contents + pull-requests: write) when it is set, else
+  # the workflow's own GITHUB_TOKEN.
   update-cask:
     name: Pin the Homebrew cask to this release
     needs: build
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, release-linux]
     permissions:
       contents: write
       pull-requests: write
@@ -425,7 +510,6 @@ jobs:
       - name: Rewrite Casks/lucidagentide.rb from the release assets and open the pin PR
         env:
           GH_TOKEN: ${{ secrets.CASK_PR_TOKEN || github.token }}
-          HAS_PAT: ${{ secrets.CASK_PR_TOKEN != '' }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
@@ -441,8 +525,8 @@ jobs:
             d=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
                   --jq ".assets[] | select(.name==\"$1\") | .digest" | sed 's/^sha256://')
             if [ -z "$d" ]; then
-              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$1" --output "/tmp/$1"
-              d=$(sha256sum "/tmp/$1" | cut -d' ' -f1)
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$1" --output "$RUNNER_TEMP/$1"
+              d=$(sha256sum "$RUNNER_TEMP/$1" | cut -d' ' -f1)
             fi
             [ -n "$d" ] || { echo "::error::no sha256 for release asset $1"; exit 1; }
             echo "$d"
@@ -474,14 +558,9 @@ jobs:
           if [ -n "$EXISTING" ]; then
             echo "pin PR already open: #${EXISTING}"; exit 0
           fi
-          if [ "$HAS_PAT" = "true" ]; then
-            NOTE="Opened with CASK_PR_TOKEN, so CI runs on it; merge when green."
-          else
-            NOTE="Opened with the workflow's GITHUB_TOKEN, which never triggers CI, so the required checks will not appear: merge with \`gh pr merge --admin --merge\`, or add a CASK_PR_TOKEN secret (fine-grained PAT, contents + pull-requests: write) so future pin PRs get CI."
-          fi
           gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$BRANCH" \
             --title "chore(brew): pin cask to ${TAG}" \
-            --body "Automated by the update-cask job of build-desktop.yml for the ${TAG} release: version ${V}, per-arch sha256 from the release assets' API digests. ${NOTE}"
+            --body "Automated by the update-cask job of build-desktop.yml for the ${TAG} release: version ${V}, per-arch sha256 from the release assets' API digests. Add the label ci-batch to run CI, then merge when green."
 
   # Rolling "latest" release — every successful build (both platforms) publishes the newest
   # installers to a single `latest`-tagged release, so the README download buttons
@@ -497,10 +576,15 @@ jobs:
     # Double-gated: the toggle must be ON *and* the run must be from the default branch, so a test build
     # off a feature branch can never reach existing users even if the toggle is flipped by mistake.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_latest && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, release-linux]
     permissions:
       contents: write
     steps:
+      # This job checks nothing out, so on a machine that stays `dist` still holds the last run's files,
+      # and every file in it is published.
+      - name: Empty the download folder
+        run: rm -rf dist
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v8 # must match upload-artifact's major (artifact format)
         with:

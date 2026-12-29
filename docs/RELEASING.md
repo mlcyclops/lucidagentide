@@ -23,10 +23,13 @@ prices.
      `tools/readme_images.test.ts` `CURRENT_RELEASE` (its test requires "vX.Y.Z is the current stable release").
    - `PROGRESS.md`: the release-cut entry.
    - Publish the phone page (tools/remote-pwa/README.md says how) before the desktop release.
-3. PR, green CI, merge. Tag the merge commit: `git tag -a vX.Y.Z <sha> -m "LUCID vX.Y.Z (stable)"`, push the tag.
-4. When the tag's "Build desktop installers" run is green: merge the `chore/cask-vX.Y.Z` Homebrew pin PR, then run
-   the workflow with `publish_latest` so installed apps see the update:
-   `gh workflow run build-desktop.yml --ref master -f publish_latest=true`.
+3. PR, label `ci-batch`, green CI, merge. Tag the merge commit:
+   `git tag -a vX.Y.Z <sha> -m "LUCID vX.Y.Z (stable)"`, push the tag. The build runs on the four release machines
+   named at the top of `.github/workflows/build-desktop.yml`; all of them must be online. Each build attaches its
+   installers as it finishes, and the release is marked "Latest" only when every build is done.
+4. When the tag's "Build desktop installers" run is green: add the label `ci-batch` to the `chore/cask-vX.Y.Z`
+   Homebrew pin PR and merge it when green, then run the workflow with `publish_latest` so installed apps see the
+   update: `gh workflow run build-desktop.yml --ref master -f publish_latest=true`.
 
 ## 2. lucid-agents.com and the store (TechLead187/lucidagentIDEaddon, `main`)
 

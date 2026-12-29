@@ -178,8 +178,8 @@ bun run dist:win       # → release/LucidAgentIDE-<ver>-Setup.exe (+ portable.e
 > shell): electron-builder extracts a signing toolchain that contains symlinks,
 > which Windows blocks for unprivileged processes (`A required privilege is not
 > held by the client`). The packaged app itself (`release/win-unpacked/`) builds
-> fine without it — only the final `Setup.exe` step needs the privilege. The CI
-> `windows-latest` runner has it, so the workflow is the friction-free path.
+> fine without it; only the final `Setup.exe` step needs the privilege. The
+> release machine's runner is elevated, so the workflow is the friction-free path.
 
 ### Build capabilities (which posture-changing features a build carries)
 

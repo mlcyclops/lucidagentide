@@ -9,8 +9,10 @@
 // the gate that closes that hole: where to stage the install, how to deny ourselves write on it (the
 // standard-user Program Files posture - CI runners are admins, so an explicit deny ACE is what
 // reproduces the constraint), which files must exist before a boot attempt means anything, and how to
-// undo the hardening so cleanup works. All IO lives in desktop/build/pf-boot-smoke.ts.
+// undo the hardening so cleanup works. The IO lives in desktop/build/pf-boot-smoke.ts, except clearStage,
+// which is here so the test can run it on a real tree.
 
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { engineExeName } from "./engine_launch.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
@@ -72,6 +74,14 @@ export function hardenPlan(root: string, user: string, platform: NodeJS.Platform
 export function restorePlan(root: string, user: string, platform: NodeJS.Platform): string[][] {
   if (platform === "win32") return [[system32Exe("icacls.exe"), root, "/remove:d", user, "/T", "/C", "/Q"]];
   return [["chmod", "-R", "u+w", root]];
+}
+
+/** Delete a stage that a previous run left. A run that was killed, or that failed inside the gate, leaves the
+ *  write-deny on it, and the delete fails until that is lifted. */
+export function clearStage(root: string, user: string, platform: NodeJS.Platform): void {
+  if (!existsSync(root)) return;
+  for (const cmd of restorePlan(root, user, platform)) Bun.spawnSync(cmd, { stdout: "ignore", stderr: "ignore" });
+  rmSync(root, { recursive: true, force: true });
 }
 
 /** Classify the boot outcome into one legible verdict line. */
