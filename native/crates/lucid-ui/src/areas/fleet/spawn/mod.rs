@@ -6,7 +6,6 @@
 //! `/api/fleet/spawn` with the body the bridge's `fleetSpawn` sends. Refusals (headroom, clone,
 //! worktree) are the engine's words, shown verbatim.
 
-mod git_url;
 mod models;
 mod repo_picker;
 
@@ -24,8 +23,10 @@ use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
 use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
 use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
-use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
+use lucid_base::git_url::{
+    GitRemote, GitScheme, git_auth_hint, parse_git_remote, provider_label, token_host, web_host,
+};
 use models::start_model;
 pub(crate) use models::{ModelOption, fleet_model_options};
 use repo_picker::{Pick, RepoPicker, keep_newest};
@@ -51,13 +52,12 @@ const BAD_URL_ERR: &str =
 const NO_FOLDER_ERR: &str = "Pick the folder the agent works in, or paste a repo URL to clone.";
 const SLOW_NOTE: &str = "Taking longer than usual. If this folder lives under OneDrive, open it in Explorer once (cloud placeholders can stall the engine while they hydrate); the engine window may name the holdup.";
 const REFUSED: &str = "The engine refused the agent.";
-/// Shown when `/api/vault/list` says the engine vault cannot store a token (`vaultAvailable()`).
-const NO_VAULT: &str = "This build cannot store tokens - it will be used for this clone only";
+/// Under the token field: the window stores no git token.
+const TOKEN_NOTE: &str = "Used for this clone only, not saved.";
 
-/// A spawn asked for: the vault put to send first (Remember ticked), then the spawn body.
+/// A spawn asked for: its body.
 #[derive(Default)]
 struct Pending {
-    put: Option<String>,
     spawn: String,
     cloning: bool,
 }
@@ -92,22 +92,9 @@ enum Models {
     NoneAllowed,
 }
 
-/// The engine vault, read on open.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Vault {
-    /// `/api/vault/list` not answered yet.
-    #[default]
-    Loading,
-    /// The vault cannot store a token.
-    Off,
-    /// The vault can store one; whether Remember is ticked.
-    On(bool),
-}
-
 const NO_POLICY: &str = "The lockdown setting could not be read. LUCID will try again.";
 const NONE_ALLOWED: &str = "No allowed model. Check your providers and CUI lockdown.";
 const LOADING: &str = "Loading the model list";
-const VAULT_LOADING: &str = "Checking whether this machine can store the token\u{2026}";
 
 /// A focus move asked for the next frame (focus moves into the form and returns on close).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,10 +120,6 @@ struct Inbox {
     config_old: bool,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
-    /// `/api/vault/list` answered: whether the engine vault can store a token.
-    vault: Option<bool>,
-    /// The vault put answered: "" when stored, else the warning to lead a refusal with.
-    saved: Option<String>,
 }
 
 impl fmt::Debug for Inbox {
@@ -158,7 +141,7 @@ pub(crate) struct SpawnForm {
     cwd: String,
     repo: String,
     pat: String,
-    /// The https host `pat` was typed for; it is dropped when the URL names another.
+    /// The `host[:port]` `pat` was typed for (`patHost`); it is dropped when the URL names another.
     pat_host: String,
     /// Forms closed and reopened while their spawn was on its way; they still finish it.
     unfinished: Vec<SpawnForm>,
@@ -190,10 +173,6 @@ pub(crate) struct SpawnForm {
     busy: Option<(f64, bool)>,
     /// The JSON body to POST on the next pump, and whether it clones.
     pending: Option<Pending>,
-    /// The engine vault and the Remember tick.
-    vault: Vault,
-    /// `warn` in `submitSpawn`: a token that was not saved, said before the refusal.
-    warn: String,
     /// Where focus moves on the next frame.
     focus: Option<Focus>,
     /// The widget of the form that had the focus when it was last drawn.
@@ -375,30 +354,6 @@ impl SpawnForm {
             && let Some(p) = self.pending.as_mut()
         {
             self.busy = Some((now, p.cloning));
-            // The token is vaulted BEFORE the clone, under its host's ref; failing to store it is a
-            // warning, not a stop.
-            if let Some(put) = p.put.take() {
-                let inbox = Arc::clone(&self.inbox);
-                ctx.engine().call(
-                    EngineCall::post("/api/vault/put", put),
-                    Box::new(move |r| {
-                        let warn = match r.map(|b| parse_put(&b)) {
-                            Ok(Ok(())) => String::new(),
-                            Ok(Err(e)) => e,
-                            Err(e) => e.to_string(),
-                        };
-                        lock(&inbox).saved = Some(warn);
-                    }),
-                );
-            } else {
-                self.send_spawn(ctx);
-            }
-        }
-        let saved = lock(&self.inbox).saved.take();
-        if let Some(why) = saved {
-            if !why.is_empty() {
-                self.warn = format!("Token not saved ({why}) - used for this clone only.");
-            }
             self.send_spawn(ctx);
         }
         self.ask_again(ctx);
@@ -409,15 +364,6 @@ impl SpawnForm {
             self.offer(policy.state());
         }
         let mut i = lock(&self.inbox);
-        if let Some(on) = i.vault.take() {
-            // Ticked by default only while no token is typed: an answer that lands after the
-            // user typed one never turns storage on by itself.
-            self.vault = if on {
-                Vault::On(self.pat.is_empty())
-            } else {
-                Vault::Off
-            };
-        }
         if let Some((seq, cur)) = i.workspace.take()
             && seq > self.ws_seen
         {
@@ -448,7 +394,6 @@ impl SpawnForm {
                 self.focus = Some(Focus::AddFrom(self.focused));
                 true
             }
-            // PORT-QUIRK: the token-save warning is shown as in `submitSpawn`.
             Err(reason) => {
                 self.refused(reason, ctx);
                 spawned
@@ -457,19 +402,13 @@ impl SpawnForm {
     }
 
     fn refused(&mut self, reason: String, ctx: &AreaCtx<'_>) {
-        let warn = std::mem::take(&mut self.warn);
-        let said = if warn.is_empty() {
-            reason
-        } else {
-            format!("{warn} {reason}")
-        };
         // Its form is gone: nothing else would say it.
         if !self.open {
             ctx.toast(
-                ToastOpts::new("The agent was not started", said.clone()).tone(ToastTone::Danger),
+                ToastOpts::new("The agent was not started", reason.clone()).tone(ToastTone::Danger),
             );
         }
-        self.err = Some(said);
+        self.err = Some(reason);
     }
 
     /// `browseSpawnFolder`: a cancel leaves what is typed alone.
@@ -499,15 +438,16 @@ impl SpawnForm {
     }
 
     /// A token belongs to the host it was typed for: without that https host, it is dropped.
-    fn keep_token(&mut self, remote: Option<&git_url::Remote>) {
-        let same = remote.is_some_and(|rm| rm.scheme == Scheme::Https && rm.host == self.pat_host);
+    fn keep_token(&mut self, remote: Option<&GitRemote>) {
+        let same = remote.is_some_and(|rm| rm.scheme == GitScheme::Https)
+            && web_host(&self.repo).is_some_and(|(host, _)| host == self.pat_host);
         if !same {
             self.pat.clear();
         }
     }
 
-    /// The https token field and its Remember checkbox; returns the field.
-    fn token_row(&mut self, ui: &mut Ui, host: &str) -> egui::Response {
+    /// The https token field and what becomes of the token; returns the field.
+    fn token_row(&mut self, ui: &mut Ui) -> egui::Response {
         let l = look(ui.ctx());
         let r = ui.add(
             TextInput::new(
@@ -519,28 +459,15 @@ impl SpawnForm {
             .secret(),
         );
         if r.changed() {
-            host.clone_into(&mut self.pat_host);
+            self.pat_host = web_host(&self.repo).map_or_else(String::new, |(host, _)| host);
         }
-        let text = match self.vault {
-            Vault::Loading => VAULT_LOADING.to_owned(),
-            Vault::Off => NO_VAULT.to_owned(),
-            Vault::On(_) => format!("Remember this token for {host}, encrypted by this machine"),
-        };
-        let mut on = matches!(self.vault, Vault::On(true));
-        let enabled = matches!(self.vault, Vault::On(_));
         ui.add_space(GAP);
-        ui.add_enabled_ui(enabled, |ui| {
-            let ink = if enabled { l.txt_3 } else { l.txt_4 };
-            check(ui, &mut on, "Remember this token", &text, (CHECK, ink))
-        });
+        line(ui, NOTE, TOKEN_NOTE, l.txt_3, "");
         ui.add_space(GAP);
-        if enabled {
-            self.vault = Vault::On(on);
-        }
         r
     }
 
-    /// Reads the folder, the model list and the vault state for a newly opened form.
+    /// Reads the folder and the model list for a newly opened form.
     fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
         self.picker.load(ctx);
         self.ws_wanted += 1;
@@ -552,17 +479,6 @@ impl SpawnForm {
                 let mut i = lock(&inbox);
                 i.config_old = body.as_deref().is_some_and(list_is_old);
                 i.config = Some(body.and_then(|b| parse_models(&b)).ok_or(()));
-            }),
-        );
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get("/api/vault/list"),
-            Box::new(move |r| {
-                let state = r.ok().and_then(|b| {
-                    let d = data(&b)?;
-                    d.get("status")?.get("state")?.as_str().map(str::to_owned)
-                });
-                lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
             }),
         );
     }
@@ -795,8 +711,12 @@ impl SpawnForm {
         ui.add_space(GAP);
         // An ssh remote hides the token row: it authenticates with keys. So does a repo picked
         // from the GitHub list, which clones with the sign-in that listed it.
-        if !gh && remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
-            let r = self.token_row(ui, remote.as_ref().map_or("", |rm| rm.host.as_str()));
+        if !gh
+            && remote
+                .as_ref()
+                .is_some_and(|rm| rm.scheme == GitScheme::Https)
+        {
+            let r = self.token_row(ui);
             submit_on(&r, ui);
         }
         let wt = check(
@@ -847,13 +767,13 @@ impl SpawnForm {
             Some((_, true)) => "Cloning\u{2026}",
             Some((_, false)) => "Spawning\u{2026}",
         };
-        // Spawn waits for the model list, the lockdown setting and the vault state, so what is
-        // sent is what is shown, and it stays off while no model may be sent.
+        // Spawn waits for the model list and the lockdown setting, so what is sent is what is
+        // shown, and it stays off while no model may be sent.
         let blocked = match self.models {
             Models::Loading => Some(LOADING),
             Models::NoPolicy => Some(NO_POLICY),
             Models::NoneAllowed => Some(NONE_ALLOWED),
-            Models::Ready(_) | Models::Failed => (self.vault == Vault::Loading).then_some(LOADING),
+            Models::Ready(_) | Models::Failed => None,
         };
         let ready = self.busy.is_none() && blocked.is_none();
         let icon = if matches!(self.busy, Some((_, true))) && !slow {
@@ -980,7 +900,7 @@ impl SpawnForm {
     /// `submitSpawn`'s checks and body.
     fn submit(&mut self) {
         // Parsed here, from the text as it is now: a URL pasted in the same frame as Enter is
-        // the one both the clone and the vault entry use.
+        // the one the clone uses.
         let parsed = parse_git_remote(&self.repo);
         let remote = parsed.as_ref();
         self.keep_token(remote);
@@ -1004,39 +924,20 @@ impl SpawnForm {
         if !name.is_empty() {
             b.insert("name".into(), name.into());
         }
+        // A token goes over https only, with the host it was typed for (ADR-0846).
+        let pat_host =
+            token_host(repo).filter(|host| !self.pat.is_empty() && *host == self.pat_host);
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
-            // PORT-QUIRK: when the token is sent is kept as in the original (`remote && pat`).
-            if !self.pat.is_empty() {
+            if let Some(host) = pat_host {
                 b.insert("pat".into(), self.pat.clone().into());
+                b.insert("patHost".into(), host.into());
             }
         }
         if self.worktree {
             b.insert("worktree".into(), true.into());
         }
-        self.warn.clear();
-        let save = remote
-            .filter(|rm| rm.scheme == Scheme::Https && !self.pat.is_empty())
-            .filter(|_| self.vault == Vault::On(true));
-        let mut put = None;
-        if let Some(rm) = save {
-            // `saveGitToken`: always under the HOST it was typed for (`gitCredRef`).
-            let r = git_cred_ref(&rm.host);
-            if r.is_empty() {
-                self.warn = format!(
-                    "Token not saved (unusable host \"{}\") - used for this clone only.",
-                    rm.host
-                );
-            } else {
-                let label = format!("{} token ({})", provider_label(rm.provider), rm.host);
-                let body = serde_json::json!({
-                    "ref": r, "kind": "apikey", "value": self.pat, "label": label,
-                });
-                put = Some(body.to_string());
-            }
-        }
         self.pending = Some(Pending {
-            put,
             spawn: Json::Object(b).to_string(),
             cloning: remote.is_some(),
         });
@@ -1060,7 +961,7 @@ fn optional_in(ui: &mut Ui, text: &str, size: egui::Vec2) {
 }
 
 /// `paintRepoHint`: what was recognized, where the clone lands and which credential it needs.
-fn repo_hint(l: &Look, remote: Option<&git_url::Remote>, cwd: &str) -> (String, Color32) {
+fn repo_hint(l: &Look, remote: Option<&GitRemote>, cwd: &str) -> (String, Color32) {
     let Some(rm) = remote else {
         return (BAD_URL_NOTE.to_owned(), l.amber);
     };
@@ -1117,20 +1018,6 @@ pub(crate) fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
     Some((opts, s(model, "currentValue")))
 }
 
-/// `/api/vault/put`: `Ok` when stored, else the engine's error (`the secret was not stored: ...`).
-fn parse_put(body: &str) -> Result<(), String> {
-    let v: Json = serde_json::from_str(body).map_err(|_| "vault unavailable".to_owned())?;
-    if v.get("ok").and_then(Json::as_bool) == Some(true) {
-        return Ok(());
-    }
-    Err(v
-        .get("error")
-        .and_then(Json::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("vault unavailable")
-        .to_owned())
-}
-
 /// `/api/fleet/spawn`: `Ok` on `data.ok`, else the engine's reason verbatim.
 pub(crate) fn parse_spawn(body: &str) -> Result<(), String> {
     let v: Json = serde_json::from_str(body).map_err(|_| REFUSED.to_owned())?;
@@ -1179,12 +1066,33 @@ mod tests {
         );
     }
 
+    /// The parser and words of `desktop/git_url.ts`, whose answers the golden file holds.
+    #[test]
+    fn the_address_is_read_as_the_typescript_reads_it() {
+        let golden =
+            include_str!("../../../../../../fixtures/lucid-ui/fleet/spawn/git_url_golden.tsv");
+        for line in golden.lines() {
+            let (input, want) = line.split_once('\t').expect("input\\texpected");
+            let got = parse_git_remote(input).map(|x| {
+                format!(
+                    "{}|{}|{}|{}|{}|{}",
+                    x.host,
+                    x.scheme.as_str(),
+                    provider_label(x.provider),
+                    x.repo,
+                    x.owner,
+                    git_auth_hint(&x)
+                )
+            });
+            assert_eq!(got.as_deref().unwrap_or("null"), want, "input {input:?}");
+        }
+    }
+
     #[test]
     fn debug_never_prints_the_token() {
         let f = SpawnForm {
             pat: "ghp_secret".into(),
             pending: Some(Pending {
-                put: Some("ghp_secret".into()),
                 spawn: "ghp_secret".into(),
                 cloning: true,
             }),

@@ -7,7 +7,7 @@
 // and must never trust a file alone: the ADR-0305 health handshake (nonce echo) decides. This demo
 // drives the REAL engine, not a stand-in - it boots desktop/dev.ts headless with a scratch data
 // root, then proves end to end:
-//   [1] the engine publishes engine-discovery-<port>.json (0600) into LUCID_DATA_ROOT
+//   [1] the engine publishes engine-discovery-<port>.json (0600) into ~/.lucid-engine/<key of LUCID_DATA_ROOT> (ADR-R014)
 //   [2] a client verifies it via /api/health + the file's nonce (healthVerdict "ours")
 //   [3] TWO clients share the one engine: the file's token opens a token-gated route for both
 //   [4] a squatter on the recorded port fails verification (stale file is inert, fail-closed)
@@ -23,7 +23,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listDiscoveries, listNonceRecords, verifyDiscovery } from "../engine_discovery.ts";
+import { discoveryDir, listDiscoveries, listNonceRecords, verifyDiscovery } from "../engine_discovery.ts";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) { console.error("  \u2717 " + msg); process.exit(1); }
@@ -67,14 +67,15 @@ const engine = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], {
 try {
   console.log("[1] the engine publishes its coordinates on boot");
   const deadline = Date.now() + 30_000;
-  let found = listDiscoveries(dataRoot);
+  const published = discoveryDir({ LUCID_DATA_ROOT: dataRoot }, home);
+  let found = listDiscoveries(published);
   while (found.length === 0 && Date.now() < deadline) {
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 200);
     await promise;
-    found = listDiscoveries(dataRoot);
+    found = listDiscoveries(published);
   }
-  assert(found.length === 1, `exactly one engine-discovery-<port>.json appeared under LUCID_DATA_ROOT`);
+  assert(found.length === 1, `exactly one engine-discovery-<port>.json appeared in the data folder's folder in ~/.lucid-engine`);
   const { path, discovery } = found[0]!;
   assert(discovery.pid === engine.pid, `the file names the engine's own pid (${discovery.pid})`);
   assert(discovery.port === enginePort, `the file carries the real bound port (${discovery.port})`);
@@ -130,7 +131,7 @@ try {
   }
 
   console.log("\n[5] a clean exit removed the file");
-  assert(listDiscoveries(dataRoot).length === 0, `${parent ? "the parent watch" : "SIGTERM"} ran the exit handler; no discovery file is left behind`);
+  assert(listDiscoveries(discoveryDir({ LUCID_DATA_ROOT: dataRoot }, home)).length === 0, `${parent ? "the parent watch" : "SIGTERM"} ran the exit handler; no discovery file is left behind`);
   assert(listNonceRecords(nonceRoot).length === 0, "and no nonce-only record either");
 
   console.log("\nP-TUI.0 demo: PASS");

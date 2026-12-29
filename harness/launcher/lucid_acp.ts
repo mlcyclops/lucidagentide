@@ -36,7 +36,7 @@ import { formatStats, rateLimits, sessionStats } from "../../tools/session_metri
 // .node package - `bun build --compile` (compile-lucid) chases those statically and the release
 // build dies resolving other-OS binaries. The dynamic import keeps the compiled launcher lean;
 // `lucid kb` still works wherever node_modules exists (the packaged app + dev checkouts).
-import { installFolders, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
+import { installFolders, ompFolderUnmade, prepareOmpDaemon, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
 import { ensureEgressProxy } from "../runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { caps } from "../runs/profiles.ts";
@@ -315,8 +315,9 @@ const liveProxyStart: ProxyStartFn = async () => {
 
 /** Spawn the gated omp over inherited stdio; resolve the child's exit code (127 on spawn error). The
  *  single spawn path shared by `lucid acp` (ACP passthrough) and `lucid tui` (native terminal), so both
- *  surfaces inherit the same fail-closed launch. */
-async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
+ *  surfaces inherit the same fail-closed launch. `starting` is called once the start is decided, before the
+ *  disclosure line and omp; a refused start never calls it. */
+async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string; starting?: () => void }): Promise<number> {
   // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. The interactive
   // launcher session runs trusted-local caps; wrapForProfile owns the fail-closed rules (a managed
   // require-isolation with no backend refuses here, exactly like the scanner preflight).
@@ -330,6 +331,14 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     proxy = (await (o.proxyStart ?? liveProxyStart)()) ?? undefined;
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
+  // A contained omp has a daemon of its own: the sandbox hides the user's.
+  let daemonDir: string | undefined;
+  if (o.sandbox.ok && o.sandbox.backend.isolates) {
+    daemonDir = prepareOmpDaemon(homedir());
+    const unmade = o.sandbox.backend.name === "bwrap" ? ompFolderUnmade(homedir()) : undefined;
+    if (unmade) { o.err(`[${o.label}] omp's folder ${unmade} cannot be made, and a contained session needs it - refusing to start\n`); return 1; }
+    if (!daemonDir && process.platform === "darwin") o.err(`[${o.label}] omp's background services are off in this session: their folder in ~/.omp/run/contained cannot be made.\n`);
+  }
   // P-SEC.STARTFOLDER1 (ADR-0858): omp starts on LUCID's Bun (ADR-0838) in LUCID's start folder and goes to the project by --cwd.
   let start: ReturnType<typeof lucidStart>;
   let argv: string[];
@@ -337,11 +346,13 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     start = lucidStart(o.env);
     argv = [...ompSessionLaunch(o.omp, resolve(o.cwd), o.env, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
   } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
-  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd, daemonDir }, resolution: o.sandbox });
   if (d.action === "refuse") {
-    o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
+    // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.
+    o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start${o.sandbox.ok ? "" : " — exec must be runtime-isolated under this org's policy (ADR-0157)."}\n`);
     return Promise.resolve(1);
   }
+  o.starting?.();
   if (d.disclosed) o.err(`[${o.label}] ${sandboxDisclosure()}\n`);
   const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: start.cwd, stdio: "inherit", env: { ...start.env, ...d.plan.env } });
   return new Promise<number>((resolve) => {
@@ -439,9 +450,12 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   // P-TUI.1: attach AFTER the fail-closed preflight; --no-engine / LUCID_TUI_ENGINE=0 keeps today's argv and env.
   const att = tuiAttended(env, o.passthru ?? []);
   const want = tuiEngineWanted(env, att.passthru);
-  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, stderr: err }) : null;
-  for (const n of eng?.notices ?? []) err(n);
-  if (eng?.secretNotice) err(eng.secretNotice);
+  // The lines about the engine wait until the start is decided: a refused start says only why it is refused.
+  const engineLines: string[] = [];
+  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, stderr: (s) => { engineLines.push(s); } }) : null;
+  engineLines.push(...(eng?.notices ?? []));
+  if (eng?.secretNotice) engineLines.push(eng.secretNotice);
+  const starting = () => { for (const line of engineLines) err(line); };
   const passthru = o.passthru ? want.passthru : undefined;
   let args: string[];
   try { args = buildTuiArgs({ repo: a.repo, welcome, passthru, engine: eng?.session }); } catch (e) { await eng?.detach(); return refuse(err, "lucid tui", e); }
@@ -449,7 +463,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   // P-TUI.1 Addendum 2: unattended unless asked; the gate then denies what would wait for a person (web_read_gate.ts).
   const mode = { [UNATTENDED_ENV]: att.attended ? "0" : "1" };
-  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", starting });
 
   // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
   // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
@@ -468,7 +482,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
-    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui", starting });
   } finally {
     process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);

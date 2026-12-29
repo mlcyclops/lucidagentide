@@ -72,7 +72,7 @@ async fn clone_omits_an_empty_pat_and_sends_a_given_one() {
     assert_eq!(bodies[0], json!({ "url": "https://github.com/a/b" }));
     assert_eq!(
         bodies[1],
-        json!({ "url": "https://github.com/a/b", "pat": "tok" })
+        json!({ "url": "https://github.com/a/b", "pat": "tok", "patSaved": true })
     );
 }
 
