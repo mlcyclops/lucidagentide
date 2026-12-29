@@ -22,6 +22,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/skills_import.ts` | `991573988c67c384c90c9e236b8e7a3e6709f85f` | recorded above |
 | `desktop/skills_scan_log.ts` | `0510dac4810fb6f0195dc2248ee9e2ea40b45cea` | recorded above |
 | `desktop/shopping_skills.ts` | `cab73532445e52e4569b94fc76c98734380499c9` | recorded above |
+| `desktop/skill_studio.ts` | `dd82f55eb932ae7c38058581685b46d65ce346fe` | `buildSkillMd` and `codifyCandidate` only |
 | `desktop/user_commands.ts` | `7d9d8e62dd40f78ab964e07d51ec85205c02d9b1` | recorded above |
 | `harness/commands/spec.ts` | `fd8e7cf8184c61f51ff48c22c5ca241eae76aaf9` | recorded above |
 | `harness/commands/file_store.ts` | `440ba43b1deebde9024fae6a8f599ec8fd52e690` | recorded above |
@@ -161,9 +162,10 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 
 ## The `skills` routes
 
-`desktop/skills_data.ts`, `skills_gov.ts`, `skills_import.ts`, `skills_scan_log.ts`, `shopping_skills.ts` (the switches), `user_commands.ts`, `harness/commands/{spec,file_store,builtins}.ts`, and the handlers of `desktop/dev.ts`.
+`desktop/skills_data.ts`, `skills_gov.ts`, `skills_import.ts`, `skills_scan_log.ts`, `shopping_skills.ts` (the switches), `user_commands.ts`, `skill_studio.ts` (the draft; `studio.rs`), `harness/commands/{spec,file_store,builtins}.ts`, and the handlers of `desktop/dev.ts`.
 
 - One function per route in `routes.rs`: body in, status and JSON out. The caller's checks (token, origin) are the server's.
+- `skills_overrides` takes whether the engine is a companion (`LUCID_COMPANION=1`) and gives `None`, "no such route", when it is not.
 - `SkillsHost` gives the routes what is not theirs: the gate (`harness/security`, not ported; a dead scanner is a blocking decision), omp's skill discovery (`discoverRaw` of `skills_data.ts`: omp stays the authority on which skills exist), the block log, telemetry, the running turn and the restart. The routes cannot be served before the engine has them.
 - The secret detectors of `harness/agent/secret_guard.ts` have a copy in `commands.rs`; `lucid-features` owns that folder.
 - `builtin_commands.json` is `BUILTIN_COMMANDS` of `builtins.ts`, written out.
@@ -171,7 +173,11 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 - A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
 - The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
 
-Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. 100 folders are committed; 1,000 folders (2,461 calls) gave equal answers on Linux (`LUCID_SKILL_ROUTES_CASES`).
+Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. The overrides and draft routes are answered by a booted `desktop/dev.ts`. 100 folders are committed; 1,000 folders (3,042 calls) gave equal answers on Linux (`LUCID_SKILL_ROUTES_CASES`).
+
+## Differences
+
+- `POST /api/skill-studio/draft` writes to the current workspace's `.omp/skills`. The TypeScript passes `""` as the workspace, so its file lands below the engine's own folder (`.omp/skills/.omp/skills/<slug>/`), where the user's directory does not look.
 
 ## Differential check
 

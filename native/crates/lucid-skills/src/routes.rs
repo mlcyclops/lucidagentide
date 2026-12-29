@@ -1,8 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The routes of the `skills` group of `docs/parity/engine-owners.json`, one function each: the request's body
-//! in, the answer out, as `desktop/dev.ts` answers. Whoever serves them checks the caller first.
+//! The routes of the `skills` group of `docs/parity/engine-owners.json` and Skill Studio's draft, one function
+//! each: the request's body in, the answer out, as `desktop/dev.ts` answers. Whoever serves them checks the
+//! caller first.
 //!
 //! Each call blocks (files, the gate, omp's discovery): run it off an async runtime's worker threads.
 
@@ -25,6 +26,7 @@ use crate::skill_publish::{
     PublishDispatcher, PublishPolicy, RemotePublishers, SkillRegistryConfig, build_skill_artifact,
     publishers_for,
 };
+use crate::studio::Candidate;
 use crate::values::text;
 
 /// An answer: the status and the JSON body.
@@ -153,6 +155,34 @@ pub fn skills_list(routes: &SkillsRoutes, _body: &[u8]) -> Answer {
     ok(routes.in_workspace(|d| d.list(routes.host.as_ref())))
 }
 
+/// Whether this engine serves a Rust app that shows the old window beside its own (`LUCID_COMPANION=1`,
+/// ADR-R010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "yes or no")]
+pub enum Companion {
+    /// It does.
+    Yes,
+    /// It does not.
+    No,
+}
+
+/// `GET /api/skills/overrides` (and any method): the built-ins turned off, as `{"builtin:<name>": false}`.
+/// `None` is "no such route": only a companion engine has it.
+#[must_use]
+pub fn skills_overrides(routes: &SkillsRoutes, companion: Companion) -> Option<Answer> {
+    match companion {
+        Companion::No => None,
+        Companion::Yes => Some(overrides(&routes.state_dir).map_or_else(
+            |_| unreadable(),
+            |off| {
+                let off: serde_json::Map<_, _> =
+                    off.into_iter().map(|key| (key, false.into())).collect();
+                ok(off)
+            },
+        )),
+    }
+}
+
 /// `POST /api/skills`: turns built-in skills on or off.
 #[must_use]
 pub fn skills_set(routes: &SkillsRoutes, body: &[u8]) -> Answer {
@@ -209,6 +239,29 @@ pub fn skills_import(routes: &SkillsRoutes, body: &[u8]) -> Answer {
             })
             .collect();
         ok(json!({ "results": results }))
+    })
+}
+
+/// `POST /api/skill-studio/draft`: one reviewed candidate, saved through the gated import into the workspace.
+#[must_use]
+pub fn skill_studio_draft(routes: &SkillsRoutes, body: &[u8]) -> Answer {
+    with_body(body, |b| {
+        let field = |key| {
+            b.get("candidate")
+                .and_then(|c| c.get(key))
+                .and_then(Value::as_str)
+        };
+        let (Some(name), Some(description), Some(body)) =
+            (field("name"), field("description"), field("body"))
+        else {
+            return ok(json!({ "ok": false, "name": "", "reason": "invalid candidate" }));
+        };
+        let candidate = Candidate {
+            name,
+            description,
+            body,
+        };
+        ok(candidate.codify(&(routes.workspace)(), routes.host.as_ref()))
     })
 }
 
