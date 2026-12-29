@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! A name of `allowHosts` is decided by the proxy by its name, whatever address it has, as
-//! `harness/runs/egress_proxy.ts` decides it. No other name is. The lists and the resolver are handed in; every
-//! socket is on `127.0.0.1`.
+//! A name of `allowHosts` is decided by the proxy by its name, whatever address it has, except an address the
+//! organization's denied list holds. No other name is. The lists and the resolver are handed in; every socket is on
+//! `127.0.0.1`.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -54,6 +54,18 @@ fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
 
+/// An organization's policy with at most one allowed and one denied entry.
+fn policy(allows: Option<&str>, denies: Option<&str>) -> ManagedEgressPolicy {
+    let list =
+        |one: Option<&str>| one.map_or(PolicyList::Unset, |h| PolicyList::Strings(strings(&[h])));
+    ManagedEgressPolicy {
+        allowed_hosts: list(allows),
+        denied_hosts: list(denies),
+        disable_danger_mode: false,
+        lock: false,
+    }
+}
+
 impl Kind {
     fn held(&self) -> Held {
         let entry = if self.whitelisted {
@@ -68,17 +80,8 @@ impl Kind {
             r#"{{"version":1,"posture":{{"allowAll":{},"allowWebSearch":true}},"entries":[{entry}]}}"#,
             self.allow_all
         );
-        let managed = (self.org_allows.is_some() || self.org_denies.is_some()).then(|| {
-            let list = |one: Option<&str>| {
-                one.map_or(PolicyList::Unset, |h| PolicyList::Strings(strings(&[h])))
-            };
-            ManagedEgressPolicy {
-                allowed_hosts: list(self.org_allows),
-                denied_hosts: list(self.org_denies),
-                disable_danger_mode: false,
-                lock: false,
-            }
-        });
+        let managed = (self.org_allows.is_some() || self.org_denies.is_some())
+            .then(|| policy(self.org_allows, self.org_denies));
         Held {
             whitelist: sanitize_store(&Value::parse(&json).expect("a store")),
             egress: EgressStore {
@@ -108,7 +111,7 @@ impl Held {
 
 const L: &[&str] = &["listed.test"];
 
-/// Each row: the kind of name, what the TypeScript proxy does with it (by the name), and what this one does for each of
+/// Each row: the kind of name, what this proxy decides before a lookup (by the name), and what it decides for each of
 /// [`ADDRESSES`] (`a` allow, `p` refuse).
 #[test]
 #[expect(clippy::too_many_lines, reason = "one table")]
@@ -192,7 +195,191 @@ fn only_a_listed_name_is_decided_without_its_address() {
                 ..listed()
             },
             true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied block, whitelisted",
+            Kind {
+                org_denies: Some("10.0.0.0/8"),
+                whitelisted: true,
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied block, allow all",
+            Kind {
+                org_denies: Some("10.0.0.0/8"),
+                allow_all: true,
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied block, danger",
+            Kind {
+                org_denies: Some("10.0.0.0/8"),
+                danger: true,
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied address",
+            Kind {
+                org_denies: Some("10.0.0.28"),
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied address with a port",
+            Kind {
+                org_denies: Some("10.0.0.28:443"),
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied address as IPv6",
+            Kind {
+                org_denies: Some("::ffff:10.0.0.28"),
+                ..listed()
+            },
+            true,
+            "paaaaapaap",
+        ),
+        (
+            "listed, denied IPv6 address",
+            Kind {
+                org_denies: Some("fd00::1"),
+                ..listed()
+            },
+            true,
+            "aapaaapaaa",
+        ),
+        (
+            "listed, denied link local block",
+            Kind {
+                org_denies: Some("169.254.0.0/16"),
+                ..listed()
+            },
+            true,
+            "aaaaaappap",
+        ),
+        (
+            "listed, denied loopback block",
+            Kind {
+                org_denies: Some("127.0.0.0/8"),
+                ..listed()
+            },
+            true,
+            "aaaapapaaa",
+        ),
+        (
+            "listed, denied all of IPv4",
+            Kind {
+                org_denies: Some("0.0.0.0/0"),
+                ..listed()
+            },
+            true,
+            "ppaapapppp",
+        ),
+        (
+            "listed, denied another block",
+            Kind {
+                org_denies: Some("11.0.0.0/8"),
+                ..listed()
+            },
+            true,
+            "aaaaaapaaa",
+        ),
+        (
+            "listed, denied another name",
+            Kind {
+                org_denies: Some("other.test"),
+                ..listed()
+            },
+            true,
             "aaaaaaaaaa",
+        ),
+        (
+            "listed, denied IPv6 block, which cannot be read",
+            Kind {
+                org_denies: Some("fd00::/8"),
+                ..listed()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed, denied entry that cannot be read",
+            Kind {
+                org_denies: Some("10.0.0.0/33"),
+                ..listed()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed address in a denied block",
+            Kind {
+                host: "10.0.0.28",
+                listed: &["10.0.0.28"],
+                org_denies: Some("10.0.0.0/8"),
+                ..Kind::default()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed address that carries a denied one",
+            Kind {
+                host: "2002:a00:1c::1",
+                listed: &["[2002:a00:1c::1]"],
+                org_denies: Some("10.0.0.0/8"),
+                ..Kind::default()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed unspecified IPv4 address",
+            Kind {
+                host: "0.0.0.0",
+                listed: &["0.0.0.0"],
+                org_denies: Some("10.0.0.0/8"),
+                ..Kind::default()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed unspecified IPv6 address",
+            Kind {
+                host: "::",
+                listed: &["[::]"],
+                org_denies: Some("10.0.0.0/8"),
+                ..Kind::default()
+            },
+            false,
+            "pppppppppp",
+        ),
+        (
+            "listed unspecified mapped address",
+            Kind {
+                host: "::ffff:0:0",
+                listed: &["[::ffff:0:0]"],
+                org_denies: Some("10.0.0.0/8"),
+                ..Kind::default()
+            },
+            false,
+            "pppppppppp",
         ),
         (
             "listed, always ask an address",
@@ -343,7 +530,7 @@ fn only_a_listed_name_is_decided_without_its_address() {
                 }
             })
             .collect();
-        // Looser than the TypeScript: allowed here and refused there.
+        // A name refused by itself is refused at every address.
         assert!(*by_name || !got.contains('a'), "{label}: {got}");
         if got != *expected {
             wrong.push(format!("{label}: {got}, not {expected}"));
@@ -352,8 +539,43 @@ fn only_a_listed_name_is_decided_without_its_address() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The proxy over the lists: `listed.test` is in `allowHosts`, `wl.test` in the whitelist.
-fn rules() -> Decide {
+#[test]
+fn a_denied_address_is_denied_in_every_form_that_carries_it() {
+    let held = Kind {
+        host: "listed.test",
+        listed: L,
+        org_denies: Some("10.0.0.0/8"),
+        ..Kind::default()
+    }
+    .held();
+    for address in [
+        "::ffff:10.0.0.28",
+        "64:ff9b::a00:1c",
+        "2002:a00:1c::1",
+        "::a00:1c",
+        "::ffff:0:a00:1c",
+        "64:ff9b:1::a00:1c",
+        "nonsense",
+        // The unspecified addresses reach this machine: an address entry holds them too.
+        "0.0.0.0",
+        "::",
+        "::ffff:0.0.0.0",
+        "64:ff9b::0.0.0.0",
+        "2002::1",
+        "::ffff:0:0.0.0.0",
+        "64:ff9b:1::0.0.0.0",
+    ] {
+        assert!(
+            !held.allows("listed.test", &strings(&[address])),
+            "{address}"
+        );
+    }
+    assert!(held.allows("listed.test", &strings(&["::ffff:11.0.0.1"])));
+}
+
+/// The proxy over the lists and the organization's policy: `listed.test` is in `allowHosts`, `wl.test` in the
+/// whitelist.
+fn rules(managed: Option<ManagedEgressPolicy>) -> Decide {
     let listed = Kind {
         host: "wl.test",
         listed: L,
@@ -365,7 +587,7 @@ fn rules() -> Decide {
         let ctx = WhitelistContext::default();
         let lists = Lists {
             ctx: &ctx,
-            managed: None,
+            managed: managed.as_ref(),
             whitelist: &listed.whitelist,
             egress: &listed.egress,
         };
@@ -392,8 +614,12 @@ fn resolver(first: &'static [&str], then: &'static [&str]) -> (Resolver, Arc<Ato
     (resolve, calls)
 }
 
-async fn start(resolve: Resolver, upstream: Option<SocketAddr>) -> EgressProxy {
-    let mut options = Options::new(rules());
+async fn start(
+    resolve: Resolver,
+    upstream: Option<SocketAddr>,
+    managed: Option<ManagedEgressPolicy>,
+) -> EgressProxy {
+    let mut options = Options::new(rules(managed));
     options.resolve = resolve;
     options.upstream = upstream;
     EgressProxy::start(options, Bind::default())
@@ -403,11 +629,14 @@ async fn start(resolve: Resolver, upstream: Option<SocketAddr>) -> EgressProxy {
 
 /// The status line the proxy answers a CONNECT with.
 async fn connect(proxy: &EgressProxy, host: &str, port: u16) -> String {
+    status(proxy, &format!("CONNECT {host}:{port} HTTP/1.1\r\n\r\n")).await
+}
+
+/// The status line the proxy answers `head` with.
+async fn status(proxy: &EgressProxy, head: &str) -> String {
     let at = SocketAddr::new(proxy.endpoint().host, proxy.endpoint().http_port);
     let mut c = TcpStream::connect(at).await.expect("proxy");
-    c.write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\n\r\n").as_bytes())
-        .await
-        .expect("sent");
+    c.write_all(head.as_bytes()).await.expect("sent");
     let mut got = [0; 12];
     c.read_exact(&mut got).await.expect("a reply");
     String::from_utf8_lossy(&got).into_owned()
@@ -426,7 +655,7 @@ async fn a_tunnel_to_a_listed_name_opens_at_a_loopback_or_metadata_address() {
         &["127.0.0.1", "169.254.169.254"],
     ] {
         let (resolve, calls) = resolver(answer, &["93.184.215.14"]);
-        let proxy = start(resolve, None).await;
+        let proxy = start(resolve, None, None).await;
         assert_eq!(
             connect(&proxy, "listed.test", port).await,
             "HTTP/1.1 200",
@@ -434,12 +663,34 @@ async fn a_tunnel_to_a_listed_name_opens_at_a_loopback_or_metadata_address() {
         );
         // One lookup: what was judged is what is dialed, whatever a second one would say.
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let proxy = start(resolver(answer, answer).0, None).await;
+        let proxy = start(resolver(answer, answer).0, None, None).await;
         assert_eq!(
             connect(&proxy, "wl.test", port).await,
             "HTTP/1.1 403",
             "{answer:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_listed_name_at_a_denied_address_is_refused_and_not_dialed() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
+    let at = listener.local_addr().expect("address");
+    let port = at.port();
+    for head in [
+        format!("CONNECT listed.test:{port} HTTP/1.1\r\n\r\n"),
+        format!("GET http://listed.test:{port}/ HTTP/1.1\r\nHost: listed.test\r\n\r\n"),
+    ] {
+        // The allowed address is first: a dial would reach the listener.
+        let (resolve, calls) = resolver(&["127.0.0.1", "10.0.0.28"], &["127.0.0.1"]);
+        let proxy = start(resolve, None, Some(policy(None, Some("10.0.0.0/8")))).await;
+        assert_eq!(status(&proxy, &head).await, "HTTP/1.1 403", "{head}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{head}");
+        let sentinel = TcpStream::connect(at).await.expect("listener");
+        let (_, first) = listener.accept().await.expect("accepted");
+        assert_eq!(first, sentinel.local_addr().expect("address"), "{head}");
     }
 }
 
@@ -463,14 +714,20 @@ async fn metadata_dns() -> SocketAddr {
 }
 
 #[tokio::test]
-async fn a_dns_answer_for_a_listed_name_keeps_its_address() {
-    let proxy = start(
-        resolver(&["127.0.0.1"], &["127.0.0.1"]).0,
-        Some(metadata_dns().await),
-    )
-    .await;
-    let at = SocketAddr::new(proxy.endpoint().host, proxy.endpoint().dns_port);
-    for (name, records) in [("listed.test", 1), ("wl.test", 0)] {
+async fn a_dns_answer_for_a_listed_name_keeps_its_address_unless_it_is_denied() {
+    let upstream = metadata_dns().await;
+    for (managed, name, records) in [
+        (None, "listed.test", 1),
+        (None, "wl.test", 0),
+        (Some(policy(None, Some("169.254.0.0/16"))), "listed.test", 0),
+    ] {
+        let proxy = start(
+            resolver(&["127.0.0.1"], &["127.0.0.1"]).0,
+            Some(upstream),
+            managed,
+        )
+        .await;
+        let at = SocketAddr::new(proxy.endpoint().host, proxy.endpoint().dns_port);
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("bound");
@@ -483,6 +740,7 @@ async fn a_dns_answer_for_a_listed_name_keeps_its_address() {
         socket.send_to(&query, at).await.expect("sent");
         let mut reply = [0; 512];
         socket.recv(&mut reply).await.expect("a reply");
-        assert_eq!(reply[7], records, "{name}");
+        // Answered, not refused.
+        assert_eq!((reply[3] & 0x0f, reply[7]), (0, records), "{name}");
     }
 }
