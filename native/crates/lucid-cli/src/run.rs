@@ -578,8 +578,12 @@ pub fn run_rpc(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut dyn
     exec_gated(&gated, host, err)
 }
 
+/// What `lucid tui` writes to stderr before it starts, the same bytes as the TypeScript launcher's.
+const OLD_WORD_NOTICE: &str = "lucid: the word \"tui\" is going away; run lucid without it.\n";
+
 /// The run `argv` asks for, one of the three: `acp [--isolate]`, `--mode rpc ..` with the whole argv
-/// handed on, else the session, whose own word (`session`, or the older one) is not omp's.
+/// handed on, else the session, whose own word (`session`, or the older one) is not omp's. The older word
+/// writes a one-line notice to `err` first.
 pub fn run_argv(argv: &[String], env: Env, host: &Host<'_>, err: &mut dyn Write) -> i32 {
     let word = |i: usize| argv.get(i).map(String::as_str);
     match word(0) {
@@ -588,7 +592,12 @@ pub fn run_argv(argv: &[String], env: Env, host: &Host<'_>, err: &mut dyn Write)
         }
         Some("acp") => run_acp(Isolate::No, env, host, err),
         Some("--mode") if word(1) == Some("rpc") => run_rpc(argv, env, host, err),
-        Some("session" | crate::cli::OLD_SESSION) => run_session(&argv[1..], env, host, err),
+        Some("session") => run_session(&argv[1..], env, host, err),
+        Some(crate::cli::OLD_SESSION) => {
+            // A closed pipe does not stop the session.
+            let _ = err.write_all(OLD_WORD_NOTICE.as_bytes());
+            run_session(&argv[1..], env, host, err)
+        }
         _ => run_session(argv, env, host, err),
     }
 }
