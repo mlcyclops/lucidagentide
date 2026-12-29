@@ -92,66 +92,76 @@ describe("gitSweeps", () => {
   });
 });
 
+// The command is read as written and again as bash reads it, and what either finds counts. So a command may carry a
+// second, narrower entry from the first reading; what the gate needs is the sweep of the whole tree.
+const whole = (cmd: string) => gitSweeps(cmd).filter((s) => !s.paths).map((s) => s.kind);
+
 describe("gitSweeps: the shell syntax around a git call", () => {
   test("a redirection and its target are not paths", () => {
     for (const cmd of [
       "git add -A 2>&1", "git add -A 2>&1 | tail -3", "git add -A >/dev/null 2>&1 && git commit -m x", "git add -A 2>/dev/null",
       "git add -A > /tmp/out", "git add -A>>log", "git add -A &> log", "git add -A >| log", "git add -A < /dev/null", "git add -A <<< x",
-    ]) {
-      expect(gitSweeps(cmd).map((s) => [s.kind, s.paths])).toEqual([["add-all", undefined]]);
+      "git add 2>&1 -A", "git add 2>|o -A", "git add &>o -A", "git add -A {fd}>o", "git add -A 2> >(cat)", ">o git add -A",
+    ]) expect(whole(cmd)).toEqual(["add-all"]);
+    expect(whole("git add -u 2>&1")).toEqual(["add-update"]);
+    expect(whole("git stash 2>&1")).toEqual(["stash-all"]);
+    expect(gitSweeps("git add -u src/a.ts 2>err.log").map((s) => s.paths)).toContainEqual(["src/a.ts"]);
+    expect(gitSweeps("git add -u '>' \\<x").map((s) => s.paths)).toEqual([[">", "<x"]]); // quoted or escaped: a file's name
+  });
+
+  test("a comment hides nothing after it", () => {
+    for (const cmd of ["git add -A # note", "# don't\ngit add -A", 'ls # a "quote\ngit add -A', "echo x;# it's\ngit add -A", "echo a \\\n# it's\ngit add -A", "echo \\\\ # it's\ngit add -A", "`# it's\n` git add -A"]) {
+      expect(whole(cmd)).toEqual(["add-all"]);
     }
-    expect(kinds("git add -u 2>&1")).toEqual(["add-update"]);
-    expect(kinds("git stash 2>&1")).toEqual(["stash-all"]);
-    expect(gitSweeps("git add -u src/a.ts 2>err.log")[0]!.paths).toEqual(["src/a.ts"]);
-    expect(gitSweeps("git add -u '>' \\<x")[0]!.paths).toEqual([">", "<x"]); // quoted or escaped: a file's name
+    expect(whole("git stash # note")).toEqual(["stash-all"]);
+    expect(gitSweeps("git status # git add -A")).toEqual([]);
   });
 
-  test("a comment is not read", () => {
-    expect(kinds("git stash # note")).toEqual(["stash-all"]);
-    expect(gitSweeps("git add -A # note")[0]!.paths).toBeUndefined();
-    expect(kinds("# don't\ngit add -A")).toEqual(["add-all"]);
-    expect(kinds('ls # a "quote\ngit add -A')).toEqual(["add-all"]);
-    expect(kinds("echo x;# it's\ngit add -A")).toEqual(["add-all"]);
-    expect(kinds("git status # git add -A")).toEqual([]);
-    // Not a comment: inside a word, a parameter or quotes.
-    expect(kinds("echo a#b ${#x} $# && git add -A")).toEqual(["add-all"]);
-    expect(kinds("echo ' # ' && git add -A")).toEqual(["add-all"]);
-  });
-
-  test("a here-document's text is data, unless a shell runs it", () => {
+  test("a here-document's quotes hide nothing after it", () => {
     for (const cmd of [
-      "cat > n.md <<'E'\nit's\nE\ngit add -A",
-      "cat <<-\tEND > n.md\n\ta \"quote\n\tEND\ngit add -A",
-      "python3 - <<\\E\nprint('\nE\ngit add -A",
-      "cat <<A <<B\n'\nA\n'\nB\ngit add -A",
-    ]) expect(kinds(cmd)).toEqual(["add-all"]);
-    expect(kinds("cat > n.md <<'E'\ngit add -A\nE")).toEqual([]);
-    expect(kinds("cat <<E | wc -l\ngit add -A\nE\ngit stash")).toEqual(["stash-all"]);
-    expect(kinds("cat <<E\n$(git add -A)\nE")).toEqual(["add-all"]); // an unquoted delimiter: bash runs this
-    expect(kinds("cat <<'E'\n$(git add -A)\nE")).toEqual([]);
-    for (const shell of ["bash <<'E'", "sh -e <<E", "cat <<E | bash", "ssh host /bin/zsh <<E"]) expect(kinds(`${shell}\ngit add -A\nE`)).toEqual(["add-all"]);
-    // Not a here-document: nothing after it is left out.
-    expect(kinds("echo $((1<<2))\ngit add -A")).toEqual(["add-all"]);
-    expect(kinds("echo $((x<<y))\ngit add -A")).toEqual(["add-all"]);
-    expect(kinds('echo "a <<b"\ngit add -A\nb')).toEqual(["add-all"]);
-    expect(kinds('echo "$(date) <<b"\ngit add -A\nb')).toEqual(["add-all"]);
+      "cat > n.md <<'E'\nit's\nE\ngit add -A", "cat <<-\tEND > n.md\n\ta \"quote\n\tEND\ngit add -A", "python3 - <<\\E\nprint('\nE\ngit add -A",
+      "cat <<A <<B\n'\nA\n\"\nB\ngit add -A", "cat <<! >n\nit's\n!\ngit add -A", "cat <<123 >n\nit's\n123\ngit add -A", "cat <<E\"O\"F >n\nit's\nEOF\ngit add -A",
+      `git commit -m "$(cat <<'EOF'\nsay "hi\nEOF\n)" && git add -A`,
+    ]) expect(whole(cmd)).toEqual(["add-all"]);
+    for (const shell of ["bash <<'E'", "sh -e <<E", "cat <<E | bash", "ssh host /bin/zsh <<E"]) expect(whole(`${shell}\ngit add -A 2>&1\nE`)).toEqual(["add-all"]);
+    expect(whole("echo $((1<<2))\ngit add -A")).toEqual(["add-all"]);
   });
 
-  test("a commit message from a here-document may hold any quote", () => {
-    expect(kinds(`git commit -am "$(cat <<'EOF'\nsay "hi\nEOF\n)" && git stash`)).toEqual(["commit-all", "stash-all"]);
+  // Each of these runs a sweep in bash and was reported before the second reading existed.
+  test("what the command as written sweeps still counts", () => {
+    for (const cmd of [
+      "cat > c.sh <<'E'\ngit add -A\nE\nbash c.sh", "cat > c.sh <<'E'\ngit add -A\nE\nchmod +x c.sh && ./c.sh", "cat > c.sh <<'E'\ngit add -A\nE\nsource c.sh",
+      "cat > c.sh <<'E'\ngit add -A\nE\n. ./c.sh", "cat <<E |\ngit add -A\nE\nbash", ". /dev/stdin <<E\ngit add -A\nE", "while read -r l; do $l; done <<E\ngit add -A\nE",
+      "constructor -x; git add -A", "toString -x\ngit add -A", "l='a # b'; l=${l%% #*}; git add -A", "echo ${l/ #/}; git add -A",
+      "echo \\>& git add -A", "x=1; echo $((x<<y))\ngit add -A\ny", "cat <<E\n$(echo \"(\"; git add -A)\nE",
+    ]) expect(whole(cmd)).toContain("add-all");
+  });
+
+  test("what a substitution runs counts, in double quotes too", () => {
+    for (const cmd of ["out=\"$(git add -A 2>&1)\"", "echo \"`git add -A`\"", "git commit -m \"$(echo \"don't\")\" && git add -A", "git commit -m $'don\\'t' && git add -A", "diff <(git add -A) x"]) {
+      expect(whole(cmd)).toEqual(["add-all"]);
+    }
   });
 
   test("a line continuation joins the lines", () => {
-    expect(gitSweeps("git add \\\n  -A \\\n  && git commit -m x").map((s) => [s.kind, s.paths])).toEqual([["add-all", undefined]]);
+    expect(whole("git add \\\n  -A \\\n  && git commit -m x")).toEqual(["add-all"]);
   });
 
   test("compound commands, more wrappers and `shell -c` run what follows", () => {
     for (const cmd of [
       "{ git add -A; }", "if true; then git add -A; fi", "while false; do git add -A; done", "! git add -A", "timeout 60 git add -A",
-      "timeout -k 5 -s KILL 1m git add -A", "sudo git add -A", "sudo -u dev git add -A", "bash -c 'git add -A'", "sh -ec \"cd x && git add -A\"",
-    ]) expect(kinds(cmd)).toEqual(["add-all"]);
+      "timeout -k 5 -s KILL 1m git add -A", "sudo git add -A", "sudo -u dev git add -A", "stdbuf -oL git add -A", "setsid -w git add -A",
+      "flock -w 5 l git add -A", "coproc git add -A", "function f { git add -A; }; f", "exec -a g git add -A",
+      "bash -c 'git add -A'", "sh -ec \"cd x && git add -A\"", "bash -o pipefail -c 'git add -A'", "bash -euo pipefail -c 'git add -A'",
+      "bash -c -e 'git add -A'", "bash -lc 'git add -A 2>&1'", "bash -c \"bash -c 'git add -A'\"",
+    ]) expect(whole(cmd)).toEqual(["add-all"]);
     expect(kinds("bash -c 'git status'")).toEqual([]);
     expect(kinds("bash build.sh -c 'git add -A'")).toEqual([]); // the script's own -c, not the shell's
+  });
+
+  test("one call read twice counts once, and calls written twice stay two", () => {
+    expect(kinds("git add -A; git add -A")).toEqual(["add-all", "add-all"]);
+    expect(gitSweeps("git add -A # x").map((s) => s.paths)).toEqual([["#", "x"], undefined]); // as written, then as bash reads it
   });
 
   test("a long run of here-documents that never end is read in reasonable time", () => {

@@ -12,8 +12,8 @@
 //
 // Two pure functions, no I/O: `gitSweeps` parses a bash command line the way the agent's bash tool
 // receives it (compound commands, quotes, `git -C dir`, global `-c k=v` options) and lists the
-// sweeping git calls it contains (redirections, comments, here-documents and line continuations are read
-// as bash reads them); `sweepDecision` combines that with the ownership picture from
+// sweeping git calls it contains, reading it twice (as written, and again the way bash reads it) and keeping
+// what either reading finds; `sweepDecision` combines that with the ownership picture from
 // checkout_owners.ts. The parse is deliberately conservative and well-defined rather than a full
 // shell: this gate is a coordination guard between cooperating sessions, not a trust boundary (the
 // security gate stays authoritative), so a missed exotic spelling costs a collision, not a breach.
@@ -32,88 +32,26 @@ export type GitSweep = { kind: SweepKind; text: string; dir?: string; paths?: st
 // which is what keeps a quoted Windows path like "C:\Program Files\Git\bin\git.exe" intact.
 const DQ_ESCAPABLE: Record<string, true> = { $: true, "`": true, '"': true, "\\": true, "\n": true };
 
-/** A here-document whose body starts after the current line. `literal`: a quoted delimiter, nothing in the body runs. */
-interface Heredoc { delim: string; tabs: boolean; literal: boolean }
-
-/** The word after `<<`: `-`, then a delimiter that is quoted or starts like a name (`1<<2` is arithmetic). */
-const HEREDOC_WORD = /(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))/y;
-/** A shell named on the line that opens a here-document: the body is then commands. */
-const SHELL_ON_LINE = /(^|[\s|;&(/])(bash|sh|zsh|dash|ksh)($|[\s<>|;&)])/;
-/** How many delimiters that never come are searched for before here-documents are no longer looked for. */
-const HEREDOC_MISS_MAX = 16;
-
-/** Where the body starting at `from` ends: the offset of its delimiter line and of what follows; null when that
- *  line never comes. */
-function heredocEnd(command: string, from: number, h: Heredoc): { body: number; next: number } | null {
-  const line = new RegExp(`^${h.tabs ? "\\t*" : ""}${h.delim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "gm");
-  line.lastIndex = from;
-  const m = line.exec(command);
-  return m ? { body: m.index, next: m.index + m[0].length + 1 } : null;
-}
-
 /** Split a bash command line into simple-command segments on unquoted `&&`, `||`, `|`, `;`, `&`,
  *  newlines, parentheses and backticks. Quotes and backslash escapes are honored so a `;` inside a
- *  commit message does not split, and so are the `&` and `|` of a redirection (`2>&1`, `>|`). Comments
- *  are dropped, and so is a here-document's body unless a shell reads it: it is data, and a quote in
- *  either would hide the commands that follow. */
+ *  commit message does not split. */
 function splitSegments(command: string): string[] {
   const out: string[] = [];
   let cur = "";
   let quote: "'" | '"' | null = null;
-  let depth = 0; // open `$(` in the current double quote, whose commands may open a here-document
-  let heredocs: Heredoc[] = [];
-  let misses = 0;
-  let lineStart = 0;
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!;
-    if (ch === "\\" && command[i + 1] === "\n" && quote !== "'") { i++; continue; }
-    if (ch === "<" && command[i + 1] === "<" && (!quote || (quote === '"' && depth > 0))) {
-      HEREDOC_WORD.lastIndex = i + 2;
-      const m = command[i + 2] === "<" ? null : HEREDOC_WORD.exec(command);
-      const end = m ? HEREDOC_WORD.lastIndex : command[i + 2] === "<" ? i + 3 : i + 2;
-      if (m) heredocs.push({ delim: m[2] ?? m[3] ?? m[5]!, tabs: m[1] === "-", literal: m[5] === undefined || m[4] === "\\" });
-      cur += command.slice(i, end);
-      i = end - 1;
-      continue;
-    }
-    if (ch === "\n" && heredocs.length) {
-      const shell = SHELL_ON_LINE.test(command.slice(lineStart, i));
-      let next = i + 1;
-      for (const h of shell || misses >= HEREDOC_MISS_MAX ? [] : heredocs) {
-        const end = heredocEnd(command, next, h);
-        if (!end) { misses++; break; }
-        // bash runs the substitutions in the body of an unquoted delimiter.
-        if (!h.literal) for (const [sub] of command.slice(next, end.body).matchAll(/\$\([^()]*\)|`[^`]*`/g)) out.push(...splitSegments(sub.slice(sub[0] === "$" ? 2 : 1, -1)));
-        next = end.next;
-      }
-      heredocs = [];
-      lineStart = next;
-      if (quote) cur += ch;
-      else { out.push(cur); cur = ""; }
-      i = next - 1;
-      continue;
-    }
     if (quote) {
       cur += ch;
       if (ch === "\\" && quote === '"' && i + 1 < command.length && DQ_ESCAPABLE[command[i + 1]!]) { cur += command[++i]; continue; }
-      if (ch === "(" && (depth > 0 || command[i - 1] === "$")) depth++;
-      else if (ch === ")" && depth > 0) depth--;
       if (ch === quote) quote = null;
       continue;
     }
     if (ch === "\\" && i + 1 < command.length) { cur += ch + command[++i]; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; depth = 0; cur += ch; continue; }
-    // `#` starts a comment only where a word could start.
-    if (ch === "#" && (i === 0 || (/[ \t\r\n;&|(<>]/.test(command[i - 1]!) && command[i - 2] !== "\\"))) {
-      const end = command.indexOf("\n", i);
-      i = (end < 0 ? command.length : end) - 1;
-      continue;
-    }
-    const redirect = (ch === "&" && (command[i + 1] === ">" || command[i - 1] === ">" || command[i - 1] === "<")) || (ch === "|" && command[i - 1] === ">");
-    if (!redirect && (ch === "&" || ch === "|" || ch === ";" || ch === "\n" || ch === "(" || ch === ")" || ch === "`")) {
+    if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+    if (ch === "&" || ch === "|" || ch === ";" || ch === "\n" || ch === "(" || ch === ")" || ch === "`") {
       out.push(cur);
       cur = "";
-      if (ch === "\n") lineStart = i + 1;
       if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
       continue;
     }
@@ -123,21 +61,12 @@ function splitSegments(command: string): string[] {
   return out.map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
-/** Whitespace tokenizer that strips quotes and resolves backslash escapes. A redirection, its descriptor and
- *  its target are no words of the command. */
+/** Whitespace tokenizer that strips quotes and resolves backslash escapes. */
 function tokenize(segment: string): string[] {
   const out: string[] = [];
   let cur = "";
   let has = false;
-  let target = false; // the next word is a redirection's target
   let quote: "'" | '"' | null = null;
-  const end = (): void => {
-    if (!has) return;
-    if (!target) out.push(cur);
-    target = false;
-    cur = "";
-    has = false;
-  };
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i]!;
     if (quote) {
@@ -148,20 +77,187 @@ function tokenize(segment: string): string[] {
     }
     if (ch === "\\" && i + 1 < segment.length) { cur += segment[++i]; has = true; continue; }
     if (ch === "'" || ch === '"') { quote = ch; has = true; continue; }
-    if (ch === " " || ch === "\t" || ch === "\r") { end(); continue; }
-    if (ch === "<" || ch === ">" || (ch === "&" && segment[i + 1] === ">")) {
-      if (/^\d+$/.test(cur)) { cur = ""; has = false; } // `2>`: the descriptor
-      end();
-      while ("<>&|".includes(segment[i + 1] ?? " ")) i++;
-      if (segment[i] === "<" && segment[i - 1] === "<" && segment[i + 1] === "-") i++; // `<<- WORD`
-      target = true;
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      if (has) { out.push(cur); cur = ""; has = false; }
       continue;
     }
     cur += ch;
     has = true;
   }
-  end();
+  if (has) out.push(cur);
   return out;
+}
+
+/** A here-document whose body starts at the next line. `literal`: a quoted delimiter, nothing in the body runs. */
+interface Heredoc { delim: string; tabs: boolean; literal: boolean }
+
+/** What follows `<<`: `-` (tabs are stripped), then the delimiter word, quoting and all. */
+const HEREDOC_WORD = /(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/y;
+/** A shell named on the line that opens a here-document: the body is then commands. */
+const SHELL_ON_LINE = /(^|[\s|;&(/])(bash|sh|zsh|dash|ksh)($|[\s<>|;&)])/;
+/** How many delimiters that never come are searched for before here-documents are no longer looked for. */
+const HEREDOC_MISS_MAX = 16;
+/** The characters that end a word. */
+const WORD_END = " \t\r\n;&|<>()";
+
+/** Where the body starting at `from` ends: the offset of its delimiter line and of what follows; null when that
+ *  line never comes. */
+function heredocEnd(command: string, from: number, h: Heredoc): { body: number; next: number } | null {
+  const line = new RegExp(`^${h.tabs ? "\\t*" : ""}${h.delim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "gm");
+  line.lastIndex = from;
+  const m = line.exec(command);
+  return m ? { body: m.index, next: m.index + m[0].length + 1 } : null;
+}
+
+/** `command` again as bash reads it: comments, here-document bodies and redirections left out, continued lines
+ *  joined and `$'...'` decoded. A here-document a shell reads stays. What a substitution inside double quotes or an
+ *  unquoted here-document runs follows as a script of its own. */
+function shellReading(command: string): string[] {
+  const substituted: string[] = [];
+  let heredocs: Heredoc[] = [];
+  let misses = 0;
+  let lineStart = 0;
+  let i = 0;
+
+  /** A double-quoted string from its opening quote, each substitution in it read as code and replaced by `$`. */
+  const quoted = (): string => {
+    let text = command[i++]!;
+    while (i < command.length) {
+      const ch = command[i]!;
+      if (ch === "\\") { if (command[i + 1] !== "\n") text += command.slice(i, i + 2); i += 2; continue; }
+      if (ch === "`" || (ch === "$" && command[i + 1] === "(" && command[i + 2] !== "(")) { substitution(); text += "$"; continue; }
+      text += ch;
+      i++;
+      if (ch === '"') break;
+    }
+    return text;
+  };
+
+  /** The `$(...)` or backtick substitution starting at `i`. */
+  const substitution = (): void => {
+    const close = command[i] === "`" ? "`" : ")";
+    i += close === "`" ? 1 : 2;
+    substituted.push(code(close));
+  };
+
+  /** Step over a redirection's target; what it substitutes still runs. */
+  const target = (close?: string): void => {
+    while (i < command.length && command[i] !== close) {
+      const ch = command[i]!;
+      if ((ch === "<" || ch === ">") && command[i + 1] === "(") substitution();
+      else if (WORD_END.includes(ch)) break;
+      else if (ch === "\\") i += 2;
+      else if (ch === "'") { const end = command.indexOf("'", i + 1); i = end < 0 ? command.length : end + 1; }
+      else if (ch === '"') quoted();
+      else if (ch === "`" || (ch === "$" && command[i + 1] === "(")) substitution();
+      else i++;
+    }
+  };
+
+  /** Code from `i` to the end of the command, or to the `close` of the substitution it is in. */
+  const code = (close?: ")" | "`"): string => {
+    const out: string[] = [];
+    let depth = 0;      // `(` opened here
+    let braces = 0;     // open `${`: no comment and no redirection inside
+    let word = 0;       // where the current word starts in `out`
+    let start = true;   // a word could start here, so `#` opens a comment
+    // `2>`, `{fd}<<`: the word in front of a redirection names its descriptor.
+    const dropDescriptor = (): void => { if (/^(\d+|\{\w+\})$/.test(out.slice(word).join(""))) out.length = word; };
+    while (i < command.length) {
+      const ch = command[i]!;
+      const next = command[i + 1];
+      if (ch === close && depth === 0) { i++; break; }
+      if (ch === "\\") {
+        if (next !== "\n") { out.push(command.slice(i, i + 2)); start = false; }
+        i += 2;
+      } else if (ch === "'") {
+        const end = command.indexOf("'", i + 1);
+        const stop = end < 0 ? command.length : end + 1;
+        out.push(command.slice(i, stop));
+        i = stop;
+        start = false;
+      } else if (ch === "$" && next === "'") {
+        let text = ""; // in `$'...'` a backslash takes the next character, a quote included
+        for (i += 2; i < command.length && command[i] !== "'"; i++) {
+          if (command[i] === "\\" && i + 1 < command.length) i++;
+          text += command[i];
+        }
+        i++;
+        out.push(`'${text.replaceAll("'", "'\\''")}'`);
+        start = false;
+      } else if (ch === '"') {
+        out.push(quoted());
+        start = false;
+      } else if (ch === "#" && start && !braces) {
+        // Inside backticks the closing one ends a comment too.
+        while (i < command.length && command[i] !== "\n" && !(close === "`" && command[i] === "`")) i++;
+      } else if (ch === "`" || ((ch === "<" || ch === ">") && next === "(")) {
+        substitution();
+        out.push("$");
+        start = false;
+      } else if (ch === "(" && next === "(" && (start || command[i - 1] === "$")) {
+        // Arithmetic, kept as written: its `<<` and `#` are operators.
+        let open = 0;
+        let end = i;
+        for (; end < command.length; end++) {
+          if (command[end] === "(") open++;
+          else if (command[end] === ")" && --open === 0) break;
+        }
+        out.push(command.slice(i, end + 1));
+        i = end + 1;
+        start = false;
+      } else if (ch === "<" && next === "<" && command[i + 2] !== "<") {
+        HEREDOC_WORD.lastIndex = i + 2;
+        const m = HEREDOC_WORD.exec(command);
+        if (m) heredocs.push({ delim: m[2]!.replace(/'([^']*)'|"([^"]*)"|\\(.)/g, "$1$2$3"), tabs: m[1] === "-", literal: /['"\\]/.test(m[2]!) });
+        dropDescriptor();
+        i = m ? HEREDOC_WORD.lastIndex : i + 2;
+        out.push(" ");
+        word = out.length;
+        start = true;
+      } else if (!braces && (ch === "<" || ch === ">" || (ch === "&" && next === ">"))) {
+        dropDescriptor();
+        do i++; while ("<>&|".includes(command[i] ?? " "));
+        while (command[i] === " " || command[i] === "\t") i++;
+        target(close);
+        out.push(" ");
+        word = out.length;
+        start = true;
+      } else if (ch === "\n" && heredocs.length) {
+        const opened = misses < HEREDOC_MISS_MAX ? heredocs : [];
+        const run = SHELL_ON_LINE.test(command.slice(lineStart, i));
+        heredocs = [];
+        let after = i + 1;
+        for (const h of run ? [] : opened) {
+          const end = heredocEnd(command, after, h);
+          if (!end) { misses++; break; }
+          for (i = after; !h.literal && i < end.body; i++) {
+            if (command[i] === "\\") i++;
+            else if (command[i] === "`" || (command[i] === "$" && command[i + 1] === "(")) { substitution(); i--; }
+          }
+          after = end.next;
+        }
+        out.push("\n");
+        i = lineStart = after;
+        word = out.length;
+        start = true;
+      } else {
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "{" && command[i - 1] === "$") braces++;
+        else if (ch === "}" && braces) braces--;
+        else if (ch === "\n") lineStart = i + 1;
+        out.push(ch);
+        i++;
+        start = WORD_END.includes(ch);
+        if (start) word = out.length;
+      }
+    }
+    return out.join("");
+  };
+
+  const main = code();
+  return [main, ...substituted];
 }
 
 const GIT_GLOBAL_WITH_VALUE: Record<string, true> = {
@@ -177,20 +273,21 @@ function isGitProgram(tok: string): boolean {
   return base === "git" || base === "git.exe";
 }
 
-/** Words that run the next one as the program. The value is how their options behave: "env" understands env's own
- *  flags (`-S STRING` is not followed), "flags" skips `-x` style options that take no value (`command -p`, `nohup`,
- *  `time -p`) and covers the shell's words in front of a command, "timeout" also skips its duration. */
-const WRAPPERS: Record<string, "env" | "flags" | "nice" | "sudo" | "timeout"> = {
-  env: "env", command: "flags", builtin: "flags", exec: "flags", nohup: "flags", time: "flags", nice: "nice", sudo: "sudo", timeout: "timeout",
-  "!": "flags", "{": "flags", if: "flags", then: "flags", else: "flags", elif: "flags", while: "flags", until: "flags", do: "flags",
-};
-/** The options of each that take the next word as their value. */
-const WITH_VALUE: Record<"env" | "flags" | "nice" | "sudo" | "timeout", readonly string[]> = {
-  env: ["-u", "--unset", "-C", "--chdir"],
-  flags: [],
-  nice: ["-n"],
-  sudo: ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-R", "-T", "--user", "--group"],
-  timeout: ["-k", "-s", "--kill-after", "--signal"],
+/** Words that run a later one as the program: `values` are their options that take the next word, `operand` says one
+ *  word comes before the program (a duration, a lock file, a function's name). The shell's words in front of a
+ *  command are among them. */
+const WRAPPERS: Record<string, { values?: readonly string[]; operand?: true }> = {
+  env: { values: ["-u", "--unset", "-C", "--chdir"] },
+  nice: { values: ["-n"] },
+  sudo: { values: ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-R", "-T", "--user", "--group"] },
+  timeout: { values: ["-k", "-s", "--kill-after", "--signal"], operand: true },
+  flock: { values: ["-w", "-E", "--timeout", "--conflict-exit-code"], operand: true },
+  stdbuf: { values: ["-i", "-o", "-e"] },
+  exec: { values: ["-a"] },
+  function: { operand: true },
+  command: {}, builtin: {}, nohup: {}, time: {}, setsid: {}, coproc: {},
+  "!": {}, "{": {}, if: {}, then: {}, else: {}, elif: {}, while: {}, until: {}, do: {},
+  $: {}, // what a substitution in front of a command leaves (shellReading)
 };
 
 /** Skip what precedes the program word: `NAME=value` assignments and the wrapper commands above, in any
@@ -202,28 +299,33 @@ function programIndex(tokens: string[]): number | "unknown" {
   while (i < tokens.length) {
     const t = tokens[i]!;
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i++; continue; }
-    const mode = WRAPPERS[t];
-    if (!mode) return i;
+    if (!Object.hasOwn(WRAPPERS, t)) return i; // `constructor` is a program like any other
+    const wrapper = WRAPPERS[t]!;
     i++;
     while (i < tokens.length && tokens[i]!.startsWith("-") && tokens[i] !== "-") {
       const o = tokens[i]!;
       if (o === "--") { i++; break; }
-      if (mode === "flags" && (o === "-v" || o === "-V")) return -1; // `command -v git`: a lookup, runs nothing
-      if (mode === "env" && (o === "-S" || o.startsWith("--split-string") || (o.startsWith("-") && !o.startsWith("--") && o.includes("S")))) return "unknown";
-      i += WITH_VALUE[mode].includes(o) ? 2 : 1;
+      if (t === "command" && (o === "-v" || o === "-V")) return -1; // `command -v git`: a lookup, runs nothing
+      if (t === "env" && (o === "-S" || o.startsWith("--split-string") || (o.startsWith("-") && !o.startsWith("--") && o.includes("S")))) return "unknown";
+      i += wrapper.values?.includes(o) ? 2 : 1;
     }
-    if (mode === "timeout") i++; // the duration
+    if (wrapper.operand) i++;
   }
   return -1;
 }
 
-/** The script a `bash -c` style call runs, or null. Options after the script's file name are the script's own. */
+/** The script a `bash -c` style call runs, or null. It is the first word after the options; words after a script
+ *  file's name are that script's own. */
 function shellScript(tokens: string[]): string | null {
   const at = programIndex(tokens);
   if (at === "unknown" || at < 0 || !/(^|[/\\])(bash|sh|zsh|dash|ksh)(\.exe)?$/.test(tokens[at] ?? "")) return null;
-  for (let i = at + 1; i < tokens.length && /^[-+]/.test(tokens[i]!); i++) {
-    if (/^-[A-Za-z]*c$/.test(tokens[i]!)) return tokens[i + 1] ?? null;
-    if (/^[-+][oO]$/.test(tokens[i]!)) i++; // `-o pipefail`
+  let run = false;
+  for (let i = at + 1; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t === "--") return run ? (tokens[i + 1] ?? null) : null;
+    if (!/^[-+]./.test(t)) return run ? t : null;
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(t)) run = true;
+    if (/^[-+][A-Za-z]*[oO]$/.test(t) || t === "--rcfile" || t === "--init-file") i++; // `-euo pipefail`
   }
   return null;
 }
@@ -312,18 +414,48 @@ function classifyStash(args: string[]): SweepKind | null {
   return "stash-all";
 }
 
-/** Every sweeping git call in `command`, in order, with the segment text it came from. */
-export function gitSweeps(command: string): GitSweep[] {
+/** The sweeping git calls among `segments`. A script a segment hands a shell with `-c` goes to `run`. */
+function sweepsIn(segments: string[], run: (script: string) => void): GitSweep[] {
   const out: GitSweep[] = [];
-  for (const segment of splitSegments(command)) {
+  for (const segment of segments) {
     const tokens = tokenize(segment);
     const script = shellScript(tokens);
-    if (script !== null) { out.push(...gitSweeps(script)); continue; }
+    if (script !== null) { run(script); continue; }
     const inv = gitInvocation(tokens);
     if (!inv) continue;
     const add = inv.sub === "add" ? classifyAdd(inv.args) : null;
     const kind = add?.kind ?? (inv.sub === "commit" ? classifyCommit(inv.args) : inv.sub === "stash" ? classifyStash(inv.args) : inv.sub === "?" ? "add-all" : null);
     if (kind) out.push({ kind, text: segment, ...(inv.dir ? { dir: inv.dir } : {}), ...(add?.paths ? { paths: add.paths } : {}) });
+  }
+  return out;
+}
+
+/** Every sweeping git call in `command`, with the segment text it came from. The command is read as written and
+ *  again as bash reads it (shellReading), and what either reading finds counts: the second can only add. A call both
+ *  find counts once. */
+export function gitSweeps(command: string): GitSweep[] {
+  const out: GitSweep[] = [];
+  const scripts = new Set([command]);
+  let room = 4 * command.length; // bounds the `-c` scripts read, however deep they nest
+  const run = (script: string): void => {
+    if (script.length <= room && !scripts.has(script)) { room -= script.length; scripts.add(script); }
+  };
+  const key = (s: GitSweep): string => JSON.stringify([s.kind, s.dir, s.paths]);
+  for (const script of scripts) { // grows as it is walked
+    const written = sweepsIn(splitSegments(script), run);
+    let read: GitSweep[] = [];
+    try { read = sweepsIn(shellReading(script).flatMap(splitSegments), run); }
+    catch { /* nested past the stack: the reading as written stands */ }
+    const counts = new Map<string, number>();
+    for (const s of written) {
+      out.push(s);
+      counts.set(key(s), (counts.get(key(s)) ?? 0) + 1);
+    }
+    for (const s of read) {
+      const n = counts.get(key(s)) ?? 0;
+      if (n) counts.set(key(s), n - 1);
+      else out.push(s);
+    }
   }
   return out;
 }

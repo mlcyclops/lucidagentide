@@ -7289,7 +7289,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **next:** include both fixes in the next desktop build.
 
 ## Fix: shell syntax at the checkout gate
-- **shipped:** the checkout gate reads redirections, comments, here-documents and line continuations as bash does, sees git behind `{`, `then`, `!`, `timeout`, `sudo` and `bash -c`, and the git broker quotes each argument of the line it hands the gate (`bun test desktop/git_sweep.test.ts desktop/git_broker.test.ts`).
+- **shipped:** the checkout gate reads each command a second time the way bash does (redirections, comments, here-documents, continuations, substitutions, `bash -c`, more wrappers) and keeps what either reading finds, and the git broker quotes each argument of the line it hands the gate (`bun test desktop/git_sweep.test.ts desktop/git_broker.test.ts harness/omp/git_sweep_bash.test.ts`).
 - **stubbed:** nothing.
 - **next:** the Rust port of this parser takes the same cases.
 

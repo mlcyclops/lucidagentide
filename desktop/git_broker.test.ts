@@ -5,7 +5,7 @@
 // user's full reach, so each test here is a way the contained agent could turn it into a confused deputy.
 
 import { describe, expect, test } from "bun:test";
-import { bashLine, brokerEnv, brokerScope, findRepo, forcedConfig, isEngineWorktree, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall, worktreeRecord } from "./git_broker.ts";
+import { bashLine, brokerEnv, brokerScope, findRepo, forcedConfig, isEngineWorktree, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall, runBrokeredGit, worktreeRecord } from "./git_broker.ts";
 import { gitSweeps } from "./git_sweep.ts";
 
 const WS = "C:\\Users\\U\\ws";
@@ -179,6 +179,18 @@ describe("the line the checkout gate reads for a brokered call", () => {
     expect(kinds("commit", "-m", "a;b>c", "-a")).toEqual(["commit-all"]);
     expect(kinds("commit", "-m", "<<E", "-a")).toEqual(["commit-all"]);
     expect(gitSweeps(bashLine(["git", "add", "-u", "src\\a b.ts", "c>d"]))[0]!.paths).toEqual(["src\\a b.ts", "c>d"]);
+  });
+
+  test("is the line a brokered call hands the gate", async () => {
+    // The broker runs on Windows only; the gate is asked before anything Windows-only happens.
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const lines: string[] = [];
+    try {
+      const r = await runBrokeredGit({ args: ["commit", "-m", "it's", "-a"], cwd: WS }, { workspace: WS, gitExe: null, proxyUrl: null, sweepGate: async (line) => { lines.push(line); return "stop here"; } });
+      expect(r.stderr).toContain("stop here");
+    } finally { Object.defineProperty(process, "platform", platform); }
+    expect(lines).toEqual([bashLine(["git", "commit", "-m", "it's", "-a"])]);
   });
 });
 
