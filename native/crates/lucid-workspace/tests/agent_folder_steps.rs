@@ -170,7 +170,7 @@ impl FolderHost for Engine {
     fn update_state(
         &self,
         change: &mut dyn FnMut(&mut FolderState, &mut Vec<Job>),
-    ) -> io::Result<()> {
+    ) -> Result<(), SaveError> {
         self.step("state", || {
             if self.state_fails {
                 return Err(io::ErrorKind::StorageFull.into());
@@ -180,6 +180,7 @@ impl FolderHost for Engine {
             change(settings, jobs);
             Ok(())
         })
+        .map_err(SaveError::NotStored)
     }
     // state-end
     fn rekey_sessions(&self, _: &dyn Fn(&str) -> Option<String>) -> io::Result<usize> {

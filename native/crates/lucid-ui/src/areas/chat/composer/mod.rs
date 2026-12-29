@@ -213,6 +213,24 @@ impl Composer {
         self.images = staged;
     }
 
+    /// Checks pictures that come with a prompt from elsewhere as a pasted one is checked, `held` being
+    /// those the prompt has already. What does not pass is left out.
+    pub fn check_images(
+        &mut self,
+        held: &[Attachment],
+        list: &[(String, Option<String>)],
+    ) -> Vec<Attachment> {
+        let mut all = held.to_vec();
+        for (url, name) in list {
+            self.img_seq += 1;
+            let id = format!("att_{}", self.img_seq);
+            if let Ok(a) = accept_attachment(&all, url, &id, name.as_deref()) {
+                all.push(a);
+            }
+        }
+        all.split_off(held.len())
+    }
+
     /// Settles held files from an engine reply.
     #[must_use]
     pub fn settler(&self) -> Settler {
@@ -433,20 +451,37 @@ impl Composer {
             &cfg,
             ctx,
         );
-        if matches!(act, Some(ComposerAction::Send(_))) && self.tray.pending() > 0 {
-            ctx.toast(
-                ToastOpts::new(
-                    "Files are still being scanned",
-                    "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
-                )
-                .tone(ToastTone::Warn)
-                .timeout(4000.0),
-            );
-            if let Some(ComposerAction::Send(t)) = act.take() {
-                self.text = t;
-            }
+        if matches!(act, Some(ComposerAction::Send(_)))
+            && !self.may_send(ctx)
+            && let Some(ComposerAction::Send(t)) = act.take()
+        {
+            self.text = t;
         }
         act
+    }
+
+    /// Whether a prompt may leave now (app.ts `send()`): not while a file is still being scanned,
+    /// nor while Send is paused ([`Composer::pause`]). A refusal says why in a toast.
+    pub fn may_send(&self, ctx: &AreaCtx<'_>) -> bool {
+        let (title, desc) = if self.tray.pending() > 0 {
+            (
+                "Files are still being scanned",
+                "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
+            )
+        } else if self.paused {
+            (
+                "Checking connection",
+                "Wait for the status check, or reconnect before sending.",
+            )
+        } else {
+            return true;
+        };
+        ctx.toast(
+            ToastOpts::new(title, desc)
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+        );
+        false
     }
 
     /// The "+" button and its menu, first in the tools row under the box, and the chip of the

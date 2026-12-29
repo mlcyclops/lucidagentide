@@ -64,8 +64,8 @@
 //! beside is made before the journal says `copying`, so a missing one means the same.
 //!
 //! Fail-closed: a folder LUCID must not write or delete is refused, and so is any question about a
-//! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and,
-//! stricter than the original, again with links resolved.
+//! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and again with
+//! links resolved.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -443,7 +443,7 @@ fn is_root(p: &str, rules: PathRules) -> bool {
 /// fine: `~/projects/app` is, `~/.omp/x` is not). A folder inside the temp folder is the user's (the
 /// temp folder itself is not), and so is a project LUCID cloned under `clones` (that folder itself is
 /// not). A temp or clone folder that is not a full path, is a root or holds the home folder exempts
-/// nothing. Stricter than the original: on this host's own paths the same is asked again with links
+/// nothing. On this host's own paths the same is asked again with links
 /// resolved, and a path that cannot be resolved is refused.
 pub fn unsafe_folder(p: &str, places: &Places) -> Option<String> {
     let written = refusal(p, places, Pass::Written);
@@ -1351,9 +1351,9 @@ fn is_same_tree(
         })
 }
 
-/// Stricter than the original: whether `folder` still holds exactly what was listed there, with the
-/// links of `links`. A file is the same file, not changed since (its size and time can be put back;
-/// when its metadata last changed cannot).
+/// Whether `folder` still holds exactly what was listed there, with the links of `links`. A file is
+/// the same file, not changed since (its size and time can be put back; when its metadata last changed
+/// cannot).
 fn unchanged_since(listed: &[TreeEntry], folder: &Path, links: &Path) -> bool {
     walk_tree(folder, &|| false).is_ok_and(|now| {
         let files: HashMap<&str, Node> = now.iter().map(|e| (e.rel.as_str(), e.node)).collect();
@@ -1813,7 +1813,7 @@ fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
     };
 }
 
-/// Stricter than the original: a private folder stays private (unix; Windows folders inherit their
+/// A private folder stays private (unix; Windows folders inherit their
 /// parent's access list).
 fn keep_folder_mode(src: &Path, dst: &Path) -> io::Result<()> {
     if cfg!(unix) {
@@ -2319,7 +2319,7 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
 ///
 /// # Errors
 ///
-/// The file is there and cannot be read, or (stricter than the original) holds no journal this version
+/// The file is there and cannot be read, or holds no journal this version
 /// knows: an interrupted change must not be forgotten.
 pub fn read_folder_journal(file: &Path) -> io::Result<Option<FolderJournal>> {
     let bytes = match open_itself(file).and_then(|open| read_open(open, MAX_JOURNAL_BYTES)) {
@@ -2465,6 +2465,16 @@ fn maker_of(j: &FolderJournal) -> Maker {
 
 // ── the host ────────────────────────────────────────────────────────────────────────────────────────
 
+/// Why [`FolderHost::update_state`] did not confirm a change.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_enums, reason = "stored or not known")]
+pub enum SaveError {
+    /// Nothing was stored: the settings and the jobs are as they were.
+    NotStored(io::Error),
+    /// The change may be stored and is not known to be taken back.
+    Unconfirmed(io::Error),
+}
+
 /// A Fleet lane's status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(clippy::exhaustive_enums, reason = "every TS status, and the rest")]
@@ -2573,11 +2583,12 @@ pub trait FolderHost {
     /// again on newer values; it calls nothing of the host.
     ///
     /// # Errors
-    /// They cannot be read or written; both are as they were.
+    /// [`SaveError::NotStored`] when they cannot be read or written and both are as they were;
+    /// [`SaveError::Unconfirmed`] when the host cannot say that.
     fn update_state(
         &self,
         change: &mut dyn FnMut(&mut FolderState, &mut Vec<Self::Job>),
-    ) -> io::Result<()>;
+    ) -> Result<(), SaveError>;
     /// Re-keys the chat sessions whose recorded folder `map` moves; how many moved.
     ///
     /// # Errors
@@ -2768,7 +2779,8 @@ struct Moved {
 }
 
 /// Writes LUCID's state for a change whose disk part has happened: `names` are the old folder and the new
-/// one, in every spelling to follow. When it fails nothing is written. Sessions and the ledger are best
+/// one, in every spelling to follow. When it fails nothing is written, or ([`SaveError::Unconfirmed`])
+/// what was written is not known. Sessions and the ledger are best
 /// effort. A copy leaves the state alone.
 /// `names`: the folders under each spelling they were named by, the real paths last. `before`: the
 /// real path of each stored folder before the disk changed.
@@ -2777,7 +2789,7 @@ fn commit_state<H: FolderHost>(
     mode: FolderMode,
     host: &H,
     before: &HashMap<String, Option<String>>,
-) -> io::Result<Moved> {
+) -> Result<Moved, SaveError> {
     let mut moved = Moved {
         main: false,
         jobs: 0,
@@ -2790,7 +2802,7 @@ fn commit_state<H: FolderHost>(
     // Like `existsSync`: a link whose target is gone counts as gone.
     let origin = match fs::metadata(from) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Origin::Gone,
-        Err(e) => return Err(e),
+        Err(e) => return Err(SaveError::NotStored(e)),
         Ok(_) => Origin::Here,
     };
     let real = |p: &str| match before.get(p) {
@@ -2875,8 +2887,8 @@ fn lanes_busy<H: FolderHost>(mode: FolderMode, from: &str, host: &H) -> io::Resu
 }
 
 /// Why the change must wait for an agent, or `None`: a lane ([`lanes_busy`]), or Main, which any
-/// change needs idle when it works in the folder or its saved folder is in it. Stricter than the
-/// original: a folder that reaches this one through a link counts, and so does one that is not a full
+/// change needs idle when it works in the folder or its saved folder is in it. A folder that reaches this one
+/// through a link counts, and so does one that is not a full
 /// path or cannot be resolved.
 fn why_busy<H: FolderHost>(mode: FolderMode, from: &str, host: &H) -> io::Result<Option<String>> {
     let here = |cwd: &str| may_be_within(cwd, from);
@@ -3286,7 +3298,14 @@ impl<H: FolderHost> Change<'_, H> {
         }
         let moved = match commit_state(&names, mode, self.host, &before) {
             Ok(moved) => moved,
-            Err(e) => return Err(self.undo(change.as_ref(), &e)),
+            Err(SaveError::NotStored(e)) => return Err(self.undo(change.as_ref(), &e)),
+            // The settings may name the new folder: it stays there, and so does the journal.
+            Err(SaveError::Unconfirmed(e)) => {
+                return Err(Fail::Said(format!(
+                    "LUCID could not save the Agent's new folder ({}) and could not set its settings back. The folder is at {to}: choose Point at to use it there.",
+                    code_of(&e)
+                )));
+            }
         };
         if how.is_some() {
             self.note(Some(&self.journal(JournalPhase::Committed, how)));
@@ -3521,6 +3540,15 @@ impl FolderChanges {
                 change.apply(&places)
             };
             let settled = |done: FolderChangeView| {
+                // A Point at a folder the settings already name, after a move whose save was not
+                // confirmed: Main still runs in the folder that is gone.
+                if req.mode == FolderMode::Point
+                    && !done.main_moved
+                    && !Path::new(&from).exists()
+                    && host.main_folder().is_ok_and(|m| may_be_within(&m, &to))
+                {
+                    host.restart_main();
+                }
                 // A record that stays is named again at the next start.
                 match settle {
                     Some(Settle::Clear) => drop(host.write_journal(None)),

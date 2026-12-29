@@ -840,7 +840,7 @@ pwa-build: ## P-REMOTE.3 (ADR-0226/0227): bundle the phone guest PWA (tools/remo
 	$(BUN) run tools/remote-pwa/build.ts
 
 .PHONY: demo-P-BRAND.1
-demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_tui.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
+demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_cli.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
 	$(BUN) run harness/scripts/demo_pbrand1.ts
 
 
@@ -1557,6 +1557,15 @@ demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publi
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-CLI.1
+demo-P-CLI.1: ## P-CLI.1 (ADR-0868, ADR-R012; was P-TUI.1): lucid in a terminal attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the session's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. LUCID_LAUNCHER_BIN=<repo>/bin/lucid runs it against that program (the Rust launcher) in place of the TypeScript one. Addendum 1: with LUCID_CLI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
+	$(BUN) run desktop/scripts/demo_p_cli_1.ts
+	$(BUN) run desktop/scripts/demo_p_cli_1_cache.ts
+	$(BUN) test $(TEST_IGNORES) desktop/cli_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/cli_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-TUI.1
+demo-P-TUI.1: demo-P-CLI.1 ## The earlier name of demo-P-CLI.1, kept for one release (ADR-R012 point 10).
+
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.
 	$(BUN) test $(TEST_IGNORES) plugins/herd/test/hub_server.test.ts plugins/herd/test/cli.test.ts plugins/herd/test/runtime_host.test.ts plugins/herd/test/stage.test.ts
@@ -1942,6 +1951,12 @@ demo-P-PROMPTBARS.1: ## P-PROMPTBARS.1 (ADR-0753, invariant #13): a prompt-bar f
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/knowledge/pdf.test.ts desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts desktop/renderer/dictation.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_promptbars_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_promptbars_1.mjs; else echo "demo-P-PROMPTBARS.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ORBIT.STAGE1
+demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays with the agent it was staged on, Main's wait with Main, and one the engine refuses comes back. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7841/ node desktop/scripts/demo_p_orbit_stage_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/queue_model.test.ts
+	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-VIZ.LANE1
 demo-P-VIZ.LANE1: ## P-VIZ.LANE1 (ADR-0683): the Agent Worlds node panel is a Fleet lane card body (one renderer, lane_view.ts): live thinking and tool chips stream in, pasted or dropped images become mini chips with an x, a busy lane's Send stages onto the engine's queue with the strip's Update, Steer, reorder and remove, and the panel resizes by its edges and grip (keyboard too), persisted. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7821): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7821/ node desktop/scripts/demo_p_viz_lane_1.mjs
@@ -2436,6 +2451,16 @@ demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a reposit
 	$(BUN) test $(TEST_IGNORES) desktop/report_host_git.test.ts desktop/report_copy.test.ts desktop/host_git_callers.test.ts desktop/host_git_sites.test.ts desktop/host_git.test.ts desktop/repo_collect.test.ts desktop/repo_fs.test.ts desktop/git_sweep.test.ts desktop/git_broker.test.ts desktop/vault_env_import.test.ts harness/brief/repo_activity.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_report_12.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_report_12.mjs; else echo "demo-P-REPORT.12: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ASK.2
+demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LUCID's rules. The installed omp with an offline model: in Ask mode write, edit and eval wait for the user, in Agent mode eval does. Real-UI proof (cards with a long text, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-EGRESS.3
+demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes through the website rules. The installed omp with an offline model: a page read by the agent, by grep or by a sub-agent waits for the user and is never asked for after a no. Real-UI proof (website card, wide and narrow, both themes, spacing audited, a lane, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) harness/omp/web_read_gate.test.ts desktop/web_read_policy.test.ts desktop/web_read_live.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts desktop/tool_approval.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_egress_3.mjs; else echo "demo-P-EGRESS.3: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`

@@ -1,0 +1,217 @@
+{
+ "unprinted": [
+  "0-1f",
+  "7f-9f",
+  "ad-ad",
+  "600-605",
+  "61c-61c",
+  "6dd-6dd",
+  "70f-70f",
+  "890-891",
+  "8e2-8e2",
+  "180e-180e",
+  "200b-200f",
+  "2028-202e",
+  "2060-2064",
+  "2066-206f",
+  "feff-feff",
+  "fff9-fffb",
+  "110bd-110bd",
+  "110cd-110cd",
+  "13430-1343f",
+  "1bca0-1bca3",
+  "1d173-1d17a",
+  "e0001-e0001",
+  "e0020-e007f"
+ ],
+ "labels": [
+  [
+   "security_extension",
+   "the security gate (security_extension)"
+  ],
+  [
+   "mcp_result_gate",
+   "the check of what MCP servers send (mcp_result_gate)"
+  ],
+  [
+   "checkin_extension",
+   "the check-in with other agents (checkin_extension)"
+  ],
+  [
+   "commit_gate_extension",
+   "the commit check (commit_gate_extension)"
+  ],
+  [
+   "agent_tools_extension",
+   "the agent's tool list (agent_tools_extension)"
+  ],
+  [
+   "convenience_extensions",
+   "the loader of LUCID's tools (convenience_extensions)"
+  ],
+  [
+   "vault_redact_extension",
+   "the redaction of secrets (vault_redact_extension)"
+  ],
+  [
+   "session_guard_extension",
+   "the start check (session_guard_extension)"
+  ],
+  [
+   "session_config.yml",
+   "LUCID's omp settings (session_config.yml)"
+  ],
+  [
+   "preview_extension",
+   "the preview tools (preview_extension)"
+  ],
+  [
+   "codegraph_extension",
+   "the code graph (codegraph_extension)"
+  ],
+  [
+   "knowledge_extension",
+   "the knowledge graph tools (knowledge_extension)"
+  ],
+  [
+   "asksage_extension",
+   "the AskSage sign-in (asksage_extension)"
+  ],
+  [
+   "azure_entra_extension",
+   "the Azure sign-in (azure_entra_extension)"
+  ],
+  [
+   "artifact_tools_extension",
+   "the tools for long results (artifact_tools_extension)"
+  ],
+  [
+   "agent_builder_extension",
+   "the Agent Builder tools (agent_builder_extension)"
+  ],
+  [
+   "slash_command_extension",
+   "the tool that makes slash commands (slash_command_extension)"
+  ],
+  [
+   "fleet_extension",
+   "the agent fleet status (fleet_extension)"
+  ],
+  [
+   "sandbox_grant_extension",
+   "the folder requests of the sandbox (sandbox_grant_extension)"
+  ],
+  [
+   "interject_extension",
+   "notes to a working agent (interject_extension)"
+  ],
+  [
+   "browser_extension",
+   "the browser tools (browser_extension)"
+  ],
+  [
+   "secret_intake_extension",
+   "the secret dialog (secret_intake_extension)"
+  ],
+  [
+   "design_extension",
+   "the design tools (design_extension)"
+  ],
+  [
+   "drift_extension",
+   "the video editing tools (drift_extension)"
+  ],
+  [
+   "openfilm_extension",
+   "the film tools (openfilm_extension)"
+  ],
+  [
+   "img2threejs_extension",
+   "the 3D model tools (img2threejs_extension)"
+  ],
+  [
+   "tool_meta_extension",
+   "the tool names in the activity list (tool_meta_extension)"
+  ],
+  [
+   "judgment_extension",
+   "the second opinion on answers (judgment_extension)"
+  ],
+  [
+   "stream_beat_extension",
+   "the sign of life during long calls (stream_beat_extension)"
+  ],
+  [
+   "usage_capture_extension",
+   "the usage meter (usage_capture_extension)"
+  ],
+  [
+   "open_work_extension",
+   "stopping the agent process while it is idle (open_work_extension)"
+  ],
+  [
+   "token_speed_extension",
+   "the token speed meter (token_speed_extension)"
+  ],
+  [
+   "lucid_theme_extension",
+   "LUCID's terminal look (lucid_theme_extension)"
+  ],
+  [
+   "lucid_welcome_extension",
+   "LUCID's terminal welcome (lucid_welcome_extension)"
+  ]
+ ],
+ "refusals": [
+  {
+   "parts": [],
+   "why": "absent",
+   "text": "LUCID did not start this session: a part that protects it did not load. Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "security_extension.ts"
+   ],
+   "why": "absent",
+   "text": "LUCID did not start this session: a part that protects it did not load: the security gate (security_extension). Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "mcp_result_gate",
+    "session_config.yml"
+   ],
+   "why": "absent",
+   "text": "LUCID did not start this session: parts that protect it did not load: the check of what MCP servers send (mcp_result_gate), LUCID's omp settings (session_config.yml). Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "mine.ts",
+    "a\u001b[2Jb‮"
+   ],
+   "why": "foreign",
+   "text": "LUCID did not start this session: omp was given program code that is not LUCID's: mine, a?[2Jb?. Start it without that option. Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "session_guard_extension"
+   ],
+   "why": "silent",
+   "text": "LUCID did not start this session: it did not report in time: the start check (session_guard_extension). Try again: on a busy computer a start can take too long. If that does not help: Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "checkin_extension",
+    "commit_gate_extension"
+   ],
+   "why": "one of",
+   "text": "LUCID did not start this session: one of the parts that protect it did not finish loading: the check-in with other agents (checkin_extension), the commit check (commit_gate_extension). Reinstall LUCID to repair it: your settings and sessions stay."
+  },
+  {
+   "parts": [
+    "checkin_extension"
+   ],
+   "why": "one of",
+   "text": "LUCID did not start this session: a part that protects it did not load: the check-in with other agents (checkin_extension). Reinstall LUCID to repair it: your settings and sessions stay."
+  }
+ ]
+}

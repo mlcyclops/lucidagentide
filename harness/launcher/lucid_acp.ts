@@ -26,6 +26,8 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { setProjectDir } from "@oh-my-pi/pi-utils";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
+import { MASTER_APPENDED_POLICY, MASTER_ENGINE_ENV } from "../../desktop/master_extensions.ts"; // P-TUI.1: the attached TUI's policy
+import { UNATTENDED_ENV } from "../omp/web_read_gate.ts"; // P-TUI.1 Addendum 2
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
 import { formatStats, rateLimits, sessionStats } from "../../tools/session_metrics.ts";
@@ -41,6 +43,7 @@ import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { attachEngine, takeLauncherFlag, tuiEngineWanted, type EngineSession } from "./tui_attach.ts"; // P-TUI.1
 import { protectionRefusal } from "../omp/protection_refusal.ts";
 import { sessionArgs, TERMINAL_SESSION } from "./omp_start.ts";
 import { inWorkspace, lucidStart, startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
@@ -128,14 +131,20 @@ export interface LaunchAssets {
   /** The security gate omp extension: MANDATORY (its absence is fail-closed). */
   gate: string;
   /** The `startup.quiet` config overlay that suppresses omp's own welcome box for the gated TUI. */
-  lucidTuiConfig: string;
+  lucidCliConfig: string;
   /** The settings overlay every ACP and RPC session gets (ADR-0028). */
   acpConfig: string;
+  /** P-TUI.1 (ADR-0868): the prompt-cache and compaction overlay. Every LUCID omp session loads it; `lucid tui` loads
+   *  only it (and its quiet overlay), so the terminal keeps omp's own approvals, ask tool and edit mode. */
+  cacheConfig: string;
+  /** P-TUI.1 (ADR-0868, Ruling 4): browser_open's every-mode ask; with acpConfig everywhere, and on `lucid tui`
+   *  whenever browser_extension.ts is on its argv. */
+  browserApproval: string;
 }
 
 export function assets(repo: string = repoRoot()): LaunchAssets {
   const omp = (f: string) => join(repo, "harness", "omp", f);
-  return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidTuiConfig: omp("lucid_tui.config.yml") };
+  return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidCliConfig: omp("lucid_cli.config.yml"), cacheConfig: omp("cache_config.yml"), browserApproval: omp("browser_approval.yml") };
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
@@ -166,8 +175,9 @@ export function launcherBun(env: Env = process.env, repo: string = repoRoot()): 
 
 const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
 
-/** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
- *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
+/** The appended policy of `lucid acp` and an unattached `lucid tui`: DELEGATION then BUILD, no per-session bytes
+ *  (inv. #6). The GUI master and an engine-attached TUI pass desktop/master_extensions.ts MASTER_APPENDED_POLICY,
+ *  which starts with these same bytes and adds the policies for its engine-backed tools. */
 export const APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`;
 
 function refuse(err: (s: string) => void, label: string, e: unknown): number {
@@ -177,13 +187,14 @@ function refuse(err: (s: string) => void, label: string, e: unknown): number {
 
 /** Assemble the omp argv for the gated ACP session: the extensions and settings of sessionArgs (gate first), then the
  *  policy. The same acp_config overlay the desktop gives every omp child (acp_backend ompConfigs): approval prompts
- *  for egress/exec tools, the replace edit mode, and omp's `ask` tool off (P-ASK.1, ADR-0523). A missing --config file
+ *  for egress/exec tools, the replace edit mode, and omp's `ask` tool off (P-ASK.1, ADR-0523), then its two split-outs
+ *  cache_config.yml and browser_approval.yml (ADR-0868), in that order. A missing --config file
  *  is a hard error in omp, so an overlay goes in only when it is on disk. */
 export function buildAcpArgs(o: { repo: string; isolate?: boolean }): string[] {
-  const { acpConfig } = assets(o.repo);
+  const { acpConfig, cacheConfig, browserApproval } = assets(o.repo);
   return [
     "acp",
-    ...sessionArgs({ ...TERMINAL_SESSION, repo: o.repo, configs: existsSync(acpConfig) ? [acpConfig] : [] }),
+    ...sessionArgs({ ...TERMINAL_SESSION, repo: o.repo, configs: [acpConfig, cacheConfig, browserApproval].filter((c) => existsSync(c)) }),
     ...(o.isolate ? ["--isolate", acpConfig] : []),
     "--append-system-prompt", APPENDED_POLICY,
   ];
@@ -208,19 +219,25 @@ function passthruEnd(args: readonly string[]): number {
 /** Assemble the omp argv for the gated INTERACTIVE terminal session. The same protecting extensions + byte-identical
  *  appended policy as `buildAcpArgs`, plus LUCID's look (P-THEME.1, P-BRAND.1), but WITHOUT the `acp` subcommand, so omp
  *  runs its native TUI. User passthru args come last (omp reads them as flags + the initial prompt); when they name
- *  settings files, LUCID's session settings follow them, because the last file wins. */
-export function buildTuiArgs(o: { repo: string; welcome?: boolean; passthru?: readonly string[] }): string[] {
-  const { lucidTuiConfig } = assets(o.repo);
+ *  settings files, LUCID's session settings follow them, because the last file wins.
+ *
+ *  P-TUI.1 (ADR-0868): `engine` is the engine-attached master session (desktop/master_extensions.ts cliMasterSession);
+ *  it replaces TERMINAL_SESSION's extensions and the policy becomes MASTER_APPENDED_POLICY. cache_config.yml always
+ *  loads (Ruling 3); browser_approval.yml only when browser_extension is in the session (Ruling 4). */
+export function buildTuiArgs(o: { repo: string; welcome?: boolean; passthru?: readonly string[]; engine?: EngineSession }): string[] {
+  const { lucidCliConfig, cacheConfig, browserApproval } = assets(o.repo);
   const passthru = o.passthru ?? [];
   const end = passthruEnd(passthru);
+  const kind = o.engine ?? TERMINAL_SESSION;
+  const convenience = [...kind.convenience, "token_speed_extension", "lucid_theme_extension", ...(o.welcome ? ["lucid_welcome_extension"] : [])];
   const session = sessionArgs({
-    ...TERMINAL_SESSION,
     repo: o.repo,
-    convenience: [...TERMINAL_SESSION.convenience, "token_speed_extension", "lucid_theme_extension", ...(o.welcome ? ["lucid_welcome_extension"] : [])],
-    configs: o.welcome && existsSync(lucidTuiConfig) ? [lucidTuiConfig] : [],
+    protects: kind.protects,
+    convenience,
+    configs: [cacheConfig, ...(convenience.includes("browser_extension") ? [browserApproval] : []), ...(o.welcome && existsSync(lucidCliConfig) ? [lucidCliConfig] : [])],
   });
   const ownSettings = passthru.slice(0, end).some((x) => /^--config(?:=|$)/.test(x)) ? session.slice(-2) : [];
-  return [...session, "--append-system-prompt", APPENDED_POLICY, ...passthru.slice(0, end), ...ownSettings, ...passthru.slice(end)];
+  return [...session, "--append-system-prompt", o.engine ? MASTER_APPENDED_POLICY : APPENDED_POLICY, ...passthru.slice(0, end), ...ownSettings, ...passthru.slice(end)];
 }
 
 export interface PreflightResult { ok: boolean; reason?: string }
@@ -249,7 +266,7 @@ export async function preflight(o: { gate: string; scannerProbe?: () => Promise<
   return { ok: true };
 }
 
-interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void }
+interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void; kill?(sig?: NodeJS.Signals): unknown }
 export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; stdio: "inherit"; env: Env }) => SpawnedLike;
 
 export interface RunAcpOpts {
@@ -383,6 +400,8 @@ export interface RunTuiOpts {
   /** Injectable for tests; defaults to starting the real mediated-egress proxy (ADR-0166). */
   proxyStart?: ProxyStartFn;
   stderr?: (s: string) => void;
+  /** Injectable for tests; defaults to the real engine attach (P-TUI.1). */
+  attach?: typeof attachEngine;
 }
 
 /**
@@ -412,15 +431,57 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
     err(`[lucid tui] LUCID loads only its own extensions, so it does not take ${foreign.split("=")[0]}. In omp itself the option works as before.\n`);
     return 2;
   }
+  // P-TUI.1 Addendum 1: the prompt-cache settings are not optional; a checkout without them is broken, not a variant.
+  for (const f of [a.cacheConfig, a.browserApproval]) if (!existsSync(f)) { err(`[lucid tui] missing ${f}; refusing to start without LUCID's settings overlays.\n`); return 1; }
   // P-BRAND.1 (issue #314): the LUCID welcome replaces omp's own welcome box. `LUCID_WELCOME=off` restores
   // omp's default (so we then skip BOTH the welcome extension AND the startup.quiet overlay).
   const welcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
+  // P-TUI.1: attach AFTER the fail-closed preflight; --no-engine / LUCID_TUI_ENGINE=0 keeps today's argv and env.
+  const att = tuiAttended(env, o.passthru ?? []);
+  const want = tuiEngineWanted(env, att.passthru);
+  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, stderr: err }) : null;
+  for (const n of eng?.notices ?? []) err(n);
+  if (eng?.secretNotice) err(eng.secretNotice);
+  const passthru = o.passthru ? want.passthru : undefined;
   let args: string[];
-  try { args = buildTuiArgs({ repo: a.repo, welcome, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid tui", e); }
+  try { args = buildTuiArgs({ repo: a.repo, welcome, passthru, engine: eng?.session }); } catch (e) { await eng?.detach(); return refuse(err, "lucid tui", e); }
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
-  const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  // P-TUI.1 Addendum 2: unattended unless asked; the gate then denies what would wait for a person (web_read_gate.ts).
+  const mode = { [UNATTENDED_ENV]: att.attended ? "0" : "1" };
+  if (!eng) return await execGated({ omp, args, cwd, env: { ...env, ...mode }, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 
-  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
+  // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
+  // launcher only stays alive for it (omp decides whether Ctrl-C ends the session); before omp starts, every one of the
+  // three detaches and exits (130, 143, 129).
+  // A `lucid` started from an agent's shell inherits that session's engine addresses, its token in them. This terminal has
+  // its own from the engine; one it was not given stays absent.
+  const own = Object.fromEntries(Object.entries(env).filter(([k]) => !MASTER_ENGINE_ENV.includes(k)));
+  let child: SpawnedLike | null = null;
+  const spawnFn: SpawnFn = (c, ar, op) => (child = baseSpawn(c, ar, op));
+  const onTerm = (sig: NodeJS.Signals) => {
+    if (child?.kill) { if (sig !== "SIGINT") child.kill(sig); return; }
+    void eng.detach().finally(() => process.exit(sig === "SIGHUP" ? 129 : sig === "SIGINT" ? 130 : 143));
+  };
+  process.on("SIGINT", onTerm);
+  process.on("SIGTERM", onTerm);
+  process.on("SIGHUP", onTerm);
+  try {
+    return await execGated({ omp, args, cwd, env: { ...own, ...eng.env, ...mode }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  } finally {
+    process.off("SIGINT", onTerm);
+    process.off("SIGTERM", onTerm);
+    process.off("SIGHUP", onTerm);
+    await eng.detach();
+  }
+}
+
+/** P-TUI.1 Addendum 2 (ADR-0868): `lucid tui` is unattended by default; `--attended` (stripped from passthru so omp
+ *  never sees it) or LUCID_ATTENDED=1 makes the web gate wait for a person again. */
+export function tuiAttended(env: Env, passthru: readonly string[]): { attended: boolean; passthru: string[] } {
+  const { found, rest } = takeLauncherFlag(passthru, "--attended");
+  return { attended: found || /^(1|on|true)$/i.test((env.LUCID_ATTENDED ?? "").trim()), passthru: rest };
 }
 
 export interface RunRpcOpts extends Omit<RunAcpOpts, "isolate"> {
@@ -574,6 +635,10 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
+        "                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;\n" +
+        "                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.\n" +
+        "                  Unattended by default: a website not on the allowed list is refused at once, never asked about;\n" +
+        "                  `--attended` or LUCID_ATTENDED=1 asks instead. Allow a site: add it to allowHosts in ~/.omp/lucid-egress.json.\n" +
         "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +

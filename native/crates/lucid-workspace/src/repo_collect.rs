@@ -394,9 +394,9 @@ fn wanted(entry: &GitConfigEntry) -> bool {
 }
 
 /// The user's own (global and system) settings a fetch needs, as git finds them for the folder
-/// `repo`: an included file, also one for this folder or this origin only, counts. Empty when git
-/// gave no answer.
-fn user_settings(git: &HostGit, repo: &str) -> Vec<GitConfigEntry> {
+/// `repo`: an included file, also one for this folder or this origin only, counts. `None` when git
+/// gave no answer or not all of it: the caller does not fetch then.
+fn user_settings(git: &HostGit, repo: &str) -> Option<Vec<GitConfigEntry>> {
     let run = user_git(
         git,
         repo,
@@ -404,7 +404,7 @@ fn user_settings(git: &HostGit, repo: &str) -> Vec<GitConfigEntry> {
         None,
     );
     if !run.ok || run.capped {
-        return Vec::new();
+        return None;
     }
     let mut fields = run.out.split('\0');
     let mut out = Vec::new();
@@ -433,7 +433,7 @@ fn user_settings(git: &HostGit, repo: &str) -> Vec<GitConfigEntry> {
             out.push(entry);
         }
     }
-    out
+    Some(out)
 }
 
 /// Is the login that the `insteadOf` text `base` adds to `address` for a host `base` does not name
@@ -1262,8 +1262,9 @@ impl ReportCollector {
         let Some(origin) = read_repo_origin(Path::new(repo), &global_config_paths(env)) else {
             return not_read(raw, "its git settings could not be read".to_owned());
         };
-        let user = user_settings(git, repo);
-        let (shown, address) = origin_address(&origin.raw_url, &user);
+        let settings = user_settings(git, repo);
+        let user = settings.as_deref().unwrap_or_default();
+        let (shown, address) = origin_address(&origin.raw_url, user);
         let remote = parse_remote_url(&shown);
         raw.remote_url = shown;
         // One commit has one short id in both repositories, so it is counted once.
@@ -1277,9 +1278,10 @@ impl ReportCollector {
         let mut fetched = false;
         let mut copy = None;
         raw.fetch_ok = true;
+        // The fetch runs with the user's own proxy, address and transfer settings, or not at all.
         match &address {
-            Ok(address) if wanted => {
-                match fetch(run.host, git, &origin, address, &user, &raw.remote_url) {
+            Ok(address) if wanted && settings.is_some() => {
+                match fetch(run.host, git, &origin, address, user, &raw.remote_url) {
                     Ok(own) => (fetched, copy) = (true, Some(own)),
                     Err((ran, why)) => {
                         (fetched, raw.fetch_ok, raw.fetch_reason) = (ran, false, Some(why));
@@ -1288,6 +1290,10 @@ impl ReportCollector {
             }
             _ if origin.raw_url.is_empty() => {
                 (raw.fetch_ok, raw.fetch_reason) = (false, Some("no remote configured".to_owned()));
+            }
+            _ if wanted && settings.is_none() => {
+                let why = "not fetched: git gave no answer about your own git settings";
+                (raw.fetch_ok, raw.fetch_reason) = (false, Some(why.to_owned()));
             }
             Err(why) if wanted => {
                 (raw.fetch_ok, raw.fetch_reason) = (false, Some((*why).to_owned()));

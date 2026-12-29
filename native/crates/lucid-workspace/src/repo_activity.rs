@@ -248,7 +248,7 @@ pub struct RemoteRef {
 }
 
 /// Parses `https://host/o/r(.git)`, `git@host:o/r.git` and `ssh://git@host/o/r.git`. Anything else is
-/// blank. Stricter than the original: user info ends at the last `@`, and a host never holds any.
+/// blank. User info ends at the last `@`, and a host never holds any.
 pub fn parse_remote_url(url: &str) -> RemoteRef {
     static SCHEME: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(

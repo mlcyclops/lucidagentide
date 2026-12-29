@@ -3,7 +3,8 @@
 
 // One process under test for the common lock, run with bun or node by desktop/common_lock.test.ts and
 // native/crates/lucid-base/tests/common_lock.rs (whose Rust child speaks the same lines).
-// Arguments: app|group <dir> <waitMs> <argument or group name>.
+// Arguments: app|group|tries <dir> <waitMs> <argument or group name>.
+// "tries" takes the group lock again and again for waitMs and says whether it ever got it, and every error.
 // It says @@ready, starts on "go", says the outcome, releases on "release" and ends when stdin closes. "take" (the start
 // value), "slow" (take after 20 ms), "refuse" and "throw" set what it does with the arguments of later launches.
 
@@ -30,6 +31,14 @@ function onSecond(argv: string[]): boolean {
 }
 
 async function take(): Promise<string> {
+  if (mode === "tries") {
+    let won = 0;
+    const errors: string[] = [];
+    for (const end = performance.now() + Number(wait); performance.now() < end;) {
+      try { const lock = await groupLock(dir, value, 0); if (lock) { won++; lock.release(); } } catch (e) { errors.push(String(e)); }
+    }
+    return `${won > 0} ${JSON.stringify(errors)}`;
+  }
   if (mode === "group") {
     const lock = await groupLock(dir, value, Number(wait));
     if (lock) release = lock.release;

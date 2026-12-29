@@ -687,7 +687,6 @@ struct Moved {
 
 impl Moved {
     fn start(t: &Tmp, to: u16) -> Moved {
-        use std::io::BufRead;
         let made = Command::new("openssl")
             .args([
                 "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -711,26 +710,35 @@ impl Moved {
                 "HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:{to}/x\r\nContent-Length: 0\r\n\r\n"
             ),
         );
-        let mut server = Command::new("openssl")
-            .args(["s_server", "-accept", "127.0.0.1:0", "-HTTP"])
+        // LibreSSL (macOS) takes a port alone and prints none, so a free one is picked here.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|free| free.local_addr())
+            .unwrap()
+            .port();
+        let server = Command::new("openssl")
+            .args(["s_server", "-accept", &port.to_string(), "-HTTP"])
             .args(["-cert", "cert.pem", "-key", "key.pem"])
             .current_dir(t.path())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let out = std::io::BufReader::new(server.stdout.take().unwrap());
-        let (send, port) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                if let Some(found) = line.strip_prefix("ACCEPT 127.0.0.1:") {
-                    let _ = send.send(found.parse().unwrap());
-                }
-            }
-        });
-        let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
-        Moved { server, port }
+        let mut moved = Moved { server, port };
+        let started = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert_eq!(
+                moved.server.try_wait().unwrap(),
+                None,
+                "openssl s_server ended"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "openssl s_server did not listen"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        moved
     }
 }
 
@@ -881,6 +889,31 @@ fn ts_report_copy_their_ssh_command_which_never_asks() {
     host.extra[0].1 = String::new();
     host.global("");
     assert!(!ran(&host).contains("-i "));
+}
+
+#[test]
+fn ts_report_copy_no_answer_about_the_users_settings_fetches_nothing() {
+    let t = Tmp::new("copy-no-settings");
+    let work = with_origin(&t);
+    advance(&t);
+    let git = s(&t.path().join("git-wrapper"));
+    let real = s(&git_path().unwrap());
+    script(
+        &git,
+        &format!("case \"$*\" in *--show-scope*) exit 1;; esac\nexec '{real}' \"$@\""),
+    );
+    let host = Fake {
+        git: Some(PathBuf::from(git)),
+        ..Fake::default()
+    };
+    let a = collect(&host, &work, Want::Fetch);
+    assert!(!a.fetch.ok);
+    assert_eq!(
+        a.fetch.reason.as_deref(),
+        Some("not fetched: git gave no answer about your own git settings")
+    );
+    // Nothing reached the origin.
+    assert_eq!(host.read_home("ssh.log"), "");
 }
 
 #[test]

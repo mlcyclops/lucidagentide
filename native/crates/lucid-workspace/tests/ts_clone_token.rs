@@ -704,6 +704,46 @@ fn ts_clone_token_round3_github_ci_tokens_go_to_the_server_github_server_url_nam
 }
 
 #[test]
+fn ts_clone_token_round3_github_ci_tokens_go_to_the_server_github_server_url_names_only() {
+    let server = "https://git.example.org/acme/widget";
+    let other = "https://github.example.org/acme/widget";
+    let public = "https://github.com/acme/widget";
+    for gh_host in ["github.com", "github.example.org", "git.example.org"] {
+        for name in ["GITHUB_TOKEN", "GH_TOKEN"] {
+            let env = [
+                (name, "ci"),
+                ("GITHUB_SERVER_URL", "https://git.example.org"),
+                ("GH_HOST", gh_host),
+            ];
+            assert_eq!(found(server, &env).as_deref(), Some("ci"), "{gh_host}");
+            assert_eq!(found(public, &env), None, "{gh_host}");
+            assert_eq!(found(other, &env), None, "{gh_host}");
+        }
+    }
+    // GH_HOST alone names the host; github.com is the host when neither variable names one.
+    let named = [("GITHUB_TOKEN", "ci"), ("GH_HOST", "github.example.org")];
+    assert_eq!(found(other, &named).as_deref(), Some("ci"));
+    assert_eq!(found(public, &named).as_deref(), Some("ci"));
+    let public_server = [
+        ("GITHUB_TOKEN", "ci"),
+        ("GITHUB_SERVER_URL", "https://github.com"),
+        ("GH_HOST", "github.example.org"),
+    ];
+    assert_eq!(found(public, &public_server).as_deref(), Some("ci"));
+    assert_eq!(found(other, &public_server), None);
+    // The other providers' variables beside them keep their own tokens apart.
+    let mixed = [
+        ("GITHUB_TOKEN", "ci"),
+        ("GITLAB_TOKEN", "gl"),
+        ("GITHUB_SERVER_URL", "https://git.example.org"),
+        ("CI_SERVER_URL", "https://github.example.org"),
+        ("GH_HOST", "github.example.org"),
+    ];
+    assert_eq!(found(server, &mixed).as_deref(), Some("ci"));
+    assert_eq!(found(other, &mixed).as_deref(), Some("gl"));
+}
+
+#[test]
 fn ts_clone_token_round3_a_rejected_token_names_the_git_version_that_can_send_it() {
     let said = "fatal: Authentication failed for 'https://example.org/acme/widget.git'";
     assert!(clone_error_hint(said, true, false).contains("git 2.31"));

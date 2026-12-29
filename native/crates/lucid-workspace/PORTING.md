@@ -14,22 +14,23 @@ commit in the last column, the one that brought the port in.
 |---|---|---|
 | `desktop/code_graph.ts` | `39a041539ab8ba984aa30377959dae5801513fe6` | `128b049947` |
 | `desktop/design_doc.ts` | `3207ebb2b63e849cda666fbb407c8cf7f843172e` | `128b049947` |
-| `desktop/git_broker.ts` | `1ff346e65aca174c1acd45a59c90071d813b9940` | `128b049947` |
+| `desktop/git_broker.ts` | `e4d8c8fe15a6962ede8e11af523560c0b81743ca` | `128b049947` |
 | `desktop/symbol_graph.ts` | `250198f8e08ff6e7b3458018fe8cd49998834518` | `128b049947` |
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
 | `desktop/host_git.ts` | `d409aa2042eba7c9b4f4ee4e3d1b37262ef5705b` | `ea7bbb97c9` |
 | `desktop/child_env.ts` | `28794202ca3cbd4b6a4bab59f41c1f9001600a1c` | `ea7bbb97c9` |
-| `desktop/repo_collect.ts` | `7ea156ff502d3c50e85d99c793d6da505c85015b` | `ea7bbb97c9` |
+| `desktop/repo_collect.ts` | `f6119b9ed90f356e856160f084f6a20565e036d0` | `ea7bbb97c9` |
 | `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `ea7bbb97c9` |
-| `desktop/workspace.ts` | `104a75bc299ff3b3e5deb999c29e4878e00e2f80` | `a2fed4c396` |
+| `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `a2fed4c396` |
 | `desktop/agent_folder.ts` | `a698f666a847bfa0b7a32c519b5f6d9be6d0d9b2` | `630ee5871f` |
 | `desktop/real_path.ts` | `1e24ff4b8d2ce62a3959b3515714d76f54049be7` | `630ee5871f` |
 
 The three later commits are the heads of the changes for ADR-0851 (#1164), ADR-0846 (#1153) and ADR-0852
-(#1169). Their differential generators (`diff/cases_host_git.ts`, `diff/cases_clone_token.ts`,
-`diff/cases_repo_activity.ts`) run in a tree that holds those sources.
+(#1169). `repo_collect.ts` and `workspace.ts` are named as `staging` holds them, after the fixes to those
+changes, and `agent_folder` also follows the rule of `staging`'s `desktop/agent_folder.ts` for a save that is
+not confirmed.
 
 ## Dependencies
 
@@ -38,8 +39,8 @@ The three later commits are the heads of the changes for ADR-0851 (#1164), ADR-0
 | serde (derive) | graph and plan types serialize to the same JSON shape as the TS objects (persisted `.omp/*.json`, differential compare) |
 | serde_json (`float_roundtrip`) | read/write those files; `float_roundtrip` so f64 values in the fixture round-trip bit-exactly |
 | serde_json `preserve_order` | `workspace_setup` lists `package.json` scripts in file order (`Object.keys`); without it serde_json sorts keys. Pulls in `indexmap` |
-| regex | `git_broker` config allowlist, `code_graph` specifier scan: the TS source is regex based, a port keeps the same patterns |
-| url | `clone_token`: the host a token goes to is the one the URL parser reads, as in the source (`new URL`) |
+| regex | `git_broker` config allowlist, `code_graph` specifier scan: regex patterns |
+| url | `clone_token`: the host a token goes to is the one the URL parser reads (TS: `new URL`) |
 | base64 | `clone_token`: the Basic auth header git sends |
 
 Dev: none (temp dirs are hand-rolled in `tests/common/mod.rs`).
@@ -144,7 +145,6 @@ Not differentially checkable:
 ## Preserved quirks (tests pin them; keep them)
 
 - code_graph: the edge de-dup key is `rel + to` without a separator; `resolve_import` tries the bare path, then 6 extensions, then `/index.ts|tsx|js`; `from "x"` matches inside strings and template literals (regex, not a parser).
-- git_broker: argument classification and environment handling are kept as in the original; `isEngineWorktree` compares paths case-insensitively.
 - update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
 - design_doc: clip counts UTF-16 units, trim follows JS whitespace.
 
@@ -164,7 +164,7 @@ Not differentially checkable:
 - git_broker `within()` refuses a relative path that starts with `..`, whatever follows.
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
 - design_doc: `design_doc_path` joins with the host's rules, as node:path does: win32 (the git_broker port) on Windows, POSIX elsewhere. The POSIX fixture and normalization tests run off Windows only.
-- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units, kept as in the original: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
+- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
 - code_graph: `\s` and `\b` in the import regexes are rebuilt as the JS classes (ECMAScript whitespace incl. U+FEFF, ASCII `\b`). Files are read lossily as UTF-8. Symlinks are neither dirs nor followed (Dirent semantics). Entries are visited sorted, so the 3000 cap keeps a stable subset.
 - symbol_graph: graph assembly follows the TS loop order (files in walk order, declarations in order, refs in first-seen order). `None` parser gives the empty graph with `fileCount` 0.
 - update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).
@@ -215,7 +215,7 @@ Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTIN
 - API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
 - The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
-- Differences: stricter than the original, on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
+- Differences: on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
 - The Windows CI row runs the mapping tests and the `icacls` grant test.
 
 ## Third batch
@@ -229,7 +229,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - API: `WriteClaims::{new, with_rules, set_is_running, acquire, end_turn}`, `write_refusal`, `normalize_checkout_path`, `WRITE_WAIT_MAX`, `Claimant`, `WaitView`, `Held`, `HeldWhy`, `WriteVerdict` (serializes to the TS `{ held, on, file, why }`).
 - `acquire` blocks the calling thread (the TS returns a promise). Callers run it off the UI thread.
 - `normalize_checkout_path` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the function there.
-- Stricter than the original: a caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
+- A caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
 - Differences, all from real threads where the TS has one:
   - `on_wait` and the running probe are called outside the lock, so either may call back into the claims.
   - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
@@ -242,12 +242,12 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - The module runs no git and deletes nothing: it parses a command line and words a refusal.
 - API: `git_sweeps(&str) -> Vec<GitSweep>`, `sweep_decision(&[GitSweep], &Owner, &[DirtyFile]) -> Option<String>` (`None` allows, `Some` is the reason; TS `{ block, reason }`), `SweepKind`, `Owner`, `DirtyFile`.
 - `Owner` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the type there.
-- Stricter than the original:
+- Command lines:
   - Redirections (`2>&1`, `>f`, `&>f`), comments and a backslash at the end of a line are read as the shell reads them (`char_git_sweep_a_redirection_is_no_path_and_no_argument`, `..._a_comment_is_not_read`, `..._a_continued_line_is_one_line`).
   - `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
 - A refusal names git and the subcommand, as the source of ADR-0851 does (see "Git in reports").
 - Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
-- Kept as in the original: which command lines count as a sweep. `tests/ts_git_sweep.rs` pins them.
+- `tests/ts_git_sweep.rs` pins which command lines count as a sweep.
 
 ### agent_folder (desktop/agent_folder.ts, desktop/real_path.ts; ADR-0806, ADR-0852)
 
@@ -256,7 +256,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - API: `FolderChanges::{run, progress, cancel}`, `recover_folder_change`, the `FolderHost` and `FolderJob` traits (everything outside the folder: lanes, Main, settings, jobs, sessions, ledger, journal, audit), `check_folder_change`, `unsafe_folder` with `Places`, the path helpers, `agent_files`, `rewrite_agent_files`, `tree_diff`, the journal functions. `CLONE_ROOT` is a constant here (`desktop/workspace.ts` is not ported).
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
 - **Whoever implements `FolderHost`**:
-  - `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither.
+  - `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither. When it cannot say that nothing was stored (a save sent to the settings' owner and not confirmed), it answers `SaveError::Unconfirmed`: the folder then stays where the settings may name it, the journal stays, and Point at or the next start finishes the change.
   - `lock` is `lock_folder_changes(&folder_lock_path(data_root))`: one file beside the journal.
   - `job_folders` gives the folders the scheduled jobs target, read before the disk changes, and `set_journal_aside` moves an unreadable record beside the journal (`set_folder_journal_aside`).
   - The journal is `folder_journal_path(data_root)`. `old_journal_notice(home)` says where an earlier version left one; it is shown and never acted on.
@@ -267,7 +267,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 
-Rules of the port that Rust tests pin beside the source's own (most are in ADR-0852 too):
+Rules that Rust tests pin beside the source's own (most are in ADR-0852 too):
 
 | Rust does | Tests (`char_agent_folder_`) |
 | --- | --- |
@@ -312,6 +312,7 @@ Rules of the port that Rust tests pin beside the source's own (most are in ADR-0
 | a folder already where the stage goes is left alone and never journaled | `char_agent_folder_a_stage_folder_already_there_is_refused_and_left_alone` |
 | recovery removes a stage only when it carries this change's mark; without an id nothing is deleted | `steps_recovery_keeps_a_stage_folder_lucid_did_not_make`, `steps_a_stage_without_its_mark_is_named_whatever_the_step`, `ts_agent_folder_a_copy_in_progress_only_the_stage_named_for_the_new_folder_is_removed` |
 | a copy that cannot be undone leaves the original in charge | `steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used` |
+| settings whose save is not confirmed; a jobs write that fails and settings that are not known to be set back | `ts_agent_folder_settings_whose_save_is_not_confirmed_leave_the_folder_and_the_journal`: the host answers both with `SaveError::Unconfirmed` |
 | a copy with read-only folders is removed whole when it is undone | `steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original`, `steps_a_copy_that_cannot_land_is_removed_read_only_folders_included` |
 | the git worktree record tests (not this repository, no `.git`, does not point back, another `commondir`, every record repaired, a place outside or in a submodule) | `steps_a_worktree_record_that_names_another_folder_writes_nothing_there`, `steps_a_moved_worktree_changes_only_a_record_that_names_it`, `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired`: Rust runs no git, and writes only a pair of files that name each other |
 | a linked worktree inside the moved folder moves with it by copy | `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired` |
@@ -362,7 +363,7 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
 - API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
 - `RepoRaw::unread` and `RepoActivity::unread` name what could not be read; the annex says so and then makes no claim that there is no remote or no commit. Left out of the JSON when empty.
-- Stricter than the original (`char_repo_activity_`): the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
+- Tests `char_repo_activity_*`: the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
 - Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
 ### repo_collect (desktop/repo_collect.ts; "Git in reports", ADR-0851)
@@ -371,7 +372,7 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, `report_fetch_dir`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported), the fetch folder, its environment, the provider key names and the audit sink; `git` and `gh` default to a lookup on PATH.
 - **Whoever implements `ReportHost`**: `update_report_repos` must be one step against every other writer of the settings. `provider_names` must answer with every env name Settings > Providers configures and every saved key; on an error no git runs.
 - Git on the user's repository goes through `host_git`. A repository whose settings it does not read, and every part git gave no answer for, is named in the report (`RepoGap`), never shown as empty.
-- Nothing is fetched into the user's repository. The origin is fetched into a bare repository of LUCID's own under `report_fetch_dir(data_root)` (`<data root>/report-fetch`), with the user's global and system login, http, ssh, address and object check settings passed in git's environment, so none of it is written to disk. Only `https` and `ssh` origins are fetched. A fetch brings branches only, 500 commits deep and without files where the server supports that, in at most 25 s and 256 MiB. The repository is removed once its branches are read; one a killed engine left is removed by a later report.
+- Nothing is fetched into the user's repository. The origin is fetched into a bare repository of LUCID's own under `report_fetch_dir(data_root)` (`<data root>/report-fetch`), with the user's global and system login, http, ssh, address and object check settings passed in git's environment, so none of it is written to disk. With no answer from git about those settings nothing is fetched, and the report says so. Only `https` and `ssh` origins are fetched. A fetch brings branches only, 500 commits deep and without files where the server supports that, in at most 25 s and 256 MiB. The repository is removed once its branches are read; one a killed engine left is removed by a later report.
 - A user with `fetch.fsck.*` exceptions gets the files too (`--no-filter`): git does not apply those exceptions to a fetch that leaves files out.
 - The picker reads the origin and the branch tips from the repository's files and dates them with an empty repository of LUCID's own. `gh` runs in a temporary folder with `-R host/owner/repo`.
 
@@ -404,7 +405,7 @@ Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run o
 - `char_` tests: 1. Differential: 500 calls on a user's repository, 500 on LUCID's own, 300 ssh commands, 400 refused calls (`tests/diff_host_git.rs`): the arguments and the environment git is started with.
 - API: `HostGit::{run, repo_paths, own}`, `own_call`, `user_call`, `host_refused_config_key`, `batch_ssh`, `scrub_child_env`, `empty_hooks_dir`, and `GitRun`, `HostOptions`, `OwnOptions`, `RepoPaths`.
 - **Whoever builds `HostGit`**: `env` is the engine's environment, `provider_names` as above (an `Err` refuses every call), `hooks_dir` from `empty_hooks_dir`.
-- Kept as in the original: which settings refuse a repository, the forced settings, the environment git gets.
+- The differential cases pin which settings refuse a repository, the forced settings and the environment git gets.
 - Untested: the Windows hooks folder and file holds.
 
 ### clone_token (the token rules of desktop/workspace.ts; ADR-0846)

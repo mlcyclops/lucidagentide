@@ -57,12 +57,40 @@ the TypeScript engine, and a crate with its own tests does not change the status
 The modules that depend on omp, the gate or prompt assembly move last, unless ADR-R010 keeps them: `dev.ts`, a module with a value import from
 `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client, prompt
 assembly or the event log, a router that wires one, and a source that acts on a gate verdict or a trust label.
-The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`). How the Rust
-engine works with omp and the order of the cutover are not decided.
+The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`).
+
+### Order: the engine before the UI (ADR-R011)
+
+1. U0 and U1 (done).
+2. Engine waves C1 to C7 above.
+3. The "Moves last" modules that ADR-R010 does not keep.
+4. The cutover: one pull request per group of `engine-owners.json`, in ascending `step`, flips its `owner` to
+   `rust`. The group `agent` (the extensions' routes and `/api/tui/attach`) flips with `center`, in the same pull
+   request as the omp spawn: `lucid-engine` starts omp through `harness/launcher/lucid_acp.ts` with today's argv,
+   extension list and `MASTER_ENGINE_ENV`, every URL pointing at the public port.
+5. UI waves U2, U3 and U4.
+
+### The lucid CLI (ADR-R012)
+
+`lucid` in a terminal is the program of `native/crates/lucid-cli/`. It runs beside the engine waves, not after
+them: it needs no engine group to flip. One unit per row; a row's files are its own, and rows A to F start after
+the skeleton is merged. The skeleton adds the crate's section to `modules.md` and moves the `harness/launcher/` folder
+row to it; until then that row still names `lucid-features`.
+
+| Slice | Source | Target (owned) |
+| --- | --- | --- |
+| Skeleton | the dispatch of lucid_acp.ts (main), stats, the repository and Bun lookup; every other mode passed on to lucid_acp.ts | `lucid-cli/Cargo.toml`, `src/main.rs`, `cli.rs`, `repo.rs`, `delegate.rs`, `stats.rs` |
+| A, arguments | omp_start.ts, master_extensions.ts, the argv builders and policy constants of lucid_acp.ts, protection_refusal.ts | `src/session_args.rs`, `argv.rs`, `policy.rs`, `refusal.rs`, `policy/` |
+| B, start | desktop/start_folder.ts, the launch argv of desktop/omp_bin.ts | `src/start_folder.rs`, `omp_launch.rs` |
+| C, preflight | the scanner environment and probe of lucid_acp.ts, the spawn and one round trip of scanner_client.ts | `src/preflight.rs`, `scanner_probe.rs` |
+| D, sandbox | harness/runs/sandbox_exec.ts (bubblewrap, Seatbelt, install folders), profiles.ts | `src/sandbox/` |
+| E, engine | tui_attach.ts, job_cli.ts, the data root of herd_cli.ts | `src/attach.rs`, `job.rs`, `data_root.rs` |
+| G, egress rules | harness/runs/egress_proxy.ts, desktop/egress_policy.ts, desktop/egress_audit.ts at this branch | `lucid-policy/src/egress_proxy.rs`, `egress_policy.rs` and their tests |
+| F, run (last) | the session, acp and rpc runs of lucid_acp.ts, check, signals; the demo switch; packaging | `src/run.rs`, `egress.rs`, `signals.rs`, `cli.rs`, `native/xtask/src/package.rs` |
 
 ## App and UI (r630, frmwrk, the Mac)
 
-Waves run in order; everything inside a wave runs at once.
+Waves run in order; everything inside a wave runs at once. U2 to U4 start after the engine cutover (ADR-R011).
 
 ### Wave U0: foundations (r630, integration lead)
 
@@ -127,6 +155,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 | Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | kept (ADR-R010) | |
 | Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | kept (ADR-R010) | |
 | Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | kept (ADR-R010) | |
+| Old window beside the Rust app | `renderer/companion.ts` | 50 | kept (ADR-R010) | |
 
 ### Wave U4: shipping (after U2)
 

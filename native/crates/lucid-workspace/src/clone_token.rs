@@ -164,12 +164,13 @@ pub fn host_token_for_url(url: &str, env: &BTreeMap<String, String>) -> Option<S
     let at = token_host(url);
     let named = |var: &str| at.is_some() && named_host(env.get(var)) == at;
     let at_is = |name: &str| at.as_deref() == Some(name);
-    // GITHUB_SERVER_URL naming a company server sends GitHub CI tokens there instead of github.com.
+    // GITHUB_SERVER_URL naming a server sends GitHub CI tokens to that server only, whatever GH_HOST
+    // says.
     let github_ci = match named_host(env.get("GITHUB_SERVER_URL")) {
         Some(server) => at.as_ref() == Some(&server),
-        None => at_is("github.com"),
+        None => at_is("github.com") || named("GH_HOST"),
     };
-    let ci: &[&str] = if github_ci || named("GH_HOST") {
+    let ci: &[&str] = if github_ci {
         &["GITHUB_TOKEN", "GH_TOKEN", "LUCID_GITHUB_TOKEN"]
     } else if at_is("gitlab.com") || named("CI_SERVER_URL") {
         &["GITLAB_TOKEN", "LUCID_GITLAB_TOKEN"]

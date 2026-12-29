@@ -133,6 +133,8 @@ enum Fault {
     FolderUnknown,
     SettingsUnreadable,
     StateWrite,
+    /// The settings and jobs are written and the write is not confirmed.
+    StateUnconfirmed,
     JournalUnreadable,
     JournalWrite,
     NoPlaces,
@@ -233,13 +235,16 @@ impl FolderHost for Fake {
     fn update_state(
         &self,
         change: &mut dyn FnMut(&mut FolderState, &mut Vec<Job>),
-    ) -> io::Result<()> {
+    ) -> Result<(), SaveError> {
         if self.has(Fault::SettingsUnreadable) || self.has(Fault::StateWrite) {
-            return Err(denied());
+            return Err(SaveError::NotStored(denied()));
         }
         let mut seen = self.seen();
         let Seen { settings, jobs, .. } = &mut *seen;
         change(settings, jobs);
+        if self.has(Fault::StateUnconfirmed) {
+            return Err(SaveError::Unconfirmed(denied()));
+        }
         Ok(())
     }
     fn rekey_sessions(&self, map: &dyn Fn(&str) -> Option<String>) -> io::Result<usize> {
@@ -824,6 +829,40 @@ fn ts_agent_folder_a_state_write_that_fails_undoes_the_move() {
 }
 
 #[test]
+fn ts_agent_folder_settings_whose_save_is_not_confirmed_leave_the_folder_and_the_journal() {
+    let t = tmp();
+    let r = s(t.path());
+    let from = seed_agent(&r);
+    let to = join(&r, "new/app");
+    let mut host = Fake {
+        faults: vec![Fault::StateUnconfirmed],
+        ..Fake::default()
+    }
+    .main_in(&from)
+    .jobs(vec![job("a", &from, "A", None)]);
+    let error = run(&from, &to, FolderMode::Move, &host).unwrap_err();
+    assert!(error.contains(&format!("The folder is at {to}")), "{error}");
+    assert!(!error.contains("Nothing changed"), "{error}");
+    assert!(!exists(&from));
+    assert!(exists(&join(&to, "AGENTS.md")));
+    let phase = |host: &Fake| host.seen().journal.as_ref().map(|j| j.phase);
+    assert_eq!(phase(&host), Some(JournalPhase::Commit));
+    // The advice of that message while the save is still not confirmed: the journal of the move stays.
+    let error = run(&from, &to, FolderMode::Point, &host).unwrap_err();
+    assert!(!error.contains("Nothing changed"), "{error}");
+    assert_eq!(phase(&host), Some(JournalPhase::Commit));
+    assert_eq!(host.seen().restarts, 0);
+    // Confirmed: Point at finishes the change, and Main leaves the folder that is gone.
+    host.faults.clear();
+    run(&from, &to, FolderMode::Point, &host).unwrap();
+    let seen = host.seen();
+    assert_eq!(seen.settings.workspace.as_deref(), Some(to.as_str()));
+    assert_eq!(seen.jobs[0].cwd, to);
+    assert_eq!(seen.journal, None);
+    assert_eq!(seen.restarts, 1);
+}
+
+#[test]
 fn ts_agent_folder_a_jobs_write_that_fails_after_a_copy_puts_settings_back_and_removes_it() {
     let t = tmp();
     let r = s(t.path());
@@ -1352,7 +1391,7 @@ fn ts_agent_folder_the_journal_round_trips_through_its_file() {
     assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
 }
 
-/// Stricter than the original: what is not a journal this version knows is "cannot tell".
+/// What is not a journal this version knows is "cannot tell".
 #[test]
 fn char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told() {
     let t = tmp();
@@ -1724,7 +1763,7 @@ fn char_agent_folder_a_copy_keeps_links_modes_and_times() {
     assert_eq!(copied.modified().unwrap(), then);
 }
 
-/// Stricter than the original: an old folder that changed after the check is kept.
+/// An old folder that changed after the check is kept.
 #[test]
 fn char_agent_folder_a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check() {
     let t = tmp();
@@ -1800,7 +1839,7 @@ fn char_agent_folder_a_stop_outside_a_copy_is_answered_no() {
     }
 }
 
-// ── stricter than the original: links are resolved ────────────────────────
+// ── links are resolved ────────────────────────
 
 #[cfg(unix)]
 fn link(target: &str, at: &str) {
