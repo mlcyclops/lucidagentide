@@ -163,7 +163,7 @@ function metricsLine(ids: string[]): string {
   const s: Record<string, unknown> = {
     runId: chance(2) ? 5 : id,
     model: chance(2) ? pick([null, 3]) : pick(["claude-opus-5", "claude-opus-5", "haiku-4-5", "gpt|x", "", "@sur", "m\u00e9"]),
-    ts: chance(5) ? pick([253402300800000, 8.7e15, "1", null, -62198755200001 - serial, 1000.5 + serial]) : stamp(),
+    ts: chance(5) ? pick([253402300800000, 8.7e15, "1", null, -62198755200001 - ++serial, 1000.5 + ++serial]) : stamp(),
     grossAdd: size(), grossDel: size(), netLoc: size() - 100,
   };
   if (chance(8)) s[pick(["grossAdd", "grossDel", "netLoc"])] = pick(WIDE);
