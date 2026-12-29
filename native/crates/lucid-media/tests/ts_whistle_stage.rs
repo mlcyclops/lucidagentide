@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Cursor, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use lucid_media::whisper_manager::HttpResponse;
 use lucid_media::whistle_assets::{
@@ -457,15 +458,45 @@ fn run_ts(input: &Value) -> Vec<Value> {
     serde_json::from_slice(&out.stdout).expect("bun prints JSON")
 }
 
+/// A barrier with a time limit: when one of the stages fails before it fetches, the other one panics and does not wait
+/// for ever.
+struct Gate {
+    parties: usize,
+    arrived: Mutex<usize>,
+    all: Condvar,
+}
+
+impl Gate {
+    fn wait(&self, url: &str) {
+        let mut arrived = self.arrived.lock().expect("lock");
+        *arrived += 1;
+        let full = arrived.div_ceil(self.parties) * self.parties;
+        self.all.notify_all();
+        let limit = Duration::from_secs(30);
+        let (_arrived, waited) = self
+            .all
+            .wait_timeout_while(arrived, limit, |arrived| *arrived < full)
+            .expect("lock");
+        assert!(!waited.timed_out(), "another stage never fetched {url}");
+    }
+}
+
 fn run_rust(dir: &Path, case: &Case) -> Value {
     std::fs::create_dir_all(dir).expect("dir");
     for (name, bytes) in &case.seed {
         std::fs::write(dir.join(name), bytes).expect("seed");
     }
     let specs = specs();
-    let gates: HashMap<&str, Barrier> = specs
+    let gates: HashMap<&str, Gate> = specs
         .iter()
-        .map(|s| (s.url, Barrier::new(case.calls.len())))
+        .map(|s| {
+            let gate = Gate {
+                parties: case.calls.len(),
+                arrived: Mutex::default(),
+                all: Condvar::new(),
+            };
+            (s.url, gate)
+        })
         .collect();
     let answers: Vec<Value> = std::thread::scope(|scope| {
         let running: Vec<_> = case
@@ -475,7 +506,7 @@ fn run_rust(dir: &Path, case: &Case) -> Value {
                 let (gates, specs) = (&gates, &specs);
                 scope.spawn(move || {
                     let fetch = |u: &str| {
-                        gates[u].wait();
+                        gates[u].wait(u);
                         respond(served.get(u))
                     };
                     match stage_whistle_assets(&fetch, dir, specs) {
