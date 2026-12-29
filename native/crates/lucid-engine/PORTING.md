@@ -297,8 +297,8 @@ What this program asks the engine it started, over its socket file:
 
 The last brief's update is kept in memory, as the engine does, for the two exports and the audio. Until the
 TypeScript engine has come up once in this run, a route that reads the settings or the workspace answers 503
-(`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group, and a young one again 60 s later if it still has
-it.
+(`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group,
+and a young one again 60 s later if it still has it.
 
 Every route answered here takes a guard (`owner_switch::Guards`) once its body is in and holds it to the end of its
 work, the podcast over all its turns, and so does each look at the copies. A change of owner is made only when no guard

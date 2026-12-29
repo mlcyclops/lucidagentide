@@ -457,7 +457,7 @@ impl Drop for StopWhisper {
 }
 
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine
-/// and changes them there, over `engine`, with `settings_token`.
+/// and changes them there through `link`.
 fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink) -> Arc<Voice> {
     let config = voice::Config::new(
         group.home.clone(),
