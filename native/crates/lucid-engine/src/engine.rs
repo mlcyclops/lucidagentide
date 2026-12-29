@@ -625,10 +625,10 @@ fn same_release(table: &OwnerTable, owns: &[String]) -> Result<(), String> {
 const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and the TypeScript engine are \
      from different releases, install LUCID again";
 
-/// Requests in this time are refused and not kept.
 /// Why the engine is down once its start is overdue ([`LONG_START`]): who waits for it gives up then.
 pub(crate) const OVERDUE: &str = "it does not answer yet";
 
+/// Requests in this time are refused and not kept.
 const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.

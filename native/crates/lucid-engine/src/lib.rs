@@ -10,8 +10,8 @@
 //! it ends. [`link`] is the way to it, [`proof`] how it proves itself, [`internal`] what this program asks it to do, and
 //! [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one data folder and
 //! port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the
-//! Whisper part of the group `voice`, [`incidents`] the group `incidents`, and [`compare`] runs a group beside its
-//! owner before it changes hands.
+//! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, and
+//! [`compare`] runs a group beside its owner before it changes hands.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -42,6 +42,7 @@ pub mod proof;
 pub mod proxy;
 pub mod reports;
 pub mod settings_link;
+pub mod skills;
 pub mod start_line;
 pub mod usage;
 pub mod voice;

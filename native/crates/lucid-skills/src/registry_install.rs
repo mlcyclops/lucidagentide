@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use lucid_policy::json::Value;
-use lucid_session::util::{home_dir, js_trim};
+use lucid_session::util::js_trim;
 use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
 use serde::ser::SerializeMap as _;
 use serde::{Serialize, Serializer};
@@ -105,21 +105,6 @@ pub fn trusted_keys(json: &str) -> Vec<TrustedKey> {
             })
         })
         .collect()
-}
-
-/// The trusted keys of this workstation: `LUCID_SKILL_REGISTRY_KEYS`, else the file
-/// `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`.
-#[must_use]
-pub fn load_trusted_keys() -> Vec<TrustedKey> {
-    let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
-    if let Some(json) = set("LUCID_SKILL_REGISTRY_KEYS") {
-        return trusted_keys(&json);
-    }
-    let path = set("LUCID_SKILL_REGISTRY_KEYS_PATH")
-        .map(PathBuf::from)
-        .or_else(|| Some(home_dir()?.join(".omp").join("lucid-registry-keys.json")));
-    path.and_then(|p| fs::read_to_string(p).ok())
-        .map_or_else(Vec::new, |json| trusted_keys(&json))
 }
 
 /// The id of the trusted key that signed `message`, or why none did.

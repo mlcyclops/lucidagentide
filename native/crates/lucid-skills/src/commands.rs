@@ -14,7 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lucid_policy::json::Value;
 use lucid_session::util::{js_sort_desc_by, js_trim, len_utf16};
 use regex::Regex;
-use serde::Serialize;
+use serde::ser::SerializeMap as _;
+use serde::{Serialize, Serializer};
 
 use crate::gov::TrustLabel;
 use crate::host::{Block, GateDecision, SkillsHost};
@@ -33,7 +34,7 @@ const RESERVED: [&str; 16] = [
 ];
 
 /// A named prompt template (`UserCommand`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct UserCommand {
     /// The token without "/", and the file name.
@@ -47,11 +48,35 @@ pub struct UserCommand {
     /// 1.
     pub spec_version: u8,
     /// Epoch ms.
-    #[serde(serialize_with = "crate::values::number")]
     pub created_at: f64,
     /// Epoch ms.
-    #[serde(serialize_with = "crate::values::number")]
     pub updated_at: f64,
+    /// One LUCID ships, which `builtins.ts` writes with `body` last.
+    shipped: bool,
+}
+
+/// An epoch time, as `JSON.stringify` writes a number.
+#[derive(Serialize)]
+struct Millis(#[serde(serialize_with = "crate::values::number")] f64);
+
+/// The keys in the order the TypeScript has them.
+impl Serialize for UserCommand {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(7))?;
+        map.serialize_entry("name", &self.name)?;
+        map.serialize_entry("description", &self.description)?;
+        if !self.shipped {
+            map.serialize_entry("body", &self.body)?;
+        }
+        map.serialize_entry("mode", self.mode)?;
+        map.serialize_entry("spec_version", &self.spec_version)?;
+        map.serialize_entry("created_at", &Millis(self.created_at))?;
+        map.serialize_entry("updated_at", &Millis(self.updated_at))?;
+        if self.shipped {
+            map.serialize_entry("body", &self.body)?;
+        }
+        map.end()
+    }
 }
 
 /// `^[a-z][a-z0-9-]{0,31}$`.
@@ -157,6 +182,7 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
         spec_version: 1,
         created_at: created_at.unwrap_or(now),
         updated_at: updated_at.unwrap_or(now),
+        shipped: false,
     })
 }
 
@@ -192,6 +218,10 @@ fn builtins() -> Vec<UserCommand> {
         .into_iter()
         .flatten()
         .filter_map(|c| validate_user_command(Some(c)).ok())
+        .map(|command| UserCommand {
+            shipped: true,
+            ..command
+        })
         .collect()
 }
 
