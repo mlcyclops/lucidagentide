@@ -7309,3 +7309,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** P-COMPOSER.COMPACT: The 420px minimum did not fit the roughly 400px space needed beside another app on a laptop. Main now shrinks to 384 × 340 with 6px side gutters under 420px; Sessions and Inspector still slide out on demand.
 - **stubbed:** nothing.
 - **next:** include the smaller Main window in the next desktop build.
+
+## Release cut: v2.8.4 (stable)
+- **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
+- **stubbed:** nothing in the browser or layout fixes.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
