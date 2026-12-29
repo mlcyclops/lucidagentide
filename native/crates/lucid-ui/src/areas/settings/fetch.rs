@@ -116,14 +116,22 @@ impl Fetch {
     /// Starts the call if it never ran, lands a reply if one came, and returns the state.
     /// The previous value stays shown while a reload is in flight (`hydrateSettings`).
     pub(crate) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
+        self.land(ctx);
+        &self.state
+    }
+
+    /// [`Self::poll`], telling whether a reply came.
+    pub(crate) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
         if self.state == Load::Idle && self.slot.is_none() {
             self.state = Load::Loading;
             self.slot = Some(start(ctx, EngineCall::get(self.path)));
         }
+        let mut landed = false;
         if let Some(slot) = &self.slot
             && let Some(l) = take(slot)
         {
             self.slot = None;
+            landed = true;
             let old = matches!(&l, Load::Ready(v) if is_old(v));
             let second = std::mem::take(&mut self.second);
             // A second read that failed leaves the first answer shown.
@@ -139,7 +147,7 @@ impl Fetch {
                 self.slot = Some(start(ctx, EngineCall::get(path)));
             }
         }
-        &self.state
+        landed
     }
 
     /// The current state without polling.

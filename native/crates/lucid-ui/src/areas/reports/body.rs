@@ -13,14 +13,14 @@ use lucid_ui_kit::parts::Button;
 use crate::areas::AreaCtx;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Row {
+pub(crate) struct Row {
     label: String,
     value: String,
     number: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     Met,
     Stopped,
     Cancelled,
@@ -38,6 +38,13 @@ pub(super) enum Segment {
 
 #[derive(Debug, Default)]
 pub(super) struct Body(Vec<Segment>);
+
+/// A part of a goal loop's report: its form and thread draw the text their own way.
+#[derive(Debug)]
+pub(crate) enum Piece {
+    Text(Doc),
+    Chart(Vec<Row>),
+}
 
 const OUTCOMES: [(&str, Outcome); 5] = [
     ("\u{2705}", Outcome::Met),
@@ -107,11 +114,58 @@ impl Body {
     }
 }
 
+/// A goal loop's report for its form and thread: no leading title, its outcome mark as the badge
+/// of this area, none of the other marks of `renderLoopReport`, which the app's fonts lack too,
+/// and its charts as the bars of the report viewer.
+pub(crate) fn split_outcome(markdown: &str) -> (Option<(Outcome, String)>, Vec<Piece>) {
+    let plain = markdown
+        .replace("\u{2705} met", "met")
+        .replace(" \u{2705}_", "_")
+        .replace(" \u{1f389}_", "_");
+    let mut doc = markdown::parse(&plain);
+    if matches!(doc.blocks.first(), Some(Block::Heading { level: 1, .. })) {
+        doc.blocks.remove(0);
+    }
+    let mut strong = 0;
+    let found = doc.blocks.iter_mut().find_map(|block| match block {
+        Block::Paragraph(spans) => badge(spans, &mut strong),
+        _ => None,
+    });
+    let found = match found {
+        Some(Segment::Badge(o, text)) => Some((o, text)),
+        _ => None,
+    };
+    let mut pieces = Vec::new();
+    let mut run = Vec::new();
+    for block in std::mem::take(&mut doc.blocks) {
+        let rows = match &block {
+            Block::Code { text, .. } => chart_rows(text),
+            _ => None,
+        };
+        let Some(rows) = rows else {
+            run.push(block);
+            continue;
+        };
+        if !run.is_empty() {
+            pieces.push(Piece::Text(doc_of(&mut run)));
+        }
+        pieces.push(Piece::Chart(rows));
+    }
+    if !run.is_empty() {
+        pieces.push(Piece::Text(doc_of(&mut run)));
+    }
+    (found, pieces)
+}
+
+fn doc_of(run: &mut Vec<Block>) -> Doc {
+    let mut doc = Doc::default();
+    doc.blocks = std::mem::take(run);
+    doc
+}
+
 fn flush(out: &mut Vec<Segment>, run: &mut Vec<Block>) {
     if !run.is_empty() {
-        let mut doc = Doc::default();
-        doc.blocks = std::mem::take(run);
-        out.push(Segment::Text(doc));
+        out.push(Segment::Text(doc_of(run)));
     }
 }
 
@@ -251,7 +305,7 @@ fn row_color(l: &Look, label: &str, i: usize) -> Color32 {
 }
 
 /// `.rchart`: one row per value, the bar against the largest.
-fn chart(ui: &mut Ui, l: &Look, rows: &[Row]) {
+pub(crate) fn chart(ui: &mut Ui, l: &Look, rows: &[Row]) {
     let max = rows.iter().fold(1.0_f64, |m, r| m.max(r.number.abs()));
     egui::Frame::new()
         .fill(l.bg_2)
@@ -304,7 +358,7 @@ fn chart(ui: &mut Ui, l: &Look, rows: &[Row]) {
         });
 }
 
-fn outcome(ui: &mut Ui, l: &Look, o: Outcome, text: &str) {
+pub(crate) fn outcome(ui: &mut Ui, l: &Look, o: Outcome, text: &str) {
     let (glyph, color) = match o {
         Outcome::Met => ("checkBadge", l.green),
         Outcome::Stopped => ("stopBadge", l.amber),
