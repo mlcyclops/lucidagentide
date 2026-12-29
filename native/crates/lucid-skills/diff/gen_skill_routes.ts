@@ -364,6 +364,11 @@ async function child(w: number, count: number, out: string): Promise<void> {
     if (valid.ok) await decide(`${valid.command!.name}\n${valid.command!.description}\n${valid.command!.body}`);
     call("command_create", { command }, await commands.createUserCommand(command, ws));
   }
+  // A credential keyword as the short value of the one before it. No random choice: the other cases stay.
+  for (const [i, body] of (w === 0 ? ["api_key: secret: value12value12", "secret: pass: value12value12", 'secret=pass="value12value12"'] : []).entries()) {
+    const command = { name: `leak-${i}`, body };
+    call("command_create", { command }, await commands.createUserCommand(command, ws));
+  }
   call("command_delete", { name: `c${w}-0` }, { deleted: commands.deleteUserCommand(`c${w}-0`, ws) });
   call("command_delete", { name: "../x" }, { deleted: commands.deleteUserCommand("../x", ws) });
   call("command_list", null, commands.listUserCommands(ws));
