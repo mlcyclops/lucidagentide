@@ -20,7 +20,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value as Json, json};
 
 use self::body::Body;
-pub(crate) use self::body::{Outcome, outcome, split_outcome};
+pub(crate) use self::body::{Outcome, Piece, chart, outcome, split_outcome};
 pub(crate) use self::wire::Kind;
 use self::wire::{Entry, Repo};
 use crate::areas::{

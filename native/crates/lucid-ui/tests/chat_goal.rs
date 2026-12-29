@@ -490,6 +490,51 @@ fn the_shown_thinking_level_runs_when_a_model_brings_another() {
 }
 
 #[test]
+fn a_picked_model_without_the_sessions_level_still_runs() {
+    let engine =
+        run_with(Fake::default(), "p/one").answer("/api/setConfig", &config_at("p/two", "medium"));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Base model", "Two \u{b7} p");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.count("/api/setConfig"), 2, "the level is tried");
+    assert_eq!(engine.stream_count(), 1);
+}
+
+#[test]
+fn a_picked_level_the_engine_did_not_take_starts_no_loop() {
+    let engine =
+        run_with(Fake::default(), "p/one").answer("/api/setConfig", &config_at("p/two", "low"));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Base model", "Two \u{b7} p");
+    choose(&mut h, "Thinking", "High");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0);
+    assert!(has(&h, "The engine still uses Low."));
+}
+
+#[test]
+fn no_level_is_sent_to_a_model_that_has_it_or_has_none() {
+    let none = json!({"ok": true, "data": [
+        {"id": "model", "currentValue": "p/two", "options": [{"value": "p/two", "name": "Two"}]},
+    ]})
+    .to_string();
+    for reply in [config_at("p/two", "low"), none] {
+        let engine = run_with(Fake::default(), "p/one").answer("/api/setConfig", &reply);
+        let mut h = harness(&engine);
+        open_advanced(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+        choose(&mut h, "Base model", "Two \u{b7} p");
+        press(&mut h, "Run loop");
+        assert_eq!(engine.count("/api/setConfig"), 1, "{reply}");
+        assert_eq!(engine.stream_count(), 1, "{reply}");
+    }
+}
+
+#[test]
 fn a_skill_the_engine_took_after_cancel_still_gets_its_chip() {
     let engine = Fake::default()
         .answer("/api/skill", r#"{"ok":true,"data":{"active":"Debug"}}"#)
@@ -554,6 +599,13 @@ fn a_lost_stream_of_a_loop_out_of_the_thread_waits_for_a_stop() {
             lose();
             settle(&mut h);
         }
+        let told = h.state().requests.take_toasts();
+        let said = |t: &&lucid_ui_kit::widgets::ToastOpts| t.desc.contains("may still be running");
+        assert_eq!(
+            told.iter().filter(said).count(),
+            1,
+            "lost first: {lost_first}"
+        );
         type_message(&mut h, "next");
         h.key_press(Key::Enter);
         settle(&mut h);
@@ -1038,4 +1090,77 @@ fn the_brief_shows_counts_and_a_missing_voice_is_not_a_success() {
     press(&mut h, "Generate update now");
     assert!(has(&h, "2 risks") && has(&h, "Weekly words"));
     assert!(!engine.paths().iter().any(|p| p == "/api/brief/audio"));
+}
+
+#[test]
+fn every_section_of_the_form_ends_at_the_same_right_edge() {
+    let engine = run_with(Fake::default(), "p/one").answer(
+        "/api/checker-model",
+        r#"{"ok":true,"data":{"selected":"","recommended":"p/two","current":"p/one","options":[{"value":"p/two","name":"Two"}]}}"#,
+    );
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    let edge = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Goal")
+        .rect()
+        .right();
+    for name in ["Base model", "Thinking", "Skill", "Checker model"] {
+        let right = h.get_by_role_and_label(Role::ComboBox, name).rect().right();
+        assert!(
+            (right - edge).abs() <= 1.0,
+            "{name}: {right} against {edge}"
+        );
+    }
+}
+
+#[test]
+fn the_form_opens_at_its_top_again() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    let top = h.get_by_label("Guided walkthrough").rect().top();
+    h.get_by_role_and_label(Role::Button, "Cancel")
+        .scroll_to_me();
+    settle(&mut h);
+    assert!(
+        h.get_by_label("Guided walkthrough").rect().top() < top,
+        "the form scrolled"
+    );
+    press(&mut h, "Cancel");
+    open_form(&mut h);
+    let again = h.get_by_label("Guided walkthrough").rect().top();
+    assert!((again - top).abs() <= 1.0, "{again} against {top}");
+}
+
+/// As Electron, which only ever appends its `.goal-act` rows.
+#[test]
+fn a_finished_round_keeps_its_tool_lines() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    run_loop(&mut h, "g");
+    let sink = engine.stream_at(0).2;
+    line(&sink, &json!({"type":"goal-iter","n":1,"max":6}));
+    line(&sink, &json!({"type":"tool","name":"bash","detail":"ls"}));
+    line(&sink, &json!({"type":"goal-done","iters":1,"reason":"ok"}));
+    sink.finish(Ok(()));
+    settle(&mut h);
+    assert!(has(&h, "Goal met in 1 iteration."));
+    assert!(has(&h, "Running commands\u{2026}"));
+}
+
+#[test]
+fn a_reports_charts_are_drawn_as_bars() {
+    let report = "## Tool calls by type\n\n```mermaid\npie showData title Tool calls by type\n  \"bash\" : 2\n```\n";
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    run_loop(&mut h, "g");
+    let sink = engine.stream_at(0).2;
+    line(
+        &sink,
+        &json!({"type":"goal-report","path":"r.md","summary":"1 iter","markdown":report}),
+    );
+    sink.finish(Ok(()));
+    settle(&mut h);
+    assert!(h.query_by_role_and_label(Role::Image, "bash: 2").is_some());
+    assert!(!has(&h, "pie showData"));
 }

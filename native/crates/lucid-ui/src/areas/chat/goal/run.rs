@@ -18,7 +18,7 @@ use super::super::toolfail::ToolFailEntry;
 use super::super::transcript::prose;
 use super::super::views::common::block_row;
 use super::super::views::toolfail::toolfail_ui;
-use crate::areas::reports::{Outcome as Mark, outcome, split_outcome};
+use crate::areas::reports::{Outcome as Mark, Piece, outcome, split_outcome};
 
 /// Markdown that is parsed again only after it grew.
 #[derive(Debug, Default)]
@@ -84,7 +84,9 @@ pub(super) enum Outcome {
 struct Report {
     head: String,
     badge: Option<(Mark, String)>,
-    body: Markdown,
+    /// The markdown, for [`RunView::words`].
+    text: String,
+    body: Vec<Piece>,
 }
 
 /// What one goal loop has shown so far.
@@ -135,7 +137,7 @@ impl RunView {
         }
         if let Some(r) = &self.report {
             out.push(r.head.clone());
-            out.push(r.body.text.clone());
+            out.push(r.text.clone());
         }
         out.join("\n")
     }
@@ -209,12 +211,13 @@ impl RunView {
                     head.push_str(" \u{b7} ");
                     head.push_str(&path);
                 }
-                let (badge, doc) = split_outcome(&markdown);
-                let body = Markdown {
+                let (badge, body) = split_outcome(&markdown);
+                self.report = Some(Report {
+                    head,
+                    badge,
                     text: markdown,
-                    doc: Some(doc),
-                };
-                self.report = Some(Report { head, badge, body });
+                    body,
+                });
             }
             ChatEvent::Error(message) => self.stop(message),
             _ => {}
@@ -261,7 +264,7 @@ impl RunView {
                 Some(Outcome::Stopped(text)) => banner(ui, "info", text, l.txt_2),
                 None => {}
             }
-            if let Some(r) = &mut self.report {
+            if let Some(r) = &self.report {
                 egui::CollapsingHeader::new(&r.head)
                     .id_salt(id.with("aar"))
                     .default_open(true)
@@ -269,7 +272,7 @@ impl RunView {
                         if let Some((o, text)) = &r.badge {
                             outcome(ui, l, *o, text);
                         }
-                        r.body.ui(ui);
+                        super::report_ui(ui, &r.body);
                     });
             }
         });

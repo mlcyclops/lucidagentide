@@ -6,19 +6,17 @@
 
 use egui::{Align, Context, Id, Layout, Ui};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::markdown::{Doc, prose::Ends};
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, IconButton, ListRow};
 use lucid_ui_kit::type_scale::{CAPTION, ROW_TITLE, SMALL};
 use lucid_ui_kit::widgets::format::age_str;
 use serde_json::{Value as Json, json};
 
-use super::super::transcript::prose;
 use super::form::{Asker, Fetch, title};
 use super::wire::{self, ReportRow, Resumable, Stats};
-use super::{Launch, user_line, warn};
+use super::{Launch, report_ui, user_line, warn};
 use crate::areas::fleet::shots::automations::{Automation, list_label, parse_list};
-use crate::areas::reports::{Outcome, outcome, split_outcome};
+use crate::areas::reports::{Outcome, Piece, outcome, split_outcome};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// The saved automations, with what Run now needs of each.
@@ -33,7 +31,7 @@ struct Saved {
 struct Viewer {
     rel: String,
     badge: Option<(Outcome, String)>,
-    body: Doc,
+    body: Vec<Piece>,
 }
 
 #[derive(Debug, Default)]
@@ -380,7 +378,7 @@ impl History {
                 if let Some((o, text)) = &v.badge {
                     outcome(ui, l, *o, text);
                 }
-                prose(ui, &v.body, Ends::Trim);
+                report_ui(ui, &v.body);
             });
         if !open || close {
             self.viewer = None;

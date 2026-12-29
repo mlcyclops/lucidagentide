@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use egui::style::ScrollAnimation;
 use egui::{Align, ComboBox, Id, Key, Layout, Modifiers, TextEdit, Ui};
 use lucid_jobs::loop_estimate::{
     CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, Price, estimate_goal_cost,
@@ -177,6 +178,9 @@ pub(super) enum Outcome {
 enum Want {
     /// The session control and its value.
     Config(&'static str, String),
+    /// The session's level, carried to a model the user picked. That model may not have it and
+    /// runs on its own then, as `applyRunWith`, which never blocks the run.
+    Level(String),
     /// The skill's name; empty clears it.
     Skill(String),
     /// The persona's id; empty clears it.
@@ -210,7 +214,8 @@ struct RunWith {
 impl RunWith {
     /// Whether the session already has the level a step asks for, or has no level to set.
     fn holds(&self, want: &Want) -> bool {
-        let (Want::Config("thinking", level), Some((_, think))) = (want, self.config.ready())
+        let (Want::Config("thinking", level) | Want::Level(level), Some((_, think))) =
+            (want, self.config.ready())
         else {
             return false;
         };
@@ -461,6 +466,10 @@ impl Form {
                 };
                 Err(format!("The engine still uses {now}."))
             }
+            Want::Level(_) => {
+                self.with.config = Fetch::of(Ok(data.clone()), controls);
+                Ok(())
+            }
             Want::Skill(name) => {
                 if data["active"] != name.as_str() {
                     return Err("The engine did not take the skill.".into());
@@ -639,6 +648,11 @@ impl Form {
         ui.spacing_mut().item_spacing.y = 7.0;
         // A focused field's edge is the accent, as `.prov-key:focus`.
         ui.visuals_mut().selection.stroke.color = l.accent;
+        // A new form or step starts at its top: the dialog keeps the offset it was closed at.
+        if self.focus {
+            let top = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
+            ui.scroll_to_rect_animation(top, Some(Align::TOP), ScrollAnimation::none());
+        }
         ui.horizontal(|ui| {
             title(ui, "bolt", "Run a goal loop");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -816,7 +830,6 @@ impl Form {
         );
         let l = look(ui.ctx());
         let models = self.models();
-        let width = (ui.available_width() - 110.0).max(120.0);
         let row = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(
@@ -851,7 +864,7 @@ impl Form {
                 // The session's model is not offered here: the first allowed one runs.
                 self.with.model = Some(value.clone()).filter(|v| !v.is_empty());
             }
-            if select(ui, "Base model", &mut value, &models, width) {
+            if select(ui, "Base model", &mut value, &models, ui.available_width()) {
                 self.with.model = Some(value);
             }
         });
@@ -872,14 +885,20 @@ impl Form {
                 .clone()
                 .unwrap_or_else(|| think.current.clone());
             row(ui, "Thinking", &mut |ui| {
-                if select(ui, "Thinking", &mut value, &options, width) {
+                if select(ui, "Thinking", &mut value, &options, ui.available_width()) {
                     self.with.thinking = Some(value.clone());
                 }
             });
         }
         let skills = self.skill_choices();
         row(ui, "Skill", &mut |ui| {
-            select(ui, "Skill", &mut self.with.skill, &skills, width);
+            select(
+                ui,
+                "Skill",
+                &mut self.with.skill,
+                &skills,
+                ui.available_width(),
+            );
         });
         if !self.with.personas.is_empty() {
             let mut options = vec![Choice {
@@ -893,7 +912,7 @@ impl Form {
                 .clone()
                 .unwrap_or_else(|| self.with.persona_now.clone());
             row(ui, "Persona", &mut |ui| {
-                if select(ui, "Persona", &mut value, &options, width) {
+                if select(ui, "Persona", &mut value, &options, ui.available_width()) {
                     self.with.persona = Some(value.clone());
                 }
             });
@@ -959,7 +978,7 @@ impl Form {
                     label: format!("Auto (recommended: {rec})"),
                 }];
                 options.extend(c.options.iter().cloned());
-                let width = ui.available_width() - 20.0;
+                let width = ui.available_width();
                 if select(ui, "Checker model", &mut c.selected, &options, width) {
                     let body = json!({ "value": c.selected }).to_string();
                     let call = EngineCall::post("/api/checker-model", body);
@@ -1271,16 +1290,16 @@ impl Form {
     /// What differs from the session and must be set before the run.
     fn changes(&self) -> VecDeque<(&'static str, Want, EngineCall)> {
         let mut out = VecDeque::new();
-        let mut config = |what, id: &'static str, v: &str| {
+        let set = |id: &str, v: &str| {
             let body = json!({ "configId": id, "value": v }).to_string();
-            let call = EngineCall::post("/api/setConfig", body);
-            out.push_back((what, Want::Config(id, v.to_owned()), call));
+            EngineCall::post("/api/setConfig", body)
         };
         if let Some((model, think)) = self.with.config.ready() {
             let pick = self.with.model.as_deref();
             let pick = pick.filter(|v| !v.is_empty() && *v != model.current);
             if let Some(v) = pick {
-                config("model", "model", v);
+                let want = Want::Config("model", v.to_owned());
+                out.push_back(("model", want, set("model", v)));
             }
             // The level the form shows is the one that runs, whatever a new model brings with it:
             // app.ts reads the config again after the model and sends the shown level if it differs.
@@ -1289,7 +1308,12 @@ impl Form {
                 && !level.is_empty()
                 && (pick.is_some() || level != think.current)
             {
-                config("thinking level", "thinking", level);
+                let want = if self.with.thinking.is_some() {
+                    Want::Config("thinking", level.to_owned())
+                } else {
+                    Want::Level(level.to_owned())
+                };
+                out.push_back(("thinking level", want, set("thinking", level)));
             }
         }
         let pick = &self.with.skill;

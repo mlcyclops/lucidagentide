@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::Ui;
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::markdown::prose::Ends;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value as Json;
 
@@ -23,7 +25,9 @@ use super::composer::Composer;
 use super::events::ChatEvent;
 use super::parts::ChatPart;
 use super::parts::guest::GuestStop;
+use super::transcript::prose;
 use super::{ChatArea, snapshot_fields, tell_quarantined};
+use crate::areas::reports::{Piece, chart};
 use crate::areas::{
     AreaCtx, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall, StreamItem,
 };
@@ -78,7 +82,12 @@ struct Live {
     lost: bool,
     /// The engine confirmed a Stop of this loop.
     stopped: Arc<AtomicBool>,
+    /// The loss of a loop with no turn in the thread was told.
+    told: bool,
 }
+
+/// The toast's key for a lost loop with no turn to say so.
+const LOST_TOAST: &str = "goal-lost";
 
 #[derive(Debug, Default)]
 pub(super) struct Part {
@@ -132,6 +141,7 @@ impl Part {
             entry: Some(entry),
             lost: false,
             stopped: Arc::default(),
+            told: false,
         });
     }
 
@@ -171,6 +181,7 @@ impl Part {
                     chat.turn_done = true;
                 }
                 self.live = None;
+                ctx.dismiss_toast(LOST_TOAST);
                 ctx.raise(ShellEvent::TurnEnded);
             }
             return;
@@ -244,6 +255,22 @@ impl Part {
 impl ChatPart for Part {
     fn background(&mut self, chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
         self.drain(chat, ctx);
+        // Its turn would say it: without one, only Stop and a held message box show.
+        if let Some(l) = &mut self.live
+            && l.lost
+            && l.entry.is_none()
+            && !l.told
+        {
+            l.told = true;
+            ctx.toast(
+                ToastOpts::new(
+                    "The goal loop's stream was lost",
+                    "It may still be running; Stop ends it.",
+                )
+                .tone(ToastTone::Warn)
+                .key(LOST_TOAST),
+            );
+        }
         chat.loop_unshown = self.live.as_ref().is_some_and(|l| l.entry.is_none());
     }
 
@@ -279,6 +306,17 @@ impl ChatPart for Part {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+/// A report's text as the thread draws text, its charts as bars.
+fn report_ui(ui: &mut Ui, pieces: &[Piece]) {
+    let l = look(ui.ctx());
+    for (i, piece) in pieces.iter().enumerate() {
+        ui.push_id(i, |ui| match piece {
+            Piece::Text(doc) => prose(ui, doc, Ends::Trim),
+            Piece::Chart(rows) => chart(ui, l, rows),
+        });
     }
 }
 
@@ -390,6 +428,34 @@ mod tests {
         part.start(&mut chat, &launch, &ctx);
         assert_eq!(titles(), ["A turn is running"]);
         assert_eq!(chat.transcript.entries().len(), 2, "one loop in the thread");
+    }
+
+    #[test]
+    fn a_confirmed_stop_takes_the_lost_loops_toast_down() {
+        let (engine, requests) = (Paths::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let mut chat = ChatArea::default();
+        let launch = Launch {
+            path: "/api/goal",
+            body: Json::Null,
+            line: "/goal: g".to_owned(),
+            goal: "g".to_owned(),
+        };
+        let mut part = Part::default();
+        part.start(&mut chat, &launch, &ctx);
+        part.on_reset(&mut chat);
+        let lost = Err(EngineError::Failed("reset".to_owned()));
+        engine.2.borrow()[0].finish(lost);
+        part.background(&mut chat, &ctx);
+        part.background(&mut chat, &ctx);
+        let told = requests.take_toasts();
+        assert_eq!(told.len(), 1, "once");
+        assert_eq!(told[0].key, Some(LOST_TOAST));
+        let live = part.live.as_ref().expect("held until a Stop");
+        live.stopped.store(true, Ordering::Relaxed);
+        part.background(&mut chat, &ctx);
+        assert!(part.live.is_none());
+        assert_eq!(*requests.dismissed.borrow(), [LOST_TOAST]);
     }
 
     #[test]
