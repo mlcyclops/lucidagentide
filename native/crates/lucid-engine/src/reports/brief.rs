@@ -28,7 +28,7 @@ use lucid_workspace::repo_collect::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Answer, Reports, internal_error, json, now_ms, posted};
+use super::{Answer, Reports, internal_error, json, posted};
 
 /// `renderRepoActivityAnnex`'s and `foldActivity`'s own limits.
 const PER_BRANCH: usize = 12;
@@ -255,7 +255,7 @@ impl Reports {
             } else {
                 role_name
             };
-            self.briefs.save(&base36(now_ms()), role, &brief).ok()
+            self.save_brief(role, &brief, base36).1
         });
         json(&Data {
             ok: true,

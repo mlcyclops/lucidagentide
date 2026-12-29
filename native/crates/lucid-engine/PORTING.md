@@ -306,14 +306,15 @@ is out, with the TypeScript engine running until then. Neither the collector's g
 ended for it, so a change waits for them.
 
 Every front door on a data folder may own the group at once, since each of its writes is safe beside the same one of
-another program: a brief is written beside its place and renamed; an archive or restore is one rename that never
-replaces a file (on Windows, and where a file system has no such call, a hard link and a removal); a delete is one
-removal; a report copy is written under its own lock, the picker's empty repository, which has none, file by file into
-place; the eval ledger gets one appended line. Two that save a brief of one role in the same millisecond keep one of the
-two. The list of report repositories is a setting, which the engine of each front door stores. One that starts while a
-TypeScript engine of somebody else runs leaves the group to its own engine for that run. In the other order, a
-TypeScript engine that was given no owners (the Electron app) and starts while a front door runs on the folder does not
-start: its message says to quit every LUCID that uses the folder.
+another program: a brief is written beside its place and moved there by a step that replaces none, so one saved while
+its name is taken gets the next millisecond's, which the answer names (`dev.ts` replaces the one there); an archive or
+restore is one rename that never replaces a file (on Windows, and where a file system has no such call, a hard link and
+a removal); a delete is one removal; a report copy is written under its own lock, the picker's empty repository, which
+has none, file by file into place; the eval ledger gets one appended line. The list of report repositories is a setting,
+which the engine of each front door stores. One that starts while a TypeScript engine of somebody else runs leaves the
+group to its own engine for that run. In the other order, a TypeScript engine that was given no owners (the Electron
+app) and starts while a front door runs on the folder does not start: its message says to quit every LUCID that uses the
+folder.
 
 The group's lock is `locks/reports.lock` in the data folder, and each copy's one lies in `report-copies/locks`. None is
 in a repository or a workspace.

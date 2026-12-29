@@ -8,7 +8,7 @@
 //! Also the file rules both stores share: they refuse links, and a move never replaces a file.
 
 use crate::js;
-use lucid_base::atomic_file::write_atomic;
+use lucid_base::atomic_file::write_atomic_with;
 use lucid_base::path_guard::path_within;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -105,16 +105,20 @@ impl BriefStore {
         Ok(target)
     }
 
-    /// Save a generated brief and return its file name. The caller mints `id`.
+    /// Save a generated brief and return its file name. The caller mints `id`. A brief that is there is never replaced,
+    /// whoever else saves at the same moment.
     ///
     /// # Errors
     ///
-    /// `id` escapes the folder, or the folder or file cannot be written.
+    /// `AlreadyExists` when something has the name, and only then. Another kind when `id` escapes the folder, or the
+    /// folder or file cannot be written.
     pub fn save(&self, id: &str, role: &str, markdown: &str) -> io::Result<String> {
         let file = format!("{id}-{}.md", slug(role, SLUG_BYTES, "brief"));
         let target = self.confined(&file, Shelf::Active)?;
-        create_parent(&target)?;
-        write_atomic(&target, markdown.as_bytes())?;
+        // A file in the place of the folder is `AlreadyExists` to `create_dir_all`, and no brief.
+        create_parent(&target).map_err(io::Error::other)?;
+        // Written beside its place, then moved there in one step that replaces nothing.
+        write_atomic_with(&target, markdown.as_bytes(), rename_new)?;
         Ok(file)
     }
 

@@ -982,6 +982,37 @@ async fn a_clone_that_borrows_objects_of_another_repository_is_reported_as_not_r
     assert!(brief.contains("not read: "), "{brief}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_evaluations_at_once_give_twenty_files() {
+    let home = Home::new();
+    let front = Front::start(&home).await;
+    let mut asked = tokio::task::JoinSet::new();
+    for i in 0..20 {
+        let turn = json!({ "model": format!("model-{i}"), "runId": format!("r{i}") });
+        let request = front.request("POST", "/api/eval/report", UI, &turn.to_string());
+        let addr = front.addr;
+        asked.spawn(async move { (i, Conn::open(addr).await.ask(request).await) });
+    }
+    let mut files = std::collections::BTreeSet::new();
+    while let Some(done) = asked.join_next().await {
+        let (i, (code, _, body)) = done.expect("asked");
+        let report: Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!((code, &report["ok"]), (200, &json!(true)), "{report}");
+        let id = report["data"]["id"].as_str().expect("an id");
+        let rel = report["data"]["rel"].as_str().expect("saved");
+        assert_eq!(rel, format!("{id}-evals.md"));
+        let kept = home.text(&format!("home/.omp/lucid-briefs/{rel}"));
+        assert!(
+            kept.contains(&format!("# Model Evaluation - model-{i}\n")),
+            "{rel} is its own: {kept}"
+        );
+        assert!(files.insert(rel.to_owned()), "{rel} is named twice");
+    }
+    let shelf = std::fs::read_dir(home.root.join("home/.omp/lucid-briefs")).expect("there");
+    // The twenty and `archived`.
+    assert_eq!(shelf.count(), 21, "no temporary file is left");
+}
+
 #[tokio::test]
 async fn an_evaluation_is_saved_and_goes_into_the_rollup() {
     let home = Home::new();

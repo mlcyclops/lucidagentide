@@ -25,6 +25,7 @@ mod repos;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -482,6 +483,25 @@ impl Reports {
         match self.ask.get() {
             Some(ask) => ask(method, path, body).await,
             None => Err(Refusal::Unreachable("there is no way to it".to_owned())),
+        }
+    }
+
+    /// Saves `markdown` as a new brief of `role`, whose id is the time in ms as `id` writes it. While a brief of that
+    /// name is there, saved by this program or another LUCID, the next millisecond's is taken. The id, and the file's
+    /// name when it was written. Blocks.
+    fn save_brief(
+        &self,
+        role: &str,
+        markdown: &str,
+        id: impl Fn(i64) -> String,
+    ) -> (String, Option<String>) {
+        let mut at = now_ms();
+        loop {
+            let name = id(at);
+            match self.briefs.save(&name, role, markdown) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => at += 1,
+                saved => return (name, saved.ok()),
+            }
         }
     }
 

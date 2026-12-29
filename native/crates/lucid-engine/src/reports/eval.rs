@@ -71,8 +71,7 @@ impl Reports {
     }
 
     fn save_evaluation(&self, markdown: &str, title: &str) -> Answer {
-        let id = now_ms().to_string();
-        let rel = self.briefs.save(&id, "evals", markdown).ok();
+        let (id, rel) = self.save_brief("evals", markdown, |ms| ms.to_string());
         json(&Saved {
             ok: rel.is_some(),
             error: rel.is_none().then_some("could not save report"),
