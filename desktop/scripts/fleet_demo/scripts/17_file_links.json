@@ -7,7 +7,7 @@
   "steps": [
     {
       "type": "say",
-      "text": "Here is where each of them is.\n\nRead [the policy](SECURITY.md#report), [the controls](docs/compliance/soc2-controls.md) and [the server](src/server.ts#L3). The [login](src/auth/login.ts) is next to it. [A gone file](docs/gone.md) and [one outside](../outside.md) stay closed. The standard is [on the web](https://example.org/standard)."
+      "text": "Here is where each of them is.\n\nRead [the policy](SECURITY.md#report), [the controls](docs/compliance/soc2-controls.md) and [the server](src/server.ts#L3). The [login](src/auth/login.ts) is next to it. [A gone file](docs/gone.md) and [one outside](../outside.md) stay closed. The standard is [on the web](https://example.org/standard).\n\nWatch [the local cut](cut.mp4) or [the exported film]({{parentUrl}}/city%20film.mp4)."
     }
   ]
 }

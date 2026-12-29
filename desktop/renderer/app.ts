@@ -12318,16 +12318,59 @@ window.addEventListener("message", (ev) => {
 });
 
 // P-CHATLINK.1 (ADR-0869): a delayed lookup must not replace a newer selection or an unsaved buffer.
+function playChatMedia(src: string, path: string, video: boolean): void {
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal chat-media";
+  dialog.setAttribute("aria-labelledby", "chatMediaTitle");
+  const name = path.split(/[\\/]/).pop()!;
+  dialog.innerHTML = `<header><h2 id="chatMediaTitle" class="modal-title" title="${esc(path)}">${esc(name)}</h2><button class="btn-mini" type="button">Close</button></header>`;
+  const player = document.createElement(video ? "video" : "audio");
+  player.controls = true;
+  player.autoplay = true;
+  player.setAttribute("controlslist", "nodownload noremoteplayback");
+  player.addEventListener("error", () => {
+    if (!dialog.open) return;
+    dialog.close();
+    showToast({ tone: "warn", title: "Couldn't play the file", desc: "The file may have moved or its format isn't supported.", timeout: 5000 });
+  });
+  dialog.querySelector("button")!.onclick = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    dialog.remove();
+  });
+  dialog.append(player);
+  document.body.append(dialog);
+  dialog.showModal();
+  player.src = src;
+}
+
+let dismissChatMedia: (() => void) | undefined;
 let chatLinkRequest = 0;
 async function openChatFile(href: string): Promise<void> {
+  dismissChatMedia?.();
+  dismissChatMedia = undefined;
   const request = ++chatLinkRequest;
   const target = state.composerTarget;
   const folder = pushSource().cwd;
   const current = () => request === chatLinkRequest && sameTarget(target, state.composerTarget) && folder === pushSource().cwd;
   const warn = (desc?: string) => showToast({ tone: "warn", title: "Couldn't open the file", desc: desc || "The workspace is unavailable.", timeout: 4000 });
-  const link = await bridge.chatFileLink(href, isLaneTarget(target) ? target.laneId : undefined).catch(() => null);
+  const laneId = isLaneTarget(target) ? target.laneId : undefined;
+  const link = await bridge.chatFileLink(href, laneId).catch(() => null);
   if (!current()) return;
   if (!link || "error" in link) { warn(link?.error); return; }
+  if ("media" in link) {
+    const play = () => {
+      if (current()) playChatMedia(bridge.chatMediaUrl(href, link, laneId), link.path, link.media.startsWith("video/"));
+    };
+    if (!link.outside) play();
+    else dismissChatMedia = showToast({
+      tone: "info", title: "Play a file outside this workspace?", desc: link.path,
+      actions: [{ label: "Play once", run: play }, { label: "Cancel" }],
+    });
+    return;
+  }
   if (link.preview) {
     if (hasUnsavedEdits()) { warn("Save or discard your editor changes first."); return; }
     openPreviewFile(link.path);
