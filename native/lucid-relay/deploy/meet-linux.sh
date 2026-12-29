@@ -25,6 +25,10 @@ main() {
 	# Globals, so the exit trap still sees them after main returns.
 	LUCID_RM_MARKER="" LUCID_TMP=""
 	LUCID_ROLLBACK=()
+	# The unit file of a program installed before signed releases, while this run has replaced it but no full
+	# rollback is armed yet (step 10 to step 12), and whether this run created it. A failure in that window
+	# (the firewall step) puts the unit back without stopping the relay that still runs the adopted program.
+	LUCID_UNIT_RESTORE="" LUCID_UNIT_WAS_NEW=""
 	cleanup() {
 		if [ -n "${LUCID_RM_MARKER:-}" ]; then rm -f "$LUCID_RM_MARKER"; fi
 		if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi
@@ -32,19 +36,29 @@ main() {
 			systemctl stop lucid-meet-relay || true
 			"${LUCID_ROLLBACK[@]}"
 			printf '%s\n' 'Relay stopped. Check the approved inventory and restore point before starting any reader.' >&2
+		elif [ -n "${LUCID_UNIT_RESTORE:-}" ]; then
+			restore_unit "$LUCID_UNIT_RESTORE"
+			printf '%s\n' 'The relay unit file was put back as it was before this run.' >&2
 		fi
 	}
 	trap cleanup EXIT
+	# The unit file as it was before this run: the saved `.legacy` copy, or none when this run created it.
+	restore_unit() {
+		local unit=$1
+		if [ -f "$unit.legacy" ]; then
+			mv -f "$unit.legacy" "$unit"
+		elif [ "${LUCID_UNIT_WAS_NEW:-}" = 1 ]; then
+			rm -f "$unit"
+		fi
+		systemctl daemon-reload || true
+	}
 	# The rollback of a first signed install over a program installed before signed releases: the adopted
 	# program and the unit file it ran under. Called from the exit trap with every value as an argument.
 	restore_legacy() {
 		local unit=$1
 		shift
 		"$@"
-		if [ -f "$unit.legacy" ]; then
-			mv -f "$unit.legacy" "$unit"
-			systemctl daemon-reload || true
-		fi
+		restore_unit "$unit"
 	}
 
 	say() { printf '%s\n' "$*"; }
@@ -1212,8 +1226,14 @@ EOF
 	# ---- step 10: the relay unit ----
 	# The start gate checks the release's signature, approval and files, never the host loader bytes,
 	# so a host library update (glibc) never stops the relay from starting (docs/meet-release-runbook.md).
-	if [ -n "$legacy" ] && [ -f "$P/etc/systemd/system/$UNIT.service" ] && [ ! -e "$P/etc/systemd/system/$UNIT.service.legacy" ]; then
-		cp -p "$P/etc/systemd/system/$UNIT.service" "$P/etc/systemd/system/$UNIT.service.legacy"
+	if [ -n "$legacy" ]; then
+		if [ -f "$P/etc/systemd/system/$UNIT.service" ] && [ ! -e "$P/etc/systemd/system/$UNIT.service.legacy" ]; then
+			cp -p "$P/etc/systemd/system/$UNIT.service" "$P/etc/systemd/system/$UNIT.service.legacy"
+		elif [ ! -e "$P/etc/systemd/system/$UNIT.service" ]; then
+			LUCID_UNIT_WAS_NEW=1
+		fi
+		# Armed before the unit is replaced: until step 12 arms the full rollback, a failure restores it.
+		LUCID_UNIT_RESTORE="$P/etc/systemd/system/$UNIT.service"
 	fi
 	put "/etc/systemd/system/$UNIT.service" 0644 root:root <<EOF
 [Unit]
@@ -1319,6 +1339,7 @@ EOF
 		LUCID_ROLLBACK=(python3 -I "$verifier" activate "${trust[@]}" --pin "$previous")
 	elif [ -n "$legacy" ]; then
 		LUCID_ROLLBACK=(restore_legacy "$P/etc/systemd/system/$UNIT.service" python3 -I "$verifier" restore "${trust[@]}" --legacy "$legacy")
+		LUCID_UNIT_RESTORE=""
 	elif [ -n "$old_link" ]; then
 		LUCID_ROLLBACK=(ln -sfn "$old_link" "$P$PROG")
 	else
@@ -1334,6 +1355,7 @@ EOF
 			python3 -I "$verifier" current "${trust[@]}" --pin-file "$P/etc/lucid-release/meet.sha256" >/dev/null
 			say installed | put "$ETC/deployed-by" 0640 "root:$U"
 			LUCID_ROLLBACK=()
+			LUCID_UNIT_RESTORE=""
 			rm -f "$P/etc/systemd/system/$UNIT.service.legacy"
 			if [ "$mode" = update ]; then
 				say "This relay already belongs to this Admin Console. Updated the program to ${version:-$(installed_version)} and restarted it."
