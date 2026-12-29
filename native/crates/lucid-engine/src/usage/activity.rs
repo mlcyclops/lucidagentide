@@ -4,8 +4,7 @@
 //! Lines changed this month per workspace (`codeActivity` and `cachedCodeActivity` in `tools/memory_data.ts`), with
 //! each count remembered in `lucid-code-activity.json`, which the TypeScript engine reads and writes too.
 
-use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,8 +12,8 @@ use std::time::Duration;
 use jiff::Zoned;
 use lucid_base::json;
 use lucid_base::path_guard::path_within;
-use lucid_policy::env_names::provider_config_envs;
 use lucid_session::util::{js_string, js_trim, truthy};
+use lucid_workspace::fsread::read_bytes;
 use lucid_workspace::host_git::{HostGit, HostGitOptions};
 use serde_json::{Map, Value, json};
 
@@ -31,6 +30,21 @@ const COUNT_WAIT: Duration = Duration::from_secs(60);
 const MAX_REPO_FILE: u64 = 64 * 1024 * 1024;
 /// How long a repository without a reflog, or one whose count failed, is left alone.
 const RETRY_MS: i64 = 10 * 60_000;
+
+/// What git is given of this program's environment: what it needs to run and to find the user's settings.
+const GIT_ENV: [&str; 3] = ["PATH", "HOME", "XDG_CONFIG_HOME"];
+/// What it needs beside them on Windows.
+const GIT_ENV_WINDOWS: [&str; 9] = [
+    "SystemRoot",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "ComSpec",
+];
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -207,20 +221,17 @@ impl Activity {
         data
     }
 
-    /// `hostGit`: it looks at a repository's settings before it runs git there, and keeps the keys out of git's
-    /// environment.
+    /// `hostGit`: it looks at a repository's settings before it runs git there. Git is given only [`GIT_ENV`], so no
+    /// key in this program's environment reaches it.
     fn host_git(&self) -> HostGit {
         HostGit {
             // Without a git every repository fails, as there.
             git: git_exe::find(&self.env)
                 .map(PathBuf::from)
                 .unwrap_or_default(),
-            env: self
-                .env
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-            provider_names: provider_names(&self.home, &self.env),
+            env: git_env(&self.env),
+            // There is no key left to take out by its name.
+            provider_names: Ok(Vec::new()),
             data_root: self
                 .env
                 .get("LUCID_DATA_ROOT")
@@ -230,31 +241,19 @@ impl Activity {
     }
 }
 
-/// `liveProviderNames`: the variables Settings > Providers configures and those of the keys in the settings file.
-fn provider_names(home: &Path, env: &HashMap<String, String>) -> Result<Vec<String>, String> {
-    let files = match env.get("LUCID_GUI_SETTINGS_FILE").filter(|f| !f.is_empty()) {
-        Some(file) => vec![PathBuf::from(file)],
-        // In the data root, or where it was before.
-        None => env
-            .get("LUCID_DATA_ROOT")
-            .filter(|root| !root.is_empty())
-            .map(|root| Path::new(root).join("lucid-gui.json"))
-            .into_iter()
-            .chain([home.join(".omp").join("lucid-gui.json")])
-            .collect(),
-    };
-    let mut names: Vec<String> = provider_config_envs().map(str::to_owned).collect();
-    for file in files {
-        let bytes = match std::fs::read(&file) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        let settings = json::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?;
-        let keys = settings.get("keys").and_then(Value::as_object);
-        names.extend(keys.into_iter().flat_map(|keys| keys.keys().cloned()));
-    }
-    Ok(names)
+fn git_env(env: &HashMap<String, String>) -> BTreeMap<String, String> {
+    env.iter()
+        .filter(|(name, _)| {
+            if cfg!(windows) {
+                // Windows takes a name in any case.
+                let mut needed = GIT_ENV.iter().chain(&GIT_ENV_WINDOWS);
+                needed.any(|n| n.eq_ignore_ascii_case(name))
+            } else {
+                GIT_ENV.contains(&name.as_str())
+            }
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 /// What `git log --numstat` prints; `None` when it fails, takes too long or git is not run on this repository.
@@ -287,25 +286,6 @@ fn numstat(git: &HostGit, repo: &str, since: &str) -> Option<String> {
     (done.ok && !done.capped).then_some(done.out)
 }
 
-/// `readRepoFile`: what a regular file of a repository holds. Never waits for a pipe or a device.
-fn read_repo_file(path: &Path) -> Option<Vec<u8>> {
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
-    }
-    let file = options.open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_REPO_FILE {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_REPO_FILE).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
-}
-
 /// `discoverWorkspaces`: the git folders the newest sessions ran in, newest first.
 fn workspaces(files: &[Transcript]) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -331,7 +311,8 @@ fn session_cwd(path: &str) -> Option<String> {
 fn activity_key(workspace: &Path, month_start: &str) -> Option<String> {
     let mut git_dir = workspace.join(".git");
     // A folder cannot be read as a file; a linked worktree has a file that names its git folder.
-    if let Some(text) = read_repo_file(&git_dir) {
+    // `readRepoFile`: a regular file only, and no waiting for a pipe or a device.
+    if let Ok(text) = read_bytes(&git_dir, MAX_REPO_FILE) {
         let text = String::from_utf8_lossy(&text);
         let named = text.split(['\n', '\r']).find_map(|line| {
             line.strip_prefix("gitdir:")
@@ -617,19 +598,44 @@ mod tests {
     }
 
     #[test]
-    fn the_names_of_saved_keys_are_read_and_a_damaged_file_is_said() {
+    fn git_is_given_only_what_it_needs() {
+        let env = ["PATH", "HOME", "MY_OWN", "ANTHROPIC_API_KEY", "GIT_DIR"]
+            .map(|name| (name.to_owned(), "x".to_owned()));
         let home = Folder::new();
-        let file = home.0.join("gui.json");
-        let env = HashMap::from([(
-            "LUCID_GUI_SETTINGS_FILE".to_owned(),
-            file.to_string_lossy().into_owned(),
-        )]);
-        fs::write(&file, r#"{ "keys": { "MY_OWN": "x" } }"#).expect("written");
-        let names = provider_names(&home.0, &env).expect("read");
-        assert!(names.contains(&"MY_OWN".to_owned()), "{names:?}");
-        assert!(names.contains(&"ANTHROPIC_API_KEY".to_owned()), "{names:?}");
-        fs::write(&file, "{").expect("written");
-        assert!(provider_names(&home.0, &env).is_err());
+        let activity = Activity::new(
+            home.0.clone(),
+            home.0.join("activity.json"),
+            Arc::new(env.into()),
+        );
+        let given: Vec<String> = activity.host_git().env.into_keys().collect();
+        assert_eq!(given, ["HOME", "PATH"]);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_the_top_of_its_repository_is_not_counted() {
+        let home = Folder::new();
+        let below = repo(&home, "r", 3).join("below");
+        // It passes for a repository by its `.git`, and git finds the one above.
+        fs::create_dir_all(below.join(".git")).expect("made");
+        fs::write(below.join("b.txt"), "x\n").expect("written");
+        git(&below, &["add", "b.txt"]);
+        git(&below, &["commit", "-qm", "below"]);
+        let got = activity(&home).count(&[session(&home, "s", &below)]);
+        assert_eq!(got["workspaces"], json!([]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_a_git_file_is_not_waited_for() {
+        let home = Folder::new();
+        let pipe = home.0.join(".git");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        let (done, waited) = std::sync::mpsc::channel();
+        let folder = home.0.clone();
+        std::thread::spawn(move || done.send(activity_key(&folder, "month")));
+        let key = waited.recv_timeout(Duration::from_secs(10));
+        assert_eq!(key.expect("it came back"), None);
     }
 
     #[test]

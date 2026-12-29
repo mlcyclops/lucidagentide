@@ -322,30 +322,50 @@ writeFileSync(process.env.OUTPUT, JSON.stringify((await md.compactionPolicy()) ?
 process.exit(0);
 "#;
 
+/// A stand-in for omp at `at`: it writes down the folder and the `BUN_OPTIONS` it was started with, and says `value`.
+fn fake_omp(at: &Path, seen: &Path, value: &str) {
+    let seen = seen.display();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            "#!/bin/sh\necho \"$(pwd) [$BUN_OPTIONS]\" >> '{seen}'\nprintf '{{\"compaction.strategy\":{{\"value\":\"{value}\"}}}}'\n"
+        );
+        fs::write(at, script).expect("written");
+        fs::set_permissions(at, PermissionsExt::from_mode(0o755)).expect("executable");
+    }
+    #[cfg(windows)]
+    fs::write(
+        at,
+        format!(
+            "@echo off\r\necho %CD% [%BUN_OPTIONS%]>> \"{seen}\"\r\necho {{\"compaction.strategy\":{{\"value\":\"{value}\"}}}}\r\n"
+        ),
+    )
+    .expect("written");
+}
+
 /// Which omp is asked for the compaction settings, and how it is started.
-#[cfg(unix)]
 #[test]
 fn the_compaction_settings_come_from_the_same_omp_started_the_same_way() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = Folder::new();
     let home = dir.0.join("home");
     for folder in [&home.join(".bun/bin"), &dir.0.join("engine")] {
         fs::create_dir_all(folder).expect("made");
     }
     let seen = dir.0.join("seen");
-    let omp = |at: &Path, value: &str| {
-        let script = format!(
-            "#!/bin/sh\necho \"$(pwd) ${{BUN_OPTIONS-unset}}\" >> '{}'\nprintf '{{\"compaction.strategy\":{{\"value\":\"{value}\"}}}}'\n",
-            seen.display()
-        );
-        fs::write(at, script).expect("written");
-        fs::set_permissions(at, PermissionsExt::from_mode(0o755)).expect("executable");
-    };
-    let mut env: HashMap<String, String> =
-        [("HOME", &home), ("LUCID_DATA_ROOT", &dir.0.join("data"))]
-            .map(|(name, value)| (name.to_owned(), value.to_string_lossy().into_owned()))
-            .into();
+    let mut env: HashMap<String, String> = [
+        ("HOME", &home),
+        ("USERPROFILE", &home),
+        ("LUCID_DATA_ROOT", &dir.0.join("data")),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_string_lossy().into_owned()))
+    .into();
+    // What Windows needs to run a program at all.
+    env.extend(
+        ["SystemRoot", "TEMP", "TMP", "ComSpec", "PATHEXT"]
+            .iter()
+            .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?))),
+    );
     env.insert(
         "PATH".to_owned(),
         path_without_omp(&dir.0).to_string_lossy().into_owned(),
@@ -362,9 +382,10 @@ fn the_compaction_settings_come_from_the_same_omp_started_the_same_way() {
     let (ts, rs) = both(&env);
     assert_eq!((&ts, &rs), (&Value::Null, &Value::Null));
 
-    let only = dir.0.join("packaged-omp");
-    omp(&only, "packaged");
-    omp(&home.join(".bun/bin/omp"), "the user's");
+    // A batch file is what Windows runs without a compiler.
+    let only = dir.0.join("packaged-omp.cmd");
+    fake_omp(&only, &seen, "packaged");
+    fake_omp(&home.join(".bun/bin/omp"), &seen, "the user's");
     env.insert(
         "LUCID_OMP_ONLY".to_owned(),
         only.to_string_lossy().into_owned(),
@@ -376,7 +397,7 @@ fn the_compaction_settings_come_from_the_same_omp_started_the_same_way() {
     let lines: Vec<&str> = seen.lines().collect();
     assert_eq!(lines.len(), 2, "{seen}");
     assert_eq!(lines[0], lines[1], "both start it in one place");
-    assert!(lines[0].ends_with("/omp-start unset"), "{seen}");
+    assert!(lines[0].ends_with("omp-start []"), "{seen}");
 }
 
 /// A PATH with git and bun and no omp, so that neither side starts one.

@@ -158,9 +158,10 @@ The help text, and what `stats` prints for one session, are compared with files 
   in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
   (`$constructor`), and that the file does not set, is filled as the TypeScript fills it, with the text of that
   property (`filled_names` in `start.json`).
-- The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
-  read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
-  `assert_no_project_values` keep their platform argument.
+- The Windows half of the program is not ported, as it is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is
+  not read (omp starts as `[omp]` there). The start folder and its environment are ported for Windows too, since
+  `lucid-engine` starts omp there: paths follow `path.win32`, without the folder Windows keeps for each drive, and
+  environment names count in any case. `start_root` and `assert_no_project_values` keep their platform argument.
 
 ## Tests
 

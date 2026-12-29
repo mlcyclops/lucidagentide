@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use lucid_base::child::run_bounded;
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_base::json;
-use lucid_cli::start_folder::{start_env, start_folder, start_root};
+use lucid_cli::start_folder::lucid_start;
 use lucid_session::ailoc_read::{AiLocSummary, aggregate_ailoc, read_ailoc_samples};
 use lucid_session::util::{js_number, js_string, js_trim};
 use serde_json::{Map, Value, json};
@@ -180,16 +180,15 @@ impl Memory {
         let omp = only.map(PathBuf::from).or_else(own).or_else(|| {
             program_path("omp", &self.env, platform, is_executable).map(PathBuf::from)
         })?;
-        let root = start_root(&self.env, &self.home.to_string_lossy(), platform);
-        let folder = start_folder(&root)
+        let start = lucid_start(&self.env, None)
             .map_err(|e| log(format_args!("usage: {e}")))
             .ok()?;
         let mut command = Command::new(omp);
         command
             .args(["config", "list", "--json"])
-            .current_dir(folder)
+            .current_dir(start.cwd)
             .env_clear()
-            .envs(start_env(&self.env));
+            .envs(start.env);
         let done = run_bounded(command, OMP_WAIT, OMP_OUTPUT)
             .ok()
             .filter(|d| d.code == Some(0))?;
@@ -370,7 +369,14 @@ mod tests {
         );
         fs::write(bin.join("omp"), script).expect("written");
         fs::set_permissions(bin.join("omp"), PermissionsExt::from_mode(0o755)).expect("executable");
-        let memory = memory(&dir, &[("PATH", "/bin:/usr/bin")]);
+        let data = dir.0.join("data").to_string_lossy().into_owned();
+        let home = dir.0.to_string_lossy().into_owned();
+        let env = [
+            ("PATH", "/bin:/usr/bin"),
+            ("HOME", &home),
+            ("LUCID_DATA_ROOT", &data),
+        ];
+        let memory = memory(&dir, &env);
         let got = memory.compaction();
         assert_eq!(got["enabled"], "true");
         assert_eq!(got["strategy"], "null");

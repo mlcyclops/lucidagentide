@@ -78,8 +78,14 @@ comes from `/proc/meminfo`, `sysctl hw.memsize` or `GlobalMemoryStatusEx`. An up
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- The key names kept out of git's environment are read from the settings file and from the list of Settings >
-  Providers.
+- Git for the code activity is given only `PATH`, `HOME` and `XDG_CONFIG_HOME` of this program's environment, and on
+  Windows what git needs beside them. The TypeScript engine gives it its environment without the tokens and keys.
+- A repository that borrows the objects of another one (`git clone --shared`, `--reference`) is left out of the code
+  activity; the TypeScript engine counts it.
+- omp is not asked for the compaction settings, and the view shows none, when LUCID's start folder cannot be trusted:
+  the data folder or one above it can be written by others, leads into `~/.omp`, or the home folder or omp's agent
+  folder is not absolute (`lucid_cli::start_folder::lucid_start`). The TypeScript engine starts it for a data folder
+  that the group may write. The Rust app makes its data folder for the user alone.
 - Each of the two files is written under the common lock (`locks/usage-write.lock` beside them) and synced before the
   rename.
 - The incidents beyond the newest `INCIDENT_KEEP` are deleted each time this program gets the group and before
