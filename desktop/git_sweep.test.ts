@@ -92,6 +92,75 @@ describe("gitSweeps", () => {
   });
 });
 
+describe("gitSweeps: the shell syntax around a git call", () => {
+  test("a redirection and its target are not paths", () => {
+    for (const cmd of [
+      "git add -A 2>&1", "git add -A 2>&1 | tail -3", "git add -A >/dev/null 2>&1 && git commit -m x", "git add -A 2>/dev/null",
+      "git add -A > /tmp/out", "git add -A>>log", "git add -A &> log", "git add -A >| log", "git add -A < /dev/null", "git add -A <<< x",
+    ]) {
+      expect(gitSweeps(cmd).map((s) => [s.kind, s.paths])).toEqual([["add-all", undefined]]);
+    }
+    expect(kinds("git add -u 2>&1")).toEqual(["add-update"]);
+    expect(kinds("git stash 2>&1")).toEqual(["stash-all"]);
+    expect(gitSweeps("git add -u src/a.ts 2>err.log")[0]!.paths).toEqual(["src/a.ts"]);
+    expect(gitSweeps("git add -u '>' \\<x")[0]!.paths).toEqual([">", "<x"]); // quoted or escaped: a file's name
+  });
+
+  test("a comment is not read", () => {
+    expect(kinds("git stash # note")).toEqual(["stash-all"]);
+    expect(gitSweeps("git add -A # note")[0]!.paths).toBeUndefined();
+    expect(kinds("# don't\ngit add -A")).toEqual(["add-all"]);
+    expect(kinds('ls # a "quote\ngit add -A')).toEqual(["add-all"]);
+    expect(kinds("echo x;# it's\ngit add -A")).toEqual(["add-all"]);
+    expect(kinds("git status # git add -A")).toEqual([]);
+    // Not a comment: inside a word, a parameter or quotes.
+    expect(kinds("echo a#b ${#x} $# && git add -A")).toEqual(["add-all"]);
+    expect(kinds("echo ' # ' && git add -A")).toEqual(["add-all"]);
+  });
+
+  test("a here-document's text is data, unless a shell runs it", () => {
+    for (const cmd of [
+      "cat > n.md <<'E'\nit's\nE\ngit add -A",
+      "cat <<-\tEND > n.md\n\ta \"quote\n\tEND\ngit add -A",
+      "python3 - <<\\E\nprint('\nE\ngit add -A",
+      "cat <<A <<B\n'\nA\n'\nB\ngit add -A",
+    ]) expect(kinds(cmd)).toEqual(["add-all"]);
+    expect(kinds("cat > n.md <<'E'\ngit add -A\nE")).toEqual([]);
+    expect(kinds("cat <<E | wc -l\ngit add -A\nE\ngit stash")).toEqual(["stash-all"]);
+    expect(kinds("cat <<E\n$(git add -A)\nE")).toEqual(["add-all"]); // an unquoted delimiter: bash runs this
+    expect(kinds("cat <<'E'\n$(git add -A)\nE")).toEqual([]);
+    for (const shell of ["bash <<'E'", "sh -e <<E", "cat <<E | bash", "ssh host /bin/zsh <<E"]) expect(kinds(`${shell}\ngit add -A\nE`)).toEqual(["add-all"]);
+    // Not a here-document: nothing after it is left out.
+    expect(kinds("echo $((1<<2))\ngit add -A")).toEqual(["add-all"]);
+    expect(kinds("echo $((x<<y))\ngit add -A")).toEqual(["add-all"]);
+    expect(kinds('echo "a <<b"\ngit add -A\nb')).toEqual(["add-all"]);
+    expect(kinds('echo "$(date) <<b"\ngit add -A\nb')).toEqual(["add-all"]);
+  });
+
+  test("a commit message from a here-document may hold any quote", () => {
+    expect(kinds(`git commit -am "$(cat <<'EOF'\nsay "hi\nEOF\n)" && git stash`)).toEqual(["commit-all", "stash-all"]);
+  });
+
+  test("a line continuation joins the lines", () => {
+    expect(gitSweeps("git add \\\n  -A \\\n  && git commit -m x").map((s) => [s.kind, s.paths])).toEqual([["add-all", undefined]]);
+  });
+
+  test("compound commands, more wrappers and `shell -c` run what follows", () => {
+    for (const cmd of [
+      "{ git add -A; }", "if true; then git add -A; fi", "while false; do git add -A; done", "! git add -A", "timeout 60 git add -A",
+      "timeout -k 5 -s KILL 1m git add -A", "sudo git add -A", "sudo -u dev git add -A", "bash -c 'git add -A'", "sh -ec \"cd x && git add -A\"",
+    ]) expect(kinds(cmd)).toEqual(["add-all"]);
+    expect(kinds("bash -c 'git status'")).toEqual([]);
+    expect(kinds("bash build.sh -c 'git add -A'")).toEqual([]); // the script's own -c, not the shell's
+  });
+
+  test("a long run of here-documents that never end is read in reasonable time", () => {
+    const started = performance.now();
+    expect(kinds(`${Array.from({ length: 40_000 }, (_, i) => `cat <<E${i}`).join("\n")}\ngit add -A`)).toEqual(["add-all"]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});
+
 describe("gitSweeps: wrappers and scoped adds", () => {
   test("env, command, nohup and nice in front of git do not hide a sweep", () => {
     expect(kinds("env GIT_OPTIONAL_LOCKS=0 git add -A")).toEqual(["add-all"]);

@@ -5,7 +5,8 @@
 // user's full reach, so each test here is a way the contained agent could turn it into a confused deputy.
 
 import { describe, expect, test } from "bun:test";
-import { brokerEnv, brokerScope, findRepo, forcedConfig, isEngineWorktree, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall, worktreeRecord } from "./git_broker.ts";
+import { bashLine, brokerEnv, brokerScope, findRepo, forcedConfig, isEngineWorktree, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall, worktreeRecord } from "./git_broker.ts";
+import { gitSweeps } from "./git_sweep.ts";
 
 const WS = "C:\\Users\\U\\ws";
 const plan = (argv: string[], cwd = WS) => planGitCall(argv, cwd, WS);
@@ -167,6 +168,17 @@ describe("what holds the repo config", () => {
     expect(refused(["remote", "add", "-f", "o", "https://h/r"])).toContain("remote add -f");
     expect(refused(["config", "--global", "user.name", "x"])).toContain("--global");
     expect(refused(["config", "--file=C:\\x", "a.b", "c"])).not.toBeNull();
+  });
+});
+
+describe("the line the checkout gate reads for a brokered call", () => {
+  test("every argument stays the one word it was", () => {
+    const kinds = (...args: string[]) => gitSweeps(bashLine(["git", ...args])).map((s) => s.kind);
+    expect(kinds("commit", "-m", "#12", "-a")).toEqual(["commit-all"]);
+    expect(kinds("commit", "-m", "it's", "-a")).toEqual(["commit-all"]);
+    expect(kinds("commit", "-m", "a;b>c", "-a")).toEqual(["commit-all"]);
+    expect(kinds("commit", "-m", "<<E", "-a")).toEqual(["commit-all"]);
+    expect(gitSweeps(bashLine(["git", "add", "-u", "src\\a b.ts", "c>d"]))[0]!.paths).toEqual(["src\\a b.ts", "c>d"]);
   });
 });
 

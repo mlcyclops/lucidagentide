@@ -476,6 +476,11 @@ export function emptyHooksDir(platform: NodeJS.Platform = process.platform): str
   return hooksDir = dir;
 }
 
+/** An argv as the bash line the checkout gate reads (git_sweep.ts): each argument stays one word, whatever it holds. */
+export function bashLine(argv: readonly string[]): string {
+  return argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`)).join(" ");
+}
+
 const queues = new Map<string, Promise<unknown>>();
 /** One brokered call per repository at a time, so held and unheld calls never race each other. */
 function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -500,7 +505,7 @@ export async function runBrokeredGit(req: { args: readonly string[]; cwd: string
     const plan = planned.plan;
     for (const p of plan.paths) if (!within(realish(p), workspace)) return refuse(`${p} leads outside the workspace (through a link), and git here runs with your full file access`);
     // P-OWN.1: a sweeping add/commit/stash while another session's edits are dirty is refused by name.
-    if (d.sweepGate) { const why = await d.sweepGate(["git", ...req.args].map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" "), cwd); if (why) return refuse(why); }
+    if (d.sweepGate) { const why = await d.sweepGate(bashLine(["git", ...req.args]), cwd); if (why) return refuse(why); }
     if (!d.gitExe) return refuse("no git is installed on this machine (LUCID looked on PATH and in the usual Git for Windows, MinGit, scoop, Chocolatey, winget and GitHub Desktop locations)");
     if (plan.network && !d.proxyUrl) return refuse("network git runs through the sandbox's egress proxy, which is not running");
 
