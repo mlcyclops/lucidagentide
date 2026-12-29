@@ -137,7 +137,7 @@ fn with_refs(base: &Path) -> Vec<PathBuf> {
         use std::os::unix::fs::symlink;
         // Linked ref folders and files.
         let linked = committed(base, "linked");
-        let outside = base.join("outside-refs");
+        let outside = linked.join(".git/shared-refs");
         fs::create_dir_all(&outside).expect("made");
         fs::write(
             outside.join("b"),
@@ -159,6 +159,27 @@ fn git_config_text(repo: &Path, text: &str) {
     let mut all = fs::read_to_string(&config).expect("read");
     all.push_str(text);
     fs::write(config, all).expect("written");
+}
+
+/// A difference: a ref folder outside the git dir is read by the TypeScript and not by the port.
+#[cfg(unix)]
+#[test]
+fn diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference() {
+    let t = Tmp::new("fsoutside");
+    let base = fs::canonicalize(t.path()).expect("real");
+    let d = committed(&base, "r");
+    let outside = base.join("outside-refs");
+    fs::create_dir_all(&outside).expect("made");
+    let id = "0123456789012345678901234567890123456789";
+    fs::write(outside.join("b"), format!("{id}\n")).expect("written");
+    std::os::unix::fs::symlink(&outside, d.join(".git/refs/heads/dir")).expect("linked");
+    let common = d.join(".git");
+    let cases = [json!({"kind": "tips", "dir": common})];
+    let theirs = typescript(&engine_env(&base), &base.join("cases.json"), &cases);
+    let mine = tips(&common);
+    let mut with_outside: Vec<Value> = mine.as_array().expect("a list").clone();
+    with_outside.insert(0, json!(id));
+    assert_eq!(theirs, [Value::Array(with_outside)]);
 }
 
 #[test]

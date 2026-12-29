@@ -107,14 +107,29 @@ fn char_repo_fs_branch_tips_are_the_loose_and_packed_branches_each_once() {
 fn char_repo_fs_branch_tips_follow_a_linked_folder_once_and_no_linked_file() {
     use std::os::unix::fs::symlink;
     let t = Tmp::new("fs-tips-link");
-    t.write("outside/b", &format!("{A}\n"));
+    t.write("g/shared/b", &format!("{A}\n"));
     t.write("file", &format!("{B}\n"));
     t.mkdir("g/refs/heads");
     let heads = t.path().join("g/refs/heads");
-    symlink(t.path().join("outside"), heads.join("dir")).expect("linked");
+    symlink(t.path().join("g/shared"), heads.join("dir")).expect("linked");
     symlink(t.path().join("file"), heads.join("file")).expect("linked");
     // Links back to the folder itself: a walk that followed each would not end.
     symlink(&heads, heads.join("loop1")).expect("linked");
     symlink(&heads, heads.join("loop2")).expect("linked");
     assert_eq!(branch_tips(&t.path().join("g")), [A]);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_fs_branch_tips_come_only_from_folders_in_the_git_dir() {
+    use std::os::unix::fs::symlink;
+    let t = Tmp::new("fs-tips-out");
+    t.write("outside/b", &format!("{A}\n"));
+    t.write("g/refs/heads/main", &format!("{B}\n"));
+    symlink(t.path().join("outside"), t.path().join("g/refs/heads/dir")).expect("linked");
+    symlink(t.path().join("outside"), t.path().join("g/refs/remotes")).expect("linked");
+    assert_eq!(branch_tips(&t.path().join("g")), [B]);
+    // A git dir reached through a link holds its own folders.
+    symlink(t.path().join("g"), t.path().join("to-g")).expect("linked");
+    assert_eq!(branch_tips(&t.path().join("to-g")), [B]);
 }

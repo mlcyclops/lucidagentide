@@ -11,18 +11,22 @@
 //! - **find**: `git rev-parse`, under the forced `-c` set, names the git dir, the common dir and the
 //!   work tree. A folder outside any repository gets git's own answer (`refused` is `None`).
 //! - **pin**: `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` name what was found. On Windows the
-//!   common dir and the git dir are held against rename, and the config files against any write, for
-//!   the whole call. The work tree must be the folder whose own `.git` leads there.
+//!   common dir and the git dir are held against rename, and the config files and the list of
+//!   borrowed objects against any write, for the whole call. The work tree must be the folder whose
+//!   own `.git` leads there.
 //! - **check**: the common dir's `config`, and the git dir's `config.worktree` when there is one, may
-//!   hold only the keys of `host_refused_config_key`'s allowlist. A config that cannot be read
-//!   refuses the call.
+//!   hold only the keys of `host_refused_config_key`'s allowlist and the values of
+//!   `refused_config_value`. A config that cannot be read refuses the call. Objects borrowed through
+//!   `objects/info/alternates` must lie in the repository.
 //! - **forced**: the broker's `-c` set and environment (`forced_config`, `broker_env`), with
 //!   LUCID's tokens and every provider key scrubbed out first (`scrub_child_env`). Provider names
 //!   that cannot be read refuse the call. `Hooks::Repository` runs hooks from
 //!   `<common dir>/hooks`, named on the command line.
-//! - **offline**: an object a partial clone lacks is not downloaded, except with `lazy_fetch`.
-//! - **end**: a call that runs out of time ends git and its process group, and nothing waits for
-//!   their output.
+//! - **offline**: an object a partial clone lacks is not downloaded, except with `lazy_fetch`, and
+//!   such a download asks for no password.
+//! - **end**: a call that runs out of time while git runs ends git and its process group. A program
+//!   git leaves behind after its own end is not ended: the call stops reading its output at the time
+//!   limit and returns.
 //!
 //! `HostGit::own_git` runs the same forced settings on a repository of LUCID's own. Diff-like
 //! callers add `--no-textconv --no-ext-diff`, so a driver the user defined globally never runs on
@@ -42,7 +46,10 @@ use std::time::{Duration, Instant};
 
 use regex::RegexSet;
 
-use crate::git_broker::{BrokerEnvOpts, broker_env, forced_config, refused_config_key};
+use crate::fsread::read_bytes;
+use crate::git_broker::{
+    BrokerEnvOpts, broker_env, forced_config, key_label, refused_config_key, refused_config_value,
+};
 use crate::js::{is_js_ws, js_trim};
 use crate::repo_fs::{git_dir_of, key_of, resolve, text_of};
 
@@ -52,6 +59,8 @@ pub const HOST_GIT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const HOST_GIT_CAP: usize = 64 * 1024 * 1024;
 
 const LATE: &str = "git gave no answer in time";
+/// The largest answer of a config check, and the largest list of borrowed objects read.
+const MAX_CHECKED: usize = 1024 * 1024;
 
 /// Where the repository holding a folder keeps its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,8 +382,13 @@ impl HostGit {
         } else {
             vec![config]
         };
+        let mut files = configs.clone();
+        let borrowed = alternates_list(&found.common_dir.join("objects"));
+        if borrowed.exists() {
+            files.push(borrowed);
+        }
         // Held until git has ended.
-        let held = match pins(&found, &configs, o) {
+        let held = match pins(&found, &files, o) {
             Ok(held) => held,
             Err(path) => {
                 return HostGitResult::refusal(
@@ -396,6 +410,15 @@ impl HostGit {
                 return refusal;
             }
         }
+        if let Some(list) = borrows_outside(&found) {
+            return HostGitResult::refusal(
+                format!(
+                    "This repository borrows objects from outside itself ({}), so LUCID does not run git on it. Use your own git tool.",
+                    list.display()
+                ),
+                None,
+            );
+        }
         let hooks = match o.hooks {
             Hooks::Repository => found.common_dir.join("hooks"),
             Hooks::Off => match empty_hooks_dir(self.data_root.as_deref()) {
@@ -405,7 +428,10 @@ impl HostGit {
         };
         let mut command = self.command(&base);
         if o.lazy_fetch {
-            command.env("GIT_NO_LAZY_FETCH", "0");
+            command
+                .env("GIT_NO_LAZY_FETCH", "0")
+                .env_remove("SSH_ASKPASS")
+                .env("SSH_ASKPASS_REQUIRE", "never");
         }
         command
             .envs(o.env.iter().copied())
@@ -413,12 +439,47 @@ impl HostGit {
             .env("GIT_COMMON_DIR", &found.common_dir)
             .env("GIT_WORK_TREE", &found.top);
         force(&mut command, &hooks);
+        if o.lazy_fetch {
+            command.args(["-c", "credential.interactive=false"]);
+        }
         command.arg("-C").arg(dir).args(args);
         HostGitResult::ran(bounded(command, o.timeout, o.cap, o.stdin))
     }
 
-    /// `None` when every key in the config file is one host git may read; else the refusal. `also`
-    /// is a key this call refuses beside [`host_refused_config_key`]'s.
+    /// `git config --file <config> <args>`, or the refusal for a config that cannot be read.
+    fn read_config(
+        &self,
+        config: &Path,
+        env: &BTreeMap<String, String>,
+        timeout: Duration,
+        args: &[&str],
+    ) -> Result<String, HostGitResult> {
+        let mut command = self.command(env);
+        // The answer is about this file alone, not a repository around the folder git starts in.
+        command.env("GIT_DIR", NULL_DEVICE);
+        command.args([
+            OsStr::new("config"),
+            OsStr::new("--file"),
+            config.as_os_str(),
+        ]);
+        command.args(args);
+        let ran = bounded(command, timeout, MAX_CHECKED, None);
+        if ran.ok && !ran.capped {
+            return Ok(text_of(ran.out));
+        }
+        let last = ran.err.rsplit('\n').next().filter(|l| !l.is_empty());
+        Err(HostGitResult::refusal(
+            format!(
+                "LUCID could not read {} to check it, so it does not run git on this repository: {}",
+                config.display(),
+                last.unwrap_or("unknown error")
+            ),
+            None,
+        ))
+    }
+
+    /// `None` when the config file holds only what host git may read; else the refusal. `also` is a
+    /// key this call refuses beside [`host_refused_config_key`]'s.
     fn config_refusal(
         &self,
         config: &Path,
@@ -426,40 +487,41 @@ impl HostGit {
         o: &HostGitOptions<'_>,
         also: Option<&str>,
     ) -> Option<HostGitResult> {
-        let mut command = self.command(env);
-        command.args([
-            OsStr::new("config"),
-            OsStr::new("--file"),
-            config.as_os_str(),
-        ]);
-        command.args(["--list", "--name-only", "-z"]);
-        let ran = bounded(command, o.timeout, 1024 * 1024, None);
-        if !ran.ok || ran.capped {
-            let last = ran.err.rsplit('\n').next().filter(|l| !l.is_empty());
-            return Some(HostGitResult::refusal(
-                format!(
-                    "LUCID could not read {} to check it, so it does not run git on this repository: {}",
-                    config.display(),
-                    last.unwrap_or("unknown error")
-                ),
-                None,
-            ));
-        }
-        let out = text_of(ran.out);
+        let out = match self.read_config(config, env, o.timeout, &["--list", "--name-only", "-z"]) {
+            Ok(out) => out,
+            Err(refusal) => return Some(refusal),
+        };
         let keys: Vec<&str> = out.split('\0').filter(|k| !k.is_empty()).collect();
+        let refuse = |key: &str, why: &str| {
+            let label = key_label(key).into_owned();
+            HostGitResult::refusal(
+                format!(
+                    "This repository's config ({}) sets \"{label}\"{why}, so LUCID does not run git on it. Remove that setting or use your own git tool.",
+                    config.display()
+                ),
+                Some(label),
+            )
+        };
         let bad = host_refused_config_key(&keys, o.hooks).or_else(|| {
             keys.iter()
                 .copied()
                 .find(|k| also.is_some_and(|a| k.eq_ignore_ascii_case(a)))
-        })?;
-        let label = key_label(bad);
-        Some(HostGitResult::refusal(
-            format!(
-                "This repository's config ({}) sets \"{label}\", which could make git run a program as you, so LUCID does not run git on it. Remove that setting or use your own git tool.",
-                config.display()
-            ),
-            Some(label),
-        ))
+        });
+        if let Some(bad) = bad {
+            return Some(refuse(bad, ", which could make git run a program as you"));
+        }
+        // The one key whose value decides, read only where it is set.
+        let key = "extensions.refstorage";
+        if !keys.iter().any(|k| k.eq_ignore_ascii_case(key)) {
+            return None;
+        }
+        match self.read_config(config, env, o.timeout, &["-z", "--get-all", key]) {
+            Ok(values) => values
+                .split_terminator('\0')
+                .any(|v| refused_config_value(key, Some(v)))
+                .then(|| refuse(key, " to a value LUCID does not read")),
+            Err(refusal) => Some(refusal),
+        }
     }
 
     /// Runs `git <args>` on `git_dir`, a bare repository LUCID made and only LUCID writes.
@@ -580,15 +642,63 @@ fn same_folder(a: &Path, b: &Path) -> bool {
         || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// A config key as a message may name it. The part between section and name can be an address with a
-/// login in it.
-fn key_label(key: &str) -> String {
-    match (key.split_once('.'), key.rsplit_once('.')) {
-        (Some((section, rest)), Some((_, name))) if rest.len() > name.len() => {
-            format!("{section}.<...>.{name}")
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// Where an objects folder lists the folders it borrows objects from.
+fn alternates_list(objects: &Path) -> PathBuf {
+    objects.join("info").join("alternates")
+}
+
+/// The first list of borrowed objects that names a folder outside the repository (its work tree and
+/// its own folder), one that cannot be resolved, or cannot be read. A borrowed folder's own list
+/// counts too.
+fn borrows_outside(found: &HostRepoPaths) -> Option<PathBuf> {
+    let own = match (found.common_dir.file_name(), found.common_dir.parent()) {
+        (Some(name), Some(folder)) if key_of(&name.to_string_lossy()) == ".git" => folder,
+        _ => &found.common_dir,
+    };
+    let roots: Vec<PathBuf> = [found.top.as_path(), own]
+        .iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
+    let most = u64::try_from(MAX_CHECKED).unwrap_or(u64::MAX);
+    let mut folders = vec![found.common_dir.join("objects")];
+    let mut seen = BTreeSet::new();
+    while let Some(objects) = folders.pop() {
+        let list = alternates_list(&objects);
+        let text = match read_bytes(&list, most) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Some(list),
+        };
+        for line in text.split(|&b| b == b'\n') {
+            // git takes a line as it is, blanks included; one that starts with `"` it unquotes.
+            if line.is_empty() || line.starts_with(b"#") {
+                continue;
+            }
+            let Some(path) = std::str::from_utf8(line)
+                .ok()
+                .filter(|p| !p.starts_with('"'))
+            else {
+                return Some(list);
+            };
+            // Both readings of a `..` must stay inside.
+            let inside = |p: PathBuf| {
+                fs::canonicalize(p)
+                    .ok()
+                    .filter(|real| roots.iter().any(|root| real.starts_with(root)))
+            };
+            let (Some(real), Some(_)) =
+                (inside(objects.join(path)), inside(resolve(&objects, path)))
+            else {
+                return Some(list);
+            };
+            if seen.insert(real.clone()) {
+                folders.push(real);
+            }
         }
-        _ => key.to_owned(),
     }
+    None
 }
 
 /// `HOST_ALLOW`, lowercased (keys are ASCII-lowered before the match). `ANY` is JS `.`.
@@ -812,15 +922,15 @@ pub fn hold(path: &Path, what: Hold) -> Option<File> {
         .ok()
 }
 
-/// Holds what git is about to read and returns the handles, or the path that could not be held. Only
-/// Windows can hold a file; elsewhere there are none.
+/// Holds the repository's folders and `files`, what git is about to read, and returns the handles, or
+/// the path that could not be held. Only Windows can hold a file; elsewhere there are none.
 #[cfg_attr(
     not(windows),
     expect(clippy::unnecessary_wraps, reason = "holding fails only on Windows")
 )]
 fn pins<'a>(
     found: &'a HostRepoPaths,
-    configs: &'a [PathBuf],
+    files: &'a [PathBuf],
     o: &HostGitOptions<'_>,
 ) -> Result<Vec<File>, &'a Path> {
     #[cfg(windows)]
@@ -833,7 +943,7 @@ fn pins<'a>(
         // A call that runs the repository's hooks runs code that can do anything a config could, so
         // a config hold would only block a hook's own `git config`. The config is still checked.
         if !o.writes_config && o.hooks == Hooks::Off {
-            pins.extend(configs.iter().map(|c| (c.as_path(), Hold::File)));
+            pins.extend(files.iter().map(|f| (f.as_path(), Hold::File)));
         }
         pins.into_iter()
             .map(|(path, what)| hold(path, what).ok_or(path))
@@ -841,7 +951,7 @@ fn pins<'a>(
     }
     #[cfg(not(windows))]
     {
-        let _ = (found, configs, o);
+        let _ = (found, files, o);
         Ok(Vec::new())
     }
 }
@@ -1093,22 +1203,6 @@ mod tests {
         assert_ne!(second, first);
         assert!(second.starts_with(&root) && is_empty_dir(&second).expect("listed"));
         fs::remove_dir_all(&root).expect("removed");
-    }
-
-    #[test]
-    fn char_host_git_a_key_is_named_without_its_subsection() {
-        for (key, label) in [
-            (
-                "credential.https://u:p@h.example.helper",
-                "credential.<...>.helper",
-            ),
-            ("filter.x.clean", "filter.<...>.clean"),
-            ("alias.st", "alias.st"),
-            ("include", "include"),
-            ("a..b", "a.<...>.b"),
-        ] {
-            assert_eq!(key_label(key), label);
-        }
     }
 
     #[cfg(windows)]
