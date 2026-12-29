@@ -99,7 +99,7 @@ impl Part {
             );
             return;
         }
-        let mid_turn = chat.transcript.is_running();
+        let mid_turn = chat.busy();
         if mid_turn {
             ctx.toast(
                 ToastOpts::new(
@@ -144,7 +144,7 @@ impl Part {
 
 /// Whether the conversation can take a prompt now, as Send could.
 fn is_free(chat: &ChatArea, ctx: &AreaCtx<'_>) -> bool {
-    !chat.transcript.is_running()
+    !chat.busy()
         && !chat.stopping
         && chat.refused.is_none()
         && !chat.opened.switching

@@ -11,6 +11,8 @@ build = "../lucid-ui-kit/build.rs"
 
 [dependencies]
 lucid-base.workspace = true
+lucid-jobs.workspace = true
+lucid-models.workspace = true
 lucid-relay-client.workspace = true
 lucid-ui-kit.workspace = true
 lucid-api.workspace = true

@@ -16,6 +16,7 @@ mod omp_needed;
 mod paint;
 pub(crate) mod places;
 pub(crate) mod rail;
+mod saved_theme;
 mod search;
 mod security;
 mod sidebar;
@@ -26,7 +27,6 @@ pub(crate) mod windows;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
-pub use titlebar::bare_titlebar;
 
 use egui::accesskit::Role;
 use egui::{
@@ -39,6 +39,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
 use self::frame::ZOOM_STEP;
 use self::paint::color;
 use self::places::{Form, form};
+use self::saved_theme::{SavedTheme, THEME_KEY};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::providers::ModelsRefreshed;
@@ -164,6 +165,7 @@ pub struct Shell {
     areas: Vec<Box<dyn Area>>,
     theme: &'static ThemeDef,
     applied: Option<&'static str>,
+    saved_theme: SavedTheme,
     toasts: ToastStack,
     requests: Requests,
     engine: Box<dyn Engine>,
@@ -178,6 +180,12 @@ pub struct Shell {
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
     opener: Option<Id>,
+    /// Typed before the message box could take it, oldest first.
+    ahead: Vec<egui::Event>,
+    /// When the user last typed.
+    typed_at: Option<f64>,
+    /// A text field of an area had the focus and the user has not left it ([`Shell::field_keeps_typing`]).
+    in_field: bool,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     omp_needed: omp_needed::OmpNeeded,
@@ -196,6 +204,38 @@ pub struct Shell {
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+}
+
+/// How long after a key the user still counts as typing.
+const TYPING_S: f64 = 3.0;
+
+/// Text, a paste, or a key without Ctrl, Alt or Cmd that is not for the window.
+fn is_typing(e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+        egui::Event::Key { key, modifiers, .. } => {
+            let combined = modifiers.ctrl || modifiers.alt || modifiers.command;
+            !combined && !matches!(key, egui::Key::Escape | egui::Key::Tab)
+        }
+        _ => false,
+    }
+}
+
+/// Enter, with or without Shift, down or up.
+fn is_enter(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            ..
+        }
+    )
+}
+
+/// A text field other than the message box has the focus.
+fn other_field(ui: &Ui) -> bool {
+    ui.ctx().text_edit_focused()
+        && ui.memory(egui::Memory::focused) != Some(areas::chat::message_box())
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -232,6 +272,7 @@ impl Shell {
             areas: AreaId::ALL.into_iter().map(areas::create).collect(),
             theme: theme::resolve_theme(None, Scheme::Dark),
             applied: None,
+            saved_theme: SavedTheme::default(),
             toasts: ToastStack::default(),
             requests: Requests::default(),
             engine,
@@ -242,6 +283,9 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ahead: Vec::new(),
+            typed_at: None,
+            in_field: false,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             omp_needed: omp_needed::OmpNeeded::default(),
@@ -279,7 +323,10 @@ impl Shell {
 
     /// The same shell keeping UI preferences in `prefs` (the default keeps them in memory).
     #[must_use]
-    pub fn with_prefs(self, prefs: Box<dyn UiPrefs>) -> Self {
+    pub fn with_prefs(mut self, prefs: Box<dyn UiPrefs>) -> Self {
+        if let Some(id) = prefs.get(THEME_KEY) {
+            self.set_theme(&id);
+        }
         Self { prefs, ..self }
     }
 
@@ -348,6 +395,17 @@ impl Shell {
     /// matching the kept `themeAttr` quirk.
     pub fn set_theme(&mut self, id: &str) {
         self.theme = theme::resolve_theme(Some(id), Scheme::Dark);
+    }
+
+    /// [`Shell::set_theme`], kept for the next launch's first frame; `""` drops the copy.
+    fn keep_theme(&mut self, id: &str) {
+        self.set_theme(id);
+        // Best effort: without the copy the engine's answer still paints it.
+        let _ = if id.is_empty() {
+            self.prefs.remove(THEME_KEY)
+        } else {
+            self.prefs.set(THEME_KEY, id)
+        };
     }
 
     /// Where an embedded web view may sit this frame: the main area's rect, or `None` while egui
@@ -423,7 +481,9 @@ impl Shell {
         }
     }
 
-    fn shortcuts(&mut self, ui: &Ui) {
+    /// The float one of them opened or closed.
+    fn shortcuts(&mut self, ui: &Ui) -> Option<AreaId> {
+        let mut floated = None;
         for s in SHORTCUTS {
             if !ui.ctx().input_mut(|i| i.consume_shortcut(&s.keys)) {
                 continue;
@@ -431,6 +491,7 @@ impl Shell {
             let zoom = match s.action {
                 ShortcutAction::ToggleFloat(id) => {
                     self.floating = (self.floating != Some(id)).then_some(id);
+                    floated = Some(id);
                     continue;
                 }
                 ShortcutAction::ZoomIn => self.frame.zoom() + ZOOM_STEP,
@@ -439,6 +500,123 @@ impl Shell {
             };
             self.frame.set_zoom(zoom, self.prefs.as_ref());
         }
+        floated
+    }
+
+    /// Hands over what was typed before the window showed ([`Shell::typed`]): the message box gets
+    /// it once the window knows what it shows first. An Enter among it sends nothing, since nobody
+    /// had a message box to look at.
+    pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
+        self.ahead
+            .extend(typed.into_iter().filter(|e| !is_enter(e)));
+    }
+
+    /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
+    pub fn typed(ui: &Ui) -> Vec<egui::Event> {
+        ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
+    }
+
+    /// Whether the typing of this frame still belongs to a text field of an area. egui also drops the
+    /// focus of a field that is disabled or no longer drawn, and that is not the user leaving it: he
+    /// does that with the press or release of a button, Escape, Tab, Enter, a screen reader's action or
+    /// the shortcut of a float (`floated`). The frame with that still counts.
+    fn field_keeps_typing(&mut self, ui: &Ui, floated: Option<AreaId>) -> bool {
+        let keeps = self.in_field || other_field(ui);
+        let leaves = floated.is_some()
+            || ui.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        // egui keeps the focus from the press to the release.
+                        egui::Event::PointerButton { .. }
+                            | egui::Event::AccessKitActionRequest(_)
+                            | egui::Event::Key {
+                                key: egui::Key::Escape | egui::Key::Tab | egui::Key::Enter,
+                                pressed: true,
+                                ..
+                            }
+                    )
+                })
+            });
+        self.in_field = keeps && !leaves;
+        keeps
+    }
+
+    /// Text typed while no control has the focus goes to the message box: at the start nobody has
+    /// clicked into it yet, and a dialog that closed leaves nothing focused.
+    fn typing(&mut self, ui: &Ui, floated: Option<AreaId>) {
+        let typed = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Text(t) | egui::Event::Paste(t) if !t.is_empty())
+                    || matches!(e, egui::Event::Ime(egui::ImeEvent::Commit(_)))
+            })
+        });
+        if typed {
+            self.typed_at = Some(ui.input(|i| i.time));
+        }
+        // The message box takes the keys whenever it has the focus. Else a field that had the focus keeps
+        // them, and nothing else gets them until the user left it.
+        if ui.memory(egui::Memory::focused) == Some(areas::chat::message_box()) {
+            self.in_field = false;
+        } else if self.field_keeps_typing(ui, floated) {
+            return;
+        }
+        // All of it, so that Backspace takes away what it was typed after. Enter never waits: it
+        // stays with what is on the screen.
+        let kept = |e: &mut egui::Event| is_typing(e) && !is_enter(e);
+        if self.mounts.about.is_open() {
+            // What's new opened by itself and has no text field: the box gets the typing once it closes.
+            // A request dialog above the popup keeps what is typed for it.
+            if !areas::vault::intake::request_open(ui.ctx()) {
+                ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            }
+            return;
+        }
+        if !typed && self.ahead.is_empty() {
+            return;
+        }
+        let covered = self.nav.overlay().is_some()
+            || self.floating.is_some()
+            || self.old.is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || form(self.nav.main()) == Form::Full
+            || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
+            || ui.memory(egui::Memory::top_modal_layer).is_some();
+        if covered {
+            return;
+        }
+        let field = areas::chat::message_box();
+        if self.ahead.is_empty() {
+            if ui.memory(egui::Memory::focused).is_none() {
+                ui.memory_mut(|m| m.request_focus(field));
+            }
+            return;
+        }
+        // A click into the box shows that the user sees it.
+        let seen = ui.memory(egui::Memory::focused) == Some(field);
+        if !self.mounts.knows_first() && !seen {
+            // A first-start question or a sign-in may still come up over the box. What is typed
+            // now comes after what waits.
+            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            return;
+        }
+        let mut events = std::mem::take(&mut self.ahead);
+        ui.memory_mut(|m| m.request_focus(field));
+        ui.input_mut(|i| {
+            // The text arrives in this frame: an Enter of the same frame was not typed under it.
+            i.events.retain(|e| !is_enter(e));
+            events.append(&mut i.events);
+            i.events = events;
+        });
+        ui.ctx().request_repaint();
+    }
+
+    /// The bar of a window that shows no shell yet (the splash, a failed start), in the saved
+    /// theme, which then also paints what the app draws under it.
+    pub fn bare_titlebar(&mut self, ui: &mut Ui) {
+        self.apply_theme(ui);
+        titlebar::bare_titlebar(ui, self.theme.id);
     }
 
     /// The theme, once it changed, and the frame's saved state.
@@ -453,14 +631,29 @@ impl Shell {
         self.frame.load(self.prefs.as_ref());
     }
 
-    /// What the frame and every area do each frame, shown or not.
+    /// What the frame and every area do each frame, shown or not: the reads of the chips, and each
+    /// area's own.
     fn run_background(&mut self, ui: &Ui, palette: &'static Palette, time: f64) {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
+        if std::mem::take(&mut self.mounts.settings_landed) {
+            self.frame.settings_ready(time);
+        }
         self.frame.poll(ui, &ctx);
+        let saved = self.saved_theme.poll(ui, &ctx);
         for area in &mut self.areas {
             area.background(&ctx);
+        }
+        if let Some(id) = saved
+            && id != self.prefs.get(THEME_KEY).unwrap_or_default()
+        {
+            self.keep_theme(&id);
+            ui.ctx().request_repaint();
+        }
+        // Also with another area in front: a turn that starts or ends there changes what is read how often.
+        if let Some(runs) = self.requests.turn() {
+            signals::set_turn(ui.ctx(), runs);
         }
     }
 
@@ -474,7 +667,8 @@ impl Shell {
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(ui.ctx(), palette, time);
-        self.shortcuts(ui);
+        let floated = self.shortcuts(ui);
+        self.typing(ui, floated);
         self.run_background(ui, palette, time);
 
         // A tooltip of the bar would lie over the old window, and hide it.
@@ -777,7 +971,14 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let tour = (self.nav.main() == AreaId::Onboarding).then_some(AreaId::Onboarding);
-        self.mounts.whats_new(ui, &ctx, self.prompt.or(tour));
+        // Nor while the user types, in the message box or in a field of an area: the popup would
+        // take the keys.
+        let typing = self
+            .typed_at
+            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S)
+            || other_field(ui);
+        self.mounts
+            .whats_new(ui, &ctx, typing || self.prompt.or(tour).is_some());
         self.mounts.overlays(ui, &ctx, avoid);
         self.mounts.drive_recovery(ui, &ctx, now_ms);
     }
@@ -816,7 +1017,10 @@ impl Shell {
             && ui.memory(egui::Memory::top_modal_layer).is_none()
             && let Some(id) = self.opener.take()
         {
-            ui.memory_mut(|m| m.request_focus(id));
+            // Not while the typing still belongs to a field: the box would take the rest of it.
+            if !self.in_field {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         } else if self.opener.is_some() && self.nav.overlay().is_none() {
             ui.ctx().request_repaint();
         }
@@ -827,7 +1031,8 @@ impl Shell {
             self.toasts.push(t);
         }
         if let Some(id) = self.requests.take_theme() {
-            self.set_theme(&id);
+            self.saved_theme.settle();
+            self.keep_theme(&id);
         }
         for (t, d) in self.requests.take_dialogs() {
             self.dialogs.open(t, d);
