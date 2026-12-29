@@ -39,27 +39,29 @@ pub struct Answer {
     pub body: String,
 }
 
-/// What the routes work on. The functions read the changing parts at each call.
+/// What the routes work on. A server that answers several requests at once gives each a copy of its own, with that
+/// request's workspace and host; the rest is shared.
+#[derive(Clone)]
 #[expect(clippy::exhaustive_structs, reason = "the host fills it")]
 pub struct SkillsRoutes {
     /// The workspace of the session asked about.
-    pub workspace: Box<dyn Fn() -> PathBuf + Send + Sync>,
+    pub workspace: PathBuf,
     /// The user's home folder.
     pub home: PathBuf,
     /// LUCID's `skills/builtin`.
     pub builtin_dir: PathBuf,
-    /// The folder of the settings file ([`crate::builtin_skills::state_dir`]).
+    /// The folder of the settings file.
     pub state_dir: PathBuf,
     /// The scan ledger.
-    pub verdicts: ScanLog,
+    pub verdicts: Arc<ScanLog>,
     /// The organization's skill registry settings.
-    pub registry: Box<dyn Fn() -> Option<SkillRegistryConfig> + Send + Sync>,
+    pub registry: Arc<dyn Fn() -> Option<SkillRegistryConfig> + Send + Sync>,
     /// Registered remote publishers.
-    pub remotes: RemotePublishers,
+    pub remotes: Arc<RemotePublishers>,
     /// The organization's publish policy ([`crate::skill_publish::publish_refusal`]).
     pub policy: PublishPolicy,
-    /// The trusted registry keys ([`crate::registry_install::load_trusted_keys`]).
-    pub trusted_keys: Box<dyn Fn() -> Vec<TrustedKey> + Send + Sync>,
+    /// The trusted registry keys ([`crate::registry_install::trusted_keys`]).
+    pub trusted_keys: Arc<dyn Fn() -> Vec<TrustedKey> + Send + Sync>,
     /// The engine around them.
     pub host: Arc<dyn SkillsHost>,
 }
@@ -97,9 +99,10 @@ fn unreadable() -> Answer {
     }
 }
 
-/// The body's JSON; `null` has no fields to read.
+/// The body's JSON, without a byte order mark in front as Bun reads it; `null` has no fields to read.
 fn read(body: &[u8]) -> Option<Value> {
-    Value::parse(&String::from_utf8_lossy(body))
+    let text = String::from_utf8_lossy(body);
+    Value::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
         .ok()
         .filter(|v| *v != Value::Null)
 }
@@ -111,9 +114,8 @@ fn with_body(body: &[u8], with: impl FnOnce(&Value) -> Answer) -> Answer {
 
 impl SkillsRoutes {
     fn in_workspace<T>(&self, with: impl FnOnce(&Directory<'_>) -> T) -> T {
-        let workspace = (self.workspace)();
         with(&Directory {
-            workspace: &workspace,
+            workspace: &self.workspace,
             home: &self.home,
             builtin_dir: &self.builtin_dir,
             verdicts: &self.verdicts,
@@ -218,7 +220,6 @@ pub fn skills_set(routes: &SkillsRoutes, body: &[u8]) -> Answer {
 #[must_use]
 pub fn skills_import(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
-        let workspace = (routes.workspace)();
         let files = b.get("files").and_then(Value::as_array);
         let results: Vec<Import> = files
             .into_iter()
@@ -235,7 +236,7 @@ pub fn skills_import(routes: &SkillsRoutes, body: &[u8]) -> Answer {
                     };
                 }
                 let name = given.map_or_else(|| "skill.md".into(), |n| text(Some(n)));
-                import_skill(&name, &content, &workspace, routes.host.as_ref())
+                import_skill(&name, &content, &routes.workspace, routes.host.as_ref())
             })
             .collect();
         ok(json!({ "results": results }))
@@ -259,7 +260,7 @@ pub fn skill_studio_draft(routes: &SkillsRoutes, body: &[u8]) -> Answer {
         let Some(candidate) = candidate else {
             return ok(json!({ "ok": false, "name": "", "reason": "invalid candidate" }));
         };
-        ok(candidate.codify(&(routes.workspace)(), routes.host.as_ref()))
+        ok(candidate.codify(&routes.workspace, routes.host.as_ref()))
     })
 }
 
@@ -299,7 +300,7 @@ pub fn skills_registry_install(routes: &SkillsRoutes, body: &[u8]) -> Answer {
         };
         ok(install_registry_skill(
             artifact,
-            &(routes.workspace)(),
+            &routes.workspace,
             &(routes.trusted_keys)(),
             routes.host.as_ref(),
         ))
@@ -341,7 +342,7 @@ pub fn skills_publish(routes: &SkillsRoutes, body: &[u8]) -> Answer {
 /// `GET /api/usercommand`: the user's commands and the shipped ones.
 #[must_use]
 pub fn usercommand_list(routes: &SkillsRoutes, _body: &[u8]) -> Answer {
-    ok(list_user_commands(&(routes.workspace)()))
+    ok(list_user_commands(&routes.workspace))
 }
 
 /// `POST /api/usercommand`: validated, checked for secrets, scanned, saved.
@@ -350,7 +351,7 @@ pub fn usercommand_create(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
         ok(create_user_command(
             b.get("command"),
-            &(routes.workspace)(),
+            &routes.workspace,
             routes.host.as_ref(),
         ))
     })
@@ -360,7 +361,7 @@ pub fn usercommand_create(routes: &SkillsRoutes, body: &[u8]) -> Answer {
 #[must_use]
 pub fn usercommand_delete(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
-        let deleted = delete_user_command(&text(b.get("name")), &(routes.workspace)());
+        let deleted = delete_user_command(&text(b.get("name")), &routes.workspace);
         ok(json!({ "deleted": deleted }))
     })
 }

@@ -154,7 +154,7 @@ Tests: the 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the
 
 TS blob `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403`.
 
-- Trusted keys: `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
+- Trusted keys are loaded by whoever serves the routes (`lucid-engine`): `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
 - Stricter than the original: extra files are installed only under a `manifestSignature` of the same trusted key that matches them; a wrong one installs nothing. Without one, `SKILL.md` alone is installed and the card says how many files were left out.
 - Stricter than the original: `.omp`, `.omp/skills` and `.omp/skills-replaced` are real folders; the skill's folder is built beside the old one and swapped in under the common lock (`.omp/locks/skills-write.lock`). The marker adds `files` (path to SHA-256), `filesLeftOut` and `replacedFolder`. An old folder that holds anything but unchanged files of a registry install is moved to `.omp/skills-replaced/<name>.<hex>` and the card says where.
 

@@ -302,6 +302,11 @@ fn cases(signature: &str) -> Vec<Case> {
         case("POST", "/api/skills/inspect", name("mine")),
         case("POST", "/api/skills/inspect", name("gone")),
         case("POST", "/api/skills/inspect", "{"),
+        case(
+            "POST",
+            "/api/skills/inspect",
+            "\u{feff}{\"name\":\"alpha\"}",
+        ),
         case("POST", "/api/skills/rescan", name("alpha")),
         case("POST", "/api/skills/rescan", name("flagged")),
         case("POST", "/api/skills/rescan", name("mine")),

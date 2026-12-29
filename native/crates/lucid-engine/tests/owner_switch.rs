@@ -27,6 +27,8 @@ use lucid_engine::owner_switch::OwnerSwitch;
 use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::start_line::Told;
+use lucid_policy::incident_report::{IncidentInput, IncidentKind, IncidentOutcome};
+use lucid_policy::incident_store::record_incident;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpListener;
@@ -438,6 +440,8 @@ impl Front {
             "LUCID_ENGINE_NONCE",
             "LUCID_WHISPER_PORT",
             "LUCID_LANE_HOLDERS",
+            "LUCID_SCANNER_DIR",
+            "SCANNER_PYTHON",
         ] {
             command.env_remove(name);
         }
@@ -521,6 +525,12 @@ impl Front {
     async fn usage_by(&self) -> Owner {
         let by = self.usage_answer().await;
         by.unwrap_or_else(|| panic!("nobody answers: {}", self.log()))
+    }
+
+    /// Writes its owners file anew and has it read.
+    async fn give(&mut self, name: &str, owners: &str) {
+        std::fs::write(self.log.with_file_name(format!("{name}.json")), owners).expect("written");
+        self.wish().await;
     }
 
     /// Has it read its owners file again.
@@ -842,6 +852,8 @@ async fn a_sharer_that_dies_while_the_next_one_stands_still_leaves_one_owner() {
     let data = Folder::new();
     let ports = [free_port(), free_port()];
     let mut outcomes = std::collections::BTreeMap::new();
+    // The front door of the waiting engine, which runs.
+    let _its_door = held(&data.0, "front-door-9");
     for round in 0..12_u64 {
         let mut first = Front::start(&data.0, "a", ports[0], USAGE_IN_RUST).await;
         first.up(1).await;
@@ -911,6 +923,228 @@ async fn a_signal_to_end_is_heard_while_another_lucid_switches() {
         "{:?}",
         told.elapsed()
     );
+}
+
+/// A POST as the page sends it.
+fn post(front: &Front, path: &str, body: &str) -> String {
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\nContent-Type: application/json\r\nContent-Length: \
+         {}\r\n\r\n{body}",
+        front.addr,
+        body.len()
+    )
+}
+
+/// An incident in the data folder; its id and the file of its record.
+fn incident(data: &Path) -> (String, PathBuf) {
+    let dir = data.join("incidents");
+    let input = IncidentInput {
+        kind: IncidentKind::UncleanShutdown,
+        outcome: IncidentOutcome::Pending,
+        product: "LucidAgent".into(),
+        version: "2.3.0".into(),
+        platform: "linux".into(),
+        arch: "x64".into(),
+        summary: "The previous run exited without a clean shutdown.".into(),
+        events: Vec::new(),
+        processes: None,
+        logs: None,
+        home: None,
+    };
+    let id = record_incident(&input, Some(&dir), 1_790_000_000_000)
+        .expect("recorded")
+        .id;
+    let file = dir.join(format!("{id}.json"));
+    (id, file)
+}
+
+/// An import of one clean file.
+const IMPORT: &str = r##"{"files":[{"name":"a.md","content":"# A\n"}]}"##;
+
+/// A workspace in the data folder, named by the settings a front door on that folder reads.
+fn workspace(data: &Path) -> PathBuf {
+    let ws = data.join("ws");
+    std::fs::create_dir_all(&ws).expect("made");
+    let settings = json!({ "workspace": ws }).to_string();
+    std::fs::write(data.join("lucid-gui.json"), settings).expect("settings");
+    ws
+}
+
+/// A scanner that says it was asked and answers, with nothing found, once it may. It stands where the front door
+/// looks for one, below the engine's folder.
+const SLOW_SCANNER: &str = r#"
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+for raw in sys.stdin:
+    open(os.path.join(here, "asked"), "w").close()
+    while not os.path.exists(os.path.join(here, "go")):
+        time.sleep(0.01)
+    answer = {"id": json.loads(raw)["id"], "findings": [], "scanner_version": "slow"}
+    print(json.dumps(answer), flush=True)
+"#;
+
+/// An import whose scan runs when its group is wanted elsewhere ends first, the write included.
+#[tokio::test]
+async fn an_import_under_way_ends_before_its_group_goes() {
+    let data = Folder::new();
+    let ws = workspace(&data.0);
+    let scanner = data.0.join("scanner-sidecar");
+    std::fs::create_dir_all(&scanner).expect("made");
+    std::fs::write(scanner.join("server.py"), SLOW_SCANNER).expect("written");
+    let mut front = Front::start(&data.0, "a", free_port(), r#"{ "skills": "rust" }"#).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client
+        .send(post(&front, "/api/skills/import", IMPORT))
+        .await;
+    soon("the scan", async {
+        while !scanner.join("asked").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    front.give("a", "{}").await;
+    let ended = |log: &str| log.contains("starts again, because a group changes its owner");
+    front.until("the engine's end", ended).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!free(&data.0, "skills"), "the group stays meanwhile");
+    assert!(!ws.join(".omp").exists(), "not written before the scan");
+    std::fs::write(scanner.join("go"), "").expect("written");
+    let head = soon("the answer", client.head()).await.expect("answered");
+    let body = client.body(&head).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(body["data"]["results"][0]["ok"], true, "{head}{body}");
+    assert!(ws.join(".omp/skills/a/SKILL.md").is_file());
+    front.up(2).await;
+    assert!(free(&data.0, "skills"), "and goes then");
+    front.stop().await;
+}
+
+/// Whatever its body had still to bring when the group went away is not done, in any group this program answers.
+#[tokio::test]
+async fn a_request_whose_body_ends_after_its_group_has_gone_does_nothing() {
+    let data = Folder::new();
+    let (id, record) = incident(&data.0);
+    let before = std::fs::read(&record).expect("there");
+    let ws = workspace(&data.0);
+    let owners = r#"{ "incidents": "rust", "usage": "rust", "voice": "rust", "reports": "rust", "skills": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    let update = format!(r#"{{"id":"{id}","outcome":"recovered","note":"late"}}"#);
+    let seen = format!(r#"{{"id":"{id}"}}"#);
+    let requests = [
+        ("/api/incidents/update", update.as_str()),
+        ("/api/incidents/seen", seen.as_str()),
+        ("/api/whisper/remove", r#"{"tier":"tiny.en"}"#),
+        ("/api/report/archive", r#"{"kind":"brief","rel":"a.md"}"#),
+        (
+            "/api/usage/limits/report",
+            r#"{"provider":"p","headers":{}}"#,
+        ),
+        ("/api/skills/import", IMPORT),
+    ];
+    let mut under_way = Vec::new();
+    for (path, body) in requests {
+        let whole = post(&front, path, body);
+        let (first, last) = whole.split_at(whole.len() - 1);
+        let mut client = connect_when_up(front.addr).await;
+        client.send(first).await;
+        under_way.push((path, client, last.to_owned()));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    front.give("a", "{}").await;
+    front.up(2).await;
+    for (path, mut client, last) in under_way {
+        let (code, _, body) = client.ask(last).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(code, 503, "{path}: {body}");
+        assert!(body.contains("a group changes its owner"), "{path}: {body}");
+    }
+    assert_eq!(std::fs::read(&record).expect("there"), before, "unchanged");
+    assert!(!ws.join(".omp").exists(), "nothing was imported");
+    front.stop().await;
+}
+
+/// A write that runs when the group is wanted elsewhere ends first, also when its client has gone.
+#[tokio::test]
+async fn a_write_under_way_ends_before_its_group_goes() {
+    for client_stays in [true, false] {
+        let data = Folder::new();
+        let (id, record) = incident(&data.0);
+        let owners = r#"{ "incidents": "rust" }"#;
+        let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+        front.up(1).await;
+        // The lock of one write, which the request waits for.
+        let writing = held(&data.0.join("incidents"), "incidents-write");
+        let mut client = connect_when_up(front.addr).await;
+        let seen = format!(r#"{{"id":"{id}"}}"#);
+        client
+            .send(post(&front, "/api/incidents/seen", &seen))
+            .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        front.give("a", "{}").await;
+        let ended = |log: &str| log.contains("starts again, because a group changes its owner");
+        front.until("the engine's end", ended).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
+        let client = client_stays.then_some(client);
+        drop(writing);
+        if let Some(mut client) = client {
+            let head = soon("the answer", client.head()).await.expect("answered");
+            let body = client.body(&head).await;
+            assert_eq!(common::status(&head), 200, "{head}");
+            let body: Value = serde_json::from_slice(&body).expect("JSON");
+            assert_eq!(body["data"]["ok"], true, "{body}");
+        }
+        front.up(2).await;
+        assert!(free(&data.0, "incidents"), "and goes then");
+        let record: Value =
+            serde_json::from_slice(&std::fs::read(&record).expect("there")).expect("JSON");
+        assert_eq!(record["seen"], true, "{client_stays}: {record}");
+        front.stop().await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signal_to_end_is_heard_while_a_request_is_waited_for() {
+    let data = Folder::new();
+    let (id, _) = incident(&data.0);
+    let mut front = Front::start(&data.0, "a", free_port(), r#"{ "incidents": "rust" }"#).await;
+    front.up(1).await;
+    // The request waits for it, for 2 s.
+    let _writing = held(&data.0.join("incidents"), "incidents-write");
+    let mut client = connect_when_up(front.addr).await;
+    let seen = format!(r#"{{"id":"{id}"}}"#);
+    client
+        .send(post(&front, "/api/incidents/seen", &seen))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    front.give("a", "{}").await;
+    let ended = |log: &str| log.contains("starts again, because a group changes its owner");
+    front.until("the engine's end", ended).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let told = std::time::Instant::now();
+    front.stop().await;
+    assert!(
+        told.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        told.elapsed()
+    );
+}
+
+/// A front door that was killed leaves its engine for a moment, also when it was on another port.
+#[tokio::test]
+async fn an_engine_left_by_a_front_door_on_another_port_is_waited_for() {
+    let data = Folder::new();
+    let ending = held(&data.0, &format!("engine-{}", free_port()));
+    let mut front = Front::start(&data.0, "a", free_port(), USAGE_IN_RUST).await;
+    drop(connect_when_up(front.addr).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(ending);
+    front.up(1).await;
+    assert_eq!(front.usage_by().await, Owner::Rust, "{}", front.log());
+    front.stop().await;
 }
 
 /// As the app starts the program: it gives up when the engine does not come up, but not because of the owners.
@@ -983,7 +1217,8 @@ impl Running {
         let (want, wanted) = watch::channel(table);
         let (switch, served) = OwnerSwitch::new(&data.0, wanted);
         let (state, engine) = watch::channel(EngineState::Down("not yet".to_owned()));
-        let front = FrontDoor::new(port, engine.clone(), served.clone(), Limits::default());
+        let front = FrontDoor::new(port, engine.clone(), served.clone(), Limits::default())
+            .with_guards(switch.guards());
         tokio::spawn(front.serve(listener));
         // The stand-in finds the data folder as the engine does.
         let args = engine_args(&data.0);

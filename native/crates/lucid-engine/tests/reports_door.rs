@@ -33,7 +33,7 @@ use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_workspace::report_copy::{ObjectFormat, copy_name};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 const UI: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const INTERNAL: &str = "internal-token-of-this-start-0123";
@@ -281,9 +281,6 @@ struct Stand {
     speak: Mutex<VecDeque<Value>>,
     /// The answer to `/internal/workspace/clone`.
     clone: Mutex<Value>,
-    /// While set, the list of saved keys is not given before `release`.
-    hold: Mutex<bool>,
-    release: Notify,
 }
 
 impl Stand {
@@ -319,10 +316,6 @@ impl Stand {
                 .push((request, head.clone(), body));
             let (code, answer) = match &*path {
                 "/api/vault/list" => {
-                    let held = *self.hold.lock().expect("lock poisoned");
-                    if held {
-                        self.release.notified().await;
-                    }
                     let entries = json!([{ "ref": "key:SAVED_KEY" }, { "ref": "turn:credential" }]);
                     (
                         200,
@@ -380,6 +373,7 @@ enum Came {
 struct Front {
     addr: SocketAddr,
     state: watch::Sender<EngineState>,
+    owners: watch::Sender<OwnerTable>,
     stand: Arc<Stand>,
     reports: Arc<Reports>,
     _engine: SmallEngine,
@@ -408,8 +402,6 @@ impl Front {
             settings,
             speak: Mutex::default(),
             clone: Mutex::new(json!({ "ok": false, "error": "no clone was expected" })),
-            hold: Mutex::new(false),
-            release: Notify::new(),
         });
         let socket = format!("{}.sock", STARTED.fetch_add(1, Ordering::Relaxed));
         let file = home.folder.0.join(socket);
@@ -432,17 +424,18 @@ impl Front {
             Came::Up => EngineState::Up(running),
             Came::NotYet => EngineState::Down("it is starting".to_owned()),
         });
-        let (_, owners) = watch::channel(table(owner));
+        let (owners, served) = watch::channel(table(owner));
         let calls = InternalCalls::new(watched.clone(), addr.port(), INTERNAL);
         let link = SettingsLink::new(watched.clone(), SETTINGS_TOKEN, config.settings.clone());
         let reports = Arc::new(Reports::new(config).with_engine(calls.clone(), link));
-        let door = FrontDoor::new(addr.port(), watched, owners, Limits::default())
+        let door = FrontDoor::new(addr.port(), watched, served, Limits::default())
             .with_internal(calls)
             .with_reports(Arc::clone(&reports));
         tokio::spawn(door.serve(listener));
         Self {
             addr,
             state,
+            owners,
             stand,
             reports,
             _engine: engine,
@@ -1286,58 +1279,40 @@ async fn a_refusal_or_a_missing_voice_is_said_and_nothing_more_is_asked() {
 }
 
 #[tokio::test]
-async fn a_change_of_owners_waits_for_the_report_that_runs_and_none_begins_meanwhile() {
+async fn a_route_that_writes_does_nothing_when_its_group_has_gone_before_the_body_ends() {
     let home = Home::new();
+    let local = home.repo("local");
     let front = Front::start(&home).await;
-    let (wish, wished) = watch::channel(table("rust"));
-    let (switch, mut settled) = watch::channel(table("rust"));
-    let (serving, served) = watch::channel(table("rust"));
-    tokio::spawn(Arc::clone(&front.reports).hold_owner_changes(wished, switch, served));
-
-    *front.stand.hold.lock().expect("lock poisoned") = true;
-    let mut running = Conn::open(front.addr).await;
-    running
-        .send(front.request("GET", "/api/brief", UI, ""))
-        .await;
-    soon("the brief runs", async {
-        while !front
-            .stand
-            .asked()
-            .iter()
-            .any(|r| r == "GET /api/vault/list")
-        {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
-    wish.send_replace(table("typescript"));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(200), settled.changed())
-            .await
-            .is_err(),
-        "held while the brief runs"
-    );
-    // A writer waits: nothing new begins.
-    let (code, _, body) = front.send("POST", "/api/eval/rollup", "{}").await;
-    assert_eq!(code, 503, "{body}");
-
-    *front.stand.hold.lock().expect("lock poisoned") = false;
-    front.stand.release.notify_one();
-    let head = soon("the brief", running.head()).await.expect("answered");
-    assert_eq!(status(&head), 200);
-    soon("the wish", settled.changed())
-        .await
-        .expect("passed on");
-    // Until the switch has settled it.
-    let (code, _, _) = front.send("POST", "/api/eval/rollup", "{}").await;
-    assert_eq!(code, 503);
-    serving.send_replace(table("typescript"));
-    soon("the end of the wait", async {
-        while front.send("POST", "/api/eval/rollup", "{}").await.0 != 200 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    let repos = json!({ "repos": [{ "path": local, "fetch": false }], "save": true }).to_string();
+    let add = json!({ "path": local }).to_string();
+    let mut under_way = Vec::new();
+    for (target, body) in [
+        ("/api/brief", repos.as_str()),
+        ("/api/eval/report", r#"{"model":"m"}"#),
+        ("/api/report/repos/add", add.as_str()),
+    ] {
+        let request = front.request("POST", target, UI, body);
+        let (first, last) = request.split_at(request.len() - 1);
+        let mut client = Conn::open(front.addr).await;
+        client.send(first).await;
+        under_way.push((target, client, last.to_owned()));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    front.owners.send_replace(table("typescript"));
+    for (target, mut client, last) in under_way {
+        let (code, _, body) = client.ask(last).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(code, 503, "{target}: {body}");
+        assert!(
+            body.contains("a group changes its owner"),
+            "{target}: {body}"
+        );
+    }
+    assert_eq!(front.stand.asked(), Vec::<String>::new());
+    assert!(!home.has("home/.omp/lucid-eval-metrics.jsonl"));
+    assert!(home.read_settings().get("reportRepos").is_none());
+    let briefs = std::fs::read_dir(home.root.join("home/.omp/lucid-briefs")).expect("there");
+    assert_eq!(briefs.count(), 1, "only the archive");
 }
 
 #[tokio::test]

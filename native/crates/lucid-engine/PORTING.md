@@ -79,13 +79,16 @@ the answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/ski
 The UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
 `center` and stay with the TypeScript engine.
 
+A request takes the group's guard once its body is in and holds it until its work is done, so a change of owner waits
+for it, and one whose body ends after the group has gone is refused.
+
 The gate is asked here: the same Python scanner, through `lucid_base::scanner_sidecar`. The rest is asked of the
 TypeScript engine:
 
 | What | How, and without an answer |
 |---|---|
 | The skills omp would load | `/internal/skills/discover`; the list is empty |
-| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine; the refusal stands and the log names the tool only |
+| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine, with `reason` and `findings` cut to 4,000 characters; one request waits 30 s for all its records; the refusal stands and the log names the tool only |
 | What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; a turn counts as running |
@@ -122,14 +125,15 @@ What this program asks the engine it started, over its socket file:
 | The names of the saved keys, which git never sees | `GET /api/vault/list` with the UI token; no git runs, and while the engine is down the brief and the picker answer as a request to an engine that is starting |
 | The speech of the podcast | `POST /api/tts/speak`, one per turn, with the mark of a lent route |
 | A clone | `/internal/workspace/clone` |
-| The audit record of a fetch or a PR list | `/internal/security/event`, once more when it did not reach the engine; the log says when it is lost |
+| The audit record of a fetch or a PR list | `/internal/security/event`; one the engine did not get is sent again for up to two minutes, and the log says when it is lost |
 | `reportRepos` | the settings link (`src/settings_link.rs`), confirmed before the answer |
 
 The last brief's update is kept in memory, as the engine does, for the two exports and the audio. Until the
 TypeScript engine has come up once in this run, a route that reads the settings or the workspace answers 503
 (`engine_down`), for the reason given for `skills`. The report copies are cleaned each time this program gets the group.
-A change of owners waits until no report runs, and until it is settled a route that runs git or writes a file answers
-503.
+A route that runs git or writes a file takes the group's guard once its body is in and holds it to its end
+(`owner_switch`). The switch waits up to 30 s for it and then refuses the change: the collector's git runs are not ended
+for it, so a long collection has that effect.
 
 Differences from the TypeScript engine, beside those of `lucid-workspace`, `lucid-features` and `lucid-media`:
 

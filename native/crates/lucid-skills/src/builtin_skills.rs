@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lucid_base::atomic_file::write_atomic;
 use lucid_policy::json::Value;
@@ -80,13 +80,4 @@ pub fn set_overrides(state: &Path, off: &Overrides) -> io::Result<bool> {
         format!("{{{}}}\n", entries.join(",")).as_bytes(),
     )?;
     Ok(true)
-}
-
-/// The settings folder: that of `LUCID_GUI_SETTINGS_FILE`, else `~/.omp`.
-#[must_use]
-pub fn state_dir() -> Option<PathBuf> {
-    match std::env::var_os("LUCID_GUI_SETTINGS_FILE").filter(|v| !v.is_empty()) {
-        Some(file) => Path::new(&file).parent().map(Path::to_path_buf),
-        None => Some(lucid_session::util::home_dir()?.join(".omp")),
-    }
 }

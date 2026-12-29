@@ -15,8 +15,7 @@ use lucid_skills::registry_install::{install_registry_skill, trusted_keys};
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
 use lucid_skills::skill_publish::{
-    RemotePublishers, SkillRegistryConfig, SkillResource, load_from_local_registry,
-    manifest_signing_text,
+    SkillRegistryConfig, SkillResource, load_from_local_registry, manifest_signing_text,
 };
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};
@@ -41,20 +40,20 @@ impl Engine {
         std::fs::create_dir_all(&ws).expect("ws");
         let registry = dir.0.join("registry").to_string_lossy().into_owned();
         let routes = SkillsRoutes {
-            workspace: Box::new(move || ws.clone()),
+            workspace: ws,
             home: home.clone(),
             builtin_dir: dir.0.join("app/skills/builtin"),
             state_dir: home.join(".omp"),
-            verdicts: ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl")),
-            registry: Box::new(move || {
+            verdicts: Arc::new(ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl"))),
+            registry: Arc::new(move || {
                 Some(SkillRegistryConfig {
                     local_root: Some(registry.clone()),
                     ..SkillRegistryConfig::default()
                 })
             }),
-            remotes: RemotePublishers::default(),
+            remotes: Arc::default(),
             policy: Arc::new(|| None),
-            trusted_keys: Box::new(|| trusted_keys(&format!("[{}]", key().1))),
+            trusted_keys: Arc::new(|| trusted_keys(&format!("[{}]", key().1))),
             host: shared,
         };
         Self { dir, host, routes }
@@ -185,6 +184,25 @@ fn the_list_classifies_roots_and_a_rescan_labels_and_locks() {
         e.call(skills_rescan, &json!({ "name": "nope" }))["found"],
         false
     );
+}
+
+#[test]
+fn no_write_waits_for_a_discovery() {
+    let e = Engine::new();
+    e.skill("ws/.omp/skills/mine", "mine", "clean");
+    *locked(&e.host.free_at_discovery) = Some(e.ws().join(".omp"));
+    let mine = json!({ "name": "mine" });
+    for route in [skills_inspect, skills_rescan, skills_publish, skills_remove] {
+        assert_eq!(e.call(route, &mine)["ok"], true);
+    }
+}
+
+#[test]
+fn a_byte_order_mark_before_a_body_is_passed_over() {
+    let e = Engine::new();
+    let answer = skills_import(&e.routes, "\u{feff}{}".as_bytes());
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.body, r#"{"ok":true,"data":{"results":[]}}"#);
 }
 
 #[test]

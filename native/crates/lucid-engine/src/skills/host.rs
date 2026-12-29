@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyper::StatusCode;
@@ -22,7 +22,7 @@ use lucid_skills::gov;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision};
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::internal::{self, CallError, CommandEvent, CommandMode, InternalCalls};
 use crate::log::log;
@@ -31,6 +31,11 @@ use crate::log::log;
 const REASON_MAX: usize = 300;
 /// Before a block that did not reach the engine is sent once more.
 const RETRY: Duration = Duration::from_millis(500);
+/// How long one request waits for its block records, all of them together.
+const RECORD_WAIT: Duration = Duration::from_secs(30);
+/// The longest `reason` and `findings` of a block, in UTF-16 units. The engine refuses a call over 64 KiB, and one
+/// unit takes at most six bytes there.
+const BLOCK_TEXT_MAX: usize = 4000;
 
 /// Asks `GET /api/chat/status` with the UI token: the status and body of the answer, `None` without one.
 pub(crate) type ChatStatus = Box<
@@ -73,6 +78,38 @@ impl SkillsHost {
     }
 }
 
+/// The engine around the routes of one request.
+#[derive(Debug)]
+pub(crate) struct RequestHost {
+    engine: Arc<SkillsHost>,
+    /// How long this request has waited for block records.
+    recording: Mutex<Duration>,
+}
+
+impl RequestHost {
+    pub(crate) fn new(engine: Arc<SkillsHost>) -> Self {
+        Self {
+            engine,
+            recording: Mutex::default(),
+        }
+    }
+}
+
+/// `call` within what is left of `total` after `spent`, to which the time it takes is added. `None` when nothing is
+/// left or the time ran out.
+async fn within<T>(
+    spent: Duration,
+    total: Duration,
+    call: impl Future<Output = T>,
+) -> (Option<T>, Duration) {
+    let Some(left) = total.checked_sub(spent).filter(|l| !l.is_zero()) else {
+        return (None, spent);
+    };
+    let began = Instant::now();
+    let done = timeout(left, call).await.ok();
+    (done, spent + began.elapsed())
+}
+
 /// Whether the answer says that a turn runs (`backend.turnStatus()?.running`). `None` when it says neither.
 fn running(body: &[u8]) -> Option<bool> {
     match serde_json::from_slice::<Value>(body).ok()?.get("data")? {
@@ -105,10 +142,10 @@ fn command_event<'a>(event: &str, fields: &[(&str, &'a str)]) -> Option<CommandE
     }
 }
 
-impl lucid_skills::host::SkillsHost for SkillsHost {
+impl lucid_skills::host::SkillsHost for RequestHost {
     fn scan(&self, text: &str) -> Result<GateDecision, String> {
         // A scan that cannot be had is a decision too, one that blocks.
-        let decision = scan_and_decide(&self.scanner, text, &GatePolicy::default());
+        let decision = scan_and_decide(&self.engine.scanner, text, &GatePolicy::default());
         Ok(GateDecision {
             block: decision.block(),
             reason: decision.reason().to_owned(),
@@ -125,39 +162,48 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
         let told = internal::Block {
             tool: block.tool,
             severity: block.severity,
-            findings: &block.findings,
-            reason: &block.reason,
+            findings: slice_utf16(&block.findings, BLOCK_TEXT_MAX),
+            reason: slice_utf16(&block.reason, BLOCK_TEXT_MAX),
             session_id: None,
         };
-        let sent = Self::wait(async {
-            match self.calls.record_block(&told).await {
+        let record = async {
+            match self.engine.calls.record_block(&told).await {
                 // The engine did not get it.
                 Err(CallError::NotSent(_)) => {
                     sleep(RETRY).await;
-                    self.calls.record_block(&told).await
+                    self.engine.calls.record_block(&told).await
                 }
                 done => done,
             }
-        });
-        if let Err(e) = sent {
-            log(format_args!(
-                "skills: a block of {} was not recorded: {e}",
-                block.tool
-            ));
-        }
+        };
+        let mut recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (sent, waited) = SkillsHost::wait(within(*recording, RECORD_WAIT, record));
+        *recording = waited;
+        let why = match sent {
+            Some(Ok(_)) => return,
+            Some(Err(e)) => e.to_string(),
+            None => "the engine does not answer in time".to_owned(),
+        };
+        log(format_args!(
+            "skills: a block of {} was not recorded: {why}",
+            block.tool
+        ));
     }
 
     fn emit(&self, event: &'static str, fields: &[(&'static str, &str)]) {
         let Some(told) = command_event(event, fields) else {
             return;
         };
-        if let Err(e) = Self::wait(self.calls.command_event(told)) {
+        if let Err(e) = SkillsHost::wait(self.engine.calls.command_event(told)) {
             log(format_args!("skills: {event} was not written down: {e}"));
         }
     }
 
     fn discover(&self, workspace: &Path) -> Vec<DiscoveredSkill> {
-        match Self::wait(self.calls.discover_skills(workspace)) {
+        match SkillsHost::wait(self.engine.calls.discover_skills(workspace)) {
             Ok(found) => found
                 .into_iter()
                 .map(|s| DiscoveredSkill {
@@ -179,7 +225,11 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
     }
 
     fn turn_running(&self) -> bool {
-        let answer = self.chat_status.get().and_then(|ask| Self::wait(ask()));
+        let answer = self
+            .engine
+            .chat_status
+            .get()
+            .and_then(|ask| SkillsHost::wait(ask()));
         // No answer counts as a turn that runs.
         answer
             .filter(|(status, _)| *status == StatusCode::OK)
@@ -188,7 +238,7 @@ impl lucid_skills::host::SkillsHost for SkillsHost {
     }
 
     fn restart_backend(&self) {
-        if let Err(e) = Self::wait(self.calls.restart_agent()) {
+        if let Err(e) = SkillsHost::wait(self.engine.calls.restart_agent()) {
             log(format_args!("skills: the agent was not restarted: {e}"));
         }
     }
@@ -211,6 +261,19 @@ mod tests {
         ] {
             assert_eq!(running(body.as_bytes()), says, "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_waits_of_a_request_share_one_deadline() {
+        let total = Duration::from_millis(30);
+        let (done, spent) = within(Duration::ZERO, total, async { 1 }).await;
+        assert_eq!(done, Some(1));
+        let (done, spent) = within(spent, total, std::future::pending::<()>()).await;
+        assert_eq!(done, None);
+        assert!(spent >= total, "{spent:?}");
+        // Nothing is left, so the call is not even made.
+        let (done, after) = within(spent, total, async { panic!("called") }).await;
+        assert_eq!((done, after), (None::<()>, spent));
     }
 
     #[test]

@@ -135,6 +135,8 @@ struct Stand {
     chat: Mutex<Option<Value>>,
     /// What omp discovers.
     skills: Mutex<Vec<Value>>,
+    /// As many of the next connections are closed at the health question, before anything is sent on them.
+    refused: AtomicUsize,
 }
 
 impl Stand {
@@ -150,6 +152,12 @@ impl Stand {
     }
 
     async fn serve(self: Arc<Self>, mut c: Conn, who: Identity) {
+        // The tests that refuse make one call at a time.
+        if self.refused.load(Ordering::SeqCst) > 0 {
+            self.refused.fetch_sub(1, Ordering::SeqCst);
+            let _ = c.head().await;
+            return;
+        }
         if !prove(&mut c, &who).await {
             return;
         }
@@ -320,8 +328,46 @@ async fn every_route_needs_the_ui_token_in_its_header() {
             }
         }
     }
+    // Two of the header are no token, though the first one is right.
+    let twice = front
+        .request("GET", "/api/skills", TOKEN, "")
+        .replace("\r\n\r\n", "\r\nx-lucid-token: other\r\n\r\n");
+    let (code, _, body) = Conn::open(front.addr).await.ask(twice).await;
+    assert_eq!((code, &body[..]), (403, &b"forbidden"[..]));
     assert_eq!(front.stand.asked(), Vec::<String>::new());
     assert!(!place.ws.join(".omp").exists());
+}
+
+#[tokio::test]
+async fn a_block_record_that_did_not_reach_the_engine_is_sent_once_more() {
+    let place = Place::new();
+    let front = Front::start(&place).await;
+    let files = json!({ "files": [{ "name": "bad.md", "content": format!("x{HIDDEN}") }] });
+    // Not reached once, then twice: the second try is the last.
+    for (refused, recorded) in [(1, 1), (2, 1)] {
+        front.stand.refused.store(refused, Ordering::SeqCst);
+        let done = front.data("POST", "/api/skills/import", &files).await;
+        assert_eq!(done["results"][0]["blocked"], true, "{done}");
+        assert_eq!(front.stand.refused.load(Ordering::SeqCst), 0);
+        let blocks = front.stand.bodies("POST /internal/security/block");
+        assert_eq!(blocks.len(), recorded, "after {refused} refused");
+    }
+}
+
+#[tokio::test]
+async fn a_long_reason_is_cut_to_what_the_engine_takes() {
+    let place = Place::new();
+    let front = Front::start(&place).await;
+    let artifact =
+        json!({ "artifact": { "name": "a".repeat(70_000), "version": "1", "content": "text" } });
+    let refused = front
+        .data("POST", "/api/skills/registry/install", &artifact)
+        .await;
+    assert_eq!(refused["installed"], false, "{}", refused["reason"]);
+    let blocks = front.stand.bodies("POST /internal/security/block");
+    assert_eq!(blocks.len(), 1);
+    let reason = blocks[0]["reason"].as_str().expect("a reason");
+    assert_eq!(reason.len(), 4000);
 }
 
 #[tokio::test]
@@ -697,7 +743,9 @@ async fn a_dead_scanner_refuses_and_nothing_is_written() {
     let refused = front.data("POST", "/api/skill-studio/draft", &draft).await;
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(!place.ws.join(".omp").exists(), "nothing on disk");
-    for block in front.stand.bodies("POST /internal/security/block") {
+    let blocks = front.stand.bodies("POST /internal/security/block");
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    for block in blocks {
         assert_eq!(block["severity"], "high", "{block}");
         assert_eq!(block["findings"], "0", "{block}");
     }

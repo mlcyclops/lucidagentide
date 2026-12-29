@@ -43,7 +43,7 @@ use lucid_workspace::repo_collect::ReportCollector;
 use lucid_workspace::report_copy::{CLEAN_BUSY, ReportCopies};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{RwLock, watch};
+use tokio::sync::watch;
 
 use crate::internal::InternalCalls;
 use crate::log::log;
@@ -188,7 +188,7 @@ impl Job {
     }
 
     /// Whether it runs git or writes a file of the group, which has to end before the group changes its owner.
-    fn holds_the_group(&self) -> bool {
+    pub(crate) fn holds_the_group(&self) -> bool {
         matches!(
             self,
             Self::Brief(_) | Self::EvalReport | Self::Rollup | Self::Repos | Self::AddRepo
@@ -254,8 +254,6 @@ pub struct Reports {
     last: Mutex<Option<Arc<brief::Last>>>,
     engine: Option<EngineLink>,
     ask: OnceLock<AskEngine>,
-    /// Read while a report runs, written while the owners change.
-    running: Arc<RwLock<()>>,
     /// The TypeScript engine has come up once in this run.
     engine_came_up: AtomicBool,
 }
@@ -284,7 +282,6 @@ impl Reports {
             last: Mutex::default(),
             engine: None,
             ask: OnceLock::new(),
-            running: Arc::default(),
             engine_came_up: AtomicBool::new(false),
             config,
         }
@@ -336,30 +333,6 @@ impl Reports {
                 });
             }
             owned = owns;
-        }
-    }
-
-    /// Passes each wish of `wish` on to `switch`, the owner switch, once no report runs, so that the group's lock is
-    /// not given back under a running collection and the engine is not ended while one asks it. No report begins until
-    /// the switch has settled the wish, which it says on `served`. Returns when the sender of `wish` is gone.
-    pub async fn hold_owner_changes(
-        self: Arc<Self>,
-        mut wish: watch::Receiver<OwnerTable>,
-        switch: watch::Sender<OwnerTable>,
-        mut served: watch::Receiver<OwnerTable>,
-    ) {
-        while wish.changed().await.is_ok() {
-            let next = wish.borrow_and_update().clone();
-            let _idle = self.running.write().await;
-            let differs = !next.same_owners(&served.borrow_and_update());
-            switch.send_replace(next);
-            if differs {
-                tokio::select! {
-                    _ = served.changed() => {}
-                    // A newer wish is passed on at once, the taking back of this one too.
-                    Ok(()) = wish.changed() => wish.mark_changed(),
-                }
-            }
         }
     }
 
@@ -416,14 +389,6 @@ impl Reports {
     /// # Errors
     /// The answer was not made: the program failed.
     pub(crate) async fn run(self: Arc<Self>, job: Job, body: Bytes) -> Result<Answer, String> {
-        let _running = if job.holds_the_group() {
-            match Arc::clone(&self.running).try_read_owned() {
-                Ok(running) => Some(running),
-                Err(_) => return Ok(Answer::Down("a group changes its owner".to_owned())),
-            }
-        } else {
-            None
-        };
         match job {
             Job::List(which) => self.blocking(move |reports| reports.list(which)).await,
             Job::One {

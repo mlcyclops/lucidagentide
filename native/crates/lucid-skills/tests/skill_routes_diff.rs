@@ -16,7 +16,7 @@ use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
 use lucid_skills::registry_install::trusted_keys;
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
-use lucid_skills::skill_publish::{RemotePublishers, SkillRegistryConfig};
+use lucid_skills::skill_publish::SkillRegistryConfig;
 use serde_json::Value;
 
 use host::sha;
@@ -236,20 +236,20 @@ fn replay(w: usize, case: &Value) -> usize {
     let local_root = registry.to_string_lossy().into_owned();
     let workspace = ws.clone();
     let routes = SkillsRoutes {
-        workspace: Box::new(move || workspace.clone()),
+        workspace,
         home: home.clone(),
         builtin_dir: repo.join("skills").join("builtin"),
         state_dir: home.join(".omp"),
-        verdicts: ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl")),
-        registry: Box::new(move || {
+        verdicts: Arc::new(ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl"))),
+        registry: Arc::new(move || {
             Some(SkillRegistryConfig {
                 local_root: Some(local_root.clone()),
                 ..SkillRegistryConfig::default()
             })
         }),
-        remotes: RemotePublishers::default(),
+        remotes: Arc::default(),
         policy: Arc::new(|| None),
-        trusted_keys: Box::new(move || trusted_keys(&keys)),
+        trusted_keys: Arc::new(move || trusted_keys(&keys)),
         host: shared,
     };
     let calls = case["calls"].as_array().expect("calls");

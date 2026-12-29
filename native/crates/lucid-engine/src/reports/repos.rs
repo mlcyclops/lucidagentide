@@ -23,7 +23,7 @@ use lucid_workspace::report_copy::ReportCopies;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use super::{Answer, Reports, internal_error, json, posted, sorted};
 use crate::internal::{CallError, ReachoutKind};
@@ -31,6 +31,8 @@ use crate::log::log;
 
 /// How long the engine may take to name the saved keys.
 const NAMES_WAIT: Duration = Duration::from_secs(30);
+/// How long an audit record that the engine did not get is sent again.
+const RECORD_WAIT: Duration = Duration::from_secs(120);
 /// The longest reason of an audit record, in UTF-16 units (`REASON_MAX`, `desktop/internal_routes.ts`).
 const REASON_MAX: usize = 300;
 /// The list of the settings that names the repositories of reports.
@@ -49,6 +51,12 @@ struct Picker {
 struct Listed {
     ok: bool,
     data: Picker,
+}
+
+fn lost(why: &dyn std::fmt::Display) {
+    log(format_args!(
+        "reports: a reach-out is not in the audit: {why}"
+    ));
 }
 
 /// The collector's host for one request. Its calls block, on a thread of the runtime that may.
@@ -191,26 +199,31 @@ impl ReportHost for Host<'_> {
             units > REASON_MAX
         });
         let reason = &event.reason[..end.unwrap_or(event.reason.len())];
-        let recorded = self.reports.engine.as_ref().map(|engine| {
-            self.runtime.block_on(async {
-                match engine.calls.record_reachout(kind, reason).await {
-                    // It did not get it: once more.
-                    Err(CallError::NotSent(_)) => {
+        let Some(engine) = &self.reports.engine else {
+            return lost(&"there is no engine");
+        };
+        match self
+            .runtime
+            .block_on(engine.calls.record_reachout(kind, reason))
+        {
+            Ok(()) => {}
+            // It did not get it, so it can be sent again. The engine is away while the owners change, which may wait
+            // for this very report: a task of its own sends it once the engine is back.
+            Err(CallError::NotSent(_)) => {
+                let (calls, reason) = (engine.calls.clone(), reason.to_owned());
+                self.runtime.spawn(async move {
+                    let began = Instant::now();
+                    loop {
                         tokio::time::sleep(Duration::from_secs(1)).await;
-                        engine.calls.record_reachout(kind, reason).await
+                        match calls.record_reachout(kind, &reason).await {
+                            Err(CallError::NotSent(_)) if began.elapsed() < RECORD_WAIT => {}
+                            Ok(()) => return,
+                            Err(e) => return lost(&e),
+                        }
                     }
-                    done => done,
-                }
-            })
-        });
-        match recorded {
-            Some(Ok(())) => {}
-            Some(Err(e)) => log(format_args!(
-                "reports: a reach-out is not in the audit: {e}"
-            )),
-            None => log(format_args!(
-                "reports: a reach-out is not in the audit: there is no engine"
-            )),
+                });
+            }
+            Err(e) => lost(&e),
         }
     }
 }
