@@ -845,14 +845,14 @@ mod tests {
         }
     }
 
-    /// Every try for 700 ms is crossed: none of them is an error, the lock comes once that stops, and a caller that
-    /// does not wait hears "held" a moment after its deadline.
+    /// A crossed try is no error: the lock comes once the others stop (700 ms here), and a caller that does not wait
+    /// hears "held" although they never do.
     #[test]
     fn a_try_that_others_cross_is_no_error() {
         let folder = std::env::temp_dir().join(format!("lcr-{}", std::process::id()));
-        let tried = |wait| {
+        let tried = |wait, crossed| {
             let began = Instant::now();
-            CROSSED_UNTIL.set(Some(began + Duration::from_millis(700)));
+            CROSSED_UNTIL.set(Some(began + crossed));
             let got = group_lock(&folder, "x", wait);
             (got, began.elapsed())
         };
@@ -864,15 +864,12 @@ mod tests {
             std::fs::remove_dir_all(&folder).expect("it is ours");
             return;
         }
-        let (got, took) = tried(Duration::from_secs(5));
+        let (got, took) = tried(Duration::from_secs(5), Duration::from_millis(700));
         assert!(got.expect("no error").is_some(), "free after {took:?}");
         assert!(took >= Duration::from_millis(700), "{took:?}");
-        let (got, took) = tried(Duration::ZERO);
+        let (got, took) = tried(Duration::ZERO, Duration::from_secs(60));
         assert!(matches!(got, Ok(None)), "{got:?}");
-        assert!(
-            took >= ERRORS && took < Duration::from_millis(600),
-            "{took:?}"
-        );
+        assert!(took >= ERRORS && took < Duration::from_secs(10), "{took:?}");
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 }

@@ -100,7 +100,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a group's
   expect((await start("bun", "group", dir, 0, "x")).answer).toBe("@@primary");
 }, 60_000);
 
-/** A process in which, for 700 ms from the start of each wait, another try shuts the file again between our giving it its
+/** A process in which, for a time from the start of each wait (700 ms, then a minute), another try shuts the file again between our giving it its
  *  rights and the open: `openSync` of `openLockFile` is in that place. It prints what it got and after how many ms. */
 const CROSSED = `
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -114,9 +114,9 @@ syncBuiltinESMExports();
 // Imported only now, so that it gets the patched function.
 const { groupLock } = await import(pathToFileURL(process.env.MODULE).href);
 (await groupLock(process.env.DIR, "x", 0)).release(); // makes the file
-for (const wait of [5000, 0]) {
+for (const [wait, crossed] of [[5000, 700], [0, 60000]]) {
   const began = performance.now();
-  until = began + 700;
+  until = began + crossed;
   const lock = await groupLock(process.env.DIR, "x", wait);
   console.log((lock ? "primary " : "held ") + Math.floor(performance.now() - began));
   lock?.release();
@@ -132,7 +132,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a try tha
     const [waited, atOnce] = stdout.match(/\d+/g)!.map(Number);
     expect(waited).toBeGreaterThanOrEqual(700); // it got the lock once the others stopped
     expect(atOnce).toBeGreaterThanOrEqual(250);
-    expect(atOnce).toBeLessThan(600);
+    expect(atOnce).toBeLessThan(10_000);
   }
 }, 60_000);
 

@@ -1419,9 +1419,12 @@ impl ConsoleApi {
         let gate = self.sending.lock().entry(relay.to_string()).or_default().clone();
         let _one = gate.lock();
         let done = self.sync_once(link, relay, now);
-        // a relay that left is synced again by its next `welcome`
-        let settled = done || !link.connected(relay);
+        let gone = !link.connected(relay);
         let mut inner = self.inner.lock();
+        // heads forgotten since the plan: the next sync asks again
+        let done = done && !matches!(inner.relays.get(relay), Some(RelayApi::Unknown));
+        // a relay that left is synced again by its next `welcome`
+        let settled = done || gone;
         if settled {
             inner.unsynced.remove(relay);
         } else {
@@ -3438,6 +3441,25 @@ mod tests {
         assert!(api.sync(&*link, RELAY, NOW));
         assert_eq!(relay.store.lock().head("acme").1, 1);
         assert!(relay.caught_up());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A `welcome` just before `api-synced` is answered is synced again too.
+    #[test]
+    fn a_late_welcome_is_synced_again() {
+        let d = temp("sync-late");
+        let (log, _) = logger();
+        let (_relay, link) = one(&d, &log);
+        let api = Arc::new(ConsoleApi::open(Some(&d.join("console")), log, vault()));
+        api.on_welcomed(RELAY);
+        let console = api.clone();
+        let welcomed = Meanwhile(link, Box::new(move |op| {
+            if op == "api-synced" {
+                console.on_welcomed(RELAY);
+            }
+        }));
+        assert!(!api.sync(&welcomed, RELAY, NOW));
+        assert!(api.inner.lock().unsynced.contains(RELAY));
         let _ = std::fs::remove_dir_all(&d);
     }
 
