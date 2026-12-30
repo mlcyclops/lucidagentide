@@ -18,6 +18,8 @@ use sha2::{Digest as _, Sha256};
 /// The port that names the data folder of an installed Rust app (`LucidAgentIDE-5329`), next to the
 /// released app's 5319: the two are then two instances, as with `LUCID_PORT`, and share what instances share
 /// (`~/.omp`: sessions, settings, models). When the Rust app is the released one, this goes.
+/// `lucid` in a terminal looks for this folder by its name: `RUST_INSTALLED` in lucid-cli/src/data_root.rs, and its twin
+/// harness/launcher/data_root.ts.
 pub(crate) const PORT: &str = "5329";
 
 /// A file that a start needs, as `parts.json` lists it.

@@ -58,6 +58,11 @@ describe("the IDE's data root from a plain terminal", () => {
     const linux = join(home, ".config", "lucidagentide-desktop");
     expect(herdDataRoot({}, "linux", home, (p) => p === linux)).toBe(linux);
   });
+  test("the Rust app's folder comes first once that app took over the data, not before", () => {
+    const [old, rust] = ["lucidagentide-desktop", "LucidAgentIDE-5329"].map((n) => join(home, ".config", n)) as [string, string];
+    expect(herdDataRoot({}, "linux", home, (p) => [old, rust, join(rust, "old-data-copied")].includes(p))).toBe(rust);
+    expect(herdDataRoot({}, "linux", home, (p) => [old, rust].includes(p))).toBe(old);
+  });
   test("else ~/.omp, where a standalone dev engine keeps its files", () => {
     expect(herdDataRoot({}, "darwin", home, () => false)).toBe(join(home, ".omp"));
   });
