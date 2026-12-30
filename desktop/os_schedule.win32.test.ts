@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/os_schedule.win32.test.ts - P-WAKE.1 (ADR-0483): the Task Scheduler path run for real. On a Windows host
-// (CI: the gate-windows job in .github/workflows/ci.yml runs every test on windows-latest) it registers a throwaway
+// (CI: the gate-windows job in .github/workflows/ci.yml runs every test on Windows) it registers a throwaway
 // task from the task XML, reads it back with `schtasks /Query`, disables it, deletes it, and checks it is gone.
 // Skipped elsewhere: no other OS has Task Scheduler.
 

@@ -1,5 +1,5 @@
 {
-  "about": "P-PROMPTBARS.1 (ADR-0753, AGENTS.md invariant #13): every prompt bar in LUCID, what it is for, and what it carries. A fix or feature for one bar is checked against every bar here. tools/ux_pr_gate.ts reads this file to decide when a PR must say which bars it covered; desktop/scripts/demo_p_promptbars_1.mjs reads it to drive the '+' of every bar that carries files and the Dictate button of every bar that carries dictation. A new prompt bar is added here in the same PR that adds it.",
+  "about": "P-PROMPTBARS.1 (ADR-0753, AGENTS.md invariant #13): every prompt bar in LUCID, what it is for, and what it carries. A fix or feature for one bar is checked against every bar here. tools/ux_pr_gate.ts reads this file to decide when a PR must say which bars it covered; desktop/scripts/demo_p_promptbars_1.mjs reads it to drive the '+' of every bar that carries files and the Dictate button of every bar that carries dictation. A new prompt bar is added here in the same PR that adds it. A bar's 'rust' lists the files and directories (ending in /) under native/crates that hold it in the Rust app; a changed non-test .rs file there is prompt-bar work. worlds-panel and worlds-talk have none: Agent Worlds is not in the Rust app. The Rust Fleet lane card's prompt field is in fleet/actions/draw.rs, beside the card's other controls: a change to those needs the line too, which costs less than a missed prompt box.",
   "bars": [
     {
       "id": "composer",
@@ -7,7 +7,12 @@
       "module": "desktop/renderer/app.ts",
       "goal": "Prompts for Main, the user's own agent.",
       "carries": ["text", "images", "files", "folders", "knowledge", "skills", "connectors", "dictation"],
-      "ui": { "input": "#input", "plus": "#ctPlus", "mic": "#ctMic", "wave": "#ctWave", "files": "#composerFiles", "images": "#composerThumbs" }
+      "ui": { "input": "#input", "plus": "#ctPlus", "mic": "#ctMic", "wave": "#ctWave", "files": "#composerFiles", "images": "#composerThumbs" },
+      "rust": [
+        "native/crates/lucid-ui/src/areas/chat/composer/",
+        "native/crates/lucid-ui/src/areas/chat/voice/",
+        "native/crates/lucid-ui/src/areas/chat/queue.rs"
+      ]
     },
     {
       "id": "fleet-lane",
@@ -15,7 +20,12 @@
       "module": "desktop/renderer/fleet_grid.ts",
       "goal": "Prompts for one Fleet agent, staged while it is busy.",
       "carries": ["text", "images", "files", "folders", "knowledge", "skills", "connectors", "dictation"],
-      "ui": { "input": "[data-fleet-input]", "plus": "[data-fleet-plus]", "mic": "[data-fleet-mic]", "wave": "[data-fleet-wave]", "files": "[data-fleet-files]", "images": "[data-fleet-attach]" }
+      "ui": { "input": "[data-fleet-input]", "plus": "[data-fleet-plus]", "mic": "[data-fleet-mic]", "wave": "[data-fleet-wave]", "files": "[data-fleet-files]", "images": "[data-fleet-attach]" },
+      "rust": [
+        "native/crates/lucid-ui/src/areas/fleet/lane/queue.rs",
+        "native/crates/lucid-ui/src/areas/fleet/lane/push.rs",
+        "native/crates/lucid-ui/src/areas/fleet/actions/draw.rs"
+      ]
     },
     {
       "id": "worlds-panel",
@@ -31,7 +41,11 @@
       "module": "desktop/renderer/ask_lucid_panel.ts",
       "goal": "Questions about LUCID itself, answered beside the work.",
       "carries": ["text", "images", "files", "knowledge", "dictation"],
-      "ui": { "input": ".al-input", "plus": ".al-plus", "mic": ".al-mic", "wave": ".al-wave", "files": ".al-files", "images": ".al-thumbs" }
+      "ui": { "input": ".al-input", "plus": ".al-plus", "mic": ".al-mic", "wave": ".al-wave", "files": ".al-files", "images": ".al-thumbs" },
+      "rust": [
+        "native/crates/lucid-ui/src/areas/ask_lucid/panel.rs",
+        "native/crates/lucid-ui/src/areas/ask_lucid/attach.rs"
+      ]
     },
     {
       "id": "worlds-talk",
@@ -49,7 +63,9 @@
     "desktop/renderer/dictation.ts",
     "desktop/attach_kinds.ts",
     "desktop/attachments.ts",
-    "harness/knowledge/pdf.ts"
+    "harness/knowledge/pdf.ts",
+    "native/crates/lucid-ui/src/dictation.rs",
+    "native/crates/lucid-attach/src/attach_kinds.rs"
   ],
   "markers": [
     "createAttachTray", "mountPlusMenu", "plusMenuItems", "plusButtonTip", "syncPlusButton", "pickFiles", "bindFileDrop",
