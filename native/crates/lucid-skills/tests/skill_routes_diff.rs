@@ -144,6 +144,65 @@ fn recorded_gate(gate: &Value) -> HashMap<String, GateDecision> {
         .collect()
 }
 
+/// The calls a booted original engine answered: statuses, answers and the file a draft wrote. Returns how many.
+fn replay_engine(w: usize, routes: &SkillsRoutes, ws: &Path, calls: &Value) -> usize {
+    let calls = calls.as_array().expect("engine calls");
+    let switches = routes.state_dir.join("lucid-skill-enabled.json");
+    for (i, c) in calls.iter().enumerate() {
+        let name = text(&c["route"]);
+        let answer = match name {
+            "overrides" => {
+                match c["stored"].as_str() {
+                    Some(stored) => std::fs::write(&switches, stored).expect("switches"),
+                    None => _ = std::fs::remove_file(&switches),
+                }
+                let companion = if c["companion"] == true {
+                    Companion::Yes
+                } else {
+                    Companion::No
+                };
+                skills_overrides(routes, companion)
+            }
+            "draft" => Some(skill_studio_draft(routes, text(&c["send"]).as_bytes())),
+            other => panic!("unknown route {other}"),
+        };
+        let at = format!("workspace {w}, engine call {i}: {name} {c}");
+        let Some(answer) = answer else {
+            assert_eq!(
+                (&c["status"], text(&c["reply"])),
+                (&404.into(), "not found"),
+                "{at}"
+            );
+            continue;
+        };
+        let mut want: Value = serde_json::from_str(text(&c["reply"])).expect("json");
+        // The original threw; this port answers 500 (PORTING.md).
+        if want["error"] == "internal error" {
+            assert_eq!(answer.status, 500, "{at}");
+            continue;
+        }
+        let mut got: Value = serde_json::from_str(&answer.body).expect("json");
+        // A candidate: the port's own answer where it differs, and what is then saved under the slug.
+        let port = c.get("port");
+        if let Some(data) = port.and_then(|p| p.get("data")) {
+            want["data"] = data.clone();
+        }
+        settle(&mut got);
+        settle(&mut want);
+        assert_eq!((answer.status, &got), (200, &want), "{at}");
+        assert_eq!(c["status"], 200, "{at}");
+        if let Some(port) = port {
+            let saved = ws
+                .join(".omp/skills")
+                .join(text(&port["slug"]))
+                .join("SKILL.md");
+            let saved = std::fs::read_to_string(saved).ok().map(sha);
+            assert_eq!(saved.as_deref(), port["file"].as_str(), "{at}");
+        }
+    }
+    calls.len()
+}
+
 fn replay(w: usize, case: &Value) -> usize {
     let base = std::env::temp_dir().join(format!("lucid-routes-diff-{}-{w}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -231,8 +290,9 @@ fn replay(w: usize, case: &Value) -> usize {
             );
         }
     }
+    let engine = replay_engine(w, &routes, &ws, &case["engine"]);
     let _ = std::fs::remove_dir_all(&base);
-    calls.len()
+    calls.len() + engine
 }
 
 #[test]

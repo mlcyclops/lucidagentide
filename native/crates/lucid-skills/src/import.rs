@@ -107,13 +107,46 @@ pub(crate) fn replace_file(path: &Path, data: &[u8]) -> io::Result<()> {
     written
 }
 
-fn write(workspace: &Path, slug: &str, content: &str) -> io::Result<()> {
+/// What an import does when the skill's folder is already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Existing {
+    /// Writes over its `SKILL.md`.
+    Replace,
+    /// Refuses and leaves it.
+    Keep,
+}
+
+/// Writes `<workspace>/.omp/skills/<slug>/SKILL.md`. `false`: the folder is there and `existing` keeps it.
+fn write(workspace: &Path, slug: &str, content: &str, existing: Existing) -> io::Result<bool> {
+    let not_real = |_| io::Error::other("the workspace's .omp/skills is not a real folder");
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
-    let folder = real_folder(&workspace, &[".omp", "skills", slug])
-        .map_err(|_| io::Error::other("the workspace's .omp/skills is not a real folder"))?;
+    let skills = real_folder(&workspace, &[".omp", "skills"]).map_err(not_real)?;
     let _lock = lock::writer(&workspace.join(".omp"), lock::SKILLS_WRITE, LOCK_WAIT)?;
-    replace_file(&folder.join("SKILL.md"), content.as_bytes())
+    let folder = skills.join(slug);
+    if existing == Existing::Keep {
+        // Making it is the check: whatever is there, a link or a file too, and whoever made it, is kept.
+        match fs::create_dir(&folder) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+            made => made?,
+        }
+    }
+    real_folder(&skills, &[slug]).map_err(not_real)?;
+    let written = replace_file(&folder.join("SKILL.md"), content.as_bytes());
+    if written.is_err() && existing == Existing::Keep {
+        let _ = fs::remove_dir(&folder); // made above; left empty it would hold the name
+    }
+    written.map(|()| true)
+}
+
+/// The refusal of a skill name that is in use.
+pub(crate) fn taken(slug: String) -> Import {
+    let reason = format!("a skill named \"{slug}\" already exists; remove it or rename the draft");
+    Import {
+        name: slug,
+        reason: Some(reason),
+        ..Import::default()
+    }
 }
 
 /// Scans a dropped skill file and writes it when it is clean.
@@ -125,6 +158,17 @@ pub fn import_skill(
     host: &dyn SkillsHost,
 ) -> Import {
     let slug = slugify(&frontmatter_name(content).unwrap_or_else(|| filename.to_owned()));
+    gated_import(slug, content, workspace, host, Existing::Replace)
+}
+
+/// [`import_skill`] into the folder `slug`, with the choice of what one that is there means.
+pub(crate) fn gated_import(
+    slug: String,
+    content: &str,
+    workspace: &Path,
+    host: &dyn SkillsHost,
+    existing: Existing,
+) -> Import {
     let result = Import {
         name: slug.clone(),
         ..Import::default()
@@ -172,11 +216,15 @@ pub fn import_skill(
             ..result
         };
     }
-    if let Err(e) = write(workspace, &slug, content) {
-        return Import {
-            reason: Some(format!("write failed: {e}")),
-            ..result
-        };
+    match write(workspace, &slug, content, existing) {
+        Ok(true) => {}
+        Ok(false) => return taken(slug),
+        Err(e) => {
+            return Import {
+                reason: Some(format!("write failed: {e}")),
+                ..result
+            };
+        }
     }
     let path = Path::new(".omp")
         .join("skills")

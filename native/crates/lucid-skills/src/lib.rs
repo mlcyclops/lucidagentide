@@ -5,8 +5,9 @@
 //! lists which files it replaces (ADR-R001).
 //!
 //! Port of desktop/`guides_manifest.ts`, `kgw_assets.ts`, `kgw_url_fetch.ts`, `skill_publish.ts` and
-//! plugins/mcp.ts, and the `skills` routes ([`routes`]): the directory, import, registry install, publish and
-//! user commands. The gate and omp's skill discovery are the host's ([`host::SkillsHost`]).
+//! plugins/mcp.ts, and the `skills` routes ([`routes`]): the directory, import, registry install, publish,
+//! user commands and Skill Studio's draft ([`studio`]). The gate and omp's skill discovery are the host's
+//! ([`host::SkillsHost`]).
 
 pub mod builtin_skills;
 pub mod commands;
@@ -26,4 +27,5 @@ pub mod registry_install;
 pub mod routes;
 pub mod scan_log;
 pub mod skill_publish;
+pub mod studio;
 mod values;
