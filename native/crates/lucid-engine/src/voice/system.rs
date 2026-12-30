@@ -462,16 +462,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_users_curlrc_does_not_reach_the_body() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("voice-curl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("made");
         let curl = dir.join("curl");
-        std::fs::write(
+        crate::exec_file::executable(
             &curl,
             "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhello'\n[ \"$1\" = -q ] || printf '200'\n",
-        )
-        .expect("written");
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+        );
         let res = super::curl(
             curl.to_str().expect("UTF-8"),
             "https://example.invalid/m.bin",

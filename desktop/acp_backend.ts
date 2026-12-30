@@ -1774,7 +1774,7 @@ class Backend {
         // that the resume would then silently replace.
         if (this.revivePending || this.reviveId) await this.finishRevival(acp);
         else if (this.asleep) await this.wake(acp);
-        if (this.idle && restarts !== this.restarts) {
+        if (restarts !== this.restarts) {
           // restart() came in between: this process has the old settings and belongs to nobody.
           if (!(await acp.stop())) throw new Error(AGENT_NOT_STOPPED);
           return this.start();
@@ -1784,7 +1784,7 @@ class Backend {
       })().catch((e) => {
         // A failed handshake must not poison every later call: drop the memoized promise so the NEXT
         // start() respawns. Without this, one timed-out initialize disables chat until app restart.
-        if (!this.idle || restarts === this.restarts) this.starting = null;
+        if (restarts === this.restarts) this.starting = null;
         if (this.revivePending) this.failRevival(e);
         throw e;
       });
@@ -1804,17 +1804,21 @@ class Backend {
     // hangs, `sessioning` stays pending and later callers await the same promise (getConfig still returns
     // via its own timeout).
     if (!this.sessioning) {
-      this.sessioning = (async () => {
+      const restarts = this.restarts;
+      const current = () => { if (restarts !== this.restarts) throw new Error("The agent was restarted while its session was starting. Try again."); };
+      const init = (async () => {
         // P-MODEL.1: capture the persisted last-used model BEFORE session/new - syncModelEnv() below stamps
         // omp's hardcoded default into the store the moment omp reports it, which would erase the real value.
         const remembered = lastModel();
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
+        current();
         this.sessionId = this.settling = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
         if (!this.idle) await sleep(350); // let available_commands_update arrive
+        current();
         this.syncModelEnv();
         // ADR-0217 + R-07 (#347): on a FRESH session (launch / respawn), apply the model policy (AskSage
         // lockdown + managed allowed/denied) so the picker + status reflect a permitted model. FIRE-AND-FORGET
@@ -1832,7 +1836,8 @@ class Backend {
           if (this.modelNextOf?.sid === sid) this.modelNextOf = null;
           if (this.sessionId === sid) this.syncModelEnv();
         }) };
-      })().finally(() => { this.sessioning = null; this.settling = null; });
+      })().finally(() => { if (this.sessioning === init) this.sessioning = this.settling = null; });
+      this.sessioning = init;
     }
     await this.sessioning;
   }
@@ -2234,6 +2239,7 @@ class Backend {
     const { promise, resolve } = Promise.withResolvers<void>();
     this.folderHold = promise;
     try {
+      await this.starting?.catch(() => {}); // an omp that is starting works in the folder too, and only a started one can be stopped
       const util = this.utilAcp;
       this.restart();
       const main = this.retired;
@@ -2342,6 +2348,7 @@ class Backend {
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
     this.starting = null; this.sessionId = null; this.modelNext = ""; this.listener = null;
+    this.sessioning = null; this.settling = null; // the init of a session of the old omp
     this.asleep = null; this.restarts++; this.catalogStale = true; this.listsAt ??= Date.now();
     this.reviveId = null; this.revivePending = false; // P-RECOVER.1: a deliberate restart supersedes an on-demand revival
     this.utilAcp = null; this.utilStarting = null; this.utilSink = null;

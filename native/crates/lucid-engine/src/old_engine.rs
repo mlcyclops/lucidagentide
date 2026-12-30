@@ -7,6 +7,7 @@
 //! its own end, so there is one front door on a data folder and port. Front doors on other ports have a lock, a note and
 //! a folder for socket files of their own and run beside it. An engine can outlive its front door by a moment, and does
 //! not hold that lock: a note about each engine lies in the folder, and the noted one is asked whether it still runs.
+//! As long as such an engine holds the lock of the port, the front door that waits for it does not keep its own.
 //!
 //! Two things exist only once: the folder's agent holders, and the port of the user's dictation server. The first start
 //! of an engine takes their locks when they are free. A program that did not get one does without for its whole run
@@ -140,6 +141,8 @@ fn free_port() -> io::Result<u16> {
 
 impl OldEngine for DataFolder {
     async fn in_the_way(&mut self) -> Option<InTheWay> {
+        // Taken now by a program that does not hold it yet, and kept only once no engine holds the lock of the port.
+        let mut front = None;
         if self.lock.is_none() {
             let folder = self.folder.display();
             let todo = "make sure that your user may write there and that the disk is not full";
@@ -150,7 +153,7 @@ impl OldEngine for DataFolder {
             // One try: whoever waits for this asks again.
             let port = self.public_port;
             match group_lock(&self.folder, &format!("front-door-{port}"), Duration::ZERO) {
-                Ok(Some(lock)) => self.lock = Some(lock),
+                Ok(Some(lock)) => front = Some(lock),
                 Ok(None) => {
                     let who = format!("another LUCID on port {port} uses");
                     return Some(InTheWay::OtherLucid(self.reason(&who)));
@@ -161,19 +164,24 @@ impl OldEngine for DataFolder {
                 }
             }
         }
-        let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
         // The engine of a front door that was killed ends a moment after it, and holds the lock of its port until then
-        // (`takeGroups`). With the front door's lock here, such an engine is nobody's.
+        // (`takeGroups`). With the front door's lock free, or just taken here, such an engine is nobody's. The front
+        // doors on other ports wait for one only while that lock is free (`orphan` in `owner_switch.rs`).
         let engine = format!("engine-{}", self.public_port);
         match group_lock(&self.folder, &engine, Duration::ZERO) {
             Ok(Some(_free)) => {}
-            Ok(None) => return old("an earlier LUCID engine still uses"),
+            Ok(None) => {
+                let why = self.reason("an earlier LUCID engine still uses");
+                return Some(InTheWay::OldEngine(why));
+            }
             Err(e) => {
                 let folder = self.folder.display();
                 let why = format!("the data folder {folder} cannot be locked ({e})");
                 return Some(InTheWay::Unusable(why));
             }
         }
+        self.lock = self.lock.take().or(front);
+        let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
         let note = match std::fs::read(self.note()) {
             Ok(note) => note,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
@@ -248,4 +256,26 @@ pub fn data_folder() -> Option<PathBuf> {
     named
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".omp")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The front doors on other ports wait for an engine whose front door's lock is free.
+    #[tokio::test]
+    async fn the_front_door_lock_is_not_kept_while_an_engine_holds_the_port() {
+        let folder = std::env::temp_dir().join(format!("loe-{}", std::process::id()));
+        let lock = |name| group_lock(&folder, name, Duration::ZERO).expect("a lock file");
+        let engine = lock("engine-9").expect("free");
+        let mut old = DataFolder::new(&folder, 9, "nonce");
+        let way = old.in_the_way().await;
+        assert!(matches!(way, Some(InTheWay::OldEngine(_))), "{way:?}");
+        assert!(lock("front-door-9").is_some(), "not kept");
+        drop(engine);
+        assert_eq!(old.in_the_way().await, None);
+        assert!(lock("front-door-9").is_none(), "kept");
+        drop(old);
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
 }

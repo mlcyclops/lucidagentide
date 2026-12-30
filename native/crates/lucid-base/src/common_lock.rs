@@ -82,7 +82,7 @@ impl FileLock {
     fn acquire(
         path: &Path,
         holders: Holders,
-        open: fn(&Path) -> io::Result<File>,
+        open: impl FnOnce(&Path) -> io::Result<File>,
     ) -> io::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, fcntl_lock};
         use rustix::io::Errno;
@@ -331,37 +331,57 @@ fn group_file(folder: &Path, group: &str) -> PathBuf {
     folder.join("locks").join(format!("{group}.lock"))
 }
 
+/// Why one attempt on a group's lock file brought no answer.
+struct Refused {
+    error: io::Error,
+    /// Shown to be another try's doing: somebody shut the file between our giving it its rights and the open.
+    crossed: bool,
+}
+
 /// One attempt on a group's lock file. The file has no access rights except while somebody opens it for its lock: the
 /// holder must not open it a second time, and like this it cannot.
 #[cfg(unix)]
-fn try_group(path: &Path, holders: Holders) -> io::Result<Option<FileLock>> {
+fn try_group(path: &Path, holders: Holders) -> Result<Option<FileLock>, Refused> {
     use std::fs::{Permissions, metadata, set_permissions};
     use std::os::unix::fs::PermissionsExt as _;
 
+    let rights = |path: &Path| metadata(path).map(|m| m.permissions().mode() & 0o777);
+    let mut crossed = false;
     // Nothing waits in here, which keeps the moment short.
     FileLock::acquire(path, holders, |path| {
-        if metadata(path).is_ok_and(|m| matches!(m.permissions().mode() & 0o777, 0)) {
+        let had_rights = match rights(path) {
             // The open says why it does not work.
-            let _ = set_permissions(path, Permissions::from_mode(0o600));
-        }
+            Ok(0) => set_permissions(path, Permissions::from_mode(0o600)).is_ok(),
+            looked => looked.is_ok(),
+        };
+        #[cfg(test)]
+        tests::another_try(path);
         let file = open(path);
+        // Asked before our own shut.
+        crossed = had_rights
+            && matches!(&file, Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+            && matches!(rights(path), Ok(0));
         shut(path);
         file
     })
+    .map_err(|error| Refused { error, crossed })
 }
 
-/// One attempt on a group's lock file. Windows ties a lock to its handle.
+/// One attempt on a group's lock file. Windows ties a lock to its handle and has no such rights to cross.
 #[cfg(windows)]
-fn try_group(path: &Path, holders: Holders) -> io::Result<Option<FileLock>> {
-    FileLock::acquire(path, holders)
+fn try_group(path: &Path, holders: Holders) -> Result<Option<FileLock>, Refused> {
+    FileLock::acquire(path, holders).map_err(|error| Refused {
+        error,
+        crossed: false,
+    })
 }
 
-/// Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
-/// comes back for this long is real.
+/// A refusal that comes back for this long, with no answer and no crossed try in between, is real. After the deadline,
+/// crossed tries go on for at most as long.
 const ERRORS: Duration = Duration::from_millis(250);
 
-/// The writer lock of one group of files, or `None` when another process still holds it after `wait`: then do not
-/// write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
+/// The writer lock of one group of files, or `None` when another process still holds it, or still tries for it, after
+/// `wait`: then do not write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
 ///
 /// # Errors
 /// `group` is not 1 to 64 of `a-z`, `0-9` and `-`, or the lock file cannot be created, opened or locked.
@@ -404,9 +424,15 @@ fn wait_for_group(
     loop {
         match try_group(&path, holders) {
             Ok(lock) if lock.is_some() || Instant::now() >= deadline => return Ok(lock),
-            Ok(_) => errors_since = None,
-            Err(e) if errors_since.get_or_insert_with(Instant::now).elapsed() >= ERRORS => {
-                return Err(e);
+            // Somebody else is at the lock, and may not have it yet.
+            Err(Refused { crossed: true, .. }) if Instant::now() >= deadline + ERRORS => {
+                return Ok(None);
+            }
+            Ok(_) | Err(Refused { crossed: true, .. }) => errors_since = None,
+            Err(Refused { error, .. })
+                if errors_since.get_or_insert_with(Instant::now).elapsed() >= ERRORS =>
+            {
+                return Err(error);
             }
             Err(_) => {}
         }
@@ -798,5 +824,52 @@ fn hand_over(endpoint: &Path, message: &str, deadline: Instant) -> io::Result<()
         Ok(())
     } else {
         Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    thread_local! {
+        /// Until when the tries of this thread are crossed.
+        static CROSSED_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    /// Where another try can come in, between our giving a group's file its rights and our open: it shuts the file.
+    pub(super) fn another_try(path: &Path) {
+        if CROSSED_UNTIL.get().is_some_and(|end| Instant::now() < end) {
+            shut(path);
+        }
+    }
+
+    /// A crossed try is no error: the lock comes once the others stop (700 ms here), and a caller that does not wait
+    /// hears "held" although they never do.
+    #[test]
+    fn a_try_that_others_cross_is_no_error() {
+        let folder = std::env::temp_dir().join(format!("lcr-{}", std::process::id()));
+        let tried = |wait, crossed| {
+            let began = Instant::now();
+            CROSSED_UNTIL.set(Some(began + crossed));
+            let got = group_lock(&folder, "x", wait);
+            (got, began.elapsed())
+        };
+        let made = group_lock(&folder, "x", Duration::ZERO).expect("the file is made");
+        assert!(made.is_some());
+        drop(made);
+        if File::open(group_file(&folder, "x")).is_ok() {
+            // This user opens a file without access rights, so no try can be crossed.
+            std::fs::remove_dir_all(&folder).expect("it is ours");
+            return;
+        }
+        let (got, took) = tried(Duration::from_secs(5), Duration::from_millis(700));
+        assert!(got.expect("no error").is_some(), "free after {took:?}");
+        assert!(took >= Duration::from_millis(700), "{took:?}");
+        let (got, took) = tried(Duration::ZERO, Duration::from_secs(60));
+        assert!(matches!(got, Ok(None)), "{got:?}");
+        assert!(took >= ERRORS && took < Duration::from_secs(10), "{took:?}");
+        std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 }

@@ -16,9 +16,12 @@
 //! [`this_program_is_never_looser_than_the_typescript_launcher`] fails on the first looser one.
 #![cfg(unix)]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use lucid_cli::cli::{Mode, mode};
@@ -111,9 +114,7 @@ impl World {
             "#!/usr/bin/env bun\n"
         };
         for (file, text) in [(&cli, shell), (&self.bun, "")] {
-            std::fs::write(file, text).expect("fixture file");
-            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
-                .expect("executable");
+            exec_file::executable(file, text);
         }
         symlink(
             "../@oh-my-pi/pi-coding-agent/dist/cli.js",

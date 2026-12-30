@@ -6,6 +6,9 @@
 //! (`desktop/engine_owners.ts`), for the start line and for the calls (`desktop/internal_routes.ts`).
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -47,6 +50,7 @@ const line = await takeHandoff();
 // The group that no part of the front door serves.
 const unserved = "knowledge";
 note("starts", "start");
+require("node:fs").writeFileSync(data + "/engine-pid-" + line.publicPort, String(process.pid));
 // It ends with the program that started it, as the engine does.
 const { parentAlive, parentWatchConfig } = await import(desktop + "/parent_watch.ts");
 const watch = parentWatchConfig(process.env, process.pid);
@@ -59,7 +63,8 @@ try {
   if (line.owners.usage === "rust" && existsSync(data + "/refuse-usage")) throw new Error("not with usage in Rust");
   if (line.owners[unserved] === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
   owners.takeOwners(line.owners, owners.readOwnerTable(desktop + "/.."));
-  await owners.takeGroups(data, line.publicPort, 0);
+  // With the file `group-wait`, as long as the real engine waits for its groups (`GROUP_LOCK_WAIT_MS`).
+  await owners.takeGroups(data, line.publicPort, existsSync(data + "/group-wait") ? 5000 : 0);
 } catch (e) { console.error(e.message); process.exit(1); }
 let session = "s1";
 const calls = {
@@ -1509,6 +1514,68 @@ async fn three_front_doors_at_once_outlast_a_group_that_is_held_for_a_while() {
     assert!(in_rust >= 2, "{in_rust}");
 }
 
+/// The stand-in engine of the front door on `port`, standing still until this is dropped: then it is killed, also when
+/// the test fails.
+#[cfg(unix)]
+struct Stopped(rustix::process::Pid);
+
+#[cfg(unix)]
+impl Stopped {
+    fn engine_on(data: &Path, port: u16) -> Self {
+        use rustix::process::{Pid, Signal, kill_process};
+        let pid = std::fs::read_to_string(data.join(format!("engine-pid-{port}")));
+        let pid = pid.expect("it has started").parse().expect("a number");
+        let pid = Pid::from_raw(pid).expect("a process");
+        kill_process(pid, Signal::STOP).expect("our own front door's engine");
+        Self(pid)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::KILL);
+    }
+}
+
+/// Two front doors start beside the engine of one that was killed, one of them on its port, and that engine takes a
+/// while to end: both wait for it, and both own `usage`.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_ending_engine_is_waited_for_also_beside_a_front_door_on_its_port() {
+    let data = Folder::new();
+    std::fs::write(data.0.join("group-wait"), "").expect("written");
+    for goes_on in [400, 570].map(Duration::from_millis) {
+        let ports = [free_port(), free_port()];
+        let mut gone = Front::start(&data.0, "gone", ports[0], USAGE_IN_RUST).await;
+        gone.up(1).await;
+        let engine = Stopped::engine_on(&data.0, ports[0]);
+        gone.crash().await;
+        assert!(
+            !free(&data.0, &format!("engine-{}", ports[0])),
+            "still held"
+        );
+        let (mut a, mut b) = tokio::join!(
+            Front::start(&data.0, "a", ports[0], USAGE_IN_RUST),
+            Front::start(&data.0, "b", ports[1], USAGE_IN_RUST),
+        );
+        tokio::time::sleep(goes_on).await;
+        drop(engine);
+        a.up(1).await;
+        b.up(1).await;
+        assert_eq!(
+            (a.usage_by().await, b.usage_by().await),
+            (Owner::Rust, Owner::Rust),
+            "{goes_on:?}: {}{}",
+            a.log(),
+            b.log()
+        );
+        a.stop().await;
+        b.stop().await;
+        engines_gone(&data.0, &ports).await;
+    }
+}
+
 /// Only a regular file can be the lock of an engine.
 #[tokio::test]
 async fn what_is_no_file_in_the_place_of_an_engine_s_lock_is_nobody() {
@@ -1537,7 +1604,6 @@ const COUNT: &str = "/api/code-activity?count=1";
 /// Gives the folder of that `git`.
 #[cfg(unix)]
 fn slow_git(data: &Path, seconds: u32) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     // Only a repository under the home folder is counted.
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
@@ -1547,8 +1613,7 @@ fn slow_git(data: &Path, seconds: u32) -> PathBuf {
     let session = json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    std::fs::write(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n")).expect("written");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    exec_file::executable(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n"));
     bin
 }
 
