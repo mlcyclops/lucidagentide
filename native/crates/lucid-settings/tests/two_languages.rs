@@ -373,7 +373,15 @@ enum Disk {
 
 /// The file, whole at every moment.
 fn on_disk(scratch: &Scratch) -> Value {
-    let text = lucid_base::atomic_file::with_retry(|| std::fs::read_to_string(scratch.file()));
+    let read = || lucid_base::atomic_file::with_retry(|| std::fs::read_to_string(scratch.file()));
+    // On Windows the name can be gone for a moment while a rename replaces the file.
+    let mut text = read();
+    for _ in 0..5 {
+        if text.is_err() && cfg!(windows) {
+            std::thread::sleep(Duration::from_millis(5));
+            text = read();
+        }
+    }
     serde_json::from_str(&text.expect("the file")).expect("a whole file")
 }
 
