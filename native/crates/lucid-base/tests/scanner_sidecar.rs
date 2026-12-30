@@ -97,12 +97,13 @@ for raw in sys.stdin:
 
 /// The checkout this test was built in.
 fn repo() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .canonicalize()
-        .expect("repo root")
-        .to_string_lossy()
-        .into_owned()
+        .expect("repo root");
+    let root = root.to_string_lossy();
+    // Bun imports nothing from a path that begins with `\\?\`.
+    root.strip_prefix(r"\\?\").unwrap_or(&root).to_owned()
 }
 
 /// This process's environment, without what would choose another sidecar than the checkout's.
