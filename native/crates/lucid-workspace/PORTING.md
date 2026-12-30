@@ -9,9 +9,8 @@ itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
 commit in the last column, the one that brought the port in (for `repo_activity.ts` and `repo_collect.ts`, the one
-it was brought up to date from).
-commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
-date from). After `checked against` it is the source that `staging` holds at that commit, compared with the port.
+it was brought up to date from). After `checked against` it is the source that `staging` holds at that commit,
+compared with the port.
 
 | TypeScript source | blob | as of |
 |---|---|---|
@@ -23,7 +22,6 @@ date from). After `checked against` it is the source that `staging` holds at tha
 | `desktop/update_progress.ts` | `f9e315d1d9a8f6b7150347b7af183cf9ec696773` | `128b049947` |
 | `desktop/update_schedule.ts` | `9e52d285057235a16e991645a60eb3224c6ee0f1` | `128b049947` |
 | `desktop/workspace_setup.ts` | `3bea925880900d8d6f5e70f3144247e29e6f8f52` | `128b049947` |
-| `harness/brief/repo_activity.ts` | `d012073eb0b5aeb766af0cbe9405b5dfe8164838` | `c7fbd4fe54` |
 | `desktop/git_sweep.ts` | `5e359a6f1554cbbccb03af36e8b43384ba8889a4` | checked against `a2cdf62ea` |
 | `desktop/workspace.ts` | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | checked against `a2cdf62ea` |
 | `desktop/agent_folder.ts` | `5861b5396ad5daf7cd59044d08caaa18ad2f8e49` | checked against `a2cdf62ea` |
