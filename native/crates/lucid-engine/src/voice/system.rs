@@ -518,23 +518,14 @@ impl Read for Body {
 mod tests {
     use super::{Downloads, Head, head, windows_listeners};
 
-    /// `curl()` with a stand-in that this process has just written: a child that another test starts at that moment holds
-    /// it open for writing until it becomes its own program, and the system does not run such a file.
+    /// `curl()` with the stand-in `curl`.
     #[cfg(unix)]
     fn stand_in_curl(
         curl: &std::path::Path,
         downloads: &Downloads,
     ) -> lucid_media::whisper_manager::HttpResponse {
-        for _ in 0..500 {
-            let curl = curl.to_str().expect("UTF-8");
-            match super::curl(curl, "https://example.invalid/m.bin", downloads) {
-                Err(e) if e.contains("Text file busy") => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                answer => return answer.expect("an answer"),
-            }
-        }
-        panic!("{} stays busy", curl.display());
+        let curl = curl.to_str().expect("UTF-8");
+        super::curl(curl, "https://example.invalid/m.bin", downloads).expect("an answer")
     }
 
     /// A download whose server stalls after some bytes ends when the downloads are ended, and reads as failed.
@@ -542,17 +533,14 @@ mod tests {
     #[test]
     fn ending_the_downloads_ends_a_body_that_stands_still() {
         use std::io::Read as _;
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("voice-curl-ended-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("made");
         let curl = dir.join("curl");
         // `exec`: the process that is killed is the one that holds the output.
-        std::fs::write(
+        crate::exec_file::executable(
             &curl,
             "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhe'\nexec sleep 60\n",
-        )
-        .expect("written");
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+        );
         let downloads = Downloads::default();
         let res = stand_in_curl(&curl, &downloads);
         let mut body = res.body.expect("a body");
@@ -592,16 +580,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_users_curlrc_does_not_reach_the_body() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("voice-curl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("made");
         let curl = dir.join("curl");
-        std::fs::write(
+        crate::exec_file::executable(
             &curl,
             "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhello'\n[ \"$1\" = -q ] || printf '200'\n",
-        )
-        .expect("written");
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+        );
         let res = stand_in_curl(&curl, &Downloads::default());
         let mut body = String::new();
         std::io::Read::read_to_string(&mut res.body.expect("a body"), &mut body).expect("read");

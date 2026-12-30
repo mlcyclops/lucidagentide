@@ -5,6 +5,9 @@
 //! saved keys, speaks, clones, takes the audit records and owns the settings file.
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -88,12 +91,7 @@ impl Home {
         home.settings(&json!({ "workspace": home.root.join("ws") }));
         // Nobody is signed in to GitHub, and nothing asks GitHub.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let gh = home.root.join("bin/gh");
-            std::fs::write(&gh, "#!/bin/sh\nexit 1\n").expect("written");
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
+        exec_file::executable(home.root.join("bin/gh"), "#!/bin/sh\nexit 1\n");
         home
     }
 
@@ -1483,7 +1481,6 @@ async fn a_young_copy_is_looked_at_again_only_while_the_group_is_this_program_s(
 /// A `git` in the test's `bin` that writes down its environment before it runs the real one. Returns the notes.
 #[cfg(unix)]
 fn watched_git(home: &Home) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let found = Command::new("sh")
         .args(["-c", "command -v git"])
         .output()
@@ -1496,8 +1493,7 @@ fn watched_git(home: &Home) -> PathBuf {
         seen.display(),
         real.trim()
     );
-    std::fs::write(&git, script).expect("written");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    exec_file::executable(&git, script);
     seen
 }
 

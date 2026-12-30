@@ -14,9 +14,10 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -77,8 +78,7 @@ async fn the_first_clip_starts_one_server_and_brings_its_text_back() {
     std::fs::write(models.join("ggml-tiny.en.bin"), "w").expect("written");
     let (starts, settings) = (data.0.join("starts"), data.0.join("gui.json"));
     let bin = data.0.join("whisper-server");
-    std::fs::write(&bin, server(&starts)).expect("written");
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    exec_file::executable(&bin, server(&starts));
     let owners = data.0.join("owners.json");
     std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
 

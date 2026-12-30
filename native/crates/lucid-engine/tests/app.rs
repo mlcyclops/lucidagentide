@@ -10,6 +10,9 @@
 //! network of their own: `unshare -rn sh -c 'ip link set lo up && ...'`.
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -259,7 +262,6 @@ fn kill(row: &ProcRow) {
 /// A stand-in for the dictation server.
 #[cfg(unix)]
 fn dictation_server(data: &Path, home: &Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     const SERVER: &str = r#"#!/bin/sh
 exec bun -e '
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
@@ -273,8 +275,7 @@ Bun.serve({ hostname: "127.0.0.1", port, reusePort: true, fetch: () => Response.
         std::fs::write(model, "").expect("written");
         // In one step: the other app may start it at this moment.
         let new = data.join(format!("whisper-server-{:?}", std::thread::current().id()));
-        std::fs::write(&new, SERVER).expect("written");
-        std::fs::set_permissions(&new, PermissionsExt::from_mode(0o755)).expect("it is ours");
+        exec_file::executable(&new, SERVER);
         std::fs::rename(new, &program).expect("it is ours");
     }
     program

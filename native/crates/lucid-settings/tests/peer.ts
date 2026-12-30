@@ -18,9 +18,10 @@ _setVaultBackendForTest(() => null); // never this machine's key store
 
 const say = (s: string): void => { process.stdout.write(`@ ${s}\n`); };
 const get = (key: string): unknown => (load() as Record<string, unknown>)[key];
-const set = async (key: string, value: unknown): Promise<string> => {
-  const s = load();
-  (s as Record<string, unknown>)[key] = value;
+/** Sets a value that comes from the old one, both from one load: between two, another process may write. */
+const set = async (key: string, value: (old: unknown) => unknown): Promise<string> => {
+  const s = load() as Record<string, unknown>;
+  s[key] = value(s[key]);
   try { save(s); await settingsSaved(); return ""; } catch (e) { return (e as Error).message; }
 };
 
@@ -38,7 +39,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   let again = 0, error = "";
   for (let i = 0; i < n;) {
     if (PEER === "owner") await new Promise((r) => setImmediate(r)); // the requests get their turn
-    error = cmd === "write" ? await set(`${args[0]}${i}`, i) : await set("list", [...((get("list") as string[]) ?? []), `${args[0]}${i}`]);
+    error = cmd === "write" ? await set(`${args[0]}${i}`, () => i) : await set("list", (old) => [...((old as string[]) ?? []), `${args[0]}${i}`]);
     if (cmd === "write" && get(`${args[0]}${i}`) !== (error ? undefined : i)) { error = `${args[0]}${i} does not read back`; again = -1; break; }
     if (error) again++; else i++;
     if (args.includes("once")) break;

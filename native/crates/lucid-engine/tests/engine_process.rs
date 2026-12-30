@@ -5,6 +5,9 @@
 //! own rule (`desktop/parent_watch.ts`).
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -645,7 +648,6 @@ async fn after_a_killed_app_it_settles_omps_helper() {
 /// of the code activity is under way for that long. Gives `PATH` with it in front.
 #[cfg(unix)]
 fn slow_git(data: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
     for folder in [&repo.join(".git"), &bin, &sessions] {
@@ -654,8 +656,7 @@ fn slow_git(data: &Path) -> String {
     let session = serde_json::json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    std::fs::write(&git, "#!/bin/sh\nsleep 8\nexit 1\n").expect("written");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    exec_file::executable(&git, "#!/bin/sh\nsleep 8\nexit 1\n");
     let path = std::env::var("PATH").expect("PATH");
     format!("{}:{path}", bin.to_str().expect("UTF-8"))
 }
@@ -1132,7 +1133,6 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
 /// `data/server.pid`; its model in the home folder that [`Program`] gives it.
 #[cfg(unix)]
 fn stand_in_server(data: &Path, ends: Duration) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let whisper = data.join("home/.omp/whisper");
     std::fs::create_dir_all(&whisper).expect("made");
     std::fs::write(whisper.join("ggml-tiny.en.bin"), "w").expect("written");
@@ -1148,17 +1148,14 @@ fn stand_in_server(data: &Path, ends: Duration) -> PathBuf {
     )
     .expect("written");
     let server = data.join("whisper-server");
-    std::fs::write(
+    exec_file::executable(
         &server,
         format!(
             "#!/bin/sh\necho $$ > '{}'\nexec bun '{}' \"$@\"\n",
             pid_file.display(),
             script.display()
         ),
-    )
-    .expect("written");
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755))
-        .expect("made runnable");
+    );
     server
 }
 

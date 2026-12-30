@@ -180,13 +180,15 @@ with state files that it owns:
   first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
   not ask, because that one has asked, and no TypeScript engine can have taken the group since.
 - An `engine-<its own port>` that is held is the engine of a `lucid-engine-rs` that was killed, which ends a moment later:
-  it is waited for. So is an `engine-<port>` of another port whose `front-door-<port>` is free, for up to 10 s and before
-  anything is taken; one that does not end by then counts as an engine that runs, and is not waited for again until the
-  owners change. Only a regular file counts as the lock of an engine; one that cannot be opened counts as held.
+  it is waited for, and until it has ended the new one does not keep `front-door-<port>`. So is an `engine-<port>` of
+  another port whose `front-door-<port>` is free, for up to 10 s and before anything is taken; one that does not end by
+  then counts as an engine that runs, and is not waited for again until the owners change. Only a regular file counts as
+  the lock of an engine; one that cannot be opened counts as held.
 - A TypeScript engine that is in the way before `lucid-engine-rs` has had an engine of its own up (the Electron app, an
   older release) does not stop the start: for this run every group with state files goes to TypeScript, and the log names
-  the other one. A shared group that a `lucid-engine-rs` has stays with it. Later, a change of owners that brings a group
-  here is refused while that engine runs, and the user is told.
+  the other one. A shared group that a `lucid-engine-rs` has stays with it. An engine that ends at such a start is started
+  once more with the locks looked at anew, because another `lucid-engine-rs` can have taken a shared group meanwhile.
+  Later, a change of owners that brings a group here is refused while that engine runs, and the user is told.
 
 A group without state files, like `bundled`, has nothing to lock: every `lucid-engine-rs` on the folder answers its routes.
 So two LUCIDs share a folder when both give each group with state files to the same engine and those in Rust are shared

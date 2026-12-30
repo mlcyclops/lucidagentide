@@ -12,6 +12,9 @@ pub mod device_code;
 pub mod engine_vault;
 pub mod env_file;
 pub mod env_name_policy;
+#[cfg(all(test, unix))]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 pub mod files;
 pub mod fips_crypto;
 mod js;

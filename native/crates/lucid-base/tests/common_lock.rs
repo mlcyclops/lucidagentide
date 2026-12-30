@@ -1076,6 +1076,29 @@ fn an_error_that_stays_is_told() {
     }
 }
 
+/// A refusal that is not shown to be crossed is told: here the file has mode 0400 before and after, and as it is
+/// root's nobody else can change that.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_may_not_be_written_is_told() {
+    const ROOTS: &str = "/proc/1/environ";
+    if std::fs::OpenOptions::new().write(true).open(ROOTS).is_ok() {
+        note("skipped: this user can write to a file of root's");
+        return;
+    }
+    let dir = Dir::new();
+    std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+    std::os::unix::fs::symlink(ROOTS, dir.0.join("locks/usage.lock")).expect("link");
+    for &r in RUNTIMES.iter() {
+        for wait in [Duration::ZERO, Duration::from_secs(20)] {
+            let began = Instant::now();
+            let (_p, answer) = Proc::ask(r, "group", &dir.0, wait, "usage");
+            assert!(answer.starts_with("error "), "{r:?}: {answer}");
+            assert!(began.elapsed() < Duration::from_secs(15), "{r:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_released_lock_is_free_while_other_threads_start_programs() {

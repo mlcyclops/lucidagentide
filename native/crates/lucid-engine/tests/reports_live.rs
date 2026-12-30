@@ -16,10 +16,11 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -199,8 +200,8 @@ impl Root {
 
     /// A `gh` that is signed in and has one merged pull request.
     fn gh(&self) {
-        self.write(
-            "bin/gh",
+        exec_file::executable(
+            self.at.join("bin/gh"),
             r#"#!/bin/sh
 case "$*" in
   "auth status") exit 0 ;;
@@ -210,11 +211,6 @@ case "$*" in
 esac
 "#,
         );
-        std::fs::set_permissions(
-            self.at.join("bin/gh"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod");
     }
 
     /// The files each request starts from, with `settings` on top of the usual ones, and none of what an earlier one

@@ -1885,16 +1885,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_left_helper_is_told_about_after_a_restart_a_quit_and_a_start() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-left-{}", std::process::id()));
         let mut l = no_engine(&root);
         l.bun = root.join("bun");
         let script = "#!/bin/sh\nsleep 64 >/dev/null 2>&1 &\nsleep 0.3\nexit 1\n";
         std::fs::create_dir_all(&l.repo).expect("repo");
-        std::fs::write(&l.bun, script).expect("engine");
-        let run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&l.bun, run).expect("mode");
+        crate::exec_file::executable(&l.bun, script);
         let path = std::env::var("PATH").expect("PATH");
         l.inherited.push(("PATH".to_owned(), path));
 
@@ -1981,16 +1977,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-hangs-{}", std::process::id()));
         let mut l = no_engine(&root);
         l.bun = root.join("bun");
         std::fs::create_dir_all(&l.repo).expect("repo");
         std::fs::create_dir_all(&l.user_data).expect("data");
-        std::fs::write(&l.bun, "#!/bin/sh\nexec sleep 67\n").expect("engine");
-        let run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&l.bun, run).expect("mode");
+        crate::exec_file::executable(&l.bun, "#!/bin/sh\nexec sleep 67\n");
         let path = std::env::var("PATH").expect("PATH");
         l.inherited.push(("PATH".to_owned(), path));
         let (main, old) = (Idle::start(), Idle::start());
@@ -2054,8 +2046,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn why_the_front_door_gave_up_is_what_the_user_reads() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-says-{}", std::process::id()));
         for (script, says) in [
             (
@@ -2070,9 +2060,7 @@ mod tests {
             let mut l = no_engine(&root);
             std::fs::create_dir_all(&l.repo).expect("repo");
             let door = root.join("door");
-            std::fs::write(&door, format!("#!/bin/sh\n{script}\n")).expect("written");
-            let run = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&door, run).expect("mode");
+            crate::exec_file::executable(&door, format!("#!/bin/sh\n{script}\n"));
             l.front_door = Some(door);
             let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
             let run = Mutex::new(run);

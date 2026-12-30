@@ -100,25 +100,36 @@ function shut(path: string): void {
   try { const file = statSync(path); if (file.isFile() && (file.mode & 0o777) !== 0) chmodSync(path, 0); } catch { /* it has none, or is not ours */ }
 }
 
+const isShut = (path: string): boolean => { try { return (statSync(path).mode & 0o777) === 0; } catch { return false; } };
+
 /** One attempt on a group's lock file. On Linux and macOS the file has no access rights except while somebody opens it for
- *  its lock: the holder must not open it a second time, and like this it cannot. */
-async function tryGroupLock(path: string): Promise<FileLock | null> {
+ *  its lock: the holder must not open it a second time, and like this it cannot. "crossed" when the open was refused and
+ *  that is shown to be another try's doing: somebody shut the file between our giving it its rights and the open. */
+async function tryGroupLock(path: string): Promise<FileLock | null | "crossed"> {
   const Sqlite = await sqlite();
-  let db: Db;
+  let db: Db, hadRights = false;
   // Nothing waits in here, which keeps the moment short.
   try {
-    if (process.platform !== "win32") try { if ((statSync(path).mode & 0o777) === 0) chmodSync(path, 0o600); } catch { /* the open says why */ }
+    if (process.platform !== "win32") try {
+      if ((statSync(path).mode & 0o777) === 0) chmodSync(path, 0o600);
+      hadRights = true;
+    } catch { /* the open says why */ }
     db = openLockFile(Sqlite, path);
+  } catch (e) {
+    // SQLITE_CANTOPEN. Asked before our own shut.
+    if (hadRights && sqliteCode(e) === 14 && isShut(path)) return "crossed";
+    throw e;
   } finally { shut(path); }
+  // Rights that come back between SQLite's two opens give a read-only database, which shows nothing of the kind.
   return lockDb(db);
 }
 
-/** Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
- *  comes back for this long is real. */
+/** A refusal that comes back for this long, with no answer and no crossed try in between, is real. After the deadline,
+ *  crossed tries go on for at most as long. */
 const ERRORS_MS = 250;
 
-/** The writer lock of one group of files, or null when another process still holds it after `waitMs`: then do not write.
- *  `folder` is where the files lie, so everybody who shares them meets at the same lock. */
+/** The writer lock of one group of files, or null when another process still holds it, or still tries for it, after
+ *  `waitMs`: then do not write. `folder` is where the files lie, so everybody who shares them meets at the same lock. */
 export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
   if (!/^[a-z0-9-]{1,64}$/.test(group)) throw new Error(`bad lock group name ${JSON.stringify(group)}`);
   mkdirSync(join(folder, "locks"), { recursive: true });
@@ -126,7 +137,9 @@ export async function groupLock(folder: string, group: string, waitMs: number): 
   for (const deadline = performance.now() + waitMs; ;) {
     try {
       const lock = await tryGroupLock(lockFile(folder, group));
-      if (lock || performance.now() >= deadline) return lock;
+      // Crossed: somebody else is at the lock, and may not have it yet.
+      if (lock === "crossed") { if (performance.now() >= deadline + ERRORS_MS) return null; }
+      else if (lock || performance.now() >= deadline) return lock;
       errorsSince = undefined;
     } catch (e) {
       errorsSince ??= performance.now();
