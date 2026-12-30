@@ -33,7 +33,7 @@
     {
       "name": "reports",
       "step": 1,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/brief",
         "POST /api/brief/audio",
@@ -92,7 +92,7 @@
     {
       "name": "voice",
       "step": 1,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/transcribe",
         "POST /api/tts/speak",

@@ -37,4 +37,4 @@ const { cases } = JSON.parse(readFileSync(process.argv[2]!, "utf8")) as { cases:
 const out: unknown[] = [];
 // One after the other: cases may write the repository they run on.
 for (const c of cases) out.push(await answer(c));
-process.stdout.write(JSON.stringify(out));
+await Bun.write(Bun.stdout, JSON.stringify(out));
