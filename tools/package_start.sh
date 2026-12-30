@@ -110,7 +110,7 @@ for args in "--help" "check" "--no-engine --version"; do
     printf 'lucid %s: exit %s\n%s\n' "$args" "$code" "$said"
 done
 # The last one is omp's answer: the version the package holds.
-omp=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${lucid%/bin/lucid*}/node_modules/@oh-my-pi/pi-coding-agent/package.json" | head -1)
+omp=$(sed -n 's/^[[:space:]]*"version": *"\([^"]*\)".*/\1/p' "${lucid%/bin/lucid*}/node_modules/@oh-my-pi/pi-coding-agent/package.json" | head -1)
 # A start that is not contained says so first, on stderr.
 [ -n "$omp" ] && [ "$(printf '%s\n' "$said" | tail -n 1 | tr -d '\r')" = "$omp" ] || cli=no
 places >"$work/places.after"

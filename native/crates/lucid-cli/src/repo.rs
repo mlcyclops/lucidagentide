@@ -27,7 +27,7 @@ use crate::start_folder::plain;
 pub type Env = HashMap<String, String>;
 
 /// This process's environment, on Windows with every name in capitals (a name counts in any case there, and
-/// this map is looked up by its exact spelling), and in a package of the Rust app what [`package_env`] adds.
+/// this map is looked up by its exact spelling), and in a package of the Rust app what `package_env` adds.
 pub fn process_env() -> Env {
     let mut env: Env = std::env::vars_os()
         .filter_map(|(name, value)| {
