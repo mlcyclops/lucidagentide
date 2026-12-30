@@ -607,10 +607,13 @@ fn after_stop_no_answer_and_no_question_allows() {
     assert_eq!((questions, end.error), (1, None));
     let sent = bench.sent();
     assert_eq!(sent[1], "cancel");
+    // The question that was open and the ones that come later are answered by two threads, so in any order.
+    let mut replies = bench.replies();
+    replies.sort_by_key(ToString::to_string);
     let decline = json!({ "action": "decline" });
     assert_eq!(
-        bench.replies(),
-        [selected("reject_once"), cancelled(), cancelled(), decline]
+        replies,
+        [decline, cancelled(), cancelled(), selected("reject_once")]
     );
     assert_eq!(bench.how(), vec![(false, Decided::Stopped); 4]);
     assert!(!bench.turns.stop(), "nothing runs");
