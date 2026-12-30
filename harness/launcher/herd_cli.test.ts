@@ -7,7 +7,8 @@
 
 import { describe, expect, spyOn, test } from "bun:test";
 import { delimiter, join } from "node:path";
-import { HERD_NOT_INSTALLED, herdBun, herdDataRoot, herdLaunch, runHerd } from "./herd_cli.ts";
+import { herdDataRoot } from "./data_root.ts";
+import { HERD_NOT_INSTALLED, herdBun, herdLaunch, runHerd } from "./herd_cli.ts";
 
 describe("lucid herd without the add-on", () => {
   test("prints the one sentence and exits 2", async () => {

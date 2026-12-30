@@ -24,7 +24,7 @@ is not ported runs the TypeScript launcher on Bun (`src/delegate.rs`), so the pr
 | `harness/runs/profiles.ts` (`ProfileCaps` without `isolation`, `caps("trusted-local")`) | `00c149168365cbd13a9659b67cbedc66bf9e870c` | `fd19459c` |
 | `harness/launcher/tui_attach.ts` (`parseReply`, `spawnHeadless`, `attachEngine` with its detach; of `tuiEngineWanted` the variable) | `cd3026564d4c2f6c7610ae15eb9c92f748181ab6` | `fd19459c` |
 | `harness/launcher/job_cli.ts` (all of it) | `c6b0e268c52031341ad1a62a1703e6c508ef60e9` | `fd19459c` |
-| `harness/launcher/herd_cli.ts` (`herdDataRoot`, `IDE_USER_DATA`) | `0d7443bbc56775efaa600cbdbc19261575af4e1d` | `fd19459c` |
+| `harness/launcher/data_root.ts` (`herdDataRoot`, `IDE_USER_DATA`; in `herd_cli.ts` until 2026-12-30, same code) | `2cf43a94cbe63418e94f960c3c15812eed1de5f0` | `fd19459c` |
 | `harness/launcher/hub_tui.ts` (`findEngine`, and of `attachOrSpawnEngine` the start and the wait) | `860afb82cc4ab5e88ae545d5361faa84012d551b` | `fd19459c` |
 | `desktop/scheduled_jobs.ts` (`storeFile`, and of `loadJobs` what finds one job's `wakeNonce`) | `70ce22e6fce5cb1e2e85f9024d400ced06878cec` | `fd19459c` |
 

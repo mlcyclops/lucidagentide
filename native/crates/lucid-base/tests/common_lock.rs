@@ -16,8 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lucid_base::common_lock::{
-    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_no_link,
-    group_lock_shared,
+    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_shared,
 };
 
 /// Only bounds a failure: no result depends on it.
@@ -1174,6 +1173,7 @@ fn a_foreign_folder_is_an_error() {
 #[cfg(unix)]
 #[test]
 fn a_lock_path_that_is_a_link_is_not_followed() {
+    use lucid_base::common_lock::group_lock_no_link;
     use std::os::unix::fs::symlink;
     let dir = Dir::new();
     let locks = dir.0.join("locks");
