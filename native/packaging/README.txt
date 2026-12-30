@@ -59,4 +59,5 @@ Beside an installed Lucid Agent
 
 Licence
   LICENSE.txt is the licence of Lucid Agent. The folder licenses has the notices of everything others made; packages
-  under node_modules have theirs beside them.
+  under node_modules have theirs beside them. The MP3 and WAV reader, symphonia, is under the Mozilla Public License 2.0;
+  its source, unchanged, is at https://crates.io/crates/symphonia.

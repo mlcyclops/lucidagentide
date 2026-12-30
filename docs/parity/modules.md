@@ -174,7 +174,8 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `cui_policy.ts` | 106 | 1 | 16 in cui_policy.test.ts | creator_registry | creator_registry, dev, scripts/demo_creator_drift |
 | `incident_store.ts` | 266 | 1 | none | incident_report | acp_backend, dev, engine_recovery, main, sandbox_grants |
 | `managed_config.ts` | 851 | 1 | 57 in managed_config.test.ts | attach_kinds, exe_path, renderer/mcp_catalog | acp_backend, audit_export, browser_relay_host, checker_model, compliance_report, controller/openapi, dev, egress_policy (+13) |
-| `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, preview_file, preview_resolve, scripts/demo_p_egress_2, scripts/demo_p_netwl_1 (+2) |
+| `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, scripts/demo_p_netwl_1 (+2) |
+| `local_file_target.ts` | 22 | 0 | 3 in egress_policy.test.ts | - | acp_backend, preview_file, preview_resolve, scripts/demo_p_egress_2 |
 | `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
 | `tool_approval.ts` | 135 | 1 | 13 in tool_approval.test.ts | exec_policy | acp_backend, fleet_lanes |
 | `web_read_policy.ts` | 82 | 5 | 9 in web_read_policy.test.ts | ../harness/omp/web_targets, egress_policy, lockdown_route, managed_config, settings_store | dev, ../harness/omp/web_read_gate |
