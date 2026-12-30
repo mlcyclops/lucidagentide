@@ -12,6 +12,7 @@ use lucid_skills::directory::Directory;
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::DiscoveredSkill;
 use lucid_skills::import::Import;
+use lucid_skills::lock::Locks;
 use lucid_skills::scan_log::ScanLog;
 use lucid_skills::studio::Candidate;
 
@@ -20,7 +21,7 @@ use host::{Host, TempDir, locked};
 fn draft(name: &str, body: &str, workspace: &Path, host: &Host) -> Import {
     Candidate::new(name, "what it does", body)
         .expect("one line")
-        .codify(workspace, host)
+        .codify(workspace, &Locks::of_home(&workspace.join("home")), host)
 }
 
 /// omp's row for the skill `name` in `folder`.
@@ -151,7 +152,7 @@ fn a_trusted_verdict_stays_with_the_content_it_was_given_to() {
     let dir = TempDir::new();
     let host = Host::default();
     let ledger = dir.0.join("home/scans.jsonl");
-    let verdicts = ScanLog::new(ledger.clone());
+    let verdicts = ScanLog::new(ledger.clone(), Locks::of_home(&dir.0.join("home")));
     let directory = Directory {
         workspace: &dir.0,
         home: &dir.0.join("home"),
@@ -192,7 +193,7 @@ fn a_trusted_verdict_stays_with_the_content_it_was_given_to() {
         ("quarantined", (TrustLabel::Quarantined, true)),
     ] {
         fs::write(&ledger, line(label)).expect("ledger");
-        let fresh = ScanLog::new(ledger.clone());
+        let fresh = ScanLog::new(ledger.clone(), Locks::of_home(&dir.0.join("home")));
         let directory = Directory {
             verdicts: &fresh,
             ..directory

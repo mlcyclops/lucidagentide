@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 
 use host::{Host, TempDir, locked};
 use lucid_skills::host::{DiscoveredSkill, SkillsHost};
+use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::{install_registry_skill, trusted_keys};
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
@@ -44,7 +45,10 @@ impl Engine {
             home: home.clone(),
             builtin_dir: dir.0.join("app/skills/builtin"),
             state_dir: home.join(".omp"),
-            verdicts: Arc::new(ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl"))),
+            verdicts: Arc::new(ScanLog::new(
+                home.join(".omp/lucid-skill-scans.jsonl"),
+                Locks::of_home(&home),
+            )),
             registry: Arc::new(move || {
                 Some(SkillRegistryConfig {
                     local_root: Some(registry.clone()),
@@ -61,6 +65,11 @@ impl Engine {
 
     fn ws(&self) -> PathBuf {
         self.dir.0.join("ws")
+    }
+
+    /// The write locks of the routes' user.
+    fn locks(&self) -> Locks {
+        Locks::of_home(&self.dir.0.join("home"))
     }
 
     /// Writes a skill folder and has omp discover it.
@@ -190,11 +199,68 @@ fn the_list_classifies_roots_and_a_rescan_labels_and_locks() {
 fn no_write_waits_for_a_discovery() {
     let e = Engine::new();
     e.skill("ws/.omp/skills/mine", "mine", "clean");
-    *locked(&e.host.free_at_discovery) = Some(e.ws().join(".omp"));
+    *locked(&e.host.free_at_discovery) = Some((e.locks(), e.ws().join(".omp")));
     let mine = json!({ "name": "mine" });
     for route in [skills_inspect, skills_rescan, skills_publish, skills_remove] {
         assert_eq!(e.call(route, &mine)["ok"], true);
     }
+}
+
+/// The write locks lie below `~/.omp`: none in the workspace, which is the user's own and where an agent writes, and
+/// none beside a registry, whose parent may not be writable.
+#[cfg(unix)]
+#[test]
+fn no_write_locks_beside_what_it_writes() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let mut e = Engine::new();
+    e.skill("ws/.omp/skills/mine", "mine", "clean");
+    // What an agent in the workspace can put where a lock of the workspace would lie.
+    let planted = e.ws().join(".omp/locks");
+    std::fs::create_dir_all(e.dir.0.join("elsewhere")).expect("folder");
+    symlink(e.dir.0.join("elsewhere"), &planted).expect("linked");
+    let policy = e.dir.0.join("policy");
+    let store = policy.join("registry");
+    std::fs::create_dir_all(&store).expect("folder");
+    std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o500)).expect("read only");
+    let local_root = store.to_string_lossy().into_owned();
+    e.routes.registry = Arc::new(move || {
+        Some(SkillRegistryConfig {
+            local_root: Some(local_root.clone()),
+            ..SkillRegistryConfig::default()
+        })
+    });
+    let mine = json!({ "name": "mine" });
+    for route in [skills_inspect, skills_rescan, skills_publish, skills_remove] {
+        let done = e.call(route, &mine);
+        assert_eq!(done["ok"], true, "{done}");
+    }
+    std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o700)).expect("restored");
+    assert!(store.join("mine/1.0.0/SKILL.md").is_file());
+    assert!(!policy.join("locks").exists());
+    assert!(!e.ws().join("locks").exists());
+    assert!(planted.symlink_metadata().expect("there").is_symlink());
+    assert_eq!(
+        std::fs::read_dir(e.dir.0.join("elsewhere"))
+            .expect("folder")
+            .count(),
+        0
+    );
+    assert!(e.dir.0.join("home/.omp/locks").is_dir());
+}
+
+/// The lock lies where an agent can write too; the user's way to delete a skill it planted never depends on it.
+#[cfg(unix)]
+#[test]
+fn a_skill_is_removed_though_its_lock_cannot_be_had() {
+    let e = Engine::new();
+    let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");
+    std::fs::create_dir_all(e.dir.0.join("elsewhere")).expect("folder");
+    std::fs::create_dir_all(e.dir.0.join("home/.omp")).expect("folder");
+    std::os::unix::fs::symlink(e.dir.0.join("elsewhere"), e.dir.0.join("home/.omp/locks"))
+        .expect("linked");
+    let done = e.call(skills_remove, &json!({ "name": "mine" }));
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(!dir.exists());
 }
 
 #[test]
@@ -210,13 +276,10 @@ fn a_rescan_waits_for_an_install_another_engine_has_under_way() {
     let e = Engine::new();
     let dir = e.skill("ws/.omp/skills/mine", "mine", "clean");
     // Another engine is swapping the skill's folder, under its lock.
-    let held = lucid_base::common_lock::group_lock(
-        &e.ws().join(".omp"),
-        "skills-write",
-        std::time::Duration::ZERO,
-    )
-    .expect("lock")
-    .expect("free");
+    let held = e
+        .locks()
+        .writer(&e.ws().join(".omp"), std::time::Duration::ZERO)
+        .expect("free");
     let aside = dir.with_file_name(".mine.x.old");
     std::fs::rename(&dir, &aside).expect("aside");
     let r = std::thread::scope(|s| {
@@ -420,8 +483,8 @@ fn publish_sends_the_whole_skill_md_and_obeys_the_policy() {
         r["receipts"][1]["reason"],
         "no publisher configured for target"
     );
-    let loaded =
-        load_from_local_registry("big", Some("2"), &e.dir.0.join("registry")).expect("published");
+    let loaded = load_from_local_registry("big", Some("2"), &e.dir.0.join("registry"), &e.locks())
+        .expect("published");
     assert_eq!(loaded.content, body);
     // What `inspect` says of a skill omp does not have; an empty file has nothing to publish, one of blanks does.
     assert_eq!(
@@ -616,12 +679,12 @@ fn a_registry_skill_is_installed_beside_the_run_lock() {
 fn a_skill_is_published_and_loaded_beside_the_run_lock() {
     let e = Engine::new();
     e.skill("ws/.omp/skills/mine", "mine", "clean");
-    // The workspace of the skill, and the folder beside the registry.
-    let _runs = [run_lock(&e.ws().join(".omp")), run_lock(&e.dir.0)];
+    // Where the write locks lie may be an engine's data folder.
+    let _run = run_lock(&e.dir.0.join("home/.omp"));
     let r = at_once(|| e.call(skills_publish, &json!({ "name": "mine" })));
     assert_eq!(r["ok"], true, "{r}");
     let registry = e.dir.0.join("registry");
-    let loaded = at_once(|| load_from_local_registry("mine", None, &registry));
+    let loaded = at_once(|| load_from_local_registry("mine", None, &registry, &e.locks()));
     assert_eq!(loaded.map(|a| a.content).as_deref(), Some("clean"));
 }
 
@@ -682,7 +745,13 @@ fn race_engine() {
         std::thread::yield_now();
     }
     for i in 0..150 {
-        let r = install_registry_skill(&a, Path::new(ws), &keys, &host);
+        let r = install_registry_skill(
+            &a,
+            Path::new(ws),
+            &Locks::of_home(Path::new(ws)),
+            &keys,
+            &host,
+        );
         assert!(
             r.ok && r.reason.is_none(),
             "engine {version}, install {i}: {r:?}"

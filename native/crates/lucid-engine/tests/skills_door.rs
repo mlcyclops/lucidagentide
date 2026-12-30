@@ -10,7 +10,7 @@ mod common;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -139,6 +139,8 @@ struct Stand {
     hidden: Mutex<Vec<String>>,
     /// As many of the next connections are closed at the health question, before anything is sent on them.
     refused: AtomicUsize,
+    /// omp cannot be asked for the names in use.
+    blind: AtomicBool,
 }
 
 impl Stand {
@@ -178,6 +180,9 @@ impl Stand {
                     Some(answer) => answer,
                     None => return,
                 },
+                "/internal/skills/discover" if names && self.blind.load(Ordering::SeqCst) => {
+                    json!({ "ok": false, "error": "internal error" })
+                }
                 "/internal/skills/discover" => {
                     let skills = self.skills.lock().expect("lock poisoned").clone();
                     if names {
@@ -435,11 +440,19 @@ async fn a_switch_changes_only_while_no_turn_runs_and_restarts_the_agent() {
     let off = json!({ "overrides": { "builtin:lucid-sketch": false } });
     let file = place.settings.with_file_name("lucid-skill-enabled.json");
 
-    // A turn that runs, an answer that says neither, and no answer at all.
+    // Without an answer the request gets that of an engine that is away.
+    *front.stand.chat.lock().expect("lock poisoned") = None;
+    let (code, _, body) = front.send("POST", "/api/skills", &off.to_string()).await;
+    assert_eq!((code, engine_down(&body)), (503, true));
+    // The engine runs: it is not said to be away.
+    let why = String::from_utf8_lossy(&body);
+    assert!(why.contains("runs but gave no answer"), "{why}");
+    assert!(!file.exists());
+
+    // A turn that runs, and an answer that says neither.
     for chat in [
         Some(json!({ "data": { "running": true } })),
         Some(json!({ "ok": false })),
-        None,
     ] {
         *front.stand.chat.lock().expect("lock poisoned") = chat.clone();
         let (code, head, body) = front.send("POST", "/api/skills", &off.to_string()).await;
@@ -565,14 +578,21 @@ async fn a_draft_is_a_new_skill_of_the_current_workspace() {
     let taken = json!({ "candidate": { "name": "retro", "description": "d", "body": "b" } });
     let refused = front.data("POST", "/api/skill-studio/draft", &taken).await;
     assert_eq!(refused["ok"], false, "{refused}");
-    front.stand.refused.store(1, Ordering::SeqCst);
     let new = json!({ "candidate": { "name": "plan", "description": "d", "body": "b" } });
+    // omp cannot say which names there are, which the engine answers with a refusal.
+    front.stand.blind.store(true, Ordering::SeqCst);
     let refused = front.data("POST", "/api/skill-studio/draft", &new).await;
     let reason = refused["reason"].as_str().expect("why");
     assert!(
         reason.starts_with("cannot tell whether the name is free: "),
         "{reason}"
     );
+    // The engine cannot be asked at all.
+    front.stand.refused.store(1, Ordering::SeqCst);
+    let (code, _, body) = front
+        .send("POST", "/api/skill-studio/draft", &new.to_string())
+        .await;
+    assert_eq!((code, engine_down(&body)), (503, true));
     assert!(!place.skill_file("retro").exists() && !place.skill_file("plan").exists());
 }
 
@@ -815,12 +835,21 @@ async fn before_the_engine_has_come_up_the_workspace_routes_answer_as_it_starts(
         );
     }
     assert!(!place.ws.join(".omp").exists());
-    // Whether a turn runs cannot be asked, which counts as one that runs.
+    // A switch needs no workspace, and whether a turn runs cannot be asked.
     let off = json!({ "overrides": { "builtin:lucid-sketch": false } });
-    assert_eq!(
-        front.send("POST", "/api/skills", &off.to_string()).await.0,
-        409
+    let (code, _, body) = front.send("POST", "/api/skills", &off.to_string()).await;
+    assert_eq!((code, engine_down(&body)), (503, true));
+    assert!(
+        !place
+            .settings
+            .with_file_name("lucid-skill-enabled.json")
+            .exists()
     );
+}
+
+/// Whether the answer is that of a request to an engine that is away.
+fn engine_down(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|b| b["code"] == "engine_down")
 }
 
 #[tokio::test]
@@ -836,9 +865,35 @@ async fn once_the_engine_has_come_up_a_refusal_stands_without_it() {
         .state
         .send_replace(EngineState::Down("it is starting".to_owned()));
 
-    // Discovery fails, and the list is empty.
-    let listed = front.data("GET", "/api/skills", &json!({})).await;
-    assert_eq!(listed, json!([]));
+    // What needs the engine's discovery or its turn state says that the engine is away: not that there is no skill,
+    // and nothing is changed.
+    let alpha = r#"{"name":"alpha"}"#;
+    let draft = r#"{"candidate":{"name":"n","description":"d","body":"b"}}"#;
+    for (method, target, body) in [
+        ("GET", "/api/skills", ""),
+        (
+            "POST",
+            "/api/skills",
+            r#"{"overrides":{"builtin:lucid-sketch":false}}"#,
+        ),
+        ("POST", "/api/skills/inspect", alpha),
+        ("POST", "/api/skills/rescan", alpha),
+        ("POST", "/api/skills/remove", alpha),
+        ("POST", "/api/skills/publish", alpha),
+        ("POST", "/api/skill-studio/draft", draft),
+    ] {
+        let (code, _, answer) = front.send(method, target, body).await;
+        assert_eq!(
+            (code, engine_down(&answer)),
+            (503, true),
+            "{method} {target}"
+        );
+        let why = String::from_utf8_lossy(&answer);
+        assert!(why.contains("is not running"), "{method} {target}: {why}");
+    }
+    assert!(place.skill_file("alpha").exists());
+    assert!(!place.skill_file("n").exists());
+    assert!(!place.home.join(".omp/lucid-skill-scans.jsonl").exists());
     let files = json!({ "files": [{ "name": "bad.md", "content": format!("x{HIDDEN}") }] });
     let done = front.data("POST", "/api/skills/import", &files).await;
     assert_eq!(done["results"][0]["blocked"], true, "{done}");

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::bundled::{Flavor, installed_skills};
-use super::gov::{ROOT_ORDER, SkillRoot, Trust, skill_key};
+use super::gov::{ROOT_ORDER, SCAN_AGAIN_TIP, SkillRoot, Trust, skill_key, trust_tip};
 use super::json::{Value, str_or_empty};
 use crate::areas::{PrefsWriteError, UiPrefs};
 use serde_json::json;
@@ -34,6 +34,8 @@ pub struct SkillView {
     pub enableable: bool,
     /// Findings of the last re-scan, when there was one.
     pub findings: Option<u32>,
+    /// It was scanned before, but the verdict does not count for what it is now.
+    pub scan_again: bool,
 }
 
 impl SkillView {
@@ -58,6 +60,7 @@ impl SkillView {
                         .and_then(|s| s.get("findings"))
                         .and_then(Value::as_f64)
                         .map(js_count),
+                    scan_again: v.get("scanAgain").and_then(Value::as_bool) == Some(true),
                 })
             })
             .collect()
@@ -104,6 +107,19 @@ pub struct SkillDirRow {
     pub file_backed: bool,
     /// Findings of the last re-scan.
     pub findings: Option<u32>,
+    /// As [`SkillView::scan_again`].
+    pub scan_again: bool,
+}
+
+impl SkillDirRow {
+    /// What the row's trust label means.
+    pub(crate) fn tip(&self) -> &'static str {
+        if self.scan_again {
+            SCAN_AGAIN_TIP
+        } else {
+            trust_tip(self.trust)
+        }
+    }
 }
 
 /// Where the switches are kept, for the Skills directory and the "/" list.
@@ -226,6 +242,7 @@ pub(crate) fn rows_from(
             enableable: true,
             file_backed: false,
             findings: None,
+            scan_again: false,
         }
     });
     let found = discovered.iter().map(|s| {
@@ -242,6 +259,7 @@ pub(crate) fn rows_from(
             enableable: s.enableable,
             file_backed: true,
             findings: s.findings,
+            scan_again: s.scan_again,
         }
     });
     bundled.chain(found).collect()

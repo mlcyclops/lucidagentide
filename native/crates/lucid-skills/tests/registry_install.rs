@@ -10,6 +10,7 @@ use std::path::Path;
 
 use host::{Host, TempDir, locked};
 use lucid_policy::json::Value as Json;
+use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::{
     InstallResult, TrustedKey, install_registry_skill, left_out_note, replaced_note, trusted_keys,
     verify_signature,
@@ -177,7 +178,7 @@ fn artifact(signer: &Signer, files: &[(&str, &str)], list: List) -> Value {
 
 fn install(a: &Value, ws: &Path, trusted: &[TrustedKey], host: &Host) -> InstallResult {
     let parsed = Json::parse(&a.to_string()).expect("json");
-    install_registry_skill(&parsed, ws, trusted, host)
+    install_registry_skill(&parsed, ws, &Locks::of_home(ws), trusted, host)
 }
 
 /// Every file of the installed skill and its marker.
