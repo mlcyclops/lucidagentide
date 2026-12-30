@@ -15,15 +15,13 @@ use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
 use lucid_ui_kit::parts::keyed;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, field_id, one_line_label};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use self::canvas::{Canvas, CanvasEvent, Marks};
 use super::settings::fetch::Call;
-use super::settings::security::perf_tier::{
-    CapNode, PerfSignals, Power, cap_graph, graph_opts, normalize_perf_mode, resolve_tier,
-};
+use super::settings::security::perf_tier::{CapNode, cap_graph, graph_opts, tier_of};
 use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
 };
@@ -36,9 +34,6 @@ use crate::kg_picker::{GraphMode, KgViewState};
 pub fn area() -> Box<dyn Area> {
     Box::new(Knowledge::default())
 }
-
-/// The preference the renderer keeps the performance mode under (`perf_tier.ts`).
-const PERF_KEY: &str = "lucid.perfMode";
 
 /// One fact as the side panel shows it.
 struct FactText {
@@ -309,20 +304,7 @@ impl Knowledge {
 
     /// Lays the shown graph out again, capped for the performance tier, keeping positions.
     fn remount(&mut self, ctx: &AreaCtx<'_>) {
-        let cores = std::thread::available_parallelism()
-            .ok()
-            .and_then(|n| u32::try_from(n.get()).ok())
-            .map(f64::from);
-        let tier = resolve_tier(
-            normalize_perf_mode(ctx.prefs().get(PERF_KEY).as_deref()),
-            &PerfSignals {
-                power: Power::Ac,
-                cores,
-                reduced_motion: false,
-                gpu: None,
-            },
-        );
-        let knobs = graph_opts(tier);
+        let knobs = graph_opts(tier_of(ctx.prefs()));
         let graph = &self.shown.graph;
         let nodes: Vec<CapNode> = graph
             .nodes
@@ -569,6 +551,7 @@ impl Knowledge {
             ui.label(RichText::new(scope.trim()).weak());
             let find = ui.add(
                 TextEdit::singleline(&mut self.query)
+                    .id(field_id(ui, "Find a node"))
                     .desired_width(180.0)
                     .hint_text("Find a node\u{2026}"),
             );
@@ -620,6 +603,7 @@ impl Knowledge {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let label = ui.add(
                     TextEdit::singleline(&mut self.label)
+                        .id(field_id(ui, "Relationship name"))
                         .desired_width(160.0)
                         .char_limit(40)
                         .hint_text("related"),

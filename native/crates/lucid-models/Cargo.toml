@@ -13,10 +13,21 @@ publish.workspace = true
 [dependencies]
 lucid-base.workspace = true
 lucid-policy.workspace = true
+lucid-vault.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+sha2 = "0.10"
 url = "2"
 regex = "1"
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+# Waiting for a pipe and for a child without looking again and again.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["event", "process"] }
 
 [lints]
 workspace = true

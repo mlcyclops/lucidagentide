@@ -30,7 +30,7 @@ use self::attachments::{
     prompt_image_blocks, thumb_tip,
 };
 use self::kinds::StagedAttachment;
-use self::slash::{Prepared, Slash};
+use self::slash::{Prepared, SkillChip, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
 use crate::areas::settings::form::clicked_once;
@@ -211,6 +211,24 @@ impl Composer {
     pub fn put_back_images(&mut self, mut staged: Vec<Attachment>) {
         staged.append(&mut self.images);
         self.images = staged;
+    }
+
+    /// Checks pictures that come with a prompt from elsewhere as a pasted one is checked, `held` being
+    /// those the prompt has already. What does not pass is left out.
+    pub fn check_images(
+        &mut self,
+        held: &[Attachment],
+        list: &[(String, Option<String>)],
+    ) -> Vec<Attachment> {
+        let mut all = held.to_vec();
+        for (url, name) in list {
+            self.img_seq += 1;
+            let id = format!("att_{}", self.img_seq);
+            if let Ok(a) = accept_attachment(&all, url, &id, name.as_deref()) {
+                all.push(a);
+            }
+        }
+        all.split_off(held.len())
     }
 
     /// Settles held files from an engine reply.
@@ -433,20 +451,37 @@ impl Composer {
             &cfg,
             ctx,
         );
-        if matches!(act, Some(ComposerAction::Send(_))) && self.tray.pending() > 0 {
-            ctx.toast(
-                ToastOpts::new(
-                    "Files are still being scanned",
-                    "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
-                )
-                .tone(ToastTone::Warn)
-                .timeout(4000.0),
-            );
-            if let Some(ComposerAction::Send(t)) = act.take() {
-                self.text = t;
-            }
+        if matches!(act, Some(ComposerAction::Send(_)))
+            && !self.may_send(ctx)
+            && let Some(ComposerAction::Send(t)) = act.take()
+        {
+            self.text = t;
         }
         act
+    }
+
+    /// Whether a prompt may leave now (app.ts `send()`): not while a file is still being scanned,
+    /// nor while Send is paused ([`Composer::pause`]). A refusal says why in a toast.
+    pub fn may_send(&self, ctx: &AreaCtx<'_>) -> bool {
+        let (title, desc) = if self.tray.pending() > 0 {
+            (
+                "Files are still being scanned",
+                "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
+            )
+        } else if self.paused {
+            (
+                "Checking connection",
+                "Wait for the status check, or reconnect before sending.",
+            )
+        } else {
+            return true;
+        };
+        ctx.toast(
+            ToastOpts::new(title, desc)
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+        );
+        false
     }
 
     /// The "+" button and its menu, first in the tools row under the box, and the chip of the
@@ -476,6 +511,19 @@ impl Composer {
         }
     }
 
+    /// The skill the engine holds, by its name.
+    pub(in super::super) fn active_skill(&self) -> Option<&str> {
+        self.slash.as_ref()?.active_skill()
+    }
+
+    /// Where a skill asked for outside the prompt bar is told to it.
+    pub(in super::super) fn skill_chip(&self) -> SkillChip {
+        self.slash
+            .as_ref()
+            .map(Slash::skill_chip)
+            .unwrap_or_default()
+    }
+
     /// Runs the "/" commands of a prompt about to be sent.
     pub(in super::super) fn prepare(&mut self, text: &str, ctx: &AreaCtx<'_>) -> Prepared {
         let atts = self.draft_atts();
@@ -490,6 +538,11 @@ impl Composer {
         if let Some(s) = &mut self.slash {
             s.stop_waiting();
         }
+    }
+
+    /// A prompt in the field waits for the engine's answers ([`Self::prepare`]).
+    pub(in super::super) fn awaits_engine(&self) -> bool {
+        self.slash.as_ref().is_some_and(Slash::is_waiting)
     }
 
     /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).

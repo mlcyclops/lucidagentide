@@ -15,12 +15,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot;
+mod calls;
 mod dialogs;
+#[cfg(all(test, unix))]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 mod frameless;
+mod old_data;
 mod packaged;
 mod prefs;
 mod screens;
 mod software_gl;
+mod web;
 
 use std::cell::Cell;
 use std::mem;
@@ -34,7 +40,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use lucid_shell::engine::front_door;
 use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
@@ -42,7 +47,7 @@ use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
 use lucid_ui::engine::ApiEngine;
-use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE, bare_titlebar};
+use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -113,6 +118,7 @@ impl Wire {
             );
             // Nobody listens for the first health wait or a Retry.
             let _ = tx.send(r.unwrap_or_else(|o| o));
+            engine.wake();
         });
         rx
     }
@@ -184,6 +190,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// The engine of the old window, once it runs.
+    old: web::Engine,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -191,6 +199,8 @@ struct App {
     wire: Option<Wire>,
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
+    /// Typed before there was an engine to make the shell over.
+    typed: Vec<egui::Event>,
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
@@ -210,11 +220,18 @@ impl App {
         }
     }
 
-    fn frame(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
-        ctx.set_zoom_factor(self.shell.scale());
-        frameless::resize_edges(&ctx);
+    /// What is typed under the splash is kept for the message box. An Enter among it sends nothing.
+    fn keep_typed(&mut self, ui: &egui::Ui) {
+        let typed = Shell::typed(ui);
+        if self.wire.is_some() {
+            self.shell.type_ahead(typed);
+        } else {
+            self.typed.extend(typed);
+        }
+    }
+
+    /// Takes the engine, or why there is none, once the thread that starts it has said so.
+    fn take_arrival(&mut self) {
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -222,12 +239,22 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    self.shell.type_ahead(mem::take(&mut self.typed));
+                    *lock(&self.old) = lock(&w.run).take_old();
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
                 Err(_) => self.failed = Some("The engine could not be started.".to_owned()),
             }
         }
+    }
+
+    fn frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
+        ctx.set_zoom_factor(self.shell.scale());
+        frameless::resize_edges(&ctx);
+        self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
         {
@@ -236,15 +263,15 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
-                bare_titlebar(ui, self.shell.theme_id());
+                self.keep_typed(ui);
+                self.shell.bare_titlebar(ui);
                 let product = self.product;
-                let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
-                let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
-                egui::CentralPanel::default()
-                    .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
+                let door = self.wire.as_ref().map(|w| w.output.door());
+                let waits = door.as_ref().and_then(|d| d.waiting());
+                egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product, waits));
             }
             Phase::Failed(why) => {
-                bare_titlebar(ui, self.shell.theme_id());
+                self.shell.bare_titlebar(ui);
                 let offered: &[FailureChoice] = if self.wire.is_some() {
                     &[FailureChoice::Retry, FailureChoice::Quit]
                 } else {
@@ -274,7 +301,7 @@ impl App {
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
                         if let Ok(mut run) = w.run.try_lock() {
-                            let down = run.exited() || run.is_between_engines();
+                            let down = run.is_down();
                             // A restart from the window marks it itself.
                             if down == w.engine.is_running() && self.restarting.is_none() {
                                 if down {
@@ -286,9 +313,11 @@ impl App {
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
                             }
+                            if let Some(text) = run.take_message() {
+                                self.shell.show_notice(ENGINE_CHANGE, &text);
+                            }
                         }
                     }
-                    ctx.request_repaint_after(LIVENESS_EVERY);
                 }
                 if let Some((what, mut tickets)) = self.shell.take_relaunch() {
                     let refused = match (what, &self.wire) {
@@ -340,6 +369,8 @@ fn single_instance(
 
 /// The title of the notice about programs that may still run.
 const LEFT_RUNNING: &str = "Some helper programs are still running";
+/// The title of what the front door tells the user.
+const ENGINE_CHANGE: &str = "A change to the engine";
 /// Title and text of the notice about a preferences file that could not be read.
 const PREFS_SET_ASIDE: (&str, &str) = (
     "Your interface choices were reset",
@@ -363,6 +394,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
     });
     if let Some(package) = &launch.package {
         // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
+        old_data::take_over(&launch.user_data)?;
         let today = packaged::day(std::time::SystemTime::now());
         packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
         package.check_once(&launch.user_data)?;
@@ -417,6 +449,22 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
     }
 }
 
+/// Looks after the engine and wakes the window when there is something to see, so that a window at
+/// rest is not drawn for it.
+fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
+    while !ending.load(Ordering::SeqCst) {
+        std::thread::sleep(LIVENESS_EVERY);
+        let news = run.try_lock().is_ok_and(|mut r| {
+            let up = engine.is_running();
+            // Only the running shell takes what there is to tell: any other screen stays at rest.
+            r.is_down() == up || up && r.has_news()
+        });
+        if news {
+            engine.wake();
+        }
+    }
+}
+
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
 /// the engine side, its health wait under way.
 fn start_engine(
@@ -431,6 +479,9 @@ fn start_engine(
             w.settle(wait_ready);
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             std::thread::spawn(move || observe(&run, &ending));
+            let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
+            let engine = w.engine.clone();
+            std::thread::spawn(move || watch(&run, &engine, &ending));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -452,6 +503,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--check-install") {
         return check_install();
     }
+    lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
     let software_gl = std::env::current_exe()
@@ -476,6 +528,12 @@ fn main() -> eframe::Result {
         Err(_) => None,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
+    let old = web::Engine::default();
+    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
+        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
+        let without = if creator { &[] } else { web::CREATOR };
+        (Arc::clone(&old), without)
+    });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {
@@ -505,31 +563,21 @@ fn main() -> eframe::Result {
             }))
     };
     let relaunch = RelaunchCell::default();
-    let mut app = App {
+    let app = App {
+        old,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
         make_shell: Box::new(make_shell),
         wire: None,
         failed,
+        typed: Vec::new(),
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
         prefs_set_aside,
         restarting: None,
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
-            .with_decorations(false)
-            .with_inner_size(START_SIZE)
-            .with_min_inner_size(MIN_SIZE),
-        ..Default::default()
-    };
-    let r = eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
-        let _ = ctx_cell.set(ui.ctx().clone());
-        app.frame(ui);
-    });
+    let r = show(app, ctx_cell, offers_old);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -544,6 +592,39 @@ fn main() -> eframe::Result {
         software_gl::no_window(&e.to_string());
     }
     r
+}
+
+/// Opens the window and draws `app` in it until it closes.
+fn show(
+    mut app: App,
+    ctx_cell: Arc<OnceLock<egui::Context>>,
+    offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(WINDOW_TITLE)
+            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+            .with_decorations(false)
+            .with_inner_size(START_SIZE)
+            .with_min_inner_size(MIN_SIZE),
+        ..Default::default()
+    };
+    web::run(
+        WINDOW_TITLE,
+        options,
+        Box::new(move |cc| {
+            let _ = ctx_cell.set(cc.egui_ctx.clone());
+            #[cfg(target_os = "linux")]
+            web::keep_errors_apart(cc);
+            Ok(Box::new(web::Window::new(
+                &cc.egui_ctx,
+                offers_old,
+                move |ui| {
+                    app.frame(ui);
+                },
+            )))
+        }),
+    )
 }
 
 #[cfg(test)]

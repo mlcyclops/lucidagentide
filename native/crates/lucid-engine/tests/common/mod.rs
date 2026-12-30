@@ -203,6 +203,14 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const last = process.env.LUCID_DATA_ROOT + "/last-pid";
 const beside = existsSync(last) && alive(Number(readFileSync(last, "utf8")));
 writeFileSync(last, String(process.pid));
+// An engine of a release that knows no owners takes no locks.
+let owns = null;
+if (!process.env.TEST_NO_LOCKS) {
+  const owners = await import(process.argv.at(-1) + "/engine_owners.ts");
+  owners.takeOwners(line.owners, owners.readOwnerTable(process.argv.at(-1) + "/.."));
+  await owners.takeGroups(process.env.LUCID_DATA_ROOT, line.publicPort, 5000);
+  owns = owners.takenGroups();
+}
 const watch = parentWatchConfig(process.env, process.pid);
 const timer = setInterval(() => {
   if (parentAlive(watch.pid, (pid) => process.kill(pid, 0))) return;
@@ -223,8 +231,9 @@ Bun.serve({ unix: engineSocket, fetch(req) {
   if (req.headers.get("host") !== "127.0.0.1:" + publicPort) return new Response("forbidden", { status: 403 });
   const path = new URL(req.url).pathname;
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE,
-    proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
+    owns, proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
   if (path === "/die") process.exit(7);
+  if (path === "/say") { console.error("a line of its own\n[front-door] the TypeScript engine z"); return Response.json({}); }
   if (path === "/count") { // Every request that arrives is written down before it is answered.
     appendFileSync(process.env.LUCID_DATA_ROOT + "/arrived", new URL(req.url).search + "\n");
     return Bun.sleep(5).then(() => Response.json({ pid: process.pid }));
@@ -461,12 +470,23 @@ pub(crate) struct Door {
 }
 
 pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits) -> Door {
+    door_with(engine, owners, limits, |door| door).await
+}
+
+/// A front door in this process, made ready by `ready`.
+pub(crate) async fn door_with(
+    engine: EngineState,
+    owners: OwnerTable,
+    limits: Limits,
+    ready: impl FnOnce(FrontDoor) -> FrontDoor,
+) -> Door {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (engine, state) = watch::channel(engine);
-    tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
+    let (_, owners) = watch::channel(owners);
+    tokio::spawn(ready(FrontDoor::new(addr.port(), state, owners, limits)).serve(listener));
     Door {
         addr,
         host: addr.to_string(),
@@ -517,6 +537,17 @@ pub(crate) fn api_routes() -> Vec<String> {
     walk(&repo().join("desktop"), &mut out);
     out.into_iter().collect()
 }
+
+/// Signs `input.text` with the Ed25519 test key of `desktop/fixtures/skill_manifest_v1.json` and gives the signature
+/// and that key as a list of trusted keys.
+pub(crate) const SIGN: &str = r#"
+const { createPrivateKey, sign } = require("node:crypto");
+const { text } = await Bun.stdin.json();
+const [key] = (await Bun.file("desktop/fixtures/skill_manifest_v1.json").json()).examples;
+const secret = createPrivateKey({ key: Buffer.from(key.privateKeyPkcs8, "base64"), type: "pkcs8", format: "der" });
+console.log(JSON.stringify({ signature: sign(null, Buffer.from(text), secret).toString("base64"),
+  keys: JSON.stringify([{ id: key.keyId, spki: key.publicKeySpki }]) }));
+"#;
 
 /// Runs `script` in bun with `input` as JSON on its standard input and gives the JSON it prints.
 pub(crate) fn bun(script: &str, input: &serde_json::Value) -> serde_json::Value {

@@ -14,6 +14,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createSocket } from "node:dgram";
 import { connect as tcpConnect, createServer as createTcpServer, type Server as TcpServer } from "node:net";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer as createHttpServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import {
   buildRefusal,
@@ -22,6 +25,7 @@ import {
   egressBlockAudit,
   EgressProxy,
   ensureEgressProxy,
+  holdDenied,
   hostFromAbsoluteUri,
   normalizeHost,
   parseDnsQuestion,
@@ -29,6 +33,8 @@ import {
   type DecideFn,
   type ProxyEvent,
 } from "./egress_proxy.ts";
+import { deniedAddresses, egressDecide } from "../../desktop/egress_policy.ts";
+import type { ManagedEgressPolicy } from "../../desktop/managed_config.ts";
 
 // ── the decision keystone (pure, injected brain) ───────────────────────────────────────────────────
 
@@ -75,6 +81,26 @@ test("defaultDecide reuses the real egress brain and always returns a well-forme
   const d = decideEgress("localhost", defaultDecide);
   expect(["allow", "deny"]).toContain(d.action);
   expect(d.host).toBe("localhost");
+});
+
+// P-POLICY.4 (ADR-0843): the proxy with its default decision, in a child process whose home is an empty temp folder.
+test("the default decision follows the network target rules", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-egress-proxy-"));
+  try {
+    writeFileSync(join(home, "managed.json"), "{}");
+    const deny = [
+      "2001:db8::1", "[2001:db8::1]:443", "[::]:80", "[::ffff:203.0.113.9]:443", "::ffff:203.0.113.9", "203.0.113.9:443",
+      "example.de.", "example.de..", "example.xn--p1ai", "169.254.169.254:80", "metadata.google.internal.", "[fd00:ec2::254]:80",
+      // the name asked for is the name decided on: a target with URL syntax in it is not a host
+      "example.com#.example.de", "example.com?.example.de", "example.de@example.com",
+    ];
+    const allow = ["localhost:3000", "[::1]:3000", "[fd12::5]:443", "10.1.2.3:8080", "build01", "printer.local.", "example.com:443", "example.com."];
+    const code = `const { decideEgress } = await import(${JSON.stringify(join(import.meta.dir, "egress_proxy.ts"))});
+console.log("RESULT " + JSON.stringify(${JSON.stringify([...deny, ...allow])}.map((h) => [h, decideEgress(h).action])));`;
+    const r = Bun.spawnSync([process.execPath, "-e", code], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: join(home, "managed.json") } });
+    const line = r.stdout.toString().split("\n").find((l) => l.startsWith("RESULT ")) ?? "RESULT null";
+    expect(JSON.parse(line.slice(7))).toEqual([...deny.map((h) => [h, "deny"]), ...allow.map((h) => [h, "allow"])]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 // ── DNS wire format ────────────────────────────────────────────────────────────────────────────────
@@ -399,4 +425,282 @@ test("P-SANDBOX.21 (ADR-0826 amendment 2): lanes starting together share one pro
     holder.close(() => closed.resolve());
     await closed.promise;
   }
+});
+
+// ── the organization's denied addresses ──────────────────────────────────────────────────────────────
+
+/** The real egress brain over `managed`, as `defaultDecide` builds it, with the user's stores empty. */
+const orgBrain = (managed: ManagedEgressPolicy | undefined): DecideFn => (host) => {
+  const url = host.includes(":") ? `https://[${host}]/` : `https://${host}/`;
+  return holdDenied(egressDecide({ url, whitelist: null, egress: {}, managed }), managed);
+};
+
+/** A resolver that answers from `answers` in turn (the last one repeats) and records each name asked. */
+function fakeLookup(...answers: string[][]) {
+  const asked: string[] = [];
+  const lookup = async (host: string) => {
+    const addresses = answers[Math.min(asked.push(host), answers.length) - 1] ?? [];
+    return addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  };
+  return { asked, lookup };
+}
+
+test("deniedAddresses: every spelling of an address or a block is covered, names add no address rule, anything else is unreadable", () => {
+  const rule = (...deniedHosts: string[]) => {
+    const denies = deniedAddresses({ deniedHosts });
+    if (!denies) throw new Error(`no address rule for ${deniedHosts.join()}: ${denies}`);
+    return denies;
+  };
+  for (const entry of ["10.0.0.28", " 10.0.0.28 ", ".10.0.0.28", "10.0.0.28.", "10.0.0.28:443", "https://10.0.0.28/x", "ws://10.0.0.28", "10.28", "0x0a00001c", "::ffff:10.0.0.28", "[::ffff:a00:1c]:443"]) {
+    const denies = rule("evil.example", entry);
+    for (const address of ["10.0.0.28", "::ffff:10.0.0.28", "64:ff9b::a00:1c"]) expect([entry, address, denies(address)]).toEqual([entry, address, true]);
+    expect([entry, denies("10.0.0.29")]).toEqual([entry, false]);
+  }
+  for (const entry of ["fd00::1", "[fd00::1]:443"]) {
+    expect([rule(entry)("fd00::1"), rule(entry)("fd00::1%eth0"), rule(entry)("fd00::2")]).toEqual([true, true, false]);
+  }
+  const table: [string, string[], string[]][] = [
+    ["10.0.0.0/8", ["10.0.0.28", "10.255.255.255", "::ffff:10.0.0.28", "64:ff9b::a00:1c"], ["11.0.0.1", "::ffff:11.0.0.1", "fd00::1"]],
+    ["10.9.9.9/8", ["10.0.0.28"], ["11.0.0.1"]],
+    ["169.254.0.0/16", ["169.254.169.254"], ["169.253.0.1"]],
+    ["0.0.0.0/0", ["93.184.215.14", "::ffff:5db8:d70e", "64:ff9b::5db8:d70e"], ["fd00::1", "2606:2800::1"]],
+    ["fd00::/8", ["fd00::1", "fdff::1"], ["fe80::1", "10.0.0.28"]],
+    ["https://10.0.0.0/8", ["10.0.0.0"], ["10.0.0.1"]],
+  ];
+  for (const [entry, inside, outside] of table) {
+    for (const a of inside) expect([entry, a, rule(entry)(a)]).toEqual([entry, a, true]);
+    for (const a of outside) expect([entry, a, rule(entry)(a)]).toEqual([entry, a, false]);
+  }
+  expect(rule("10.0.0.28")("nonsense")).toBe(true); // text that is not an address counts as denied
+  // with any address or block denied, so are the unspecified addresses: dialing them reaches this machine
+  for (const entry of ["10.0.0.28", "11.0.0.0/8", "fd00::1"]) {
+    for (const address of ["0.0.0.0", "::", "::ffff:0.0.0.0", "::ffff:0:0", "64:ff9b::", "0:0:0:0:0:0:0:0", "0:0:0:0:0:ffff:0:0", "64:ff9b:0:0:0:0:0:0"]) {
+      expect([entry, address, rule(entry)(address)]).toEqual([entry, address, true]);
+    }
+  }
+  // only `scheme://` at the start makes an entry a URL: a `://` further on leaves it the name before the path
+  expect(deniedAddresses({ deniedHosts: ["example.com/login?next=https://foo.test/"] })).toBeUndefined();
+  for (const name of ["evil.example://x", "localhost://x"]) expect([name, deniedAddresses({ deniedHosts: [name] })]).toEqual([name, undefined]);
+  expect(rule("example.com/login?next=https://foo.test/", "10.0.0.28")("10.0.0.28")).toBe(true);
+
+  for (const managed of [undefined, {}, { deniedHosts: [] }, { deniedHosts: ["evil.example", "*.example.com", ".example.org", "build01:443", "https://example.com/x", "example.com/path"] }]) {
+    expect(deniedAddresses(managed)).toBeUndefined();
+  }
+  for (const entry of ["10.0.0.0/33", "10.0.0.0/", "10/8", "10.0.0.0/255.0.0.0", "10.0.0.*", "fd00::/129", "ftp://10.0.0.28", "foo bar", "*"]) {
+    expect([entry, deniedAddresses({ deniedHosts: ["10.0.0.28", entry] })]).toEqual([entry, null]);
+  }
+  expect(deniedAddresses({ deniedHosts: "10.0.0.28" as unknown as string[] })).toBeNull();
+});
+
+test("CONNECT and plain HTTP: a name that resolves into a denied block is refused with 403 and never dialed", async () => {
+  const dest = await countingListener();
+  const { asked, lookup } = fakeLookup(["127.0.0.1"]);
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["127.0.0.0/8"] }), lookup });
+  const ep = await proxy.start();
+  const bodies: string[] = [];
+  for (const req of [`CONNECT listed.test:${dest.port} HTTP/1.1\r\n\r\n`, `GET http://listed.test:${dest.port}/ HTTP/1.1\r\n\r\n`]) {
+    const resp = await exchange(ep.httpPort, req);
+    expect(resp).toStartWith("HTTP/1.1 403 Forbidden");
+    bodies.push(resp);
+  }
+  expect(bodies[0]).toBe(bodies[1]!);
+  expect(bodies[0]).not.toContain("127.0.0.1");
+  await dest.sentinel();
+  expect(dest.dials()).toBe(1); // only our own sentinel
+  expect(asked).toEqual(["listed.test", "listed.test"]);
+  const deny: ProxyEvent = { channel: "connect", decision: { action: "deny", host: "listed.test", reason: "prompt-not-auto-allowed", via: "host" } };
+  expect(proxy.events).toEqual([deny, deny]);
+});
+
+test("one denied address among the resolved ones refuses the whole request", async () => {
+  const { lookup } = fakeLookup(["93.184.215.14", "10.0.0.28"]);
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup });
+  const ep = await proxy.start();
+  expect(await exchange(ep.httpPort, "CONNECT listed.test:443 HTTP/1.1\r\n\r\n")).toStartWith("HTTP/1.1 403 Forbidden");
+});
+
+test("an address literal inside a denied block is refused without a lookup", async () => {
+  const { asked, lookup } = fakeLookup(["93.184.215.14"]);
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup });
+  const ep = await proxy.start();
+  for (const host of ["10.0.0.28", "[::ffff:a00:1c]"]) {
+    expect(await exchange(ep.httpPort, `CONNECT ${host}:443 HTTP/1.1\r\n\r\n`)).toStartWith("HTTP/1.1 403 Forbidden");
+    expect(await exchange(ep.httpPort, `GET http://${host}/ HTTP/1.1\r\n\r\n`)).toStartWith("HTTP/1.1 403 Forbidden");
+  }
+  expect(asked).toEqual([]);
+  expect(proxy.events.map((e) => e.decision.reason)).toEqual(Array(4).fill("prompt-not-auto-allowed"));
+});
+
+/** Open a CONNECT through the proxy and collect bytes until the destination's greeting arrives. */
+function tunnelled(port: number, target: string): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const s = tcpConnect({ host: "127.0.0.1", port }, () => s.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`));
+  let buf = "";
+  s.on("data", (d) => { buf += d.toString("latin1"); if (buf.includes("UPSTREAM_HELLO")) s.destroy(); });
+  s.once("close", () => resolve(buf));
+  s.once("error", reject);
+  return promise;
+}
+
+test("an allowed name is dialed at the addresses that were checked, resolved once", async () => {
+  const dest = createTcpServer((sock) => sock.end("UPSTREAM_HELLO"));
+  servers.push(dest);
+  const port = await listen(dest);
+  const { asked, lookup } = fakeLookup(["127.0.0.1"], ["10.0.0.28"]);
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup });
+  const ep = await proxy.start();
+  const got = await tunnelled(ep.httpPort, `listed.test:${port}`);
+  expect(got).toContain("200 Connection Established");
+  expect(got).toContain("UPSTREAM_HELLO");
+  expect(asked).toEqual(["listed.test"]);
+  expect(proxy.events).toEqual([{ channel: "connect", decision: { action: "allow", host: "listed.test", reason: "allowed", via: "allow-all" } }]);
+  // plain HTTP, and a first address that refuses the dial: the next checked one answers
+  const srv = createHttpServer((_req, res) => res.end("PLAIN_HELLO"));
+  const httpPort = await listen(srv);
+  const second = fakeLookup(["127.0.0.2", "127.0.0.1"]);
+  await proxy.stop();
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup: second.lookup });
+  const ep2 = await proxy.start();
+  expect(await exchange(ep2.httpPort, `GET http://listed.test:${httpPort}/ HTTP/1.1\r\n\r\n`)).toContain("PLAIN_HELLO");
+  expect(await tunnelled(ep2.httpPort, `listed.test:${port}`)).toContain("UPSTREAM_HELLO");
+  expect(second.asked).toEqual(["listed.test", "listed.test"]);
+  srv.close();
+});
+
+test("with a denied list loaded, a name that does not resolve is refused as lookup-failed", async () => {
+  const lookups = [() => Promise.reject(new Error("ENOTFOUND")), () => Promise.resolve([])];
+  for (const lookup of lookups) {
+    proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup });
+    const ep = await proxy.start();
+    expect(await exchange(ep.httpPort, "CONNECT listed.test:443 HTTP/1.1\r\n\r\n")).toStartWith("HTTP/1.1 403 Forbidden");
+    expect(proxy.events).toEqual([{ channel: "connect", decision: { action: "deny", host: "listed.test", reason: "lookup-failed", via: "fail-closed" } }]);
+    await proxy.stop();
+    proxy = null;
+  }
+});
+
+test("a client that leaves, or a stopped proxy, during the lookup: nothing is dialed", async () => {
+  const dest = await countingListener();
+  const requests = [`CONNECT listed.test:${dest.port}`, `GET http://listed.test:${dest.port}/`];
+  for (const request of requests) for (const leave of ["client", "proxy"] as const) {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<{ address: string; family: number }[]>();
+    proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/8"] }), lookup: () => { asked.resolve(); return answer.promise; } });
+    const ep = await proxy.start();
+    const closed = Promise.withResolvers<void>();
+    const s = tcpConnect({ host: "127.0.0.1", port: ep.httpPort }, () => s.write(`${request} HTTP/1.1\r\n\r\n`));
+    s.on("error", () => {});
+    s.on("data", () => {});
+    s.once("close", () => closed.resolve());
+    await asked.promise;
+    if (leave === "client") s.end(); else await proxy.stop();
+    await closed.promise; // the proxy's side of the connection is gone too
+    answer.resolve([{ address: "127.0.0.1", family: 4 }]);
+    await answer.promise;
+    await proxy.stop();
+    proxy = null;
+  }
+  await dest.sentinel();
+  expect(dest.dials()).toBe(1); // only our own sentinel
+});
+
+test("a denied list that cannot be read refuses every name, with no lookup and no upstream query", async () => {
+  let upstreamHits = 0;
+  const upstream = createSocket("udp4");
+  await new Promise<void>((r) => upstream.bind(0, "127.0.0.1", () => r()));
+  upstream.on("message", () => { upstreamHits++; });
+  const { asked, lookup } = fakeLookup(["93.184.215.14"]);
+  proxy = new EgressProxy({ decide: orgBrain({ deniedHosts: ["10.0.0.0/33"] }), lookup, upstream: { host: "127.0.0.1", port: upstream.address().port } });
+  const ep = await proxy.start();
+  expect(await exchange(ep.httpPort, "CONNECT listed.test:443 HTTP/1.1\r\n\r\n")).toStartWith("HTTP/1.1 403 Forbidden");
+  expect((await udpRoundTrip(ep.dnsPort, dnsQuery("listed.test")))[3]! & 0x0f).toBe(5);
+  expect(asked).toEqual([]);
+  expect(upstreamHits).toBe(0);
+  upstream.close();
+});
+
+/** A record for `dnsAnswer`; the owner is a pointer to the question's name. */
+const record = (type: number, rdata: number[]) => [0xc0, 0x0c, 0, type, 0, 1, 0, 0, 0, 60, 0, rdata.length, ...rdata];
+const a = (...octets: number[]) => record(1, octets);
+const aaaa = (...groups: number[]) => record(28, groups.flatMap((g) => [g >> 8, g & 0xff]));
+/** `query` answered with `answers`, then `authority` records. */
+function dnsAnswer(query: Uint8Array, answers: number[][], { rcode = 0, authority = [] as number[][] } = {}): Uint8Array {
+  return Uint8Array.from([query[0]!, query[1]!, 0x81, 0x80 | rcode, 0, 1, 0, answers.length, 0, authority.length, 0, 0, ...query.subarray(12), ...answers.flat(), ...authority.flat()]);
+}
+
+/** What the child receives for one A query of `listed.test` when the upstream answers with `build`. */
+async function relayed(managed: ManagedEgressPolicy | undefined, build: (query: Uint8Array) => Uint8Array) {
+  const upstream = createSocket("udp4");
+  await new Promise<void>((r) => upstream.bind(0, "127.0.0.1", () => r()));
+  let sent: Uint8Array = new Uint8Array();
+  upstream.on("message", (query, rinfo) => { sent = build(query); upstream.send(sent, rinfo.port, rinfo.address); });
+  const { asked, lookup } = fakeLookup(["93.184.215.14"]);
+  const p = new EgressProxy({ decide: orgBrain(managed), lookup, upstream: { host: "127.0.0.1", port: upstream.address().port } });
+  try {
+    const ep = await p.start();
+    const reply = Uint8Array.from(await udpRoundTrip(ep.dnsPort, dnsQuery("listed.test")));
+    return { reply, sent: Uint8Array.from(sent), asked, events: p.events };
+  } finally {
+    await p.stop();
+    upstream.close();
+  }
+}
+
+test("DNS: with no address denied the answer is relayed byte for byte", async () => {
+  for (const managed of [undefined, { deniedHosts: ["evil.example"] }]) {
+    const junk = (q: Uint8Array) => Uint8Array.from([q[0]!, q[1]!, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 0xde, 0xad, 0xbe, 0xef]);
+    const { reply, sent, asked } = await relayed(managed, junk);
+    expect(reply).toEqual(sent);
+    expect(asked).toEqual([]);
+  }
+});
+
+test("DNS: denied records are left out of the answer", async () => {
+  const managed: ManagedEgressPolicy = { deniedHosts: ["10.0.0.0/8"] };
+  const question = dnsQuery("listed.test").subarray(12);
+  /** header counts and the bytes after the question */
+  const shape = (r: Uint8Array) => ({ rcode: r[3]! & 0x0f, answers: r[7], authority: r[9], additional: r[11], records: [...r.subarray(12 + question.length)] });
+  const answer = (answers: number[][], o?: { rcode?: number; authority?: number[][] }) => (q: Uint8Array) => dnsAnswer(q, answers, o);
+  const none = { rcode: 0, answers: 0, authority: 0, additional: 0, records: [] };
+
+  const mixed = await relayed(managed, answer([a(93, 184, 215, 14), a(10, 0, 0, 28)]));
+  expect(shape(mixed.reply)).toEqual({ ...none, answers: 1, records: a(93, 184, 215, 14) });
+  expect(mixed.events).toEqual([{ channel: "dns", decision: { action: "allow", host: "listed.test", reason: "allowed", via: "allow-all" } }]);
+  expect(shape((await relayed(managed, answer([a(10, 0, 0, 28)]))).reply)).toEqual(none);
+  const fd = aaaa(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+  expect(shape((await relayed(managed, answer([aaaa(0, 0, 0, 0, 0, 0xffff, 0x0a00, 0x001c), fd]))).reply)).toEqual({ ...none, answers: 1, records: fd });
+  // HTTPS and SVCB records carry address hints, so they are left out too
+  expect(shape((await relayed(managed, answer([record(65, [0, 1, 0]), record(64, [0, 1, 0]), a(93, 184, 215, 14)]))).reply))
+    .toEqual({ ...none, answers: 1, records: a(93, 184, 215, 14) });
+  // a CNAME chain ending in a denied address
+  expect(shape((await relayed(managed, answer([record(5, [3, 99, 100, 110, 0]), a(10, 0, 0, 28)]))).reply)).toEqual(none);
+  // nothing to leave out: the answers as they came, the other sections dropped; the code is kept
+  const soa = record(6, [0, 0]);
+  const clean = await relayed(managed, answer([a(93, 184, 215, 14)], { authority: [soa] }));
+  expect(shape(clean.reply)).toEqual({ ...none, answers: 1, records: a(93, 184, 215, 14) });
+  expect(shape((await relayed(managed, answer([], { rcode: 3, authority: [soa] }))).reply)).toEqual({ ...none, rcode: 3 });
+  // an answer that cannot be read is REFUSED
+  const cut = await relayed(managed, (q) => dnsAnswer(q, [a(93, 184, 215, 14)]).slice(0, -2));
+  expect(cut.reply[3]! & 0x0f).toBe(5);
+  expect(cut.reply[7]).toBe(0);
+  const short = await relayed(managed, answer([record(1, [10, 0, 0])]));
+  expect(short.reply[3]! & 0x0f).toBe(5);
+});
+
+test("with any address denied, the unspecified addresses are refused as literals and as resolved addresses, also under Allow all", async () => {
+  const managed: ManagedEgressPolicy = { deniedHosts: ["10.0.0.0/8"] };
+  const { lookup } = fakeLookup(["0.0.0.0"], ["::"]);
+  proxy = new EgressProxy({ decide: orgBrain(managed), lookup });
+  const ep = await proxy.start();
+  for (const request of ["CONNECT [::]:443", "CONNECT [::ffff:0:0]:443", "CONNECT [64:ff9b::]:443", "CONNECT 0.0.0.0:443", "GET http://[::]/", "GET http://[::ffff:0.0.0.0]/", "GET http://0.0.0.0/", "CONNECT listed.test:443", "GET http://listed.test/"]) {
+    const resp = await exchange(ep.httpPort, `${request} HTTP/1.1\r\n\r\n`);
+    expect([request, resp.split("\r\n")[0]]).toEqual([request, "HTTP/1.1 403 Forbidden"]);
+    expect(proxy.events.at(-1)?.decision).toMatchObject({ action: "deny", reason: "prompt-not-auto-allowed" });
+  }
+  const zeroes = [a(0, 0, 0, 0), ...[[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0xffff, 0, 0], [0x64, 0xff9b, 0, 0, 0, 0, 0, 0]].map((g) => aaaa(...g))];
+  const answered = await relayed(managed, (q) => dnsAnswer(q, zeroes));
+  expect([answered.reply[3]! & 0x0f, answered.reply[7]]).toEqual([0, 0]);
+  // names only: no address rule, so the answer passes through
+  const named = await relayed({ deniedHosts: ["evil.example"] }, (q) => dnsAnswer(q, zeroes));
+  expect(named.reply).toEqual(named.sent);
 });

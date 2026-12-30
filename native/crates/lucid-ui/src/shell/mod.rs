@@ -9,23 +9,24 @@
 
 mod frame;
 mod inspector;
+mod memory;
 mod mounts;
 mod nav;
 mod omp_needed;
 mod paint;
-mod places;
-mod rail;
+pub(crate) mod places;
+pub(crate) mod rail;
+mod saved_theme;
 mod search;
 mod security;
 mod sidebar;
 pub(crate) mod signals;
 mod statusbar;
 mod titlebar;
-mod windows;
+pub(crate) mod windows;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
-pub use titlebar::bare_titlebar;
 
 use egui::accesskit::Role;
 use egui::{
@@ -38,6 +39,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
 use self::frame::ZOOM_STEP;
 use self::paint::color;
 use self::places::{Form, form};
+use self::saved_theme::{SavedTheme, THEME_KEY};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::providers::ModelsRefreshed;
@@ -45,6 +47,7 @@ use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, PressArea, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
+use crate::old_window::{self, OldPage, Place};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -162,6 +165,7 @@ pub struct Shell {
     areas: Vec<Box<dyn Area>>,
     theme: &'static ThemeDef,
     applied: Option<&'static str>,
+    saved_theme: SavedTheme,
     toasts: ToastStack,
     requests: Requests,
     engine: Box<dyn Engine>,
@@ -176,6 +180,12 @@ pub struct Shell {
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
     opener: Option<Id>,
+    /// Typed before the message box could take it, oldest first.
+    ahead: Vec<egui::Event>,
+    /// When the user last typed.
+    typed_at: Option<f64>,
+    /// A text field of an area had the focus and the user has not left it ([`Shell::field_keeps_typing`]).
+    in_field: bool,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     omp_needed: omp_needed::OmpNeeded,
@@ -189,9 +199,43 @@ pub struct Shell {
     zoom_shown: bool,
     /// Where the model chip is, for what hangs from it.
     model_chip: Option<Rect>,
+    /// The old window, while a place that is not ported is open.
+    old: Option<OldPage>,
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+}
+
+/// How long after a key the user still counts as typing.
+const TYPING_S: f64 = 3.0;
+
+/// Text, a paste, or a key without Ctrl, Alt or Cmd that is not for the window.
+fn is_typing(e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+        egui::Event::Key { key, modifiers, .. } => {
+            let combined = modifiers.ctrl || modifiers.alt || modifiers.command;
+            !combined && !matches!(key, egui::Key::Escape | egui::Key::Tab)
+        }
+        _ => false,
+    }
+}
+
+/// Enter, with or without Shift, down or up.
+fn is_enter(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            ..
+        }
+    )
+}
+
+/// A text field other than the message box has the focus.
+fn other_field(ui: &Ui) -> bool {
+    ui.ctx().text_edit_focused()
+        && ui.memory(egui::Memory::focused) != Some(areas::chat::message_box())
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -228,6 +272,7 @@ impl Shell {
             areas: AreaId::ALL.into_iter().map(areas::create).collect(),
             theme: theme::resolve_theme(None, Scheme::Dark),
             applied: None,
+            saved_theme: SavedTheme::default(),
             toasts: ToastStack::default(),
             requests: Requests::default(),
             engine,
@@ -238,6 +283,9 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ahead: Vec::new(),
+            typed_at: None,
+            in_field: false,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             omp_needed: omp_needed::OmpNeeded::default(),
@@ -247,6 +295,7 @@ impl Shell {
             bar_end_w: 260.0,
             zoom_shown: false,
             model_chip: None,
+            old: None,
             focus_layer: None,
         }
     }
@@ -274,7 +323,10 @@ impl Shell {
 
     /// The same shell keeping UI preferences in `prefs` (the default keeps them in memory).
     #[must_use]
-    pub fn with_prefs(self, prefs: Box<dyn UiPrefs>) -> Self {
+    pub fn with_prefs(mut self, prefs: Box<dyn UiPrefs>) -> Self {
+        if let Some(id) = prefs.get(THEME_KEY) {
+            self.set_theme(&id);
+        }
         Self { prefs, ..self }
     }
 
@@ -345,6 +397,17 @@ impl Shell {
         self.theme = theme::resolve_theme(Some(id), Scheme::Dark);
     }
 
+    /// [`Shell::set_theme`], kept for the next launch's first frame; `""` drops the copy.
+    fn keep_theme(&mut self, id: &str) {
+        self.set_theme(id);
+        // Best effort: without the copy the engine's answer still paints it.
+        let _ = if id.is_empty() {
+            self.prefs.remove(THEME_KEY)
+        } else {
+            self.prefs.set(THEME_KEY, id)
+        };
+    }
+
     /// Where an embedded web view may sit this frame: the main area's rect, or `None` while egui
     /// draws over it (an overlay is open) and the view must hide (ADR-R002).
     pub fn main_rect(&self) -> Option<Rect> {
@@ -355,8 +418,39 @@ impl Shell {
         theme::palette(self.theme.id).unwrap_or_else(theme::lucid_dark)
     }
 
+    /// Opens the old window for an area that is not ported. `false`: the area opens here.
+    fn instead(&self, id: AreaId) -> bool {
+        let place = old_window::of_area(id).filter(|_| self.requests.has_old_window());
+        let opens = place.is_some();
+        if let Some(place) = place {
+            self.requests.raise(ShellEvent::of(place));
+        }
+        opens
+    }
+
+    /// Shows `place` in the old window, over everything under the title bar.
+    fn open_old(&mut self, ctx: &egui::Context, place: Place) {
+        // A dialog would lie over the page, and hide it.
+        self.nav = self.nav.back();
+        if let Some(old) = &mut self.old {
+            old.go(place);
+        } else {
+            self.old = OldPage::open(ctx, place);
+            if self.old.is_none() {
+                self.toasts.push(ToastOpts::new(
+                    "The engine is not ready",
+                    "Try again in a moment.",
+                ));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
     fn open_area(&mut self, ctx: &egui::Context, id: AreaId) {
+        if self.instead(id) {
+            return;
+        }
         match id {
             // Ask Lucid docks or floats over whatever is open; it never replaces it.
             AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
@@ -369,6 +463,9 @@ impl Shell {
 
     /// Shows `id` in its place.
     fn show_area(&mut self, id: AreaId) {
+        if self.instead(id) {
+            return;
+        }
         match id {
             AreaId::AskLucid => self.floating = Some(id),
             _ if form(id) == Form::Sidebar => {
@@ -384,7 +481,9 @@ impl Shell {
         }
     }
 
-    fn shortcuts(&mut self, ui: &Ui) {
+    /// The float one of them opened or closed.
+    fn shortcuts(&mut self, ui: &Ui) -> Option<AreaId> {
+        let mut floated = None;
         for s in SHORTCUTS {
             if !ui.ctx().input_mut(|i| i.consume_shortcut(&s.keys)) {
                 continue;
@@ -392,6 +491,7 @@ impl Shell {
             let zoom = match s.action {
                 ShortcutAction::ToggleFloat(id) => {
                     self.floating = (self.floating != Some(id)).then_some(id);
+                    floated = Some(id);
                     continue;
                 }
                 ShortcutAction::ZoomIn => self.frame.zoom() + ZOOM_STEP,
@@ -400,35 +500,181 @@ impl Shell {
             };
             self.frame.set_zoom(zoom, self.prefs.as_ref());
         }
+        floated
+    }
+
+    /// Hands over what was typed before the window showed ([`Shell::typed`]): the message box gets
+    /// it once the window knows what it shows first. An Enter among it sends nothing, since nobody
+    /// had a message box to look at.
+    pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
+        self.ahead
+            .extend(typed.into_iter().filter(|e| !is_enter(e)));
+    }
+
+    /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
+    pub fn typed(ui: &Ui) -> Vec<egui::Event> {
+        ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
+    }
+
+    /// Whether the typing of this frame still belongs to a text field of an area. egui also drops the
+    /// focus of a field that is disabled or no longer drawn, and that is not the user leaving it: he
+    /// does that with the press or release of a button, Escape, Tab, Enter, a screen reader's action or
+    /// the shortcut of a float (`floated`). The frame with that still counts.
+    fn field_keeps_typing(&mut self, ui: &Ui, floated: Option<AreaId>) -> bool {
+        let keeps = self.in_field || other_field(ui);
+        let leaves = floated.is_some()
+            || ui.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        // egui keeps the focus from the press to the release.
+                        egui::Event::PointerButton { .. }
+                            | egui::Event::AccessKitActionRequest(_)
+                            | egui::Event::Key {
+                                key: egui::Key::Escape | egui::Key::Tab | egui::Key::Enter,
+                                pressed: true,
+                                ..
+                            }
+                    )
+                })
+            });
+        self.in_field = keeps && !leaves;
+        keeps
+    }
+
+    /// Text typed while no control has the focus goes to the message box: at the start nobody has
+    /// clicked into it yet, and a dialog that closed leaves nothing focused.
+    fn typing(&mut self, ui: &Ui, floated: Option<AreaId>) {
+        let typed = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Text(t) | egui::Event::Paste(t) if !t.is_empty())
+                    || matches!(e, egui::Event::Ime(egui::ImeEvent::Commit(_)))
+            })
+        });
+        if typed {
+            self.typed_at = Some(ui.input(|i| i.time));
+        }
+        // The message box takes the keys whenever it has the focus. Else a field that had the focus keeps
+        // them, and nothing else gets them until the user left it.
+        if ui.memory(egui::Memory::focused) == Some(areas::chat::message_box()) {
+            self.in_field = false;
+        } else if self.field_keeps_typing(ui, floated) {
+            return;
+        }
+        // All of it, so that Backspace takes away what it was typed after. Enter never waits: it
+        // stays with what is on the screen.
+        let kept = |e: &mut egui::Event| is_typing(e) && !is_enter(e);
+        if self.mounts.about.is_open() {
+            // What's new opened by itself and has no text field: the box gets the typing once it closes.
+            // A request dialog above the popup keeps what is typed for it.
+            if !areas::vault::intake::request_open(ui.ctx()) {
+                ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            }
+            return;
+        }
+        if !typed && self.ahead.is_empty() {
+            return;
+        }
+        let covered = self.nav.overlay().is_some()
+            || self.floating.is_some()
+            || self.old.is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || form(self.nav.main()) == Form::Full
+            || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
+            || ui.memory(egui::Memory::top_modal_layer).is_some();
+        if covered {
+            return;
+        }
+        let field = areas::chat::message_box();
+        if self.ahead.is_empty() {
+            if ui.memory(egui::Memory::focused).is_none() {
+                ui.memory_mut(|m| m.request_focus(field));
+            }
+            return;
+        }
+        // A click into the box shows that the user sees it.
+        let seen = ui.memory(egui::Memory::focused) == Some(field);
+        if !self.mounts.knows_first() && !seen {
+            // A first-start question or a sign-in may still come up over the box. What is typed
+            // now comes after what waits.
+            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            return;
+        }
+        let mut events = std::mem::take(&mut self.ahead);
+        ui.memory_mut(|m| m.request_focus(field));
+        ui.input_mut(|i| {
+            // The text arrives in this frame: an Enter of the same frame was not typed under it.
+            i.events.retain(|e| !is_enter(e));
+            events.append(&mut i.events);
+            i.events = events;
+        });
+        ui.ctx().request_repaint();
+    }
+
+    /// The bar of a window that shows no shell yet (the splash, a failed start), in the saved
+    /// theme, which then also paints what the app draws under it.
+    pub fn bare_titlebar(&mut self, ui: &mut Ui) {
+        self.apply_theme(ui);
+        titlebar::bare_titlebar(ui, self.theme.id);
+    }
+
+    /// The theme, once it changed, and the frame's saved state.
+    fn apply_theme(&mut self, ui: &Ui) {
+        if self.applied != Some(self.theme.id) {
+            theme::apply(ui.ctx(), self.palette());
+            // The window has its own zoom keys, with the renderer's steps and range.
+            ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
+            self.applied = Some(self.theme.id);
+        }
+        self.requests.set_old_window(old_window::offered(ui.ctx()));
+        self.frame.load(self.prefs.as_ref());
+    }
+
+    /// What the frame and every area do each frame, shown or not: the reads of the chips, and each
+    /// area's own.
+    fn run_background(&mut self, ui: &Ui, palette: &'static Palette, time: f64) {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        if std::mem::take(&mut self.mounts.settings_landed) {
+            self.frame.settings_ready(time);
+        }
+        self.frame.poll(ui, &ctx);
+        let saved = self.saved_theme.poll(ui, &ctx);
+        for area in &mut self.areas {
+            area.background(&ctx);
+        }
+        if let Some(id) = saved
+            && id != self.prefs.get(THEME_KEY).unwrap_or_default()
+        {
+            self.keep_theme(&id);
+            ui.ctx().request_repaint();
+        }
+        // Also with another area in front: a turn that starts or ends there changes what is read how often.
+        if let Some(runs) = self.requests.turn() {
+            signals::set_turn(ui.ctx(), runs);
+        }
     }
 
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
         let palette = self.palette();
-        if self.applied != Some(self.theme.id) {
-            theme::apply(ui.ctx(), palette);
-            // The window has its own zoom keys, with the renderer's steps and range.
-            ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
-            self.applied = Some(self.theme.id);
-        }
-        self.frame.load(self.prefs.as_ref());
+        self.apply_theme(ui);
         let mut window = ui.max_rect();
         // Before a dialog that opens in this frame takes it.
         let focused = ui.memory(egui::Memory::focused);
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(ui.ctx(), palette, time);
-        self.shortcuts(ui);
-        {
-            let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                .with_prefs(self.prefs.as_ref())
-                .with_time(time);
-            self.frame.poll(ui, &ctx);
-            for area in &mut self.areas {
-                area.background(&ctx);
-            }
-        }
+        let floated = self.shortcuts(ui);
+        self.typing(ui, floated);
+        self.run_background(ui, palette, time);
 
+        // A tooltip of the bar would lie over the old window, and hide it.
+        if self.old.is_some() {
+            ui.style_mut().interaction.tooltip_delay = f32::INFINITY;
+        }
         // Under a dialog the bar is drawn last instead: the window has no other frame to move,
         // minimize or close it by.
         let bar_on_top = self.nav.overlay();
@@ -446,18 +692,11 @@ impl Shell {
         let whole = window;
         let mut escapes = self.escape_in_front(ui);
         self.reserve_ask_lucid(ui, palette, &mut window);
-        let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
-        let rect = if form(self.nav.main()) == Form::Full {
-            CentralPanel::default()
-                .frame(Frame::NONE.fill(color(palette, "bg-0")))
-                .show(ui, |ui| self.full_view(ui, palette))
-                .inner
-        } else {
-            let r = self.body(ui, palette, now_ms, &mut avoid);
-            surfaces.extend(regions(self.nav.main(), &r, titlebar));
-            r.main
-        };
+        // First, so that Esc in a dock does not reach what lies under it.
+        let docks = self.docks(ui, palette, window, time);
+        let mut avoid = docks.clone();
+        let rect = self.center(ui, palette, now_ms, titlebar, &mut avoid, &mut surfaces);
         if surfaces.is_empty() {
             surfaces.push(surface(self.nav.main().title(), "", rect));
         }
@@ -470,14 +709,19 @@ impl Shell {
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
-        // `liveDockEscapes`: Escape in the page is not the dock's.
-        if self.focus_layer.is_some_and(|l| l == LayerId::background()) {
+        if self.focus_behind_the_dock() {
             escapes.extend(ui.input_mut(take_escape));
         }
-        // In front first, as Ask Lucid reads them.
+        // In front first, as Ask Lucid reads them: a side panel lies over the dock.
+        let under = usize::from(form(self.nav.main()) == Form::Side);
+        let mut front = Vec::new();
         if let Some(dock) = self.dock_ui(ui, palette, window) {
+            front.push(dock);
             avoid.push(dock);
-            surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
+            surfaces.insert(under, surface(AreaId::Fleet.title(), "", dock));
+        }
+        for dock in docks {
+            surfaces.insert(0, surface("Session Share", "", dock));
         }
         ui.input_mut(|i| i.events.append(&mut escapes));
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
@@ -485,6 +729,7 @@ impl Shell {
         let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
             .then(|| ui.input_mut(take_escape));
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
+            front.push(rect);
             surfaces.insert(0, surface("Dialog", id.title(), rect));
         }
         if let Some(held) = held {
@@ -493,9 +738,17 @@ impl Shell {
         if let Some(over) = bar_on_top {
             self.titlebar_over(ui, palette, whole, over);
         }
-        avoid.extend(self.float_ui(ui, palette, whole));
+        let floats = self.float_ui(ui, palette, whole);
+        front.extend(&floats);
+        avoid.extend(floats);
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        // A picture sent to a phone holds the preview only (`phone`).
+        let all = self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx())
+            || ui.memory(|m| m.top_modal_layer().is_some());
+        areas::remote::phone::in_front(ui.ctx(), &front, all);
         if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
             titlebar::window_grip(ui, titlebar);
         }
@@ -513,6 +766,56 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// The docks of every area ([`Area::docks_ui`]).
+    fn docks(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        window: Rect,
+        time: f64,
+    ) -> Vec<Rect> {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        self.areas
+            .iter_mut()
+            .flat_map(|a| a.docks_ui(ui, window, &ctx))
+            .collect()
+    }
+
+    /// Under the title bar: the old window, a full view, or the conversation with what is around it.
+    fn center(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        now_ms: i64,
+        titlebar: Rect,
+        avoid: &mut Vec<Rect>,
+        surfaces: &mut Vec<Surface>,
+    ) -> Rect {
+        if self.old.is_some() {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(color(palette, "bg-0")))
+                .show(ui, |ui| self.old_page(ui, palette))
+                .inner
+        } else if form(self.nav.main()) == Form::Full {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(color(palette, "bg-0")))
+                .show(ui, |ui| self.full_view(ui, palette))
+                .inner
+        } else {
+            let r = self.body(ui, palette, now_ms, avoid);
+            surfaces.extend(regions(self.nav.main(), &r, titlebar));
+            r.main
+        }
+    }
+
+    /// `liveDockEscapes`: Escape in the page or in the side panel is not the dock's.
+    fn focus_behind_the_dock(&self) -> bool {
+        self.focus_layer
+            .is_some_and(|l| l == LayerId::background() || l == windows::side_layer())
     }
 
     /// One Escape closes one thing: what is in front is drawn last, so the key waits for it.
@@ -652,12 +955,12 @@ impl Shell {
             .response
             .rect;
         Regions {
-            main: side.unwrap_or(rect),
+            main: side.map_or(rect, |(_, content)| content),
             center: composer.into_iter().chain(recovery).fold(rect, Rect::union),
             rail,
             sidebar,
             inspector,
-            side,
+            side: side.map(|(panel, _)| panel),
             status,
         }
     }
@@ -668,7 +971,14 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let tour = (self.nav.main() == AreaId::Onboarding).then_some(AreaId::Onboarding);
-        self.mounts.whats_new(ui, &ctx, self.prompt.or(tour));
+        // Nor while the user types, in the message box or in a field of an area: the popup would
+        // take the keys.
+        let typing = self
+            .typed_at
+            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S)
+            || other_field(ui);
+        self.mounts
+            .whats_new(ui, &ctx, typing || self.prompt.or(tour).is_some());
         self.mounts.overlays(ui, &ctx, avoid);
         self.mounts.drive_recovery(ui, &ctx, now_ms);
     }
@@ -707,7 +1017,10 @@ impl Shell {
             && ui.memory(egui::Memory::top_modal_layer).is_none()
             && let Some(id) = self.opener.take()
         {
-            ui.memory_mut(|m| m.request_focus(id));
+            // Not while the typing still belongs to a field: the box would take the rest of it.
+            if !self.in_field {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         } else if self.opener.is_some() && self.nav.overlay().is_none() {
             ui.ctx().request_repaint();
         }
@@ -718,7 +1031,8 @@ impl Shell {
             self.toasts.push(t);
         }
         if let Some(id) = self.requests.take_theme() {
-            self.set_theme(&id);
+            self.saved_theme.settle();
+            self.keep_theme(&id);
         }
         for (t, d) in self.requests.take_dialogs() {
             self.dialogs.open(t, d);
@@ -738,7 +1052,11 @@ impl Shell {
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        self.toasts.show(ui.ctx(), palette);
+        // Over the old window a toast would hide the page. It waits for the way back; the page has its own.
+        // Nor must a toast end up in a picture sent to a phone (`.lucid-capturing`).
+        if self.old.is_none() && !areas::remote::phone::capturing(ui.ctx()) {
+            self.toasts.show(ui.ctx(), palette);
+        }
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
@@ -750,16 +1068,23 @@ impl Shell {
         for PressArea(id) in events.iter().filter_map(ShellEvent::get) {
             self.open_area(egui, *id);
         }
-        // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
+        // Opening the Editor closes Settings, the knowledge graph and the Agent Builder
+        // (`setIdeExclusivity`).
         if events
             .iter()
             .any(|e| matches!(e, ShellEvent::OpenInIde { .. }))
         {
             self.nav = self.nav.back();
-            if matches!(self.nav.main(), AreaId::KnowledgeFlat | AreaId::Kgw) {
+            if matches!(
+                self.nav.main(),
+                AreaId::KnowledgeFlat | AreaId::Kgw | AreaId::AgentBuilder
+            ) {
                 self.nav = self.nav.open(AreaId::Chat);
             }
             self.last_nav = self.nav;
+        }
+        if let Some(place) = events.iter().rev().find_map(|e| e.get::<Place>()) {
+            self.open_old(egui, place.clone());
         }
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())

@@ -5,12 +5,17 @@
 # Installs this folder for the current user: ~/.local/opt/lucid-agent-rust and one menu entry.
 # It touches nothing of an installed Lucid Agent. `./install.sh --remove` takes both away again, and the copy of the
 # engine that the app makes for agents that outlive it. Sessions and settings are kept.
+# It links ~/.local/bin/lucid to the terminal command only when there is no `lucid` yet.
 set -eu
 [ -n "${HOME:-}" ] || { echo "HOME is not set, so there is no place to install to." >&2; exit 1; }
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 dest=$HOME/.local/opt/lucid-agent-rust
 entry=$data/applications/lucid-agent-rust.desktop
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+cli=$dest/resources/repo/bin/lucid
+link=$HOME/.local/bin/lucid
+# Whether the link is the one this script made.
+ours() { [ -L "$link" ] && [ "$(readlink "$link")" = "$cli" ]; }
 
 # A running app still reads its folder.
 for exe in /proc/[0-9]*/exe; do
@@ -25,6 +30,7 @@ remove() {
 }
 if [ "${1:-}" = --remove ]; then
     remove "$dest" "$dest.new" "$entry" "${XDG_CONFIG_HOME:-$HOME/.config}/LucidAgentIDE-5329/lane-runtime"
+    ! ours || rm -f -- "$link"
     echo "Removed. Your sessions and settings are kept."
     exit 0
 fi
@@ -53,3 +59,13 @@ if command -v ldconfig >/dev/null && ! PATH=$PATH:/sbin:/usr/sbin ldconfig -p | 
     echo "The app also needs libxkbcommon-x11, which is not installed (Debian, Ubuntu: libxkbcommon-x11-0)." >&2
 fi
 echo "Installed in $dest. Start \"Lucid Agent (Rust)\" from the menu."
+# A `lucid` of the user, or of an installed Lucid Agent, is neither replaced nor hidden.
+if ours; then
+    :
+elif [ -e "$link" ] || [ -L "$link" ] || command -v lucid >/dev/null; then
+    echo "There is a lucid command already, and it stays. This one is $cli"
+else
+    mkdir -p -- "$HOME/.local/bin"
+    ln -s -- "$cli" "$link"
+    echo "In a terminal: $link"
+fi

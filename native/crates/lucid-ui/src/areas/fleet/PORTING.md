@@ -13,7 +13,6 @@ commit in the last column, the one that brought the port in.
 | `desktop/cron.ts` | `e91c7308a052da22f0b7978a08460f23e778e335` | `439ce52ef7` |
 | `desktop/fleet_boards.ts` | `5805d71df2fd2b7b97c3f5b18b6d5d35c2a10a12` | `0559bec2b8` |
 | `desktop/git_ai.ts` | not ported: engine side; the panel calls its routes | |
-| `desktop/git_url.ts` | `8d1800b1c4a343e92240e90a1a92acce2fc3227e` | `afb3d02b61` |
 | `desktop/lane_review_model.ts` | `ede07831f0dd6625ed2c2ae408b536fc1360064f` | `12fc4c77ef` |
 | `desktop/lockdown_route.ts` | `81751c9cef35ca0d374413be096f840a65d361ea` | `e18704a485` |
 | `desktop/renderer/agent_activate.ts` | `aa258a0e4ece772071fdbd9eae8b9f9d61f36b1e` | `c495221daa` |
@@ -226,14 +225,14 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 
 ### Spawn: new agent form (#1002, `port/ui-fleet-spawn`)
 
-22 rows, 15 done, 7 left.
+22 rows, 14 done, 8 left.
 
 - FLEET-002: left: Ask Lucid actions live in the Ask Lucid area
 - FLEET-023: done (`spawn_esc_closes_and_x_closes`, `spawn_success_closes_the_form_and_refreshes`)
 - FLEET-105: done (`spawn_prefills_folder_and_model_from_the_engine`); left: OS Browse dialog (shell)
 - FLEET-106: left: Find repos picker not ported
 - FLEET-107: done (`spawn_checks_before_posting`, `spawn_ssh_remote_hides_the_token_row`)
-- FLEET-108: done (`spawn_posts_the_bridge_body_and_clears_the_token`)
+- FLEET-108: done (`spawn_posts_the_bridge_body_and_clears_the_token`); left: the Remember box (the window saves no git token)
 - FLEET-109: done (`spawn_posts_the_bridge_body_and_clears_the_token`)
 - FLEET-111: done (`spawn_shows_its_phases`)
 - FLEET-345: done (`spawn_reply_reason_is_verbatim`)
@@ -248,7 +247,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-664: left: close-lane refusal not wired in card actions
 - FLEET-879: done (`spawn_checks_before_posting`)
 - FLEET-880: done (`spawn_checks_before_posting`)
-- FLEET-881: done (`spawn_token_not_saved_leads_the_refusal`)
+- FLEET-881: left: the window saves no git token, so no save can fail
 - FLEET-882: done (`spawn_posts_the_bridge_body_and_clears_the_token`)
 
 ### Dock: dock chrome, boards writes, groups, layout (#1003, `port/ui-fleet-dock`)
@@ -578,7 +577,7 @@ Differences from the TS:
 - FLEET-519: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-520: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-525: done for the logic (`restore_prior_model`); left: switching the role in and out (composer)
-- FLEET-526: done (`escape_closes_the_flyout_then_the_builder`); opens from a Fleet header button
+- FLEET-526: done (`the_rail_button_opens_it_beside_the_chat_and_closes_it`)
 - FLEET-527: left: panel not resizable
 - FLEET-528: done (`resumes_the_latest_agent_and_save_posts_it`)
 - FLEET-529: done (`builder_canvas_*`); list of step cards, not pan/zoom graph
@@ -747,7 +746,8 @@ Code: `lane/live.rs`, `lane/view.rs` (`live_block`).
 ## Place in the window
 
 - Minimized, the Fleet is a pill at the right end of the status bar (`shell/windows.rs`, `dock_pill_ui`).
-- Automations, Jobs and Agent Builder are in the head's More menu.
+- Automations and Jobs are in the head's More menu.
+- The Agent Builder is a side panel beside the chat (`AreaId::AgentBuilder`), opened from the rail, search and the head's More menu.
 
 ## PR1 as built (grid read side)
 

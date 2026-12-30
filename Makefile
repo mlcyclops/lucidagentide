@@ -327,6 +327,10 @@ demo-P-ABOUT.1: ## P-ABOUT.1 (ADR-0087): About panel — single-sourced app vers
 demo-P-EXEC.1: ## P-EXEC.1 (ADR-0066): per-action exec approval — classifier (safe/risky/catastrophic), prompt interactive + block unattended, standing allows, managed denylist
 	$(BUN) run desktop/scripts/demo_p_exec_1.ts
 
+.PHONY: demo-P-POLICY.2
+demo-P-POLICY.2: ## P-POLICY.2 (ADR-0841): commands are rated by the words a shell would pass; runs the shared case files, the ask handler against the fake agent, and the remote lanes' rules
+	$(BUN) test desktop/policy_cases.test.ts desktop/policy_cases_more.test.ts desktop/quoted_line_breaks.test.ts desktop/exec_policy.test.ts desktop/acp_backend_exec_ask.test.ts desktop/controller/remote_approval.test.ts
+
 .PHONY: demo-P-GOAL.13
 demo-P-GOAL.13: ## P-GOAL.13 (ADR-0067): unattended loop Speed↔Risk dial — graded tiers T0-T4, loopVerdict (T4 always blocks, unset=safest), managed ceiling, AAR Blocks section
 	$(BUN) run desktop/scripts/demo_p_goal_13.ts
@@ -378,6 +382,11 @@ demo-P-MODEL.10: ## P-MODEL.10 (ADR-0526): omp 18.18.6 with Claude Fable 5.2 / M
 demo-P-MODEL.12: ## P-MODEL.12 (ADR-0828): omp 19.6.0 with GPT-6.3 Astra - every omp package pinned together, R-07 at 104 ids, the MCP and artifact gates take omp's audio and video blocks and pass neither, 8/40 USD per Mtok row for GPT-6.2 and 6.3 Astra, a picker card, 6.3 Astra the GPT default when listed, its 922K Codex window opened for that model only, frozen prefix still byte-stable
 	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/omp/mcp_result_gate.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/renderer/agent_flow.test.ts
 	$(BUN) run desktop/scripts/demo_p_model_12_window.ts
+	$(BUN) run harness/scripts/demo02_prefix_hash.ts
+
+.PHONY: demo-P-MODEL.13
+demo-P-MODEL.13: ## P-MODEL.13 (ADR-0867): omp 19.8.7 with Claude Opus 5.6 and Sonnet 5.6 - every omp package pinned together, R-07 at 106 ids, one Claude release table for prices, windows and cards that a newer release inherits by line, the default ladder names Claude lines so the next Opus lands with no edit, frozen prefix still byte-stable
+	$(BUN) test $(TEST_IGNORES) desktop/claude_releases.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/startup_model.test.ts harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts
 	$(BUN) run harness/scripts/demo02_prefix_hash.ts
 
 .PHONY: demo-P-OMP.1821
@@ -556,6 +565,11 @@ demo-P-PERF.5: ## P-PERF.5 (ADR-0132): switch hygiene - optimistic model switch,
 .PHONY: demo-P-NETWL.5
 demo-P-NETWL.5: ## P-NETWL.5 (ADR-0108): egress posture — allow-all + web-search toggles; whitelist enforces only when allow-all is off; still prompts for public IPs / foreign TLDs; managed clamp
 	$(BUN) run desktop/scripts/demo_p_netwl_5.ts
+
+.PHONY: demo-P-POLICY.4
+demo-P-POLICY.4: ## P-POLICY.4 (ADR-0843): one reading of network targets, host lists and store files; the proxy forwards only what was decided. Real-UI proof of the unreadable-list line in Settings (boots its own QA engine and headless Chromium, build the renderer first): node desktop/scripts/demo_p_policy_4.mjs
+	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts harness/runs/egress_proxy_requests.test.ts
+	node --check desktop/scripts/demo_p_policy_4.mjs
 
 .PHONY: demo-P-AGENT.1
 demo-P-AGENT.1: ## P-AGENT.1 (ADR-0133): Agent Spec — a valid v1 DAG round-trips through DuckDB (migration 0010); a cyclic/invalid spec is refused fail-closed and never persisted
@@ -760,6 +774,11 @@ demo-P-MINI.1: ## P-MINI.1 (ADR-0580): mini Lucid visits and sits down to type -
 demo-P-ASKLUCID.1: ## P-ASKLUCID.1 (ADR-0581): the Ask Lucid fly-out, read-only - the real service with the real scanner and a stand-in model that records its prompt: the fleet lanes, the Fleet Orbit and the knowledge graph each arrive inside the untrusted envelope with the question outside it; a lane name with a hidden payload gets the fleet view quarantined and kept from the model; a name that tries to close the envelope stays inside it; a dead scanner withholds every view (fail-closed); CUI lockdown with no allowed model is refused and audited; a provider error line is an error, not an answer; and the dock's placement, snapping and zoom-corrected reserve
 	$(BUN) run desktop/scripts/demo_p_asklucid_1.ts
 
+.PHONY: demo-P-ASKLUCID.EDGE2
+demo-P-ASKLUCID.EDGE2: ## P-ASKLUCID.EDGE2 (#891): a dialog opens beside a docked Ask Lucid, so he covers none of its buttons. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7845): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7845/ node desktop/scripts/demo_p_asklucid_edge_2.mjs
+	node --check desktop/scripts/demo_p_asklucid_edge_2.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_asklucid_edge_2.mjs; else echo "demo-P-ASKLUCID.EDGE2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ASKLUCID.EDGE1
 demo-P-ASKLUCID.EDGE1: ## P-ASKLUCID.EDGE1 (ADR-0807): Ask Lucid docked right flies out beside the right rail only while the rail is really there; with Knowledge open (it hides the rail) or the Fleet Orbit, Visualize or the Knowledge World over it, he takes the window's edge and the view shrinks beside him, so no header control (Flat / Orbit, the views menu, Grid, Close) sits under him. The Fleet Orbit header wraps. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_asklucid_edge_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/ask_lucid.test.ts tools/ux_pr_gate.test.ts
@@ -840,7 +859,7 @@ pwa-build: ## P-REMOTE.3 (ADR-0226/0227): bundle the phone guest PWA (tools/remo
 	$(BUN) run tools/remote-pwa/build.ts
 
 .PHONY: demo-P-BRAND.1
-demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_tui.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
+demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_cli.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
 	$(BUN) run harness/scripts/demo_pbrand1.ts
 
 
@@ -1285,6 +1304,12 @@ demo-P-RELEASE.6: ## P-RELEASE.6 (ADR-0447): Windows Authenticode through Azure 
 .PHONY: demo-P-RELEASE.7
 demo-P-RELEASE.7: ## P-RELEASE.7 (ADR-0450): every RELEASED Windows build is signed by TECHLEAD 187 LLC, fail-closed - runs both workflows' real Configure step (a tag/publish_latest/beta_release run on Windows with no signer secret exits non-zero, Azure or the .pfx fallback satisfies it, a test dispatch may stay unsigned, macOS is only marked), proves win-signing.cjs throws on an unsigned release run directly and through electron-builder's own getConfig for both Windows configs, and pins one publisher identity (the certificate CN) on package.json author/appx/linux, the About source and the served renderer bundle
 	$(BUN) run desktop/scripts/demo_p_release_7.ts
+.PHONY: demo-P-RELEASE.10
+demo-P-RELEASE.10: ## P-RELEASE.10 (ADR-0870): a signed Windows build leaves no unsigned .dll/.node/.pyd and keeps vendor signatures - Smart App Control blocked the unsigned pi_natives.win32-x64.node and the agent could not start; both Windows configs (electron-builder's own getConfig) carry the signUnsignedImages afterSign hook exactly when a signer is configured; the hook over a staged app of real files signs only the unsigned images, leaves Microsoft's and the PSF's files byte for byte and never touches resources/mxc (#735); no PE image in the packed trees has another extension; CI's verify-win-signatures.ps1 fails on an unsigned addon and on an MXC file not signed by Microsoft
+	$(BUN) run desktop/scripts/demo_p_release_10.ts
+.PHONY: demo-P-RELEASE.11
+demo-P-RELEASE.11: demo-P-CHATFLEET.1 ## Stable release metadata, chat links and Fleet layouts
+	$(BUN) test $(TEST_IGNORES) desktop/about.test.ts desktop/build/release_identity.test.ts desktop/renderer/release_notes.test.ts desktop/renderer/whats_new.test.ts tools/readme_images.test.ts
 .PHONY: demo-office
 demo-office: ## P-OFFICE.1 (ADR-0306): Word/Excel/PowerPoint through the pinned OfficeCLI binary as a GATED skill - the skill is version-pinned and forbids the piped `curl | bash` installer (which exec_policy independently classifies T4 always-prompt), exec_policy grades officecli by subcommand (view/get safe T0, create/add/set/remove/close T1, install/watch T2, an unknown verb fail-closed T3), and the live create -> add -> view outline -> view html -> close round-trip runs wherever the pinned binary is installed and prints a VISIBLE skip where it is not
 	$(BUN) run desktop/scripts/demo_office.ts
@@ -1381,6 +1406,9 @@ demo-P-COLLAB.19: ## P-COLLAB.19 (ADR-0241): dual invite links - ONE room, TWO c
 .PHONY: demo-P-COLLAB.11
 demo-P-COLLAB.11: ## P-COLLAB.11 (ADR-0197): WebRTC signaling over the relay - the SDP offer/answer + trickled ICE route host<->guest as `signal` frames through the relay's peer routing (signal to peer 0 -> host; to the guest's peer id -> guest), a `signal` frame is recognized by the demux (session handlers ignore it), and close is terminal. This SignalingChannel is what WebRtcTransport consumes before the peers go DIRECT P2P (RTCPeerConnection is renderer-only, so the DataChannel itself is preview-verified)
 	$(BUN) run harness/scripts/demo_pcollab11.ts
+.PHONY: demo-P-COLLAB.22
+demo-P-COLLAB.22: ## P-COLLAB.22 (ADR-0847): hosting a share follows the managed relay policy - boots the real engine (temp HOME, own port, temp LUCID_MANAGED_CONFIG with allowedRelays) and calls /api/collab/*: an unlisted relay is refused with the join path's reason (start and the direct peer-to-peer status), a listed relay hosts, and this device's loopback relay hosts
+	$(BUN) run harness/scripts/demo_pcollab22.ts
 .PHONY: demo-P-COLLAB.9
 demo-P-COLLAB.9: ## P-COLLAB.9 (ADR-0195): the STANDALONE relay broker (tools/relay) - spawns `bun run tools/relay/serve.ts` as a separate process exactly like a jumpbox/systemd would, waits for /healthz, then connects a REAL host + REAL guest THROUGH the deployed process (hello->welcome->live event->bye), and confirms /healthz reflects the live room + peer counts (never content). Validates the deployable, not just the in-process library. Self-contained (no npm deps); deploy on an office server / Ubuntu 24 jumpbox / DGX Spark
 	$(BUN) run harness/scripts/demo_pcollab9.ts
@@ -1550,9 +1578,18 @@ demo-P-SWITCH.3: demo-P-SWITCH.2 ## P-SWITCH.3 (ADR-0410/0411): a new session is
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes.test.ts desktop/renderer/orbit_layout.test.ts harness/mcp/agent_firewall.integration.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-TUI.0
-demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into LUCID_DATA_ROOT (or ~/.omp standalone) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
+demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into ~/.lucid-engine/<key of its data folder: LUCID_DATA_ROOT, or ~/.omp standalone> (ADR-R014) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-CLI.1
+demo-P-CLI.1: ## P-CLI.1 (ADR-0868, ADR-R012; was P-TUI.1): lucid in a terminal attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the session's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. LUCID_LAUNCHER_BIN=<repo>/bin/lucid runs it against that program (the Rust launcher) in place of the TypeScript one. Addendum 1: with LUCID_CLI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
+	$(BUN) run desktop/scripts/demo_p_cli_1.ts
+	$(BUN) run desktop/scripts/demo_p_cli_1_cache.ts
+	$(BUN) test $(TEST_IGNORES) desktop/cli_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/cli_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-TUI.1
+demo-P-TUI.1: demo-P-CLI.1 ## The earlier name of demo-P-CLI.1, kept for one release (ADR-R012 point 10).
 
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.
@@ -1623,7 +1660,7 @@ demo-P-CTRL-REMOTE.2: ## P-CTRL-REMOTE.2 (ADR-0507): user presence on remote app
 	$(BUN) test $(TEST_IGNORES) desktop/controller/remote_approval.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-CTRL-NONCE
-demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
+demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), both in ~/.lucid-engine/<key of the data folder> (ADR-R014), the record 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
@@ -1939,6 +1976,28 @@ demo-P-PROMPTBARS.1: ## P-PROMPTBARS.1 (ADR-0753, invariant #13): a prompt-bar f
 	$(BUN) test $(TEST_IGNORES) tools/ux_pr_gate.test.ts harness/knowledge/pdf.test.ts desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts desktop/renderer/dictation.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_promptbars_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_promptbars_1.mjs; else echo "demo-P-PROMPTBARS.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ORBIT.STAGE1
+demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays with the agent it was staged on, Main's wait with Main, and one the engine refuses comes back. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7841/ node desktop/scripts/demo_p_orbit_stage_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/queue_model.test.ts
+	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-COMPOSER.COMPACT
+demo-P-COMPOSER.COMPACT: ## Compact Main in an isolated QA engine. Set CHROME_PATH and LUCID_DEMO_URL.
+	node desktop/scripts/demo_p_compact_main.mjs
+
+.PHONY: demo-P-CHATFLEET.1
+demo-P-CHATFLEET.1: demo-P-CHATLINK.1 ## Chat media playback (ffmpeg) and Fleet tiling. Set the same QA engine and browser URLs as P-CHATLINK.1.
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_layout.test.ts desktop/renderer/fleet_boards_view.test.ts harness/mcp/testing/fake_acp_script.test.ts
+	node --check desktop/scripts/demo_p_chatfleet_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_chatfleet_1.mjs; fi
+
+.PHONY: demo-P-CHATLINK.1
+demo-P-CHATLINK.1: ## P-CHATLINK.1 (ADR-0869): a link to a workspace file in an answer opens it, a document in Preview and source in the editor, for Main and for an agent. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7843): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7843/ node desktop/scripts/demo_p_chatlink_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/chat_link.test.ts
+	node --check desktop/scripts/demo_p_chatlink_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_chatlink_1.mjs; else echo "demo-P-CHATLINK.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-VIZ.LANE1
 demo-P-VIZ.LANE1: ## P-VIZ.LANE1 (ADR-0683): the Agent Worlds node panel is a Fleet lane card body (one renderer, lane_view.ts): live thinking and tool chips stream in, pasted or dropped images become mini chips with an x, a busy lane's Send stages onto the engine's queue with the strip's Update, Steer, reorder and remove, and the panel resizes by its edges and grip (keyboard too), persisted. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7821): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7821/ node desktop/scripts/demo_p_viz_lane_1.mjs
@@ -2368,6 +2427,12 @@ demo-P-SEASON.2: ## P-SEASON.2 (ADR-0835): picking a theme in Settings while a h
 	node --check desktop/scripts/demo_p_season_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_season_2.mjs; else echo "demo-P-SEASON.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-POLICY.5
+demo-P-POLICY.5: ## P-POLICY.5 (ADR-0844): the machine file and Group Policy win over LUCID_MANAGED_CONFIG; a policy that is present and cannot be read is the strictest policy, and the window says so at start and in Settings; a setting of the wrong type has its strictest value. Real-UI proof (how to start the QA engine: desktop/scripts/demo_p_policy_5.mjs): LUCID_DEMO_POLICY=damaged|ignored LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/
+	$(BUN) test $(TEST_IGNORES) desktop/policy_file.test.ts desktop/policy_registry.test.ts desktop/policy_settings.test.ts desktop/policy_goal_loop.test.ts desktop/managed_config.test.ts desktop/git_ai.test.ts desktop/compliance_report.test.ts desktop/exec_policy.test.ts desktop/egress_policy.test.ts harness/crypto/fips_crypto.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_policy_5.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_policy_5.mjs; else echo "demo-P-POLICY.5: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ATTACH.2
 demo-P-ATTACH.2: ## P-ATTACH.2 (ADR-0836): a file dropped anywhere on the chat attaches once; document text is sanitized (zero-width, bidi controls) before the scan and the chip says how much was removed; tag-character text still blocks, in words. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_attach_2.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts harness/adr_numbering.test.ts
@@ -2404,6 +2469,53 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) in stills mode, its default (no video is recorded or encoded): it is interrupted once by SIGTERM and must leave its engine and Chromium ports free, then walks two entries on the electron backend (isolated QA engine on port 7881, managed headless Chromium; one entry's target is below the fold and must be scrolled into view, and it takes an extra still) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts that every annotated still exists, is 1440x944 and is not blank, that the index says mode stills, and that no clip was written. Linux only; needs node, bun, chromium, ffmpeg (image filters), ImageMagick, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture (virtual clock)
 	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
 	node desktop/scripts/demo_p_parity_capture.mjs
+
+.PHONY: demo-P-DESK.POLISH1
+demo-P-DESK.POLISH1: ## P-DESK.POLISH1 (ADR-0860, ADR-0861): a schedule picks its model, keeps 50 runs in view and can write an HTML report (lucid-sketch diagrams, charts, tables); Fleet Side by Side comes back from Minimize as it was; the lane mic is inside the prompt box; plugin apps run at desktop width in Preview or in the OS browser; Preview mute. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811; Chrome with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_desk_polish_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/job_report.test.ts desktop/scheduled_jobs.test.ts desktop/job_wake.test.ts desktop/preview_bridge.test.ts desktop/renderer/jobs_view.test.ts desktop/renderer/plugins_flyout.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_desk_polish_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_desk_polish_1.mjs; else echo "demo-P-DESK.POLISH1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-GOAL.15
+demo-P-GOAL.15: ## P-GOAL.15 (ADR-0845): loop reports, memory and the run log stay plain files in the workspace loops folder; archive and restore never replace a report and say so. Real-UI proof (own engine and browser): LUCID_DEMO_CHROME=/path/to/chrome-headless-shell bun desktop/scripts/demo_p_goal_15.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$LUCID_DEMO_CHROME" ]; then $(BUN) desktop/scripts/demo_p_goal_15.mjs; else echo "demo-P-GOAL.15: set LUCID_DEMO_CHROME to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.L21
+demo-P-FLEET.L21: ## P-FLEET.L21 (ADR-0846): a clone token belongs to the host it was typed or saved for: one host decision for typed, saved and CI tokens, the header in git's environment scoped to the address origin, same-origin renames only. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_clonehost_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/clone_token_host.test.ts desktop/renderer/clone_token_host_http.test.ts desktop/workspace_token_host.test.ts desktop/workspace_host_decision.test.ts desktop/workspace_clone_redirect.test.ts desktop/saved_token_host.test.ts desktop/clone_token_round3.test.ts desktop/workspace.test.ts desktop/git_url.test.ts
+	node --check desktop/scripts/demo_p_clonehost_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_clonehost_1.mjs; else echo "demo-P-FLEET.L21: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-REPORT.12
+demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a repository goes through host git; the report fetches into a copy LUCID keeps and names what it did not read, down to one branch; an origin's user info and repository text stay plain. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_report_12.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/report_host_git.test.ts desktop/report_copy.test.ts desktop/host_git_callers.test.ts desktop/host_git_sites.test.ts desktop/host_git.test.ts desktop/repo_collect.test.ts desktop/repo_fs.test.ts desktop/git_sweep.test.ts desktop/git_broker.test.ts desktop/vault_env_import.test.ts harness/brief/repo_activity.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_report_12.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_report_12.mjs; else echo "demo-P-REPORT.12: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ASK.2
+demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LUCID's rules. The installed omp with an offline model: in Ask mode write, edit and eval wait for the user, in Agent mode eval does. Real-UI proof (cards with a long text, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-BROWSER.APPROVAL
+demo-P-BROWSER.APPROVAL: ## P-BROWSER.APPROVAL: headless browser egress, standing approvals and one-time operation approvals with pinned omp
+	$(BUN) test $(TEST_IGNORES) desktop/ask_mode_live.test.ts desktop/tool_approval.test.ts desktop/fleet_lanes.test.ts desktop/egress_policy.test.ts
+
+.PHONY: demo-P-EGRESS.3
+demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes through the website rules. The installed omp with an offline model: a page read by the agent, by grep or by a sub-agent waits for the user and is never asked for after a no. Real-UI proof (website card, wide and narrow, both themes, spacing audited, a lane, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) harness/omp/web_read_gate.test.ts desktop/web_read_policy.test.ts desktop/web_read_live.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts desktop/tool_approval.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_egress_3.mjs; else echo "demo-P-EGRESS.3: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-AUTO.FULL2
+demo-P-AUTO.FULL2: ## P-AUTO.FULL2 (ADR-0865): full auto for the main chat, and full auto for sub-agents too. The installed omp with an offline model, main chat and Fleet lane: rm -rf, eval, a write and a page run without a card, a sub-agent's too; without full auto a sub-agent's command asks like its parent's. Real-UI proof (Agent's two kinds, risk note, badge, restart, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts harness/omp/web_read_gate.test.ts desktop/build_flavor.test.ts desktop/egress_policy.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_auto_full2.mjs; else echo "demo-P-AUTO.FULL2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-GOAL.DIAL2
+demo-P-GOAL.DIAL2: ## P-GOAL.DIAL2 (ADR-0866): every row of the /goal dial holds. The installed omp with an offline model runs goals: the default writes files and delegates but removes nothing, a row turned down stops its calls, a sub-agent's too, and a goal started in full auto runs everything. Real-UI proof (the setup sheet's dial, wide and narrow, both themes, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts desktop/goal_dial.test.ts desktop/exec_policy.test.ts desktop/loop_report.test.ts harness/omp/web_read_gate.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_goal_dial2.mjs; else echo "demo-P-GOAL.DIAL2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`

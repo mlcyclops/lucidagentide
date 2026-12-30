@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use lucid_base::atomic_file::{with_retry, write_atomic, write_atomic_with};
 use serde_json::Value;
@@ -53,10 +54,28 @@ pub(crate) fn backup(path: &Path) -> PathBuf {
 }
 
 fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match with_retry(|| std::fs::read(path)) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+    let mut again = 0;
+    loop {
+        return match with_retry(|| std::fs::read(path)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            // On Windows the name can be gone for a moment while a rename replaces the file. Whoever took that for a
+            // profile without settings would go by the defaults. A file that was ever replaced has a `.bak`.
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == ErrorKind::NotFound
+                    && again < 5
+                    && backup(path).exists() =>
+            {
+                again += 1;
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            // A file in the way of a folder of the path: there is no file, as the TypeScript reads it.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        };
     }
 }
 
@@ -316,6 +335,35 @@ fn replace_all(bytes: &[u8], texts: &[String]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_through_a_file_has_no_settings() {
+        let dir = std::env::temp_dir().join(format!("lucid-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        std::fs::write(dir.join("file"), "x").expect("written");
+        let found = read(&dir.join("file").join("s.json"));
+        std::fs::remove_dir_all(&dir).expect("it is ours");
+        assert!(matches!(found, Ok(Found::Missing)), "{:?}", found.err());
+    }
+
+    #[test]
+    fn a_reader_never_finds_the_file_missing_while_it_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("lucid-settings-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("s.json");
+        let mut settings = Object::new();
+        settings.insert("kept".to_owned(), Value::from("yes"));
+        let text = to_text(&Value::Object(settings.clone())).into_bytes();
+        let save = || write(&path, Some(&text), &settings, &|| true, &|_| {}).expect("saved");
+        save();
+        std::thread::scope(|threads| {
+            let writer = threads.spawn(|| (0..300).for_each(|_| save()));
+            while !writer.is_finished() {
+                let read = read_as_it_is(&path, None).expect("read");
+                assert_eq!(read, settings);
+            }
+        });
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn the_time_is_looked_at_before_each_further_try_of_the_rename() {

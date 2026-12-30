@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  applyExecChoice, classifyCommand, classifyEval, clampDialRow, clampExec, elicitationAnswer, elicitationApproval, elicitationOptions, execFloor, execManagedDeny, execVerdict,
+  applyExecChoice, classifyCommand, classifyEval, clampDialRow, clampExec, elicitationOptions, execFloor, execManagedDeny, execVerdict,
   loopVerdict, type ExecStore, type RiskTier,
 } from "./exec_policy.ts";
 
@@ -20,7 +20,7 @@ const SAFE_CORPUS = [
   "find . -name '*.ts'", "find src -type f -maxdepth 2", "sort names.txt", "sort -n nums.txt",
   "git status", "git diff", "git log --oneline -10", "git show HEAD", "git branch -a",
   "git rev-parse HEAD", "git ls-files", "git blame file.ts", "/usr/bin/cat /etc/hostname",
-  "LANG=C ls -l", "env FOO=bar grep x file",
+  "LANG=C ls -l", "LC_ALL=C grep x file",
   // #616: a destructive command quoted as an ARGUMENT is text, not a command.
   'grep "rm -rf" log.txt', 'echo "rm -rf /"',
 ];
@@ -34,6 +34,8 @@ const RISKY_CORPUS = [
   "git push origin main", "git checkout -b feat", "find . -name '*.log' -delete",
   "find . -exec grep x {} +", "sort -o out.txt in.txt", "echo hi > out.txt", "cat a | wc -l",
   "ls && rm x", "make build", "docker run alpine", "unknownbinary --flag",
+  // A variable set for the command can change what it does; only LANG and LC_* are plain.
+  "env FOO=bar grep x file",
   // #616: the non-recursive forms keep their tiers.
   "rm -r build", "git format-patch -1", "bash -c 'bun test'",
   // P-FLEET.AUTO1 (ADR-0610): a pipe into an interpreter that has its OWN program feeds it data, not code. These
@@ -455,36 +457,6 @@ describe("clampDialRow — managed loop ceiling, tighten-only", () => {
   });
 });
 
-// ── P-EXEC.2 (ADR-0110): the FORM-elicitation approval picker ────────────────────────────────────────
-// omp routes its per-tool "Approve/Deny" approval (and plan-mode approval) through an ACP form
-// elicitation; elicitationApproval picks the affirmative option to accept, or null to decline.
-describe("elicitationApproval (omp form-elicitation approve/deny)", () => {
-  test("accepts a tool-approval select", () => {
-    expect(elicitationApproval(["Approve", "Deny"])).toBe("Approve");
-  });
-  test("accepts plan-mode approval", () => {
-    expect(elicitationApproval(["Approve and execute", "Keep planning", "Cancel"])).toBe("Approve and execute");
-  });
-  test("matches other affirmatives case-insensitively", () => {
-    expect(elicitationApproval(["Allow"])).toBe("Allow");
-    expect(elicitationApproval(["yes", "no"])).toBe("yes");
-    expect(elicitationApproval(["Proceed anyway", "Abort"])).toBe("Proceed anyway");
-  });
-  test("declines (null) when there is NO affirmative option — a custom question", () => {
-    expect(elicitationApproval(["Deny"])).toBeNull();          // a deny-only set is never approval
-    expect(elicitationApproval(["Red", "Green", "Blue"])).toBeNull();
-    expect(elicitationApproval([])).toBeNull();
-  });
-  test("matches whole words only — 'disallow'/'yesterday' are not approval", () => {
-    expect(elicitationApproval(["disallowed"])).toBeNull();
-    expect(elicitationApproval(["yesterday"])).toBeNull();
-  });
-  test("fail-safe on junk input (non-strings, non-array)", () => {
-    expect(elicitationApproval([1, null, {}, "Deny"] as unknown[])).toBeNull();
-    expect(elicitationApproval([1, "Approve"] as unknown[])).toBe("Approve");
-  });
-});
-
 // P-FLEET.L15 (ADR-0338): the WIRE SHAPE, pinned. A fleet lane hand-rolled this and guessed both halves
 // wrong, which denied every bash and eval call for as long as it shipped, with no prompt shown to anyone.
 // These tests exist so the shape is documented by assertion rather than by whoever reads omp's source next.
@@ -523,38 +495,32 @@ describe("elicitationOptions (where omp actually puts the choices)", () => {
   });
 });
 
-describe("elicitationAnswer (the response shape omp requires)", () => {
-  const real = (...vals: string[]) => ({ requestedSchema: { properties: { value: { enum: vals } } } });
-
-  test("an approval form is ACCEPTED with the chosen value nested under content", () => {
-    // A bare `{ value }` or a `{}` is read by omp as "denied by user" with no prompt anywhere. The nesting
-    // is the difference between a lane that runs commands and a lane that cannot.
-    expect(elicitationAnswer(real("Approve", "Deny"))).toEqual({ action: "accept", content: { value: "Approve" } });
-  });
-
-  test("a form with no affirmative option DECLINES rather than synthesizing an answer", () => {
-    // A custom question is not an approval, so we do not invent a choice for the user.
-    expect(elicitationAnswer(real("Red", "Green"))).toEqual({ action: "decline" });
-    expect(elicitationAnswer(real("Deny"))).toEqual({ action: "decline" });
-  });
-
-  test("THE BUG, end to end: the shape the lane used to receive now still declines cleanly", () => {
-    // Proves the failure was in the READ, not in omp: fed the lane's guessed shape, the shared answerer
-    // declines explicitly (a valid ACP response) rather than returning `{}` (which omp treats as denial
-    // but which is also not a well-formed answer).
-    expect(elicitationAnswer({ options: ["Approve", "Deny"] })).toEqual({ action: "decline" });
-  });
-
-  test("garbage declines, never throws and never accepts", () => {
-    for (const bad of [null, undefined, 0, "", [], true, {}]) {
-      expect(elicitationAnswer(bad)).toEqual({ action: "decline" });
+describe("a multi-line command is rated like any other compound command", () => {
+  const compound = classifyCommand("ls; npm install x");
+  test("E1: a line break between two commands rates risky T3 with no program key", () => {
+    for (const cmd of ["ls\nnpm install x", "ls\r\nnpm install x", "ls\rnpm install x", "ls\npwd\nnpm install x", "ls\ncat README.md"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.risk, c.tier, c.key]).toEqual([cmd, compound.risk, compound.tier, compound.key]);
+      expect([cmd, c.risk, c.tier, c.key]).toEqual([cmd, "risky", "T3", null]);
     }
   });
-
-  test("the accepted value is one of the offered options, never a fabricated string", () => {
-    const offered = ["Approve and run", "Deny"];
-    const a = elicitationAnswer(real(...offered));
-    expect(a.action).toBe("accept");
-    expect(offered).toContain(a.content?.value);
+  test("E2: a catastrophic later line stays T4 and always prompts", () => {
+    for (const cmd of ["ls\nrm -rf x", "ls\r\nrm -rf x", "ls\rrm -rf x", "ls\npwd\nrm -rf x"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.tier, c.alwaysPrompt]).toEqual([cmd, "T4", true]);
+    }
+  });
+  test("E3: leading and trailing line breaks around one command change nothing", () => {
+    for (const cmd of ["\nls\n", "ls\n", "\nls", "\r\nls\r\n", "\rls\r"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, c.risk, c.tier]).toEqual([cmd, "safe", "T0"]);
+    }
+  });
+  test("E5: execVerdict gates a multi-line command even when the first program is allowed", () => {
+    const store: ExecStore = { allowPrograms: ["ls"] };
+    for (const cmd of ["ls\nnpm install x", "ls\r\nnpm install x", "ls\rnpm install x"]) {
+      const c = classifyCommand(cmd);
+      expect([cmd, execVerdict(store, c), execVerdict(store, c, { unattended: true })]).toEqual([cmd, "prompt", "block"]);
+    }
   });
 });

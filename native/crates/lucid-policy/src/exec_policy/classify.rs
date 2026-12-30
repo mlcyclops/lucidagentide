@@ -16,7 +16,9 @@ use super::programs::{every_program, option_command, program_name};
 use super::{
     ExecClass, ExecRisk, Shell, git, is_long, is_reach_out, opens_address, unique, windows,
 };
-use crate::command_words::{Line, Program, Resolved, Word, base_name, read_line, resolve_program};
+use crate::command_words::{
+    Cmd, Line, Program, Resolved, Word, base_name, read_line, resolve_program,
+};
 use crate::jsutil::js_trim;
 use crate::managed_config::RiskTier;
 
@@ -365,7 +367,7 @@ pub(super) fn is_plain_sed(text: &str) -> bool {
     let Some(delimiter) = chars.next() else {
         return false;
     };
-    // A delimiter outside the 16-bit characters is not one, as in the TS.
+    // A delimiter outside the 16-bit characters is not one.
     if delimiter.len_utf16() > 1
         || delimiter == '\\'
         || delimiter == '_'
@@ -599,9 +601,13 @@ fn programs_of(words: &[Word], at: Program) -> Vec<String> {
     }
 }
 
-/// `command -v NAME` and `command -V NAME` only say where a program is.
-fn is_lookup(words: &[Word]) -> bool {
-    match words {
+/// `command -v NAME` and `command -V NAME` only say where a program is. With a redirect the command is rated like any
+/// other that has it.
+fn is_lookup(cmd: &Cmd<'_>) -> bool {
+    if !(cmd.into.is_empty() && cmd.from.is_empty() && cmd.here.is_empty() && cmd.doc.is_empty()) {
+        return false;
+    }
+    match cmd.words.as_slice() {
         [command, option, names @ ..] if !names.is_empty() => {
             command.text == "command"
                 && matches!(option.text.as_str(), "-v" | "-V")
@@ -767,7 +773,7 @@ fn classify_simple(
     let words = first.map_or(&[][..], |c| &c.words);
 
     // 3. The program must be named plainly, and every word must be one a shell passes on as written.
-    if is_lookup(words) {
+    if first.is_some_and(is_lookup) {
         return ExecClass {
             risk: ExecRisk::Safe,
             tier: RiskTier::T0,

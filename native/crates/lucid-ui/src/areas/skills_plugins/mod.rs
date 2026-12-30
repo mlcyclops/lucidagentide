@@ -48,12 +48,12 @@ enum Msg {
     Remove(String, Option<Value>),
     Analyze(Option<Value>),
     /// A Codify answer for candidate `index` of analysis `run`. `name` is what was sent, so the
-    /// result can be shown after that analysis is gone.
+    /// result can be shown after that analysis is gone. `Err` says why there is no answer.
     Draft {
         run: u64,
         index: usize,
         name: String,
-        reply: Option<Value>,
+        reply: Result<Value, String>,
     },
 }
 
@@ -91,9 +91,19 @@ pub(crate) struct InspectView {
     pub(crate) resources: Vec<(String, Vec<String>)>,
     pub(crate) provenance: Option<String>,
     pub(crate) reason: Option<String>,
+    pub(crate) scan_again: bool,
 }
 
 impl InspectView {
+    /// What the card's trust label means.
+    fn tip(&self) -> &'static str {
+        if self.scan_again {
+            gov::SCAN_AGAIN_TIP
+        } else {
+            gov::trust_tip(self.trust.unwrap_or(Trust::Untrusted))
+        }
+    }
+
     fn failed(name: &str, reason: &str) -> Self {
         Self {
             ok: false,
@@ -104,6 +114,7 @@ impl InspectView {
             resources: Vec::new(),
             provenance: None,
             reason: Some(reason.to_owned()),
+            scan_again: false,
         }
     }
 
@@ -145,6 +156,7 @@ impl InspectView {
                 .collect(),
             provenance: opt("provenance").filter(|p| !p.is_empty()),
             reason: opt("reason"),
+            scan_again: v.get("scanAgain").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -221,16 +233,23 @@ pub struct SkillsArea {
     plugins: plugins::PluginsDrawer,
     /// The overlay reopened on Plugins: the skills list reloads when the user switches to it.
     skills_stale: bool,
+    /// A [`ShowSurface`] came since the last frame drawn: the next open shows that surface, any other open
+    /// shows the skills.
+    asked: bool,
     left_out: left_out::LeftOut,
 }
 
 /// Which surface of the overlay shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Surface {
+pub(crate) enum Surface {
     #[default]
     Skills,
     Plugins,
 }
+
+/// The rail's Skills or Plugins button was pressed: the overlay shows that surface.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowSurface(pub(crate) Surface);
 
 impl SkillsArea {
     /// Draws the Skills | Plugins switch.
@@ -252,6 +271,7 @@ impl SkillsArea {
     /// The Plugins drawer, for the shell's other entry points (`plugins.open_tab`).
     pub fn plugins_mut(&mut self) -> &mut plugins::PluginsDrawer {
         self.surface = Surface::Plugins;
+        self.asked = true;
         &mut self.plugins
     }
 
@@ -388,7 +408,7 @@ impl SkillsArea {
                 index,
                 name,
                 reply,
-            } => self.on_draft(run, index, &name, reply.as_ref(), ctx),
+            } => self.on_draft(run, index, &name, reply, ctx),
         }
     }
 
@@ -399,10 +419,12 @@ impl SkillsArea {
         run: u64,
         index: usize,
         name: &str,
-        v: Option<&Value>,
+        reply: Result<Value, String>,
         ctx: &AreaCtx<'_>,
     ) {
-        let ok = v.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true);
+        let ok = reply
+            .as_ref()
+            .is_ok_and(|v| v.get("ok").and_then(Value::as_bool) == Some(true));
         if let Some(Studio {
             body: StudioBody::Candidates(_, cands),
             run: shown,
@@ -424,13 +446,22 @@ impl SkillsArea {
             );
             self.refresh(ctx);
         } else {
-            let reason = v
-                .and_then(|v| v.get("reason"))
-                .and_then(Value::as_str)
-                .unwrap_or("flagged by the scanner - not saved.")
-                .to_owned();
+            // Only what the gate blocked is called flagged, and only an answer can say that it did.
+            let (title, why) = match reply {
+                Ok(v) => {
+                    let why = v.get("reason").and_then(Value::as_str);
+                    let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
+                    let unsaid = if blocked {
+                        "flagged by the scanner - not saved."
+                    } else {
+                        "not saved."
+                    };
+                    (format!("Blocked: {name}"), why.unwrap_or(unsaid).to_owned())
+                }
+                Err(why) => (format!("Not saved: {name}"), why),
+            };
             ctx.toast(
-                ToastOpts::new(format!("Blocked: {name}"), reason)
+                ToastOpts::new(title, why)
                     .tone(ToastTone::Warn)
                     .timeout(3800.0),
             );
@@ -533,6 +564,7 @@ impl SkillsArea {
                     resources: Vec::new(),
                     provenance: None,
                     reason: None,
+                    scan_again: false,
                 },
             )));
         } else {
@@ -574,7 +606,7 @@ impl SkillsArea {
                 run,
                 index: i,
                 name,
-                reply: data_of(r),
+                reply: answer_of(r),
             },
         );
     }
@@ -590,7 +622,17 @@ fn data_of(r: Result<String, EngineError>) -> Option<Value> {
     r.ok().and_then(|b| json::envelope_data(&b))
 }
 
-/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`, as in the TS.
+/// [`data_of`] with why there is none: the call's error, or what the engine says in place of data.
+fn answer_of(r: Result<String, EngineError>) -> Result<Value, String> {
+    let body = r.map_err(|e| e.to_string())?;
+    json::envelope_data(&body).ok_or_else(|| {
+        let said = serde_json::from_str::<Value>(&body).ok();
+        said.and_then(|v| v.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "the engine's answer could not be read".to_owned())
+    })
+}
+
+/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`.
 fn rescan_toast(name: &str, v: &Value) -> ToastOpts {
     let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
     let mut desc = format!(
@@ -660,6 +702,16 @@ impl Area for SkillsArea {
         if matches!(event, ShellEvent::WorkspaceOpened(_)) {
             self.left_out.ask(ctx);
         }
+        if let Some(ShowSurface(s)) = event.get() {
+            if *s == Surface::Plugins {
+                self.plugins.open();
+            } else if self.surface == Surface::Plugins {
+                self.plugins.close();
+                self.skills_stale = true;
+            }
+            self.surface = *s;
+            self.asked = true;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -667,6 +719,12 @@ impl Area for SkillsArea {
         let frame = ui.ctx().cumulative_frame_nr();
         let opened = self.last_frame.is_none_or(|f| frame > f + 1);
         self.last_frame = Some(frame);
+        let asked = std::mem::take(&mut self.asked);
+        if opened && !asked && self.surface == Surface::Plugins {
+            // An open that names no surface (the composer's "+", Ask Lucid) is an open of Skills.
+            self.plugins.close();
+            self.surface = Surface::Skills;
+        }
         if opened && self.surface == Surface::Plugins {
             // A reopen refreshes the drawer the way every drawer open does.
             self.plugins.close();

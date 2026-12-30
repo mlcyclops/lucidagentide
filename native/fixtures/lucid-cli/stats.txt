@@ -1,0 +1,6 @@
+Lucid session metrics
+  model    claude-haiku-4-5   ·   turns 3
+  spend    $0.0800
+  cache    98% hit  (read 139k · write 750 · fresh 2.7k)
+  context  61%  (122k / 200k, peak 122k)
+  session  ~/session.jsonl

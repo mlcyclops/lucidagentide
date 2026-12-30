@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod composer;
 mod cull;
 pub mod events;
+pub(crate) mod goal;
 mod hero;
 pub mod hud;
 pub mod images;
@@ -29,6 +30,7 @@ mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
+pub mod voice;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -91,6 +93,8 @@ enum Incoming {
     Page(u64, Option<String>),
     /// `/api/chat/status` after that page.
     OpenStatus(u64, Option<String>),
+    /// `/api/session/busy` after the old window closed.
+    Back(Option<String>),
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
@@ -114,6 +118,7 @@ impl Incoming {
                 | Self::SteerRefused(..)
                 | Self::RecoveryChecked(_)
                 | Self::Page(..)
+                | Self::Back(_)
                 | Self::Asker(_)
         )
     }
@@ -158,6 +163,11 @@ impl TurnView {
             model: String::new(),
         }
     }
+}
+
+/// The egui id of the message box.
+pub(crate) fn message_box() -> egui::Id {
+    egui::Id::unique(ComposerOpts::default().id_salt)
 }
 
 /// The conversation area.
@@ -218,12 +228,19 @@ pub struct ChatArea {
     under_queue: f32,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
+    /// The engine's goal loop is still read, and its turn is not in the thread.
+    loop_unshown: bool,
     /// Prompts staged before the session changed: only Send now runs them.
     from_before: Vec<QueueEntry>,
+    /// Prompts the old window handed over: they were staged for the session Main is on, which this
+    /// window opens next.
+    came_along: Vec<QueueEntry>,
     /// How often the session on screen changed.
     moves: u64,
     /// A turn ran at the last composer draw.
     was_running: bool,
+    /// The staged prompts that were sent before the engine was up, oldest first.
+    waits_for_engine: Vec<QueueEntry>,
     /// The height of what the last frame drew under the docked approvals.
     under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
@@ -288,9 +305,12 @@ impl Default for ChatArea {
             queue: egui::Vec2::ZERO,
             under_queue: 0.0,
             stop_holds: false,
+            loop_unshown: false,
             from_before: Vec::new(),
+            came_along: Vec::new(),
             moves: 0,
             was_running: false,
+            waits_for_engine: Vec::new(),
             under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
@@ -353,6 +373,31 @@ fn can_adopt(body: &str, turn_id: &str) -> bool {
         .ok()
         .and_then(|v| v["data"]["turnId"].as_str().map(|t| t == turn_id))
         .unwrap_or(false)
+}
+
+/// The toast of a quarantined call (app.ts `onBlock`); a tool that only failed raises none.
+fn tell_quarantined(e: &ChatEvent, ctx: &AreaCtx<'_>) {
+    let ChatEvent::Block {
+        tool,
+        reason,
+        severity,
+        findings,
+        quarantined,
+        ..
+    } = e
+    else {
+        return;
+    };
+    if *quarantined == Some(false) {
+        return;
+    }
+    let mut meta = format!("tool={tool} \u{b7} severity={severity}");
+    if !findings.is_empty() {
+        let _ = write!(meta, " \u{b7} {findings}");
+    }
+    let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
+    t.meta = Some(meta);
+    ctx.toast(t);
 }
 
 /// A snapshot's fields the HUD reads: `startedAt`, `running`, `sessionId`, `pending`.
@@ -511,6 +556,7 @@ impl ChatArea {
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
                 Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
                 Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
+                Incoming::Back(body) => self.on_back(body, ctx),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Asker(name) => self.transcript.set_asker(&name),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
@@ -598,6 +644,23 @@ impl ChatArea {
         );
     }
 
+    /// The live turn asks: a card.
+    fn on_ask(&mut self, raw: &str, options: &[events::PermOption], live: Option<usize>) {
+        if let Some(i) = live {
+            self.approvals.add(raw, i, options.to_vec());
+        }
+    }
+
+    /// An ask was answered in another window that shows this turn: its card goes (app.ts
+    /// `permission-resolved`).
+    fn on_resolved(&mut self, id: &str, now: f64) {
+        if self.approvals.resolved(id)
+            && let Some(v) = self.live_view()
+        {
+            v.hud.set_phase("", now);
+        }
+    }
+
     fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let live = self.transcript.live_index();
         if let Some(id) = e.turn_id() {
@@ -629,11 +692,8 @@ impl ChatArea {
                     },
                 );
             }
-            ChatEvent::Permission { options, raw, .. } => {
-                if let Some(i) = live {
-                    self.approvals.add(raw, i, options.clone());
-                }
-            }
+            ChatEvent::Permission { options, raw, .. } => self.on_ask(raw, options, live),
+            ChatEvent::PermissionResolved { id } => self.on_resolved(id, now),
             ChatEvent::Health { .. } => {
                 if let Some(n) = turn_end::health_note(e) {
                     self.add_note(n);
@@ -660,23 +720,7 @@ impl ChatArea {
                     v.reasoning.finish(Some(ms));
                 }
             }
-            ChatEvent::Block {
-                tool,
-                reason,
-                severity,
-                findings,
-                quarantined,
-                ..
-            } if *quarantined != Some(false) => {
-                // app.ts onBlock: the inline line plus this toast.
-                let mut meta = format!("tool={tool} \u{b7} severity={severity}");
-                if !findings.is_empty() {
-                    let _ = write!(meta, " \u{b7} {findings}");
-                }
-                let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
-                t.meta = Some(meta);
-                ctx.toast(t);
-            }
+            ChatEvent::Block { .. } => tell_quarantined(e, ctx),
             ChatEvent::Slow { waited_ms, pending } if !self.slow_toasted => {
                 // stall_notice.ts: the once-per-turn toast; Stop is the way out.
                 self.slow_toasted = true;
@@ -970,6 +1014,21 @@ impl ChatArea {
         }
     }
 
+    /// Sends what the composer holds, past the same checks as Send (app.ts `send()`): nothing
+    /// goes while it is empty or [`Composer::may_send`] refuses, and the text stays. For a part:
+    /// the stream is read on the area's next frame, so every part sees the turn's events.
+    pub(super) fn send_composer(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let text = self.composer.text().trim().to_owned();
+        if text.is_empty() || !self.composer.may_send(ctx) {
+            return;
+        }
+        self.composer.set_text("");
+        // Sent, not re-staged: an Update's old slot no longer applies.
+        self.restage_before = None;
+        self.send(text, ctx, now);
+    }
+
+    /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
         let wire = match self.composer.prepare(&text, ctx) {
@@ -984,16 +1043,31 @@ impl ChatArea {
                 return;
             }
         };
+        // The last turn's files, if it ended before its stream said so.
+        self.settle_files(false);
+        let out = self.composer.take_outgoing();
+        self.send_out(text, wire, out, None, ctx, now);
+    }
+
+    /// Shows `text` and sends `wire` with `out`; `from` is the guest who wrote it, if it was not
+    /// the user.
+    fn send_out(
+        &mut self,
+        text: String,
+        wire: String,
+        out: composer::Outgoing,
+        from: Option<String>,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
         }
         self.recovering = false;
-        // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
-        let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(wire)
+        let mut prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
                     .into_iter()
@@ -1001,6 +1075,7 @@ impl ChatArea {
                     .collect(),
             )
             .with_attachments(ids.clone());
+        prompt.from = from;
         self.seq += 1;
         self.turn_id = None;
         self.banner = None;
@@ -1197,6 +1272,8 @@ impl Area for ChatArea {
             }
             let serial = self.transcript.serial();
             let transcript = &mut self.transcript;
+            // Borrowed by the hook for this draw; nothing it calls reaches the area.
+            let parts = &mut self.parts;
             let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
                 Slot::BeforeAnswer(i, t) => {
                     if let Some(v) = turns.get_mut(&i)
@@ -1250,6 +1327,13 @@ impl Area for ChatArea {
                             hud: &v.hud,
                         };
                         v.report.ui(ui, t, &run, ctx);
+                    }
+                }
+                Slot::Actions(i, t, row, taken) => {
+                    for p in parts.iter_mut() {
+                        let mut rest = row;
+                        rest.max.x -= taken.get();
+                        taken.set(taken.get() + p.reply_action_ui(ui, i, t, rest));
                     }
                 }
                 Slot::AfterMessage(i) => {
@@ -1324,6 +1408,7 @@ impl Area for ChatArea {
     /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.drain(ctx, ctx.time());
+        ctx.turn_runs(self.busy());
         self.each_part(|p, chat| p.background(chat, ctx));
     }
 
@@ -1361,16 +1446,11 @@ impl Area for ChatArea {
         if ui.input(|i| i.pointer.any_pressed()) {
             self.pressed_at = Some(now_ms);
         }
-        let running = self.transcript.is_running();
+        let running = self.busy();
         if running && !self.was_running {
             self.stop_shown_at = now_ms;
         }
-        // Only a real end of the turn releases a staged prompt (app.ts `if (terminal)`).
-        if !running && self.was_running && self.turn_done {
-            self.release_held(ctx, now);
-        }
-        self.was_running = self.transcript.is_running();
-        self.send_ready(ctx, now);
+        self.send_due(ui, ctx, now);
         let room = bottom - ui.cursor().top() - self.under_queue - THREAD_LEFT;
         if let Some(act) = self.queue_ui(ui, room) {
             self.queue_act(act, ui, ctx);
@@ -1392,6 +1472,9 @@ impl Area for ChatArea {
         self.keep_omp.frame(ctx, self.staged.len(), now_ms);
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
+            Some(ComposerAction::Send(text)) if !ctx.engine().is_running() => {
+                self.wait_for_engine(text, ctx);
+            }
             Some(ComposerAction::Send(text)) => {
                 // Sent, not re-staged: an Update's old slot no longer applies.
                 self.restage_before = None;
@@ -1408,7 +1491,11 @@ impl Area for ChatArea {
                 match intent {
                     StopIntent::Stop => {
                         self.stop_holds = true;
-                        self.stop();
+                        // Stop holds what waited for the engine too.
+                        self.waits_for_engine.clear();
+                        if !self.stop_part(ctx) {
+                            self.stop();
+                        }
                     }
                     StopIntent::Send => self.open_chooser(ctx),
                 }
@@ -1434,6 +1521,12 @@ impl Area for ChatArea {
 }
 
 impl ChatArea {
+    /// Whether a turn runs here, or a goal loop whose turn is not in the thread: nothing else is
+    /// sent meanwhile, and Stop is offered.
+    pub(super) fn busy(&self) -> bool {
+        self.transcript.is_running() || self.loop_unshown
+    }
+
     /// Where image Download saves (default: the user's Downloads folder).
     pub fn set_downloads_dir(&mut self, dir: PathBuf) {
         self.downloads = Some(dir);
@@ -1444,9 +1537,27 @@ impl ChatArea {
         self.timeline.set_clock(clock);
     }
 
+    /// Speaks and listens through `audio` instead of this machine's sound card.
+    pub fn set_audio(&mut self, audio: &std::rc::Rc<dyn lucid_audio::Audio>) {
+        self.each_part(|p, _| p.set_audio(audio));
+    }
+
     /// The staged prompts, in run order.
     pub fn staged(&self) -> &[QueueEntry] {
         &self.staged
+    }
+
+    /// Sends what can go in this frame: a staged prompt at the end of its turn, the message that
+    /// waited for the engine, a prompt that waited for its skills.
+    fn send_due(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        // Only a real end of the turn releases a staged prompt (app.ts `if (terminal)`).
+        if !self.busy() && self.was_running && self.turn_done {
+            self.release_held(ctx, now);
+        }
+        self.send_waiting(ui, ctx, now);
+        self.was_running = self.busy();
+        crate::shell::signals::set_turn(ui.ctx(), self.was_running);
+        self.send_ready(ctx, now);
     }
 
     /// app.ts releaseHeldPrompt: at turn end the first "next turn" item runs, unless Stop held the
@@ -1457,6 +1568,76 @@ impl ChatArea {
         if self.stop_holds || self.composer.is_paused() || self.composer.has_draft() {
             return;
         }
+        self.send_next(ctx, now);
+    }
+
+    /// Holds a message above the box, to send it once when the engine is there.
+    fn wait_for_engine(&mut self, text: String, ctx: &AreaCtx<'_>) {
+        // A command in it needs the saved commands, which the engine may answer only later.
+        let desc = if text.contains('/') {
+            "Your message waits above the box for the engine. If a /command in it cannot be read then, it comes back into the box."
+        } else {
+            "Your message waits above the box and goes out as soon as it is."
+        };
+        if let Some(q) = self.stage(text, ctx) {
+            self.waits_for_engine.push(q);
+            ctx.toast(ToastOpts::new("The engine is not ready yet", desc));
+        }
+    }
+
+    /// The prompts that wait for the engine and are still staged.
+    fn take_waiting(&mut self) -> Vec<QueueEntry> {
+        let mut waiting = std::mem::take(&mut self.waits_for_engine);
+        waiting.retain(|w| self.staged.iter().any(|q| Arc::ptr_eq(q, w)));
+        waiting
+    }
+
+    /// Sends what [`Self::wait_for_engine`] holds, when it can go.
+    fn send_waiting(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        if !self.waits_for_engine.is_empty()
+            && !self.busy()
+            && ctx.engine().is_running()
+            && self.composer.draft_atts() == 0
+            // The previous session may come back first ([`Self::unstage_waiting`]).
+            && !crate::shell::signals::restoring(ui.ctx())
+            && !self.composer.is_paused()
+            // One that still waits for its commands goes first.
+            && !self.composer.awaits_engine()
+        {
+            let mut waiting = self.take_waiting().into_iter();
+            if let Some(next) = waiting.next() {
+                self.staged.retain(|q| !Arc::ptr_eq(q, &next));
+                self.send_item(&next, ctx, now);
+            }
+            // With a turn under way the others follow at its end; one that came back started none.
+            if !self.transcript.is_running() {
+                self.waits_for_engine = waiting.collect();
+            }
+        }
+    }
+
+    /// Another conversation opened while messages waited for the engine: they were not written for that
+    /// one, so they go back into the box, ahead of a draft typed since.
+    fn unstage_waiting(&mut self, ctx: &AreaCtx<'_>) {
+        let waiting = self.take_waiting();
+        if waiting.is_empty() {
+            return;
+        }
+        // Newest first: each goes in front of what the box holds.
+        for q in waiting.iter().rev() {
+            self.staged.retain(|s| !Arc::ptr_eq(s, q));
+            self.composer.put_back_text(q.text.clone());
+            self.composer.put_back_images(q.atts.clone());
+            self.composer.tray_mut().restore(&q.files);
+        }
+        ctx.toast(ToastOpts::new(
+            "Your message is back in the box",
+            "Another session opened before it could go out. Send it when you are ready.",
+        ));
+    }
+
+    /// Sends the first "next turn" item.
+    fn send_next(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         let before = &self.from_before;
         let here: Vec<QueueEntry> = self
             .staged
@@ -1472,7 +1653,7 @@ impl ChatArea {
 
     /// Sends the prompt that waited for its skills or the saved commands, unless a turn began meanwhile.
     fn send_ready(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        if !self.transcript.is_running()
+        if !self.busy()
             && let Some(text) = self.composer.take_ready(ctx)
         {
             self.restage_before = None;
@@ -1491,7 +1672,7 @@ impl ChatArea {
         }
         // The pills stand as near to the message box as to each other.
         ui.spacing_mut().item_spacing.y = 4.0;
-        let running = self.transcript.is_running();
+        let running = self.busy();
         let (items, stop_holds, before) = (&self.staged, self.stop_holds, &self.from_before);
         let room = room.max(LEAST);
         let top = ui.cursor().top();
@@ -1523,6 +1704,8 @@ impl ChatArea {
     fn hold_staged(&mut self) {
         self.moves += 1;
         self.from_before.clone_from(&self.staged);
+        // Nor does one that waited for the engine go out by itself.
+        self.waits_for_engine.clear();
     }
 
     fn queue_act(&mut self, act: QueueAct, ui: &Ui, ctx: &AreaCtx<'_>) {
@@ -1650,7 +1833,7 @@ impl ChatArea {
             reason,
             PushCtx {
                 draft,
-                own_turn_open: self.transcript.is_running(),
+                own_turn_open: self.busy(),
             },
         );
         match plan.keep {

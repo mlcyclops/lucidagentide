@@ -862,7 +862,7 @@ fn remove_secrets(view: &View, stored: &[String]) {
         .collect();
     // A vault that cannot be read is left as it is.
     if !unused.is_empty()
-        && let Err(e) = view.vault.read().and_then(|_| view.vault.write(&unused))
+        && let Err(e) = view.vault.update(&mut |_| unused.clone())
     {
         (view.log)(&format!("an unused secret stays in the vault: {e}"));
     }

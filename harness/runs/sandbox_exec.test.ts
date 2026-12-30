@@ -558,7 +558,8 @@ test("seatbelt denies writing LUCID's folders, and a workspace inside one stays 
   const deny = p.indexOf('(deny file-write* (subpath "/Users/u/lucid"))');
   expect(deny).toBeGreaterThan(0);
   expect(p.indexOf('(allow file-write* (subpath "/work/ws"))')).toBeGreaterThan(deny); // the later rule wins
-  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toContain("file-write*");
+  // Without them no write rule of their own: only omp's daemon folders are denied.
+  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toMatch(/\((allow|deny) file-write\* /);
 });
 
 // ── wrapForProfile: the fail-closed decision point ────────────────────────────
@@ -740,6 +741,17 @@ test("appContainerRuntimeGrants adds the pinned shell's root, and never re-ACLs 
   const pf = appContainerRuntimeGrants({ repoRoot: "C:\\r", home: "C:\\Users\\U", shellPath: "C:\\Program Files\\Git\\bin\\bash.exe", bunBin: "C:\\Windows\\bun.exe" });
   expect(pf.grantRx).toEqual(["C:\\r"]); // already readable by every AppContainer; a standard user cannot write those DACLs
   expect(appContainerRuntimeGrants({ repoRoot: "C:\\r", home: "C:\\h", shellPath: "bash" }).grantRx).toEqual(["C:\\r"]); // a bare name is not a path
+});
+
+test("ADR-0837: a shellPath the agent wrote into omp's config never widens the read grant past a shell's own folder", () => {
+  const home = "C:\\Users\\U";
+  const grants = (shellPath: string) => appContainerRuntimeGrants({ repoRoot: "C:\\r", home, shellPath }).grantRx;
+  expect(grants("C:\\Users\\U\\Documents\\bin\\notes.exe")).toEqual(["C:\\r"]); // not a shell: Documents is not read
+  expect(grants("C:\\Users\\U\\bin\\bash.exe")).toEqual(["C:\\r"]); // its root is the home folder
+  expect(grants("C:\\bin\\bash.exe")).toEqual(["C:\\r"]); // its root is a drive
+  expect(grants("C:\\Users\\usr\\bin\\sh.exe")).toEqual(["C:\\r"]); // its root holds the home folder
+  expect(grants("\\\\srv\\share\\bin\\bash.exe")).toEqual(["C:\\r"]); // a share root
+  expect(grants("C:\\Users\\U\\scoop\\apps\\git\\current\\bin\\BASH.EXE")).toEqual(["C:\\r", "C:\\Users\\U\\scoop\\apps\\git\\current"]);
 });
 
 // P-SANDBOX.16 (ADR-0397): git discovery. A fake filesystem keyed by lowercase path.

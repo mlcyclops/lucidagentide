@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -40,6 +41,7 @@ export function normalizeBuiltinSkillOverrides(value: unknown): Record<string, b
 export function setBuiltinSkillOverrides(value: unknown): boolean {
   const next = normalizeBuiltinSkillOverrides(value);
   if (JSON.stringify(next) === JSON.stringify(builtinSkillOverrides())) return false;
+  mustOwn("skills");
   mkdirSync(stateDir(), { recursive: true });
   writeFileSync(enabledFile(), JSON.stringify(next) + "\n", "utf8");
   return true;

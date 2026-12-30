@@ -3207,6 +3207,7 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
         ".composer textarea",
         &[
             ("flex", "1"),
+            ("min-width", "0"),
             ("background", "transparent"),
             ("border", "0"),
             ("resize", "none"),
@@ -6006,13 +6007,10 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        ".fleet-send",
-        &[
-            ("width", "26px"),
-            ("height", "26px"),
-            ("color", "var(--accent-2)"),
-        ],
+        ".fleet-compose .fleet-card-btn",
+        &[("width", "28px"), ("height", "28px")],
     ),
+    (".fleet-send", &[("color", "var(--accent-2)")]),
     (
         ".fleet-grp-chip",
         &[
@@ -6411,7 +6409,7 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
             ("flex", "1"),
             ("min-width", "0"),
             ("resize", "none"),
-            ("min-height", "26px"),
+            ("min-height", "28px"),
             ("max-height", "64px"),
             ("background", "var(--bg-1)"),
             ("border", "1px solid var(--line)"),

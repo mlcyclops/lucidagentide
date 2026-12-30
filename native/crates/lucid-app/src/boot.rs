@@ -10,7 +10,7 @@
 //! place; `LUCID_ENGINE_DIRECT=1` starts the engine itself.
 //!
 //! The UI token goes to the program that is started, on the line for its standard input (without the front door in its
-//! env), and to the [`lucid_api::Client`] and nowhere else. Neither prints it.
+//! env), to the [`lucid_api::Client`], and to the old window when that is on ([`crate::web`]). None of them prints it.
 //!
 //! Seams left to their owners (named so they can be found):
 //! - RUNTIME SEAM: omp and scanner provisioning (`ensureRuntimes`): only the bun lookup and a
@@ -39,7 +39,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
-use lucid_shell::engine::front_door;
+use lucid_shell::engine::front_door::{self, DoorSays};
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
@@ -57,6 +57,12 @@ use lucid_shell::os::run_ledger::{
 use lucid_ui::areas::RelaunchOutcome;
 
 use crate::packaged::{self, Package};
+use crate::prefs;
+use crate::web::OldEngine;
+use lucid_ui::old_window;
+
+/// `1` turns the old window on and `0` off, whatever the setting says.
+const OLD_WINDOW: &str = "LUCID_OLD_WINDOW";
 
 /// The supervisor the app runs.
 pub(crate) type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -143,6 +149,8 @@ pub(crate) struct Launch {
     pub(crate) bun: PathBuf,
     /// This process's executable (`LUCID_HOST_EXE`).
     pub(crate) host_exe: PathBuf,
+    /// Whether what is not ported opens in the old window.
+    pub(crate) old_window: bool,
     /// The front door's program: beside the packaged engine, in a dev run beside this one. `None` starts the engine
     /// without it.
     pub(crate) front_door: Option<PathBuf>,
@@ -221,6 +229,11 @@ impl Launch {
             Some(p) => p.bun.clone(),
             None => resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p)),
         };
+        let old_window = match get(OLD_WINDOW).as_deref() {
+            Some("1") => true,
+            Some("0") => false,
+            _ => prefs::read(&user_data, old_window::SETTING).as_deref() == Some("1"),
+        };
         let direct = get(front_door::DIRECT).as_deref() == Some("1");
         let programs = package
             .as_ref()
@@ -240,11 +253,21 @@ impl Launch {
             bun,
             host_exe,
             front_door,
+            old_window,
         })
     }
 
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
     pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
+        let mut env = self.programs_env();
+        if self.old_window {
+            // `desktop/dev.ts`: it takes frame tickets and tells every window of an answered question.
+            env.push(("LUCID_COMPANION".to_owned(), "1".to_owned()));
+        }
+        env
+    }
+
+    fn programs_env(&self) -> Vec<(String, String)> {
         let p = platform();
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {
@@ -275,6 +298,15 @@ impl Launch {
             ),
         ));
         env
+    }
+
+    /// What the old window needs of the engine on `port`, when it is switched on.
+    fn old_engine(&self, port: u16, token: &Token) -> Option<OldEngine> {
+        self.old_window.then(|| OldEngine {
+            origin: format!("http://127.0.0.1:{port}"),
+            token: token.expose().to_owned(),
+            store: self.user_data.join("old-window"),
+        })
     }
 
     /// The program and arguments of the engine.
@@ -572,6 +604,17 @@ fn left_running_notice<'a>(
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// The front door's message when it is not the one in `heard`, which it replaces. Its number is part of it: the same
+/// words said again are a new message, and so is the first message of the next front door.
+fn new_message(heard: &mut Option<(u32, String)>, door: &DoorSays) -> Option<String> {
+    let now = door.for_the_user();
+    if now == heard.as_ref().map(|(n, text)| (*n, text.as_str())) {
+        return None;
+    }
+    *heard = now.map(|(n, text)| (n, text.to_owned()));
+    now.map(|(_, text)| text.to_owned())
+}
+
 /// One run of the engine.
 #[derive(Debug)]
 pub(crate) struct EngineRun {
@@ -579,13 +622,30 @@ pub(crate) struct EngineRun {
     book: Book,
     /// What the user has not been told yet: programs that may still run.
     notice: Option<String>,
+    /// The front door's last message for the user, which has been shown, and its number.
+    heard: Option<(u32, String)>,
     port: u16,
     log: PathBuf,
     output: LatestOutput,
     product: &'static str,
     package: Option<Package>,
+    /// For the old window, until it is taken; `None` when that is off.
+    old: Option<OldEngine>,
     /// Where the helpers of this run's agents are.
     omp_helpers: Vec<PathBuf>,
+}
+
+/// Makes the data folder for the user alone, when it is not there. LUCID starts no omp from a data folder that others
+/// may write, which a new folder would be under a wide umask. One that is there stays as it is.
+fn make_data_folder(folder: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(folder)
 }
 
 /// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
@@ -621,7 +681,7 @@ impl EngineRun {
         let p = platform();
         let started = Instant::now();
         l.check_front_door()?;
-        std::fs::create_dir_all(&l.user_data).map_err(|e| {
+        make_data_folder(&l.user_data).map_err(|e| {
             let folder = l.user_data.display();
             let why = format!("the data folder {folder} cannot be made ({e}). Make sure that your user may write there and that the disk is not full.");
             io::Error::new(e.kind(), why)
@@ -644,6 +704,7 @@ impl EngineRun {
         let client = lucid_api::Client::new(port, token.expose())
             .map_err(|e| io::Error::other(e.to_string()))?;
         let runtime_env = l.runtime_env();
+        let old = l.old_engine(port, &token);
         let inputs = EngineEnvInputs {
             inherited: &l.inherited,
             runtime_env: &runtime_env,
@@ -708,14 +769,21 @@ impl EngineRun {
             sup,
             book,
             notice,
+            heard: None,
             port,
             log,
             output,
             product: l.flavor.product_name,
             package: l.package.clone(),
+            old,
             omp_helpers: omp_helper::folders(|name| std::env::var_os(name), &l.home),
         };
         Ok((run, client))
+    }
+
+    /// Takes what the old window needs of this engine. It holds the token, so nothing else gets it.
+    pub(crate) fn take_old(&mut self) -> Option<OldEngine> {
+        self.old.take()
     }
 
     /// Writes down what the engine has started so far (see [`Supervisor::observe`]), and recovers from
@@ -753,9 +821,24 @@ impl EngineRun {
         self.output.clone()
     }
 
+    /// No engine answers now.
+    pub(crate) fn is_down(&mut self) -> bool {
+        self.exited() || self.is_between_engines()
+    }
+
+    /// [`Self::take_notice`] or [`Self::take_message`] has something.
+    pub(crate) fn has_news(&self) -> bool {
+        self.notice.is_some() || new_message(&mut self.heard.clone(), &self.sup.door()).is_some()
+    }
+
     /// What the user should be told, once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// What the front door tells the user, each message once.
+    pub(crate) fn take_message(&mut self) -> Option<String> {
+        new_message(&mut self.heard, &self.sup.door())
     }
 
     /// The user-facing reason when a foreign program answered on the port.
@@ -773,19 +856,18 @@ impl EngineRun {
             return damage;
         }
         let port = self.port;
-        let mut tail = self.sup.tail();
         // Its last lines can arrive a moment after its end.
         for _ in 0..20 {
-            if self.sup.exit().is_none() || front_door::refusal(&tail).is_some() {
+            if self.sup.exit().is_none() || self.sup.door().refusal().is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
-            tail = self.sup.tail();
         }
+        let (tail, door) = (self.sup.tail(), self.sup.door());
         let how = match self.sup.exit() {
             Some(e) => match e.code {
                 Some(front_door::EXIT_PORT_BUSY) => return self.foreign_why(),
-                _ if let Some(why) = front_door::refusal(&tail) => {
+                _ if let Some(why) = door.refusal() => {
                     format!("The engine could not be started: {why}.")
                 }
                 Some(c) => format!("The engine exited with code {c}."),
@@ -878,7 +960,7 @@ impl EngineRun {
 
     /// The engine behind the front door has ended, and the next one is not up yet.
     pub(crate) fn is_between_engines(&self) -> bool {
-        front_door::engine_is_down(&self.sup.tail())
+        self.sup.door().engine_is_down()
     }
 
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
@@ -956,7 +1038,7 @@ const WAIT_SLICE: Duration = Duration::from_millis(500);
 /// How often the engine's helpers are written down. On Windows the engine's job already knows its members.
 pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
 
-/// How long the window waits between engine liveness checks once up.
+/// How long lies between two engine liveness checks once up.
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
@@ -968,6 +1050,21 @@ mod tests {
     use lucid_base::short_folder::ShortFolder;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_data_folder_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let at = std::env::temp_dir().join(format!("lucid-data-folder-{}", std::process::id()));
+        let folder = at.join("LucidAgentIDE");
+        make_data_folder(&folder).expect("made");
+        let mode = |p: &Path| std::fs::metadata(p).expect("there").permissions().mode() & 0o777;
+        assert_eq!(mode(&folder), 0o700);
+        std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o750)).expect("changed");
+        make_data_folder(&folder).expect("there already");
+        assert_eq!(mode(&folder), 0o750, "left as it is");
+        std::fs::remove_dir_all(&at).expect("removed");
+    }
 
     #[test]
     fn launch_settings_are_found_as_the_platform_names_them() {
@@ -1061,6 +1158,7 @@ mod tests {
             bun: resolve_bun(&real_home).expect("bun on PATH or in ~/.bun/bin"),
             host_exe: std::env::current_exe().expect("exe"),
             front_door: Some(built_front_door()),
+            old_window: false,
         }
     }
 
@@ -1237,9 +1335,15 @@ mod tests {
         until(&mut h, "Start sharing", |h| {
             h.query_by_label("Start sharing").is_some()
         });
+        // Folded, it leaves the options in view.
+        h.get_by_label("Host the relay here").click();
+        h.run_steps(5);
+        h.get_by_label("Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.")
+            .click();
+        h.run_steps(3);
         h.get_by_label("Start sharing").click();
         until(&mut h, "the live share", |h| {
-            h.query_by_label("Participants (0)").is_some()
+            h.query_by_label("can edit").is_some()
         });
 
         let status = call(EngineCall::get("/api/collab/status"));
@@ -1251,12 +1355,38 @@ mod tests {
         let mut heard = String::new();
         until(&mut h, "the guest in the roster", |h| {
             read(&guest, &mut heard);
-            h.query_by_label("Participants (1)").is_some()
+            h.query_by_label("Connected participants: 1").is_some()
         });
         until(&mut h, "the guest's welcome", |_| {
             read(&guest, &mut heard);
             heard.contains("welcome")
         });
+        // The view link never sends a prompt.
+        let refused = call(EngineCall::post(
+            "/api/collab/guest-prompt",
+            r#"{"text":"from a view link"}"#,
+        ));
+        assert_eq!(refused["ok"], serde_json::json!(false), "{refused}");
+
+        // An edit guest and a second one after a break, as a phone would (COLLAB-078, 092, 093,
+        // 096..098, 107): `guest.ts` checks every frame it gets, the window runs the prompt.
+        let edit = status["data"]["fullLink"].as_str().expect("edit link");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/lucid-app/share_guest.ts");
+        let bun = resolve_bun(&std::env::home_dir().expect("home")).expect("bun");
+        let mut phone = std::process::Command::new(bun)
+            .arg(script)
+            .env("LUCID_SHARE_LINK", edit)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the scripted guest");
+        until(&mut h, "the scripted guest", |_| {
+            phone.try_wait().expect("its status").is_some()
+        });
+        let out = phone.wait_with_output().expect("its words");
+        let words = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{words}");
+        assert!(words.contains("guest: all checks passed"), "{words}");
 
         h.get_by_label("Stop sharing").click();
         // The guest's reason is the host's bye or the relay's "room closed", whichever it reads
@@ -1289,6 +1419,7 @@ mod tests {
             bun: root.join("no-such-bun"),
             host_exe: root.join("lucid-app"),
             front_door: None,
+            old_window: false,
         };
         l.identity_port = f64::from(l.port);
         l
@@ -1668,6 +1799,32 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_the_front_door_is_told_once() {
+        let (mut heard, mut door) = (None, DoorSays::default());
+        let say = |door: &mut DoorSays, text: &str| {
+            door.hear(&format!(
+                "[front-door] for the user: {text}\n[front-door] more\n"
+            ));
+        };
+        door.hear("[front-door] noise\n");
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "a");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("a"));
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // Said again, the same words are a new message.
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // The next front door begins again, also when nobody looked in between.
+        door = DoorSays::default();
+        say(&mut door, "c");
+        say(&mut door, "d");
+        say(&mut door, "e");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("e"));
+    }
+
+    #[test]
     fn a_closing_app_starts_no_engine() {
         let root = std::env::temp_dir().join(format!("lucid-app-closing-{}", std::process::id()));
         let l = no_engine(&root);
@@ -1728,16 +1885,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_left_helper_is_told_about_after_a_restart_a_quit_and_a_start() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-left-{}", std::process::id()));
         let mut l = no_engine(&root);
         l.bun = root.join("bun");
         let script = "#!/bin/sh\nsleep 64 >/dev/null 2>&1 &\nsleep 0.3\nexit 1\n";
         std::fs::create_dir_all(&l.repo).expect("repo");
-        std::fs::write(&l.bun, script).expect("engine");
-        let run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&l.bun, run).expect("mode");
+        crate::exec_file::executable(&l.bun, script);
         let path = std::env::var("PATH").expect("PATH");
         l.inherited.push(("PATH".to_owned(), path));
 
@@ -1824,16 +1977,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-hangs-{}", std::process::id()));
         let mut l = no_engine(&root);
         l.bun = root.join("bun");
         std::fs::create_dir_all(&l.repo).expect("repo");
         std::fs::create_dir_all(&l.user_data).expect("data");
-        std::fs::write(&l.bun, "#!/bin/sh\nexec sleep 67\n").expect("engine");
-        let run = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&l.bun, run).expect("mode");
+        crate::exec_file::executable(&l.bun, "#!/bin/sh\nexec sleep 67\n");
         let path = std::env::var("PATH").expect("PATH");
         l.inherited.push(("PATH".to_owned(), path));
         let (main, old) = (Idle::start(), Idle::start());
@@ -1897,8 +2046,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn why_the_front_door_gave_up_is_what_the_user_reads() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let root = std::env::temp_dir().join(format!("lucid-app-says-{}", std::process::id()));
         for (script, says) in [
             (
@@ -1913,9 +2060,7 @@ mod tests {
             let mut l = no_engine(&root);
             std::fs::create_dir_all(&l.repo).expect("repo");
             let door = root.join("door");
-            std::fs::write(&door, format!("#!/bin/sh\n{script}\n")).expect("written");
-            let run = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&door, run).expect("mode");
+            crate::exec_file::executable(&door, format!("#!/bin/sh\n{script}\n"));
             l.front_door = Some(door);
             let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
             let run = Mutex::new(run);

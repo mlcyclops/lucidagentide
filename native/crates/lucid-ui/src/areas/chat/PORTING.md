@@ -129,7 +129,7 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
   dock above the composer.
 - `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
 - Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
-  most (`ndjson_stream.ts`). Stricter than the original: while the engine is marked down it sends nothing;
+  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing;
   it goes on once the new engine passed the nonce check. Only when the stream gave up does the banner show;
   Reconnect checks `GET /api/chat/status` first, then attaches (`StreamCall::Attach`).
 - Stop ends the read at once and asks the engine (`EngineStream::cancel`, bridge.ts `cancelChat`).
@@ -209,8 +209,8 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 
 - CHAT-131: done, chat/steps.rs::adopt_turn (model; reopening a session mid-turn needs session restore)
 - CHAT-132: done, chat/steps.rs::reprobe (model)
-- CHAT-133: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
-- CHAT-134: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
+- CHAT-133: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
+- CHAT-134: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
 - CHAT-135: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-136: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-137: done, tests/chat_views.rs::step_window_folds_short_calls
@@ -436,6 +436,16 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - `session.rs` answers `ShellEvent::SessionSwitching` (Send pauses), `SessionOpened` (loads `GET /api/session?id=&limit=400`), `SessionReset` (empty thread) and `SessionKept`.
 - Leaving a turn's view drops its stream and cancels nothing (`leaveTurnView`). Staged prompts stay with the composer.
 - When `/api/chat/status` names the opened session as running, the area attaches to that turn.
+
+## The goal loop (port/ui-goal)
+
+Stricter than `app.ts`, or different from it:
+
+- A choice of "Run with" that the engine's answer does not confirm starts no loop (`applyRunWith` goes on).
+- `/goal` with words after it sends nothing and points at the form (app.ts sends the text).
+- A skill of the user's own that is on stays a choice of the form (app.ts shows none and clears it).
+- While a loop's stream is read without its turn in the thread, nothing staged or typed is sent and Stop
+  stays.
 
 ## The look of the conversation (port/visual-chat)
 

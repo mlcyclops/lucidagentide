@@ -7,6 +7,7 @@
 //! its own end, so there is one front door on a data folder and port. Front doors on other ports have a lock, a note and
 //! a folder for socket files of their own and run beside it. An engine can outlive its front door by a moment, and does
 //! not hold that lock: a note about each engine lies in the folder, and the noted one is asked whether it still runs.
+//! As long as such an engine holds the lock of the port, the front door that waits for it does not keep its own.
 //!
 //! Two things exist only once: the folder's agent holders, and the port of the user's dictation server. The first start
 //! of an engine takes their locks when they are free. A program that did not get one does without for its whole run
@@ -14,6 +15,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock};
@@ -22,6 +24,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
+use crate::owners::OwnerTable;
+use crate::voice::Voice;
 
 /// Why no engine may start now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +52,12 @@ pub trait OldEngine: Send {
         Vec::new()
     }
 
+    /// An engine is about to start with the owners in `owners`. It starts when this has returned.
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let _ = owners;
+        std::future::ready(())
+    }
+
     /// An engine has started and listens on `socket`.
     ///
     /// # Errors
@@ -63,6 +73,8 @@ const HOLDERS: &str = "lane-holders";
 /// The port of the dictation server without `LUCID_WHISPER_PORT` (`desktop/whisper_runtime.ts`). An engine expects no
 /// other server there.
 const WHISPER_PORT: u16 = 9111;
+/// The variable that names the dictation server's port.
+const PORT: &str = "LUCID_WHISPER_PORT";
 const ANSWER: Duration = Duration::from_secs(1);
 
 /// The data folder of this front door's engines.
@@ -75,6 +87,8 @@ pub struct DataFolder {
     /// The dictation server's port when another LUCID has the usual one. It stays for the run: the next engine finds and
     /// ends the server of one that was killed.
     whisper_port: Option<u16>,
+    /// The group `voice` of this program, which is told before each start whose it is.
+    voice: Option<Arc<Voice>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -107,10 +121,34 @@ impl DataFolder {
             holders: None,
             whisper: None,
             whisper_port: None,
+            voice: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
         }
+    }
+
+    /// Tells `voice` before each start of an engine whose the group is and which port the engine got for the dictation
+    /// server.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
+        self.voice = Some(voice);
+        self
+    }
+
+    /// The port for the dictation server when another LUCID has the usual one. Asked for once.
+    fn dictation_port(&mut self) -> Option<u16> {
+        if self.whisper.is_none() && self.whisper_port.is_none() {
+            let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
+            let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
+            // One for each user, whatever the data folder is.
+            let user = std::env::home_dir().map(|home| home.join(".omp"));
+            self.whisper = user.and_then(|user| take(&user, &format!("whisper-{port}")));
+            if self.whisper.is_none() {
+                self.whisper_port = free_port().ok();
+            }
+        }
+        self.whisper_port
     }
 
     fn reason(&self, why: &str) -> String {
@@ -140,6 +178,8 @@ fn free_port() -> io::Result<u16> {
 
 impl OldEngine for DataFolder {
     async fn in_the_way(&mut self) -> Option<InTheWay> {
+        // Taken now by a program that does not hold it yet, and kept only once no engine holds the lock of the port.
+        let mut front = None;
         if self.lock.is_none() {
             let folder = self.folder.display();
             let todo = "make sure that your user may write there and that the disk is not full";
@@ -150,7 +190,7 @@ impl OldEngine for DataFolder {
             // One try: whoever waits for this asks again.
             let port = self.public_port;
             match group_lock(&self.folder, &format!("front-door-{port}"), Duration::ZERO) {
-                Ok(Some(lock)) => self.lock = Some(lock),
+                Ok(Some(lock)) => front = Some(lock),
                 Ok(None) => {
                     let who = format!("another LUCID on port {port} uses");
                     return Some(InTheWay::OtherLucid(self.reason(&who)));
@@ -161,6 +201,23 @@ impl OldEngine for DataFolder {
                 }
             }
         }
+        // The engine of a front door that was killed ends a moment after it, and holds the lock of its port until then
+        // (`takeGroups`). With the front door's lock free, or just taken here, such an engine is nobody's. The front
+        // doors on other ports wait for one only while that lock is free (`orphan` in `owner_switch.rs`).
+        let engine = format!("engine-{}", self.public_port);
+        match group_lock(&self.folder, &engine, Duration::ZERO) {
+            Ok(Some(_free)) => {}
+            Ok(None) => {
+                let why = self.reason("an earlier LUCID engine still uses");
+                return Some(InTheWay::OldEngine(why));
+            }
+            Err(e) => {
+                let folder = self.folder.display();
+                let why = format!("the data folder {folder} cannot be locked ({e})");
+                return Some(InTheWay::Unusable(why));
+            }
+        }
+        self.lock = self.lock.take().or(front);
         let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
         let note = match std::fs::read(self.note()) {
             Ok(note) => note,
@@ -183,7 +240,6 @@ impl OldEngine for DataFolder {
     }
 
     fn not_shared(&mut self) -> Vec<(&'static str, String)> {
-        const PORT: &str = "LUCID_WHISPER_PORT";
         let mut env = Vec::new();
         let holders = self
             .holders
@@ -195,21 +251,20 @@ impl OldEngine for DataFolder {
             // The engine's own switch: its agents then end with it.
             env.push(("LUCID_LANE_HOLDERS", "0".to_owned()));
         }
-        let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
-        let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
-        // One for each user, whatever the data folder is.
-        let user = std::env::home_dir().map(|home| home.join(".omp"));
-        let group = format!("whisper-{port}");
-        if self.whisper.is_none() && self.whisper_port.is_none() {
-            self.whisper = user.and_then(|user| take(&user, &group));
-            if self.whisper.is_none() {
-                self.whisper_port = free_port().ok();
-            }
-        }
-        if let Some(port) = self.whisper_port {
+        if let Some(port) = self.dictation_port() {
             env.push((PORT, port.to_string()));
         }
         env
+    }
+
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let port = self.dictation_port();
+        let (voice, owners) = (self.voice.clone(), owners.clone());
+        async move {
+            if let Some(voice) = voice {
+                voice.engine_starts(&owners, port).await;
+            }
+        }
     }
 
     fn started(&mut self, socket: &Path) -> io::Result<()> {
@@ -230,10 +285,32 @@ impl OldEngine for DataFolder {
     }
 }
 
-/// The data folder as the engine finds it (`discoveryDir`, `desktop/engine_discovery.ts`).
+/// The data folder as the engine finds it (`engineDataDir`, `desktop/engine_discovery.ts`).
 pub fn data_folder() -> Option<PathBuf> {
     let named = std::env::var_os("LUCID_DATA_ROOT").filter(|v| !v.is_empty());
     named
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".omp")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The front doors on other ports wait for an engine whose front door's lock is free.
+    #[tokio::test]
+    async fn the_front_door_lock_is_not_kept_while_an_engine_holds_the_port() {
+        let folder = std::env::temp_dir().join(format!("loe-{}", std::process::id()));
+        let lock = |name| group_lock(&folder, name, Duration::ZERO).expect("a lock file");
+        let engine = lock("engine-9").expect("free");
+        let mut old = DataFolder::new(&folder, 9, "nonce");
+        let way = old.in_the_way().await;
+        assert!(matches!(way, Some(InTheWay::OldEngine(_))), "{way:?}");
+        assert!(lock("front-door-9").is_some(), "not kept");
+        drop(engine);
+        assert_eq!(old.in_the_way().await, None);
+        assert!(lock("front-door-9").is_none(), "kept");
+        drop(old);
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
 }

@@ -14,7 +14,9 @@ While the TypeScript engine and the Rust engine run side by side, one program wr
 
 **The address.** `LUCID_SETTINGS_OWNER_URL` is the whole address of the route: `http`, a loopback address in numbers (`127.0.0.0/8` or `[::1]`), a port, a path. A name, another scheme, a user, a query or a fragment is refused. The address has to stay the same when the owner restarts. `LUCID_SETTINGS_OWNER_HOST` is the Host header, for an owner that listens on a private port and gives out a public one. The request goes there directly, through no proxy.
 
-**The token** comes in the engine's start line, as `settingsToken` ([engine-start-line.md](engine-start-line.md)). A Rust engine takes it from there and from nowhere else. A TypeScript engine with a start line does the same: it only reads the settings until it has the line, and then takes its part. One that is started without a line reads `LUCID_SETTINGS_TOKEN`.
+**The token** comes in the engine's start line, as `settingsToken` ([engine-start-line.md](engine-start-line.md)). A Rust engine never takes it from the environment. A TypeScript engine with a start line does the same: it only reads the settings until it has the line, and then takes its part. One that is started without a line reads `LUCID_SETTINGS_TOKEN`.
+
+**Behind `lucid-engine-rs`** the TypeScript engine is the owner and `lucid-engine-rs` a sender. It takes the token from the app's line, so that a sender of the app is let in with it, or makes one for its run. A group of it changes a setting through `native/crates/lucid-engine/src/settings_link.rs`: the message goes over the engine's socket file, only to the engine that `lucid-engine-rs` started and that has proven itself, and the group goes on once the owner has confirmed. While no such engine is up nothing is sent. The port the app knows refuses `/internal/`, so no sender reaches this owner through it.
 
 **The start.** Whoever starts an engine sets its part each time. An unknown role, a missing token or an address that is not allowed stops the process with a message. An engine removes the role, the address and the host from its environment and leaves its children `LUCID_SETTINGS_OWNED`, an absolute path. A process is a reader when that path and its own settings file are the same file: compare them with links and relative parts resolved, and without letter case on Windows and macOS. A process with another settings file is not concerned. Electron's main process only reads settings, so it gets `LUCID_SETTINGS_OWNED`. The owner starts first.
 
@@ -161,6 +163,7 @@ It compares each change with the file and writes in one step, with nothing else 
 | The new value | 200 `done` | finished |
 | The old value | writes, then 200 `done` after the file is on disk | finished |
 | Something else, in any of the changes | 409 `changed`, writes nothing | shows the current value and reports that it was changed elsewhere |
+| A change to an entry, and the setting is there but is no map (a list, a text, `null`) | 409 `changed`, writes nothing | the same |
 | The message has expired | 410 `expired`, writes nothing | as no answer; the owner has not written |
 | The message is no message, or carries a secret | 400 `invalid` | reports it |
 | The file cannot be read or written | 500 `failed`, nothing is written | tries again |
@@ -204,6 +207,7 @@ The answer is `{"v": 1, "result": "...", "error": "..."}`. Anything else, such a
 
 - **Each save gets a new name.** An owner or a sender that saves a new account key, MCP token or TURN credential stores it as `<name in the table>@<8 hex digits>` and puts that name into the entry. An entry and its secret therefore change together, in one rename.
 - An entry without the field uses the name in the table; files from before look like this. An empty string says that the entry has no secret. A name that does not begin with the entry's own name and `@` counts as empty. A named secret that is not in the vault is missing; there is no second place to look.
+- **A secret belongs to the address it was saved with.** An MCP server whose `url` changes, and settings that get a new `turn:` or `turns:` address in `collabIceUrls`, keep a secret only when another one is saved in the same step. Otherwise the name becomes the empty string, also when the vault cannot be read at that moment. An address is compared as it is written, the whole text: another port, path, letter case or a `/` at the end is another address, and the secret has to be entered again. An address that is no text (an object, a list in a list) counts as one of its own. The owner holds a sender to the same rule: a message that gives an entry a new address and leaves the name of its secret as it was is saved with the empty name. In TypeScript `upsertMcpServer` without a token always writes the empty name, and a local provider's own key (`lpkey_<id>`) is removed from the vault when the provider is removed or saved without that name.
 - **After the confirmation** the owner removes what the change no longer uses. The new file is on disk by then.
 - **After a refusal** the sender removes the secret it had stored for that save. When it does not know whether the change was saved, it looks at the file ten seconds later and removes the secret only if no entry names it.
 - `keys` have no entry that could disagree with them. A new key is valid as soon as it is in the vault.
@@ -226,5 +230,7 @@ An object may be older than the last change from outside. The owner therefore al
 - A reader must not trust size and time alone: two writes in one clock tick can leave both unchanged. The TypeScript side reads a file again until it is 100 ms old.
 
 ## Tests
+
+`native/crates/lucid-engine/tests/settings_link.rs` covers the owner behind `lucid-engine-rs` and its link; its ignored tests use the real engine and end it in the middle of a change, and `settings-path.yml` runs them on Linux.
 
 `desktop/settings_path.test.ts` runs the examples, checks the two lists above against the code, and covers the sender, the secrets and the file. Two processes make 1,000 changes each and none is lost. The owner is killed again and again while 1,000 changes come in, and once for good. `desktop/settings_path_engine.test.ts` runs the real engine in both parts. CI: `.github/workflows/settings-path.yml`, on Linux and Windows.

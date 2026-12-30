@@ -9,10 +9,10 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Id, Label, Layout, Modal, RichText, ScrollArea, Stroke,
     TextEdit, Ui, WidgetInfo,
 };
-use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{button, field_id, icon_button, one_line_label, tooltip};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
-use super::gov::{Trust, readiness_checklist, trust_tip};
+use super::gov::{Trust, readiness_checklist};
 use super::left_out;
 use super::{Candidate, Inspect, InspectView, Load, Studio, StudioBody, Window};
 use crate::areas::AreaCtx;
@@ -207,8 +207,8 @@ fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32, radius: u8) -> egui::
     resp
 }
 
-/// The trust pill (`.skdir-trust`).
-fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust) {
+/// The trust pill (`.skdir-trust`), with `tip` as what its label means.
+fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust, tip: &str) {
     let (fg, token) = match trust {
         Trust::Trusted => (tok(ctx, "green", Color32::GREEN), "green-dim"),
         Trust::Untrusted => (muted(ctx), "bg-3"),
@@ -220,7 +220,7 @@ fn trust_pill(ui: &mut Ui, ctx: &AreaCtx<'_>, trust: Trust) {
         .color(token)
         .unwrap_or_else(|| fg.gamma_multiply(0.18));
     let r = pill(ui, trust.as_str(), fg, bg, 255);
-    tooltip(r, trust_tip(trust));
+    tooltip(r, tip);
 }
 
 fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: &mut Vec<Act>) {
@@ -245,7 +245,7 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: &mut Vec
                             ui.set_max_width(ui.available_width() * 0.45);
                             ui.add(Label::new(RichText::new(&r.name).strong()).truncate());
                         });
-                        trust_pill(ui, ctx, r.trust);
+                        trust_pill(ui, ctx, r.trust, r.tip());
                         ui.scope(|ui| {
                             ui.set_max_width(ui.available_width() * 0.4);
                             ui.add(
@@ -357,10 +357,7 @@ fn row_actions(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: 
         let r2 = pill(ui, "locked", red, bg, 4);
         tooltip(
             r2,
-            &format!(
-                "The engine does not allow enabling this skill. {}",
-                trust_tip(r.trust)
-            ),
+            &format!("The engine does not allow enabling this skill. {}", r.tip()),
         );
     }
 }
@@ -418,7 +415,7 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
             ui.set_max_width(ui.available_width() * 0.5);
             ui.add(Label::new(RichText::new(&v.name).strong()).truncate());
         });
-        trust_pill(ui, ctx, trust);
+        trust_pill(ui, ctx, trust, v.tip());
         one_line_label(ui, v.root.map_or("", |r| r.label()));
     });
     if let Some(p) = &v.provenance {
@@ -426,8 +423,8 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
     }
     // What the engine's label means, shown for every label: this crate does not decide which
     // labels lock enabling (ADR-R001 amendment 1).
-    ui.label(RichText::new(trust_tip(trust)).small().color(muted(ctx)));
-    // The TS passes an empty description here, so the description check always fails (kept).
+    ui.label(RichText::new(v.tip()).small().color(muted(ctx)));
+    // The description is passed empty here, so the description check always fails.
     for item in readiness_checklist(&v.name, "", trust, v.body.as_deref()) {
         let (mark, color) = if item.ok {
             ("ok:", tok(ctx, "txt-2", Color32::LIGHT_GRAY))
@@ -578,6 +575,7 @@ fn candidate(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, c: &mut Candidate, acts: 
             let name = format!("Skill body: {}", c.name);
             let resp = ui.add(
                 TextEdit::multiline(&mut c.body)
+                    .id(field_id(ui, &name))
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY)

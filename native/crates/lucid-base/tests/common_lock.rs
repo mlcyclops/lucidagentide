@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use lucid_base::common_lock::{APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock};
+use lucid_base::common_lock::{
+    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_shared,
+};
 
 /// Only bounds a failure: no result depends on it.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -181,14 +183,37 @@ fn child() {
     let mut app: Option<AppLock> = None;
     say("ready");
     for line in std::io::stdin().lines().map_while(Result::ok) {
+        // `group` and `tries` want a group alone, `shared` and `shares` beside others.
+        let take: fn(&Path, &str, Duration) -> std::io::Result<Option<FileLock>> =
+            if mode.starts_with("share") {
+                group_lock_shared
+            } else {
+                group_lock
+            };
         match (line.as_str(), mode) {
-            ("go", "group") => match group_lock(dir, value, wait) {
+            ("go", "group" | "shared") => match take(dir, value, wait) {
                 Ok(got) => {
-                    say(if got.is_some() { "primary" } else { "held" });
+                    say(match &got {
+                        // A sharer that found another one.
+                        Some(lock) if lock.joined() => "joined",
+                        Some(_) => "primary",
+                        None => "held",
+                    });
                     group = got;
                 }
                 Err(e) => say(&format!("error {e}")),
             },
+            ("go", "tries" | "shares") => {
+                let (mut won, mut errors) = (0, Vec::new());
+                let end = std::time::Instant::now() + wait;
+                while std::time::Instant::now() < end {
+                    match take(dir, value, Duration::ZERO) {
+                        Ok(got) => won += usize::from(got.is_some()),
+                        Err(e) => errors.push(e.to_string()),
+                    }
+                }
+                say(&format!("{} {errors:?}", won > 0));
+            }
             ("go", _) => {
                 let then = Arc::clone(&then);
                 let on_second = move |argv: Vec<String>| {
@@ -798,6 +823,172 @@ fn a_group_has_one_writer_and_groups_do_not_block_each_other() {
     }
 }
 
+/// What `isHeld` of `desktop/common_lock.ts` says about a group, under Bun or Node.
+fn is_held(runtime: Runtime, dir: &Path, group: &str) -> bool {
+    const SCRIPT: &str = "const { pathToFileURL } = await import('node:url'); \
+        const { isHeld } = await import(pathToFileURL(process.env.MODULE).href); \
+        console.log(await isHeld(process.env.DIR, process.env.GROUP, 0));";
+    let mut c = if runtime == Runtime::Bun {
+        Command::new("bun")
+    } else {
+        let mut c = Command::new("node");
+        c.arg("--input-type=module").stderr(Stdio::null()); // its "SQLite is experimental" warning
+        c
+    };
+    let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/common_lock.ts");
+    let out = c
+        .args(["-e", SCRIPT])
+        .env("MODULE", module)
+        .env("DIR", dir)
+        .env("GROUP", group)
+        .output()
+        .expect("runs");
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "true" => true,
+        "false" => false,
+        said => panic!("{runtime:?}: {} {said:?}", out.status),
+    }
+}
+
+/// Whoever wants the group alone, on either side, hears `want`: "held", or "primary" for one who gets it.
+fn alone(dir: &Path, want: &str, when: &str) {
+    for &r in RUNTIMES.iter() {
+        let (_p, got) = Proc::ask(r, "group", dir, Duration::ZERO, "usage");
+        assert_eq!(got, want, "{r:?} {when}");
+    }
+    for &r in &RUNTIMES[1..] {
+        assert_eq!(is_held(r, dir, "usage"), want == "held", "{r:?} {when}");
+    }
+}
+
+/// Two processes share a group, and nobody gets it alone until both are gone, however they go.
+#[test]
+fn a_shared_group_is_held_until_its_last_holder_is_gone() {
+    let dir = Dir::new();
+    let share = || Proc::ask(Runtime::Rust, "shared", &dir.0, Duration::ZERO, "usage");
+    let (mut first, got) = share();
+    assert_eq!(got, "primary");
+    let (second, got) = share();
+    assert_eq!(got, "joined", "beside the first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(dir.0.join("locks/usage.lock")).expect("there");
+        assert_eq!(file.permissions().mode() & 0o777, 0, "shut while held");
+    }
+    alone(&dir.0, "held", "while both share it");
+    first.say("release");
+    assert_eq!(first.hear(), "released");
+    alone(&dir.0, "held", "while the second shares it");
+    first.say("go");
+    assert_eq!(first.hear(), "joined", "beside the second");
+    second.kill();
+    alone(&dir.0, "held", "after the second was killed");
+    first.kill();
+    alone(&dir.0, "primary", "after both were killed");
+    let (_next, got) = share();
+    assert_eq!(got, "primary", "what was killed leaves nothing");
+}
+
+#[test]
+fn a_group_somebody_holds_alone_is_not_shared() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (mut holder, got) = Proc::ask(r, "group", &dir.0, LONG, "usage");
+        assert_eq!(got, "primary");
+        let (mut sharer, got) = Proc::ask(Runtime::Rust, "shared", &dir.0, SHORT, "usage");
+        assert_eq!(got, "held", "{r:?}");
+        holder.say("release");
+        assert_eq!(holder.hear(), "released");
+        sharer.say("go");
+        assert_eq!(sharer.hear(), "primary", "{r:?}");
+    }
+}
+
+/// A try of `desktop/common_lock.ts` holds `SQLite`'s shared lock on the way to the one it wants, which a sharer does
+/// not take for another sharer.
+#[test]
+fn a_typescript_reader_is_not_taken_for_a_sharer() {
+    // The lock that stays: a transaction that has read. The database stays referred to until the end: garbage
+    // collection closes one that is not, and the lock with it.
+    const SCRIPT: &str = "const bun = !!process.versions.bun; \
+        const m = await import(bun ? 'bun:sqlite' : 'node:sqlite'); \
+        const db = new (bun ? m.Database : m.DatabaseSync)(process.env.FILE); \
+        db.exec('BEGIN; SELECT count(*) FROM sqlite_schema'); \
+        console.log('reading'); \
+        process.stdin.once('data', () => { db.close(); process.exit(0); });";
+    for &r in &RUNTIMES[1..] {
+        let dir = Dir::new();
+        std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+        let mut c = if r == Runtime::Bun {
+            Command::new("bun")
+        } else {
+            let mut c = Command::new("node");
+            c.arg("--input-type=module").stderr(Stdio::null());
+            c
+        };
+        let mut reader = c
+            .args(["-e", SCRIPT])
+            .env("FILE", dir.0.join("locks/usage.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("runs");
+        let mut said = String::new();
+        BufReader::new(reader.stdout.take().expect("piped"))
+            .read_line(&mut said)
+            .expect("a line");
+        assert_eq!(said.trim(), "reading", "{r:?}");
+        let (_p, got) = Proc::ask(Runtime::Rust, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(got, "held", "{r:?} holds a lock");
+        let (_p, got) = Proc::ask(Runtime::Rust, "shared", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(got, "primary", "{r:?} is no sharer");
+        reader.kill().expect("our own child");
+        reader.wait().expect("reaped");
+    }
+}
+
+/// A refused try of the process that shares a group does not let go of it.
+#[test]
+fn trying_for_a_shared_group_alone_does_not_lose_it() {
+    let dir = Dir::new();
+    let shared = group_lock_shared(&dir.0, "usage", Duration::ZERO)
+        .expect("lock")
+        .expect("free");
+    let again = group_lock(&dir.0, "usage", Duration::ZERO).expect("second");
+    assert!(again.is_none(), "{again:?}");
+    // A `fcntl` lock belongs to the process, which holds each file once.
+    #[cfg(unix)]
+    {
+        let again = group_lock_shared(&dir.0, "usage", Duration::ZERO).expect("third");
+        assert!(again.is_none(), "{again:?}");
+    }
+    alone(&dir.0, "held", "after our own tries");
+    drop(shared);
+    alone(&dir.0, "primary", "after it was dropped");
+}
+
+/// Sharers and those who want the group alone try at once: each is answered, none with an error.
+#[test]
+fn tries_to_share_and_to_hold_alone_are_never_an_error() {
+    let dir = Dir::new();
+    let run = Duration::from_secs(2);
+    let mut all = [
+        (Runtime::Rust, "shares"),
+        (Runtime::Rust, "shares"),
+        (Runtime::Rust, "tries"),
+        (Runtime::Bun, "tries"),
+    ]
+    .map(|(r, mode)| Proc::new(r, mode, &dir.0, run, "usage"));
+    for p in &mut all {
+        p.say("go");
+    }
+    for p in all {
+        let said = p.hear();
+        assert!(said.ends_with(" []"), "{said}");
+    }
+}
+
 /// `fcntl` locks belong to the process, so this side has to keep count itself.
 #[test]
 fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
@@ -823,6 +1014,89 @@ fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
         assert_eq!(got, "held", "{r:?}");
     }
     drop(lock);
+}
+
+/// On Linux and macOS the file of a group opens only for its lock, in each runtime's way to take it.
+#[cfg(unix)]
+#[test]
+fn a_group_file_has_no_rights_while_it_is_held() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (first, answer) = Proc::ask(a, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "primary", "{a:?}");
+        let mode = || {
+            let file = std::fs::metadata(dir.0.join("locks/usage.lock")).expect("there");
+            file.permissions().mode() & 0o777
+        };
+        assert_eq!(mode(), 0, "{a:?}");
+        let (second, answer) = Proc::ask(b, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "held", "{a:?} {b:?}");
+        assert_eq!(mode(), 0, "{a:?} {b:?}");
+        drop(second);
+        first.kill();
+        let (_third, answer) = Proc::ask(b, "group", &dir.0, Duration::from_secs(5), "usage");
+        assert_eq!(
+            answer, "primary",
+            "{a:?} {b:?}: free after the holder's end"
+        );
+    }
+}
+
+/// Whoever tries a lock at the same time as others gets it or is told that it is taken.
+#[test]
+fn many_tries_at_once_are_never_an_error() {
+    for n in [2, 3, 8] {
+        let dir = Dir::new();
+        let run = Duration::from_secs(2);
+        let mut all: Vec<_> = (0..n)
+            .map(|i| Proc::new(RUNTIMES[i % RUNTIMES.len()], "tries", &dir.0, run, "usage"))
+            .collect();
+        for p in &mut all {
+            p.say("go");
+        }
+        for p in all {
+            assert_eq!(p.hear(), "true []", "{n} processes");
+        }
+    }
+}
+
+/// One error is not enough to give up, and one that stays is not hidden behind "held".
+#[test]
+fn an_error_that_stays_is_told() {
+    let dir = Dir::new();
+    std::fs::create_dir_all(dir.0.join("locks/usage.lock")).expect("a folder in its place");
+    for &r in RUNTIMES.iter() {
+        for wait in [Duration::ZERO, Duration::from_secs(20)] {
+            let began = std::time::Instant::now();
+            let (_p, answer) = Proc::ask(r, "group", &dir.0, wait, "usage");
+            assert!(answer.starts_with("error "), "{r:?}: {answer}");
+            assert!(began.elapsed() < Duration::from_secs(15), "{r:?}");
+        }
+    }
+}
+
+/// A refusal that is not shown to be crossed is told: here the file has mode 0400 before and after, and as it is
+/// root's nobody else can change that.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_may_not_be_written_is_told() {
+    const ROOTS: &str = "/proc/1/environ";
+    if std::fs::OpenOptions::new().write(true).open(ROOTS).is_ok() {
+        note("skipped: this user can write to a file of root's");
+        return;
+    }
+    let dir = Dir::new();
+    std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+    std::os::unix::fs::symlink(ROOTS, dir.0.join("locks/usage.lock")).expect("link");
+    for &r in RUNTIMES.iter() {
+        for wait in [Duration::ZERO, Duration::from_secs(20)] {
+            let began = Instant::now();
+            let (_p, answer) = Proc::ask(r, "group", &dir.0, wait, "usage");
+            assert!(answer.starts_with("error "), "{r:?}: {answer}");
+            assert!(began.elapsed() < Duration::from_secs(15), "{r:?}");
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -894,6 +1168,32 @@ fn a_foreign_folder_is_an_error() {
     if !dir.0.join(APP_LOCK).exists() {
         assert!(got.is_err(), "{got:?}");
     }
+}
+
+/// `group_lock_no_link` takes the lock in a plain folder and opens nothing behind a link.
+#[cfg(unix)]
+#[test]
+fn a_lock_path_that_is_a_link_is_not_followed() {
+    use lucid_base::common_lock::group_lock_no_link;
+    use std::os::unix::fs::symlink;
+    let dir = Dir::new();
+    let locks = dir.0.join("locks");
+    let target = dir.0.join("target");
+    std::fs::create_dir(&target).expect("folder");
+    let refused = || {
+        let e = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect_err("a link");
+        assert_eq!(e.to_string(), "the lock path is a link");
+        assert_eq!(std::fs::read_dir(&target).expect("list").count(), 0);
+    };
+    symlink(&target, &locks).expect("link");
+    refused();
+    std::fs::remove_file(&locks).expect("removed");
+    std::fs::create_dir(&locks).expect("folder");
+    symlink(target.join("made"), locks.join("x.lock")).expect("link");
+    refused();
+    std::fs::remove_file(locks.join("x.lock")).expect("removed");
+    let lock = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect("lock");
+    assert!(lock.is_some(), "free");
 }
 
 /// Waiting ends at the limit even when the lock never comes free.

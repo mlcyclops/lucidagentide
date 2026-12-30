@@ -908,4 +908,29 @@
 //            LUCID is closed through OS wake tasks; model endpoint files land in Local Providers (ADR-0832); Meet
 //            relay continuity and release checks. Quiet in What's new. PRERELEASE: never marked Latest; stable
 //            stays on 2.8.1.
-export const APP_VERSION = "2.8.2-beta.4";
+// v2.8.2-beta.5 = 2.8.2-beta.4 plus: a scheduled Agent runs on the model the user picks, keeps its last 50 runs in view
+//            and can write an HTML report (ADR-0860); Fleet Side by Side comes back from Minimize as it was, the lane
+//            mic sits in the prompt box, plugin apps show at desktop width in Preview or open in the browser, and the
+//            Preview can be muted (ADR-0861); an answer to a Fleet request names the request (ADR-0862); a git token
+//            stays with the host it was typed or saved for (ADR-0846); the administrator's policy comes first and one
+//            that cannot be read is the strictest (ADR-0844); hosting a share follows the approved relay list
+//            (ADR-0847); loop files stay plain files in the workspace (ADR-0845); every git LUCID starts goes through
+//            host git (ADR-0851); omp starts with the workspace's bunfig and dotenv unread (ADR-0838); multi-line
+//            commands and host lists follow the policy in every posture (ADR-0840); the scanner's Python runs with
+//            its own environment. Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
+// v2.8.2-beta.6 = 2.8.2-beta.5 plus: Claude Opus 5.6 and Sonnet 5.6 on omp 19.8.7 (ADR-0867); a signed Windows build
+//            signs every .dll/.node/.pyd that came unsigned and keeps vendor signatures, so Smart App Control no
+//            longer blocks the agent (ADR-0870); Agent can run in full auto, covering sub-agents (ADR-0865); every row
+//            of the /goal dial holds (ADR-0866); every approval omp asks for goes through LUCID's rules (ADR-0863);
+//            a web address given as a path goes through the website rules (ADR-0864); network access from one
+//            reading of the host and the saved lists (ADR-0843); a command is rated by the words the shell passes
+//            (ADR-0841); the GUI settings file moves out of ~/.omp and the CUI lockdown holds in an editor and a
+//            terminal too (ADR-0837); a link to a workspace file in an answer opens it (ADR-0869); a docked Ask
+//            Lucid no longer covers a dialog's buttons; staged prompts stay with their agent; a locked vault no
+//            longer blocks Disarm (ADR-0483); lucid job wake stops the engine it started. Quiet in What's new.
+//            PRERELEASE: never marked Latest; stable stays on 2.8.1.
+// v2.8.2 = all six 2.8.2 betas plus #1372: play local media from chat, asking once for an export
+//            outside the workspace, and keep Fleet cards in their columns at fractional zoom.
+// v2.8.3 = a compact main composer for split-screen work, with narrower gutters and on-demand rails.
+// v2.8.4 = working browser approvals and a Main window that fits a 400px laptop split.
+export const APP_VERSION = "2.8.4";

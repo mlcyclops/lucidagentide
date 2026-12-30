@@ -1,0 +1,115 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/internal_routes.ts - what the Rust engine asks this one to do while they run side by side
+// (docs/parity/internal-calls.md; the client is native/crates/lucid-engine/src/internal.rs). The calls exist only on the
+// socket file and only with the token of their own that came in the start line. The tokens of the page and of the agents
+// do not open them, and the program on the public port passes no /internal/ path on.
+
+import { isAbsolute } from "node:path";
+import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/commands/spec.ts";
+import type { SecurityEventInput } from "./audit_export.ts";
+import { tokenValid } from "./origin_guard.ts";
+
+export const INTERNAL_HEADER = "x-lucid-internal";
+export const AGENT_RESTART = "/internal/agent/restart";
+export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
+export const BLOCK_RECORD = "/internal/security/block";
+export const CURRENT_SESSION = "/internal/session";
+export const BUSY = "/internal/busy";
+export const REPO_CLONE = "/internal/workspace/clone";
+export const SECURITY_EVENT = "/internal/security/event";
+export const COMMAND_EVENT = "/internal/command/event";
+export const SKILLS_DISCOVER = "/internal/skills/discover";
+const BODY_MAX = 64 * 1024;
+const REASON_MAX = 300;
+
+export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
+export interface InternalSkill { name: string; description: string; source: string; filePath: string; baseDir: string; nativeInvocation?: string }
+export interface InternalCalls {
+  token: string;
+  restartAgent(): void;
+  /** Read the stored keys again: new ones are set, ones that are gone are removed. */
+  reloadCredentials(): void;
+  recordBlock(b: InternalBlock): { id: string };
+  currentSession(): string | null;
+  /** What would be cut off if this engine ended now, for the log, or null. */
+  busy(): string | null;
+  cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  securityEvent(e: SecurityEventInput): void;
+  commandEvent(event: "command_created" | "command_rejected", fields: Record<string, unknown>): void;
+  /** The skills omp would load for the workspace, or none when that cannot be found out. */
+  discoverSkills(workspace: string): Promise<InternalSkill[]>;
+  /** Every name a skill of the workspace has, hidden ones included. Throws when that cannot be found out. */
+  skillNames(workspace: string): Promise<string[]>;
+}
+
+const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
+const done = (data: unknown = null): Response => Response.json({ ok: true, data });
+
+function blockOf(b: Record<string, unknown>): InternalBlock | null {
+  const { tool, severity, findings, reason, sessionId } = b;
+  if (typeof tool !== "string" || !tool || typeof reason !== "string" || !reason || typeof severity !== "string" || typeof findings !== "string") return null;
+  if (sessionId !== undefined && typeof sessionId !== "string") return null;
+  return { tool, severity, findings, reason, ...(sessionId === undefined ? {} : { sessionId }) };
+}
+
+const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
+
+/** What a report's reach-out to the network is audited as, or null. Nothing else can be put into the audit this way. */
+function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, reason } = b;
+  if (type !== "report_fetch" && type !== "report_pr_list") return null;
+  const tool = type === "report_fetch" ? "git" : "gh";
+  if (b.tool !== tool || !isReason(reason)) return null;
+  return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
+}
+
+/** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
+function commandEvent(calls: InternalCalls, b: Record<string, unknown>): Response {
+  const { event, name, mode, reason } = b;
+  if (typeof name !== "string" || (name !== "" && !COMMAND_NAME_RE.test(name))) return bad("not a command event");
+  if (event === "command_created" && name && COMMAND_MODES.includes(mode as CommandMode)) calls.commandEvent(event, { name, mode });
+  else if (event === "command_rejected" && isReason(reason)) calls.commandEvent(event, { name, reason });
+  else return bad("not a command event");
+  return done();
+}
+
+async function discover(calls: InternalCalls, { workspace, names }: Record<string, unknown>): Promise<Response> {
+  if (typeof workspace !== "string" || !isAbsolute(workspace)) return bad("no full path");
+  if (names === true) return done({ names: await calls.skillNames(workspace) });
+  const skills = (await calls.discoverSkills(workspace)).map(({ name, description, source, filePath, baseDir, nativeInvocation }) =>
+    ({ name: String(name), description: String(description ?? ""), source: String(source ?? ""), filePath, baseDir, nativeInvocation }));
+  return done({ skills });
+}
+
+/** The answer to an internal call, or null when `path` is none. `calls` is null in an engine that takes none. */
+export async function handleInternal(req: Request, path: string, calls: InternalCalls | null): Promise<Response | null> {
+  if (!calls) return null;
+  let run: (body: Record<string, unknown>) => Response | Promise<Response>;
+  switch (path) {
+    case AGENT_RESTART: run = () => { calls.restartAgent(); return done(); }; break;
+    case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
+    case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
+    case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
+    case BUSY: run = () => done({ busy: calls.busy() }); break;
+    case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
+    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
+    case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
+    default: return null;
+  }
+  if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  let body: unknown;
+  try {
+    const text = await req.text();
+    if (text.length > BODY_MAX) return bad("too long");
+    body = JSON.parse(text);
+  } catch { return bad("not JSON"); }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");
+  try { return await run(body as Record<string, unknown>); } catch (e) {
+    console.error(`[internal] ${path}:`, e);
+    return Response.json({ ok: false, error: "internal error" }, { status: 500 });
+  }
+}

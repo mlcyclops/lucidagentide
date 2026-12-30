@@ -34,7 +34,12 @@ pub(super) fn form(id: AreaId) -> Form {
     match id {
         AreaId::Chat | AreaId::Shell => Form::Chat,
         AreaId::RepoGit => Form::Sidebar,
-        AreaId::KnowledgeFlat | AreaId::Preview | AreaId::Remote | AreaId::Creator => Form::Side,
+        AreaId::KnowledgeFlat
+        | AreaId::Preview
+        | AreaId::AgentBuilder
+        | AreaId::Remote
+        | AreaId::Meetings
+        | AreaId::Creator => Form::Side,
         AreaId::Fleet => Form::Dock,
         // ponytail: Ask Lucid docks inside the center; over the whole window it needs its area to
         // answer `floating_rect`. The Editor's page only says how a snippet gets there.
@@ -45,6 +50,7 @@ pub(super) fn form(id: AreaId) -> Form {
         | AreaId::Providers
         | AreaId::Vault
         | AreaId::Jobs
+        | AreaId::Reports
         | AreaId::Design
         | AreaId::Mascot
         | AreaId::Onboarding => Form::Dialog,
@@ -62,6 +68,8 @@ pub(super) fn side_width(id: AreaId, window: f32, room: f32) -> f32 {
         AreaId::Preview => (window * 0.5).min(760.0),
         AreaId::Remote => (window * 0.7).min(960.0).min((room - CHAT_KEEP).max(360.0)),
         AreaId::Creator => (window * 0.46).min(540.0),
+        // `min(520px, 40vw)`.
+        AreaId::Meetings => (window * 0.4).min(520.0),
         // `min(900px, 70vw)`, at most what leaves the chat its floor.
         _ => (window * 0.7).min(900.0).min((room - CHAT_KEEP).max(360.0)),
     }
@@ -76,6 +84,8 @@ pub(super) fn dialog_size(id: AreaId, window: Vec2) -> Vec2 {
         AreaId::Providers => (680.0, 0.92, window.y * 0.86),
         AreaId::Vault => (720.0, 0.92, window.y * 0.86),
         AreaId::Jobs => (760.0, 0.94, window.y * 0.86),
+        // `.reports-modal`: 94vw by 90vh.
+        AreaId::Reports => (f32::INFINITY, 0.94, window.y * 0.9),
         _ => (440.0, 0.90, 240.0),
     };
     vec2((window.x * share).min(w), h)
@@ -99,11 +109,11 @@ pub(super) fn fleet_dock(window: Rect) -> Rect {
 }
 
 /// `DOCK_MIN_W`, `DOCK_MIN_H` and `MARGIN` of `share_dock.ts`.
-pub(super) const DOCK_MIN: Vec2 = vec2(296.0, 200.0);
+pub(crate) const DOCK_MIN: Vec2 = vec2(296.0, 200.0);
 const DOCK_MARGIN: f32 = 12.0;
 
 /// Keeps a dock inside `window` and under the title bar, which it must never cover.
-pub(super) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
+pub(crate) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
     let free = Rect::from_min_max(
         window.min + vec2(DOCK_MARGIN, titlebar::HEIGHT + DOCK_MARGIN),
         window.max - vec2(DOCK_MARGIN, DOCK_MARGIN),
@@ -124,7 +134,7 @@ pub(super) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
 const SNAP: f32 = 40.0;
 
 /// Where a dragged dock lands (`snapDecision`): flush right, beside the rail, or where it is.
-pub(super) fn snap_dock(dock: Rect, window: Rect, rail: f32) -> Rect {
+pub(crate) fn snap_dock(dock: Rect, window: Rect, rail: f32) -> Rect {
     let d = clamp_dock(dock, window);
     if d.right() >= window.right() - SNAP {
         clamp_dock(

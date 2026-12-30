@@ -19,6 +19,7 @@ pub mod local_presets;
 pub mod local_ui;
 pub mod mcp_catalog;
 pub mod mcp_ui;
+mod mode;
 pub mod model_info;
 pub mod picker;
 pub mod picker_families;
@@ -29,7 +30,7 @@ pub mod role_icons;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ShowModels;
 
-/// The engine answered a model re-read: whoever shows a model reads the config again.
+/// The engine answered a model re-read, or runs another model: whoever shows a model reads the config again.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ModelsRefreshed;
 

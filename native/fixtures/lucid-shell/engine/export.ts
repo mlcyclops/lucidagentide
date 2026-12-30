@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { formatPortIncident, formatSquatter, healthVerdict, ownerProbeSpec, parseOwnerProbe } from "../../../../desktop/port_guard.ts";
 import { classifyPortHolder, orphanDialog, reapSpec } from "../../../../desktop/orphan_engine.ts";
 import { parentWatchConfig } from "../../../../desktop/parent_watch.ts";
-import { discoveryDir, discoveryPath, nonceDir, noncePath, parseDiscovery, parseNonceRecord, resolveNonceGroup } from "../../../../desktop/engine_discovery.ts";
+import { discoveryPath, noncePath, parseDiscovery, parseNonceRecord, resolveNonceGroup } from "../../../../desktop/engine_discovery.ts";
 import { engineRecordFromProbe, parseProcessList, planLeftovers, processListSpec, roleOf, strictDescendants, taskkillArgs, type ProcRow } from "../../../../desktop/leftover_reaper.ts";
 import { engineDesktopDir, engineExeName, resolveEngineSpawn } from "../../../../desktop/engine_launch.ts";
 import { flavorInfo, normalizeBuildFlavor, resolveBuildFlavor } from "../../../../desktop/build_flavor.ts";
@@ -123,10 +123,9 @@ writeFileSync(tmpGroup, groupFile);
 const resolveGroup = (s: string | undefined): { gid: number | null } | { error: string } => {
   try { return { gid: resolveNonceGroup(s, tmpGroup) }; } catch (e) { return { error: (e as Error).message.replace(tmpGroup, "<groupFile>") }; }
 };
-const envs: Record<string, string>[] = [{}, { LUCID_DATA_ROOT: "/data" }, { LUCID_DATA_ROOT: "/data", LUCID_DISCOVERY_NONCE_DIR: "/shared" }, { LUCID_DISCOVERY_NONCE_DIR: "/shared" }];
 out("discovery.json", {
-  home: process.env.HOME,
-  dirs: envs.map((env) => ({ env, discoveryDir: discoveryDir(env), nonceDir: nonceDir(env), discoveryPath: discoveryPath("/d", 5319), noncePath: noncePath("/d", 5320) })),
+  discoveryPath: discoveryPath("/d", 5319),
+  noncePath: noncePath("/d", 5320),
   parse: raws.map((raw) => ({ raw, discovery: parseDiscovery(raw), nonceRecord: parseNonceRecord(raw) })),
   groupFile,
   groups: groups.map((spec) => ({ spec: n(spec), result: resolveGroup(spec) })),

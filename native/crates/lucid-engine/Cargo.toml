@@ -12,7 +12,29 @@ name = "lucid-engine-rs"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 lucid-base.workspace = true
+# The group `reports` (`src/reports/`): the brief and the evaluations are ported there, the env names Settings >
+# Providers configures are the vault's.
+lucid-features.workspace = true
+lucid-vault.workspace = true
+lucid-jobs.workspace = true
+lucid-settings.workspace = true
+lucid-skills.workspace = true
+# The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
+# SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
+lucid-models.workspace = true
+# The group `incidents` (`src/incidents.rs`): the incident store is ported there.
+lucid-policy.workspace = true
+lucid-session.workspace = true
+# The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
+lucid-media.workspace = true
+# The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
+# git in lucid-workspace, which also resolves a path's links as other programs take it (`src/workspace.rs`).
+lucid-cli = { path = "../lucid-cli" }
+lucid-workspace.workspace = true
+rusqlite.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
 hmac = "0.12"
 http-body-util = "0.1"
@@ -22,7 +44,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -33,7 +55,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 lucid-shell.workspace = true

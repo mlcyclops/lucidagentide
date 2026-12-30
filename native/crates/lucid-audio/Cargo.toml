@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 lucid-base.workspace = true
+# Playback (MP3 and WAV, the two the speech engines answer) and capture over one cpal stack.
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "mp3", "wav"] }
 
 [lints]
 workspace = true

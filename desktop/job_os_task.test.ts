@@ -133,6 +133,18 @@ describe("an install that is one of several on the job store (LUCID_JOB_TASK_OWN
     expect(jobOsTasks(deps).refusal(theirs)).toBeNull();
   });
 
+  test("a job signed again in it (a changed Agent's folder) keeps the task another install registered", () => {
+    const applied: string[] = [];
+    const deps = { platform: "linux" as const, policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => { throw new Error("no lucid launcher was found"); }, apply: (_: unknown, action: WakeTaskAction) => { applied.push(action); return { ok: true, output: "" }; } };
+    const preview = jobOsTasks({ ...deps, owner: "preview" });
+    for (const job of [theirs, other]) expect(preview.sync(armJob(job), "register")).toEqual(job.osTask!);
+    expect(applied).toEqual([]);
+    // Its own task, and any task for an install without a name, is still taken away when it cannot be registered.
+    expect(preview.sync(armJob(own), "register").registered).toBe(false);
+    expect(jobOsTasks(deps).sync(armJob(theirs), "register").registered).toBe(false);
+    expect(applied).toEqual(["remove", "remove"]);
+  });
+
   test("without a name every task is this install's, as before", () => {
     expect(run([theirs, other, own], { launcher: "/new/lucid" }).calls).toEqual([["job_installed", "register"], ["job_other", "register"], ["job_own", "register"]]);
   });

@@ -32,10 +32,12 @@ fn arrows(ui: &Ui, group: &[Response], index: &mut usize) -> bool {
         )
     });
     let last = group.len() - 1;
+    // The choices may have become fewer since the index was set.
+    let at = (*index).min(last);
     let next = match step {
-        (true, _) => index.checked_sub(1).unwrap_or(last),
-        (_, true) if *index >= last => 0,
-        (_, true) => *index + 1,
+        (true, _) => at.checked_sub(1).unwrap_or(last),
+        (_, true) if at == last => 0,
+        (_, true) => at + 1,
         _ => return false,
     };
     *index = next;
@@ -46,6 +48,17 @@ fn arrows(ui: &Ui, group: &[Response], index: &mut usize) -> bool {
 /// `.seg`: one choice out of a few, drawn as a trough with a raised chosen segment. `name` is the group's
 /// accessible name. Returns a response that is `changed` when the choice moved.
 pub fn segmented(ui: &mut Ui, name: &str, index: &mut usize, labels: &[&str]) -> Response {
+    segmented_tips(ui, name, index, labels, &[])
+}
+
+/// [`segmented`] with a `data-tip` for each segment, in the order of `labels`.
+pub fn segmented_tips(
+    ui: &mut Ui,
+    name: &str,
+    index: &mut usize,
+    labels: &[&str],
+    tips: &[&str],
+) -> Response {
     let l = look(ui.ctx());
     let (trough, item) = (&l.seg, &l.seg_item);
     let m = trough.margin();
@@ -87,6 +100,10 @@ pub fn segmented(ui: &mut Ui, name: &str, index: &mut usize, labels: &[&str]) ->
         painted
             .painter
             .galley(cell.center() - g.size() / 2.0, g, painted.text);
+        let resp = match tips.get(i) {
+            Some(t) => super::tip(resp, t),
+            None => resp,
+        };
         resps.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
     }
     if arrows(ui, &resps, index) {

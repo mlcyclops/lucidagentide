@@ -13,7 +13,7 @@ use lucid_api::personal::{
     ImportState as JobState, PersonalImportEstimate, PersonalImportJob, PersonalImportStart,
     PersonalScope, PersonalStatus,
 };
-use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, button, one_line_label};
+use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, button, field_id, one_line_label};
 use serde_json::{Value, json};
 
 use super::{data, post, send};
@@ -261,6 +261,7 @@ impl Menus {
             one_line_label(ui, &format!("Knowledge graphs ({})", list.kgs.len()));
             let filter = ui.add(
                 TextEdit::singleline(&mut self.filter)
+                    .id(field_id(ui, "Filter graphs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Filter graphs\u{2026}"),
             );
@@ -547,7 +548,9 @@ impl Menus {
             cancel_requested_at: j.cancel_requested_at.map(|t| t as f64),
             now: now_ms(),
         });
+        // Over the graph's own side panel.
         egui::Area::new(Id::unique("kg-import"))
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -16.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -644,6 +647,7 @@ impl Menus {
             ui.label("Curated, role-specific knowledge graphs. Packs are delivered by the LUCID add-on; \"Get pack\" opens the product page.");
             let search = ui.add(
                 TextEdit::singleline(&mut self.packs_query)
+                    .id(field_id(ui, "Search role packs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Search role packs\u{2026}"),
             );

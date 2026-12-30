@@ -6,7 +6,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -88,6 +88,67 @@ test("a second try in the same process is refused and does not drop the lock", a
   expect(await tryFileLock(path)).toBeNull();
   again!.release();
 });
+
+// Windows ties a lock to its handle, and root may open everything.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a group's file opens only for its lock", async () => {
+  const dir = tempDir();
+  const lock = (await groupLock(dir, "x", 0))!;
+  expect(() => readFileSync(join(dir, "locks", "x.lock"))).toThrow("EACCES");
+  expect(await groupLock(dir, "x", 0)).toBeNull();
+  for (const r of runtimes) expect((await start(r, "group", dir, 0, "x")).answer).toBe("@@held");
+  lock.release();
+  expect((await start("bun", "group", dir, 0, "x")).answer).toBe("@@primary");
+}, 60_000);
+
+/** A process in which, for a time from the start of each wait (700 ms, then a minute), another try shuts the file again between our giving it its
+ *  rights and the open: `openSync` of `openLockFile` is in that place. It prints what it got and after how many ms. */
+const CROSSED = `
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { pathToFileURL } from "node:url";
+// The object behind the named imports in both runtimes.
+const fs = createRequire(process.env.MODULE)("node:fs");
+const open = fs.openSync;
+let until = 0;
+fs.openSync = (path, ...how) => { if (performance.now() < until) fs.chmodSync(path, 0); return open(path, ...how); };
+syncBuiltinESMExports();
+// Imported only now, so that it gets the patched function.
+const { groupLock } = await import(pathToFileURL(process.env.MODULE).href);
+(await groupLock(process.env.DIR, "x", 0)).release(); // makes the file
+for (const [wait, crossed] of [[5000, 700], [0, 60000]]) {
+  const began = performance.now();
+  until = began + crossed;
+  const lock = await groupLock(process.env.DIR, "x", wait);
+  console.log((lock ? "primary " : "held ") + Math.floor(performance.now() - began));
+  lock?.release();
+}
+`;
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a try that others cross is no error", () => {
+  for (const r of runtimes) {
+    const env = { ...process.env, MODULE: join(import.meta.dir, "common_lock.ts"), DIR: tempDir() };
+    const flags = r === "node" ? ["--input-type=module"] : [];
+    const { stdout, stderr } = spawnSync(r, [...flags, "-e", CROSSED], { env, encoding: "utf8", timeout: 30_000 });
+    expect(stdout, `${r}: ${stderr}`).toMatch(/^primary \d+\nheld \d+\n$/);
+    const [waited, atOnce] = stdout.match(/\d+/g)!.map(Number);
+    expect(waited).toBeGreaterThanOrEqual(700); // it got the lock once the others stopped
+    expect(atOnce).toBeGreaterThanOrEqual(250);
+    expect(atOnce).toBeLessThan(10_000);
+  }
+}, 60_000);
+
+// The file is root's and has mode 0400: its rights are there before and after the refusal, and nobody else changes them.
+test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("a file that may not be written is told", async () => {
+  const dir = tempDir();
+  mkdirSync(join(dir, "locks"));
+  symlinkSync("/proc/1/environ", join(dir, "locks", "x.lock"));
+  for (const r of runtimes) {
+    for (const wait of [0, 20_000]) {
+      const began = performance.now();
+      expect((await start(r, "group", dir, wait, "x")).answer).toStartWith("@@error ");
+      expect(performance.now() - began).toBeLessThan(15_000);
+    }
+  }
+}, 60_000);
 
 test("the files are owner-only and nothing is written to the lock file", async () => {
   const dir = tempDir();

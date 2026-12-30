@@ -58,26 +58,36 @@ export function snapshotState(job: ScheduledJob): SnapshotState {
   return job.armedSnapshot === armSnapshot(job) ? "ok" : "edited";
 }
 
+/** Whether a Jobs-sheet edit signs `current` again: only when the job stays armed, is not suspended, and its stored
+ *  snapshot is the one this engine signed. A disarm never reads the key, so it works while the vault cannot be read.
+ *  Throws (the key is unavailable) only for an edit that keeps the job armed. */
+export function editResigns(current: ScheduledJob, staysArmed: boolean): boolean {
+  if (!staysArmed || !current.armed || current.suspended) return false;
+  return snapshotState(current) === "ok";
+}
+
 /** An HMAC-SHA-256, under the engine's arm key (kept outside the job store), of everything that decides what an
  *  unattended run does. A writer of the job store cannot recompute it after editing the job. */
 export function armSnapshot(job: ScheduledJob): string {
   const t = job.target;
   // The id is signed too, so a snapshot (and nonce) copied onto another job entry does not verify there.
-  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
+  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true,
+    // P-SCHED.MODEL1 (ADR-0860): signed only when set, so every job armed before these fields existed still verifies.
+    ...(job.model || job.report ? [job.model ?? "", job.report === true] : [])]);
   return createHmac("sha256", armKey()).update(canon).digest("hex");
 }
 
-/** Whether GET / may carry the UI token as a meta tag (ADR-0024, P-SANDBOX.15): only in a standalone browser dev
- *  run. Never under an Electron main (it hands the token over IPC), and never in an engine `lucid job wake`
- *  spawned: that one runs unattended with no window, and any local process could read the tag. */
-export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean }): boolean {
-  return !o.hasMain && !o.wakeSpawned;
+/** Whether GET / carries the UI token as a meta tag (ADR-0024, P-SANDBOX.15): only in a standalone browser dev
+ *  run. Under an Electron main the token comes over IPC. An engine a lucid command started for itself (`lucid job
+ *  wake`, or the lucid CLI) has no page of its own: its clients read the token from its discovery file. */
+export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean; cliSpawned: boolean }): boolean {
+  return !o.hasMain && !o.wakeSpawned && !o.cliSpawned;
 }
 
-/** Whether this engine may write its token-bearing discovery file (ADR-0419) into `dataRoot`. An engine `lucid job
- *  wake` spawned runs unattended, so it publishes only into the desktop app's data root (job_cli.ts wakeDataRoot sets
- *  LUCID_DATA_ROOT), never ~/.omp, which a contained lane can read (and on Windows AppContainer, write). Unset or
- *  ~/.omp under a wake: no token file; the wake that started it then finds no engine and runs nothing. */
+/** Whether this engine may publish its token-bearing discovery file (ADR-0419) for `dataRoot`. An engine `lucid job
+ *  wake` spawned runs unattended, so it publishes only as the desktop app's engine (job_cli.ts wakeDataRoot sets
+ *  LUCID_DATA_ROOT), never as one on ~/.omp. Unset or ~/.omp under a wake: no token file; the wake that started it
+ *  then finds no engine and runs nothing. */
 export function publishTokenDiscovery(o: { wakeSpawned: boolean; dataRoot: string | undefined; home: string; platform: string }): boolean {
   if (!o.wakeSpawned) return true;
   if (!o.dataRoot) return false;

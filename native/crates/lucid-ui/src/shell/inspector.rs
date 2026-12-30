@@ -5,8 +5,8 @@
 //! Security and Memory tabs it opens into.
 
 use egui::{
-    CursorIcon, FontId, Frame, Id, Label, Panel, Rect, RichText, Role, ScrollArea, Sense, Stroke,
-    Ui, WidgetInfo, pos2, vec2,
+    CursorIcon, FontId, Frame, Id, Panel, Rect, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
@@ -195,19 +195,13 @@ impl Shell {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     lucid_ui_kit::clip::report_clip(ui);
+                    let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                        .with_prefs(self.prefs.as_ref());
                     match self.frame.inspector.tab() {
                         Tab::Security => {
-                            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
-                                .with_prefs(self.prefs.as_ref());
                             self.mounts.security.ui(ui, &ctx, &mut self.frame.security);
                         }
-                        Tab::Memory => {
-                            let what = "The Memory panel is not in this version yet. The narrow rail shows its figures.";
-                            ui.add(
-                                Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3")))
-                                    .wrap(),
-                            );
-                        }
+                        Tab::Memory => self.mounts.memory.ui(ui, &ctx, &mut self.frame),
                     }
                     ui.add_space(16.0);
                 });

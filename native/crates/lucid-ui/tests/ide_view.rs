@@ -83,6 +83,8 @@ fn chat(theme: &str, size: Vec2, prefs: Shared) -> App {
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        // Several timers of the window may fall due one after the other.
+        .with_max_steps(16)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     // A blinking caret keeps asking for frames; the theme turns blinking back on.
@@ -293,7 +295,12 @@ fn colors_follow_the_app_theme_while_open() {
 
 #[test]
 fn other_right_edge_surfaces_close_it_and_it_closes_them() {
-    for id in [AreaId::Settings, AreaId::KnowledgeFlat, AreaId::Preview] {
+    for id in [
+        AreaId::Settings,
+        AreaId::KnowledgeFlat,
+        AreaId::Preview,
+        AreaId::AgentBuilder,
+    ] {
         let mut h = opened("lucid-dark", WIDE);
         h.state_mut().set_nav(Nav::default().open(id));
         h.run();
@@ -307,6 +314,18 @@ fn other_right_edge_surfaces_close_it_and_it_closes_them() {
     h.key_press(Key::Escape);
     h.run();
     assert!(h.state().main_rect().is_some());
+}
+
+#[test]
+fn opening_it_closes_the_agent_builder() {
+    let mut h = chat("lucid-dark", WIDE, Shared::default());
+    h.state_mut()
+        .set_nav(Nav::default().open(AreaId::AgentBuilder));
+    h.run();
+    h.run();
+    view(&mut h);
+    assert!(is_open(&h));
+    assert_eq!(h.state().nav().main(), AreaId::Chat);
 }
 
 #[test]

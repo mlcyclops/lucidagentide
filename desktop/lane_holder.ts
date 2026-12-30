@@ -125,6 +125,20 @@ export function processStartId(pid: number): string | null {
   return null;
 }
 
+/** processStartId without blocking the event loop: on macOS the `ps` runs as an awaited child (the sync form stalls
+ *  every request for its duration); Linux and Windows read it in-process and return at once. P-TUI.1 (ADR-0868). */
+export async function processStartIdAsync(pid: number): Promise<string | null> {
+  if (process.platform !== "darwin") return processStartId(pid);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const child = spawn("ps", ["-o", "lstart=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 });
+  let out = "";
+  child.stdout.on("data", (d) => { out += String(d); });
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  child.on("close", resolve);
+  child.on("error", () => resolve(null));
+  return (await promise) === 0 ? out.trim() || null : null;
+}
+
 /** The pids a holder's handshake reported, with the start times sampled while that connection was open. */
 export interface HolderIdentity { pid: number; childPid: number; start: string | null; childStart: string | null }
 
@@ -156,6 +170,29 @@ export function holderProcessAlive(pid: number, start: string | null, deps: Pick
   if (!Number.isInteger(pid) || pid <= 0) return false;
   const now = start === null ? null : deps.startOf(pid);
   return now !== null ? now === start : deps.exists(pid);
+}
+
+/** Whether the holder record of `laneId` in the pool folder `dir` names a holder or agent that still runs. For an
+ *  engine whose own holders are off: it cannot take such a lane back, and must not start it a second time. */
+export function heldLaneAlive(dir: string, laneId: string, platform: NodeJS.Platform = process.platform): boolean {
+  let r: HeldLaneRecord;
+  try { r = JSON.parse(readFileSync(join(dir, `${laneId}.lane.json`), "utf8")) as HeldLaneRecord; } catch { return false; }
+  // Windows records no start time for the agent, and the holder's job object ends it with the holder.
+  return holderProcessAlive(r.pid, r.start ?? null) || (platform !== "win32" && holderProcessAlive(r.childPid, r.childStart ?? null));
+}
+
+/** Whether a record in the pool folder `dir` whose holder or agent still runs names one of `sessions`. An unreadable
+ *  record is skipped. No pool is made. */
+export function heldSessionIn(dir: string, sessions: ReadonlySet<string>): boolean {
+  let names: string[];
+  try { names = sessions.size ? readdirSync(dir) : []; } catch { return false; }
+  return names.some((n) => {
+    if (!n.endsWith(".lane.json")) return false;
+    try {
+      const { sessionId } = JSON.parse(readFileSync(join(dir, n), "utf8")) as HeldLaneRecord;
+      return !!sessionId && sessions.has(sessionId) && heldLaneAlive(dir, n.slice(0, -".lane.json".length));
+    } catch { return false; }
+  });
 }
 
 /** LH-05: the last resort when a holder did not confirm a KILL. Ending the holder ends the agent's tree on Windows

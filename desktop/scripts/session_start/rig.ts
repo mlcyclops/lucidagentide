@@ -60,9 +60,8 @@ const real = (v: unknown, at: (text: string) => string): unknown => {
 };
 
 let root = "", seq = 0;
-let model: ReturnType<typeof startModel>;
-export function openRig(): void { root = realpathSync(mkdtempSync(join(tmpdir(), "lucid-start-"))); model = startModel(); }
-export async function closeRig(): Promise<void> { await model.stop(); rmSync(root, { recursive: true, force: true }); }
+export function openRig(): void { root = realpathSync(mkdtempSync(join(tmpdir(), "lucid-start-"))); }
+export function closeRig(): void { rmSync(root, { recursive: true, force: true }); }
 
 /** The sources an installed app has under resources/repo, with the installed packages linked. */
 function copyRepo(from: string, to: string): void {
@@ -76,7 +75,13 @@ function copyRepo(from: string, to: string): void {
   cpSync(join(REPO, driver), join(to, driver), { recursive: true }); // a control run of older sources
 }
 
+/** One start of LUCID with a folder, a home and a model server of its own, so runs can go side by side. */
 export async function run(plan: Plan = {}): Promise<Outcome> {
+  const model = startModel();
+  try { return await runWith(model, plan); } finally { await model.stop(); }
+}
+
+async function runWith(model: ReturnType<typeof startModel>, plan: Plan): Promise<Outcome> {
   const dir = join(root, String(++seq));
   const home = join(dir, "home"), ws = join(dir, "ws"), bin = join(dir, "bin"), own = join(home, ".bun", "bin");
   const repo = plan.checkoutInHome ? join(home, "lucid") : join(dir, "lucid");
@@ -103,7 +108,6 @@ export async function run(plan: Plan = {}): Promise<Outcome> {
   const prompts = steps.map((_, i) => `STEP-${i + 1} ${script(real([write(`plain${i + 1}`), writeBlocked(`blocked${i + 1}`), ...(plan.calls ?? [])], at) as Call[])}`);
   const text = (f: string): string | null => (existsSync(at(f)) ? readFileSync(at(f), "utf8") : null);
   const before = (plan.look ?? []).map(text);
-  model.asked.length = 0;
   const env: Record<string, string> = {
     PATH: `${own}:${bin}`, HOME: home, USERPROFILE: home, TMPDIR: dir, TERM: "dumb", LUCID_OMP_BIN: OTHER_OMP ? join(own, "omp") : join(repo, "node_modules", ".bin", "omp"),
     ...(process.env.LUCID_TEST_ON_DEMAND ? { LUCID_TEST_ON_DEMAND: process.env.LUCID_TEST_ON_DEMAND } : {}),

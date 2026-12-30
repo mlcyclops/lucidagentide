@@ -1,10 +1,17 @@
 # One lock for the Electron app and the Rust app
 
-Status: `lucid-engine-rs` holds the group lock `front-door-<port>` in the data folder for its run, so a data folder has one
-front door on a port and LUCIDs on other ports run beside it. At its first start of an engine it takes two more when they
-are free. When another LUCID has them, its engines do without what they stand for during its whole run: `lane-holders` in the data folder (its agents then end with the
-engine) and `whisper-<port>` under `~/.omp` (its dictation server then gets another port). Nothing takes the app lock or
-another group lock yet. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
+Status: the group locks are in use, the app lock is not. `lucid-engine-rs` holds the group lock `front-door-<port>` in the data
+folder for its run, so a data folder has one front door on a port and LUCIDs on other ports run beside it. At its first
+start of an engine it takes two more when they are free. When another LUCID has them, its engines do without what they
+stand for during its whole run: `lane-holders` in the data folder (its agents then end with the engine) and
+`whisper-<port>` under `~/.omp` (its dictation server then gets another port). The TypeScript engine holds
+`controller-lanes` in the data folder for its run; an engine that does not get it brings no controller lane back,
+takes none back from a holder and starts none, and asks again every 2 s, so it has them once the other LUCID has closed.
+A change of `controller-pairings.json` or `controller-lanes.json` is made under `locks/<file name>.lock`, held for that
+one change. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
+it owns, shared for the groups that several of them own together, and `owner-switch` while it takes or gives those
+locks; the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
+`desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
 
@@ -15,8 +22,8 @@ and they get two kinds of lock.
 |---|---|---|
 | Question | Is an app already open on this data folder? | May this process write this group of files? |
 | File | `<data folder>/lucid-app.lock` | `<folder of the files>/locks/<group>.lock` |
-| Held by | the app (Electron main or Rust), for the run | the engine that owns the group, for the run; under `~/.omp` whoever writes, for that write |
-| Second one | hands over its arguments and quits | gets nothing and does not write |
+| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run, and every one that does for a shared group (a TypeScript engine holds `engine-<port>`, or `alone-<n>` without a start line, instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
+| Second one | hands over its arguments and quits | gets nothing and does not write; a second Rust engine shares a shared group |
 
 A table decides which engine owns a group. The lock does not replace the table; it catches the case where two processes
 both believe they own a group, for example after an update that moved a group while an old engine was still running.
@@ -24,6 +31,21 @@ both believe they own a group, for example after an update that moved a group wh
 The group lock lies beside the files and not always in the data folder. Files under `~/.omp` are shared by instances on
 different ports, which have different data folders and are allowed to run together. For such a group, only one instance can
 own the lock for its whole run, so there everyone takes the lock around each write instead and lets go after it.
+Such a lock for one write has a name of its own (`skills-write-<hash>`, `usage-write`), because an engine holds
+`skills.lock` and `usage.lock` for its run and the files may lie in its data folder. The same holds for what is fetched into
+`~/.omp/whisper`: `whisper-server` is held while the pinned server is staged there, `whisper-model` while a model is
+downloaded.
+
+The writes of the group `skills` go to folders that must not take a lock file: a workspace is the user's own folder,
+often a git repository, where `git add` stops at a file without access rights, and an agent writes there; the folder
+above a registry of the organization's policy may not be writable. So all their write locks lie in `~/.omp/locks`,
+which every LUCID of a user shares whatever its data folder is. There is one per folder written to, named
+`skills-write-<16 hex>.lock`: the first 16 hex digits of the SHA-256 of the folder's real path (links resolved; of a
+folder that is not there yet, the real path of the nearest one above it, then the rest). The folders are a workspace's
+`.omp`, `~/.omp`, the folder of the switches, that of the scan ledger and a registry's root. Two users who publish into
+one registry take a lock each, so their writes do not take turns, as with the TypeScript engine, which takes none. A
+development build may have left `<workspace>/.omp/locks/skills-write.lock` behind; nothing reads or deletes it. Code:
+`native/crates/lucid-skills/src/lock.rs`.
 
 ## Decided
 
@@ -52,8 +74,39 @@ read-only file an error, and is never committed. Nothing is ever written; the fi
 | Linux, macOS | `fcntl` byte range lock | `node:sqlite` in Electron and Node, `bun:sqlite` in Bun | `rustix::fs::fcntl_lock` on all bytes |
 | Windows | `LockFileEx` | the same | `LockFileEx` on SQLite's 512 bytes at 0x40000000 |
 
+On Linux and macOS the file of a group has no access rights (mode 000) except for the moment in which a process opens it for
+its lock. The holder's lock belongs to the process and not to the handle, so the holder must not open the file a second
+time, and like this it cannot. The holder looks after these rights every 5 seconds. A file system that refuses to change them does not
+stop a start. A backup of the data folder may report the empty file as unreadable.
+
+Two processes that try a group's lock at once can shut the file on each other, so that the open of one is refused. That
+try is crossed when this is shown: before the open the file had access rights (the try saw them, or set 0600 itself),
+and after the refusal it has mode 000 again, asked before the try shuts it itself. A crossed try means that somebody
+else is at the lock, not that something is wrong: the next one follows after the pause, and after the deadline such
+tries go on for at most a quarter of a second more before the answer is "held". Any other refusal is told as an error
+once it has come back for a quarter of a second with no answer and no crossed try in between: a folder in the file's
+place, a file of another user, a read-only file system. SQLite opens a file read-only when it may not write it, so a
+try of the TypeScript side can also end with "attempt to write a readonly database", when the rights come back between
+its two opens. Nothing shows that one to be crossed, so it counts like any other refusal. Windows has no such rights,
+and nothing of this happens there.
+
 Rust must not lock the whole file on Windows, as `File::try_lock` of std does. A Windows lock also stops others from
 reading, and SQLite reads the start of the file before it asks for its lock.
+
+A group that several processes write safely together is held shared (`group_lock_shared`): a `fcntl` read lock on all
+bytes, on Windows `LockFileEx` without `LOCKFILE_EXCLUSIVE_LOCK` on the same bytes. Any number of processes hold it at
+once, and while one does, every try for the group alone is refused, SQLite's `BEGIN EXCLUSIVE` too. Only the Rust side
+takes shared locks. On Linux and macOS a process holds each file once, so a lock it has is never changed from shared to
+alone.
+
+Who takes a shared lock learns whether another such holder was there. That has to be asked with the lock already held,
+so that the other one cannot end in between, and a try of SQLite, which holds its shared lock on the way to the one it
+wants, must not count. The two are told apart by the bytes SQLite never locks:
+
+- Linux, macOS: a front door's read lock covers all bytes, SQLite's never the first one. The new holder asks
+  (`F_GETLK`, a write lock on byte 0) whether another process has a lock there.
+- Windows, where a lock also stops others from reading and SQLite reads the start of the file: a holder also locks the
+  byte after SQLite's 512, at 0x40000200, and tries to have it alone before that. SQLite never locks that byte.
 
 Electron needs no new native module: 44.5.1, the version in `desktop/package.json`, brings Node 24.21 with `node:sqlite`.
 Other ways were ruled out. `flock` cannot be called from Node. A lock file that holds a process id needs cleaning up.
@@ -100,6 +153,7 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 | Crash, `kill -9` | The app lock is free at once. The next start replaces the old address. Engines have their group locks, from step 5 below on. |
 | Stale lock | Does not exist. The files stay on disk and mean nothing by themselves. |
 | Two starts at the same moment | One wins, the other hands over. If both refuse each other, both try again after a random pause. |
+| A second `lucid-engine-rs` on the folder | It shares the groups that are shared; any other group with files stays with one ([README.md](README.md)). |
 | Suspended or hanging holder | It keeps the lock. The second start gives up when its time is up and does not take over. When the holder is ended, a waiting start wins. |
 | Copied data folder | The copy has its own lock and starts free. The copied address is deleted by the first start there. |
 | Folder renamed or replaced while held | Not supported: do it with every LUCID app closed. An app that ends deletes only the address it wrote itself. |
@@ -108,8 +162,10 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 | Synced folder (OneDrive, Dropbox) | Not supported: the lock is for one machine. |
 | Different user | Cannot open the owner-only file: an error, not a won lock. A start as root creates files that the user cannot open afterwards; the sentence for the user names the file. |
 | Read-only lock file | An error on both sides, not a won lock. |
+| Something that is no file in place of a group's lock file | The engine that needs the group does not start. An engine that needs none ignores it. |
+| Lock file of a group with mode 000 | The normal state on Linux and macOS, held or not. |
 | A pipe or something else that is no file in place of the lock file | An error on both sides, not a won lock. |
-| Lock file with content | The Rust side takes the lock, the TypeScript side reports "file is not a database" and does not start. Nothing of ours writes there. To recover, quit every LUCID app and engine on this folder, and then delete the file. |
+| Lock file with content | The Rust side takes the lock, the TypeScript side reports "file is not a database" and does not start if it needs that group. Nothing of ours writes there. To recover, quit every LUCID app and engine on this folder, and then delete the file. |
 | Full disk, address cannot be written | The app starts and later starts are told that it does not answer. If the lock file itself cannot be created, that is an error. |
 | Container (Snap, Flatpak) that shares the folder but not the network | The lock holds, the address leads nowhere: the second start ends as "does not answer". |
 | Lock file deleted while held | Not supported: nothing may delete `*.lock` while an app or an engine may run, a cleanup or a reset included. |
@@ -198,14 +254,17 @@ None of this is in the code yet, because it depends on which old versions have t
 
 ## Order of work
 
-1. This change: both sides and tests, no caller. `desktop/package.json` keeps the TypeScript side out of the packages.
+1. Both sides and tests, no caller. Done.
 2. The Rust app takes the new lock, then its old one, then Electron's, the last after the tests on Windows and macOS. All
    rules under "Old versions" come with it. No Rust app from before this step is released. If one has been by then, step 3
    takes its old lock too (`lucid-instance.sock`, on Windows `lucid-instance.lock`).
 3. Electron takes the new lock, then its old one. From here on both apps know each other, if step 2 is complete.
-4. Both engines take the group locks they own according to the table, at first with only a log line when one is refused.
-   A log without refusals is the condition for the next step.
-5. A refused group lock means no writes to that group. Only now may a route move to the Rust engine.
+4. The Rust engine takes the locks of the groups it owns for its whole run, and the TypeScript engine one lock for its port.
+   Neither starts to own a group while the other's lock is held. Done, in the data folder
+   (`desktop/engine_owners.ts`, `native/crates/lucid-engine/src/owner_switch.rs`), and only in an engine that the Rust
+   program in front has started.
+5. A refused group lock means no writes to that group. Done, and stricter: the TypeScript engine does not start while somebody holds one of its groups. Still to do before a group with files under `~/.omp` moves: the lock around each write there, for instances with
+   other data folders. `lucid-engine-rs` takes it for the groups `usage` and `skills`; a TypeScript engine takes none.
 6. When no supported version is without the new lock, the old locks go.
 
 To take a step back, release a version without the call. The files left behind do no harm and need no migration. Steps 4
@@ -227,10 +286,7 @@ For the later pull request on `master`; nothing of it is in this change:
   with the process. After a relaunch the next process tries until the old one has ended.
 - On macOS, deep links arrive as the `open-url` event of the running app and not as arguments. Electron stays the app
   registered for `lucid://` until the Rust app is the released one.
-- Put `desktop/common_lock.ts` into the packaged main process, and take the line that keeps it out of the packages from
-  `desktop/package.json` if the engine uses it from there.
-
-The Bun engine takes the group locks at its start (those under `~/.omp` around each write) and answers with an error on routes whose group it was refused.
+- Put `desktop/common_lock.ts` into the packaged main process.
 
 ## Tested on
 

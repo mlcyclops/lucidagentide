@@ -7,10 +7,12 @@
 //!
 //! Data: lanes come from the Fleet area's own status poll; Main's folder and the recents from
 //! `GET /api/workspace`, Main's busy flag from `GET /api/session/busy`, both every 2.5 s while
-//! the rail shows Agents. The list lives in egui memory under the TS storage key.
+//! the rail shows Agents, every 15 s while no turn runs. The list lives in egui memory under the
+//! TS storage key.
 
 mod art;
 mod geom;
+mod motion;
 mod store;
 mod view;
 
@@ -20,33 +22,64 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{Context, Id};
 use serde_json::Value as Json;
 
-use super::super::{AreaCtx, EngineCall};
+use super::super::seen::Seen;
+use super::super::{AreaCtx, EngineCall, ShellEvent};
+use super::MainMoved;
 use super::activate::folder::{FolderForm, FolderMode, FolderOutcome};
 use super::activate::takeover::{
     ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
 };
 use super::wire::FleetStatus;
+use crate::areas::lucid_art::Suit;
+use crate::areas::settings::security::perf_tier::{PerfTier, base_tier, tier_of};
+use crate::shell::signals;
+use lucid_ui_kit::look::reduced_motion;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
-use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
+use store::{AgentRecord, AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
 pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
-pub(crate) use store::Purpose;
+pub(crate) use art::theme_palette;
+pub(crate) use store::{Purpose, Theme};
+
+/// The Agents the rail keeps.
+fn stored_agents(ctx: &Context) -> Vec<AgentRecord> {
+    let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
+    store::load_doc(raw.as_deref()).agents
+}
 
 /// What the Agents rail was told `folder` is for (`purposeOf`).
 pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
-    let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
     let id = store::norm_folder(folder);
-    store::load_doc(raw.as_deref())
-        .agents
-        .into_iter()
-        .find(|a| a.id == id)?
-        .purpose
+    let agent = stored_agents(ctx).into_iter().find(|a| a.id == id)?;
+    agent.purpose
+}
+
+/// The colors of the Agent of `folder`, else of its main checkout's, else that checkout's default theme; the brand's
+/// with no folder (`paletteFor`).
+pub(super) fn suit_of(ctx: &Context, folder: &str) -> Suit {
+    if folder.is_empty() {
+        return theme_palette(Theme::Lucid).suit();
+    }
+    let ids = store::lane_folder_ids(folder);
+    let agents = stored_agents(ctx);
+    ids.iter()
+        .find_map(|id| agents.iter().find(|a| a.id == *id))
+        .map_or_else(
+            || {
+                let main = ids.last().map_or("", String::as_str);
+                theme_palette(store::default_theme(main))
+            },
+            art::palette_of,
+        )
+        .suit()
 }
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
 const POLL_S: f64 = 2.5;
+/// The same while no turn runs.
+const REST_S: f64 = 15.0;
 /// `stopMainTurn`: the time between two busy reads.
 const STOP_READ_S: f64 = 0.25;
 /// `stopMainTurn`: the busy reads before it gives up.
@@ -196,6 +229,8 @@ pub(super) struct Agents {
     memo: Option<HashMap<String, LaneMemo>>,
     working: HashSet<String>,
     polled_at: Option<f64>,
+    /// A turn ran in the conversation last frame ([`signals::turn_runs`]).
+    turn: Option<bool>,
     rings: HashMap<String, f64>,
     module: Option<Module>,
     /// Tile hovered and since when.
@@ -216,6 +251,13 @@ pub(super) struct Agents {
     pub(super) lanes_loaded: LanesLoaded,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
     tile_rects: Vec<egui::Rect>,
+    /// What the figures do besides their state.
+    motion: motion::Motion,
+    /// The tile that was dropped, how far from its place, and when.
+    dropped: Option<(String, f32, f64)>,
+    /// When the toggle was first drawn, and since when the pointer is over it.
+    toggle_since: Option<f64>,
+    toggle_hover: Option<f64>,
     /// Take over asked while Main is busy: the agent id the busy sheet is open for.
     takeover: Option<String>,
     /// "After this turn": the agent id waiting for Main's turn to end.
@@ -268,13 +310,31 @@ impl Agents {
         self.load(ui.ctx());
         // A queued take over waits for Main's turn to end, with the rail hidden too.
         if self.shown || self.queued.pending().is_some() {
-            self.poll(now, ctx);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
+            // Main's folder and turn change with what this window does; a queued take over is waited for.
+            let turn = signals::turn_runs(ui.ctx());
+            if std::mem::replace(&mut self.turn, turn) != turn {
+                self.polled_at = None;
+            }
+            let queued = self.queued.pending().is_some();
+            let seen = if queued { Seen::Front } else { Seen::of(ui) };
+            let rests = turn == Some(false) && !queued;
+            let every = if rests { REST_S } else { POLL_S };
+            if seen.due(ui, self.polled_at, every) {
+                self.poll(now, ctx);
+            }
         }
         self.land(ui.ctx(), ctx, status, now);
-        crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
+        signals::set_agents_view(ui.ctx(), self.shown);
+        let tier = tier_of(ctx.prefs());
+        let reduced = reduced_motion(ui.ctx());
+        self.motion.still = reduced || tier == PerfTier::Minimal;
+        self.motion.glances = !reduced && base_tier(tier) == PerfTier::Full;
         view::draw(ui, ctx, self, now);
+    }
+
+    /// Main may work in another folder now.
+    pub(super) fn main_moved(&mut self) {
+        self.polled_at = None;
     }
 
     /// The lane an Activate just started, once (`revealFleetLane`).
@@ -331,7 +391,7 @@ impl Agents {
     }
 
     fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
-        if lock(&self.inbox).pending > 0 || self.polled_at.is_some_and(|t| now - t < POLL_S) {
+        if lock(&self.inbox).pending > 0 {
             return;
         }
         self.polled_at = Some(now);
@@ -610,13 +670,22 @@ impl Agents {
             }
             form.toast(ctx);
             if let FolderOutcome::Changed { path, mode } = out {
-                self.relocate(egui_ctx, &id, &path, mode);
+                self.relocate(egui_ctx, ctx, &id, &path, mode);
             }
         }
     }
 
     /// Agent `id` now uses the folder `path` (`runFold`'s `relocateAgent`).
-    fn relocate(&mut self, egui_ctx: &Context, id: &str, path: &str, mode: FolderMode) {
+    fn relocate(
+        &mut self,
+        egui_ctx: &Context,
+        ctx: &AreaCtx<'_>,
+        id: &str,
+        path: &str,
+        mode: FolderMode,
+    ) {
+        // Main may have worked in that folder.
+        ctx.raise(ShellEvent::of(MainMoved));
         let how = match mode {
             FolderMode::Copy => Relocate::Copy,
             FolderMode::Move => Relocate::Move,
@@ -685,6 +754,9 @@ impl Agents {
     fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, out: Outcome) {
         let reason = match out {
             Ok(lane) => {
+                if kind == Activate::Takeover {
+                    ctx.raise(ShellEvent::of(MainMoved));
+                }
                 // The Fleet shows the new lane (`revealFleetLane`).
                 self.reveal = lane;
                 return;
@@ -967,6 +1039,72 @@ mod tests {
             let after = view_after(Some(view), RoleStep::Done);
             assert_eq!(after, (agents, Some(view.to_owned())));
         }
+    }
+
+    #[test]
+    fn a_worktree_lane_wears_its_main_checkouts_colors() {
+        let lane = "/w/repo.lucid-worktrees/api-1";
+        let suit = |t: Theme| theme_palette(t).suit();
+        let ctx = Context::default();
+        let keep = |agents: Json| {
+            let doc = serde_json::json!({ "v": 1, "agents": agents }).to_string();
+            ctx.data_mut(|d| d.insert_persisted(Id::unique(store::AGENTS_KEY), doc));
+        };
+        let main = serde_json::json!({ "path": "/w/repo", "theme": "orchid" });
+        keep(serde_json::json!([main]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Orchid));
+        // A record of its own comes first.
+        keep(serde_json::json!([main, { "path": lane, "theme": "solar" }]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Solar));
+        // Without any record: the main checkout's default theme.
+        keep(serde_json::json!([]));
+        assert_eq!(suit_of(&ctx, lane), suit(store::default_theme("/w/repo")));
+        assert_eq!(suit_of(&ctx, ""), suit(Theme::Lucid));
+    }
+
+    /// Whether the rail's one idle Agent glances within two minutes in performance mode `mode`.
+    fn glances_in(mode: &str) -> bool {
+        use crate::areas::lucid_art::Doing;
+        use crate::areas::{MemPrefs, NoEngine, Requests};
+        let prefs = MemPrefs::from_entries([("lucid.perfMode".to_owned(), mode.to_owned())].into());
+        let doc = r#"{"v":1,"agents":[{"path":"/w/a","theme":"lucid"}]}"#;
+        let rail = Agents {
+            loaded: true,
+            shown: true,
+            doc: store::load_doc(Some(doc)),
+            ..Agents::default()
+        };
+        let palette = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let mut h = egui_kittest::Harness::builder()
+            .with_step_dt(0.25)
+            .build_ui_state(
+                |ui, (rail, seen): &mut (Agents, bool)| {
+                    if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                        // The fonts are there from the next frame on.
+                        lucid_ui_kit::theme::apply(ui.ctx(), palette);
+                        // The harness starts with reduced motion.
+                        ui.ctx().all_styles_mut(|s| s.animation_time = 0.1);
+                        return;
+                    }
+                    let requests = Requests::default();
+                    let ctx = AreaCtx::new(palette, &requests, &NoEngine).with_prefs(&prefs);
+                    rail.ui(ui, &ctx, None);
+                    let now = ui.input(|i| i.time);
+                    let doing = rail.motion.doing("/w/a", art::ArtState::Idle, None, now);
+                    *seen |= matches!(doing, Doing::Glance(_));
+                },
+                (rail, false),
+            );
+        h.run_steps(480);
+        h.state().1
+    }
+
+    #[test]
+    fn glances_need_the_full_performance_tier() {
+        assert!(glances_in("full"));
+        assert!(glances_in("cinematic"), "full outside Visualize");
+        assert!(!glances_in("reduced"));
+        assert!(!glances_in("minimal"));
     }
 
     #[test]

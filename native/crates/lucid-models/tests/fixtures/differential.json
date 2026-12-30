@@ -14315,48 +14315,356 @@
   "dirs": [
    {
     "in": {
-     "LUCID_DATA_ROOT": "/tmp/ud"
+     "env": {},
+     "home": "/nowhere/home"
     },
     "out": {
-     "discoveryDir": "/tmp/ud",
-     "nonceDir": "/tmp/ud",
-     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
-     "noncePath": "/tmp/ud/engine-nonce-5320.json"
+     "dataDir": "/nowhere/home/.omp",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a",
+     "nonceDir": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a",
+     "discoveryPath": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a/engine-nonce-5320.json"
     }
    },
    {
     "in": {
-     "LUCID_DATA_ROOT": "/tmp/ud",
-     "LUCID_DISCOVERY_NONCE_DIR": "/run/n"
+     "env": {
+      "LUCID_DATA_ROOT": ""
+     },
+     "home": "/nowhere/home"
     },
     "out": {
-     "discoveryDir": "/tmp/ud",
+     "dataDir": "/nowhere/home/.omp",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a",
+     "nonceDir": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a",
+     "discoveryPath": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/7906d9fe1ab0fd2a/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "env": {
+      "LUCID_DATA_ROOT": "/nowhere/ud"
+     },
+     "home": "/nowhere/home"
+    },
+    "out": {
+     "dataDir": "/nowhere/ud",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "nonceDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "discoveryPath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "env": {
+      "LUCID_DATA_ROOT": "/nowhere/ud/"
+     },
+     "home": "/nowhere/home"
+    },
+    "out": {
+     "dataDir": "/nowhere/ud/",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "nonceDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "discoveryPath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "env": {
+      "LUCID_DATA_ROOT": "/nowhere/ud",
+      "LUCID_DISCOVERY_NONCE_DIR": "/run/n"
+     },
+     "home": "/nowhere/home"
+    },
+    "out": {
+     "dataDir": "/nowhere/ud",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
      "nonceDir": "/run/n",
-     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
+     "discoveryPath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-discovery-5319.json",
      "noncePath": "/run/n/engine-nonce-5320.json"
     }
    },
    {
     "in": {
-     "LUCID_DATA_ROOT": "/tmp/ud",
-     "LUCID_DISCOVERY_NONCE_DIR": ""
+     "env": {
+      "LUCID_DATA_ROOT": "/nowhere/ud",
+      "LUCID_DISCOVERY_NONCE_DIR": ""
+     },
+     "home": "/nowhere/home"
     },
     "out": {
-     "discoveryDir": "/tmp/ud",
-     "nonceDir": "/tmp/ud",
-     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
-     "noncePath": "/tmp/ud/engine-nonce-5320.json"
+     "dataDir": "/nowhere/ud",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "nonceDir": "/nowhere/home/.lucid-engine/d313c77925d2154e",
+     "discoveryPath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/d313c77925d2154e/engine-nonce-5320.json"
     }
    },
    {
     "in": {
-     "LUCID_DATA_ROOT": " "
+     "env": {
+      "LUCID_DATA_ROOT": " "
+     },
+     "home": "/nowhere/home"
     },
     "out": {
-     "discoveryDir": " ",
-     "nonceDir": " ",
-     "discoveryPath": " /engine-discovery-5319.json",
-     "noncePath": " /engine-nonce-5320.json"
+     "dataDir": " ",
+     "filesDir": "/nowhere/home/.lucid-engine",
+     "discoveryDir": "/nowhere/home/.lucid-engine/36a9e7f1c95b82ff",
+     "nonceDir": "/nowhere/home/.lucid-engine/36a9e7f1c95b82ff",
+     "discoveryPath": "/nowhere/home/.lucid-engine/36a9e7f1c95b82ff/engine-discovery-5319.json",
+     "noncePath": "/nowhere/home/.lucid-engine/36a9e7f1c95b82ff/engine-nonce-5320.json"
+    }
+   }
+  ],
+  "data_dir_key": [
+   {
+    "in": {
+     "realDir": "/home/n/.omp",
+     "platform": "linux"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp/",
+     "platform": "linux"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp///",
+     "platform": "linux"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/Home/N/.OMP",
+     "platform": "linux"
+    },
+    "out": "b53159876d7d307c"
+   },
+   {
+    "in": {
+     "realDir": "C:\\Users\\N\\.omp",
+     "platform": "linux"
+    },
+    "out": "23e2cce66a287e17"
+   },
+   {
+    "in": {
+     "realDir": "C:/Users/N/.omp\\",
+     "platform": "linux"
+    },
+    "out": "efe30c98e6da66d7"
+   },
+   {
+    "in": {
+     "realDir": "\\\\server\\share\\d",
+     "platform": "linux"
+    },
+    "out": "a61d2bf1b303e95f"
+   },
+   {
+    "in": {
+     "realDir": "/home/é/Ünïcode/ΟΔΟΣ/İ/🦀",
+     "platform": "linux"
+    },
+    "out": "bef342ccb5c04a6d"
+   },
+   {
+    "in": {
+     "realDir": "/",
+     "platform": "linux"
+    },
+    "out": "e3b0c44298fc1c14"
+   },
+   {
+    "in": {
+     "realDir": "C:\\",
+     "platform": "linux"
+    },
+    "out": "28f709d79730058e"
+   },
+   {
+    "in": {
+     "realDir": "",
+     "platform": "linux"
+    },
+    "out": "e3b0c44298fc1c14"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp",
+     "platform": "darwin"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp/",
+     "platform": "darwin"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp///",
+     "platform": "darwin"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/Home/N/.OMP",
+     "platform": "darwin"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "C:\\Users\\N\\.omp",
+     "platform": "darwin"
+    },
+    "out": "88898c57247ef44a"
+   },
+   {
+    "in": {
+     "realDir": "C:/Users/N/.omp\\",
+     "platform": "darwin"
+    },
+    "out": "cc3155d79a5ea404"
+   },
+   {
+    "in": {
+     "realDir": "\\\\server\\share\\d",
+     "platform": "darwin"
+    },
+    "out": "a61d2bf1b303e95f"
+   },
+   {
+    "in": {
+     "realDir": "/home/é/Ünïcode/ΟΔΟΣ/İ/🦀",
+     "platform": "darwin"
+    },
+    "out": "712f46b54a6daa67"
+   },
+   {
+    "in": {
+     "realDir": "/",
+     "platform": "darwin"
+    },
+    "out": "e3b0c44298fc1c14"
+   },
+   {
+    "in": {
+     "realDir": "C:\\",
+     "platform": "darwin"
+    },
+    "out": "3dc8472eaebe1a9d"
+   },
+   {
+    "in": {
+     "realDir": "",
+     "platform": "darwin"
+    },
+    "out": "e3b0c44298fc1c14"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp",
+     "platform": "win32"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp/",
+     "platform": "win32"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/home/n/.omp///",
+     "platform": "win32"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "/Home/N/.OMP",
+     "platform": "win32"
+    },
+    "out": "c27021cb1a42ef87"
+   },
+   {
+    "in": {
+     "realDir": "C:\\Users\\N\\.omp",
+     "platform": "win32"
+    },
+    "out": "39fac14c9939f179"
+   },
+   {
+    "in": {
+     "realDir": "C:/Users/N/.omp\\",
+     "platform": "win32"
+    },
+    "out": "39fac14c9939f179"
+   },
+   {
+    "in": {
+     "realDir": "\\\\server\\share\\d",
+     "platform": "win32"
+    },
+    "out": "760c58971efc4ca7"
+   },
+   {
+    "in": {
+     "realDir": "/home/é/Ünïcode/ΟΔΟΣ/İ/🦀",
+     "platform": "win32"
+    },
+    "out": "712f46b54a6daa67"
+   },
+   {
+    "in": {
+     "realDir": "/",
+     "platform": "win32"
+    },
+    "out": "e3b0c44298fc1c14"
+   },
+   {
+    "in": {
+     "realDir": "C:\\",
+     "platform": "win32"
+    },
+    "out": "826c0d7d3c42f5c5"
+   },
+   {
+    "in": {
+     "realDir": "",
+     "platform": "win32"
+    },
+    "out": "e3b0c44298fc1c14"
+   }
+  ],
+  "through_a_link": [
+   {
+    "in": null,
+    "out": {
+     "asTheFolderItself": true,
+     "namedByTheRealPath": true
     }
    }
   ],
@@ -24809,6 +25117,217 @@
       }
      ],
      "vault": {}
+    },
+    "out": []
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.41/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {}
+    },
+    "out": [
+     "DGX Spark · Vienna VA sent vault entry lpkey_lp_dgx_x to https://10.20.30.40:8000; this save sends vault entry lpkey_lp_dgx_x to https://10.20.30.41"
+    ]
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.41/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": null
+     }
+    },
+    "out": [
+     "DGX Spark · Vienna VA sent vault entry lpkey_lp_dgx_x to https://10.20.30.40:8000; this save sends vault entry lpkey_lp_dgx_x to https://10.20.30.41",
+     "the vault could not be read to check lpkey_lp_dgx_x"
+    ]
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.40:8000/other",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": true
+     }
+    },
+    "out": []
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.40:8000/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "cred_apikey_1_abc",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": true
+     }
     },
     "out": []
    }

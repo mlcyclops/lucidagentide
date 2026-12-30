@@ -148,8 +148,8 @@ pub fn incident_list(v: &Json) -> Vec<IncidentView> {
 }
 
 /// Only a prefilled new issue on the upstream repository may be opened from a recovery notice
-/// (`isIncidentIssueUrl`). Follows the WHATWG `URL` parse the TS relies on for the parts it
-/// checks: outer C0/space trimmed, tab and newline dropped, `\` read as `/`, host lowercased,
+/// (`isIncidentIssueUrl`). Follows the WHATWG `URL` parse for the parts it checks: outer C0/space trimmed,
+/// tab and newline dropped, `\` read as `/`, host lowercased,
 /// default port 443 dropped, `.` and `..` path segments resolved.
 pub fn is_incident_issue_url(url: &str) -> bool {
     let cleaned: String = url

@@ -1,0 +1,42 @@
+name: UX gate
+
+# P-SETUX.1 (ADR-0617, AGENTS.md invariant #12): a PR that touches a UI surface must carry the ticked
+# "UX review" checklist from .github/pull_request_template.md (or `UX: N/A (reason)`), and no added UI
+# line may contain an em dash. The body is fetched from the API at run time, not read from the event
+# payload, so editing the PR body and re-running this job picks up the edit.
+#
+# Its own file, with no branch filter: ci.yml starts only for master and staging/main, so a stack
+# that ends in staging/rust-integration never had this check. The label sits on the top PR of a stack; --stack checks
+# every open PR below it too, each with its own body and its own diff.
+
+on:
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ux-gate-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  ux-gate:
+    name: UX review gate (PR)
+    if: github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      # All branches: every PR of the stack is compared with its own base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: UX review gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bun run tools/ux_pr_gate.ts --stack "$PR_NUMBER"

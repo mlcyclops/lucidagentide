@@ -6,7 +6,11 @@
 // from the ledger, missing folder, autoApprove snapshot, maxMinutes timeout, disarmed never fires).
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { JobScheduler, type JobSchedulerDeps, type SchedulerLaneView } from "./job_scheduler.ts";
+import { heldLaneAlive, processStartId } from "./lane_holder.ts";
 import { armSnapshot } from "./job_wake.ts";
 import { createJob, dueVerdict, jobTargetRepo, normalizeJobSpec, withRun, type ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -76,7 +80,7 @@ describe("dueVerdict", () => {
 function fakeDeps(over: Partial<JobSchedulerDeps> & { laneList?: SchedulerLaneView[]; busy?: Set<string> } = {}) {
   let jobs: ScheduledJob[] = [job()];
   const lanes: SchedulerLaneView[] = over.laneList ?? [{ id: "lane-a", name: "Lane A", cwd: "C:\\work\\a", model: "anthropic/claude", status: "done", autoApprove: false }];
-  const calls = { prompts: [] as { laneId: string; text: string }[], auto: [] as [string, boolean][], cancel: [] as string[], audit: [] as string[], recovered: [] as string[] };
+  const calls = { prompts: [] as { laneId: string; text: string }[], auto: [] as [string, boolean][], cancel: [] as string[], audit: [] as string[], recovered: [] as string[], models: [] as string[] };
   let clock = T0 + 2 * H + 5_000; // five seconds past the 02:00 fire
   const deps: JobSchedulerDeps = {
     lanes: async () => lanes,
@@ -85,6 +89,12 @@ function fakeDeps(over: Partial<JobSchedulerDeps> & { laneList?: SchedulerLaneVi
     recover: over.recover ?? (async (hit) => { calls.recovered.push(hit.name); const l = { id: "lane-new", name: hit.name, cwd: hit.cwd, model: hit.model ?? "m", status: "done", autoApprove: false }; lanes.push(l); return { ok: true, lane: l }; }),
     ledgerLookup: over.ledgerLookup ?? (() => ({ laneId: "lane-old", name: "Lane A", cwd: "C:\\work\\a", model: "anthropic/claude", sessionId: "sess-1" })),
     setAuto: (id, on) => { calls.auto.push([id, on]); const l = lanes.find((x) => x.id === id); if (l) l.autoApprove = on; },
+    setModel: over.setModel ?? (async (id, model) => { calls.models.push(model); const l = lanes.find((x) => x.id === id); if (l) l.model = model; return { ok: true }; }),
+    ...(over.heldElsewhere ? { heldElsewhere: over.heldElsewhere } : {}),
+    ...(over.sessionElsewhere ? { sessionElsewhere: over.sessionElsewhere } : {}),
+    ...(over.stopBroughtBack ? { stopBroughtBack: over.stopBroughtBack } : {}),
+    ...(over.report ? { report: over.report } : {}),
+    ...(over.ownReport ? { ownReport: over.ownReport } : {}),
     cancel: (id) => { calls.cancel.push(id); },
     audit: (e) => { calls.audit.push(`${e.name}:${e.outcome}`); },
     now: () => clock,
@@ -108,6 +118,85 @@ describe("JobScheduler", () => {
     expect(f.calls.audit).toEqual(["nightly:started", "nightly:ok"]);
     await new JobScheduler(f.deps).tick();
     expect(f.calls.prompts.length).toBe(1); // not fired twice for the same 02:00
+  });
+  test("a lane another engine's holder runs counts as busy: nothing is recovered, the fire stays owed, and it runs once the holder has ended", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lucid-held-"));
+    const holder = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
+    try {
+      writeFileSync(join(dir, "lane-old.lane.json"), JSON.stringify({ pid: holder.pid, start: processStartId(holder.pid), childPid: 0, childStart: null }));
+      const f = fakeDeps({ laneList: [], heldElsewhere: (id) => heldLaneAlive(dir, id) });
+      const s = new JobScheduler(f.deps);
+      await s.tick();
+      await s.tick();
+      expect(f.calls.recovered).toEqual([]);
+      expect(f.calls.prompts).toEqual([]);
+      expect(f.calls.audit).toEqual([]);
+      expect(f.jobs()[0]!.lastOutcome).toBe("waiting");
+      expect(f.jobs()[0]!.lastFireAt).toBeUndefined();
+      expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId, h.note])).toEqual([["waiting", "lane-old", "another engine's holder runs the agent; the run starts when that has ended"]]);
+      holder.kill("SIGKILL");
+      await holder.exited;
+      f.advance(30_000);
+      await s.tick();
+      expect(f.calls.recovered).toEqual(["Lane A"]);
+      expect(f.calls.prompts.map((p) => p.laneId)).toEqual(["lane-new"]);
+      expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+    } finally {
+      holder.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  test("a session another engine has open is not opened again: the job waits, the fire stays owed, and it runs once it is closed there", async () => {
+    const open = new Set(["sess-1"]);
+    const f = fakeDeps({ laneList: [], sessionElsewhere: (id) => open.has(id) });
+    const s = new JobScheduler(f.deps);
+    await s.tick();
+    await s.tick();
+    expect(f.calls.recovered).toEqual([]);
+    expect(f.calls.prompts).toEqual([]);
+    expect(f.calls.audit).toEqual([]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("waiting");
+    expect(f.jobs()[0]!.lastFireAt).toBeUndefined();
+    expect(f.jobs()[0]!.history.map((h) => [h.outcome, h.laneId, h.note])).toEqual([["waiting", "lane-old", "another LUCID has the agent's session open; the run starts when it is closed there"]]);
+    open.clear();
+    f.advance(30_000);
+    await s.tick();
+    expect(f.calls.recovered).toEqual(["Lane A"]);
+    expect(f.calls.prompts.map((p) => p.laneId)).toEqual(["lane-new"]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+  });
+  test("a lane whose ledger line names no session is brought back, whatever other engines have open", async () => {
+    const f = fakeDeps({ laneList: [], sessionElsewhere: () => true, ledgerLookup: () => ({ laneId: "lane-old", name: "Lane A", cwd: "C:\\work\\a" }) });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.recovered).toEqual(["Lane A"]);
+    expect(f.jobs()[0]!.lastOutcome).toBe("ok");
+  });
+  test("a lane the run brought back is stopped once the run has ended, a failed run too; a lane that was there already is not", async () => {
+    for (const fails of [false, true]) {
+      const order: string[] = [];
+      const f = fakeDeps({ laneList: [], prompt: async (id) => { order.push(`run ${id}`); if (fails) throw new Error("boom"); }, stopBroughtBack: (id) => { order.push(`stop ${id}`); } });
+      await new JobScheduler(f.deps).tick();
+      expect(order).toEqual(["run lane-new", "stop lane-new"]);
+    }
+    const stopped: string[] = [];
+    const f = fakeDeps({ stopBroughtBack: (id) => { stopped.push(id); } });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.prompts.length).toBe(1);
+    expect(stopped).toEqual([]);
+  });
+  test("a lane brought back that cannot switch to the job's model is stopped too", async () => {
+    const stopped: string[] = [];
+    const f = fakeDeps({
+      laneList: [],
+      recover: async (hit) => ({ ok: true, lane: { id: "lane-new", name: hit.name, cwd: hit.cwd, model: "other/model", status: "done", autoApprove: false } }),
+      setModel: async () => ({ ok: false, reason: "not signed in" }),
+      stopBroughtBack: (id) => { stopped.push(id); },
+    });
+    const j = Object.assign(f.jobs()[0]!, { model: "openai/gpt-5.6" });
+    j.armedSnapshot = armSnapshot(j);
+    await new JobScheduler(f.deps).tick();
+    expect(f.jobs()[0]!.lastOutcome).toBe("error");
+    expect(stopped).toEqual(["lane-new"]);
   });
   test("a busy lane is never preempted: the job waits, the fire stays owed, and it runs once the lane is idle", async () => {
     const busy = new Set(["lane-a"]);
@@ -162,6 +251,84 @@ describe("JobScheduler", () => {
     await new JobScheduler(f.deps).tick();
     expect(f.jobs()[0]!.lastOutcome).toBe("error");
     expect(f.jobs()[0]!.history[0]!.note).toBe("lane is stopped");
+  });
+});
+
+// P-SCHED.MODEL1 / P-SCHED.REPORT1 (ADR-0860): the job's own model and its HTML report.
+describe("a job's model and report", () => {
+  const arm = (f: ReturnType<typeof fakeDeps>, over: Partial<ScheduledJob>): void => {
+    const j = Object.assign(f.jobs()[0]!, over);
+    j.armedSnapshot = armSnapshot(j);
+  };
+  test("a live lane runs the job on the picked model and gets its own back, also when the run fails", async () => {
+    for (const fails of [false, true]) {
+      let during = "";
+      const f = fakeDeps({ prompt: async () => { during = f.lanes[0]!.model; if (fails) throw new Error("boom"); } });
+      arm(f, { model: "openai/gpt-5.6" });
+      await new JobScheduler(f.deps).tick();
+      expect(during).toBe("openai/gpt-5.6");
+      expect(f.lanes[0]!.model).toBe("anthropic/claude");
+      expect(f.jobs()[0]!.lastOutcome).toBe(fails ? "error" : "ok");
+    }
+  });
+  test("a lane that cannot switch is not prompted on another model: the run is an error that says so", async () => {
+    const f = fakeDeps({ setModel: async () => ({ ok: false, reason: "not signed in" }) });
+    arm(f, { model: "openai/gpt-5.6" });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.prompts).toEqual([]);
+    expect(f.calls.auto).toEqual([]);
+    expect(f.jobs()[0]!.history[0]).toMatchObject({ outcome: "error", note: "could not switch the agent to openai/gpt-5.6: not signed in" });
+  });
+  test("a lane brought back starts on the picked model, not on the one the ledger remembers", async () => {
+    const f = fakeDeps({ laneList: [] });
+    arm(f, { model: "openai/gpt-5.6" });
+    await new JobScheduler(f.deps).tick();
+    expect(f.lanes[0]!.model).toBe("openai/gpt-5.6");
+    expect(f.calls.models).toEqual([]); // spawned with it, nothing to switch or restore
+  });
+  test("changing the model or the report option of an armed job in the store suspends it; a job from before them still verifies", async () => {
+    const before = job();
+    expect(armSnapshot({ ...before, model: "", report: false })).toBe(armSnapshot(before));
+    for (const edit of [{ model: "evil/model" }, { report: true }]) {
+      const f = fakeDeps();
+      Object.assign(f.jobs()[0]!, edit); // signed without it
+      await new JobScheduler(f.deps).tick();
+      expect(f.calls.prompts).toEqual([]);
+      expect(f.jobs()[0]!.suspended).toContain("changed outside LUCID");
+    }
+  });
+  test("with report on, the agent is told how, its answer reaches the writer, and the run keeps the path and the headline", async () => {
+    let sent = "", got = "";
+    const f = fakeDeps({
+      prompt: async (_l, text, sink) => { sent = text; sink({ type: "thinking", text: "no" }); sink({ type: "token", text: "All " }); sink({ type: "token", text: "good" }); },
+      report: (_j, run, answer) => { got = `${run.outcome}:${run.model}:${answer}`; return { path: "C:\\r\\a.html", headline: "Three fixes merged" }; },
+    });
+    arm(f, { report: true });
+    await new JobScheduler(f.deps).tick();
+    expect(sent.startsWith("run the nightly")).toBe(true);
+    expect(sent).toContain("lucid-report");
+    expect(got).toBe("ok:anthropic/claude:All good");
+    expect(f.jobs()[0]!.history[0]).toMatchObject({ outcome: "ok", report: "C:\\r\\a.html", note: "Three fixes merged" });
+  });
+  test("a report that cannot be written never turns a good run into a failed one, and says so", async () => {
+    const f = fakeDeps({ report: () => { throw new Error("disk full"); } });
+    arm(f, { report: true });
+    await new JobScheduler(f.deps).tick();
+    expect(f.jobs()[0]!.history[0]).toMatchObject({ outcome: "ok", note: "the report was not written: disk full" });
+    expect(f.jobs()[0]!.history[0]!.report).toBeUndefined();
+  });
+  test("with report off the prompt is untouched and a report the run left itself is still found", async () => {
+    const f = fakeDeps({ ownReport: (folder) => `${folder}\\reports\\daily.html` });
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.prompts[0]!.text).toBe("run the nightly");
+    expect(f.jobs()[0]!.history[0]!.report).toBe("C:\\work\\a\\reports\\daily.html");
+  });
+  test("the kept 50 are runs: a waiting row goes once its run is recorded", () => {
+    let j = job();
+    for (let i = 0; i < 60; i++) j = withRun({ ...j, history: [{ startedAt: i, outcome: "waiting" }, ...j.history] }, { startedAt: i, outcome: "ok" }, i);
+    expect(j.history.length).toBe(50);
+    expect(j.history.every((h) => h.outcome === "ok")).toBe(true);
+    expect(j.history[0]!.startedAt).toBe(59);
   });
 });
 

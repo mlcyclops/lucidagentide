@@ -13,13 +13,14 @@ import { dirname, join } from "node:path";
 import { FolderChanges, type FolderRunDeps, type FolderState, type JobLike } from "./agent_folder.ts";
 import { withRetry } from "./atomic_file.ts";
 import { _setVaultBackendForTest, engineVaultDir, readVault, updateVault, type OsKeyStore } from "./engine_vault.ts";
+import type { LocalProviderDef } from "./local_providers.ts";
 import {
   applySettings, diffSettings, openChanges, ORDINARY_SETTINGS, SECURITY_SETTINGS, SETTINGS_ELSEWHERE, SETTINGS_MAPS, SETTINGS_OWNER_DOWN, SETTINGS_TOKEN_HEADER, SETTINGS_UNCONFIRMED, settingsOwner,
   type ChangeResult, type SettingsChange, type SettingsEffect,
 } from "./settings_path.ts";
 import {
   _setSettingsIoForTest, addKeyAccount, addModelsSeen, applyEnv, asksageOnly, configureSettingsPath, flushPendingSettings, load, lastModel, listMcpServers, noteJudgeFailure, providerAccounts, reloadEnv, removeMcpServer, save, setAsksage,
-  setCollabP2P, setDeveloperMode, setKey, setLastModel, setMcpServerEnabled, setSessionMode, setThemeId, settingsRoute, settingsSaved, undoSettings, upsertMcpServer, withSettingsSaved,
+  removeLocalProvider, setCollabP2P, setDeveloperMode, setKey, setLastModel, setMcpServerEnabled, setSessionMode, setThemeId, settingsRoute, settingsSaved, undoSettings, upsertLocalProvider, upsertMcpServer, withSettingsSaved,
   type GuiSettings, type SettingsPathConfig,
 } from "./settings_store.ts";
 
@@ -220,15 +221,32 @@ describe("the owner's route", () => {
     const file = scratch({ asksageOnly: true });
     writeFileSync(`${file}.bak`, "{}");
     const owner = await child("owner", file);
-    await owner.tell("slow 600");
-    asSender(owner.port, { waitMs: 300 });
+    // Between the two: the sender waits long enough for any machine, and its wait ends once the owner has answered,
+    // because its clock is moved past it then. No step depends on how fast anything runs.
+    const wait = 600_000;
+    const clock = performance.now.bind(performance);
+    let passed = 0, lose = false;
+    const answers: string[] = [];
+    performance.now = () => clock() + passed;
+    const between = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+      const reply = await fetch(url(owner.port), { method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN }, body: await req.text() });
+      const said = await reply.clone().json() as { result: string }; // our own route; another shape fails the check below
+      answers.push(said.result);
+      passed += 2 * wait;
+      return lose ? new Response("", { status: 502 }) : reply;
+    } });
+    cleanup.push(() => { performance.now = clock; return between.stop(true); });
+    asSender(between.port!, { waitMs: wait });
+    await owner.tell("lapse");
     expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
-    await owner.tell("slow 1800");
+    expect(onDisk(`${file}.bak`)).toEqual({ asksageOnly: true }); // it got that far: the look before the rename refused
+    lose = true; // the same, and the owner's answer never arrives
+    await owner.tell("lapse");
     expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
-    await owner.tell("effects"); // it is done with the message
+    expect(answers).toEqual(["expired", "expired"]);
     expect(onDisk(file)).toEqual({ asksageOnly: true });
     expect(asksageOnly()).toBe(true);
-  });
+  }, 60_000);
 });
 
 describe("a sender", () => {
@@ -491,14 +509,14 @@ describe("secrets", () => {
     const file = scratch({ mcpServers: [] });
     const owner = await child("owner", file);
     const bodies: string[] = [];
+    let told = 0; // answers to "keys changed": the request that changes a key may not wait for this one
     const tap = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
       const body = await req.text(); bodies.push(body);
       const { promise, resolve } = Promise.withResolvers<Response>();
-      const up = request({ host: "127.0.0.1", port: owner.port, path: "/internal/settings/change", method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN, "content-type": "application/json" } }, (res) => { let t = ""; res.on("data", (d) => { t += d; }); res.on("end", () => resolve(new Response(t, { status: res.statusCode }))); });
+      const up = request({ host: "127.0.0.1", port: owner.port, path: "/internal/settings/change", method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN, "content-type": "application/json" } }, (res) => { let t = ""; res.on("data", (d) => { t += d; }); res.on("end", () => { if (body.includes('"credentials":true')) told++; resolve(new Response(t, { status: res.statusCode })); }); });
       up.end(body);
       return promise;
     } });
-    cleanup.push(() => tap.stop(true));
     cleanup.push(() => tap.stop(true));
     asSender(tap.port!);
     cleanup.push(() => { delete process.env.SP_TEST_KEY; });
@@ -518,7 +536,9 @@ describe("secrets", () => {
     removeMcpServer(mcp.id);
     setKey("SP_TEST_KEY", "");
     await settingsSaved();
-    await owner.tell("effects");
+    // Outside a request nothing waits for that message. It has to be through before the owner is killed.
+    await until(() => told === 2);
+    expect(await owner.tell("effects")).toContain("credentials+restart");
     expect(secretsIn(file)).toEqual({});
     expect(bodies.length).toBeGreaterThan(3);
     expect(bodies.filter((b) => /secret-/.test(b))).toEqual([]);
@@ -543,6 +563,48 @@ describe("secrets", () => {
     expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://old", "tok-old"]]);
     expect([load().collabTurnCredential, load().collabIceUrls, providerAccounts("p")[0]!.key]).toEqual(["turn-old", undefined, "acct-old"]);
   });
+
+  test("a local provider's own key goes only when the owner has confirmed the change", async () => {
+    const own = "lpkey_lp_x";
+    const def = (vaultRef?: string): LocalProviderDef => ({
+      id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl: "https://a.example/v1", api: "openai-completions", authKind: vaultRef ? "bearer" : "none", vaultRef,
+      zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1,
+    });
+    const file = scratch({});
+    updateVault(engineVaultDir(file), { set: { [own]: "key-a" }, del: [] });
+    upsertLocalProvider(def(own));
+    asSender(await deadPort(), { waitMs: 50 });
+    expect(await answer(() => removeLocalProvider("lp_x"))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+    expect(await answer(() => upsertLocalProvider(def()))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+    expect([onDisk(file).localProviders[0].vaultRef, secretsIn(file)]).toEqual([own, { [own]: "key-a" }]);
+    asSender(ownerHere(file).port);
+    removeLocalProvider("lp_x");
+    await settingsSaved();
+    await until(() => !(own in secretsIn(file)));
+    expect(onDisk(file).localProviders).toEqual([]);
+  });
+
+  test("a local provider removed without an answer and written later: its own key goes once the file no longer names it", async () => {
+    const own = "lpkey_lp_x";
+    const file = scratch({});
+    updateVault(engineVaultDir(file), { set: { [own]: "key-a" }, del: [] });
+    upsertLocalProvider({ id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl: "https://a.example/v1", api: "openai-completions", authKind: "bearer", vaultRef: own, zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1 });
+    const late = Promise.withResolvers<void>();
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const msg = await req.json() as { changes: SettingsChange[] };
+      await late.promise; // never answered; written after the sender gave up
+      const s = onDisk(file); applySettings(s, msg.changes); writeFileSync(file, JSON.stringify(s));
+      return new Response();
+    } });
+    cleanup.push(() => { late.resolve(); return srv.stop(true); });
+    asSender(srv.port!, { waitMs: 200 });
+    expect(await answer(() => removeLocalProvider("lp_x"))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
+    expect(secretsIn(file)).toEqual({ [own]: "key-a" });
+    late.resolve();
+    await until(() => onDisk(file).localProviders.length === 0);
+    // Real time: the sender asks the file again only after UNSURE_MS, when the change is over everywhere.
+    await until(() => !(own in secretsIn(file)));
+  }, 30_000);
 
   test("an entry and its secret change together: confirmed, the owner removes the old secret", async () => {
     const file = scratch({});
@@ -797,7 +859,8 @@ describe("two processes", () => {
   test("1,000 changes each to different settings: none is lost", async () => {
     const file = scratch({ kept: "yes" });
     const owner = await child("owner", file);
-    const a = await child("writer", file, { SP_URL: url(owner.port), SP_NAME: "a" });
+    // This is about lost changes. On a loaded machine one of the thousand can outlast the usual five seconds.
+    const a = await child("writer", file, { SP_URL: url(owner.port), SP_NAME: "a", SP_WAIT: "20000" });
     const [mine, theirs] = await Promise.all([owner.tell("write own 1000"), a.tell("write 1000")]);
     expect([mine, theirs]).toEqual(["wrote 1000 failed 0", "wrote 1000 failed 0"]);
     const s = onDisk(file);

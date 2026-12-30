@@ -15,7 +15,7 @@ import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { readEnginePort } from "../harness/omp/engine_endpoint.ts";
-import { readDiscovery, readNonceRecord } from "./engine_discovery.ts";
+import { discoveryDir, discoveryPath, noncePath, readDiscovery, readNonceRecord } from "./engine_discovery.ts";
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { holderBinary, type HeldLaneRecord } from "./lane_holder.ts";
 import { SETTINGS_CHANGE_ROUTE, SETTINGS_TOKEN_HEADER } from "./settings_path.ts";
@@ -61,6 +61,8 @@ async function forwarder(): Promise<Forwarder> {
   return f;
 }
 
+/** Where the engine of `h` publishes its token file and nonce record. */
+const published = (h: Home): string => discoveryDir(h.env, h.home);
 const holderFiles = (h: Home): string => join(h.data, "lane-holders");
 
 interface Home { root: string; data: string; home: string; ws: string; env: Record<string, string> }
@@ -121,7 +123,7 @@ async function boot(h: Home, publicPort: number | null, on: "socket" | "port" = 
   const bound = socket ?? port;
   const given = publicPort ?? port;
   if (publicPort !== null) expect(out).toContain(`→ http://localhost:${given}\n`);
-  const found = readDiscovery(join(h.data, `engine-discovery-${given}.json`))?.token;
+  const found = readDiscovery(discoveryPath(published(h), given))?.token;
   if (!found) throw new Error(`no discovery file for port ${given}`);
   if (line) expect(found).toBe(line.mainToken);
   return { proc, bound, given, token: found, err: () => err };
@@ -147,9 +149,12 @@ function agentEnv(h: Home): Record<string, string> {
   return hit.env;
 }
 
-/** Every file the engine left, as path and text. */
+/** Every file the engine left, as path and text. A lock file without access rights is left out: it is empty and stays
+ *  shut while its holder runs (common_lock.ts). */
 function files(dir: string): { path: string; text: string }[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f)).filter((p) => { try { return statSync(p).isFile(); } catch { return false; } }).map((path) => ({ path, text: readFileSync(path, "latin1") }));
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f))
+    .filter((p) => { try { const s = statSync(p); return s.isFile() && !(p.endsWith(".lock") && process.platform !== "win32" && (s.mode & 0o777) === 0); } catch { return false; } })
+    .map((path) => ({ path, text: readFileSync(path, "latin1") }));
 }
 
 /** The loopback addresses in `text`, as ports. */
@@ -159,12 +164,12 @@ const loopbackPorts = (text: string): number[] => [...text.matchAll(/(?:127\.0\.
 function expectEverythingNames(h: Home, port: number): void {
   const env = agentEnv(h);
   const urls = Object.entries(env).filter(([k, v]) => k.startsWith("LUCID_") && v.startsWith("http://127.0.0.1:"));
-  expect(urls.length).toBe(32);
+  expect(urls.length).toBe(34); // 32 on staging plus LUCID_WEB_READ_URL (P-EGRESS.3) and LUCID_TOOL_APPROVAL_URL (P-AUTO.FULL2), from master
   expect(urls.filter(([, v]) => new URL(v).port !== String(port))).toEqual([]);
   expect(env.LUCID_DEV_URL).toBe(`http://127.0.0.1:${port}`);
   expect(env.LUCID_SECRET_REQUEST_URL).toBe(`http://127.0.0.1:${port}/api/secret/request`);
-  expect(readDiscovery(join(h.data, `engine-discovery-${port}.json`))?.port).toBe(port);
-  expect(readNonceRecord(join(h.data, `engine-nonce-${port}.json`))?.port).toBe(port);
+  expect(readDiscovery(discoveryPath(published(h), port))?.port).toBe(port);
+  expect(readNonceRecord(noncePath(published(h), port))?.port).toBe(port);
   expect(readEnginePort(join(holderFiles(h), "engine-endpoint.json"))).toBe(port);
   const manifests = files(h.data).filter((f) => f.text.includes('"controlPlane"'));
   expect(manifests.map((f) => JSON.parse(f.text).controlPlane.port)).toEqual([port]);
@@ -317,8 +322,8 @@ describe("two engines given out as one port", () => {
     const f = await forwarder();
     const first = await boot(h, f.port);
     const second = await boot(h, f.port);
-    const found = join(h.data, `engine-discovery-${f.port}.json`);
-    const nonce = join(h.data, `engine-nonce-${f.port}.json`);
+    const found = discoveryPath(published(h), f.port);
+    const nonce = noncePath(published(h), f.port);
     await until("the second engine's files", () => readDiscovery(found)?.pid === second.proc.pid && readNonceRecord(nonce)?.pid === second.proc.pid);
 
     first.proc.kill("SIGTERM");

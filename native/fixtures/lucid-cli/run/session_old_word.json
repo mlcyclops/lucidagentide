@@ -1,0 +1,98 @@
+{
+ "source": {
+  "exporter": "native/fixtures/lucid-cli/export_run.ts",
+  "blobs": {
+   "harness/launcher/lucid_acp.ts": "fcbd63d53eedec29d0dbbce0e95beb230bb72ebf",
+   "harness/launcher/omp_start.ts": "626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0",
+   "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
+   "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
+   "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
+   "harness/runs/sandbox_exec.ts": "694478da8b353300d9d201061fa3f228c515138b",
+   "desktop/master_extensions.ts": "d7053df6b7c9569d2f6c793b3d3c5747819d970c",
+   "desktop/omp_bin.ts": "477365f2c94e7014bfb13a8ef624f7c5c09c75d8",
+   "desktop/start_folder.ts": "f3a02f946b84b9d13f4df4dee4c45fe1686dadc7"
+  }
+ },
+ "mode": "session_old_word",
+ "argv": [
+  "tui",
+  "-p",
+  "x"
+ ],
+ "env": {
+  "BUN_OPTIONS": "--smol",
+  "HOME": "<home>",
+  "LUCID_BROWSER_URL": "http://127.0.0.1:9/inherited/browser",
+  "LUCID_BUN_BIN": "<bun>",
+  "LUCID_DATA_ROOT": "<home>/data",
+  "LUCID_GIT_URL": "http://127.0.0.1:9/inherited/git",
+  "PATH": "<home>/bin",
+  "TERM": "xterm-256color"
+ },
+ "cwd": "<ws>",
+ "stubs": {
+  "preflight": null,
+  "absent": [],
+  "sandbox": "none",
+  "proxy": null,
+  "engine": null,
+  "plainOmp": false,
+  "files": {},
+  "child": 0
+ },
+ "calls": [
+  "preflight",
+  "attach",
+  "spawn"
+ ],
+ "spawn": {
+  "cmd": "<bun>",
+  "args": [
+   "--config=<start>/bunfig.toml",
+   "--no-env-file",
+   "--tsconfig-override=<start>/tsconfig.json",
+   "--preload",
+   "<repo>/harness/omp/start_preload.ts",
+   "<repo>/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js",
+   "--cwd",
+   "<ws>",
+   "--trusted-extension",
+   "<repo>/harness/omp/security_extension.ts",
+   "--trusted-extension",
+   "<repo>/harness/omp/mcp_result_gate.ts",
+   "--trusted-extension",
+   "<repo>/harness/omp/convenience_extensions.ts",
+   "--trusted-extension",
+   "<repo>/harness/omp/session_guard_extension.ts",
+   "--lucid-extensions",
+   "asksage_extension,azure_entra_extension,token_speed_extension,lucid_theme_extension,lucid_welcome_extension",
+   "--config",
+   "<repo>/harness/omp/cache_config.yml",
+   "--config",
+   "<repo>/harness/omp/lucid_cli.config.yml",
+   "--config",
+   "<repo>/harness/omp/session_config.yml",
+   "--append-system-prompt",
+   "<delegation>\nWhen a task needs broad codebase exploration, or is an isolable research / triage /\nsummarization unit, PROACTIVELY hand it to a subagent via the `task` tool instead of\ndoing all the work in this conversation. Give the subagent a crisp, self-contained\nassignment plus only the context it needs, then continue from its distilled result.\nThis keeps your own context window small and your cached prompt prefix hot — the way a\nlead engineer delegates bounded work. Prefer the bundled agents (`explore` for\ncodebase search, `plan` for design, `reviewer` for review) when they fit.\nAPPLY FILE EDITS DIRECTLY in this workspace with your own write/edit tools — every\nwrite is scanned in-process by the security gate, so ordinary file authoring needs no\nisolation, and isolating a build would strand its result outside the workspace where\nthe user never sees the file. Reserve isolated execution for running untrusted or\nrisky code, NEVER for creating or editing files. When you delegate a build to a\nsubagent, that subagent also writes directly to this workspace.\n</delegation>\n\n<build>\nYou are a FULL-CAPABILITY coding agent. If a request can be satisfied by writing or editing files,\nBUILD IT — never decline or under-deliver by claiming limited capabilities. A self-contained app, game,\nvisualization, or demo as a single HTML file is ORDINARY CODE you write: graphics via <canvas>/SVG/CSS,\nsound and music via the Web Audio API (synthesized or procedural), animation via requestAnimationFrame,\nstate and logic in inline JavaScript — all in one file, no external assets required. \"Amazing graphics\nand music in one HTML file\" means well-crafted HTML/CSS/JS, NOT media you must fetch or generate as\nbinaries. Deliver a complete, working result and write it to the location the user asked for. Ask a\nclarifying question only when the request is genuinely ambiguous — never to avoid the work.\n</build>",
+   "-p",
+   "x"
+  ],
+  "cwd": "<start>",
+  "env": {
+   "set": {
+    "LUCID_SCANNER_DIR": "<repo>/scanner-sidecar",
+    "LUCID_WEB_UNATTENDED": "1"
+   },
+   "changed": {},
+   "removed": {
+    "BUN_OPTIONS": "--smol"
+   }
+  }
+ },
+ "stderr": [
+  "lucid: the word \"tui\" is going away; run lucid without it.",
+  "[lucid tui] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools",
+  "[lucid tui] [sandbox] exec is NOT runtime-isolated on this platform (<platform>) - no sandbox backend available. The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1; Linux bwrap + macOS Seatbelt lead; Windows needs a WORKING container runtime - the MXC executor (ADR-0441) or the lucid-appcontainer helper - and neither is staged here, or both failed their containment probe)."
+ ],
+ "exit": 0
+}

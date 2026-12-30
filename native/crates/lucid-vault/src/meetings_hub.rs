@@ -37,7 +37,7 @@ pub const MEETING_HUB_TOKEN_ENV: &str = "LUCID_MEETING_HUB_TOKEN";
 pub const HUB_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 /// Content requests get a real budget, but the panel never hangs on a wedged Hub.
 const HUB_REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
-/// A reply larger than this is refused (stricter than the original).
+/// A reply larger than this is refused.
 pub const MAX_HUB_BODY: usize = 4 * 1024 * 1024;
 /// An endpoint file is a few hundred bytes.
 const MAX_ENDPOINT_FILE: u64 = 64 * 1024;
@@ -1047,7 +1047,7 @@ impl MeetingHub {
             error: Some(error),
         };
         let name = js_trim(filename);
-        // Stricter than the original: "." and ".." are refused too.
+        // "." and ".." are refused too.
         if name.is_empty() || name.contains(['\\', '/']) || name == "." || name == ".." {
             return failed(false, "invalid meeting id".into());
         }

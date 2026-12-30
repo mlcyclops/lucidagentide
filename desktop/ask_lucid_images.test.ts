@@ -102,6 +102,18 @@ describe("imageEgressVerdict", () => {
     expect(imageEgressVerdict({ ...base, managed: { allowedHosts: ["generativelanguage.googleapis.com"] } }).allow).toBe(false);
     expect(imageEgressVerdict({ ...base, managed: { allowedHosts: ["api.openai.com"] } }).allow).toBe(true);
   });
+  test("the org lists are read as they are for every other network target", () => {
+    const allow = (host: string, managed: { deniedHosts?: string[]; allowedHosts?: string[] }) => imageEgressVerdict({ ...base, host, verdict: "allow", managed }).allow;
+    for (const [host, managed] of [
+      ["api.example.com", { deniedHosts: ["example.com"] }], ["api.example.com", { deniedHosts: ["*.example.com"] }],
+      ["api.example.com.", { deniedHosts: ["api.example.com"] }], ["api.example.com", { deniedHosts: ["api.example.com:443"] }],
+      ["api.example.com", { deniedHosts: ["exa mple.org"] }], ["api.example.com", { allowedHosts: ["api.example.com", "exa mple.org"] }],
+      ["api.example.com", { allowedHosts: ["example.com"] }],
+    ] as const) expect([host, managed, allow(host, managed as never)]).toEqual([host, managed, false]);
+    for (const managed of [{ allowedHosts: ["*.example.com"] }, { allowedHosts: ["api.example.com."] }, { deniedHosts: ["example.org"] }]) {
+      expect([managed, allow("api.example.com", managed)]).toEqual([managed, true]);
+    }
+  });
   test("an unparsed host blocks", () => {
     expect(imageEgressVerdict({ ...base, host: null }).allow).toBe(false);
   });

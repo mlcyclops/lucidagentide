@@ -7174,6 +7174,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.3 = 2.8.2-beta.2 plus the Windows build fix (`desktop/build/fetch-runtimes.ts` extracts zips with System32 `tar.exe`; beta.2's Windows job failed on a missing `unzip`, so beta.2 is macOS and Linux only), #869 (omp 19.6.0, GPT-6.3 Astra, ADR-0828), #890 (host spawns never run an exe from the child's working folder, ADR-0833), #893 (host git never enters a submodule, ADR-0804), #880 (the On agent banner bounded by the chat column, ADR-0823), #895 (shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder, ADR-0834); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** none.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package (ADR-0824, ADR-0833 and ADR-0834 are security fixes).
+## P-WAKE.1 follow-up (ADR-0483, 2026-12-21 follow-up addendum): a locked vault no longer blocks Disarm or drops OS tasks
+- **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
+- **stubbed:** not run on a packaged build with a really locked keyring.
+- **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
@@ -7182,7 +7186,135 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## Issue #888 (ADR-0837): the GUI settings file is out of the agent's reach
+- **shipped (2026-12-21):** `lucid-gui.json` moves from agent-writable `~/.omp` to the engine data root (Electron main's userData, also the wake engine's root); main and the engine copy the old file once, never overwrite, and never read the old one again. The omp overlays and the engine vault stay in `~/.omp`. A `shellPath` in omp's config grants read only for a known shell, by a root that is not a drive, home or a parent of home.
+- **stubbed:** not run on a packaged build; instances on non-default ports now keep their own settings files.
+- **next:** move the engine vault out of `~/.omp` (needs a re-key on macOS and Linux and re-arming scheduled jobs), and look at omp's `agent/models.yml`, which the agent can still edit.
+## P-SEC.AUTOLOAD2: omp starts on LUCID's Bun with the workspace's bunfig.toml and dotenv files unread (ADR-0838)
+- **shipped (2026-12-21):** `ompLaunchArgv` runs omp's `cli.js` on LUCID's Bun with `--config=<null device> --no-env-file` at every omp spawn (main, lanes, utility, built agents, OAuth broker, `lucid acp/tui/rpc`); the relay host and wake launcher pass the same flags; sandbox grant and runtime probe follow the new head; unit tests plus a real Bun run with a planted preload and a control.
+- **stubbed:** none.
+- **next:** omp's worker processes (JS eval, title, embedding) still start `bun cli.js` in the workspace without the flags; needs an omp change.
 ## Release cut: v2.8.2-beta.4 (prerelease): theme picks win over holiday themes, easier document attach, sandboxed fleet lanes
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## P-MODEL.13: Claude Opus 5.6 and Sonnet 5.6 on omp 19.8.7; the next Claude release needs no LUCID change (ADR-0867)
+- **shipped (2026-12-21):** omp 19.6.0 to 19.8.7 (bundles both models; R-07 at 106 ids: sarvam, stencil, subq added, factory-droid removed). `desktop/claude_releases.ts` is the one Claude release table; prices, the context ring, session metrics and picker cards read it, and a release newer than the table inherits its line's newest row. The default ladder names Claude lines, so Opus 5.6 is the default today and the next Opus becomes it the day omp lists it. Opus 5.6 and Sonnet 5.6 cards, placeholder, offline list and launcher.
+- **stubbed:** no live Opus 5.6 or Sonnet 5.6 turn was run from this branch.
+- **next:** a new Claude line or a release that changes a price or window still needs a row in `CLAUDE_RELEASES`.
+## P-DESK.POLISH1: scheduled runs with a model, history and HTML report (ADR-0860); Fleet restore, the lane mic, plugin apps in the browser, Preview mute (ADR-0861)
+- **shipped (2026-12-24):** a schedule picks its model (starts on the main composer's), lists its last 50 runs with the report path, and can write an HTML report drawn by LUCID from the agent's `lucid-report` block (tables, charts, lucid-sketch diagrams) and open it; Change folder sits below Activate; Side by Side comes back from Minimize as it was; the lane mic is Send's size inside the prompt box with its waveform; plugin apps are laid out at desktop width in Preview and open in the OS browser; Preview has a Mute button; `make demo-P-DESK.POLISH1`.
+- **stubbed:** no packaged-app run; the report's auto-open is off in QA engines, so opening it was checked by command only.
+- **next:** a signed Pathfinder package with the map fix (its own repo's PR), then a packaged-build pass over the plugin tabs.
+- **shipped (2026-12-23):** P-POLICY.1 (ADR-0840): a multi-line command is rated like any other compound command; host lists apply in every egress posture via the pure `egressDecide`.
+- **stubbed:** none.
+- **next:** the same two rules in the Rust policy port, on its own branch.
+## P-SCANPROC.1: the scanner's Python runs with its own environment
+- **shipped (2026-12-23):** the scanner sidecar starts with `-E -s -B` and only PATH, the home, temp, system root, locale and SCANNER_* variables; a broken pipe or exit refuses every waiting scan at once and the next scan starts a new sidecar.
+- **stubbed:** none.
+- **next:** a Windows and macOS packaged run of the scanner start.
+- **shipped (2026-12-23):** P-GOAL.15 (ADR-0845): loop memory, reports and the run log are plain files in the real workspace loops folder; links, hard links, FIFOs and oversize files are refused, moves never replace, the run log reads its last 8 MiB.
+- **stubbed:** none; Windows was not run here.
+- **next:** a Windows CI run of the goal_memory tests.
+- **shipped (2026-12-23):** P-COLLAB.22 (ADR-0847): hosting a share, engine relay or direct peer-to-peer, checks the managed relay list like the join path; reconnects are checked again; the loopback embedded relay follows allowServe and allowedBinds.
+- **stubbed:** none.
+- **next:** run the Share dock demo (desktop/scripts/demo_p_collab_22.mjs) on Windows.
+- **shipped (2026-12-23):** P-FLEET.L21 (ADR-0846): a typed clone token stays with the host it was typed for in both New agent forms, the engine refuses it elsewhere, the auth header is scoped to the address origin with same-origin rename follow, and the Settings token goes only to the public hosts.
+- **stubbed:** the Rust app on staging still sends `pat` without `patHost`.
+- **next:** send `patHost` from lucid-api workspace clone and fleet spawn on staging.
+- **shipped (2026-12-23):** P-POLICY.5 (ADR-0844): the machine file and Group Policy win over `LUCID_MANAGED_CONFIG`; a policy that is present and cannot be read is the strictest policy, and the window says so with the reason at start and in Settings; every setting of the wrong type has its strictest value; shared cases for the Rust engine, `demo_p_policy_5.mjs` wide and narrow, dark and light.
+- **stubbed:** none.
+- **next:** the Rust engine reads `desktop/fixtures/policy_cases/policy_file.json` and follows the same rules.
+## P-REPORT.12 (ADR-0851): LUCID's own git on the user's repositories goes through host git
+- **shipped (2026-12-23):** the report, the change graph, the goal loop's scopes, the vault's .env scan, the code activity count and the Agent folder repair use host git; the report fetches https and ssh origins into a copy LUCID keeps, names what it did not read, and shows origins without user info.
+- **stubbed:** none.
+- **next:** the same rule in the Rust port of the report collector.
+
+## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request
+- **shipped (2026-12-23):** each Fleet request has an id, and `/api/fleet/answer` answers the request it names; every window shows the open request when it has changed.
+- **stubbed:** nothing.
+- **next:** nothing planned.
+- **shipped (2026-12-23):** P-POLICY.4 (ADR-0843): one host function and one managed-list check for websites, plugin downloads, image edits and the subprocess proxy; a store file that cannot be read makes every host ask.
+- **stubbed:** IPv6 CIDR blocks on host lists count as unreadable.
+- **next:** the Rust policy port reads the same case file, `desktop/fixtures/policy_cases/network.json`.
+- **shipped (2026-12-23):** P-POLICY.2 (ADR-0841): commands are rated by the words a shell passes, through one reader (`desktop/command_words.ts`) shared with the remote lanes; the ratings are plain data in `desktop/fixtures/policy_cases/`.
+- **stubbed:** none.
+- **next:** the Rust port reads the same case files.
+
+## Release cut: v2.8.2-beta.5 (prerelease): scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes
+- **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
+- **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+## P-ASK.2: every approval omp asks for goes through LUCID's rules (ADR-0863)
+- **shipped (2026-12-25):** Ask mode asks before every write, edit and run, `eval`, web and folder requests reach their own rules in every mode and in Fleet lanes, and a form LUCID does not know is declined; `make demo-P-ASK.2`.
+- **stubbed:** nothing.
+- **next:** the Rust chat's own rules (#1197) take the same form.
+
+## P-EGRESS.3: a web address given as a path goes through the website rules (ADR-0864)
+- **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
+- **stubbed:** nothing.
+- **next:** nothing planned.
+
+## P-TUI.1: `lucid tui` attaches to the engine (ADR-0868)
+- **shipped (2026-12-26):** the terminal agent gets the engine-backed tools (knowledge, fleet, check-in, traces, memory) on its own channel key, never the agent token; one shared master extension list; `--no-engine` keeps the old launch; `make demo-P-TUI.1`.
+- **stubbed:** request_secret and sandbox_grant stay GUI-only; the beat is not sent from the terminal.
+- **next:** a secret dialog that does not need a master turn, so request_secret can reach the terminal.
+## P-ASKLUCID.EDGE2: a docked Ask Lucid leaves the dialogs their buttons (#891, ADR-0807)
+- **shipped (2026-12-27):** a dialog opens beside a docked Ask Lucid, on the right and at the bottom, as Settings and the Fleet Orbit already do; the About and boot screens lie above him and keep the window; `make demo-P-ASKLUCID.EDGE2`.
+- **stubbed:** nothing.
+- **next:** a floating Ask Lucid still lies where the user put him, also over a dialog; whether he should move is open in #891.
+## P-CHATLINK.1: a link to a workspace file in an answer opens that file (ADR-0869)
+- **shipped (2026-12-27):** documents open in Preview and source in the editor, for Main and for an agent's own folder; a file that is gone, too large or outside the folder says why; unsaved text in the editor stays; `make demo-P-CHATLINK.1`.
+- **stubbed:** nothing.
+- **next:** go to the line a link names; source files of a project outside the home folder (the editor's limit, ADR-0023).
+## P-AUTO.FULL2: Agent can run in full auto, and full auto covers sub-agents (ADR-0865)
+- **shipped (2026-12-25):** the mode picker's Agent opens Agent and Full auto; full auto asks about nothing in the main chat as in Fleet, sub-agents run their commands instead of being refused, and a bolt on the model badge shows it; `make demo-P-AUTO.FULL2`.
+- **stubbed:** nothing.
+- **next:** the /goal dial holds in Shell only; its other rows are P-GOAL.DIAL2.
+
+## P-GOAL.DIAL2: every row of the /goal dial holds (ADR-0866)
+- **shipped (2026-12-25):** edits, deletes, web pages, searches and sub-agents of a `/goal` stop at their row of the dial, for its sub-agents too; unmoved rows let a goal write, look things up and delegate, and delete nothing; `make demo-P-GOAL.DIAL2`.
+- **stubbed:** nothing.
+- **next:** nothing planned.
+
+## P-RELEASE.10: a signed Windows build leaves no unsigned PE image and keeps vendor signatures (ADR-0870)
+- **shipped (2026-12-28):** signed Windows builds also sign every `.dll`, `.node` and `.pyd` that came unsigned (Smart App Control blocked the unsigned `pi_natives.win32-x64.node`, so the agent could not start), keep Microsoft's and other vendors' signatures as shipped, and never touch MXC (#735); CI's verify step checks all of them and requires Microsoft's signature on MXC; `make demo-P-RELEASE.10`.
+- **stubbed:** nothing.
+- **next:** confirm on the next release's Windows run that the verify step lists the deep images as signed.
+
+## Release cut: v2.8.2-beta.6 (prerelease): Claude 5.6, signed native add-ons for Smart App Control, full auto, policy fixes
+- **shipped (2026-12-28):** v2.8.2-beta.6 = 2.8.2-beta.5 plus #912 (ADR-0867), #1345 and #1346 (ADR-0870), #1294 (ADR-0865), #1295 (ADR-0866), #1290 and #1291 (ADR-0863), #1292 (ADR-0864), #1271 (#1142 ADR-0843, #1167 ADR-0841), #905 and #1299 (ADR-0837), #1311 (ADR-0869), #1313, #1283, #903 (ADR-0483) and #1337; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** the Smart App Control proof is an install on a PC with it on (Jules or Ken).
+- **next:** that install, then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+- **shipped:** P-CHATFLEET.1: play media links in chat, with a one-time choice for local exports outside the workspace. Fleet Side by side and Grid of four use both columns when space permits.
+- **stubbed:** nothing.
+- **next:** include both fixes in the next desktop build.
+
+## Release cut: v2.8.2 (stable)
+- **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
+- **stubbed:** nothing.
+- **next:** verify the signed installers, update feed, sites and Tahiti package.
+- **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
+- **stubbed:** no runtime layout change; this increment is a standalone design preview.
+- **next:** choose a layout before changing the desktop window floor and rail behavior.
+- **shipped:** P-COMPOSER.COMPACT: Button drawers keep Main usable in a half-screen split, with a 420 × 340 minimum and 12px desktop / 8px compact side gutters.
+- **stubbed:** nothing.
+- **next:** include compact Main in the next desktop build.
+
+## Release cut: v2.8.3 (stable)
+- **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
+- **stubbed:** nothing in the desktop layout.
+- **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.
+- **shipped:** P-BROWSER.APPROVAL: Headless browser work got stuck asking to visit `browser browser`, which no saved website choice could match. Prompts now name the actual site, and inspecting an open tab in Agent mode does not ask to visit one.
+- **stubbed:** nothing.
+- **next:** include the browser approval fix in the next desktop build.
+- **shipped:** P-COMPOSER.COMPACT: The 420px minimum did not fit the roughly 400px space needed beside another app on a laptop. Main now shrinks to 384 × 340 with 6px side gutters under 420px; Sessions and Inspector still slide out on demand.
+- **stubbed:** nothing.
+- **next:** include the smaller Main window in the next desktop build.
+
+## Release cut: v2.8.4 (stable)
+- **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
+- **stubbed:** nothing in the browser or layout fixes.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.

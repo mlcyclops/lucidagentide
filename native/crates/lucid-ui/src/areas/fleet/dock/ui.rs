@@ -15,7 +15,7 @@ use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::thread::chevron;
 use lucid_ui_kit::parts::{Button, ButtonKind, Chosen, paint_part, set_face};
 use lucid_ui_kit::type_scale::{MICRO, ROW, SMALL, TypeStyle};
-use lucid_ui_kit::widgets::{Popover, tooltip};
+use lucid_ui_kit::widgets::{Popover, field_id, tooltip};
 
 use super::layout::{
     self, CARD_GAP, CARD_MIN_H, CardRect, CardSize, FitWeight, default_card_w, focus_plan,
@@ -234,8 +234,6 @@ fn more_button(ui: &mut Ui, f: &mut Fleet) {
     if more.clicked() {
         f.dock.menu = if open { Menu::None } else { Menu::More };
     }
-    // Focus comes back here from what the menu opened.
-    f.builder.return_focus(&more);
     more_menu(ui, f, more.rect, more.id);
 }
 
@@ -348,7 +346,11 @@ fn more_menu(ui: &Ui, f: &mut Fleet, anchor: Rect, opener: Id) {
         menu_line(ui);
         done |= f.automations.menu_item(ui, opener);
         done |= f.jobs.menu_item(ui, opener);
-        done |= f.builder.menu_item(ui);
+        let tip = "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it";
+        if tooltip(menu_row(ui, "spark", "Agent Builder", false), tip).clicked() {
+            f.builder_asked = true;
+            done = true;
+        }
         close_rows(ui);
     });
     if (done || !open) && f.dock.menu == Menu::More {
@@ -1153,11 +1155,13 @@ fn group_menu(ui: &Ui, d: &mut Dock, lane: &Lane, anchor: Rect) {
                     .text
                     .job(ui.ctx(), "New group\u{2026}", l.txt_4, f32::INFINITY);
             let room = ui.available_width() - w - 6.0;
+            let new = field_id(ui, "New group");
             let field = boxed_line(
                 ui,
                 &l.spawn_input,
                 room,
                 TextEdit::singleline(&mut buf)
+                    .id(new)
                     .hint_text(hint)
                     .char_limit(40),
             );

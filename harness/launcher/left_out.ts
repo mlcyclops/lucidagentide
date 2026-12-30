@@ -11,6 +11,7 @@ import { constants } from "node:fs";
 import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { ompFolders } from "../../desktop/start_folder.ts";
 
 export type LeftOutKind = "extension" | "hook" | "tool" | "command" | "plugin";
@@ -118,6 +119,7 @@ export class LeftOutMemory {
   async told(items: readonly LeftOut[]): Promise<void> {
     const before = strings((await parsed(this.file)).told).filter((k) => k !== this.key(items));
     try {
+      mustOwn("center");
       await mkdir(this.dir, { recursive: true });
       await writeFile(this.file, JSON.stringify({ told: [...before.slice(-199), this.key(items)] }));
     } catch { /* told again next time */ }

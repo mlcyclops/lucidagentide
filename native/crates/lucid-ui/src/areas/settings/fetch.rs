@@ -48,12 +48,22 @@ impl fmt::Debug for Load {
 }
 
 fn start(ctx: &AreaCtx<'_>, call: EngineCall) -> Slot {
+    start_keeping(ctx, call, |body| body)
+}
+
+/// [`start`] whose slot holds only what `keep` makes of the reply's body.
+fn start_keeping(
+    ctx: &AreaCtx<'_>,
+    call: EngineCall,
+    keep: impl FnOnce(String) -> String + Send + 'static,
+) -> Slot {
     let slot: Slot = Arc::default();
     let sink = Arc::clone(&slot);
     ctx.engine().call(
         call,
         Box::new(move |r| {
-            *sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
+            let kept = r.map(keep);
+            *sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
         }),
     );
     slot
@@ -106,14 +116,22 @@ impl Fetch {
     /// Starts the call if it never ran, lands a reply if one came, and returns the state.
     /// The previous value stays shown while a reload is in flight (`hydrateSettings`).
     pub(crate) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
+        self.land(ctx);
+        &self.state
+    }
+
+    /// [`Self::poll`], telling whether a reply came.
+    pub(crate) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
         if self.state == Load::Idle && self.slot.is_none() {
             self.state = Load::Loading;
             self.slot = Some(start(ctx, EngineCall::get(self.path)));
         }
+        let mut landed = false;
         if let Some(slot) = &self.slot
             && let Some(l) = take(slot)
         {
             self.slot = None;
+            landed = true;
             let old = matches!(&l, Load::Ready(v) if is_old(v));
             let second = std::mem::take(&mut self.second);
             // A second read that failed leaves the first answer shown.
@@ -129,7 +147,7 @@ impl Fetch {
                 self.slot = Some(start(ctx, EngineCall::get(path)));
             }
         }
-        &self.state
+        landed
     }
 
     /// The current state without polling.
@@ -142,6 +160,13 @@ impl Fetch {
     pub(crate) fn set(&mut self, value: Value) {
         self.state = Load::Ready(value);
         self.slot = None;
+    }
+
+    /// Changes the reply shown, if there is one. A read in flight still lands and replaces it.
+    pub(crate) fn amend(&mut self, change: impl FnOnce(&mut Value)) {
+        if let Load::Ready(v) = &mut self.state {
+            change(v);
+        }
     }
 
     /// Whether a read is in flight (the value shown may be old).
@@ -185,6 +210,20 @@ impl Call {
     /// Sends `call`, replacing any action still in flight.
     pub(crate) fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
         self.slot = Some(start(ctx, call));
+    }
+
+    /// [`Call::send`] for a reply that says more than the card may hold (settings, keys): only what
+    /// `keep` takes from it is stored, and the rest is dropped as the reply arrives.
+    pub(crate) fn send_keeping(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        keep: fn(&Value) -> Value,
+    ) {
+        self.slot = Some(start_keeping(ctx, call, move |body| {
+            // An empty body is no JSON either, so it reads as an unreadable reply.
+            lucid_base::json::parse(&body).map_or_else(|_| String::new(), |v| keep(&v).to_string())
+        }));
     }
 
     /// Whether an action is in flight (its button shows busy and stays disabled).
@@ -273,9 +312,33 @@ pub(crate) fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 mod tests {
     use serde_json::json;
 
-    use super::{Fetch, Load};
+    use super::{Call, Fetch, Load};
     use crate::areas::omp_lists::FRESH_CONFIG;
-    use crate::areas::{AreaCtx, EngineError, HeldEngine, Requests};
+    use crate::areas::{AreaCtx, EngineCall, EngineError, HeldEngine, Requests};
+
+    #[test]
+    fn a_reply_with_secrets_is_cut_down_before_it_waits() {
+        let (engine, requests) = (HeldEngine::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let mut call = Call::default();
+        for (body, want) in [
+            (
+                r#"{"on":true,"apiKey":"sk-live-123"}"#,
+                Ok(json!({ "on": true })),
+            ),
+            (
+                "sk-live-123 is no JSON",
+                Err("The engine sent a reply LUCID could not read.".to_owned()),
+            ),
+        ] {
+            let ask = EngineCall::post("/api/ratelimits", "{}");
+            call.send_keeping(&ctx, ask, |v| json!({ "on": v["on"] }));
+            engine.release(Ok(body.to_owned()));
+            let waiting = format!("{:?}", call.slot);
+            assert!(!waiting.contains("sk-live-123"), "{waiting}");
+            assert_eq!(call.poll(), Some(want));
+        }
+    }
 
     #[test]
     fn debug_never_prints_a_reply_body() {

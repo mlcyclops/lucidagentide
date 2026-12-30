@@ -212,7 +212,7 @@ export function renderBlocks(blocks: LoopBlock[], dial?: LoopDial): string {
   if (dial && Object.keys(dial).length) {
     const order: DialType[] = ["shell", "edit", "delete", "web-fetch", "web-search", "subagent"];
     const posture = order.filter((t) => dial[t]).map((t) => `${t}=${dial[t]}`).join(" · ");
-    if (posture) out.push(`**Dial posture:** ${posture}  _(a command auto-ran only if its tier ≤ its type's dial; T4 always blocked)_`);
+    if (posture) out.push(`**Dial posture:** ${posture}  _(a call ran only if its tier ≤ its type's dial)_`);
   } else {
     out.push("**Dial posture:** default - safest (T0 only; everything riskier blocked).");
   }
