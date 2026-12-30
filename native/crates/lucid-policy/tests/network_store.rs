@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_policy::egress_policy::{
@@ -574,21 +575,48 @@ fn a_lock_older_than_five_seconds_or_dated_ahead_is_taken_over() {
     }
 }
 
+/// Runs `work` while another program holds the lock of `path`. The lock never gets old, however long `work` queues
+/// behind the other tests: all changes of one process wait for one another first.
+fn while_held<T>(path: &Path, work: impl FnOnce() -> T) -> T {
+    let fresh = path.with_extension("fresh");
+    let renew = || {
+        hold(&fresh, ms_from_now(0));
+        // In one step: a reader never sees half a lock. On Windows a reader can be in the way; the next one gets there.
+        let _ = fs::rename(lock_of(&fresh), lock_of(path));
+    };
+    renew();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                renew();
+            }
+        });
+        let result = work();
+        done.store(true, Ordering::Relaxed);
+        result
+    })
+}
+
 #[test]
 fn a_held_lock_is_waited_for_a_short_time_and_then_the_change_is_not_made() {
     let t = Tmp::new("held");
     let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
-    hold(&netwl, ms_from_now(0));
     let start = Instant::now();
-    assert!(edit_whitelist(&netwl, |s| s).is_err());
-    // No upper limit: a loaded machine takes longer, and a wait of five seconds would have taken the lock over.
+    let edited = while_held(&netwl, || edit_whitelist(&netwl, |s| s));
+    // No upper limit: a loaded machine takes longer.
     let waited = start.elapsed();
+    assert!(edited.is_err());
     assert!(waited >= Duration::from_millis(1400), "{waited:?}");
     // A choice is saved whole or not at all: the egress file is not written either.
     let url = "https://example.com/";
     let kind = Some(RememberKind::Local);
-    hold(&netwl, ms_from_now(0));
-    assert!(record_egress_at(&egress, &netwl, url, EgressChoice::AllowSite, kind).is_err());
+    let choice = EgressChoice::AllowSite;
+    let recorded = while_held(&netwl, || {
+        record_egress_at(&egress, &netwl, url, choice, kind)
+    });
+    assert!(recorded.is_err());
     assert!(!egress.exists() && !netwl.exists());
 }
 
