@@ -30931,3 +30931,17 @@ Relates to ADR-0157, ADR-0166, ADR-0168, ADR-0825, ADR-R012.
 **Consequences.** End all sessions before you remove `~/.lucid-engine` by hand; engines and sessions make it again. `lucid herd machine add <name> --dir` keeps taking the engine's data folder. A controller client of the same user that read the nonce record from the data folder reads it from the new place. For one that runs as another user the operator has to set `LUCID_DISCOVERY_NONCE_DIR` beside `LUCID_DISCOVERY_NONCE_GROUP`, since `~/.lucid-engine` is open to its owner only. The engine's locks, the hub's files and the agent priorities stay in the data folder. A workspace that holds the home folder no longer starts in a Windows container from the lucid CLI; the desktop app refuses it already (ADR-0827).
 
 Relates to ADR-0419, ADR-0483, ADR-0503, ADR-0827, ADR-R012, ADR-R013.
+
+## ADR-R015 -- The Rust app keeps a data folder of its own and copies the old app's data once (2026-12-30)
+
+**Status:** Accepted for `staging/rust-integration` (Alexander Blackwell, 2026-12-30), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** The Electron app keeps its data in `lucidagentide-desktop` in the user's application folder. The Rust app uses `LucidAgentIDE`, the preview `LucidAgentIDE-5329`, so a user who changed over found no settings, findings, add-ons or Fleet boards.
+
+**Decision.** The Rust app keeps its own folder. At the first start of a packaged app with a folder that was never used it copies what the old folder holds, except Chromium's files, unpacked programs, logs, locks and held agents (`native/crates/lucid-app/src/old_data.rs`). The old folder is only read. A store the code does not know is copied, not dropped. While the old app is open, the first start stops and asks the user to quit it.
+
+**Not adopted.** One folder for both apps: they would need a common lock in a new Electron release, and formats that the old app can always read. A fault in either app could then damage the data of both.
+
+**Consequences.** Going back to the old app always works, with the data it had. After the copy the two apps go their own ways, and nothing is merged back. The window's own settings (Chromium's Local Storage) need an export from the old app. The `lucid` command for terminals still looks in the old folder and must learn the new one before the Rust app is released.
+
+Relates to ADR-0837, ADR-R012, ADR-R014.

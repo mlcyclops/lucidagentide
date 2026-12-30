@@ -48,8 +48,14 @@ build, and so does a new version of Bun or Python until its licence file is ther
 - **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
   `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
-  released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
-  This ends when the Rust app becomes the released one, which needs an import of the old data folder.
+  released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the folder `LucidAgentIDE`.
+  The Rust app keeps a folder of its own when it becomes the released one (owner, 2026-12-30): then neither app can damage
+  the other's data, and going back to the old app always works.
+- **The old app's data is copied once**, at the first start with a data folder that was never used
+  (`crates/lucid-app/src/old_data.rs`): all of `lucidagentide-desktop` but Chromium's files, programs, logs and locks. The
+  old folder is only read. While the old app is open the first start stops and asks the user to quit it, because its
+  database would change under the copy. An interrupted copy is finished by the next start. The window's own settings
+  (Chromium's Local Storage) are not in it.
 - **`lucid://` stays with the released app**: no package registers it.
 - **Scheduled jobs stay with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
