@@ -15,6 +15,9 @@
 // with a `session` header, a `model_change`, the assignment as the first user message, then assistant
 // messages carrying `thinking` / `toolCall` / `text` content, and a `<Name>.md` result once the run ends.
 
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+
 export interface ScriptEdit { old_text: string; new_text: string }
 
 /** One background subagent step, written to its transcript after `ms` (default 2500). */
@@ -271,7 +274,12 @@ export async function replayScript(script: FleetScript, io: ReplayIo, opts: { id
     for (const s of steps) {
       if (io.cancelled()) { res.cancelled = true; return; }
       switch (s.type) {
-        case "say": res.text += s.text; await stream("agent_message_chunk", s.text); break;
+        case "say": {
+          const text = s.text.replaceAll("{{parentUrl}}", () => pathToFileURL(dirname(io.cwd)).href);
+          res.text += text;
+          await stream("agent_message_chunk", text);
+          break;
+        }
         case "think": await stream("agent_thought_chunk", s.text); break;
         case "read": await tool(`read ${s.path}`, "read", withIntent(s.i, { path: s.path }), s.ms ?? TOOL_MS.read, s.output); break;
         case "search": await tool(`grep ${s.pattern}`, "search", withIntent(s.i, { pattern: s.pattern, ...(s.paths ? { paths: s.paths } : {}) }), s.ms ?? TOOL_MS.search, s.output); break;

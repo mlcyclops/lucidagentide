@@ -29,6 +29,14 @@ export function externalWakeState(o: { enabled: boolean; managedOn: boolean; man
   return { enabled: true, allowExternalWake: true };
 }
 
+/** The wake state engine start reconciles OS tasks against, or undefined to leave every registered task as it is. A
+ *  key that cannot be read right now (a locked vault) is not "no OS key store": treating it so would disable every
+ *  task at this start, and nothing registers them again afterwards. Returns `wake()` once the key reads. */
+export function startupWake(readKey: () => unknown, wake: () => ExternalWakeState, onKeyError?: (e: unknown) => void): ExternalWakeState | undefined {
+  try { readKey(); } catch (e) { onKeyError?.(e); return undefined; }
+  return wake();
+}
+
 export interface OsTaskDeps {
   platform: Platform;
   policy: () => ExternalWakeState;

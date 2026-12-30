@@ -68,7 +68,7 @@ describe("listPrice tiers", () => {
     for (const id of ["anthropic/claude-haiku-5-5", "vercel-ai-gateway/anthropic/claude-haiku-5.5", "claude-haiku-5-5"]) {
       expect(listPrice(id)).toEqual({ inPerM: 0.10, outPerM: 0.50 });
     }
-    for (const id of ["anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5-20251001", "anthropic/claude-haiku-5-50"]) {
+    for (const id of ["anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5-20251001"]) {
       expect(listPrice(id)).toEqual({ inPerM: 0.80, outPerM: 4.00 });
     }
   });
@@ -87,9 +87,32 @@ describe("listPrice tiers", () => {
                       "kilo/anthropic/claude-sonnet-5.5", "vercel-ai-gateway/anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"]) {
       expect(listPrice(id)).toEqual({ inPerM: 2, outPerM: 10 });
     }
-    for (const id of ["anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6", "anthropic/claude-sonnet-5-50"]) {
+    for (const id of ["anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6"]) {
       expect(listPrice(id)).toEqual({ inPerM: 3, outPerM: 15 });
     }
+  });
+  test("Opus 5.6 and Sonnet 5.6 (P-MODEL.13) keep the 5.5 rates on every route spelling omp 19.8.7 lists", () => {
+    for (const id of ["anthropic/claude-opus-5-6", "openrouter/anthropic/claude-opus-5.6", "kilo/anthropic/claude-opus-5.6",
+                      "vercel-ai-gateway/anthropic/claude-opus-5.6", "stencil/anthropic/claude-opus-5-6", "amazon-bedrock/global.anthropic.claude-opus-5-6",
+                      "google-vertex/claude-opus-5-6@default"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 4, outPerM: 20 });
+    }
+    for (const id of ["anthropic/claude-sonnet-5-6", "openrouter/anthropic/claude-sonnet-5.6", "amazon-bedrock/global.anthropic.claude-sonnet-5-6"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 2, outPerM: 10 });
+    }
+  });
+  test("a Claude release newer than the table is estimated at its own line's newest row, never another line's", () => {
+    // The next releases nobody has added a row for: each inherits its line's latest price, not the older
+    // generic row (Opus $15/$75, Sonnet $3/$15, Haiku $0.80/$4, Fable $10/$50) and not the unknown default.
+    expect(listPrice("anthropic/claude-opus-5-7")).toEqual({ inPerM: 4, outPerM: 20 });
+    expect(listPrice("anthropic/claude-opus-6")).toEqual({ inPerM: 4, outPerM: 20 });
+    expect(listPrice("openrouter/anthropic/claude-sonnet-5.7")).toEqual({ inPerM: 2, outPerM: 10 });
+    expect(listPrice("anthropic/claude-sonnet-5-50")).toEqual({ inPerM: 2, outPerM: 10 });
+    expect(listPrice("anthropic/claude-haiku-5-50")).toEqual({ inPerM: 0.10, outPerM: 0.50 });
+    expect(listPrice("anthropic/claude-fable-5-20")).toEqual({ inPerM: 8, outPerM: 40 });
+    expect(listPrice("anthropic/claude-mythos-6")).toEqual({ inPerM: 8, outPerM: 40 });
+    // A small-tier suffix on a future id is still priced by its marker first.
+    expect(listPrice("anthropic/claude-opus-5-7-mini").inPerM).toBe(0.25);
   });
   test("omp's on-device apple provider has no API bill, so it lists at zero, not the default", () => {
     expect(listPrice("apple/on-device")).toEqual({ inPerM: 0, outPerM: 0 });
@@ -104,7 +127,7 @@ describe("listPrice tiers", () => {
     for (const id of ["anthropic/claude-fable-5-2", "anthropic/claude-mythos-5-2", "vercel-ai-gateway/anthropic/claude-fable-5.2", "amazon-bedrock/anthropic.claude-mythos-5-2"]) {
       expect(listPrice(id)).toEqual({ inPerM: 8, outPerM: 40 });
     }
-    for (const id of ["anthropic/claude-fable-5", "anthropic/claude-fable-5-1", "anthropic/claude-mythos-5-1", "anthropic/claude-fable-5-20"]) {
+    for (const id of ["anthropic/claude-fable-5", "anthropic/claude-fable-5-1", "anthropic/claude-mythos-5-1"]) {
       expect(listPrice(id)).toEqual({ inPerM: 10, outPerM: 50 });
     }
   });

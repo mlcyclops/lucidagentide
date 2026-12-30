@@ -181,6 +181,31 @@ describe("the download gate", () => {
     expect(log).not.toContain("SECRET");
   });
 
+  // P-POLICY.4 (ADR-0843): a download follows the same reading of the managed lists as every other network target.
+  test("the managed host lists cover a download as they cover a website", async () => {
+    let fetched = 0;
+    const fetchImpl = (async () => { fetched++; return new Response("not a zip"); }) as unknown as typeof fetch;
+    const reason = async (url: string, managedEgress: InstallDeps["managedEgress"]): Promise<string> => {
+      const r = await installPluginFromUrl(url, "fixture-server", deps({ fetchImpl, managedEgress }));
+      return r.ok ? "installed" : r.reason;
+    };
+    const refused: [string, InstallDeps["managedEgress"]][] = [
+      ["https://cdn.example.com/p.zip", { deniedHosts: ["example.com"] }],
+      ["https://cdn.example.com/p.zip", { deniedHosts: ["*.example.com"] }],
+      ["https://cdn.example.com./p.zip", { deniedHosts: ["cdn.example.com"] }],
+      ["https://cdn.example.com/p.zip", { deniedHosts: ["cdn.example.com:443"] }],
+      ["https://cdn.example.com/p.zip", { deniedHosts: ["exa mple.org"] }],
+      ["https://cdn.example.com/p.zip", { allowedHosts: ["cdn.example.com", "exa mple.org"] }],
+      ["https://cdn.example.com/p.zip", { allowedHosts: ["example.com"] }],
+    ];
+    for (const [url, m] of refused) expect([url, m, await reason(url, m)]).toEqual([url, m, expect.stringContaining("network policy")]);
+    expect(fetched).toBe(0);
+    for (const m of [{ allowedHosts: ["*.example.com"] }, { allowedHosts: ["cdn.example.com."] }, { deniedHosts: ["example.org"] }]) {
+      expect([m, await reason("https://cdn.example.com/p.zip", m)]).toEqual([m, expect.not.stringContaining("network policy")]);
+    }
+    expect(fetched).toBe(3);
+  });
+
   // P-PLUGINS.ID1: a request with no valid id downloads nothing and files no Live block; a real gate refusal does.
   test("a request without a valid plugin id is refused before any download and files no Live block", async () => {
     let fetched = 0;

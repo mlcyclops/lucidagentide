@@ -58,12 +58,22 @@ export function snapshotState(job: ScheduledJob): SnapshotState {
   return job.armedSnapshot === armSnapshot(job) ? "ok" : "edited";
 }
 
+/** Whether a Jobs-sheet edit signs `current` again: only when the job stays armed, is not suspended, and its stored
+ *  snapshot is the one this engine signed. A disarm never reads the key, so it works while the vault cannot be read.
+ *  Throws (the key is unavailable) only for an edit that keeps the job armed. */
+export function editResigns(current: ScheduledJob, staysArmed: boolean): boolean {
+  if (!staysArmed || !current.armed || current.suspended) return false;
+  return snapshotState(current) === "ok";
+}
+
 /** An HMAC-SHA-256, under the engine's arm key (kept outside the job store), of everything that decides what an
  *  unattended run does. A writer of the job store cannot recompute it after editing the job. */
 export function armSnapshot(job: ScheduledJob): string {
   const t = job.target;
   // The id is signed too, so a snapshot (and nonce) copied onto another job entry does not verify there.
-  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
+  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true,
+    // P-SCHED.MODEL1 (ADR-0860): signed only when set, so every job armed before these fields existed still verifies.
+    ...(job.model || job.report ? [job.model ?? "", job.report === true] : [])]);
   return createHmac("sha256", armKey()).update(canon).digest("hex");
 }
 
