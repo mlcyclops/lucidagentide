@@ -24,7 +24,7 @@ use crate::data_root::{engine_root_on_disk, is_old_app_folder, root_on_disk};
 /// Unicode is left out, as Bun 1.4.4 leaves it out; no name this program reads is one.
 pub type Env = HashMap<String, String>;
 
-/// This process's environment, and in a package of the Rust app what [`package_env`] adds.
+/// This process's environment, and in a package of the Rust app what `package_env` adds.
 pub fn process_env() -> Env {
     let mut env: Env = std::env::vars_os()
         .filter_map(|(name, value)| {
