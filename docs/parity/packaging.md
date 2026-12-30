@@ -48,16 +48,25 @@ build, and so does a new version of Bun or Python until its licence file is ther
 - **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
   `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
-  released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
-  This ends when the Rust app becomes the released one, which needs an import of the old data folder.
+  released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the folder `LucidAgentIDE`.
+  The Rust app keeps a folder of its own when it becomes the released one (owner, 2026-12-30): then neither app can damage
+  the other's data, and going back to the old app always works.
+- **The old app's data is copied once**, at the first start with a data folder that was never used
+  (`crates/lucid-app/src/old_data.rs`): all of `lucidagentide-desktop` but Chromium's files, programs, logs and locks. The
+  old folder is only read. While the old app is open the first start stops and asks the user to quit it, because its
+  database would change under the copy. An interrupted copy is finished by the next start. The window's own settings
+  (Chromium's Local Storage) are not in it.
 - **`lucid://` stays with the released app**: no package registers it.
 - **Scheduled jobs stay with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
   (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
   by deleting its folder. A job armed in it runs while it is open.
-- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program, and of `harness/launcher` only the modules the engine imports, and
-  the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
-  system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
+- **The `lucid` command** is the Rust program (`crates/lucid-cli`) at `resources/repo/bin/lucid`, on macOS and Linux. It
+  takes Bun, omp and Python from the package. Where `resources/parts.json` lies it also names the package's resources and
+  the job task owner to what it starts, as the app does. Of `harness/launcher` only the modules the engine imports go in,
+  so `herd`, `kb`, `agent-firewall` and `browser-relay` are refused. While the data folder it would use is the old app's, it starts no omp and no engine. Windows has no `lucid`: there the session, `acp` and
+  `--mode rpc` still run the TypeScript launcher. `tools/package_start.sh` runs the packaged command after the app. No
+  system task is registered for a job, and no browser relay host (the installed LUCID keeps its own).
 - **A copy before the first start.** Settings, the vault's file and the job list in `~/.omp` are used by the installed
   LUCID too. Before its first start a packaged app copies the three to `~/.omp/lucid-preview-backup-<date>` (folder 0700,
   each copy with the mode of its original), once: a mark in its own data folder remembers it, and a backup folder that

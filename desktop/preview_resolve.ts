@@ -9,7 +9,7 @@
 // increment (remote is egress-gated in P-PREVIEW.3); anything ambiguous or empty is BLOCKED, never silently
 // rendered. Pure — no I/O — so it is testable and shared between the renderer and (later) the agent tools.
 
-import { isLocalFileTarget } from "./egress_policy.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
 
 // P-PREVIEW.3 (ADR-0096): the hardened sandbox the preview <iframe> runs untrusted, agent-authored code in.
 // Single source of truth so the markup and the security tests can't drift. The allowlist is deliberately

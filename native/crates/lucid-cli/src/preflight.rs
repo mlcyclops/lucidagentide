@@ -19,7 +19,7 @@ use crate::scanner_probe::{PROBE_TIMEOUT, named_python, probe_scanner};
 pub const GATE_MISSING: &str = "LUCID did not start this session: a part that protects it did not load: the security gate (security_extension). Reinstall LUCID to repair it: your settings and sessions stay.";
 
 /// Node's `process.arch` of this build, for the two processors LUCID is built for.
-fn arch() -> &'static str {
+pub(crate) fn arch() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",

@@ -12,7 +12,12 @@ name = "lucid-engine-rs"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 lucid-base.workspace = true
+# The group `reports` (`src/reports/`): the brief and the evaluations are ported there, the env names Settings >
+# Providers configures are the vault's.
+lucid-features.workspace = true
+lucid-vault.workspace = true
 lucid-jobs.workspace = true
 lucid-settings.workspace = true
 lucid-skills.workspace = true

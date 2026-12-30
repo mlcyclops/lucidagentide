@@ -7,7 +7,8 @@
 
 import { describe, expect, spyOn, test } from "bun:test";
 import { delimiter, join } from "node:path";
-import { HERD_NOT_INSTALLED, herdBun, herdDataRoot, herdLaunch, runHerd } from "./herd_cli.ts";
+import { herdDataRoot } from "./data_root.ts";
+import { HERD_NOT_INSTALLED, herdBun, herdLaunch, runHerd } from "./herd_cli.ts";
 
 describe("lucid herd without the add-on", () => {
   test("prints the one sentence and exits 2", async () => {
@@ -56,6 +57,11 @@ describe("the IDE's data root from a plain terminal", () => {
     expect(herdDataRoot({ APPDATA: "C:/Users/u/AppData/Roaming" }, "win32", home, (p) => p === win)).toBe(win);
     const linux = join(home, ".config", "lucidagentide-desktop");
     expect(herdDataRoot({}, "linux", home, (p) => p === linux)).toBe(linux);
+  });
+  test("the Rust app's folder comes first once that app took over the data, not before", () => {
+    const [old, rust] = ["lucidagentide-desktop", "LucidAgentIDE-5329"].map((n) => join(home, ".config", n)) as [string, string];
+    expect(herdDataRoot({}, "linux", home, (p) => [old, rust, join(rust, "old-data-copied")].includes(p))).toBe(rust);
+    expect(herdDataRoot({}, "linux", home, (p) => [old, rust].includes(p))).toBe(old);
   });
   test("else ~/.omp, where a standalone dev engine keeps its files", () => {
     expect(herdDataRoot({}, "darwin", home, () => false)).toBe(join(home, ".omp"));

@@ -13,8 +13,8 @@
 //! The sandbox program is started by the absolute path it was found and probed at, never by a bare name.
 //!
 //! Windows has no backend here: the answer there is the disclosed passthrough, the refusal under a policy that
-//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program cannot
-//! start.
+//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program does not
+//! start. The TypeScript launcher uses no MXC executor, and neither does this.
 
 pub mod bwrap;
 pub mod daemon;
@@ -279,9 +279,7 @@ fn refusal(platform: &str, installed: bool) -> String {
             "sandbox-exec cannot apply a Seatbelt profile in this environment - this process is itself running under a sandbox (nested profiles are not permitted); launch LUCID from Finder or an unsandboxed shell"
         }
         "darwin" => "sandbox-exec is not available (macOS Seatbelt)",
-        "win32" => {
-            "the lucid-appcontainer helper is not installed (Windows AppContainer; `<repo>/bin/lucid-appcontainer.exe`, built by `make build-appcontainer`)"
-        }
+        "win32" => "this program cannot start a Windows sandbox yet",
         other => return format!("{REQUIRED} no sandbox backend exists for {other} yet"),
     };
     format!("{REQUIRED} {why}")
@@ -389,7 +387,7 @@ pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
         && let Some((helper, _)) = trusted(opts, WINDOWS_HELPER)?
     {
         return Err(format!(
-            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it - {REFUSING}"
+            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it, nor any Windows sandbox yet, so the session would not be contained - {REFUSING}"
         ));
     }
     if opts.require_isolation {
@@ -441,6 +439,10 @@ pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
 
 /// The line that says a start is not contained (`sandboxDisclosure`): the same bytes for every caller.
 pub fn sandbox_disclosure(platform: &str) -> String {
+    // Not the TypeScript's line: it starts a Windows sandbox, and this program cannot yet.
+    if platform == "win32" {
+        return "[sandbox] exec is NOT runtime-isolated on this platform (win32) - this program cannot start a Windows sandbox yet, so the session is not contained. The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1).".to_owned();
+    }
     format!(
         "[sandbox] exec is NOT runtime-isolated on this platform ({platform}) - no sandbox backend available. The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1; Linux bwrap + macOS Seatbelt lead; Windows needs a WORKING container runtime - the MXC executor (ADR-0441) or the lucid-appcontainer helper - and neither is staged here, or both failed their containment probe)."
     )
@@ -468,7 +470,8 @@ pub enum SandboxDecision {
 
 /// Whether `path` names a regular file, or nothing yet, in the one way a file can be hidden by.
 fn hideable(path: &str) -> bool {
-    path.starts_with('/')
+    // Absolute by the rules of this system: on Windows an engine's token file is `C:\..`.
+    Path::new(path).is_absolute()
         && !path.ends_with('/')
         && match std::fs::metadata(path) {
             Ok(meta) => meta.is_file(),
@@ -582,8 +585,11 @@ pub fn wrap_for_profile(
 #[cfg(test)]
 mod tests;
 
+// The plans of bubblewrap and Seatbelt are compared by POSIX paths, and neither is picked on Windows.
 #[cfg(test)]
+#[cfg(unix)]
 mod differential;
 
 #[cfg(test)]
+#[cfg(unix)]
 mod differential_selftest;

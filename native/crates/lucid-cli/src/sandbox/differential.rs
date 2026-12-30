@@ -25,6 +25,8 @@ use super::{
 };
 
 pub(super) const EMPTY: &str = "an empty argument list is refused";
+/// Both refuse; the reason of this program is that it starts no Windows sandbox, not that a helper is missing.
+const NO_WINDOWS_SANDBOX: &str = "the refusal on Windows without a helper has its own reason";
 pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
 pub(super) const NO_INNER: &str =
     "a bwrap that cannot be tried for want of a `true` program is refused";
@@ -282,6 +284,10 @@ fn refusal_kind(reason: &str) -> String {
     let kinds = [
         ("there is no program to start", EMPTY),
         ("the lucid-appcontainer helper is installed", HELPER),
+        (
+            "this program cannot start a Windows sandbox yet",
+            NO_WINDOWS_SANDBOX,
+        ),
         ("no `true` program", NO_INNER),
         ("was found only at", UNTRUSTED),
         ("which this program does not run", PASSED_OVER),
@@ -488,6 +494,7 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let listed: BTreeSet<String> = [
         EMPTY,
         HELPER,
+        NO_WINDOWS_SANDBOX,
         NO_INNER,
         UNTRUSTED,
         PASSED_OVER,

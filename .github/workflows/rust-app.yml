@@ -148,7 +148,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Always builds the whole workspace, so features resolve as on a push. The config makes cargo
       # start only the affected packages' doc tests and note down their test programs; test-queue then
-      # runs those side by side: eight at a time on Linux, where our runners have 8 CPUs, four elsewhere.
+      # runs those side by side: sixteen at a time on Linux, where they mostly wait, four elsewhere.
       # Both go on after a failure and name every program that failed.
       - name: test
         if: steps.tests.outputs.scope != 'none'
@@ -159,7 +159,7 @@ jobs:
         run: |
           built=0
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
-          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 8 || 4 }}
+          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || 4 }}
           exit "$built"
       # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
       # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run

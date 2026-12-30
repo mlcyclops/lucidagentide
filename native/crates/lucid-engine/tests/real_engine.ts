@@ -23,6 +23,7 @@ const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const BINARY = process.argv[2];
 if (!BINARY) throw new Error("usage: bun real_engine.ts <lucid-engine-rs>");
 const UI = "ui".padEnd(64, "0");
+const SETTINGS = "st".padEnd(64, "0");
 
 function check(what: string, ok: unknown, detail: unknown = ""): void {
   if (!ok) throw new Error(`FAIL: ${what} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
@@ -83,7 +84,7 @@ const pub = await freePort();
 let out = "";
 let err = "";
 /** A front door, started from another folder than the engine's. */
-const start = (port = pub) => Bun.spawn([BINARY, "--port", String(port), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI })), stdout: "pipe", stderr: "pipe" });
+const start = (port = pub) => Bun.spawn([BINARY, "--port", String(port), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI, settingsToken: SETTINGS })), stdout: "pipe", stderr: "pipe" });
 let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
@@ -177,8 +178,10 @@ try {
   const handshake = message("GET", "/", "").replace("Connection: close", "Connection: Upgrade, close\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==");
   const [viaDoor, direct] = [await raw(pub, handshake), await raw(first, handshake)];
   check("a web socket is answered as direct: the engine has none", viaDoor.startsWith("HTTP/1.1 200 ") && viaDoor.toLowerCase() === direct.toLowerCase(), [viaDoor.slice(0, 300), direct.slice(0, 300)]);
-  const change = (place: Place): Promise<string> => raw(place, message("POST", "/internal/settings/change", `x-lucid-token: ${UI}\r\n`));
-  check("an internal route is answered by the engine and not by the front door", (await change(first)).startsWith("HTTP/1.1 404 ") && (await change(pub)).startsWith("HTTP/1.1 403 "));
+  const change = (place: Place, token: string): Promise<string> => raw(place, message("POST", "/internal/settings/change", `x-lucid-internal: ${token}\r\n`));
+  // The engine owns the settings: with its token it reads the message, which is none. It lets nobody else in, and the front door refuses the path with any token.
+  check("an internal route is answered by the engine and not by the front door", (await change(first, SETTINGS)).startsWith("HTTP/1.1 400 ") && (await change(pub, SETTINGS)).startsWith("HTTP/1.1 403 "));
+  check("the engine refuses another token on its socket", (await change(first, UI)).startsWith("HTTP/1.1 403 "));
 
   console.log("\nuploads");
   const file = Buffer.alloc(3_900_000, "0123456789abcdef\n");

@@ -97,9 +97,10 @@ for raw in sys.stdin:
 
 /// The checkout this test was built in.
 fn repo() -> String {
+    // Not `canonicalize`: on Windows that gives a `\\?\` form that Bun cannot import from.
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
+        .ancestors()
+        .nth(3)
         .expect("repo root")
         .to_string_lossy()
         .into_owned()

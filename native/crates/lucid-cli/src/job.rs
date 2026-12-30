@@ -732,7 +732,8 @@ pub fn run_here<S: AsRef<str>>(
 }
 
 // The joined paths of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

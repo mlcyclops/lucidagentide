@@ -84,7 +84,7 @@ row to it; until then that row still names `lucid-features`.
 | B, start | desktop/start_folder.ts, the launch argv of desktop/omp_bin.ts | `src/start_folder.rs`, `omp_launch.rs` |
 | C, preflight | the scanner environment and probe of lucid_acp.ts, the spawn and one round trip of scanner_client.ts | `src/preflight.rs`, `scanner_probe.rs` |
 | D, sandbox | harness/runs/sandbox_exec.ts (bubblewrap, Seatbelt, install folders), profiles.ts | `src/sandbox/` |
-| E, engine | tui_attach.ts, job_cli.ts, the data root of herd_cli.ts | `src/attach.rs`, `job.rs`, `data_root.rs` |
+| E, engine | tui_attach.ts, job_cli.ts, data_root.ts | `src/attach.rs`, `job.rs`, `data_root.rs` |
 | G, egress rules | harness/runs/egress_proxy.ts, desktop/egress_policy.ts, desktop/egress_audit.ts at this branch | `lucid-policy/src/egress_proxy.rs`, `egress_policy.rs` and their tests |
 | F, run (last) | the session, acp and rpc runs of lucid_acp.ts, check, signals; the demo switch; packaging | `src/run.rs`, `egress.rs`, `signals.rs`, `cli.rs`, `native/xtask/src/package.rs` |
 

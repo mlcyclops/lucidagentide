@@ -26,6 +26,7 @@ const launcher = join(repo, "harness", "launcher", "lucid_acp.ts");
 const session = join(here, "session.jsonl");
 /** The desktop app's folder name, and an engine's token file: engine.json. */
 const ide = "lucidagentide-desktop";
+const rustIde = "LucidAgentIDE-5329";
 const disc = { v: 1, pid: process.pid, port: 5999, nonce: "n".repeat(32), version: "test", flavor: "lucid", startedAt: "2026-01-01T00:00:00.000Z", token: "ui-token" };
 
 const GOOD = '{"id":"s1","findings":[],"scanner_version":"1"}';
@@ -697,7 +698,7 @@ import { parseEnv } from "node:util";
 // (harness/launcher/tui_attach.ts, job_cli.ts, herd_cli.ts). No engine runs: `fetch` is a function here.
 {
   const { JOB_HELP, parseJobArgv, runJobCli, wakeDataRoot, wakeDiscoveryDirs } = await import("../../../harness/launcher/job_cli.ts");
-  const { herdDataRoot } = await import("../../../harness/launcher/herd_cli.ts");
+  const { herdDataRoot } = await import("../../../harness/launcher/data_root.ts");
   type Json = Record<string, unknown>;
 
   const jobArgv = [
@@ -710,6 +711,8 @@ import { parseEnv } from "node:util";
     { env: {}, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
     { env: { XDG_CONFIG_HOME: "/x" }, platform: "linux", home: "/home/u", present: [`/x/${ide}`, `/x/${ide}-5400`, "/x/LucidCreator-7"], names: ["LucidCreator-7", `${ide}-5400`, `${ide}-old`, `${ide}-12`, ide] },
     { env: { LUCID_DATA_ROOT: "/d" }, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
+    { env: {}, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`, `/home/u/.config/${rustIde}`, `/home/u/.config/${rustIde}/old-data-copied`], names: [ide, rustIde, "LucidAgentIDE-old"] },
+    { env: {}, platform: "darwin", home: "/Users/u", present: [`/Users/u/Library/Application Support/${ide}`, `/Users/u/Library/Application Support/${rustIde}`], names: [ide, rustIde] },
     { env: { LUCID_DATA_ROOT: "/home/u/.omp/" }, platform: "linux", home: "/home/u", present: [], names: [] },
     { env: { LUCID_DATA_ROOT: "/Users/U/.OMP" }, platform: "darwin", home: "/Users/u", present: [`/Users/u/Library/Application Support/${ide}`], names: [ide, "LucidCreator"] },
     { env: { LUCID_DATA_ROOT: "/home/u/.omp///" }, platform: "linux", home: "/home/u", present: [`/home/u/.config/${ide}`], names: [ide] },
