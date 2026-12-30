@@ -688,8 +688,9 @@ mod os {
             true
         }
 
-        /// Removes `name` while it is the second name of a file `other` has too. The file is opened without sharing deletion, so
-        /// until it is closed no process can move or remove it under either name.
+        /// Removes `name` while it is the second name of a file `other` has too. Both names are opened without sharing
+        /// deletion: Windows judges that per name, so a hold on one lets another process remove the other, and with it
+        /// the last name of the file.
         pub(super) fn remove_second(
             &self,
             name: &str,
@@ -697,8 +698,9 @@ mod os {
             quiet: Duration,
         ) -> io::Result<()> {
             let file = self.entry(name, DELETE, HELD)?;
+            let kept = other.entry(name, DELETE, HELD)?;
             let here = info_of(&file)?;
-            if !here.half_moved(&other.info(name)?) || !here.quiet_for(quiet) {
+            if !here.half_moved(&info_of(&kept)?) || !here.quiet_for(quiet) {
                 return Err(moving());
             }
             dispose(&file)
@@ -1295,19 +1297,22 @@ mod tests {
             }
         }
 
-        /// What a move relies on: a file held without sharing deletion keeps all its names.
+        /// What a move relies on: a file keeps the names that are held without sharing deletion, and both of its names
+        /// can be held at a time.
         #[test]
-        fn a_held_file_cannot_be_moved_or_removed_under_any_name() {
+        fn a_file_held_by_both_names_cannot_be_moved_or_removed() {
             let s = Shelves::new("held");
             let (here, there) = (s.active.path().join(NAME), s.archived.path().join(NAME));
             let other = s.base.0.join("other");
             fs::write(&here, "report").expect("report");
             fs::hard_link(&here, &there).expect("second name");
-            let held = File::options()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(&here)
-                .expect("held");
+            let held = [&here, &there].map(|name| {
+                File::options()
+                    .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .open(name)
+                    .expect("held")
+            });
             for name in [&here, &there] {
                 assert!(fs::remove_file(name).is_err(), "removed {name:?}");
                 assert!(fs::rename(name, &other).is_err(), "renamed {name:?}");

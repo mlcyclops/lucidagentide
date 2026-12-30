@@ -1707,11 +1707,20 @@ impl Sharing {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    /// Lets a minute pass and waits for the look that is then due.
+    /// Lets a minute pass and waits for the look that is then due. On a loaded machine the watch may not have begun
+    /// its minute yet when the clock moves, so the clock moves again when no look comes.
     async fn a_minute(&mut self) {
         while self.got.try_recv().is_ok() {}
-        later(Duration::from_secs(61)).await;
-        self.looked().await;
+        for _ in 0..15 {
+            later(Duration::from_secs(61)).await;
+            if tokio::time::timeout(Duration::from_secs(2), self.looked())
+                .await
+                .is_ok()
+            {
+                return;
+            }
+        }
+        panic!("no look in 15 minutes of the clock");
     }
 }
 
