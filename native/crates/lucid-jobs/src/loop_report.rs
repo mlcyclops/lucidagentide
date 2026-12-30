@@ -522,7 +522,7 @@ pub fn render_blocks(blocks: &[LoopBlock], dial: Option<&LoopDial>) -> String {
                 .filter_map(|t| Some(format!("{}={}", t.as_str(), dial.get(t)?.as_str())))
                 .collect();
             out.push(format!(
-                "**Dial posture:** {}  _(a command auto-ran only if its tier ≤ its type's dial; T4 always blocked)_",
+                "**Dial posture:** {}  _(a call ran only if its tier ≤ its type's dial)_",
                 posture.join(" · ")
             ));
         }

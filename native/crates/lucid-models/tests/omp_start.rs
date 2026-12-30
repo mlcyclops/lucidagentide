@@ -773,10 +773,13 @@ fn only_an_omp_lucid_was_tested_with_is_started() {
         package(&bench.0, version);
         launch.check().expect(version);
     }
-    for version in ["19.6.1", "19.8.120", "20.0.0", ""] {
+    for version in ["19.6.1", "19.8.70", "19.8.120", "20.0.0", ""] {
         package(&bench.0, version);
         let error = launch.check().expect_err(version).to_string();
-        assert!(error.contains("tested with 19.6.0 and 19.8.12"), "{error}");
+        assert!(
+            error.contains("tested with 19.6.0, 19.8.7, 19.8.12"),
+            "{error}"
+        );
     }
     bench.write("omp/package.json", r#"{"name":"other","version":"19.6.0"}"#);
     launch.check().expect_err("another package");

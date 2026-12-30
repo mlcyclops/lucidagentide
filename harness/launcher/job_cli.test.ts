@@ -12,6 +12,7 @@ import { discoveryDir, discoveryPath, engineFilesDir, listDiscoveries, pidAlive,
 import { publishTokenDiscovery } from "../../desktop/job_wake.ts";
 import { isolatedHome, POSIX_MODES } from "../../desktop/scripts/demo_fake_omp.ts";
 import { endpointPath } from "../omp/engine_endpoint.ts";
+import { isAllowedRequest, reqShape } from "../../desktop/origin_guard.ts";
 import { runJobCli, shutdownEngine, wakeDataRoot, wakeDiscoveryDirs, wakeEngineSpawn, wakeSpawnEnv } from "./job_cli.ts";
 
 describe("engine spawn", () => {
@@ -85,6 +86,16 @@ describe("stopping a started engine", () => {
     expect(calls[0]!.url).toBe("http://127.0.0.1:4242/api/engine/shutdown");
     expect(calls[0]!.headers["x-lucid-token"]).toBe("TOK");
     expect(calls[0]!.headers["x-lucid-client"]).toBe("job-wake");
+  });
+  test("the engine's front gate lets the shutdown through", async () => {
+    const { promise: exited, resolve: exit } = Promise.withResolvers<void>();
+    const child = { exitCode: null, exited, kill: () => { exit(); } };
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, srv) => {
+      if (!isAllowedRequest(reqShape(req), srv.port!)) return new Response("forbidden", { status: 403 });
+      exit();
+      return Response.json({ ok: true });
+    } });
+    expect(await shutdownEngine({ port: server.port!, token: "TOK" }, child, { graceMs: 1000 })).toBe("shutdown");
   });
   test("an engine that does not exit in time is killed", async () => {
     const { promise: exited, resolve: exit } = Promise.withResolvers<void>();

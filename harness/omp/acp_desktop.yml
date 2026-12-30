@@ -1,0 +1,13 @@
+# harness/omp/acp_desktop.yml - P-AUTO.FULL2 (ADR-0865), on top of acp_config.yml, for the main session and Fleet lanes.
+#
+# `prompt` in acp_config.yml makes omp ask its client, and a sub-agent has none, so omp refused it every command. The
+# value below is none omp knows, so the approval mode decides: `always-ask` for the main agent (omp asks LUCID as
+# before), no question for a sub-agent. For a sub-agent, and for every web search, the security gate asks the engine
+# (call_gate.ts), which blocks unless it gets a yes. The engine passes this file only together with the gate's route.
+tools:
+  approval:
+    bash: lucid
+    eval: lucid
+    browser: lucid
+    browser_open: lucid
+    web_search: lucid

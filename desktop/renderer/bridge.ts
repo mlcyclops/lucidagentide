@@ -12,6 +12,7 @@
 
 import type { LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { companion, frameAddress, type Companion } from "./companion.ts";
+import type { ChatLink } from "../chat_link.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -588,7 +589,10 @@ export interface EvalReportTurn {
 }
 export interface EvalReportResult { kind: string; id: string; rel: string | null; title: string }
 export interface ModeOption { id: string; name: string; description?: string }
-export interface ModeState { available: ModeOption[]; current: string; ui?: "agent" | "creator" | "ask" | "plan"; permissionMode?: "auto" | "ask" }
+/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, was its risk accepted before, and do prompts from an edit link follow it. */
+export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: FullAutoState }
+export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
+export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
 export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
@@ -870,10 +874,12 @@ export interface Automation {
   id: string; goal: string; condition: string; command?: string; maxIters: number;
   cadence: Cadence; enabled: boolean; createdAt: number; lastRunAt?: number; lastResult?: string;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; // P-AUTO.FULL2: the user put this schedule in full auto
 }
 export interface AutomationSpec {
   goal: string; condition?: string; command?: string; maxIters?: number; cadence: Cadence;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; acceptRisk?: boolean; // P-AUTO.FULL2
 }
 // P-GOAL.6: the /goal checker-model picker state.
 export interface ModelOption { value: string; name?: string; description?: string }
@@ -1274,6 +1280,7 @@ export interface LucidBridge {
   automations(): Promise<Automation[] | null>;
   automationCreate(spec: AutomationSpec): Promise<Automation | null>;
   automationEnable(id: string, enabled: boolean): Promise<Automation | null>;
+  automationFullAuto(id: string, on: boolean, acceptRisk: boolean): Promise<Automation | null>;
   automationDelete(id: string): Promise<unknown>;
   automationRun(id: string, onEvent: (e: ChatEvent) => void): Promise<void>;
   // P-GOAL.6 (ADR-0048): the loop's checker-model picker (auto recommendation + override).
@@ -1296,7 +1303,8 @@ export interface LucidBridge {
   setMode(modeId: string): Promise<ModeState | null>;
   // P-ACP.3: the composer's Plan/Ask/Agent + answering a forwarded permission request.
   // CREATOR-0: `creator` is offered only in a Creator build; the backend folds it to `agent` elsewhere.
-  setUiMode(uiMode: "agent" | "creator" | "ask" | "plan"): Promise<ModeState | null>;
+  setUiMode(uiMode: UiModeId, acceptRisk?: boolean): Promise<ModeState | null>;
+  setGuestFullAuto(on: boolean): Promise<FullAutoState | null>;
   respondPermission(id: string, optionId: string | null): Promise<unknown>;
   // P-ACP.4: Stop the in-flight turn (interrupt reply + tool calls).
   cancelChat(): Promise<unknown>;
@@ -1705,6 +1713,8 @@ export interface LucidBridge {
   // P-IMP.2: read-only pre-import estimate (counts) for the AI-mode token/time warning.
   personalImportEstimate(path: string): Promise<PersonalImportEstimate | null>;
   // P-IDE.5: in-app editor - read a workspace file, and save the buffer THROUGH the scanner gate.
+  chatFileLink(href: string, laneId?: string): Promise<ChatLink | null>;
+  chatMediaUrl(href: string, link: Extract<ChatLink, { media: string }>, laneId?: string): string;
   editorRead(path: string): Promise<EditorReadResult | null>;
   editorSave(opts: { path: string; content: string; baseSha?: string; overwrite?: boolean }): Promise<EditorSaveResult | null>;
   // P9.4: audited Obsidian vault export + NARA-aligned CUI archive
@@ -1911,7 +1921,7 @@ export interface LucidBridge {
   // limit, and the 8-note-per-target cap). ADR-0414: `live` marks the user's own push, which the engine
   // refuses as `idle` when the turn is not running. Never rejects: a refusal resolves with the engine's
   // typed code + reason, and a transport failure with code "unreachable", so the caller can say which.
-  interject(target: string, text: string, opts?: { live?: boolean }): Promise<InterjectResult>;
+  interject(target: string, text: string, opts?: { live?: boolean; guest?: boolean }): Promise<InterjectResult>;
   /** P-LIVENESS.1 (ADR-0418): end only the processes the open call of `target` ("master" or a laneId)
    *  started; the agent gets a note and the turn continues. Null on transport failure. */
   stopCall(target: string): Promise<{ ok: boolean; stopped: string[]; reason: string } | null>;
@@ -1941,8 +1951,9 @@ export interface CredMetaView { ref: string; kind: string; label?: string; last4
 // ADR-0221: BYO-embeddings config (non-secret; the key lives in the vault behind vaultRef).
 export interface EmbeddingsConfigView { enabled: boolean; baseUrl: string; model: string; dim: number; authKind: "none" | "bearer" | "apikey"; headerName?: string; vaultRef?: string }
 
-/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles + whether an enterprise policy locks them. */
-export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean }
+/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles, whether an enterprise policy locks them, and
+ *  `unreadable`: the network store files that could not be read, by path (while there is one, every site asks). */
+export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean; unreadable: string[] }
 
 /** A curated network-whitelist entry (P-NETWL.2, ADR-0106). Non-secret: `auth` holds only an opaque
  *  `vaultRef` into the credential vault, never the secret itself. Mirrors network_whitelist.ts WhitelistEntry. */
@@ -2180,8 +2191,8 @@ async function probeRead(path: string): Promise<{ reached: boolean; ok: boolean;
 // for the offline case, and a long speculative catalog here would show models the user may not have.
 // Keep the head in sync with model_families.DEFAULT_MODEL_PREFERENCE when a new flagship ships.
 const FALLBACK_CONFIG: ConfigOption[] = [
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: "anthropic/claude-opus-5-5", options: [
-    { value: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" }, { value: "anthropic/claude-opus-5", name: "Claude Opus 5" }, { value: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6" }, { value: "anthropic/claude-haiku-4-5", name: "Claude Haiku 4.5" },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "anthropic/claude-opus-5-6", options: [
+    { value: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" }, { value: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" }, { value: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6" }, { value: "anthropic/claude-haiku-4-5", name: "Claude Haiku 4.5" },
   ] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
   { id: "thinking", name: "Thinking", category: "thought_level", type: "select", currentValue: "high", options: [
@@ -2445,6 +2456,7 @@ export const bridge: LucidBridge = {
   automations: () => getData("/api/automations"),
   automationCreate: (spec) => post("/api/automations", spec),
   automationEnable: (id, enabled) => post("/api/automations/enable", { id, enabled }),
+  automationFullAuto: (id, on, acceptRisk) => post("/api/automations/full-auto", { id, on, acceptRisk }),
   automationDelete: (id) => post("/api/automations/delete", { id }),
   automationRun: (id, onEvent) => streamNdjson("/api/automations/run", { id }, onEvent),
   checkerModel: () => getData("/api/checker-model"),
@@ -2457,7 +2469,8 @@ export const bridge: LucidBridge = {
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
   modes: () => getData("/api/modes"),
   setMode: (modeId) => post("/api/modes", { modeId }),
-  setUiMode: (uiMode) => post("/api/uimode", { uiMode }),
+  setGuestFullAuto: (on) => post("/api/collab/guest-auto", { on }),
+  setUiMode: (uiMode, acceptRisk) => post("/api/uimode", { uiMode, ...(acceptRisk ? { acceptRisk } : {}) }),
   respondPermission: (id, optionId) => post("/api/chat/permission", { id, optionId }),
   cancelChat: async () => {
     chatAbort?.abort();
@@ -2870,6 +2883,13 @@ export const bridge: LucidBridge = {
   personalImportStatus: (jobId) => getData(`/api/personal/import/status${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`),
   personalImportCancel: (jobId) => post("/api/personal/import/cancel", { jobId }),
   personalImportEstimate: (path) => post("/api/personal/import/estimate", { path }),
+  chatFileLink: (href, laneId) => post("/api/chat/file-link", { href, laneId }),
+  chatMediaUrl: (href, link, laneId) => {
+    const params = new URLSearchParams({ href, path: link.path, t: TOKEN });
+    if (laneId !== undefined) params.set("laneId", laneId);
+    if (link.outside) params.set("outside", "yes");
+    return "/api/chat/media?" + params;
+  },
   editorRead: (path) => post("/api/editor/file", { path }),
   editorSave: (opts) => post("/api/editor/save", opts),
   personalExportVault: (opts) => post("/api/personal/vault", opts),
@@ -2940,7 +2960,7 @@ export const bridge: LucidBridge = {
   whitelistList: async () => (await getData("/api/whitelist")) ?? [], // P-NETWL.2
   whitelistUpsert: (entry) => post("/api/whitelist", entry), // P-NETWL.2
   whitelistRemove: async (id) => { await post("/api/whitelist/remove", { id }); }, // P-NETWL.2
-  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false }, // P-NETWL.5
+  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] }, // P-NETWL.5
   setWhitelistPosture: (patch) => post("/api/whitelist/posture", patch), // P-NETWL.5
   capturePreview: (rect) => (shell?.capturePreview ? shell.capturePreview(rect) : Promise.resolve(null)), // P-PREVIEW.1
   previewEgressAllows: async (url) => { const d = await getData(`/api/preview/egress-check?url=${encodeURIComponent(url)}`); return !!(d as { allow?: boolean } | null)?.allow; }, // P-PREVIEW.3b
@@ -3225,7 +3245,7 @@ export const bridge: LucidBridge = {
   // ADR-0414: NOT `post()`, which keeps only `data` and so turned every refusal into the same null.
   interject: async (target, text, opts) => {
     try {
-      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}) }) });
+      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}), ...(opts?.guest ? { guest: true } : {}) }) });
       const j = await r.json() as { ok?: unknown; code?: unknown; error?: unknown; data?: { pending?: unknown } };
       if (j?.ok === true) return { ok: true, pending: Number(j.data?.pending) || 0 };
       const reason = typeof j?.error === "string" && j.error ? j.error : "the engine refused the note";

@@ -226,6 +226,10 @@ pub const CHANNEL_ROUTES: &[(&str, Option<ChannelSpeaker>)] = &[
         Some(speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
     ),
     (
+        "/api/agent/tool-approval",
+        Some(speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
+    ),
+    (
         "/api/judgment/trace",
         Some(speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
     ),

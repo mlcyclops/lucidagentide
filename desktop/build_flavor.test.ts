@@ -81,6 +81,12 @@ describe("UI mode gating + posture", () => {
     }
   });
 
+  test("full auto is Agent that asks nothing, and only its own name turns it on", () => {
+    expect(normalizeUiMode("auto", false)).toBe("auto");
+    expect(uiModePosture("auto")).toEqual({ ...uiModePosture("agent"), fullAuto: true });
+    for (const m of ["agent", "creator", "ask", "plan"] as const) expect(uiModePosture(m).fullAuto).toBeUndefined();
+  });
+
   test("Creator posture is byte-identical to Agent - it is a workspace, never a permission change", () => {
     expect(uiModePosture("creator")).toEqual(uiModePosture("agent"));
     expect(uiModePosture("creator")).toEqual({ ompMode: "default", permissionMode: "auto" });
