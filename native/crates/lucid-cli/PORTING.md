@@ -156,9 +156,10 @@ The help text, and what `stats` prints for one session, are compared with files 
   in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
   (`$constructor`), and that the file does not set, is filled as the TypeScript fills it, with the text of that
   property (`filled_names` in `start.json`).
-- The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
-  read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
-  `assert_no_project_values` keep their platform argument.
+- The Windows half of the program is not ported, as it is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is
+  not read (omp starts as `[omp]` there). The start folder and its environment are ported for Windows too, since
+  `lucid-engine` starts omp there: paths follow `path.win32`, without the folder Windows keeps for each drive, and
+  environment names count in any case. `start_root` and `assert_no_project_values` keep their platform argument.
 
 ## Tests
 
@@ -215,7 +216,9 @@ are the data roots, or folders above them, that someone else may write to.
 they start omp: `src/cli.rs` calls the first, `src/run.rs` the second.
 
 The probe starts the Python sidecar (`scanner-sidecar/server.py`), the one the gate inside omp asks, and not
-`native/lucid-scanner` (ADR-R012 point 6).
+`native/lucid-scanner` (ADR-R012 point 6). It asks through `lucid_base::scanner_sidecar`, the client for the engine's own
+scans (the folder, the Python lookup, the start command and the protocol are there), with `Scanner::check`: it reads that
+the request was answered and does not look into the findings.
 
 Deviations from the TypeScript:
 
@@ -224,9 +227,10 @@ Deviations from the TypeScript:
 - `preflight` takes the probe as a closure and returns the reason as an `Err`. For a missing gate the reason is one
   fixed sentence, the TypeScript's for `security_extension.ts`; the TypeScript builds it from the file's name, which
   is always that one. A test reads the pieces of the sentence out of `harness/omp/protection_refusal.ts`.
-- One probe is one start, one request (id `s1`) and one kill. The client's respawn, backoff, exit reports and the
-  Rust scanner beside it (`LUCID_SCANNER_BESIDE`) are for a client that lives on, and are not here.
+- One probe is one client for one request: one start, one request (id `s1`) and one kill, so the client's restart and
+  pause never come into it. Exit reports and the Rust scanner beside it (`LUCID_SCANNER_BESIDE`) are not ported.
 - The sidecar's stderr goes nowhere; the TypeScript keeps its tail for an exit report the probe never reads.
+- On Windows the sidecar is started without a console window.
 - A sidecar that is gone before the request is written: the reason is always how it ended
   (`scanner sidecar unavailable: exited code=3 signal=null`). The TypeScript gives that or `pipe error: ...`,
   whichever event comes first.
@@ -255,9 +259,10 @@ Tests:
 
 - `harness/launcher/lucid_acp.test.ts`: the four `resolveScannerEnv` cases and the three `preflight` cases
   (`src/preflight.rs`), plus the whole lookup order as one list.
-- `harness/security/scanner_client.test.ts`: the four `chooseSidecarDir` cases, with the notes compared in full;
-  the stale `LUCID_SCANNER_DIR` and the no-folder cases run against a started sidecar in `tests/preflight.rs`.
-  `harness/security/scanner_process.test.ts`: the three `scannerSpawnSpec` cases (`src/scanner_probe.rs`).
+- `harness/security/scanner_client.test.ts`: the four `chooseSidecarDir` cases, with the notes compared in full, are in
+  `lucid-base`'s `tests/scanner_sidecar.rs`; the stale `LUCID_SCANNER_DIR` and the no-folder cases also run through
+  the probe against a started sidecar in `tests/preflight.rs`. `harness/security/scanner_process.test.ts`: the three
+  `scannerSpawnSpec` cases are in `lucid-base`'s `src/scanner_sidecar/start.rs`.
 - `tests/preflight.rs` starts sidecars. `tests/fake_sidecar.sh` stands in for Python and answers as `SCANNER_FAKE`
   says: a good answer, an `error`, a malformed answer, an exit before or after the request, a kill, no answer,
   garbage, an answer for another id. `native/fixtures/lucid-cli/check.json` holds what the TypeScript launcher's

@@ -17,7 +17,7 @@ import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.t
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
-import { AGENT_RESTART, BLOCK_RECORD, BUSY, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
+import { AGENT_RESTART, BLOCK_RECORD, BUSY, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -61,6 +61,18 @@ describe("the part an engine is given", () => {
     expect(refusedRequest("POST", "/api/skills/remove")).toMatchObject({ group: "skills", owner: "rust" });
     expect(refusedRequest("GET", "/api/usage")).toBeNull();
     expect(owns("no-such-group")).toBe(false);
+  });
+
+  test("a request goes with the group whose files it writes, and the Rust engine may ask only for what is lent", () => {
+    takeOwners(without("skills", "voice", "assist", "reports"), TABLE_TEXT);
+    for (const [method, path] of [["POST", "/api/voice-settings"], ["GET", "/api/voice/endpoints"], ["POST", "/api/voice/endpoints/import"], ["POST", "/api/voice/endpoints/activate"], ["POST", "/api/voice/endpoints/remove"], ["GET", "/api/left-out"], ["POST", "/api/skill/activated"]] as const) {
+      expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} undefined`);
+    }
+    expect(refusedRequest("POST", "/api/skill-studio/draft")).toMatchObject({ group: "skills" });
+    for (const [method, path, group] of [["GET", "/api/voices", "voice"], ["POST", "/api/tts/speak", "voice"], ["POST", "/api/transcribe", "voice"], ["GET", "/api/compliance/report", "reports"], ["POST", "/api/report/archive", "reports"], ["POST", "/api/report/restore", "reports"], ["POST", "/api/report/delete", "reports"]] as const) {
+      expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} ${group}`);
+      expect(`${path} ${refusedRequest(method, path, true)?.group}`).toBe(`${path} undefined`);
+    }
   });
 
   test("it is refused as a whole when a group is unknown, missing or nobody's, or the table cannot be used", () => {
@@ -384,10 +396,12 @@ describe("the real engine", () => {
     expect(started(h)).toEqual([]);
   }, 240_000);
 
-  test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing", async () => {
-    const h = newHome();
+  test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing of that group", async () => {
+    const h = newHome({ asksageOnly: true }); // the CUI lockdown refuses a cloud speech engine
     seed(h);
-    const e = await boot(h, { owners: without("usage", "skills") });
+    const report = join(h.ws, ".omp", "loops", "1-aaa.report.md"); // a file of the center
+    at(report, "# After-Action Report");
+    const e = await boot(h, { owners: without("usage", "skills", "reports", "voice") });
     const before = snapshot(...places(h));
     const mark = { [INTERNAL_HEADER]: e.internal };
     const page = { "x-lucid-token": e.ui };
@@ -403,7 +417,21 @@ describe("the real engine", () => {
     // Nothing else of these groups, not even another method of the same path.
     for (const [m, p] of [["POST", "/api/memory"], ["GET", "/api/usage"], ["GET", "/api/usage/limits"], ["POST", "/api/skills/remove"]] as const) expect(`${m} ${p} ${(await ask(e, m, p, { ...mark, ...page })).json?.code}`).toBe(`${m} ${p} not_owner`);
     expect((await ui(e, "GET", "/api/ratelimits")).status).toBe(200); // it reads and writes a setting
-    expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill)|skills\//.test(f))).toEqual([]);
+    // The lent requests of the reports and the voice are answered, and leave the files of both groups alone.
+    for (const [m, p, body] of [["GET", "/api/compliance/report"], ["POST", "/api/report/archive", { kind: "brief", rel: "seed-evals.md" }], ["POST", "/api/report/restore", { kind: "brief", rel: "old-evals.md" }],
+      ["POST", "/api/report/delete", { kind: "brief", rel: "gone-evals.md" }], ["GET", "/api/voices"], ["POST", "/api/tts/speak", { text: "" }], ["POST", "/api/transcribe", {}]] as const) {
+      expect(`${p} ${(await ask(e, m, p, page, body)).json?.code}`).toBe(`${p} not_owner`);
+      expect(`${p} ${(await ask(e, m, p, { ...mark, ...page }, body)).status}`).toBe(`${p} 200`);
+    }
+    // The center stays here, so a lent request still does what writes its files.
+    const archived = await ask(e, "POST", "/api/report/archive", { ...mark, ...page }, { kind: "aar", rel: ".omp/loops/1-aaa.report.md" });
+    expect(archived.json).toMatchObject({ ok: true, data: { archived: true } });
+    expect([existsSync(report), existsSync(join(h.ws, ".omp", "loops", "archived", "1-aaa.report.md"))]).toEqual([false, true]);
+    const spoken = await ask(e, "POST", "/api/tts/speak", { ...mark, ...page }, { text: "read this" });
+    expect(spoken.json).toMatchObject({ ok: true, data: { audioB64: null, blocked: true } });
+    expect(readFileSync(join(h.home, ".omp", "lucid-audit.jsonl"), "utf8")).toContain("voice-lockdown-tts");
+
+    expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill|briefs|eval-metrics)|skills\/|report-copies|whisper|whistle/.test(f))).toEqual([]);
   }, 120_000);
 
   test("does not start with a part it cannot take", async () => {
@@ -497,7 +525,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -509,8 +537,21 @@ describe("internal calls", () => {
     const git = (...a: string[]): void => { const p = Bun.spawnSync(["git", ...a], { env: h.env }); if (p.exitCode !== 0) throw new Error(p.stderr.toString()); };
     git("init", "-q", "--bare", origin);
     Object.assign(h.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(h.root, "origin").replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://git.invalid/" });
-    const e = await boot(h, { owners: without("reports") });
+    // A skill of the project, and a workspace whose skill settings cannot be read.
+    const skill = join(h.ws, ".omp", "skills", "mine", "SKILL.md");
+    at(skill, "---\nname: mine\ndescription: a skill of this project\n---\nDo it.\n");
+    at(join(h.ws, ".omp", "skills", "quiet", "SKILL.md"), "---\nname: quiet\ndescription: a hidden one\nhide: true\n---\nHush.\n");
+    const broken = join(h.root, "broken");
+    at(join(broken, ".omp", "settings.json"), JSON.stringify({ skills: { customDirectories: [1] } }));
+    const e = await boot(h, { owners: without("reports", "skills") });
     const call = (path: string, body?: unknown, key = e.internal): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: key }, body);
+    /** A line of the audit or of the telemetry, as far as it is picked by. */
+    interface Line { event?: string; event_id?: string; ts?: string; run_id?: string; finding_info?: { types: string[] } }
+    const jsonl = (file: string): Line[] => existsSync(join(h.home, ".omp", file)) ? readFileSync(join(h.home, ".omp", file), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Line) : [];
+    const audited = (): Line[] => jsonl("lucid-audit.jsonl").filter((l) => l.finding_info?.types[0]?.startsWith("report_"));
+    const commandEvents = (): Line[] => jsonl("lucid-events.ndjson").filter((l) => l.event?.startsWith("command_"));
+    const reachout = { type: "report_fetch", tool: "git", reason: "report: git fetch host.invalid (ok)" };
+    const created = { event: "command_created", name: "fix", mode: "send" };
     const agents = (): { env: Record<string, string> }[] => readdirSync(h.root).filter((f) => f.startsWith("child-")).map((f) => JSON.parse(readFileSync(join(h.root, f), "utf8")) as { env: Record<string, string> }).filter((c) => c.env.LUCID_INTERJECT_TARGET);
     const chat = async (): Promise<void> => { expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"'); };
 
@@ -524,7 +565,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [SKILLS_DISCOVER, { workspace: h.ws }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -543,6 +584,38 @@ describe("internal calls", () => {
     expect(readFileSync(join(h.home, ".omp", "lucid-blocks.jsonl"), "utf8")).toContain(id);
     for (const bad of [{}, { ...block, tool: 1 }, { ...block, reason: "" }, { ...block, sessionId: 1 }]) expect((await call(BLOCK_RECORD, bad)).status).toBe(400);
     expect((await quarantined()).length).toBe(1);
+
+    expect(audited()).toEqual([]);
+    for (const bad of [{}, { ...reachout, type: "scanner_block" }, { ...reachout, type: undefined }, { ...reachout, tool: "" }, { ...reachout, tool: 1 }, { ...reachout, tool: "gh" }, { ...reachout, type: "report_pr_list" }, { ...reachout, tool: "x".repeat(60_000) }, { ...reachout, reason: 1 }, { ...reachout, reason: "" }, { ...reachout, reason: "x".repeat(301) }]) expect((await call(SECURITY_EVENT, bad)).status).toBe(400);
+    expect(audited()).toEqual([]);
+    expect((await call(SECURITY_EVENT, { ...reachout, severity: "critical", category: "scanner" })).json).toEqual({ ok: true, data: null });
+    expect((await call(SECURITY_EVENT, { type: "report_pr_list", tool: "gh", reason: "x".repeat(300) })).json).toEqual({ ok: true, data: null });
+    expect(audited()).toEqual([reachout, { type: "report_pr_list", tool: "gh", reason: "x".repeat(300) }].map((r) => expect.objectContaining({
+      message: r.reason, severity_id: 1, disposition_id: 1, finding_info: expect.objectContaining({ types: [r.type] }),
+      observables: [{ name: "tool", type: "Resource", value: r.tool }], unmapped: expect.objectContaining({ category: "egress", decision: "allow" }),
+    })));
+
+    const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
+    for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
+    expect(commandEvents()).toEqual([]);
+    expect((await call(COMMAND_EVENT, { ...created, body: "never written" })).json).toEqual({ ok: true, data: null });
+    expect((await call(COMMAND_EVENT, { event: "command_rejected", name: "", reason: "invalid" })).json).toEqual({ ok: true, data: null });
+    expect(commandEvents().map(({ event_id: _, ts: __, run_id: ___, ...rest }) => rest)).toEqual([
+      { ...created, session_id: "gui" },
+      { event: "command_rejected", name: "", reason: "invalid", session_id: "gui" },
+    ]);
+
+    for (const bad of [{}, { workspace: 1 }, { workspace: "" }, { workspace: "ws" }]) expect((await call(SKILLS_DISCOVER, bad)).status).toBe(400);
+    const found = (await call(SKILLS_DISCOVER, { workspace: h.ws })).json;
+    expect(found.ok).toBe(true);
+    const mine = found.data.skills.find((s: { name: string }) => s.name === "mine");
+    expect(mine).toEqual({ name: "mine", description: "a skill of this project", source: expect.stringContaining(":"), filePath: skill, baseDir: dirname(skill), nativeInvocation: "/skill:mine" });
+    expect((await call(SKILLS_DISCOVER, { workspace: broken })).json).toEqual({ ok: true, data: { skills: [] } });
+    // A new skill must take no name that is in use: hidden ones count, and no answer is not an empty one.
+    expect(found.data.skills.map((s: { name: string }) => s.name)).not.toContain("quiet");
+    const taken = (await call(SKILLS_DISCOVER, { workspace: h.ws, names: true })).json;
+    expect(taken.data.names).toEqual(expect.arrayContaining(["mine", "quiet"]));
+    expect((await call(SKILLS_DISCOVER, { workspace: broken, names: true })).status).toBe(500);
 
     // Another program changed one stored value and removed one.
     expect(agents()[0]!.env).toMatchObject({ ASKSAGE_BASE_URL: "http://127.0.0.1:9/one", ASKSAGE_PERSONA: "7" });

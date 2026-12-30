@@ -635,6 +635,19 @@ pub(crate) struct EngineRun {
     omp_helpers: Vec<PathBuf>,
 }
 
+/// Makes the data folder for the user alone, when it is not there. LUCID starts no omp from a data folder that others
+/// may write, which a new folder would be under a wide umask. One that is there stays as it is.
+fn make_data_folder(folder: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(folder)
+}
+
 /// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
 fn engine_port(l: &Launch) -> u16 {
     if !l.port_explicit && port_accepting(l.port) {
@@ -668,7 +681,7 @@ impl EngineRun {
         let p = platform();
         let started = Instant::now();
         l.check_front_door()?;
-        std::fs::create_dir_all(&l.user_data).map_err(|e| {
+        make_data_folder(&l.user_data).map_err(|e| {
             let folder = l.user_data.display();
             let why = format!("the data folder {folder} cannot be made ({e}). Make sure that your user may write there and that the disk is not full.");
             io::Error::new(e.kind(), why)
@@ -806,6 +819,16 @@ impl EngineRun {
     /// The engine's output, to be read while this run is busy.
     pub(crate) fn output(&self) -> LatestOutput {
         self.output.clone()
+    }
+
+    /// No engine answers now.
+    pub(crate) fn is_down(&mut self) -> bool {
+        self.exited() || self.is_between_engines()
+    }
+
+    /// [`Self::take_notice`] or [`Self::take_message`] has something.
+    pub(crate) fn has_news(&self) -> bool {
+        self.notice.is_some() || new_message(&mut self.heard.clone(), &self.sup.door()).is_some()
     }
 
     /// What the user should be told, once.
@@ -1015,7 +1038,7 @@ const WAIT_SLICE: Duration = Duration::from_millis(500);
 /// How often the engine's helpers are written down. On Windows the engine's job already knows its members.
 pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
 
-/// How long the window waits between engine liveness checks once up.
+/// How long lies between two engine liveness checks once up.
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
@@ -1027,6 +1050,21 @@ mod tests {
     use lucid_base::short_folder::ShortFolder;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_data_folder_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let at = std::env::temp_dir().join(format!("lucid-data-folder-{}", std::process::id()));
+        let folder = at.join("LucidAgentIDE");
+        make_data_folder(&folder).expect("made");
+        let mode = |p: &Path| std::fs::metadata(p).expect("there").permissions().mode() & 0o777;
+        assert_eq!(mode(&folder), 0o700);
+        std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o750)).expect("changed");
+        make_data_folder(&folder).expect("there already");
+        assert_eq!(mode(&folder), 0o750, "left as it is");
+        std::fs::remove_dir_all(&at).expect("removed");
+    }
 
     #[test]
     fn launch_settings_are_found_as_the_platform_names_them() {

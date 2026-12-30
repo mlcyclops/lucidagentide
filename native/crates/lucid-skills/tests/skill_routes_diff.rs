@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
+use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::trusted_keys;
 use lucid_skills::routes::*;
 use lucid_skills::scan_log::ScanLog;
-use lucid_skills::skill_publish::{RemotePublishers, SkillRegistryConfig};
+use lucid_skills::skill_publish::SkillRegistryConfig;
 use serde_json::Value;
 
 use host::sha;
@@ -42,6 +43,10 @@ impl SkillsHost for Recorded {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+    fn skill_names(&self, _: &Path) -> Result<Vec<String>, String> {
+        let skills = self.skills.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(skills.iter().map(|s| s.name.clone()).collect())
     }
     fn turn_running(&self) -> bool {
         false
@@ -144,6 +149,65 @@ fn recorded_gate(gate: &Value) -> HashMap<String, GateDecision> {
         .collect()
 }
 
+/// The calls a booted original engine answered: statuses, answers and the file a draft wrote. Returns how many.
+fn replay_engine(w: usize, routes: &SkillsRoutes, ws: &Path, calls: &Value) -> usize {
+    let calls = calls.as_array().expect("engine calls");
+    let switches = routes.state_dir.join("lucid-skill-enabled.json");
+    for (i, c) in calls.iter().enumerate() {
+        let name = text(&c["route"]);
+        let answer = match name {
+            "overrides" => {
+                match c["stored"].as_str() {
+                    Some(stored) => std::fs::write(&switches, stored).expect("switches"),
+                    None => _ = std::fs::remove_file(&switches),
+                }
+                let companion = if c["companion"] == true {
+                    Companion::Yes
+                } else {
+                    Companion::No
+                };
+                skills_overrides(routes, companion)
+            }
+            "draft" => Some(skill_studio_draft(routes, text(&c["send"]).as_bytes())),
+            other => panic!("unknown route {other}"),
+        };
+        let at = format!("workspace {w}, engine call {i}: {name} {c}");
+        let Some(answer) = answer else {
+            assert_eq!(
+                (&c["status"], text(&c["reply"])),
+                (&404.into(), "not found"),
+                "{at}"
+            );
+            continue;
+        };
+        let mut want: Value = serde_json::from_str(text(&c["reply"])).expect("json");
+        // The original threw; this port answers 500 (PORTING.md).
+        if want["error"] == "internal error" {
+            assert_eq!(answer.status, 500, "{at}");
+            continue;
+        }
+        let mut got: Value = serde_json::from_str(&answer.body).expect("json");
+        // A candidate: the port's own answer where it differs, and what is then saved under the slug.
+        let port = c.get("port");
+        if let Some(data) = port.and_then(|p| p.get("data")) {
+            want["data"] = data.clone();
+        }
+        settle(&mut got);
+        settle(&mut want);
+        assert_eq!((answer.status, &got), (200, &want), "{at}");
+        assert_eq!(c["status"], 200, "{at}");
+        if let Some(port) = port {
+            let saved = ws
+                .join(".omp/skills")
+                .join(text(&port["slug"]))
+                .join("SKILL.md");
+            let saved = std::fs::read_to_string(saved).ok().map(sha);
+            assert_eq!(saved.as_deref(), port["file"].as_str(), "{at}");
+        }
+    }
+    calls.len()
+}
+
 fn replay(w: usize, case: &Value) -> usize {
     let base = std::env::temp_dir().join(format!("lucid-routes-diff-{}-{w}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -174,20 +238,23 @@ fn replay(w: usize, case: &Value) -> usize {
     let local_root = registry.to_string_lossy().into_owned();
     let workspace = ws.clone();
     let routes = SkillsRoutes {
-        workspace: Box::new(move || workspace.clone()),
+        workspace,
         home: home.clone(),
         builtin_dir: repo.join("skills").join("builtin"),
         state_dir: home.join(".omp"),
-        verdicts: ScanLog::new(home.join(".omp/lucid-skill-scans.jsonl")),
-        registry: Box::new(move || {
+        verdicts: Arc::new(ScanLog::new(
+            home.join(".omp/lucid-skill-scans.jsonl"),
+            Locks::of_home(&home),
+        )),
+        registry: Arc::new(move || {
             Some(SkillRegistryConfig {
                 local_root: Some(local_root.clone()),
                 ..SkillRegistryConfig::default()
             })
         }),
-        remotes: RemotePublishers::default(),
+        remotes: Arc::default(),
         policy: Arc::new(|| None),
-        trusted_keys: Box::new(move || trusted_keys(&keys)),
+        trusted_keys: Arc::new(move || trusted_keys(&keys)),
         host: shared,
     };
     let calls = case["calls"].as_array().expect("calls");
@@ -231,8 +298,9 @@ fn replay(w: usize, case: &Value) -> usize {
             );
         }
     }
+    let engine = replay_engine(w, &routes, &ws, &case["engine"]);
     let _ = std::fs::remove_dir_all(&base);
-    calls.len()
+    calls.len() + engine
 }
 
 #[test]

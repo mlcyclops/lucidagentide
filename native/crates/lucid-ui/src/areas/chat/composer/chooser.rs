@@ -5,13 +5,15 @@
 //! turn (with its images and files, P-QUEUE-IMG.1) or pushed into this one. Port of
 //! `openQueueChooser` in app.ts. A refusal keeps the chooser open, so the text is never lost.
 
+use std::sync::Arc;
+
 use egui::Ui;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::super::ChatArea;
-use super::super::queue::{AddOpts, QueueMode, QueuedItem, add_queued};
+use super::super::queue::{AddOpts, QueueEntry, QueueMode, QueuedItem, add_queued};
 use super::super::views::queue::{ChooserAct, chooser_ui};
 use crate::areas::AreaCtx;
 
@@ -61,7 +63,7 @@ impl ChatArea {
         let Some(act) = chooser_ui(ui, text) else {
             return;
         };
-        let running = self.transcript.is_running();
+        let running = self.busy();
         if act == ChooserAct::Cancel {
             self.cancel_chooser();
             return;
@@ -116,8 +118,13 @@ impl ChatArea {
         paused
     }
 
-    /// Stages `text` with the bar's images and files as a "next turn" item.
-    fn stage(&mut self, text: String, ctx: &AreaCtx<'_>) {
+    /// Stages `text` with the bar's images and files as a "next turn" item; returns the item, or
+    /// `None` when the queue refused it.
+    pub(in super::super) fn stage(
+        &mut self,
+        text: String,
+        ctx: &AreaCtx<'_>,
+    ) -> Option<QueueEntry> {
         let atts = self.composer.images().to_vec();
         let files = self.composer.tray_mut().take();
         let opts = AddOpts {
@@ -128,15 +135,21 @@ impl ChatArea {
         };
         match add_queued(&self.staged, &text, QueueMode::Hold, opts) {
             Ok(q) => {
+                let added = q
+                    .iter()
+                    .find(|n| !self.staged.iter().any(|o| Arc::ptr_eq(o, n)))
+                    .cloned();
                 self.staged = q;
                 self.restage_before = None;
                 drop(self.composer.take_images());
+                added
             }
             Err(e) => {
                 self.composer.tray_mut().restore(&files);
                 self.chooser = Some(text);
                 self.focus_composer = false;
                 warn(ctx, "Not staged", format!("{e}."));
+                None
             }
         }
     }
