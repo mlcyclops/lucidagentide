@@ -25,7 +25,7 @@ lucid-session.workspace = true
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
-# git in lucid-workspace.
+# git in lucid-workspace, which also resolves a path's links as other programs take it (`src/workspace.rs`).
 lucid-cli = { path = "../lucid-cli" }
 lucid-workspace.workspace = true
 rusqlite.workspace = true

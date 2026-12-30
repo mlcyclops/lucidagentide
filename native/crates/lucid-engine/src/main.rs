@@ -253,7 +253,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let reports = reports::Config::new(
                 home.clone(),
                 command.folder.clone(),
-                |name| std::env::var(name).ok(),
+                |name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()),
                 told.main_token.clone(),
             );
             door = door.with_reports(Arc::new(Reports::new(reports)));
