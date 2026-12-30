@@ -71,7 +71,7 @@ const DETAILS_MAX = 20_000;
 
 /** The arguments of a call as a person reads them: a single command, code, query or address alone, else one per line. */
 function argumentText(tool: string, args: Record<string, unknown>): string {
-  const alone = tool === "write" || tool === "edit" ? undefined : [args.command, args.code, args.query, args.url].find((v) => typeof v === "string" && v.trim() !== "");
+  const alone = tool === "write" || tool === "edit" || tool === "browser" ? undefined : [args.command, args.code, args.query, args.url].find((v) => typeof v === "string" && v.trim() !== "");
   if (typeof alone === "string") return alone;
   return Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
 }
@@ -85,7 +85,9 @@ export function cardApproval(params: unknown, announced: AnnouncedTools): ToolAp
   const written = typeof own === "string" ? /^Allow tool: (\S+)(?:\n|$)/.exec(own)?.[1] : undefined;
   if (!written && (tc.title !== undefined || tc.kind !== undefined)) return null;
   const tool = written ?? announced.name(tc.toolCallId) ?? UNNAMED;
-  const args = record(tc.rawInput), text = argumentText(tool, args);
+  const raw = record(tc.rawInput);
+  const args = tool === "browser" && typeof raw.action !== "string" && typeof own === "string" ? browserArguments(own) : raw;
+  const text = tool === "browser" && typeof own === "string" ? own.split("\n").slice(1).join("\n") : argumentText(tool, args);
   const options = (Array.isArray(p.options) ? p.options : []).map(record);
   const once = (kind: string): string | undefined => {
     const id = options.find((o) => o.kind === kind)?.optionId;
@@ -93,7 +95,7 @@ export function cardApproval(params: unknown, announced: AnnouncedTools): ToolAp
   };
   const pick = (id: string | undefined): PermissionAnswer => ({ outcome: id === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: id } });
   return {
-    tool, details: shownPart(text, DETAILS_MAX), cut: text.length > DETAILS_MAX, ruled: tool === UNNAMED || RULED_TOOLS.has(tool),
+    tool, details: shownPart(text, DETAILS_MAX), cut: text.length > DETAILS_MAX || (tool === "browser" && CUT.test(text)), ruled: tool === UNNAMED || RULED_TOOLS.has(tool),
     request: { tool, detail: shownPart(text, DETAILS_MAX) || tool, toolCall: { kind: tool, rawInput: args }, options: ONCE },
     answer: (reply) => pick(once(isAllowed(reply) ? "allow_once" : "reject_once")),
   };
@@ -126,15 +128,24 @@ function evalCode(details: string): Record<string, string> {
   return code ? { code } : {};
 }
 
+/** A prelude form carries the invocation in the formatter's Arguments block, not in ACP rawInput.
+ *  If the block is truncated or is display text rather than JSON, do not infer an action or a destination. */
+function browserArguments(details: string): Record<string, unknown> {
+  const body = /(?:^|\n)Arguments:\n([\s\S]+)$/.exec(details)?.[1];
+  if (!body || CUT.test(body)) return {};
+  try { return record(JSON.parse(body)); } catch { return {}; }
+}
+
 /** The arguments LUCID's rules look at, and only those. One that is missing is left out: the rules then ask. */
-function inputOf(tool: string, details: string): Record<string, string> {
+function inputOf(tool: string, details: string): Record<string, unknown> {
   const pick = (from: Record<string, string>, ...keys: string[]) =>
     Object.fromEntries(keys.flatMap((k) => (from[k] ? [[k, from[k]]] : [])));
   switch (tool) {
     case "bash": return wholeText(details, "Command");
     case "eval": return evalCode(details);
     case "web_search": return wholeText(details, "Query");
-    case "browser": case "web": case "fetch": case "browser_open": return pick(listedArguments(details), "url");
+    case "browser": return browserArguments(details);
+    case "web": case "fetch": case "browser_open": return pick(listedArguments(details), "url");
     case "sandbox_grant_dir": return pick(listedArguments(details), "path", "mode", "reason");
     default: return {};
   }

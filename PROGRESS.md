@@ -7312,3 +7312,25 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** `loadJobArmKey` refuses the file key when a master key record exists but cannot be read; `lucid job wake` passes a `signed-elsewhere` or `external-wake-disabled` answer on to the next engine, then starts the app's engine; `applyVaultEnv` clears a rebound provider's old `LUCID_LP_*` value even while the vault is unreadable. Unit tests with revert checks.
 - **stubbed:** none.
 - **next:** a real Windows wake with the Creator open and the Agent closed (the #771 manual run).
+- **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
+- **stubbed:** no runtime layout change; this increment is a standalone design preview.
+- **next:** choose a layout before changing the desktop window floor and rail behavior.
+- **shipped:** P-COMPOSER.COMPACT: Button drawers keep Main usable in a half-screen split, with a 420 × 340 minimum and 12px desktop / 8px compact side gutters.
+- **stubbed:** nothing.
+- **next:** include compact Main in the next desktop build.
+
+## Release cut: v2.8.3 (stable)
+- **shipped:** compact Main with a 420 × 340 minimum, tighter composer gutters and on-demand Sessions and Inspector drawers.
+- **stubbed:** nothing in the desktop layout.
+- **next:** publish signed installers and the update feed, verify the live sites, and repin and package Tahiti.
+- **shipped:** P-BROWSER.APPROVAL: Headless browser work got stuck asking to visit `browser browser`, which no saved website choice could match. Prompts now name the actual site, and inspecting an open tab in Agent mode does not ask to visit one.
+- **stubbed:** nothing.
+- **next:** include the browser approval fix in the next desktop build.
+- **shipped:** P-COMPOSER.COMPACT: The 420px minimum did not fit the roughly 400px space needed beside another app on a laptop. Main now shrinks to 384 × 340 with 6px side gutters under 420px; Sessions and Inspector still slide out on demand.
+- **stubbed:** nothing.
+- **next:** include the smaller Main window in the next desktop build.
+
+## Release cut: v2.8.4 (stable)
+- **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
+- **stubbed:** nothing in the browser or layout fixes.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.

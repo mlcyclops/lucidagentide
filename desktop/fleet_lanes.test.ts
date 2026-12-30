@@ -322,6 +322,32 @@ test("a lane's web search follows the main session's rules", async () => {
   expect((await approvalForm("web_search")).asked).toHaveLength(1);
 }, TIMEOUT);
 
+test("a Fleet browser obeys the site rule and does not grant browser scripts through auto mode", async () => {
+  let verdict: "allow" | "ask" | "block" = "allow";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } },
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  live.setAuto(id, true);
+  const ask = async (input: object) => {
+    const cards: string[] = [];
+    let reply = "";
+    await live!.prompt(id, `[approve browser ${JSON.stringify(input)}]`, (e) => {
+      if (e.type === "token") reply += e.text;
+      if (e.type === "permission") { cards.push(e.summary); live!.answer(id, e.id, false); }
+    });
+    return { cards, reply };
+  };
+  const site = { action: "open", url: "https://maps.test/bridge" };
+  expect(await ask(site)).toMatchObject({ cards: [], reply: expect.stringContaining('"value":"Approve"') });
+  verdict = "ask";
+  expect(await ask(site)).toMatchObject({ cards: [`Open ${site.url}`], reply: expect.stringContaining("decline") });
+  verdict = "block";
+  expect(await ask(site)).toMatchObject({ cards: [], reply: expect.stringContaining("decline") });
+  expect(await ask({ action: "run", code: "document.title" })).toMatchObject({ cards: [expect.stringContaining("document.title")], reply: expect.stringContaining("decline") });
+}, TIMEOUT);
+
 test("a remote lane sends a write to a person, never through on its own", async () => {
   expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
 }, TIMEOUT);

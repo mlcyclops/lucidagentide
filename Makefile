@@ -1962,6 +1962,10 @@ demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays wi
 	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-COMPOSER.COMPACT
+demo-P-COMPOSER.COMPACT: ## Compact Main in an isolated QA engine. Set CHROME_PATH and LUCID_DEMO_URL.
+	node desktop/scripts/demo_p_compact_main.mjs
+
 .PHONY: demo-P-CHATFLEET.1
 demo-P-CHATFLEET.1: demo-P-CHATLINK.1 ## Chat media playback (ffmpeg) and Fleet tiling. Set the same QA engine and browser URLs as P-CHATLINK.1.
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_layout.test.ts desktop/renderer/fleet_boards_view.test.ts harness/mcp/testing/fake_acp_script.test.ts
@@ -2463,6 +2467,10 @@ demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a reposit
 demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LUCID's rules. The installed omp with an offline model: in Ask mode write, edit and eval wait for the user, in Agent mode eval does. Real-UI proof (cards with a long text, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-BROWSER.APPROVAL
+demo-P-BROWSER.APPROVAL: ## P-BROWSER.APPROVAL: headless browser egress, standing approvals and one-time operation approvals with pinned omp
+	$(BUN) test $(TEST_IGNORES) desktop/ask_mode_live.test.ts desktop/tool_approval.test.ts desktop/fleet_lanes.test.ts desktop/egress_policy.test.ts
 
 .PHONY: demo-P-EGRESS.3
 demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes through the website rules. The installed omp with an offline model: a page read by the agent, by grep or by a sub-agent waits for the user and is never asked for after a no. Real-UI proof (website card, wide and narrow, both themes, spacing audited, a lane, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
