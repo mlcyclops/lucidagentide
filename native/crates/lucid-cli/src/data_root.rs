@@ -20,6 +20,13 @@ use crate::repo::Env;
 /// The folder name of the desktop app's data.
 pub const IDE_USER_DATA: &str = "lucidagentide-desktop";
 
+/// The folder name of the Rust app's data; an instance on another port has that port at its end.
+const RUST_USER_DATA: &str = "LucidAgentIDE";
+
+/// The data folder of the installed Rust app (`packaged::PORT` of lucid-app), and the file in it that says the app
+/// is in use: it has taken over the old app's data (`old_data::DONE`).
+const RUST_INSTALLED: [&str; 2] = ["LucidAgentIDE-5329", "old-data-copied"];
+
 /// The folder name of the Creator build's data.
 const CREATOR_USER_DATA: &str = "LucidCreator";
 
@@ -73,8 +80,8 @@ fn app_data_base(env: &Env, platform: &str, home: &str) -> Option<String> {
     }
 }
 
-/// The data root: `LUCID_DATA_ROOT` when the desktop app started this process, else the installed app's
-/// data folder when it exists, else `<home>/.omp`, where an engine run from a checkout keeps its files.
+/// The data root: `LUCID_DATA_ROOT` when the desktop app started this process, else the data folder of the
+/// installed Rust app once that app is in use, else the Electron app's when it exists, else `<home>/.omp`, where an engine run from a checkout keeps its files.
 /// `None` when the value that decides it has no full path.
 pub fn data_root(
     env: &Env,
@@ -85,7 +92,12 @@ pub fn data_root(
     if let Some(given) = set(env, "LUCID_DATA_ROOT") {
         return is_fully_qualified(given, platform).then(|| given.to_owned());
     }
-    let ide = join_path(&[&app_data_base(env, platform, home)?, IDE_USER_DATA]);
+    let base = app_data_base(env, platform, home)?;
+    let [rust, in_use] = RUST_INSTALLED;
+    if exists(&join_path(&[&base, rust, in_use])) {
+        return Some(join_path(&[&base, rust]));
+    }
+    let ide = join_path(&[&base, IDE_USER_DATA]);
     if exists(&ide) {
         Some(ide)
     } else {
@@ -101,9 +113,22 @@ fn instance_of(candidate: &str, name: &str) -> bool {
         .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `root` is the data folder of the old (Electron) app, or of an instance of it on another port.
+pub(crate) fn is_old_app_folder(root: &str) -> bool {
+    let root = root.replace('\\', "/");
+    // Lowercase: macOS and Windows take any spelling for the same folder.
+    let name = root
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name == IDE_USER_DATA || instance_of(&name, IDE_USER_DATA)
+}
+
 /// Every data folder whose engines are looked for, in order and each once: [`data_root`], then the data
-/// folder of every desktop app instance that exists (the app, its `-<port>` instances, the Creator build
-/// and its instances), then `<home>/.omp`. `list` gives the names in the per-user folder. A folder
+/// folder of every desktop app instance that exists (the Electron app, its `-<port>` instances, the Rust app
+/// and the Creator build with theirs), then `<home>/.omp`. `list` gives the names in the per-user folder. A folder
 /// without a full path is left out, and no other folder takes its place.
 pub fn discovery_dirs(
     env: &Env,
@@ -115,7 +140,7 @@ pub fn discovery_dirs(
     let mut dirs: Vec<String> = data_root(env, platform, home, exists).into_iter().collect();
     if let Some(base) = app_data_base(env, platform, home) {
         let names = list(&base);
-        for name in [IDE_USER_DATA, CREATOR_USER_DATA] {
+        for name in [IDE_USER_DATA, RUST_USER_DATA, CREATOR_USER_DATA] {
             let mut ports: Vec<&str> = names
                 .iter()
                 .map(String::as_str)
@@ -259,7 +284,8 @@ pub fn engine_root_on_disk(env: &Env, home: &str) -> Option<String> {
 }
 
 // The joined paths of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 
@@ -277,6 +303,19 @@ mod tests {
     }
 
     // harness/launcher/herd_cli.test.ts: "the IDE's data root from a plain terminal".
+    #[test]
+    fn the_old_apps_folder_and_its_instances_are_told_from_others() {
+        for (root, old) in [
+            ("/c/lucidagentide-desktop", true),
+            ("C:\\R\\LucidAgentIDE-Desktop-5400\\", true),
+            ("/c/LucidAgentIDE-5329", false),
+            ("/c/lucidagentide-desktop-old", false),
+            ("/home/u/.omp", false),
+        ] {
+            assert_eq!(is_old_app_folder(root), old, "{root}");
+        }
+    }
+
     #[test]
     fn the_given_data_root_wins() {
         let given = env(&[("LUCID_DATA_ROOT", "/given")]);
@@ -298,6 +337,32 @@ mod tests {
         let appdata = env(&[("APPDATA", "C:/Users/u/AppData/Roaming")]);
         root(&appdata, "win32", win);
         root(&env(&[]), "linux", "/home/u/.config/lucidagentide-desktop");
+    }
+
+    #[test]
+    fn the_rust_app_comes_first_once_it_is_in_use() {
+        let base = "/home/u/.config";
+        let (old, new) = (
+            format!("{base}/lucidagentide-desktop"),
+            format!("{base}/LucidAgentIDE-5329"),
+        );
+        let in_use = format!("{new}/old-data-copied");
+        let look = |present: &[&str]| {
+            let exists = |p: &str| present.contains(&p);
+            let names = |_: &str| vec!["LucidAgentIDE-5329".to_owned()];
+            (
+                data_root(&env(&[]), "linux", HOME, &exists).expect("a root"),
+                discovery_dirs(&env(&[]), "linux", HOME, &exists, &names),
+            )
+        };
+        let omp = "/home/u/.omp";
+        let (root, dirs) = look(&[&old, &new, &in_use]);
+        assert_eq!(root, new);
+        assert_eq!(dirs, [&*new, &*old, omp]);
+        // Opened, but its data is not taken over yet: the old app's folder counts, and an engine is still found.
+        let (root, dirs) = look(&[&old, &new]);
+        assert_eq!(root, old);
+        assert_eq!(dirs, [&*old, &*new, omp]);
     }
 
     #[test]

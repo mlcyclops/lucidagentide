@@ -245,6 +245,8 @@ pub struct Voice {
     core: Arc<Core>,
     /// The server while it is needed; `None` while the group is not this program's.
     on_demand: Mutex<Option<Arc<WhisperOnDemand<Managed>>>>,
+    /// Held for writing while [`Voice::release`] runs.
+    releasing: tokio::sync::RwLock<()>,
     /// The task that looks at the share started or stopped last.
     share: Mutex<Option<AbortHandle>>,
 }
@@ -373,6 +375,7 @@ impl Voice {
         Self {
             core,
             on_demand: Mutex::default(),
+            releasing: tokio::sync::RwLock::default(),
             share: Mutex::default(),
         }
     }
@@ -429,6 +432,7 @@ impl Voice {
     /// have ended, and so have its starts and downloads. A server that does not end when asked is killed after two
     /// seconds, on Windows it is only asked. [`Self::engine_starts`] can give the group back.
     pub async fn release(&self) {
+        let _releasing = self.releasing.write().await;
         {
             let mut life = lock(&self.core.life);
             if life.tenure != Tenure::Over {
@@ -479,6 +483,8 @@ impl Voice {
             Some(on_demand) => Some(on_demand.clip().await),
             None => None,
         };
+        // A release that ends this wait has not ended the server yet, and the clip must not find it.
+        drop(self.releasing.read().await);
         InUse { _clip: clip }
     }
 

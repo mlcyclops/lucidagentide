@@ -165,6 +165,27 @@ fn create_temp(tmp: &Path) -> io::Result<File> {
     opts.open(tmp)
 }
 
+/// How many names the file at `path` has.
+///
+/// # Errors
+///
+/// It cannot be opened or asked.
+#[cfg(windows)]
+pub fn link_count(path: &std::path::Path) -> std::io::Result<u32> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::open(path)?;
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open, and `about` is room for the answer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut about) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(about.nNumberOfLinks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

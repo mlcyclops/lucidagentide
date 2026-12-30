@@ -8,6 +8,8 @@
 //! - `RUST_TEST_THREADS`: one. WARP, the software renderer, crashes (0xc0000005) when several devices draw at once:
 //!   <https://github.com/emilk/egui/issues/8772>. Remove once `egui_kittest` locks WARP itself (egui#8786).
 //!
+//! - `TZ`, for `lucid-ui` on every system: UTC. Its snapshots show local times and are drawn in UTC.
+//!
 //! A value already set in the environment wins.
 
 fn main() {
@@ -18,9 +20,13 @@ fn main() {
         println!("cargo::rustc-link-arg-bins=/DELAYLOAD:opengl32.dll");
         println!("cargo::rustc-link-arg-bins=delayimp.lib");
     }
-    for (name, value) in [("WGPU_BACKEND", "dx12,vulkan"), ("RUST_TEST_THREADS", "1")] {
+    for (name, value, wanted) in [
+        ("WGPU_BACKEND", "dx12,vulkan", windows),
+        ("RUST_TEST_THREADS", "1", windows),
+        ("TZ", "UTC", is("CARGO_PKG_NAME", "lucid-ui")),
+    ] {
         println!("cargo::rerun-if-env-changed={name}");
-        if windows && std::env::var_os(name).is_none() {
+        if wanted && std::env::var_os(name).is_none() {
             println!("cargo::rustc-env={name}={value}");
         }
     }

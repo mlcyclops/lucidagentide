@@ -21,6 +21,9 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 use crate::leftover_reaper::ProcRow;
 
+#[cfg(windows)]
+pub use windows::{KillJob, SUSPENDED, hold_until_closed};
+
 /// A child process and the group or job it was started in.
 #[derive(Debug)]
 pub struct OwnedChild {
@@ -169,7 +172,9 @@ mod unix {
 mod windows {
     use std::io;
     use std::mem::size_of;
-    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use std::os::windows::io::{
+        AsHandle as _, AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle,
+    };
     use std::os::windows::process::CommandExt as _;
     use std::process::{Child, Command};
     use std::ptr;
@@ -180,8 +185,9 @@ mod windows {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
-        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -200,11 +206,11 @@ mod windows {
     }
 
     impl Job {
-        fn holding(child: &Child) -> io::Result<Self> {
+        fn holding(process: BorrowedHandle<'_>, limits: u32) -> io::Result<Self> {
             // SAFETY: both arguments may be null: no attributes, no name.
             let job = owned(unsafe { CreateJobObjectW(ptr::null(), ptr::null()) })?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            info.BasicLimitInformation.LimitFlags = limits;
             // SAFETY: `info` is the struct this class takes, with its size.
             let set = unsafe {
                 SetInformationJobObject(
@@ -218,7 +224,8 @@ mod windows {
                 return Err(io::Error::last_os_error());
             }
             // SAFETY: both handles are open.
-            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
+            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) }
+                == 0
             {
                 return Err(io::Error::last_os_error());
             }
@@ -276,10 +283,31 @@ mod windows {
         Err(io::ErrorKind::NotFound.into())
     }
 
+    /// The creation flag of a child that [`hold_until_closed`] takes.
+    pub const SUSPENDED: u32 = CREATE_SUSPENDED;
+
+    /// A job that ends every process in it when its handle closes, which the system does also when this
+    /// process is killed.
+    #[derive(Debug)]
+    pub struct KillJob(#[expect(dead_code, reason = "held for its drop")] Job);
+
+    /// Puts the process `pid`, started with [`SUSPENDED`] and open as `process`, into a [`KillJob`] and lets
+    /// it run. What it starts is in the job too, but for what asks to leave it.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be put in the job or resumed. The caller ends it: it must not run outside the job.
+    pub fn hold_until_closed(process: BorrowedHandle<'_>, pid: u32) -> io::Result<KillJob> {
+        let limits = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let job = Job::holding(process, limits)?;
+        resume(pid)?;
+        Ok(KillJob(job))
+    }
+
     pub(super) fn spawn(command: &mut Command) -> io::Result<(Child, Option<Job>)> {
         command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
         let mut child = command.spawn()?;
-        let job = Job::holding(&child).ok();
+        let job = Job::holding(child.as_handle(), JOB_OBJECT_LIMIT_BREAKAWAY_OK).ok();
         if let Err(e) = resume(child.id()) {
             // It never ran, so nothing is lost; the error says why.
             let _ = child.kill();
@@ -394,5 +422,30 @@ mod windows_tests {
         assert!(helper().is_some(), "a stranger was ended");
         end.signal(&row, Signal::Kill);
         until(|| helper().is_none().then_some(()));
+    }
+
+    #[test]
+    fn closing_a_kill_job_ends_the_child_and_what_it_started() {
+        use std::os::windows::io::AsHandle as _;
+        use std::os::windows::process::CommandExt as _;
+
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "ping -n 30 127.0.0.1 >NUL"]);
+        cmd.stdout(Stdio::null()).creation_flags(SUSPENDED);
+        let mut child = cmd.spawn().expect("spawn");
+        let job = hold_until_closed(child.as_handle(), child.id()).expect("held");
+        let mut ops = SystemProcesses::new();
+        let me = child.id();
+        let ping = until(|| {
+            let rows = ops.list(None, Duration::from_secs(20)).expect("list");
+            rows.into_iter()
+                .find(|r| r.ppid == me && r.name.starts_with("PING"))
+        });
+        drop(job);
+        until(|| child.try_wait().expect("wait"));
+        until(|| {
+            let rows = ops.list(None, Duration::from_secs(20)).expect("list");
+            (!rows.iter().any(|r| r.pid == ping.pid)).then_some(())
+        });
     }
 }

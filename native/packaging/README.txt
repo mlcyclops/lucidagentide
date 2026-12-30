@@ -4,8 +4,8 @@ The Rust version of Lucid Agent. It is a preview, without an update function, an
 
 Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
-           ./install.sh --remove takes both away. You can also start ./lucid-app right here. If you move the
-           installed folder, the menu entry points to nothing: run install.sh again instead.
+           ./install.sh --remove takes them away. You can also start ./lucid-app right here. If you move the
+           installed folder, the menu entry and the link point to nothing: run install.sh again instead.
            It needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) and what a desktop has: on Debian
            and Ubuntu libxkbcommon-x11-0, libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
            Install bubblewrap for the sandbox: without it the commands of the agent run without one.
@@ -22,9 +22,22 @@ Install
            Preparing the sandbox (the step Windows asks your consent for) keeps one copy of its helper and one
            start task per PC, shared with an installed Lucid Agent: done here, it replaces those of the other.
 
+The lucid command in a terminal
+  Linux    lucid, when install.sh made the link ~/.local/bin/lucid (it does when there is no lucid yet). Else
+           ~/.local/opt/lucid-agent-rust/resources/repo/bin/lucid, or resources/repo/bin/lucid in the unpacked folder.
+  macOS    "/Applications/Lucid Agent (Rust).app/Contents/Resources/repo/bin/lucid", after the app was opened once
+           as above.
+  Windows  lucid.exe, in the folder resources\repo\bin of the unpacked folder. Do not put that folder on
+           PATH: a lucid started with it there starts no session yet. Its sessions are not contained by a sandbox.
+  lucid here uses the Bun, omp and Python of this package; LUCID_BUN_BIN, LUCID_OMP_BIN and SCANNER_PYTHON
+  are ignored.
+  lucid --help lists what it does; herd, kb, agent-firewall and browser-relay are not in this package yet.
+  lucid check says whether a session can start.
+  Beside an installed Lucid Agent, open the app once first: until then lucid starts no session or job.
+
 Not in this preview
-  The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
-  while the app is closed. A job armed here runs while the app is open.
+  The editor extensions, the browser relay for Chrome, and jobs that run while the app is closed. A job armed here
+  runs while the app is open.
 
 Disk space
   The folder takes 550 to 620 MB, by system. At its first start the app copies the engine into its data folder, about

@@ -638,17 +638,12 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
         json!({ "ok": true, "data": { "ok": true, "tier": "tiny" } })
     );
     let spawned = fake.spawned.lock().expect("lock").clone();
-    let model = home.0.join(".omp/whisper").join(TINY);
+    // As TS writes it: the folder, a `/` and the file name.
+    let folder = home.0.join(".omp").join("whisper");
+    let model = format!("{}/{TINY}", folder.display());
     assert_eq!(
         spawned[0].1,
-        [
-            "-m",
-            &*model.to_string_lossy(),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "9111"
-        ]
+        ["-m", &*model, "--host", "127.0.0.1", "--port", "9111"]
     );
     let data = front.ask("GET", "/api/whisper/status", "").await["data"].clone();
     assert_eq!(
@@ -675,7 +670,7 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
         front.ask("GET", "/api/whisper/status", "").await["data"]["running"],
         json!(false)
     );
-    assert!(model.exists());
+    assert!(Path::new(&model).exists());
 }
 
 #[tokio::test]
@@ -1712,11 +1707,20 @@ impl Sharing {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    /// Lets a minute pass and waits for the look that is then due.
+    /// Lets a minute pass and waits for the look that is then due. On a loaded machine the watch may not have begun
+    /// its minute yet when the clock moves, so the clock moves again when no look comes.
     async fn a_minute(&mut self) {
         while self.got.try_recv().is_ok() {}
-        later(Duration::from_secs(61)).await;
-        self.looked().await;
+        for _ in 0..15 {
+            later(Duration::from_secs(61)).await;
+            if tokio::time::timeout(Duration::from_secs(2), self.looked())
+                .await
+                .is_ok()
+            {
+                return;
+            }
+        }
+        panic!("no look in 15 minutes of the clock");
     }
 }
 

@@ -4,6 +4,9 @@
 //! The cases of `harness/runs/sandbox_exec.test.ts` (resolve, bwrap, Seatbelt, wrap), of
 //! `harness/runs/sandbox_start_folder.test.ts`, and the plans the TypeScript wrote for fixed inputs
 //! (`native/fixtures/lucid-cli/sandbox.json`).
+//!
+//! bubblewrap and Seatbelt are picked on Linux and macOS only, so a test of their plans, or of the real paths
+//! and programs they are made from, is built on Unix only.
 
 use serde_json::Value;
 
@@ -269,6 +272,7 @@ fn the_sandbox_program_is_probed_and_started_by_the_absolute_path_the_lookup_gav
 
 // A sandbox that does not start is answered with the passthrough only when there was nothing else to start it
 // with: the program the TypeScript starts is the first on PATH, and it may be one this program passes over.
+#[cfg(unix)]
 #[test]
 fn a_sandbox_that_does_not_start_while_another_program_was_passed_over_is_a_refusal() {
     let own = "/home/u/.local/bin/own";
@@ -586,6 +590,7 @@ fn what_cannot_be_hidden_is_a_refusal() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
     let root = std::env::temp_dir().join(format!("lucid-cli-hidden-{}", std::process::id()));
@@ -654,6 +659,7 @@ fn hidden_files_are_covered_after_every_mount_and_denied_after_every_allow() {
 }
 
 // The plans cover the folder that is set, whether or not it is on the disk when they are made.
+#[cfg(unix)]
 #[test]
 fn a_set_engine_folder_is_covered_without_a_look_at_the_disk() {
     let folder = "/nonexistent/home/.lucid-engine";
@@ -830,6 +836,7 @@ fn a_start_whose_engine_folder_cannot_be_covered_is_refused() {
 }
 
 // A mount for a program's folder shows that folder: only one inside the home folder is added.
+#[cfg(unix)]
 #[test]
 fn a_folder_beside_the_home_folder_whose_name_goes_on_with_a_backslash_gets_no_mount() {
     let omp = strings(&["/home/u\\x/bin/omp", "acp"]);
@@ -930,7 +937,7 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
     let mac = resolve("darwin", true, &no, &no).expect_err("a refusal");
     assert!(mac.contains("Seatbelt"), "{mac}");
     let win = resolve("win32", true, &no, &no).expect_err("a refusal");
-    assert!(win.contains("lucid-appcontainer"), "{win}");
+    assert!(win.contains("cannot start a Windows sandbox"), "{win}");
 }
 
 #[test]
@@ -1541,6 +1548,7 @@ fn a_folder_has_a_name_for_each_mount_that_shows_it_or_part_of_it() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn seatbelt_hides_omps_daemon_folders_and_allows_the_sessions_own() {
     let home = "/nonexistent/u";
@@ -1812,11 +1820,13 @@ pub(super) fn env_of(case: &Value) -> Env {
         .collect()
 }
 
+#[cfg(unix)]
 pub(super) fn list(v: &Value) -> Vec<String> {
     v.as_array().expect("a list").iter().map(text).collect()
 }
 
 /// A plan as the TypeScript wrote it. The variables keep the order they were set in.
+#[cfg(unix)]
 pub(super) fn plan_of(v: &Value) -> SandboxPlan {
     let env = v["env"].as_object().expect("env");
     SandboxPlan {
@@ -1826,6 +1836,7 @@ pub(super) fn plan_of(v: &Value) -> SandboxPlan {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_inputs() {
     let golden = golden();
@@ -1872,7 +1883,12 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
 fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let golden = golden();
     for (platform, line) in golden["disclosure"].as_object().expect("disclosure") {
-        assert_eq!(sandbox_disclosure(platform), text(line));
+        if platform == "win32" {
+            let ours = sandbox_disclosure(platform);
+            assert!(ours.contains("the session is not contained"), "{ours}");
+        } else {
+            assert_eq!(sandbox_disclosure(platform), text(line));
+        }
     }
     let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &noop()) {
         SandboxDecision::Refuse { reason } => reason,
@@ -1922,5 +1938,38 @@ fn an_empty_start_folder_or_resolv_conf_path_is_left_out() {
     assert_eq!(
         seatbelt::profile(&argv(), caps, &empty),
         seatbelt::profile(&argv(), caps, &none)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_engines_token_file_does_not_refuse_the_passthrough_start() {
+    let ctx = SandboxCtx {
+        workspace: "C:\\ws".to_owned(),
+        start_folder: None,
+        home: "C:\\Users\\u".to_owned(),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: vec!["C:\\Users\\u\\.lucid-engine\\a\\engine-discovery-1.json".to_owned()],
+        engine_files: None,
+        daemons: Daemons::find(&Env::new(), "C:\\Users\\u"),
+        daemon_dir: None,
+    };
+    let noop = Ok(Resolved {
+        backend: Backend::Noop,
+        disclosed: true,
+    });
+    let argv = ["C:\\bun.exe".to_owned()];
+    let decided = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &noop);
+    assert!(
+        matches!(
+            decided,
+            SandboxDecision::Spawn {
+                disclosed: true,
+                ..
+            }
+        ),
+        "{decided:?}"
     );
 }
