@@ -530,7 +530,9 @@ fn a_name_windows_cannot_keep_leaves_the_published_skill_as_it_was_there() {
             assert_eq!((kept.content.as_str(), kept.version.as_str()), ("old", "1"));
             assert!(!dir.0.join("t/1/res").exists(), "{what}");
             // Listed, not probed: `con` in a path may answer for the console.
-            let skills = std::fs::read_dir(&dir.0).expect("root").count();
+            // The locks lie in `.omp` of the same folder here.
+            let skills = std::fs::read_dir(&dir.0).expect("root").flatten();
+            let skills = skills.filter(|e| e.file_name() != ".omp").count();
             assert_eq!(skills, 1, "{what}");
         } else {
             assert!(r.ok, "{what}");

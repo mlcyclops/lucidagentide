@@ -398,8 +398,11 @@ async fn the_reports_are_those_of_the_workspace_in_the_data_roots_settings() {
     let (addr, _keep) = door(&engine, "rust", reports).await;
     let (_, _, body) = ask(&addr, "GET", "/api/reports", Some(UI), None).await;
     let list: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+    // With the separators of the system, as the TypeScript gives it.
+    let rel = list["data"][0]["rel"].as_str().expect("a report");
     assert_eq!(
-        list["data"][0]["rel"], ".omp/loops/aaa-x.report.md",
+        Path::new(rel),
+        Path::new(".omp/loops/aaa-x.report.md"),
         "{body}"
     );
 }

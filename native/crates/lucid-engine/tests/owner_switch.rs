@@ -147,6 +147,7 @@ const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
+#[cfg(unix)]
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
     r#"{ "incidents": "rust", "usage": "rust", "knowledge": "rust" }"#;
 const ROUNDS: usize = 15;
@@ -654,6 +655,7 @@ process.stdin.once("data", () => { found.release(); console.log("released"); });
 
 /// A TypeScript engine behind another front door, which owns every group and waits for them: it says `owns` once it has
 /// them.
+#[cfg(unix)]
 const WAITING: &str = r#"
 const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
 const owners = await import(desktop + "/engine_owners.ts");
@@ -1528,6 +1530,7 @@ async fn get(front: &Front, target: &str) -> u16 {
     code
 }
 
+#[cfg(unix)]
 const COUNT: &str = "/api/code-activity?count=1";
 
 /// A `git` that takes `seconds`, and a session in a repository, so that a count of the code activity takes that long.
