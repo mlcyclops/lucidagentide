@@ -79,7 +79,7 @@ test("desktop path unchanged: without the unattended flag the engine is asked", 
   let hits = 0;
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { hits++; return Response.json({ ok: true, data: { allow: false, reason: "the user said no" } }); } });
   try {
-    const r = await gate(home(), { LUCID_WEB_READ_URL: `http://127.0.0.1:${srv.port}/api/agent/web-read?t=` }, `const target = "https://unlisted.example.ru/page"; const ctx = undefined;`);
+    const r = await gate(home(), { LUCID_INTERJECT_TARGET: "master", LUCID_WEB_READ_URL: `http://127.0.0.1:${srv.port}/api/agent/web-read?t=` }, `const target = "https://unlisted.example.ru/page"; const ctx = undefined;`);
     expect(hits).toBe(1);
     expect(r.out?.reason).toContain("the user said no");
   } finally { srv.stop(true); }
