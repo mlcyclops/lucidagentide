@@ -149,6 +149,18 @@ pub(crate) enum NextStart {
     Others,
 }
 
+/// How the last [`OwnerSwitch::settle`] ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LastSettle {
+    /// It failed, or none has run.
+    #[default]
+    Failed,
+    /// It failed because a request was at work.
+    AtWork,
+    /// The owners it settled are those that are served.
+    Done,
+}
+
 /// Which groups this program owns, and their locks.
 #[derive(Debug)]
 pub struct OwnerSwitch {
@@ -163,11 +175,10 @@ pub struct OwnerSwitch {
     worked: Option<OwnerTable>,
     /// Starts that failed with `goal`.
     failed: u8,
+    last_settle: LastSettle,
     /// What the user is told once the engine is up.
     news: Option<String>,
     guards: Guards,
-    /// The last [`Self::settle`] failed because a request was at work.
-    at_work: bool,
     /// [`Self::settle`] has put a wish off, which counts again once the engine is up.
     later: bool,
     /// An engine left behind by a killed front door did not end in time: it is not waited for again.
@@ -190,11 +201,11 @@ impl OwnerSwitch {
             builtin: OwnerTable::embedded(),
             worked: None,
             failed: 0,
+            last_settle: LastSettle::Failed,
             news: None,
             wanted,
             serving,
             guards: Guards::default(),
-            at_work: false,
             later: false,
             orphan_stays: false,
             folder: folder.to_owned(),
@@ -291,14 +302,25 @@ impl OwnerSwitch {
     }
 
     /// After a start that failed for `reason`. The second one in a row makes the last owners that worked the ones to
-    /// settle next, until there is a new wish, or those this program was built with when none have worked yet.
+    /// settle next, until there is a new wish, or those this program was built with when none have worked yet. When
+    /// there are no others to try and the start was settled with less than the goal, because a TypeScript engine was in
+    /// the way, it is tried once more.
     pub(crate) fn fall_back(&mut self, reason: &str) -> NextStart {
+        let last_settle = std::mem::take(&mut self.last_settle);
         // A request at work says nothing about the owners: the same ones are tried again.
-        if std::mem::take(&mut self.at_work) {
+        if last_settle == LastSettle::AtWork {
             return NextStart::Again;
         }
         let last = self.worked.as_ref().unwrap_or(&self.builtin).clone();
         if last.same_owners(&self.goal) {
+            // Another front door can have taken a shared group after this one gave `owner-switch` back, and the engine
+            // then ends because it finds it held. Settled anew, this program sees who has the groups now.
+            let less =
+                last_settle == LastSettle::Done && !self.serving.borrow().same_owners(&self.goal);
+            if less && self.failed == 0 {
+                self.failed = 1;
+                return NextStart::Again;
+            }
             return NextStart::Same;
         }
         self.failed += 1;
@@ -335,6 +357,7 @@ impl OwnerSwitch {
     /// an engine of this program has [worked](Self::worked) that does not stop it: the groups go to TypeScript, and the
     /// engine starts.
     pub(crate) async fn settle(&mut self, hold: &mut Option<Hold>) -> Result<OwnerTable, String> {
+        self.last_settle = LastSettle::Failed;
         let wish = {
             let wish = self.wanted.borrow_and_update();
             wish.has_changed().then(|| wish.clone())
@@ -358,7 +381,7 @@ impl OwnerSwitch {
         }
         let mut table = self.goal.clone();
         let held_up = self.hold_for(&table, hold).await;
-        held_up.inspect_err(|_| self.at_work = true)?;
+        held_up.inspect_err(|_| self.last_settle = LastSettle::AtWork)?;
         // Before anything is held that another front door waits for.
         let new = |g: &Group| to_lock(g) && !self.held.contains_key(g.name());
         if table.groups().any(new) {
@@ -412,12 +435,13 @@ impl OwnerSwitch {
         }
         // The first start can give the TypeScript engine more than was wished for.
         let held_up = self.hold_for(&table, hold).await;
-        held_up.inspect_err(|_| self.at_work = true)?;
+        held_up.inspect_err(|_| self.last_settle = LastSettle::AtWork)?;
         self.serving.send_replace(table.clone());
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
         self.held.retain(|name, _| mine(name));
         taken.retain(|name, _| mine(name));
         self.held.append(&mut taken);
+        self.last_settle = LastSettle::Done;
         Ok(table)
     }
 
@@ -757,8 +781,9 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
-    /// `usage` is this program's by the table it was built with, and a TypeScript engine is beside it: an engine that
-    /// does not start is not started again and again with other owners, which would be the same.
+    /// `usage` is this program's by the table it was built with, and a TypeScript engine is beside it. The start is
+    /// settled anew once, as another front door can have taken a shared group meanwhile. Then an engine that does not
+    /// start is not started again and again with other owners, which would be the same.
     #[tokio::test]
     async fn a_start_that_fails_beside_a_typescript_engine_is_given_up() {
         let folder = std::env::temp_dir().join(format!("lgu-{}", std::process::id()));
@@ -770,11 +795,17 @@ mod tests {
         let _other = group_lock(&folder, "alone-0", Duration::ZERO)
             .expect("a lock")
             .expect("free");
-        for start in 0..3 {
+        for (start, next) in [NextStart::Again, NextStart::Same, NextStart::Same]
+            .into_iter()
+            .enumerate()
+        {
             let settled = switch.settle(&mut None).await.expect("the program starts");
             assert_eq!(settled.owner_of("GET", "/u"), Owner::Typescript);
-            let next = switch.fall_back("it ended with exit status: 1");
-            assert_eq!(next, NextStart::Same, "{start}");
+            assert_eq!(
+                switch.fall_back("it ended with exit status: 1"),
+                next,
+                "{start}"
+            );
         }
         std::fs::remove_dir_all(&folder).expect("it is ours");
     }

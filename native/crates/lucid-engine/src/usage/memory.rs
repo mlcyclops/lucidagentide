@@ -357,7 +357,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn omp_is_asked_again_only_when_its_settings_changed() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = Folder::new();
         checkout(&dir);
         let bin = dir.0.join(".bun/bin");
@@ -367,8 +366,7 @@ mod tests {
             "#!/bin/sh\necho x >> '{}'\nprintf '{{\"compaction.enabled\":{{\"value\":true}},\"compaction.strategy\":{{\"value\":null}},\"compaction.thresholdPercent\":{{\"value\":80}}}}'\n",
             count.display()
         );
-        fs::write(bin.join("omp"), script).expect("written");
-        fs::set_permissions(bin.join("omp"), PermissionsExt::from_mode(0o755)).expect("executable");
+        crate::exec_file::executable(bin.join("omp"), script);
         let data = dir.0.join("data").to_string_lossy().into_owned();
         let home = dir.0.to_string_lossy().into_owned();
         let env = [

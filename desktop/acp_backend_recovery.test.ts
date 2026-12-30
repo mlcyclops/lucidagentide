@@ -267,6 +267,30 @@ describe("the model of a prompt sent while a fresh session still switches to it"
     }, 30_000);
   }
 
+  // The window stops waiting for the model list after a while, so a slow start is still under way when these come.
+  for (const at of ["initialize", "session/new"]) {
+    for (const [label, change] of [
+      ["a folder change", async () => {
+        const pid = Number(trace()[0]!.pid);
+        await backend.holdForFolderChange(async () => { expect(() => process.kill(pid, 0)).toThrow(); }); // it has ended
+      }],
+      ["a restart", async () => { backend.restart(); }],
+    ] as const) {
+      test(`${label} while omp starts (${at}): the next prompt goes to the new omp and is answered`, async () => {
+        setChosenModel("acme/chosen");
+        process.env.FAKE_MODEL_SWITCH_MS = "50";
+        void backend.getConfig().catch(() => {});
+        await until(() => trace().some((t) => t.method === at));
+        await change();
+        expect(await ask()).toBe("by acme/chosen");
+        const prompts = trace().filter((t) => t.method === "session/prompt");
+        expect(prompts.length).toBe(1);
+        expect(prompts[0]!.pid).not.toBe(trace()[0]!.pid);
+        setChosenModel("");
+      }, 30_000);
+    }
+  }
+
   test("the model list and a new agent name the user's model from the first answer on, and it stays the last used", async () => {
     setChosenModel("acme/chosen");
     process.env.FAKE_MODEL_SWITCH_MS = "1500";

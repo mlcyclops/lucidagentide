@@ -1,7 +1,8 @@
 # RustSec advisories for the Rust crates LUCID ships: the internet-facing Meet relay and Admin
 # Console (native/lucid-relay) and the lane holder bundled in every desktop build
-# (native/lucid-holder). Runs on a PR to master that changes a manifest or lock and carries the label
-# ci-batch, and by hand. Unlike the conformance job it needs no secret.
+# (native/lucid-holder). Runs weekly, so an advisory published against an unchanged pin (rustls, h2,
+# hyper, tungstenite, serde, ...) still turns a run red, and on a PR to master or staging/main that carries
+# the label ci-batch. Unlike the conformance job it needs no secret.
 #
 # cargo-audit is pinned by version and installed --locked from crates.io (cargo checks every
 # crate against the registry checksum). Any vulnerability, unsound or yanked crate fails the
@@ -14,7 +15,9 @@ on:
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    branches: [master]
+    branches: [master, staging/main]
+  schedule:
+    - cron: "0 7 * * 1"   # Mondays 07:00 UTC
   workflow_dispatch:
 
 permissions:
@@ -22,13 +25,13 @@ permissions:
 
 concurrency:
   group: lucid-relay-audit-${{ github.ref }}-${{ github.event.label.name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   audit:
     name: cargo audit (native/${{ matrix.crate }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
     strategy:
       fail-fast: false
       matrix:

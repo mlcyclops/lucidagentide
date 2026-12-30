@@ -5,6 +5,9 @@
 //! and the sandbox, `tests/omp_real.rs` the real omp.
 #![cfg(unix)]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -496,9 +499,8 @@ fn the_own_folder_is_not_in_the_workspace() {
 fn fake_bun(bench: &Bench, version: &str) -> String {
     let seen = text(&bench.0.join("bun-saw"));
     let code = format!("#!/bin/sh\nenv >> '{seen}'\n[ \"$1\" = --version ] && echo {version}\n");
-    let bun = bench.write(&format!("bun-{version}"), &code);
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&bun, mode).expect("chmod");
+    let bun = bench.0.join(format!("bun-{version}"));
+    exec_file::executable(&bun, &code);
     text(&bun)
 }
 

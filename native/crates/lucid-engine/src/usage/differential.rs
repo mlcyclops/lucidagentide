@@ -327,12 +327,10 @@ fn fake_omp(at: &Path, seen: &Path, value: &str) {
     let seen = seen.display();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let script = format!(
             "#!/bin/sh\necho \"$(pwd) [$BUN_OPTIONS]\" >> '{seen}'\nprintf '{{\"compaction.strategy\":{{\"value\":\"{value}\"}}}}'\n"
         );
-        fs::write(at, script).expect("written");
-        fs::set_permissions(at, PermissionsExt::from_mode(0o755)).expect("executable");
+        crate::exec_file::executable(at, script);
     }
     #[cfg(windows)]
     fs::write(
