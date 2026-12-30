@@ -33,6 +33,7 @@ pub mod process_view;
 pub mod processes;
 pub mod repo_root;
 pub mod run_ledger;
+pub mod scanner_sidecar;
 pub mod short_folder;
 pub mod step_text;
 pub mod synced_path;
