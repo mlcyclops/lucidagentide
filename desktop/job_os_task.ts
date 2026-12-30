@@ -29,6 +29,14 @@ export function externalWakeState(o: { enabled: boolean; managedOn: boolean; man
   return { enabled: true, allowExternalWake: true };
 }
 
+/** The wake state engine start reconciles OS tasks against, or undefined to leave every registered task as it is. A
+ *  key that cannot be read right now (a locked vault) is not "no OS key store": treating it so would disable every
+ *  task at this start, and nothing registers them again afterwards. Returns `wake()` once the key reads. */
+export function startupWake(readKey: () => unknown, wake: () => ExternalWakeState, onKeyError?: (e: unknown) => void): ExternalWakeState | undefined {
+  try { readKey(); } catch (e) { onKeyError?.(e); return undefined; }
+  return wake();
+}
+
 export interface OsTaskDeps {
   platform: Platform;
   policy: () => ExternalWakeState;
@@ -170,11 +178,12 @@ export function changeRefusal(job: ScheduledJob, owner: string | undefined): str
 }
 
 /** The reconcile of one install, bound to its `deps`: the policy and the owner in `deps` hold at every place the
- *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. `sync` leaves a task
+ *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. The start hands in
+ *  `wake` itself (startupWake): undefined there leaves registered tasks alone. `sync` leaves a task
  *  another install registered as it is when it is asked to register (a changed Agent's folder signs the job again): the
  *  task names only the job, so it stays right, and a refused registration here would remove it. */
-export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
+export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { wake?: ExternalWakeState; register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
   const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState =>
     action === "register" && job.osTask && changeRefusal(job, deps.owner) ? job.osTask : syncJobOsTask(job, action, deps);
-  return { sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { ...o, sync, wake: deps.policy(), owner: deps.owner }) };
+  return { sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { wake: "wake" in o ? o.wake : deps.policy(), register: o.register, ...("launcher" in o ? { launcher: o.launcher } : {}), sync, owner: deps.owner }) };
 }

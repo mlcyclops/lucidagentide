@@ -270,23 +270,15 @@ jobs:
       # version resource (CompanyName, what Explorer's Properties > Details and Add/Remove Programs show),
       # so the name a user sees on the UAC prompt, in the file's details and in the installed-programs
       # list is the same one: TECHLEAD 187 LLC.
+      # P-RELEASE.10 (ADR-0870): every other PE image the app ships (.exe, .dll, .node, .pyd) must carry a
+      # valid, timestamped signature, ours or its vendor's: Smart App Control blocks an unsigned image a
+      # signed exe loads, and an unsigned pi_natives.win32-x64.node kept the agent from starting. MXC must
+      # still be signed by Microsoft (#735).
       - name: Verify Authenticode signatures (Windows, Azure Artifact Signing)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
         working-directory: desktop
-        run: |
-          $files = @(Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.msi' }) + @(Get-ChildItem release/win-unpacked -File -Filter *.exe)
-          if ($files.Count -eq 0) { throw "no Windows artifacts found under desktop/release" }
-          $bad = 0
-          foreach ($f in $files) {
-            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
-            $subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '<none>' }
-            $company = if ($f.Extension -eq '.exe') { $f.VersionInfo.CompanyName } else { 'TECHLEAD 187 LLC' }
-            Write-Host "$($s.Status)  $subject  ts=$([bool]$s.TimeStamperCertificate)  company=$company  $($f.Name)"
-            if ($s.Status -ne 'Valid' -or $subject -notlike 'CN=TECHLEAD 187 LLC,*' -or -not $s.TimeStamperCertificate) { $bad++ }
-            if ($company -ne 'TECHLEAD 187 LLC') { $bad++ }
-          }
-          if ($bad -gt 0) { throw "$bad Windows artifact check(s) failed: every exe/msi must be validly signed and timestamped by TECHLEAD 187 LLC and name it as CompanyName" }
+        run: ./build/verify-win-signatures.ps1 -ReleaseDir release -InstallerExtensions .exe, .msi
 
       # Air-gap gate (ADR-0225): prove the PACKAGED app is self-contained — omp + the scanner's Python
       # resolve and RUN from bundled resources, so an air-gapped host works cold with no `bun add -g` /

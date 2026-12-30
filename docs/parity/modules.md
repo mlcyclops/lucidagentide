@@ -13,10 +13,10 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 |---|---|---|---|---|
 | `lucid-base` | 34 | 6109 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
-| `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
-| `lucid-policy` | 23 | 5051 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
+| `lucid-attach` | 8 | 1856 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
+| `lucid-policy` | 25 | 5359 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 25 | 3978 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 26 | 4064 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 20 | 5098 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
@@ -156,6 +156,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `fs_browse.ts` | 157 | 0 | 9 in fs_browse.test.ts | - | dev, scripts/demo_p_fs_1 |
 | `preview_activity.ts` | 39 | 0 | 6 in preview_activity.test.ts | - | acp_backend, scripts/demo_p_preview_6a |
 | `preview_inspect_relay.ts` | 65 | 0 | 6 in preview_inspect_relay.test.ts | - | dev, scripts/demo_p_preview_6b, scripts/demo_p_preview_6c |
+| `chat_link.ts` | 78 | 5 | 5 in chat_link.test.ts | preview_file, preview_resolve | dev, renderer/bridge |
 | `ooxml_text.ts` | 466 | 0 | 16 in ooxml_text.test.ts | - | attachments, kgw_groom_job |
 | `preview_pick.ts` | 422 | 0 | 23 in preview_pick.test.ts | - | preview_bridge, renderer/preview_pick_ui |
 | `image_edit.ts` | 474 | 0 | 29 in image_edit.test.ts | ../harness/creator/design/sniff | ask_lucid_images, dev |
@@ -175,9 +176,11 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `incident_store.ts` | 266 | 1 | none | incident_report | acp_backend, dev, engine_recovery, main, sandbox_grants |
 | `managed_config.ts` | 851 | 1 | 57 in managed_config.test.ts | attach_kinds, exe_path, renderer/mcp_catalog | acp_backend, audit_export, browser_relay_host, checker_model, compliance_report, controller/openapi, dev, egress_policy (+13) |
 | `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, scripts/demo_p_netwl_1 (+2) |
-| `local_file_target.ts` | 22 | 0 | 3 in egress_policy.test.ts | - | acp_backend, preview_file, preview_resolve, scripts/demo_p_egress_2 |
+| `local_file_target.ts` | 22 | 0 | 3 in egress_policy.test.ts | - | acp_backend, browser_permission, fleet_lanes, preview_file, preview_resolve, scripts/demo_p_egress_2 |
 | `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
-| `tool_approval.ts` | 135 | 1 | 13 in tool_approval.test.ts | exec_policy | acp_backend, fleet_lanes |
+| `command_words.ts` | 355 | 0 | none (policy_cases_more.test.ts) | - | controller/remote_policy, exec_policy |
+| `goal_dial.ts` | 37 | 0 | 3 in goal_dial.test.ts | - | acp_backend, exec_policy, renderer/app |
+| `browser_permission.ts` | 51 | 3 | none (tool_approval.test.ts) | egress_policy, local_file_target, lockdown_route | acp_backend, fleet_lanes |
 | `web_read_policy.ts` | 82 | 5 | 9 in web_read_policy.test.ts | ../harness/omp/web_targets, egress_policy, lockdown_route, managed_config, settings_store | dev, ../harness/omp/web_read_gate |
 | `sandbox_grants.ts` | 378 | 2 | 22 in sandbox_grants.test.ts | exe_path, incident_store, managed_config, sandbox_control | acp_backend, dev |
 | `creator_registry.ts` | 756 | 2 | 34 in creator_registry.test.ts | cui_policy | creator_dgx_avatar, creator_dgx_cad, creator_dgx_vision, creator_drift, creator_mailbox, creator_monitor, creator_probe, cui_policy (+2) |
@@ -223,7 +226,8 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `lane_review_model.ts` | 243 | 0 | 14 in lane_review_model.test.ts | - | lane_review |
 | `local_providers.ts` | 469 | 0 | 56 in local_providers.test.ts, local_providers_runtime.test.ts | - | dev, local_providers_runtime, model_endpoints, scripts/demo_p_local_1, scripts/demo_p_local_5, scripts/demo_p_local_6, settings_store, vault_env |
 | `market_config.ts` | 43 | 0 | 4 in market_config.test.ts | - | preload |
-| `model_pricing.ts` | 136 | 0 | 23 in model_pricing.test.ts | - | scripts/demo_p_model_8 |
+| `claude_releases.ts` | 95 | 0 | 9 in claude_releases.test.ts | - | model_pricing, renderer/app |
+| `model_pricing.ts` | 127 | 1 | 23 in model_pricing.test.ts | claude_releases | scripts/demo_p_model_8 |
 | `model_roles.ts` | 60 | 0 | 6 in model_roles.test.ts | - | acp_backend, scripts/demo_p_model_8 |
 | `engine_pf_smoke.ts` | 89 | 1 | 14 in engine_pf_smoke.test.ts | engine_launch, exe_path | scripts/demo_p_winboot_2c |
 | `local_providers_runtime.ts` | 140 | 1 | 10 in local_providers_runtime.test.ts | local_providers, network_whitelist | main, vault_env |
@@ -532,7 +536,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `acp_backend.ts` | harness/prompt/assembler.ts |
 | `acp.ts` | harness/omp/loaded_marks.ts |
 | `agent_buddy_service.ts` | harness/prompt/untrusted.ts |
-| `agent_run.ts` | harness/omp/web_read_gate.ts |
+| `agent_run.ts` | harness/omp/call_gate.ts |
 | `agent_talk_service.ts` | harness/prompt/untrusted.ts |
 | `ailoc_log.ts` | @oh-my-pi |
 | `ask_lucid_service.ts` | gate decision: withholds a block the injected scan blocked |
@@ -602,6 +606,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/azure_entra_extension.ts` | harness/omp/azure_entra_extension.ts |
 | `harness/omp/azure_entra.ts` | harness/omp/azure_entra.ts |
 | `harness/omp/browser_extension.ts` | harness/omp/browser_extension.ts |
+| `harness/omp/call_gate.ts` | harness/omp/call_gate.ts |
 | `harness/omp/checkin_extension.ts` | harness/omp/checkin_extension.ts |
 | `harness/omp/codegraph_extension.ts` | harness/omp/codegraph_extension.ts |
 | `harness/omp/commit_gate_extension.ts` | harness/omp/commit_gate_extension.ts |
@@ -609,6 +614,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/design_extension.ts` | harness/omp/design_extension.ts |
 | `harness/omp/dotenv_read.ts` | harness/omp/dotenv_read.ts |
 | `harness/omp/drift_extension.ts` | harness/omp/drift_extension.ts |
+| `harness/omp/engine_answer.ts` | harness/omp/engine_answer.ts |
 | `harness/omp/engine_channel.ts` | harness/omp/engine_channel.ts |
 | `harness/omp/engine_endpoint.ts` | harness/omp/engine_endpoint.ts |
 | `harness/omp/fleet_extension.ts` | harness/omp/fleet_extension.ts |
@@ -713,6 +719,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `skills_log.ts` | @oh-my-pi |
 | `skills_registry.ts` | harness/security/gate.ts |
 | `skills_scan_log.ts` | gate decision: stores scan verdicts as trust labels |
+| `tool_approval.ts` | harness/omp/web_targets.ts |
 | `trainer_session.ts` | @oh-my-pi |
 | `trivia_seed.ts` | harness/security/gate.ts |
 | `turn_recovery.ts` | @oh-my-pi |

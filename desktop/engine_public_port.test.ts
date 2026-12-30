@@ -164,7 +164,7 @@ const loopbackPorts = (text: string): number[] => [...text.matchAll(/(?:127\.0\.
 function expectEverythingNames(h: Home, port: number): void {
   const env = agentEnv(h);
   const urls = Object.entries(env).filter(([k, v]) => k.startsWith("LUCID_") && v.startsWith("http://127.0.0.1:"));
-  expect(urls.length).toBe(33); // 32 on staging plus LUCID_WEB_READ_URL (P-EGRESS.3, from master)
+  expect(urls.length).toBe(34); // 32 on staging plus LUCID_WEB_READ_URL (P-EGRESS.3) and LUCID_TOOL_APPROVAL_URL (P-AUTO.FULL2), from master
   expect(urls.filter(([, v]) => new URL(v).port !== String(port))).toEqual([]);
   expect(env.LUCID_DEV_URL).toBe(`http://127.0.0.1:${port}`);
   expect(env.LUCID_SECRET_REQUEST_URL).toBe(`http://127.0.0.1:${port}/api/secret/request`);
