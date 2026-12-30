@@ -76,15 +76,25 @@ impl Spool {
         found
     }
 
-    /// A file handle at `from` and how many kept bytes follow it right now. The handle keeps reading the same bytes
-    /// even if a trim swaps the file afterwards, so a caller may stream it without holding any lock.
-    pub fn reader(&self, from: u64) -> io::Result<(File, u64)> {
+    /// A file handle at `from` and how many kept bytes follow it right now.
+    fn reader(&self, from: u64) -> io::Result<(File, u64)> {
         if from < self.base || from > self.end {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "offset not kept"));
         }
         let mut r = File::open(&self.path)?;
         r.seek(SeekFrom::Start(from - self.base))?;
         Ok((r, self.end - from))
+    }
+
+    /// The kept bytes from `from` on, at most `max` of them. The file is closed again when this returns.
+    pub fn read_some(&self, from: u64, max: usize) -> io::Result<Vec<u8>> {
+        let (r, left) = self.reader(from)?;
+        let want = left.min(max as u64);
+        let mut out = Vec::with_capacity(want as usize);
+        if r.take(want).read_to_end(&mut out)? as u64 != want {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(out)
     }
 
     /// Hand `each` the kept bytes from `from` to the end, in chunks. `from` must lie in `base..=end`.

@@ -11,12 +11,13 @@
 //   - a wrong token, or an offset the holder no longer keeps, is refused;
 //   - the token never crosses the endpoint: whoever answers on it must prove it holds the token before anything of
 //     the user's is sent, and the holder answers only a client that proved itself the same way;
-//   - a client that falls behind is cut off and comes back from its offset; a closed link still delivers a KILL;
+//   - a client that falls behind keeps its connection and gets every byte; one that needs bytes the holder dropped is
+//     cut off and comes back; a closed link still delivers a KILL;
 //   - a holder that is alive but does not answer is never started over; a kill reaches only the recorded process.
 
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -277,33 +278,61 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     await h.link.kill();
   }, TIMEOUT);
 
-  test("a client that falls behind is cut off on both halves and comes back from its offset with every byte", async () => {
+  /** An agent that writes `mib` MiB in lines of `line` MiB once the client is attached (output from before would be
+   *  the replay, which no queue counts), and says so on stderr when it is through. Each line begins with its number.
+   *  Returns then. The link is not resumed yet: its frames wait in the socket, so the holder's queue for it is full. */
+  async function writer(mib: number, line: number, then: string) {
     const pool = holderFolder();
-    const total = 24 * 1024 * 1024;
-    // 24 MiB of output at once, three times the most the holder queues for one client. The agent writes only once
-    // the go file exists, which is after launch() returned with the client attached: output that reached the spool
-    // before the attach would be streamed as the replay snapshot, which no queue counts, so nothing would be cut.
     const go = join(temp("go"), "go");
-    const script =
-      "const fs = require('node:fs'); const t = setInterval(() => { if (!fs.existsSync(process.env.LUCID_TEST_GO)) return; clearInterval(t); " +
-      "const b = Buffer.alloc(1 << 20, 120); for (let i = 0; i < 24; i++) process.stdout.write(b); setInterval(() => {}, 1000); }, 20);";
+    const script = `const fs = require('node:fs'); const t = setInterval(async () => { if (!fs.existsSync(process.env.LUCID_TEST_GO)) return; clearInterval(t);
+      const put = (b) => new Promise((done) => process.stdout.write(b, done));
+      for (let i = 0; i < ${mib / line}; i++) { const b = Buffer.alloc(${line} << 20, 120); b.write(String(i) + ' '); b[b.length - 1] = 10; await put(b); }
+      process.stderr.write('all written'); fs.writeFileSync(process.env.LUCID_TEST_GO + '.done', ''); ${then} }, 20);`;
     const h = await pool.launch("lane-0f0e0d0c", "bun", ["-e", script], temp("ws"), { ...process.env, LUCID_TEST_GO: go });
     writeFileSync(go, "");
-    const spool = join(pool.dir, `${h.holderId}.spool`);
-    // The link is not resumed yet: its frames wait in the socket, so the holder's queue for it fills.
-    await until(() => statSync(spool, { throwIfNoEntry: false })?.size === total, "the agent's output to reach the spool", 1200);
+    await until(() => existsSync(`${go}.done`), "the agent to have written everything", 1200);
+    return h;
+  }
+  const MIB = 1024 * 1024;
+
+  test("a client that falls behind keeps its connection and gets every byte, also of messages over the queue's size", async () => {
+    // 48 MiB in lines of 12 MiB: the holder queues at most 8 MiB for one client. With a cut, a client came back from
+    // its last handled line, was cut again inside the same line, and gave the agent up.
+    const h = await writer(48, 12, "setTimeout(() => process.exit(7), 200);");
+    const lines: string[] = [], order: string[] = [];
+    let at = 0, code: number | null = null, closed = false;
+    h.link.onStdout = (chunk) => {
+      for (let i = 0; i < chunk.length; i++) {
+        if (at % (12 * MIB) === 0) lines.push(chunk.subarray(i, i + 1).toString());
+        const next = Math.min(chunk.length - i, 12 * MIB - (at % (12 * MIB)));
+        at += next; i += next - 1;
+      }
+    };
+    h.link.onStderr = (d) => { order.push(`${d} at ${at / MIB}`); };
+    h.link.onExit = (c) => { code = c; order.push(`exit at ${at / MIB}`); };
+    h.link.onClose = () => { closed = true; };
+    h.link.resume();
+    await until(() => code !== null || closed, "the agent's exit", 1200);
+    expect({ closed, code, at: at / MIB, lines, order }).toEqual({ closed: false, code: 7, at: 48, lines: ["0", "1", "2", "3"], order: ["all written at 48", "exit at 48"] });
+    h.link.detach();
+    await until(() => !alive(h.pid), "the holder to end once its client saw the exit");
+  }, TIMEOUT);
+
+  test("a client that needs bytes the cap dropped is cut off, and the next connection is told how many are gone", async () => {
+    // The spool keeps at most 128 MiB: past that its older half goes.
+    const h = await writer(144, 1, "setInterval(() => {}, 1000);");
     const closed = Promise.withResolvers<void>();
     h.link.onClose = () => closed.resolve();
     h.link.resume();
-    // Before the fix only the queue was dropped: the connection stayed open and this client waited forever.
     expect(await Promise.race([closed.promise.then(() => true), Bun.sleep(20_000).then(() => false)])).toBe(true);
-    expect(h.link.offset).toBeLessThan(total);
+    expect(h.link.offset).toBeLessThan(64 * MIB);
     const again = await h.link.reconnect(h.link.offset);
-    let more = 0;
-    again.onStdout = (chunk) => { more += chunk.length; };
+    expect(again.hello.dropped).toBeGreaterThan(0);
+    let err = "";
+    again.onStderr = (d) => { err += d; };
     again.resume();
-    await until(() => h.link.offset + more >= total, "the rest of the output to replay", 1200);
-    expect(h.link.offset + more).toBe(total);
+    await until(() => again.offset === 144 * MIB && err.includes("all written"), "the rest of the output to replay", 1200);
+    expect(err).toContain("were dropped");
     expect(await again.kill()).toBe(true);
   }, TIMEOUT);
 
