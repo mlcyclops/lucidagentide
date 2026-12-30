@@ -327,6 +327,14 @@ mod tests {
             OwnerTable::embedded().owner_of("GET", "/api/usage"),
             Owner::Rust
         );
+        assert_eq!(
+            OwnerTable::embedded().owner_of("GET", "/api/whisper/status"),
+            Owner::Rust
+        );
+        assert_eq!(
+            OwnerTable::embedded().owner_of("GET", "/api/reports"),
+            Owner::Rust
+        );
     }
 
     #[test]

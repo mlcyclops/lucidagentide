@@ -38,6 +38,8 @@ use crate::signals::Ended;
 use crate::start_folder::{is_js_space, lucid_start, resolve};
 
 mod live;
+#[cfg(test)]
+mod refusals;
 
 pub use live::start_here;
 
@@ -602,5 +604,7 @@ pub fn run_argv(argv: &[String], env: Env, host: &Host<'_>, err: &mut dyn Write)
     }
 }
 
+// Their omp, paths and sandbox are those of Linux and macOS.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;

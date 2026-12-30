@@ -4,8 +4,8 @@ The Rust version of Lucid Agent. It is a preview, without an update function, an
 
 Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
-           ./install.sh --remove takes both away. You can also start ./lucid-app right here. If you move the
-           installed folder, the menu entry points to nothing: run install.sh again instead.
+           ./install.sh --remove takes them away. You can also start ./lucid-app right here. If you move the
+           installed folder, the menu entry and the link point to nothing: run install.sh again instead.
            It needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) and what a desktop has: on Debian
            and Ubuntu libxkbcommon-x11-0, libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
            Install bubblewrap for the sandbox: without it the commands of the agent run without one.
@@ -22,16 +22,30 @@ Install
            Preparing the sandbox (the step Windows asks your consent for) keeps one copy of its helper and one
            start task per PC, shared with an installed Lucid Agent: done here, it replaces those of the other.
 
+The lucid command in a terminal
+  Linux    lucid, when install.sh made the link ~/.local/bin/lucid (it does when there is no lucid yet). Else
+           ~/.local/opt/lucid-agent-rust/resources/repo/bin/lucid, or resources/repo/bin/lucid in the unpacked folder.
+  macOS    "/Applications/Lucid Agent (Rust).app/Contents/Resources/repo/bin/lucid", after the app was opened once
+           as above.
+  Windows  lucid.exe, in the folder resources\repo\bin of the unpacked folder. Do not put that folder on
+           PATH: a lucid started with it there starts no session yet. Its sessions are not contained by a sandbox.
+  lucid here uses the Bun, omp and Python of this package; LUCID_BUN_BIN, LUCID_OMP_BIN and SCANNER_PYTHON
+  are ignored.
+  lucid --help lists what it does; herd, kb, agent-firewall and browser-relay are not in this package yet.
+  lucid check says whether a session can start.
+  Beside an installed Lucid Agent, open the app once first: until then lucid starts no session or job.
+
 Not in this preview
-  The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
-  while the app is closed. A job armed here runs while the app is open.
+  The editor extensions, the browser relay for Chrome, and jobs that run while the app is closed. A job armed here
+  runs while the app is open.
 
 Disk space
   The folder takes 550 to 620 MB, by system. At its first start the app copies the engine into its data folder, about
   450 MB more, so that agents go on while the app is replaced. install.sh --remove deletes that copy too.
 
 Beside an installed Lucid Agent
-  Both can be open at the same time. This app is an instance of its own, with its own data folder:
+  Quit the installed Lucid Agent for the first start of this app: it copies your data then. Afterwards both can be
+  open at the same time. This app is an instance of its own, with its own data folder:
     Linux    ~/.config/LucidAgentIDE-5329
     macOS    ~/Library/Application Support/LucidAgentIDE-5329
     Windows  %APPDATA%\LucidAgentIDE-5329
@@ -47,11 +61,16 @@ Beside an installed Lucid Agent
     cp ~/.omp/lucid-preview-backup-<date>/lucid-scheduled-jobs.json ~/.omp/lucid-scheduled-jobs.json
   On Windows ~ is %USERPROFILE% and the command is copy. A file that was not there has no copy.
 
-  You find again what lies in ~/.omp: your sessions, settings, model list, and the sign-ins of the agent.
-  You do not find again what lies in the data folder of the other app: security findings and usage figures,
-  incidents, installed add-ons and their data, Fleet boards and held agents, paired devices, folders you
-  allowed for the sandbox, Creator projects, and the window's own settings. Nothing of it is changed or lost.
+  Both apps use what lies in ~/.omp: your sessions, your model list and the sign-ins of the agent.
+  At its first start this app copies the rest from the data folder of the other app: settings, security findings
+  and usage figures, incidents, installed add-ons and their data, Fleet boards, paired devices, folders you allowed
+  for the sandbox, and Creator projects. The other app's folder is only read. From then on each app keeps its own:
+  what you change in one does not show in the other.
+  Not copied: the window's own settings, such as theme and layout, and agents the other app still holds.
+  A data folder that an earlier preview has used gets no copy. To get one, quit both apps, rename that folder, and
+  start this app again.
 
 Licence
   LICENSE.txt is the licence of Lucid Agent. The folder licenses has the notices of everything others made; packages
-  under node_modules have theirs beside them.
+  under node_modules have theirs beside them. The MP3 and WAV reader, symphonia, is under the Mozilla Public License 2.0;
+  its source, unchanged, is at https://crates.io/crates/symphonia.

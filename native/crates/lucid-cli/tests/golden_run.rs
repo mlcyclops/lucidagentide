@@ -23,6 +23,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use lucid_cli::cli::{Mode, mode};
 use lucid_cli::policy::{EngineKind, cli_master_session};
@@ -63,7 +64,11 @@ struct World {
 impl World {
     /// A fresh world for `name`, with the repo and the workspace as the stubs of its case lay them out.
     fn new(name: &str, stubs: &Stubs) -> Self {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("golden-run-{name}"));
+        // Two tests may be at one case at a time, as threads or as processes.
+        static WORLDS: AtomicU32 = AtomicU32::new(0);
+        let (pid, n) = (std::process::id(), WORLDS.fetch_add(1, Ordering::Relaxed));
+        let root =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("golden-run-{name}-{pid}-{n}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("world folder");
         let root = root.canonicalize().expect("world folder");

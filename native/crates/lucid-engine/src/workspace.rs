@@ -8,7 +8,6 @@
 //! read the file's `.bak`, and without one the read is refused. Nor is the file copied out of `~/.omp` here
 //! (`migrateLegacySettings`), which the app and the TypeScript engine do when they start.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,11 +16,11 @@ use lucid_policy::incident_store::engine_data_root;
 use lucid_settings::FileError;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
-use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_workspace::agent_folder::real_path;
 use serde_json::Value;
 
 use crate::log::log;
+use crate::settings_link::NoVault;
 
 /// The variable that names the settings file.
 const SETTINGS_FILE: &str = "LUCID_GUI_SETTINGS_FILE";
@@ -135,30 +134,9 @@ impl Workspace {
             empty => {
                 let note =
                     Arc::new(|line: &str| log(format_args!("workspace: the settings: {line}")));
-                empty.insert(Reader::open(&self.settings, Arc::new(NoSecrets), note)?)
+                empty.insert(Reader::open(&self.settings, Arc::new(NoVault), note)?)
             }
         };
         reader.load()
-    }
-}
-
-/// The workspace is no secret: the settings are read without the vault.
-struct NoSecrets;
-
-impl Vault for NoSecrets {
-    fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
-        Ok(BTreeMap::new())
-    }
-
-    fn write(&self, _: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
-    }
-
-    fn update(&self, _: &mut VaultChange<'_>) -> Result<(), VaultError> {
-        Err(VaultError(
-            "this program only reads the settings".to_owned(),
-        ))
     }
 }

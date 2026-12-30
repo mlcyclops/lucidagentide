@@ -909,13 +909,14 @@ fn a_group_somebody_holds_alone_is_not_shared() {
 /// not take for another sharer.
 #[test]
 fn a_typescript_reader_is_not_taken_for_a_sharer() {
-    // The lock that stays: a transaction that has read.
+    // The lock that stays: a transaction that has read. The database stays referred to until the end: garbage
+    // collection closes one that is not, and the lock with it.
     const SCRIPT: &str = "const bun = !!process.versions.bun; \
         const m = await import(bun ? 'bun:sqlite' : 'node:sqlite'); \
         const db = new (bun ? m.Database : m.DatabaseSync)(process.env.FILE); \
         db.exec('BEGIN; SELECT count(*) FROM sqlite_schema'); \
         console.log('reading'); \
-        process.stdin.once('data', () => process.exit(0));";
+        process.stdin.once('data', () => { db.close(); process.exit(0); });";
     for &r in &RUNTIMES[1..] {
         let dir = Dir::new();
         std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
@@ -1167,6 +1168,32 @@ fn a_foreign_folder_is_an_error() {
     if !dir.0.join(APP_LOCK).exists() {
         assert!(got.is_err(), "{got:?}");
     }
+}
+
+/// `group_lock_no_link` takes the lock in a plain folder and opens nothing behind a link.
+#[cfg(unix)]
+#[test]
+fn a_lock_path_that_is_a_link_is_not_followed() {
+    use lucid_base::common_lock::group_lock_no_link;
+    use std::os::unix::fs::symlink;
+    let dir = Dir::new();
+    let locks = dir.0.join("locks");
+    let target = dir.0.join("target");
+    std::fs::create_dir(&target).expect("folder");
+    let refused = || {
+        let e = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect_err("a link");
+        assert_eq!(e.to_string(), "the lock path is a link");
+        assert_eq!(std::fs::read_dir(&target).expect("list").count(), 0);
+    };
+    symlink(&target, &locks).expect("link");
+    refused();
+    std::fs::remove_file(&locks).expect("removed");
+    std::fs::create_dir(&locks).expect("folder");
+    symlink(target.join("made"), locks.join("x.lock")).expect("link");
+    refused();
+    std::fs::remove_file(locks.join("x.lock")).expect("removed");
+    let lock = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect("lock");
+    assert!(lock.is_some(), "free");
 }
 
 /// Waiting ends at the limit even when the lock never comes free.
