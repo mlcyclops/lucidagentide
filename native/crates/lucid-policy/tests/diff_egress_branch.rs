@@ -303,8 +303,6 @@ const USER_LIST: Option<&str> =
     Some(r#"{"allowHosts":["allowed.example","in.test"],"alwaysAskHosts":["pinned.example"]}"#);
 /// The policy with `allowedHosts: ["*.example", "PyPI.org", "10.0.0.0/8", "::1", "x.io"]`.
 const ORG_ALLOWS: usize = 4;
-/// The policy with `deniedHosts: ["*.example", "example.org"]`.
-const ORG_DENIES: usize = 5;
 
 /// One case of each rule where the TypeScript allows and this side refuses. Most are entries that name the target only
 /// when read loosely: the TypeScript does that since ADR-0843, and `tools_gate_allows` keeps this side from it.
