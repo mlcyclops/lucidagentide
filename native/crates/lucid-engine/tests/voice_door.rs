@@ -670,7 +670,7 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
         front.ask("GET", "/api/whisper/status", "").await["data"]["running"],
         json!(false)
     );
-    assert!(model.exists());
+    assert!(Path::new(&model).exists());
 }
 
 #[tokio::test]
