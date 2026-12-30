@@ -7,13 +7,16 @@
 
 use serde_json::Value;
 
-use super::daemon::{Cover, Daemons};
+#[cfg(unix)]
+use super::daemon::Cover;
+use super::daemon::Daemons;
 #[cfg(unix)]
 use super::lookup::{Asker, out_of_reach, search, system_program};
 use super::*;
 use crate::repo::Env;
 
 /// An absolute path with nothing there, for a home folder or workspace that does not matter.
+#[cfg(unix)]
 const NOWHERE: &str = "/nonexistent";
 
 const CONTAINER_LOCAL: ProfileCaps = ProfileCaps {
@@ -1118,6 +1121,7 @@ fn the_start_folder_is_read_only_after_the_home_and_the_workspace_and_the_progra
 // -- omp's daemon folders (harness/runs/sandbox_omp_daemon.test.ts) --
 
 /// The run folders of omp's root `root`.
+#[cfg(unix)]
 fn run_folders(root: &str) -> Vec<String> {
     ["daemon", "daemons", "collab-hosts"]
         .map(|name| format!("{root}/run/{name}"))
