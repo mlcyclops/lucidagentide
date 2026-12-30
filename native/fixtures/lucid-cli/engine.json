@@ -163,6 +163,48 @@
       "engineRoot": "/d"
     },
     {
+      "env": {},
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.config/LucidAgentIDE-5329",
+        "/home/u/.config/LucidAgentIDE-5329/old-data-copied"
+      ],
+      "names": [
+        "lucidagentide-desktop",
+        "LucidAgentIDE-5329",
+        "LucidAgentIDE-old"
+      ],
+      "root": "/home/u/.config/LucidAgentIDE-5329",
+      "dirs": [
+        "/home/u/.config/LucidAgentIDE-5329",
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/home/u/.config/LucidAgentIDE-5329"
+    },
+    {
+      "env": {},
+      "platform": "darwin",
+      "home": "/Users/u",
+      "present": [
+        "/Users/u/Library/Application Support/lucidagentide-desktop",
+        "/Users/u/Library/Application Support/LucidAgentIDE-5329"
+      ],
+      "names": [
+        "lucidagentide-desktop",
+        "LucidAgentIDE-5329"
+      ],
+      "root": "/Users/u/Library/Application Support/lucidagentide-desktop",
+      "dirs": [
+        "/Users/u/Library/Application Support/lucidagentide-desktop",
+        "/Users/u/Library/Application Support/LucidAgentIDE-5329",
+        "/Users/u/.omp"
+      ],
+      "engineRoot": "/Users/u/Library/Application Support/lucidagentide-desktop"
+    },
+    {
       "env": {
         "LUCID_DATA_ROOT": "/home/u/.omp/"
       },

@@ -44,7 +44,7 @@ async function localRule(): Promise<typeof import("../../desktop/web_read_policy
   // security gate from loading.
   const { webReadRule } = await import("../../desktop/web_read_policy.ts");
   const { setSettingsDataRoot } = await import("../../desktop/settings_store.ts");
-  const { herdDataRoot } = await import("../launcher/herd_cli.ts");
+  const { herdDataRoot } = await import("../launcher/data_root.ts");
   // ADR-0837: the app keeps the settings (the CUI lockdown is one) in its data root, which an editor or a terminal does
   // not name. Where the app has not moved them yet, they are still in ~/.omp.
   const root = herdDataRoot(process.env);

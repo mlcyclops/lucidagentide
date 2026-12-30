@@ -43,6 +43,10 @@ struct Program {
     child: Child,
     addr: SocketAddr,
     /// Standard input, once the start line is written.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "the tests that write to it need Unix")
+    )]
     input: Arc<Mutex<Option<ChildStdin>>>,
     out: Text,
     log: Text,
@@ -64,6 +68,7 @@ impl Program {
     }
 
     /// One the app starts, with `args` before the engine's folder.
+    #[cfg(unix)]
     fn start_told_with(data: &Path, line: &str, env: &[(&str, &str)], args: &[&str]) -> Self {
         let watch = repo().join("desktop");
         let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
@@ -160,6 +165,7 @@ impl Program {
     }
 
     /// One more line on its standard input.
+    #[cfg(unix)]
     async fn tell(&self, line: &str) {
         let mut input = self.input.lock().await;
         let pipe = input.as_mut().expect("the start line is written");
@@ -1160,6 +1166,7 @@ fn stand_in_server(data: &Path, ends: Duration) -> PathBuf {
 }
 
 /// `POST /api/whisper/start` with the token of [`LINE`]: the status and the body.
+#[cfg(unix)]
 async fn start_whisper(program: &Program) -> (u16, Vec<u8>) {
     let mut client = connect_when_up(program.addr).await;
     let (code, _, body) = soon(
@@ -1238,6 +1245,7 @@ async fn the_whisper_server_it_started_ends_with_it() {
 
 /// Before the stand-in engine: it answers whether it is busy, so that a group can change its owner, and writes down
 /// whether the whisper-server of the last start still runs.
+#[cfg(unix)]
 const AT_START: &str = r#"
 {
   const fs = require("node:fs");

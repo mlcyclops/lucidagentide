@@ -842,3 +842,27 @@ fn char_whisper_manager_a_spawned_server_names_this_engine_and_is_not_left() {
     assert!(!lucid_media::whisper_manager::left_whisper_servers().contains(&proc.pid));
     (proc.kill)();
 }
+
+/// The system closes the handles of a program that is killed, and the server goes with the last one.
+#[cfg(windows)]
+#[test]
+fn a_server_ends_when_nothing_of_the_program_that_started_it_is_left() {
+    let ping = ["-n", "60", "127.0.0.1"].map(String::from);
+    let proc = spawn_whisper_server("ping.exe", &ping);
+    let pid = proc.pid.to_string();
+    let runs = || {
+        let filter = format!("PID eq {pid}");
+        let out = std::process::Command::new("tasklist.exe")
+            .args(["/NH", "/FI", &filter])
+            .output()
+            .expect("tasklist");
+        String::from_utf8_lossy(&out.stdout).contains(&pid)
+    };
+    assert!(runs(), "it started");
+    drop(proc);
+    let began = std::time::Instant::now();
+    while runs() {
+        assert!(began.elapsed().as_secs() < 20, "it runs on");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

@@ -155,13 +155,8 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
         cmd.env("LD_LIBRARY_PATH", lib_path);
         cmd.env(STARTED_BY, std::process::id().to_string());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW (Node windowsHide)
-    }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    let (mut child, job) = match spawn_held(&mut cmd) {
+        Ok(started) => started,
         Err(e) => {
             let reason = format!(
                 "Could not start whisper-server: {}",
@@ -174,9 +169,6 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             };
         }
     };
-    // Its port and its model would stay taken after an engine that was killed. Refused: the server runs all the same.
-    #[cfg(windows)]
-    let _ = lucid_base::owned_child::end_with_this_program(&child);
     let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
     if let Some(mut pipe) = child.stderr.take() {
@@ -204,6 +196,7 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
     let pid = child.id();
     let native = Arc::new(Mutex::new(Native {
         child,
+        _job: job,
         exit: None,
         stderr_done: done_rx,
     }));
@@ -250,9 +243,39 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
 const STDERR_KEEP_UNITS: usize = 2000;
 const STDERR_KEEP_BYTES: usize = 8192;
 
+/// What ends the server when this program ends, in any way: its port and its model would stay taken otherwise.
+#[cfg(windows)]
+type Held = lucid_base::owned_child::KillJob;
+/// Nothing does: `left_whisper_servers` finds it on Linux.
+#[cfg(not(windows))]
+type Held = ();
+
+/// Without a console window (Node `windowsHide`).
+#[cfg(windows)]
+fn spawn_held(cmd: &mut Command) -> std::io::Result<(Child, Held)> {
+    use lucid_base::owned_child::{SUSPENDED, hold_until_closed};
+    use std::os::windows::{io::AsHandle as _, process::CommandExt as _};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut child = cmd.creation_flags(CREATE_NO_WINDOW | SUSPENDED).spawn()?;
+    match hold_until_closed(child.as_handle(), child.id()) {
+        Ok(job) => Ok((child, job)),
+        Err(e) => {
+            let _ = child.kill();
+            Err(e)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_held(cmd: &mut Command) -> std::io::Result<(Child, Held)> {
+    cmd.spawn().map(|child| (child, ()))
+}
+
 /// A spawned native child plus its first observed exit reason.
 struct Native {
     child: Child,
+    /// Ends the server with this program.
+    _job: Held,
     exit: Option<String>,
     stderr_done: Receiver<()>,
 }

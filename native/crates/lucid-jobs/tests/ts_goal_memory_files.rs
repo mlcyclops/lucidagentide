@@ -633,9 +633,11 @@ mod junctions {
     use std::os::windows::fs::symlink_file;
 
     fn junction(link: &Path, target: &Path) {
+        // `mklink` reads `/` as the start of a switch.
+        let native = |p: &Path| p.components().collect::<PathBuf>();
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .args([link, target])
+            .args([native(link), native(target)])
             .output()
             .expect("cmd");
         assert!(made.status.success(), "{made:?}");

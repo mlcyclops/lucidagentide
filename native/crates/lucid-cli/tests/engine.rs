@@ -729,7 +729,7 @@ fn no_reply_is_taken_that_the_typescript_refuses() {
 fn no_engine_is_rooted_where_the_typescript_roots_none() {
     let golden = golden();
     let cases = list(&golden, "roots");
-    assert_eq!(cases.len(), 18, "the cases of the exporter");
+    assert_eq!(cases.len(), 20, "the cases of the exporter");
     let (mut looser, mut stricter) = (Vec::new(), Vec::new());
     for case in cases {
         let vars = text_map(&case["env"]);
