@@ -16,10 +16,14 @@ use std::process::Command;
 
 use lucid_base::repo_root::join_path;
 
-use crate::repo::{Env, launcher_bun, process_env, repo_root};
+use crate::repo::{Env, is_rust_package, launcher_bun, process_env, repo_root};
 
 /// The exit code when the child cannot be started.
 pub const CANNOT_START: i32 = 127;
+
+/// Why a package of the Rust app runs none of these modes: it holds no TypeScript launcher.
+const NOT_IN_PACKAGE: &str =
+    "`herd`, `kb`, `agent-firewall` and `browser-relay` are not in this package of LUCID yet";
 
 /// Bun's flags for a LUCID script that starts in the user's folder.
 pub fn bun_flags(repo: &str) -> [String; 3] {
@@ -65,7 +69,13 @@ pub fn command(env: &Env, repo: &str) -> Result<Vec<String>, String> {
 /// Run the TypeScript launcher with `argv` and return its exit code: 1 with a line on `err` when nothing
 /// can be started, [`CANNOT_START`] when Bun does not start, 128 plus the signal when a signal ended it.
 pub fn run(argv: &[OsString], err: &mut dyn Write) -> i32 {
-    let head = match repo_root().and_then(|repo| command(&process_env(), repo)) {
+    let found = repo_root().and_then(|repo| {
+        if is_rust_package(repo) {
+            return Err(NOT_IN_PACKAGE.to_owned());
+        }
+        command(&process_env(), repo)
+    });
+    let head = match found {
         Ok(head) => head,
         Err(why) => return refuse(err, &format!("lucid: {why}.\n"), 1),
     };

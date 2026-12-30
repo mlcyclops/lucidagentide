@@ -133,7 +133,7 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
 }
 
 /// What keeps an installed app, which runs beside an installed LUCID, to its own data folder `data` and `~/.omp`:
-/// - `LUCID_JOB_TASK_OWNER`: one of several installs on the job list and without a `lucid` launcher, so it registers no
+/// - `LUCID_JOB_TASK_OWNER`: one of several installs on the job list, so it registers no
 ///   system task and no browser relay host and changes none of another install (`desktop/job_os_task.ts`,
 ///   `desktop/browser_relay_host.ts`);
 /// - Bun keeps the files it has translated in the data folder, not in `~/.bun`.

@@ -8,7 +8,7 @@
     "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
   ],
   "imported_only": {
-    "the `lucid` launcher for terminals and editors is not in a package; the engine imports a few modules of its folder, and only those go in": ["harness/launcher/**"]
+    "the TypeScript `lucid` launcher is not in a package; the engine imports a few modules of its folder, and only those go in": ["harness/launcher/**"]
   },
   "drop": {
     "tests and developer scripts": [
@@ -47,6 +47,8 @@
     { "name": "small Rust programs", "cargo": "native/lucid-scanner", "bin": "lucid-scanner", "to": "repo/native/lucid-scanner/target/release/lucid-scanner{exe}" },
     { "name": "small Rust programs", "cargo": "native/lucid-holder", "bin": "lucid-nc", "to": "repo/bin/netcat/nc.exe", "os": "win32" },
     { "name": "front door", "cargo": "native/crates/lucid-engine", "bin": "lucid-engine-rs", "to": "repo/bin/lucid-engine-rs{exe}" },
+    { "name": "the `lucid` terminal command", "cargo": "native/crates/lucid-cli", "bin": "lucid", "to": "repo/bin/lucid", "os": "darwin" },
+    { "name": "the `lucid` terminal command", "cargo": "native/crates/lucid-cli", "bin": "lucid", "to": "repo/bin/lucid", "os": "linux" },
     { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin", "license": "own" },
     { "name": "small Rust programs", "cargo": "native/crates/lucid-base", "bin": "lucid-appcontainer", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
     { "name": "OpenGL in software (Mesa), loaded only on a Windows without OpenGL 2", "script": ["run", "native/packaging/windows/fetch_software_gl.ts", "bin/software-gl"], "from": "bin/software-gl", "to": "software-gl", "needs": { "*": "opengl32.dll" }, "os": "win32", "license": ["native/packaging/windows/software-gl-license.txt"] },

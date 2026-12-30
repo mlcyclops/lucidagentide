@@ -4,7 +4,7 @@
 #
 # tools/package_start.sh <folder of cargo xtask package>: starts the built app from a folder with a blank and an umlaut
 # in its name, with an empty home and a PATH that holds none of the programs it brings, waits for its engine, and
-# checks that closing it leaves none of its processes. Give it a screen of its own: on Windows and macOS it uses the
+# checks that closing it leaves none of its processes. Then, on Linux and macOS, runs the packaged `lucid`. Give it a screen of its own: on Windows and macOS it uses the
 # one of the session it runs in.
 set -euo pipefail
 work=$(mktemp -d)
@@ -96,6 +96,22 @@ for _ in $(seq 1 100); do
     [ -n "$left" ] || break
     sleep 0.2
 done
+# The packaged `lucid`, with the same empty home and PATH: no Bun, no checkout, no account. `check` starts the gate's
+# scanner on the package's Python; `--version` goes through to the package's omp on its Bun. Windows has no `lucid` yet.
+cli=yes
+case $(uname -s) in
+Darwin) lucid="$place/Lucid Agent (Rust).app/Contents/Resources/repo/bin/lucid" ;;
+Linux) lucid="$place/lucid-agent-rust/resources/repo/bin/lucid" ;;
+*) lucid= ;;
+esac
+if [ -n "$lucid" ]; then
+    for args in "--help" "check" "--no-engine --version"; do
+        # shellcheck disable=SC2086 # several words
+        if said=$(cd "$work/home" && "$lucid" $args </dev/null 2>&1); then code=0; else code=$?; cli=no; fi
+        printf 'lucid %s: exit %s\n%s\n' "$args" "$code" "$said"
+    done
+    [[ $said == *omp/* ]] || cli=no
+fi
 places >"$work/places.after"
 echo "what stays in the system after the app, before its start:"
 sed 's/^/  /' "$work/places.before"
@@ -107,4 +123,5 @@ chmod -R u+w "$work" && rm -rf "$work" || true
 [[ $answer == *'"ok":true'* ]] || { echo "::error::the engine did not answer"; exit 1; }
 [ "$alive" = yes ] || { echo "::error::the app ended by itself"; exit 1; }
 [ "$same" = yes ] || { echo "::error::the app changed what stays in the system (the lines above)"; exit 1; }
+[ "$cli" = yes ] || { echo "::error::the packaged lucid did not run (the lines above)"; exit 1; }
 [ -z "$left" ] || { echo "::error::left running: $left"; exit 1; }

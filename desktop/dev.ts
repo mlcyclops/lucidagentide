@@ -2175,7 +2175,7 @@ function lucidHostCommand(): string[] | null {
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
  *  MSI, Store, a disk image: job_os_task.ts ephemeralInstallReason): the arm is refused (LUCID must stay open). */
 /** LUCID_JOB_TASK_OWNER, set by the packaged Rust app: it runs beside an installed LUCID on the same job store and is
- *  removed by deleting its folder, and it has no `lucid` launcher. It registers no OS task, at its start it changes
+ *  removed by deleting its folder (its `lucid` command sets it too). It registers no OS task, at its start it changes
  *  none it did not register, and it leaves the browser relay host to the installed LUCID. */
 const JOB_TASK_OWNER = process.env.LUCID_JOB_TASK_OWNER?.trim() || undefined;
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
