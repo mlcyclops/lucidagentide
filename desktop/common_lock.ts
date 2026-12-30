@@ -114,8 +114,8 @@ async function tryGroupLock(path: string): Promise<FileLock | null> {
 }
 
 /** Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
- *  comes back for this long is real. With several processes on a busy machine, 250 ms were not enough. */
-const ERRORS_MS = 1000;
+ *  comes back for this long is real. */
+const ERRORS_MS = 250;
 
 /** The writer lock of one group of files, or null when another process still holds it after `waitMs`: then do not write.
  *  `folder` is where the files lie, so everybody who shares them meets at the same lock. */
