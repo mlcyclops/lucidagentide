@@ -14,7 +14,8 @@ use std::ffi::{OsStr, OsString};
 /// never a value of it.
 pub(crate) fn refusal() -> Option<String> {
     let vars: Vec<_> = std::env::vars_os().collect();
-    if let Some(name) = twice(&vars) {
+    // Windows takes a name in any case: two that differ only in case are one variable to the readers there.
+    if let Some(name) = twice(&vars, cfg!(windows)) {
         let name = name.as_encoded_bytes().escape_ascii();
         return Some(format!(
             "the environment holds {name} twice with different values, so what it is set to is not certain"
@@ -27,10 +28,17 @@ pub(crate) fn refusal() -> Option<String> {
 }
 
 /// The first name of `vars` that comes again with another value.
-fn twice(vars: &[(OsString, OsString)]) -> Option<&OsStr> {
+fn twice(vars: &[(OsString, OsString)], any_case: bool) -> Option<&OsStr> {
     let mut first = HashMap::new();
+    let key = |name: &OsString| {
+        if any_case {
+            name.to_ascii_uppercase()
+        } else {
+            name.clone()
+        }
+    };
     vars.iter()
-        .find(|(name, value)| *first.entry(name).or_insert(value) != value)
+        .find(|(name, value)| *first.entry(key(name)).or_insert(value) != value)
         .map(|(name, _)| name.as_os_str())
 }
 
@@ -81,9 +89,15 @@ mod tests {
 
     #[test]
     fn a_name_twice_counts_only_with_another_value() {
-        assert_eq!(twice(&vars(&[("A", "1"), ("B", "1"), ("A", "1")])), None);
+        assert_eq!(
+            twice(&vars(&[("A", "1"), ("B", "1"), ("A", "1")]), false),
+            None
+        );
         let other = vars(&[("A", "1"), ("B", "1"), ("A", "")]);
-        assert_eq!(twice(&other), Some(OsStr::new("A")));
+        assert_eq!(twice(&other, false), Some(OsStr::new("A")));
+        let cases = vars(&[("Path", "1"), ("PATH", "2")]);
+        assert_eq!(twice(&cases, false), None);
+        assert_eq!(twice(&cases, true), Some(OsStr::new("PATH")));
     }
 
     #[test]

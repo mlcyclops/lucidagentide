@@ -1935,3 +1935,36 @@ fn an_empty_start_folder_or_resolv_conf_path_is_left_out() {
         seatbelt::profile(&argv(), caps, &none)
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn an_engines_token_file_does_not_refuse_the_passthrough_start() {
+    let ctx = SandboxCtx {
+        workspace: "C:\\ws".to_owned(),
+        start_folder: None,
+        home: "C:\\Users\\u".to_owned(),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: vec!["C:\\Users\\u\\.lucid-engine\\a\\engine-discovery-1.json".to_owned()],
+        engine_files: None,
+        daemons: Daemons::find(&Env::new(), "C:\\Users\\u"),
+        daemon_dir: None,
+    };
+    let noop = Ok(Resolved {
+        backend: Backend::Noop,
+        disclosed: true,
+    });
+    let argv = ["C:\\bun.exe".to_owned()];
+    let decided = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &noop);
+    assert!(
+        matches!(
+            decided,
+            SandboxDecision::Spawn {
+                disclosed: true,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+}

@@ -26,12 +26,14 @@ lucid-models.workspace = true
 # A health reply that comes encoded unasked, which `fetch` decodes.
 flate2 = "1"
 
+# The signals of a start, and the egress proxy's runtime.
+tokio = { workspace = true, features = ["macros", "process", "rt", "signal", "time"] }
+
 # The child that runs a mode not ported yet, and the signals passed on to it.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
 # The signal table of this platform, and which signals this program was started with set to ignore.
 libc = "0.2"
-tokio = { workspace = true, features = ["macros", "process", "rt", "signal"] }
 
 [lints]
 workspace = true

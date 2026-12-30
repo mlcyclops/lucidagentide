@@ -143,7 +143,7 @@ fn goes_in(f: &str, imported_only: &[String], imported: &dyn Fn(&str) -> bool) -
 
 /// The programs of the TypeScript launcher: its Windows builds, and what a job's system task or an editor would
 /// start. `bin/lucid` is not one of them: it is the Rust program of `native/crates/lucid-cli` (ADR-R012), which a
-/// package may hold.
+/// package may hold. On Windows that one is [`RUST_PROGRAM`].
 const LAUNCHER_PROGRAMS: [&str; 7] = [
     "lucid.exe",
     "lucid.cmd",
@@ -154,6 +154,15 @@ const LAUNCHER_PROGRAMS: [&str; 7] = [
     "ide_client.ts",
 ];
 
+/// The Rust program's place in a Windows package.
+const RUST_PROGRAM: &str = "resources/repo/bin/lucid.exe";
+
+/// Whether `program` is a script compiled by Bun, as the TypeScript launcher's `lucid.exe` is: such a program
+/// holds this mark.
+fn compiled_by_bun(program: &[u8]) -> bool {
+    holds(program, b"\n---- Bun! ----\n")
+}
+
 /// What in a package would lead a person or an editor to the TypeScript launcher: the package has none. `files`
 /// are its files, `texts` what a person reads or a menu runs.
 fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
@@ -162,7 +171,7 @@ fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
     let programs = files
         .iter()
         .filter(own)
-        .filter(|f| LAUNCHER_PROGRAMS.contains(&name(f).as_str()));
+        .filter(|f| *f != RUST_PROGRAM && LAUNCHER_PROGRAMS.contains(&name(f).as_str()));
     let words = ["lucid_acp", "lucid tui", "bin\\lucid"];
     let named = texts.iter().flat_map(|(file, text)| {
         let lines = text.lines().filter(|l| words.iter().any(|w| l.contains(w)));
@@ -186,6 +195,13 @@ fn check_no_launcher(folder: &Path) -> Result<()> {
         .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
         .collect();
     let mut found = launcher_traces(&files, &texts);
+    if files.iter().any(|f| f == RUST_PROGRAM) {
+        let program =
+            fs::read(folder.join(RUST_PROGRAM)).map_err(|e| format!("{RUST_PROGRAM}: {e}"))?;
+        if compiled_by_bun(&program) {
+            found.push(format!("{RUST_PROGRAM}: it is a script compiled by Bun"));
+        }
+    }
     // What is left of the launcher's folder are modules the engine imports: none of them is a program to start.
     for f in files.iter().filter(|f| f.contains("/harness/launcher/")) {
         let text = fs::read(folder.join(f)).map_err(|e| format!("{f}: {e}"))?;
@@ -1289,6 +1305,7 @@ mod tests {
             "lucid-app",
             // The Rust program.
             "resources/repo/bin/lucid",
+            RUST_PROGRAM,
         ];
         let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
         let readme = (
@@ -1302,7 +1319,8 @@ mod tests {
         let runs = ("install.sh", "Exec=bin/lucid acp\n".to_owned());
         assert_eq!(launcher_traces(&files, &[runs]), Vec::<String>::new());
         for f in [
-            "resources/repo/bin/lucid.exe",
+            "resources/repo/lucid.exe",
+            "bin/lucid.exe",
             "resources/repo/bin/lucid.cmd",
             "resources/repo/harness/launcher/lucid_acp.ts",
             "resources/repo/harness/launcher/job_cli.ts",
@@ -1316,6 +1334,12 @@ mod tests {
             launcher_traces(&files, &[named]),
             ["install.sh: Exec=bun lucid_acp.ts acp"]
         );
+    }
+
+    #[test]
+    fn a_lucid_exe_that_bun_compiled_is_told_from_the_rust_one() {
+        assert!(compiled_by_bun(b"MZ..\n---- Bun! ----\n"));
+        assert!(!compiled_by_bun(b"MZ..lucid"));
     }
 
     #[test]

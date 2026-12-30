@@ -164,7 +164,10 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             );
             say(out, &printed, 0)
         }
-        Mode::Session | Mode::Acp | Mode::Rpc => start(&text, argv, err),
+        Mode::Session | Mode::Acp | Mode::Rpc => {
+            let words: Vec<String> = text.iter().map(|a| a.clone().into_owned()).collect();
+            crate::run::start_here(&words, err)
+        }
         Mode::Check | Mode::Job => {
             let home = std::env::home_dir().unwrap_or_default();
             let home = home.to_string_lossy();
@@ -183,19 +186,6 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         }
         Mode::Delegate(_) => delegate::run(argv, err),
     }
-}
-
-/// The session, `acp` or `--mode rpc` of `text`, which is `argv` as text.
-#[cfg(unix)]
-fn start<S: AsRef<str>>(text: &[S], _argv: &[OsString], err: &mut dyn Write) -> i32 {
-    let words: Vec<String> = text.iter().map(|a| a.as_ref().to_owned()).collect();
-    crate::run::start_here(&words, err)
-}
-
-/// Windows keeps the TypeScript launcher for the runs that start omp (ADR-R012 point 1).
-#[cfg(not(unix))]
-fn start<S: AsRef<str>>(_text: &[S], argv: &[OsString], err: &mut dyn Write) -> i32 {
-    delegate::run(argv, err)
 }
 
 fn say(to: &mut dyn Write, text: &str, code: i32) -> i32 {

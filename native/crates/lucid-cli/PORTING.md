@@ -46,7 +46,7 @@ port in `lucid_features::session_metrics`; that crate's `PORTING.md` holds the b
 | `hub` | here: one line on stderr, exit 2 |
 | `agent-firewall` without `--conn <id>` | here: the usage line on stderr, exit 2 |
 | `stats [--json] [--budgets] [--session <file>]` | here (`src/stats.rs`) |
-| bare `lucid`, `session`, `acp`, `--mode rpc` | here (`src/run.rs`) on Linux and macOS; on Windows the TypeScript launcher on Bun |
+| bare `lucid`, `session`, `acp`, `--mode rpc` | here (`src/run.rs`) |
 | `check`, `job` | here (`src/preflight.rs`, `src/job.rs`) |
 | `herd`, `kb`, `agent-firewall --conn <id>`, `browser-relay native-host` | the TypeScript launcher on Bun (`src/delegate.rs`) |
 
@@ -156,10 +156,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
   (`$constructor`), and that the file does not set, is filled as the TypeScript fills it, with the text of that
   property (`filled_names` in `start.json`).
-- The Windows half of the program is not ported, as it is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is
-  not read (omp starts as `[omp]` there). The start folder and its environment are ported for Windows too, since
-  `lucid-engine` starts omp there: paths follow `path.win32`, without the folder Windows keeps for each drive, and
-  environment names count in any case. `start_root` and `assert_no_project_values` keep their platform argument.
+- On Windows the start folder and its environment, which `lucid-engine` uses too, follow `path.win32`, without
+  the folder Windows keeps for each drive, and environment names count in any case. `start_root` and `assert_no_project_values` keep their platform argument.
 
 ## Tests
 
@@ -612,9 +610,8 @@ Tests:
 | `desktop/egress_audit.ts` (`egressAuditSink`: the audit event; the row of the Security panel has no reader in this program) | `5a6b0b92f60ce4a1e308e91976382dc097c10d56` | `3091e43f` |
 | `desktop/audit_export.ts` (`toOcsf`, `defaultAuditPath`, `FileSink`, and of `AuditDispatcher.emit` and `sinksFor` what one `egress` event needs) | `37807d0cb3f5e8529aae91444b52b224f6b3da2e` | `3091e43f` |
 
-On Linux and macOS `src/cli.rs` runs the session, `acp`, `--mode rpc` and `check` in this program, and `job` on
-every platform. `herd`, `kb`, `agent-firewall` and `browser-relay native-host` are passed on to the TypeScript
-launcher, and on Windows so are the three runs that start omp (ADR-R012 points 1 and 5).
+`src/cli.rs` runs the session, `acp`, `--mode rpc`, `check` and `job` in this program on every platform. `herd`,
+`kb`, `agent-firewall` and `browser-relay native-host` are passed on to the TypeScript launcher.
 
 `run::run_session`, `run_acp` and `run_rpc` take what touches the machine through `run::Host`: the scanner check,
 the engine attach, the signals, the sandbox, the proxy and the start of the child. `run::start_here` hands in the
@@ -658,6 +655,19 @@ Deviations from the TypeScript:
 - Settings of the user with an uncertain end of the options refuse, exit code 2, before an engine is asked.
 - When LUCID's files are not found (`repo::repo_root`), `check` prints `[lucid check] FAIL-CLOSED: <reason>` and
   the runs print `lucid: <reason>.`, exit code 1.
+
+On Windows (`src/signals/windows.rs`, `src/omp_launch.rs`):
+
+- omp runs in a job that ends every process in it when this program ends or is killed; what asks to leave the
+  job leaves. The job ends too when omp exits, so a background program omp left behind ends with the session.
+- Only an `.exe` is started. An omp that PATH gives as `omp.cmd` does not start: exit code 127.
+- An `omp.exe` with an `omp.bunx` beside it is started as its script on LUCID's Bun, or not at all. The
+  TypeScript starts it as it is when the `.bunx` file cannot be read.
+- Every name of the environment is in capitals, and two that differ only in case with other values refuse.
+- The sandbox is the passthrough with its line, or a refusal: under a policy that requires isolation, and when
+  `lucid-appcontainer` is on PATH, which the TypeScript starts and this program does not. No MXC executor, as
+  in the TypeScript launcher. So no egress proxy is started.
+- An exit code is passed on with all its 32 bits.
 
 Tests:
 

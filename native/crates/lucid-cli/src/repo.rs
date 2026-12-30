@@ -18,18 +18,24 @@ use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_base::repo_root::{RepoCandidateInput, RepoResolution, join_path, resolve_repo};
 
 use crate::data_root::{engine_root_on_disk, is_old_app_folder, root_on_disk};
+use crate::start_folder::plain;
 
 /// The environment as text, as the TypeScript sees it: what is not Unicode in a value shows as U+FFFD, so
 /// that a variable which names nothing is refused rather than taken for not set. A variable whose name is not
 /// Unicode is left out, as Bun 1.4.4 leaves it out; no name this program reads is one.
 pub type Env = HashMap<String, String>;
 
-/// This process's environment, and in a package of the Rust app what [`package_env`] adds.
+/// This process's environment, on Windows with every name in capitals (a name counts in any case there, and
+/// this map is looked up by its exact spelling), and in a package of the Rust app what [`package_env`] adds.
 pub fn process_env() -> Env {
     let mut env: Env = std::env::vars_os()
         .filter_map(|(name, value)| {
             let value = value.to_string_lossy().into_owned();
-            Some((name.into_string().ok()?, value))
+            let mut name = name.into_string().ok()?;
+            if cfg!(windows) {
+                name.make_ascii_uppercase();
+            }
+            Some((name, value))
         })
         .collect();
     if let (Ok(repo), Some(home)) = (repo_root(), std::env::home_dir()) {
@@ -107,7 +113,8 @@ pub(crate) fn js_trim(s: &str) -> &str {
 /// link (`/opt/homebrew/bin/lucid`) lies where the link points. Empty when it cannot be told.
 fn real_exe(exe: io::Result<PathBuf>) -> String {
     exe.and_then(|p| p.canonicalize())
-        .map(|p| p.to_string_lossy().into_owned())
+        // Windows adds `\\?\`, which omp and Bun are not given.
+        .map(|p| plain(p.to_string_lossy().into_owned()))
         .unwrap_or_default()
 }
 

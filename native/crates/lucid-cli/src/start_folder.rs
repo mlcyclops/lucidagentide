@@ -215,7 +215,7 @@ fn join_for(platform: &str, parts: &[&str]) -> String {
 }
 
 /// A path that Windows' `canonicalize` gave, without its `\\?\` form, as `realpathSync` names it.
-fn plain(path: String) -> String {
+pub(crate) fn plain(path: String) -> String {
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{unc}")
     } else if let Some(local) = path.strip_prefix(r"\\?\") {
@@ -334,14 +334,15 @@ fn own_and_closed(_dir: &fs::Metadata) -> bool {
 
 /// Is the file the folder owner's, with one name only, and not writable by others?
 #[cfg(unix)]
-fn owners_only_name(file: &fs::Metadata, dir: &fs::Metadata) -> bool {
+fn owners_only_name(_path: &str, file: &fs::Metadata, dir: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     file.nlink() == 1 && file.uid() == dir.uid() && file.mode() & 0o022 == 0
 }
 
-#[cfg(not(unix))]
-fn owners_only_name(_file: &fs::Metadata, _dir: &fs::Metadata) -> bool {
-    true
+/// Windows: one name only. There are no modes to ask.
+#[cfg(windows)]
+fn owners_only_name(path: &str, _file: &fs::Metadata, _dir: &fs::Metadata) -> bool {
+    lucid_base::atomic_file::link_count(Path::new(path)).is_ok_and(|n| n == 1)
 }
 
 /// Is the folder `root` (a real path), which holds the start folder, the user's own, with no one else
@@ -416,7 +417,7 @@ fn intact(dir: &str) -> bool {
             let path = join_path(&[dir, name]);
             let f = fs::symlink_metadata(&path)?;
             let same_size = usize::try_from(f.len()).is_ok_and(|n| n == text.len());
-            if !f.is_file() || !same_size || !owners_only_name(&f, &d) {
+            if !f.is_file() || !same_size || !owners_only_name(&path, &f, &d) {
                 return Ok(false);
             }
             if fs::read(&path)? != text.as_bytes() {

@@ -11,7 +11,8 @@
 //! ([`crate::start_folder`]). A launcher that cannot be read this way (no Bun, not a Bun script) starts
 //! as `[omp]`, and then a project whose env files name what only the user may name is refused.
 //!
-//! The Windows shim (`omp.exe` beside `omp.bunx`) is not read: this program is for Linux and macOS.
+//! On Windows the shim is `omp.exe` beside `omp.bunx`, which names the script. An `omp.exe` with such a file
+//! is started only as that script on LUCID's Bun, never as it is.
 
 use std::fs::File;
 use std::io::Read;
@@ -22,7 +23,7 @@ use lucid_base::repo_root::join_path;
 use crate::repo::Env;
 use crate::start_folder::{
     StartFolderError, assert_no_project_values, head_length, in_workspace, is_js_space, platform,
-    start_bunfig, start_tsconfig, work_folders,
+    resolve, start_bunfig, start_tsconfig, work_folders,
 };
 
 /// Bun's flags that keep a process from reading the working folder's `bunfig.toml` and dotenv files.
@@ -39,12 +40,47 @@ pub fn bun_flags(start: &str) -> [String; 3] {
     [config, no_env, tsconfig]
 }
 
+/// The script a `.bunx` file names, relative to the folder above the shim's: its UTF-16LE text starts with
+/// that path, a quote, a NUL and `bun`.
+fn bunx_script(head: &[u8]) -> Option<String> {
+    let units = head
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let text: String = char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    let (path, rest) = text.split_at(text.find(['"', '\0'])?);
+    let after = rest.strip_prefix("\"\0bun")?;
+    let whole_word = !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    (!path.is_empty() && whole_word).then(|| path.to_owned())
+}
+
+/// [`shim_script`] on Windows: `<dir>\bin\omp.exe` beside `omp.bunx`.
+fn windows_shim_script(bin: &str) -> Option<String> {
+    let path = Path::new(bin);
+    path.extension().filter(|e| e.eq_ignore_ascii_case("exe"))?;
+    let mut head = Vec::with_capacity(512);
+    File::open(path.with_extension("bunx"))
+        .ok()?
+        .take(512)
+        .read_to_end(&mut head)
+        .ok()?;
+    let named = bunx_script(&head)?;
+    let script = resolve(path.parent()?.parent()?.to_str()?, &[&named]);
+    let js = Path::new(&script).extension().is_some_and(|e| {
+        ["js", "cjs", "mjs"]
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    (js && Path::new(&script).is_file()).then_some(script)
+}
+
 /// The script a Bun shim for omp runs, or `None`: `bin` links to, or is a copy of, a script with a Bun
-/// shebang.
+/// shebang; on Windows [`windows_shim_script`].
 fn shim_script(bin: &str) -> Option<String> {
     const SHEBANG: &[u8] = b"#!/usr/bin/env bun";
     if cfg!(windows) {
-        return None;
+        return windows_shim_script(bin);
     }
     let target = std::fs::canonicalize(bin)
         .ok()
@@ -158,11 +194,12 @@ pub struct Session<'a> {
 
 /// Would omp start without LUCID's flags where the TypeScript puts them on? `bin` is a Bun script and
 /// there is no Bun it can be started on: a `bun` that is `None`, an empty name, not an absolute path, or
-/// not a file this user can run. The TypeScript then starts it on the Bun it runs on itself. On Windows
-/// its shim is not read here at all.
+/// not a file this user can run. The TypeScript then starts it on the Bun it runs on itself. On Windows a
+/// shim whose script cannot be told counts too: the TypeScript starts that one as it is.
 fn flags_lost(bin: &str, bun: Option<&str>) -> bool {
     if cfg!(windows) {
         Path::new(bin).with_extension("bunx").exists()
+            && (!bun_usable(bun) || shim_script(bin).is_none())
     } else {
         !bun_usable(bun) && shim_script(bin).is_some()
     }
@@ -223,6 +260,54 @@ pub fn omp_head_length<S: AsRef<str>>(argv: &[S]) -> usize {
 /// sandbox grants read access for. `None` for an empty argv.
 pub fn omp_entry_of<S: AsRef<str>>(argv: &[S]) -> Option<&str> {
     argv.get(omp_head_length(argv) - 1).map(AsRef::as_ref)
+}
+
+#[cfg(test)]
+mod bunx_tests {
+    use super::*;
+
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn a_bunx_file_names_a_script_only_when_bun_runs_it() {
+        let cli = "pkg\\dist\\cli.js";
+        let file = utf16(&format!("{cli}\"\0bun \0"));
+        assert_eq!(bunx_script(&file).as_deref(), Some(cli));
+        for no in ["a.js\"\0node ", "a.js\"\0bunx ", "\"\0bun ", "a.js bun", ""] {
+            assert_eq!(bunx_script(&utf16(no)), None, "{no:?}");
+        }
+    }
+
+    // What Windows runs: the shim of an install is never started as it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_bun_shim_starts_its_script_on_lucids_bun_or_not_at_all() {
+        let root = std::env::temp_dir().join(format!("lucid-cli-bunx-{}", std::process::id()));
+        let (bin, pkg) = (root.join("bin"), root.join("pkg"));
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::create_dir_all(&pkg).expect("pkg");
+        let text = |p: std::path::PathBuf| p.into_os_string().into_string().expect("text");
+        let script = text(pkg.join("cli.js"));
+        std::fs::write(&script, "").expect("script");
+        std::fs::write(bin.join("omp.bunx"), utf16("pkg\\cli.js\"\0bun \0")).expect("bunx");
+        let omp = text(bin.join("omp.exe"));
+        let bun = text(bin.join("bun.exe"));
+        std::fs::write(&omp, "").expect("omp");
+        std::fs::write(&bun, "").expect("bun");
+        let argv = omp_launch_argv(&omp, Some(&bun), "c", &[]);
+        assert_eq!(argv.last(), Some(&script));
+        assert_eq!(
+            argv[..3],
+            [bun.clone(), "--config=c".into(), "--no-env-file".into()]
+        );
+        assert!(!flags_lost(&omp, Some(&bun)));
+        assert!(flags_lost(&omp, None));
+        std::fs::write(bin.join("omp.bunx"), "junk").expect("bunx");
+        assert!(flags_lost(&omp, Some(&bun)));
+        std::fs::remove_dir_all(root).expect("remove");
+    }
 }
 
 // The paths and modes of these tests are those of Linux and macOS.

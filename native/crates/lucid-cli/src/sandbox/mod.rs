@@ -13,8 +13,8 @@
 //! The sandbox program is started by the absolute path it was found and probed at, never by a bare name.
 //!
 //! Windows has no backend here: the answer there is the disclosed passthrough, the refusal under a policy that
-//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program cannot
-//! start.
+//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program does not
+//! start. The TypeScript launcher uses no MXC executor, and neither does this.
 
 pub mod bwrap;
 pub mod daemon;
@@ -468,7 +468,8 @@ pub enum SandboxDecision {
 
 /// Whether `path` names a regular file, or nothing yet, in the one way a file can be hidden by.
 fn hideable(path: &str) -> bool {
-    path.starts_with('/')
+    // Absolute by the rules of this system: on Windows an engine's token file is `C:\..`.
+    Path::new(path).is_absolute()
         && !path.ends_with('/')
         && match std::fs::metadata(path) {
             Ok(meta) => meta.is_file(),

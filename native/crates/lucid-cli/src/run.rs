@@ -602,5 +602,6 @@ pub fn run_argv(argv: &[String], env: Env, host: &Host<'_>, err: &mut dyn Write)
     }
 }
 
-#[cfg(test)]
+// Their omp, paths and sandbox are those of Linux and macOS.
+#[cfg(all(test, unix))]
 mod tests;
