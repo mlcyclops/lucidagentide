@@ -643,14 +643,7 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
     let model = format!("{}/{TINY}", folder.display());
     assert_eq!(
         spawned[0].1,
-        [
-            "-m",
-            &*model,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "9111"
-        ]
+        ["-m", &*model, "--host", "127.0.0.1", "--port", "9111"]
     );
     let data = front.ask("GET", "/api/whisper/status", "").await["data"].clone();
     assert_eq!(

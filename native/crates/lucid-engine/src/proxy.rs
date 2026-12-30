@@ -1483,6 +1483,7 @@ async fn linger(mut stream: TcpStream) {
     })
     .await;
 }
+
 /// What the watchers of a client's connection know about its requests.
 #[derive(Debug, Default)]
 struct Talk {
