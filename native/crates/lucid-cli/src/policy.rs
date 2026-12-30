@@ -22,7 +22,7 @@ pub const MASTER_APPENDED_POLICY: &str = include_str!("../policy/master.txt");
 /// The variables an engine sets for its chat's omp: the addresses its extensions call, and the Creator
 /// flag. A session attached to an engine gets its own from the engine, so the ones it inherited from
 /// the shell it was started in are left out of omp's environment.
-pub const MASTER_ENGINE_ENV: [&str; 33] = [
+pub const MASTER_ENGINE_ENV: [&str; 34] = [
     "LUCID_BROWSER_URL",
     "LUCID_CHECKIN_PEERS_URL",
     "LUCID_CHECKIN_REPLY_URL",
@@ -53,6 +53,7 @@ pub const MASTER_ENGINE_ENV: [&str; 33] = [
     "LUCID_PREVIEW_SHOT_URL",
     "LUCID_SANDBOX_GRANT_URL",
     "LUCID_STREAM_BEAT_URL",
+    "LUCID_TOOL_APPROVAL_URL",
     "LUCID_TOOL_META_URL",
     "LUCID_USAGE_REPORT_URL",
     "LUCID_WEB_READ_URL",

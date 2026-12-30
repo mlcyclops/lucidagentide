@@ -38,6 +38,7 @@ export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
   "/api/checkin/reply": { in: "query", field: "target", is: "lane" }, // its `from` is the peer being waited on
   "/api/agent/beat": { in: "body", field: "session", is: "session" },
   "/api/agent/web-read": { in: "body", field: "target", is: "lane" }, // P-EGRESS.3: the question lands on this lane's card
+  "/api/agent/tool-approval": { in: "body", field: "target", is: "lane" }, // P-AUTO.FULL2: a sub-agent's command, on this lane's card
   "/api/judgment/trace": { in: "body", field: "target", is: "lane" },
   "/api/tool/meta": null,
   "/api/usage/limits/report": null, // P-USAGE.1 (ADR-0790): rate-limit headers only; names no session

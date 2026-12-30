@@ -157,9 +157,9 @@ import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readL
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, startupWake, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -177,7 +177,7 @@ import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, wr
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
-import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
+import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
 import { getState as trainerState, submitAnswer as trainerAnswer, getGames as trainerGames, setRole as trainerSetRole, useDemoPack as trainerUseDemoPack } from "./trainer_session.ts"; // P-TRAINER.7/.8 (ADR-0255) // P-PREVIEW.4: read a local file's content for the preview
@@ -667,7 +667,7 @@ import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
-import { createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
+import { type Automation, automationDigest, createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
 
@@ -695,6 +695,7 @@ import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, curr
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
+import { chatMediaResponse, resolveChatLink } from "./chat_link.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
@@ -704,8 +705,27 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
+
+/** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
+const fullAutoAllowed = (): boolean => dangerModeAllowed("exec") && dangerModeAllowed("egress");
+/** P-AUTO.FULL2 (ADR-0865): a scheduled goal's own full auto, chosen by the user and kept in the user's settings. */
+const scheduleView = (a: Automation): Automation & { fullAuto: boolean } =>
+  ({ ...a, fullAuto: a.kind !== "agent" && fullAutoAllowed() && !!loadSettings().autoSchedules?.includes(automationDigest(currentWorkspace(), a)) });
+const setScheduleFullAuto = (a: Automation, on: boolean, acceptRisk: boolean): string | null => {
+  const s = loadSettings(), digest = automationDigest(currentWorkspace(), a);
+  if (on) {
+    if (a.kind === "agent") return "a built agent has no full auto of its own";
+    if (!fullAutoAllowed()) return "your organization turned full auto off";
+    if (!s.fleetAutoRiskAcceptedAt && !acceptRisk) return "full auto needs an explicit risk acceptance first";
+    s.fleetAutoRiskAcceptedAt ??= Date.now();
+  }
+  s.autoSchedules = [...(s.autoSchedules ?? []).filter((d) => d !== digest), ...(on ? [digest] : [])];
+  saveSettings(s);
+  return null;
+};
+const fullAutoView = (): { allowed: boolean; accepted: boolean; guests: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt, guests: loadSettings().guestFullAuto !== false });
 
 /** Sanitize an untrusted /api/goal `dial` payload into a LoopDial — only known command types + valid
  *  risk tiers survive; everything else is dropped (the backend clamps it by the managed ceiling anyway). */
@@ -1091,7 +1111,10 @@ const collabManager = new CollabManager({
   onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
-  onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
+  onGuestInterject: (target, text) => {
+    if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
+    addInterject(String(target).slice(0, 64), String(text));
+  },
   // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
   // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
   // next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
@@ -1986,6 +2009,7 @@ const usageMeter = new UsageMeterStore();
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
 // request) so adding a self-report route is a one-line edit and costs no per-request allocation.
 const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
+  "/api/chat/media",          // Local player src, UI token only, like /api/preview/serve.
   "/api/preview/serve", "/api/preview/shot", "/api/preview/open", "/api/preview/inspect", "/api/preview/act",
   "/api/kb/retrieve",        // ADR-0220: the knowledge_search tool grounds on the local compiled KB
   "/api/fleet/status",       // P-FLEET.L1: the master's fleet_status tool
@@ -1998,6 +2022,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
   "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
   "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
+  "/api/agent/tool-approval", // P-AUTO.FULL2 (ADR-0865): the security gate asks for a sub-agent's command
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -2019,7 +2044,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
 // P-SANDBOX.15 (ADR-0396): the routes the AGENT token opens - every child-called route above. /api/preview/serve,
 // /api/worlds/export, /api/viz/artifact/frame and /api/kgw/asset are left out: the renderer loads them with the UI
 // token, and no child calls them.
-const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame" && r !== "/api/kgw/asset"));
+const AGENT_ROUTES: ReadonlySet<string> = new Set([...QUERY_TOKEN_ROUTES].filter((r) => r !== "/api/chat/media" && r !== "/api/preview/serve" && r !== "/api/worlds/export" && r !== "/api/viz/artifact/frame" && r !== "/api/kgw/asset"));
 // LH-03 (ADR-0544 as amended): the routes a held lane's channel opens. lane_channel.ts CHANNEL_ROUTES lists them with
 // the speaker each one names; only agent routes count, so the channel never reaches a route the agent token cannot.
 const CHANNEL_AUTH_ROUTES: ReadonlySet<string> = new Set(Object.keys(CHANNEL_ROUTES).filter((r) => AGENT_ROUTES.has(r)));
@@ -2130,6 +2155,7 @@ if (CLI_SPAWNED) setTimeout(() => stopCliSpawned("no lucid CLI attached"), CLI_F
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
+backend.restoreFullAuto(loadSettings().mainFullAuto === true && fullAutoAllowed()); // P-AUTO.FULL2 (ADR-0865)
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
 const fleetBoards = openBoards(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"));
@@ -3696,11 +3722,13 @@ return Bun.serve({
           saveWhitelist(store);
           return json({ ok: true, data: store.entries.find((e) => e.id === id) ?? null });
         }
-        return json({ ok: true, data: loadWhitelist().entries }); // entries carry no secret, only an opaque vaultRef
+        const store = loadWhitelist();
+        return json({ ok: true, data: store.entries, unreadable: !!store.unreadable }); // entries carry no secret, only an opaque vaultRef
       }
       if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); saveWhitelist(removeEntry(loadWhitelist(), String(b.id ?? ""))); return json({ ok: true }); }
       // P-NETWL.5 (ADR-0108): the egress posture (allow-all + web-search toggles). GET returns the EFFECTIVE
-      // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises.
+      // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises, and
+      // `unreadable`: the store files that could not be read (P-POLICY.4), which make every site ask.
       if (p === "/api/whitelist/posture") {
         if (req.method === "POST") {
           const b = await readBody<{ allowAll?: unknown; allowWebSearch?: unknown }>(req);
@@ -3708,9 +3736,8 @@ return Bun.serve({
           if (typeof b.allowAll === "boolean") patch.allowAll = b.allowAll;
           if (typeof b.allowWebSearch === "boolean") patch.allowWebSearch = b.allowWebSearch;
           saveWhitelist(setPosture(loadWhitelist(), patch)); // stored raw; the effective value is clamped on read
-          return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged() } });
         }
-        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged() } });
+        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged(), unreadable: unreadableNetworkFiles() } });
       }
       // ADR-0009 Phase D: developer-mode logging view. GET is gated server-side on developerMode
       // (returns null when off); POST {enabled} flips the mode. Read-only, metadata-only.
@@ -4551,6 +4578,14 @@ return Bun.serve({
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
         return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
+      // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
+      if (p === "/api/agent/tool-approval" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -7531,6 +7566,14 @@ return Bun.serve({
         const b = await readBody<{ path?: unknown }>(req);
         return json({ ok: true, data: await estimateChatExport(String(b.path ?? "")) });
       }
+      // UI token only. A closed lane must never fall back to Main's copy of the file.
+      if ((p === "/api/chat/file-link" && req.method === "POST") || (p === "/api/chat/media" && req.method === "GET")) {
+        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown }>(req) : null;
+        const laneId = body ? body.laneId : url.searchParams.get("laneId") ?? undefined;
+        const root = laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === laneId)?.cwd;
+        if (!body) return chatMediaResponse(root, url, req.headers.get("range"));
+        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? "")) });
+      }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.
       if (p === "/api/editor/file" && req.method === "POST") {
@@ -7558,15 +7601,35 @@ return Bun.serve({
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
         if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); return json({ ok: true, data: await backend.setMode(String(b.modeId ?? "default")) }); }
-        return json({ ok: true, data: await backend.getModes() });
+        return json({ ok: true, data: { ...await backend.getModes(), fullAuto: fullAutoView() } });
       }
       // P-ACP.3: the composer's 3-way Plan/Ask/Agent. Ask = omp `default` + per-tool approval prompts.
       if (p === "/api/uimode" && req.method === "POST") {
-        const b = await readBody<{ uiMode?: unknown }>(req);
+        const b = await readBody<{ uiMode?: unknown; acceptRisk?: unknown }>(req);
         // CREATOR-0 (ADR-0279): `creator` is accepted only in a Creator build; anywhere else it folds to
         // `agent`, so a forged POST cannot light up a surface this build does not ship.
         const m: UiMode = normalizeUiMode(b.uiMode, BUILD.creatorBuild);
-        return json({ ok: true, data: await backend.setUiMode(m) });
+        // P-AUTO.FULL2 (ADR-0865): full auto needs the risk accepted once, the acceptance Fleet's full auto-mode asks for.
+        if (m === "auto") {
+          if (!fullAutoAllowed()) return json({ ok: false, error: "your organization turned full auto off" });
+          if (!loadSettings().fleetAutoRiskAcceptedAt && b.acceptRisk !== true) return json({ ok: false, error: "full auto needs an explicit risk acceptance first" });
+        } else if (loadSettings().mainFullAuto) {
+          const s = loadSettings(); s.mainFullAuto = false; saveSettings(s); // off is kept before the session answers, on after
+        }
+        const modes = await backend.setUiMode(m);
+        if (m === "auto") {
+          const s = loadSettings();
+          s.mainFullAuto = true;
+          s.fleetAutoRiskAcceptedAt ??= Date.now();
+          saveSettings(s);
+        }
+        return json({ ok: true, data: { ...modes, fullAuto: fullAutoView() } });
+      }
+      // P-AUTO.FULL2 (ADR-0865): Share's switch, whether prompts from an edit link follow the main chat's full auto.
+      if (p === "/api/collab/guest-auto" && req.method === "POST") {
+        const b = await readBody<{ on?: unknown }>(req);
+        const s = loadSettings(); s.guestFullAuto = b.on === true; saveSettings(s);
+        return json({ ok: true, data: fullAutoView() });
       }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).
@@ -7687,7 +7750,12 @@ return Bun.serve({
         if (rearmed) { const refused = armRefusal(id); if (refused) return json({ ok: false, error: refused }); }
         // P-WAKE.1: an edit re-signs an armed job only when what is stored is what the user signed. A job changed
         // outside LUCID keeps its stale snapshot through an edit (the tick suspends it); only an explicit re-arm signs it.
-        const signed = current.armed && !current.suspended && snapshotState(current) === "ok";
+        // A disarm never reads the arm key, so it works while the vault cannot be read; an edit that keeps the job
+        // armed then waits for the key instead of saving an unsigned change the tick would suspend.
+        let signed: boolean;
+        try { signed = editResigns(current, merged.spec.armed); } catch (e) {
+          return json({ ok: false, error: `the scheduled jobs arm key cannot be read right now (${e instanceof Error ? e.message : String(e)}); disarm the job, or edit it once the vault can be read` });
+        }
         // P-JOBEDIT.1 (ADR-0798): a new schedule applies from its next fire; fires the old cursor would owe under it are not.
         const recron = merged.spec.cron !== current.cron;
         let job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined } : {}), ...(rearmed || recron ? { lastFireAt: Date.now() } : {}) }));
@@ -8371,9 +8439,10 @@ return Bun.serve({
       // is not running, because a push parked on an idle target is read by nothing until some later turn.
       // Every refusal carries `code` + `error`; the renderer shows the reason and keeps the text.
       if (p === "/api/interject" && req.method === "POST") {
-        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown; guest?: unknown }>(req);
         const target = String(b.target ?? "").trim();
         const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
+        if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
         const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true });
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
       }
@@ -8508,7 +8577,7 @@ return Bun.serve({
         // interject store (delivered into the turn at its next tool boundary). Attach BEFORE queueing:
         // if the turn ended in the race, fall through to a normal prompt and no orphan note is left.
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
-          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId });
+          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, guest: turnFrom !== undefined });
           // Sharing observes execution independently of the originating browser connection.
           const shared = collabManager.active ? backend.attachTurn((event) => {
             try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
@@ -8530,6 +8599,7 @@ return Bun.serve({
           return ndjsonStream("chat-interject", async (emit, connectionAbort) => {
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }
+            if (noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
             if (noteText) addInterject("master", noteText);
             try { await attachment.ended; } finally { attachment.detach(); }
           }, req.signal);
@@ -8765,9 +8835,9 @@ return Bun.serve({
 
       // P-GOAL.5 (ADR-0047): scheduled AUTOMATIONS — saved /goal specs the in-process scheduler runs on a
       // cadence (interval or daily) while the app is open. Created DISABLED; the user arms each explicitly.
-      if (p === "/api/automations" && req.method === "GET") return json({ ok: true, data: listAutomations(currentWorkspace()) });
+      if (p === "/api/automations" && req.method === "GET") return json({ ok: true, data: listAutomations(currentWorkspace()).map(scheduleView) });
       if (p === "/api/automations" && req.method === "POST") {
-        const b = await readBody<{ goal?: unknown; condition?: unknown; command?: unknown; maxIters?: unknown; cadence?: unknown; kind?: unknown; agentSpecId?: unknown; agentPrompt?: unknown; agentModel?: unknown }>(req);
+        const b = await readBody<{ goal?: unknown; condition?: unknown; command?: unknown; maxIters?: unknown; cadence?: unknown; kind?: unknown; agentSpecId?: unknown; agentPrompt?: unknown; agentModel?: unknown; fullAuto?: unknown; acceptRisk?: unknown }>(req);
         const cadence = normalizeCadence(b.cadence);
         if (!cadence) return json({ ok: false, error: "invalid cadence" });
         const a = createAutomation(currentWorkspace(),
@@ -8780,15 +8850,26 @@ return Bun.serve({
             agentModel: b.agentModel ? String(b.agentModel) : undefined,
           },
           Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), Date.now());
-        return a ? json({ ok: true, data: a }) : json({ ok: false, error: "could not create (check the goal/agent fields)" });
+        if (!a) return json({ ok: false, error: "could not create (check the goal/agent fields)" });
+        if (b.fullAuto === true) setScheduleFullAuto(a, true, b.acceptRisk === true); // refused: the answer shows it off
+        return json({ ok: true, data: scheduleView(a) });
+      }
+      if (p === "/api/automations/full-auto" && req.method === "POST") {
+        const b = await readBody<{ id?: unknown; on?: unknown; acceptRisk?: unknown }>(req);
+        const a = listAutomations(currentWorkspace()).find((x) => x.id === String(b.id ?? ""));
+        if (!a) return json({ ok: false, error: "not found" });
+        const refused = setScheduleFullAuto(a, b.on === true, b.acceptRisk === true);
+        return refused ? json({ ok: false, error: refused }) : json({ ok: true, data: scheduleView(a) });
       }
       if (p === "/api/automations/enable" && req.method === "POST") {
         const b = await readBody<{ id?: unknown; enabled?: unknown }>(req);
         const a = updateAutomation(currentWorkspace(), String(b.id ?? ""), { enabled: !!b.enabled });
-        return a ? json({ ok: true, data: a }) : json({ ok: false, error: "not found" });
+        return a ? json({ ok: true, data: scheduleView(a) }) : json({ ok: false, error: "not found" });
       }
       if (p === "/api/automations/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
+        const gone = listAutomations(currentWorkspace()).find((x) => x.id === String(b.id ?? ""));
+        if (gone && scheduleView(gone).fullAuto) setScheduleFullAuto(gone, false, false);
         return json({ ok: deleteAutomation(currentWorkspace(), String(b.id ?? "")), data: { deleted: true } });
       }
       if (p === "/api/automations/run" && req.method === "POST") {
@@ -8948,6 +9029,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${ENGINE_PORT}/api/tool/meta
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
 process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
+process.env.LUCID_TOOL_APPROVAL_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/tool-approval?t=${AGENT_TOKEN}`; // P-AUTO.FULL2: harness/omp/call_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
@@ -9024,7 +9106,10 @@ async function startJobs(): Promise<void> {
     const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = osTasks.reconcile(jobs, { launcher });
+    // A key that cannot be read at this start leaves registered tasks alone (startupWake): disabling them here would
+    // be for good, since only the Jobs sheet's switch registers tasks again.
+    const wake = startupWake(jobArmKey, externalWake, (e) => console.error(`[jobs] the scheduled jobs arm key is unavailable at start, so OS tasks are left as they are: ${e instanceof Error ? e.message : String(e)}`));
+    const r = osTasks.reconcile(jobs, { wake, ...(wake ? { launcher } : {}) });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {

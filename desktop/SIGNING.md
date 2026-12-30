@@ -84,6 +84,19 @@ How it behaves:
   missing the build **fails** rather than ship unsigned, and the "Verify
   Authenticode signatures" step fails the job unless every installer and the
   app exe is `Valid`, signed by `CN=TECHLEAD 187 LLC` and timestamped.
+- **No unsigned PE image, and vendor signatures kept (P-RELEASE.10,
+  ADR-0870):** with any signer configured, the `afterSign` hook in
+  `build/win-signing.cjs` signs every `.dll`, `.node` and `.pyd` that has no
+  valid, timestamped signature (native addons such as
+  `pi_natives.win32-x64.node`, the Python runtime, whisper.cpp). Smart App
+  Control blocks an unsigned image that a signed exe loads, so one unsigned
+  addon is enough to stop the agent from starting. Files a vendor already
+  signed (Microsoft's VC++ runtime and DirectX DLLs, the PSF's, DuckDB's) keep
+  that signature byte for byte, and `resources/mxc` is never touched: re-signing
+  Microsoft's MXC files broke MXC once (#735). The verify step
+  ([`build/verify-win-signatures.ps1`](build/verify-win-signatures.ps1)) checks
+  every one under `win-unpacked` and requires Microsoft's signature on
+  `resources/mxc`. `make demo-P-RELEASE.10` proves it.
 - `app-update.yml` carries `publisherName: TECHLEAD 187 LLC`, so an installed
   signed app refuses an update signed by anyone else.
 - `appx.publisher` in `package.json` must equal the certificate subject byte
