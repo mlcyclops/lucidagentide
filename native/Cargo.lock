@@ -3181,6 +3181,7 @@ dependencies = [
 name = "lucid-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "hmac",
  "http-body-util",
@@ -3190,6 +3191,7 @@ dependencies = [
  "libc",
  "lucid-base",
  "lucid-cli",
+ "lucid-features",
  "lucid-jobs",
  "lucid-media",
  "lucid-models",
@@ -3198,6 +3200,7 @@ dependencies = [
  "lucid-settings",
  "lucid-shell",
  "lucid-skills",
+ "lucid-vault",
  "lucid-workspace",
  "rusqlite",
  "rustix 1.1.6",
@@ -3219,6 +3222,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac",
  "interprocess",
+ "jiff",
  "libc",
  "lucid-attach",
  "lucid-base",

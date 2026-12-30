@@ -140,7 +140,7 @@ fn with_refs(base: &Path) -> Vec<PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        // Linked ref folders and files.
+        // Linked ref folders.
         let linked = committed(base, "linked");
         let outside = linked.join(".git/shared-refs");
         fs::create_dir_all(&outside).expect("made");
@@ -150,7 +150,6 @@ fn with_refs(base: &Path) -> Vec<PathBuf> {
         )
         .expect("written");
         symlink(&outside, linked.join(".git/refs/heads/dir")).expect("linked");
-        symlink(outside.join("b"), linked.join(".git/refs/heads/file")).expect("linked");
         roots.push(linked.clone());
         let to = base.join("to-linked");
         symlink(&linked, &to).expect("linked");
@@ -186,6 +185,26 @@ fn diff_repo_fs_origin_a_ref_folder_outside_the_git_dir_is_a_difference() {
     let mut both = [id, head.as_str()];
     both.sort_unstable();
     assert_eq!(theirs, [json!(both)]);
+    assert_eq!(branch_tips(&common), Err(UnreadRefs));
+}
+
+/// A difference: the TypeScript passes over a linked branch file that is not packed; the port says
+/// the branches could not be read.
+#[cfg(unix)]
+#[test]
+fn diff_repo_fs_origin_a_linked_branch_file_is_a_difference() {
+    let t = Tmp::new("fsfile");
+    let base = fs::canonicalize(t.path()).expect("real");
+    let d = committed(&base, "r");
+    let id = "0123456789012345678901234567890123456789";
+    fs::write(d.join(".git/kept"), format!("{id}\n")).expect("written");
+    std::os::unix::fs::symlink(d.join(".git/kept"), d.join(".git/refs/heads/file"))
+        .expect("linked");
+    let common = d.join(".git");
+    let cases = [json!({"kind": "tips", "dir": common})];
+    let theirs = typescript(&engine_env(&base), &base.join("cases.json"), &cases);
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    assert_eq!(theirs, [json!([head.as_str()])]);
     assert_eq!(branch_tips(&common), Err(UnreadRefs));
 }
 

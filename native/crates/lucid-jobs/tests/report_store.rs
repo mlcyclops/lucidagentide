@@ -63,19 +63,19 @@ fn char_save_names_the_file_from_the_id_and_the_role_slug() {
     let s = Scratch::new();
     let rows = [
         ("Product Owner", "1-product-owner.md"),
-        ("  -- QA / Test --  ", "1-qa-test.md"),
-        ("", "1-brief.md"),
-        ("!!!", "1-brief.md"),
-        ("\u{65e5}\u{672c}", "1-brief.md"),
-        ("Kelvin \u{212a}", "1-kelvin-k.md"),
+        ("  -- QA / Test --  ", "2-qa-test.md"),
+        ("", "3-brief.md"),
+        ("!!!", "4-brief.md"),
+        ("\u{65e5}\u{672c}", "5-brief.md"),
+        ("Kelvin \u{212a}", "6-kelvin-k.md"),
         (
             "a very long role name that goes past the cap",
-            "1-a-very-long-role-name-th.md",
+            "7-a-very-long-role-name-th.md",
         ),
     ];
-    for (role, file) in rows {
+    for (i, (role, file)) in (1..).zip(rows) {
         assert_eq!(
-            s.store.save("1", role, "# T").expect("saved"),
+            s.store.save(&i.to_string(), role, "# T").expect("saved"),
             file,
             "{role}"
         );
@@ -98,9 +98,20 @@ fn char_save_creates_the_folder_and_read_returns_the_text() {
         .map(|e| e.expect("entry").file_name())
         .collect();
     assert_eq!(names, ["abc-dev.md"], "no temp file is left");
-    // Saving again replaces the text.
-    s.store.save("abc", "dev", "# New").expect("saved");
-    assert_eq!(s.store.read(&rel, Shelf::Active).expect("read"), "# New");
+}
+
+#[test]
+fn char_save_never_replaces_a_brief() {
+    let s = Scratch::new();
+    let rel = s.store.save("1", "dev", "old").expect("saved");
+    let taken = s
+        .store
+        .save("1", "dev", "new")
+        .expect_err("the name is taken");
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(s.store.read(&rel, Shelf::Active).expect("read"), "old");
+    let files = fs::read_dir(s.root()).expect("dir").count();
+    assert_eq!(files, 1, "no temp file is left");
 }
 
 #[test]
@@ -115,6 +126,16 @@ fn char_save_reports_an_unwritable_folder() {
     let s = Scratch::new();
     fs::write(s.home.join(".omp"), "a file, not a folder").expect("block");
     assert!(s.store.save("1", "dev", "# T").is_err());
+    // A file where the folder belongs is not taken for a brief that has the name: a caller would try name after name.
+    fs::remove_file(s.home.join(".omp")).expect("unblock");
+    fs::create_dir(s.home.join(".omp")).expect("folder");
+    fs::write(s.root(), "a file, not a folder").expect("block");
+    let kind = s
+        .store
+        .save("1", "dev", "# T")
+        .expect_err("no folder")
+        .kind();
+    assert_ne!(kind, std::io::ErrorKind::AlreadyExists);
 }
 
 #[test]

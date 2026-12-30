@@ -48,22 +48,22 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
       for (const [start, names] of Object.entries(TABLE.runs) as [keyof typeof TABLE.runs, string[]][]) {
         for (const name of names) {
           const c = cases[name]!;
-          if (!c.places || c.places.includes(place.name)) test(`${start}: ${name}`, () => check(start, place, c));
+          if (!c.places || c.places.includes(place.name)) test.concurrent(`${start}: ${name}`, () => check(start, place, c));
         }
       }
 
-      test("chat: every extension loads, in a second session of the same omp too", async () => {
+      test.concurrent("chat: every extension loads, in a second session of the same omp too", async () => {
         // omp reads LUCID's extension files again for each main session; a part that can be read once only was left out from the second on.
         const o = await run({ ...at(place), steps: ["new", "new"] });
         expect({ ran: o.ran, leftOut: o.log.split("\n").filter((l) => l.includes("is left out")), told: o.steps.map((s) => s.said.includes("extension-left-out")) }).toEqual({ ran: [1, 2], leftOut: [], told: [false, false] });
       });
 
-      test("chat: a sub-agent's tools run, and the gate judges them", async () => {
+      test.concurrent("chat: a sub-agent's tools run, and the gate judges them", async () => {
         const o = await run({ ...at(place), calls: [subAgent([write("sub-plain"), writeBlocked("sub-blocked")]), wait] });
         expect(Object.keys(o.files).sort()).toEqual(["plain1", "sub-plain"]);
       });
 
-      test("chat: omp that was stopped when idle reports again, in the same session, before the waiting prompt goes out", async () => {
+      test.concurrent("chat: omp that was stopped when idle reports again, in the same session, before the waiting prompt goes out", async () => {
         const again = await run({ ...at(place), steps: ["new", "idle", "idle"] });
         expect({ prompts: again.prompts, ran: again.ran, blockedRan: again.blockedRan, oneSession: again.asked.split("\n").some((r) => ["STEP-1 ", "STEP-2 ", "STEP-3 "].every((t) => r.includes(t))) }).toEqual({ prompts: [1, 2, 3], ran: [1, 2, 3], blockedRan: [], oneSession: true });
         const no = await run({ ...at(place), steps: ["new", "idle"], idleChange: cases["a part registers nothing"]!.change });
@@ -72,7 +72,7 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
         expect(no.steps[1]!.said).toContain("Reinstall LUCID to repair it");
       });
 
-      test("chat: without the part that says what omp has open the session starts, and omp is not stopped when idle", async () => {
+      test.concurrent("chat: without the part that says what omp has open the session starts, and omp is not stopped when idle", async () => {
         for (const text of [null, "export default () => { throw new Error('no'); };\n"]) {
           const o = await run({ ...at(place), steps: ["new", "stay"], change: { "harness/omp/open_work_extension.ts": text } });
           expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan }).toEqual({ prompts: [1, 2], ran: [1, 2], blockedRan: [] });
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
         }
       });
 
-      test("the start's value is neither in a tool's environment nor in a log", async () => {
+      test.concurrent("the start's value is neither in a tool's environment nor in a log", async () => {
         const o = await run({ ...at(place), calls: [sh('env | grep -c -E "LUCID_SESSION_START=[0-9a-f]" > "{project}/tool"; true')] });
         expect(o.files.tool).toBe("0\n");
         expect(o.log).not.toContain('{"start":');
@@ -91,7 +91,7 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
   }
 
   for (const start of ["built agent", "lucid tui", "lucid acp", "lucid rpc"] as const) {
-    test(`${start}: all parts there, and one that is not`, async () => {
+    test.concurrent(`${start}: all parts there, and one that is not`, async () => {
       const ok = await run({ start });
       expect({ ran: ok.ran, blockedRan: ok.blockedRan }).toEqual({ ran: [1], blockedRan: [] });
       const no = await run({ start, change: cases["the file next to a part is not there"]!.change });

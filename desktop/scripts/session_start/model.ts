@@ -14,7 +14,7 @@ const text = (c: Message["content"]): string => (typeof c === "string" ? c : (c 
 /** The text a prompt carries so the model calls these tools in this order. */
 export const script = (calls: [string, Record<string, unknown>][]): string => `SCRIPT:${Buffer.from(JSON.stringify(calls)).toString("base64")}`;
 
-/** `asked` holds the text of every request the model got; a test empties it before a run. */
+/** `asked` holds the text of every request the model got. */
 export function startModel() {
   let seq = 0;
   const asked: string[] = [];

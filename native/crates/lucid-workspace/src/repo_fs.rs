@@ -688,7 +688,7 @@ pub fn branch_tips(common: &Path) -> Result<Vec<String>, UnreadRefs> {
                 if is_sha(js_trim(&text)) {
                     tips.insert(name, js_trim(&text).to_owned());
                 }
-            } else if path.exists() && tips.contains_key(&name) {
+            } else if path.exists() {
                 return Err(UnreadRefs);
             }
         }

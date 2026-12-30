@@ -937,3 +937,35 @@ fn char_host_git_a_folder_name_is_taken_as_git_prints_it() {
         r.refused
     );
 }
+
+/// The `commondir` file is there while git looks for the repository and gone when the check comes.
+#[cfg(unix)]
+#[test]
+fn char_host_git_the_common_folder_git_found_must_be_the_git_folder() {
+    let t = Tmp::new("hg-common-found");
+    let other = repo(t.path(), "other");
+    commit_file(&other);
+    let d = repo(t.path(), "r");
+    let redirect = d.join(".git/commondir");
+    fs::write(&redirect, format!("{}\n", slashed(&other.join(".git")))).expect("written");
+    let wrapper = t.path().join("git-wrapper");
+    let mut h = host(t.path());
+    script(
+        &wrapper,
+        &format!(
+            "'{}' \"$@\"; code=$?\ncase \"$*\" in *--git-common-dir*) rm -f '{}' ;; esac\nexit $code",
+            h.git.display(),
+            redirect.display()
+        ),
+    );
+    h.git = wrapper;
+    let r = h.run(&d, &["log", "--all"], &HostGitOptions::default());
+    assert!(!redirect.exists(), "the wrapper took the file away");
+    assert!(
+        r.refused
+            .as_deref()
+            .is_some_and(|w| w.contains("commondir")),
+        "{r:?} {}",
+        r.out
+    );
+}

@@ -19,6 +19,9 @@
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
+//! The TypeScript engine owns the settings file (`docs/parity/settings-path.md`). This program sends it its changes with
+//! the settings token of the app's line, or with one it makes for the run.
+//!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
 //! no folder and no UI token, so it answers the routes this program owns with 501.
 
@@ -48,12 +51,14 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::settings_file;
 use lucid_policy::managed_config::PolicySources;
+use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -245,7 +250,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut door =
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
-    let mut _whisper = None;
+    let mut whisper = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -255,22 +260,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let nonce = nonce()?;
             let (first, told) = first_start(told)?;
             let home = std::env::home_dir().ok_or("there is no home folder")?;
-            let reports = reports::Config::new(
-                home.clone(),
-                command.folder.clone(),
-                |name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()),
-                told.main_token.clone(),
-            );
-            door = door.with_reports(Arc::new(Reports::new(reports)));
             let group = Config::new(
                 home,
                 command.folder.clone(),
                 environment(),
                 told.main_token.clone(),
             );
-            let incidents = incidents(&group, told.main_token.clone(), served, switch.guards());
-            let voice = voice_group(&group, &command.folder, &told.main_token);
-            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            let incidents = incidents(
+                &group,
+                told.main_token.clone(),
+                served.clone(),
+                switch.guards(),
+            );
+            let link = settings_link(&group, &command.folder, &told, state.subscribe())?;
+            let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
+            whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -281,8 +285,14 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            let reports = reports_group(&group, &command.folder, &told, link, &calls);
+            let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
+            tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
-            door = door.with_internal(calls).with_skills(skills);
+            door = door
+                .with_internal(calls)
+                .with_skills(skills)
+                .with_reports(reports);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -302,6 +312,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 tokio::spawn(watch_owners(file, want));
             }
             let mut old = DataFolder::new(&folder, port, &nonce);
+            if let Some(StopWhisper(voice)) = &whisper {
+                old = old.with_voice(Arc::clone(voice));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -320,6 +333,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 stop,
             )
             .await;
+            // The server and the downloads end while `old` and `switch` still hold their locks.
+            if let Some(StopWhisper(voice)) = &whisper {
+                let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
             std::mem::forget((old, switch));
@@ -332,6 +349,42 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The one link to the owner of the settings, through which every group of this program changes them.
+fn settings_link(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    engine: watch::Receiver<EngineState>,
+) -> Result<SettingsLink, &'static str> {
+    let token = told.settings_token.as_deref().ok_or("no settings token")?;
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    Ok(SettingsLink::new(engine, token, file))
+}
+
+/// The group `reports`, for the engine installed in `folder` and told what `told` says.
+fn reports_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    link: SettingsLink,
+    calls: &InternalCalls,
+) -> Arc<Reports> {
+    // As text, a variable that is not UTF-8 as the TypeScript reads it.
+    let env = std::env::vars_os()
+        .map(|(name, value)| {
+            let text = |v: OsString| v.to_string_lossy().into_owned();
+            (text(name), text(value))
+        })
+        .collect();
+    let config = reports::Config::new(
+        group.home.clone(),
+        folder.to_path_buf(),
+        env,
+        told.main_token.clone(),
+    );
+    Arc::new(Reports::new(config).with_engine(calls.clone(), link))
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
@@ -349,9 +402,9 @@ fn incidents(
 }
 
 /// What the app told this program, or a UI token of its own, as an engine has that is given none. Only then the first
-/// start is tried again.
+/// start is tried again. A settings token it was not told is made for the run.
 fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>> {
-    Ok(match told {
+    let (first, mut told) = match told {
         Some(told) => (FirstStart::GiveUp, told),
         None => (
             FirstStart::Repeat,
@@ -360,7 +413,11 @@ fn first_start(told: Option<Told>) -> Result<(FirstStart, Told), Box<dyn Error>>
                 ..Told::default()
             },
         ),
-    })
+    };
+    if told.settings_token.is_none() {
+        told.settings_token = Some(random_hex::<32>()?);
+    }
+    Ok((first, told))
 }
 
 /// Reads `file` again for each line `owners` on standard input.
@@ -399,15 +456,16 @@ impl Drop for StopWhisper {
     }
 }
 
-/// The group `voice`, for the engine installed in `folder`.
-fn voice_group(group: &Config, folder: &Path, ui_token: &str) -> Arc<Voice> {
+/// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine
+/// and changes them there through `link`.
+fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink) -> Arc<Voice> {
     let config = voice::Config::new(
         group.home.clone(),
         folder,
         group.env.clone(),
         ui_token.to_owned(),
     );
-    Arc::new(Voice::new(config))
+    Arc::new(Voice::new(config).with_settings(link))
 }
 
 /// The group `skills`, for the engine installed in `folder`.
@@ -434,6 +492,9 @@ fn environment() -> HashMap<String, String> {
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
+
+/// How long the end of this program waits for the server and the downloads of the group `voice` to end.
+const LAST_VOICE: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {
