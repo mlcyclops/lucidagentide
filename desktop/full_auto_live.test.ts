@@ -18,6 +18,8 @@ const ROOT = mkdtempSync(join(tmpdir(), "lucid-auto-live-"));
 const WS = join(ROOT, "ws");
 const OMP = join(import.meta.dir, "..", "node_modules", ".bin", process.platform === "win32" ? "omp.exe" : "omp");
 const OUT = join(ROOT, "out.json");
+/** The model LUCID takes to check a goal beside the chat's. The stand-in only answers for it, it makes no call. */
+const CHECKER = "grok-3-mini";
 
 /** One call by the agent itself, or by a sub-agent it starts for it. `n` keeps every call's file and page its own. */
 type Kind = "rm" | "eval" | "write" | "page";
@@ -146,10 +148,10 @@ beforeAll(async () => {
       const path = new URL(req.url).pathname;
       if (path.startsWith("/page/")) { hits.add(path.slice(6)); return new Response("the page's text\n", { headers: { "content-type": "text/plain" } }); }
       if (req.method === "GET") return Response.json({ object: "list", data: [{ id: "stand-in", object: "model" }] });
-      const body = await req.json() as { messages: { role: string; content: unknown }[]; tools?: unknown[] };
+      const body = await req.json() as { model?: string; messages: { role: string; content: unknown }[]; tools?: unknown[] };
       const last = body.messages.map((m) => m.role).lastIndexOf("user");
       const [, child, name = ""] = /turn (child )?(\w+)/.exec(JSON.stringify(body.messages[last]?.content ?? "")) ?? [];
-      const turn = body.tools?.length && !body.messages.slice(last + 1).some((m) => m.role === "tool") ? TURNS[name] : undefined;
+      const turn = body.model !== CHECKER && body.tools?.length && !body.messages.slice(last + 1).some((m) => m.role === "tool") ? TURNS[name] : undefined;
       const made = !turn ? undefined : turn.who === "sub" && !child
         ? { tool: "task", args: { context: "A test.", tasks: [{ name: "Doer", task: `turn child ${name}`, solutionSpace: "one call" }] } }
         : call(turn.kind, name, `http://127.0.0.1:${server.port}/page`);
@@ -162,7 +164,8 @@ beforeAll(async () => {
   });
   const home = join(ROOT, "home");
   mkdirSync(join(home, ".omp", "agent"), { recursive: true });
-  writeFileSync(join(home, ".omp", "agent", "models.yml"), `providers:\n  xai:\n    baseUrl: http://127.0.0.1:${server.port}/v1\n    api: openai-completions\n    apiKey: XAI_API_KEY\n    models:\n      - { id: grok-4.3, name: Stand-in, contextWindow: 200000, maxTokens: 8000 }\n`);
+  // Both models LUCID asks here: another one would be asked at its real address.
+  writeFileSync(join(home, ".omp", "agent", "models.yml"), `providers:\n  xai:\n    baseUrl: http://127.0.0.1:${server.port}/v1\n    api: openai-completions\n    apiKey: XAI_API_KEY\n    models:\n      - { id: grok-4.3, name: Stand-in, contextWindow: 200000, maxTokens: 8000 }\n      - { id: ${CHECKER}, name: Stand-in, contextWindow: 200000, maxTokens: 8000 }\n`);
   writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, entries: [], posture: { allowAll: false, allowWebSearch: false } }));
   const settings = join(home, ".omp", "lucid-gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3" }));
