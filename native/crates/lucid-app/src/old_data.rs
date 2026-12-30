@@ -343,7 +343,7 @@ mod tests {
             use std::os::windows::fs::OpenOptionsExt as _;
             fs::OpenOptions::new()
                 .write(true)
-                .create(true)
+                .create_new(true)
                 .share_mode(0)
                 .open(home.old().join("lockfile"))
                 .unwrap()
