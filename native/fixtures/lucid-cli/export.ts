@@ -697,7 +697,7 @@ import { parseEnv } from "node:util";
 // (harness/launcher/tui_attach.ts, job_cli.ts, herd_cli.ts). No engine runs: `fetch` is a function here.
 {
   const { JOB_HELP, parseJobArgv, runJobCli, wakeDataRoot, wakeDiscoveryDirs } = await import("../../../harness/launcher/job_cli.ts");
-  const { herdDataRoot } = await import("../../../harness/launcher/herd_cli.ts");
+  const { herdDataRoot } = await import("../../../harness/launcher/data_root.ts");
   type Json = Record<string, unknown>;
 
   const jobArgv = [
