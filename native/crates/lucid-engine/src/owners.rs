@@ -316,6 +316,17 @@ mod tests {
                 .is_some(),
             "a route of the table"
         );
+        for route in ["/api/incidents", "/api/skills"] {
+            assert_eq!(
+                OwnerTable::embedded().owner_of("GET", route),
+                Owner::Rust,
+                "{route}"
+            );
+        }
+        assert_eq!(
+            OwnerTable::embedded().owner_of("GET", "/api/usage"),
+            Owner::Rust
+        );
     }
 
     #[test]
@@ -347,10 +358,18 @@ mod tests {
     #[test]
     fn owners_can_be_named_beside_the_table() {
         let t = OwnerTable::embedded();
-        let given = t.with_owners(r#"{ "skills": "rust" }"#).expect("a group");
-        assert_eq!(given.owner_of("GET", "/api/skills"), Owner::Rust);
+        let given = t
+            .with_owners(r#"{ "knowledge": "rust", "usage": "typescript" }"#)
+            .expect("groups");
+        assert_eq!(given.owner_of("POST", "/api/kb/create"), Owner::Rust);
         assert_eq!(given.owner_of("GET", "/api/usage"), Owner::Typescript);
-        assert_eq!(t.owner_of("GET", "/api/skills"), Owner::Typescript);
+        assert_eq!(
+            given.owner_of("GET", "/api/guides"),
+            Owner::Rust,
+            "not named, so as in the table"
+        );
+        assert_eq!(t.owner_of("POST", "/api/kb/create"), Owner::Typescript);
+        assert_eq!(t.owner_of("GET", "/api/usage"), Owner::Rust);
         for refused in [
             "",
             "[]",

@@ -37,6 +37,7 @@ commit in the last column, the one that brought the port in.
 | Shell events | `ShellEvent::WorkspaceOpened`, `ShellEvent::TurnEnded` (raised by chat), `AreaCtx::raise`, `Area::on_event` | workspace open; `renderChatTurn` finally (app.ts:17657) |
 | File dialogs | `AreaCtx::file_dialog` returns a `DialogTicket`; `AreaCtx::dialog_result` on a later frame; `FileDialogs` trait, `NoDialogs`, `FakeDialogs` | `lucid:pickFolder`, `lucid:pickFile`, `lucid:saveTextFile` (desktop/main.ts:801-842) |
 | Theme switch | `AreaCtx::set_theme`, `Requests::take_theme`, applied by `Shell::set_theme` | title bar theme menu |
+| Saved theme | `shell/saved_theme.rs`: the `lucid.theme` preference paints the first frame and the splash, then `data.theme` of `GET /api/settings` wins | `bootTheme`, `pickTheme` and the `getSettings` reconcile in app.ts |
 | In-flight engine tests | `HeldEngine` holds calls until `release` | |
 | Markdown links | `lucid_ui_kit::markdown::show_links` returns the clicked URL; area passes it to `AreaCtx::open_external` | |
 | Placeholder fields | `text_field_hint`, `secret_field_hint` | `placeholder` attribute |
@@ -122,7 +123,15 @@ Line numbers point at the key constant unless a get/set line is given.
 - A token belongs to the host it was typed for. A changed host, an
   ssh remote or a picked repo drops it (`tests/fleet_spawn.rs`
   `spawn_token_belongs_to_the_host_it_was_typed_for`, `tests/fleet_repo_picker.rs`
-  `a_local_pick_drops_the_typed_token`).
+  `a_local_pick_drops_the_typed_token`). A host that is still being typed
+  drops nothing (`spawn_token_stays_while_the_host_is_typed_again`).
+- ADR-0846: the request names the host the token was typed for (`patHost`, host and port) and a
+  token is sent over https only. The form reads an address with `lucid_base::git_url`, the port of
+  `desktop/git_url.ts`. The Settings clone sends `patSaved`. The source's line about a cleared token
+  and its note for an http address show above "Clone from a URL".
+- The typed token is used for that clone and not saved: saving it with its host needs a route the
+  Rust window cannot call yet (`/api/vault/main/store`). There is no Remember box; one line under the
+  field says so (`tests/fleet_repo_picker.rs` `the_token_row_says_the_token_is_not_saved`).
 - A GitHub pick reads `/api/workspace` again, so it clones into the folder Main has now.
 - A form reopened while its spawn is on the way keeps the old one until that spawn has answered.
 - Row icons, the arrow glyph and the refresh icon are not ported; the inventory rows are `partial`.

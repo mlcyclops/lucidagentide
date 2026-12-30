@@ -70,6 +70,12 @@ pub trait SkillsHost: Send + Sync {
     fn emit(&self, event: &'static str, fields: &[(&'static str, &str)]);
     /// omp's discovery for `workspace`, empty when it fails.
     fn discover(&self, workspace: &Path) -> Vec<DiscoveredSkill>;
+    /// Every name omp has a skill under in `workspace`, those of hidden skills included, which
+    /// [`SkillsHost::discover`] leaves out. An empty list says that there is no skill.
+    ///
+    /// # Errors
+    /// omp cannot be asked.
+    fn skill_names(&self, workspace: &Path) -> Result<Vec<String>, String>;
     /// A turn is running.
     fn turn_running(&self) -> bool;
     /// Restarts the agent so the next spawn reads the skills again.

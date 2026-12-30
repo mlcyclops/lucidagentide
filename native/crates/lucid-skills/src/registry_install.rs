@@ -17,19 +17,20 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use lucid_policy::json::Value;
-use lucid_session::util::{home_dir, js_trim};
+use lucid_session::util::js_trim;
 use ring::signature::{ECDSA_P256_SHA256_ASN1, ED25519, UnparsedPublicKey};
 use serde::ser::SerializeMap as _;
 use serde::{Serialize, Serializer};
 
 use crate::gov::{REGISTRY_MARKER, TrustLabel};
 use crate::host::{Block, SkillsHost};
+use crate::lock::Locks;
+use crate::real_file;
 use crate::skill_publish::{
     LOCK_WAIT, SkillResource, manifest_signing_text, now_iso, resource_tree_problem,
     safe_resource_path, sha256_hex, swap_in, tag, valid_name, windows_keeps,
 };
 use crate::values::text;
-use crate::{lock, real_file};
 
 /// The largest marker read.
 const MAX_MARKER_BYTES: u64 = 1024 * 1024;
@@ -105,21 +106,6 @@ pub fn trusted_keys(json: &str) -> Vec<TrustedKey> {
             })
         })
         .collect()
-}
-
-/// The trusted keys of this workstation: `LUCID_SKILL_REGISTRY_KEYS`, else the file
-/// `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`.
-#[must_use]
-pub fn load_trusted_keys() -> Vec<TrustedKey> {
-    let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
-    if let Some(json) = set("LUCID_SKILL_REGISTRY_KEYS") {
-        return trusted_keys(&json);
-    }
-    let path = set("LUCID_SKILL_REGISTRY_KEYS_PATH")
-        .map(PathBuf::from)
-        .or_else(|| Some(home_dir()?.join(".omp").join("lucid-registry-keys.json")));
-    path.and_then(|p| fs::read_to_string(p).ok())
-        .map_or_else(Vec::new, |json| trusted_keys(&json))
 }
 
 /// The id of the trusted key that signed `message`, or why none did.
@@ -353,6 +339,7 @@ fn gate(
 pub fn install_registry_skill(
     artifact: &Value,
     workspace: &Path,
+    locks: &Locks,
     trusted: &[TrustedKey],
     host: &dyn SkillsHost,
 ) -> InstallResult {
@@ -408,7 +395,7 @@ pub fn install_registry_skill(
         files_left_out: (left_out > 0).then_some(left_out),
         replaced_folder: None,
     };
-    match write(workspace, name, content, &files, marker) {
+    match write(workspace, locks, name, content, &files, marker) {
         Ok((path, kept)) => {
             let mut notes = Vec::new();
             if left_out > 0 {
@@ -493,6 +480,7 @@ fn new_file(path: &Path, data: &[u8]) -> io::Result<()> {
 /// old folder held something a registry install did not write, where it is kept.
 fn write(
     workspace: &Path,
+    locks: &Locks,
     name: &str,
     content: &str,
     files: &[SkillResource],
@@ -505,7 +493,7 @@ fn write(
             "the workspace's .omp/skills is not a real folder, so nothing was installed",
         )
     })?;
-    let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
+    let _lock = locks.writer(&workspace.join(".omp"), LOCK_WAIT)?;
     let skill = root.join(name);
     let tag = tag()?;
     let fresh = root.join(format!(".{name}.{tag}.new"));

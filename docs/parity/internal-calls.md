@@ -14,6 +14,9 @@ While both engines run side by side, a group in Rust sometimes needs something f
 | `/internal/session` | `{}` | `{"ok": true, "data": {"sessionId": "..."}}`, `null` without a session |
 | `/internal/busy` | `{}` | `{"ok": true, "data": {"busy": "..."}}`: what would be cut off if the engine ended now, `null` for nothing |
 | `/internal/workspace/clone` | `url` | `{"ok": true, "path": "..."}` or `{"ok": false, "error": "..."}`. Clones into LUCID's folder for clones or finds the repository there |
+| `/internal/security/event` | `type`: `report_fetch` or `report_pr_list`; `tool`: `git` for the first, `gh` for the second; `reason`, 1 to 300 characters | `{"ok": true, "data": null}`. A report reached out to the network: the audit gets it, as `egress`, `allow`, `info`. Anything else is 400 |
+| `/internal/command/event` | `event`: `command_created` or `command_rejected`; `name`, a command name (`COMMAND_NAME_RE`), empty only for a rejected draft without one; `mode` (`send` or `skill`) for the first, `reason` (1 to 300 characters) for the second | `{"ok": true, "data": null}`. The telemetry of a drafted `/` command. Never its text |
+| `/internal/skills/discover` | `workspace`, a full path; optional `names` | `{"ok": true, "data": {"skills": [...]}}`: `name`, `description`, `source`, `filePath`, `baseDir` and, when the running session knows it by one, `nativeInvocation`; hidden and nameless skills are left out. The list is empty when omp cannot find them out. With `names` set to `true` the answer is `{"ok": true, "data": {"names": [...]}}` instead: every name omp has a skill under, hidden ones included, and status 500 when omp cannot find them out. Rust takes up to 4 MiB of this answer, and 64 KiB of the others |
 
 | Status | Meaning |
 |---|---|
@@ -23,6 +26,6 @@ While both engines run side by side, a group in Rust sometimes needs something f
 | 405 | another method |
 | 500 | it failed; the reason is in the engine's log |
 
-**Once.** A call is sent at most once. The Rust side tells three failures apart: the engine did not get it, the engine refused it, and no answer came, so that nobody knows whether it was done. It waits 30 seconds for an answer, and for a clone as long as git takes.
+**Once.** A call is sent at most once. The Rust side tells three failures apart: the engine did not get it, the engine refused it, and no answer came, so that nobody knows whether it was done. It waits 30 seconds for an answer, and for a clone as long as git takes; when they run out before the request went out, the engine did not get it. A change of owner waits for a call on its way, as it does for a request, before it ends the engine. The three records (`security/block`, `security/event`, `command/event`) go one after the other, in their order. One that the engine did not get waits in memory and is sent once an engine is up; the log says so for each. At most 200 wait: then the oldest goes, and the log counts those. One that got no answer may have arrived and is not sent again. A record is dated when it arrives, not when it happened. What still waits when the Rust program ends is lost, and the log says how many.
 
 A call of a new kind gets a row here, a case in `handleInternal`, an entry in the group `center` of `engine-owners.json` and its cases in `desktop/engine_owners.test.ts` and `native/crates/lucid-engine/tests/owner_switch.rs`.

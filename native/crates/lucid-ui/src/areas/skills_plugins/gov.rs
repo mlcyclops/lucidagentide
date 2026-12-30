@@ -139,6 +139,10 @@ pub fn root_removable(root: SkillRoot) -> bool {
     )
 }
 
+/// The tooltip of an `untrusted` skill whose `trusted` verdict does not count (`scanAgain` of the engine's answer): a
+/// verdict of the TypeScript engine names no content, and one for other content does not hold.
+pub const SCAN_AGAIN_TIP: &str = "Has to be scanned again: a check now belongs to the exact content of the skill. Loads today (status quo); re-scan to certify it clean.";
+
 /// Tooltip of a trust pill and of the locked pill (`TRUST_TIP`).
 pub fn trust_tip(trust: Trust) -> &'static str {
     match trust {

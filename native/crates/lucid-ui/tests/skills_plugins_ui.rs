@@ -19,7 +19,7 @@ use lucid_ui::areas::{
     Requests, UiPrefs,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
-use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
+use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, audit_harness, collect_boxes};
 use lucid_ui_kit::theme;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
@@ -611,6 +611,35 @@ fn a_codify_result_shows_after_the_studio_closed() {
     assert_eq!(t.tone, ToastTone::Warn);
 }
 
+/// A draft that got no verdict says why, and is not called flagged: no scan has seen it.
+#[test]
+fn a_draft_that_got_no_answer_says_why() {
+    const DOWN: &str = r#"{"ok":false,"error":"the TypeScript engine is not running: it is starting","code":"engine_down"}"#;
+    for (answer, why) in [
+        (
+            Some(DOWN),
+            "the TypeScript engine is not running: it is starting",
+        ),
+        (
+            None,
+            "engine call failed: no fixture for /api/skill-studio/draft",
+        ),
+    ] {
+        let e = FakeEngine::standard();
+        if let Some(body) = answer {
+            e.on(Method::Post, "/api/skill-studio/draft", body);
+        }
+        let mut h = codify_pending(&e);
+        e.release();
+        h.run();
+        let t = last_toast(&h);
+        assert_eq!(
+            (t.title.as_str(), t.desc.as_str()),
+            ("Not saved: triage-ci", why)
+        );
+    }
+}
+
 #[test]
 fn engine_down_is_honest() {
     let e = FakeEngine::default();
@@ -772,6 +801,45 @@ fn evidence_studio_dark_wide() {
 #[test]
 fn evidence_studio_light_narrow() {
     modal_evidence("PLUGINS-443", "lucid-light", NARROW, "lucid-light-narrow");
+}
+
+/// A skill the engine marks `scanAgain` says why on its pill, and on its inspect card.
+#[test]
+fn a_verdict_that_does_not_count_asks_for_a_new_scan() {
+    const LISTED: &str = r#"{"ok":true,"data":[{"name":"release-notes","description":"Write release notes from merged PRs; use when cutting a release.","source":"native:project","root":"project","trust":"untrusted","invocation":"/skill:release-notes","removable":true,"enableable":true,"scanned":null,"scanAgain":true}]}"#;
+    const SEEN: &str = r##"{"ok":true,"data":{"ok":true,"name":"release-notes","root":"project","trust":"untrusted","body":"# Release notes","resources":[],"scanAgain":true}}"##;
+    let e = FakeEngine::standard();
+    e.inner
+        .lock()
+        .expect("lock")
+        .replies
+        .remove(&key(Method::Get, "/api/skills"));
+    e.on(Method::Get, "/api/skills", LISTED);
+    e.on(Method::Post, "/api/skills/inspect", SEEN);
+    let mut h = rig(e, "lucid-dark", WIDE);
+    let tip = "Has to be scanned again";
+    scroll_to(&mut h, "Inspect release-notes");
+    assert!(h.query_by_label_contains(tip).is_none());
+    h.get_by_label("untrusted").hover();
+    for _ in 0..4 {
+        h.step();
+    }
+    h.run();
+    assert!(h.query_by_label_contains(tip).is_some(), "on the pill");
+    h.snapshot_options(
+        "PLUGINS-422-scan-again-after-lucid-dark-wide",
+        &SnapshotOptions::new().output_path(evidence_dir()),
+    );
+    h.get_by_label("Inspect release-notes").click();
+    h.run();
+    assert!(
+        h.query_all_by_label_contains(tip).next().is_some(),
+        "on the card"
+    );
+    h.snapshot_options(
+        "PLUGINS-431-scan-again-after-lucid-dark-wide",
+        &SnapshotOptions::new().output_path(evidence_dir()),
+    );
 }
 
 #[test]
@@ -996,4 +1064,67 @@ fn an_open_from_elsewhere_shows_the_skills_after_the_rails_plugins() {
         h.query_by_label("Search plugins").is_none(),
         "an open that names no surface shows the skills"
     );
+}
+
+/// At the smallest window, in both themes: the text on a skill that has to be scanned again is whole
+/// inside the window, as the pill's tip and on the inspect card, and so is the reason a draft was refused.
+#[test]
+fn long_reasons_fit_the_smallest_window() {
+    const TIP: &str = "Has to be scanned again";
+    const TAKEN: &str = "a skill named \"triage-ci\" already exists; remove it or rename the draft";
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, NARROW);
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        let e = FakeEngine::standard();
+        e.set(Method::Get, "/api/skills", r#"{"ok":true,"data":[{"name":"release-notes","description":"Write release notes.","source":"native:project","root":"project","trust":"untrusted","invocation":"/skill:release-notes","removable":true,"enableable":true,"scanned":null,"scanAgain":true}]}"#);
+        e.on(Method::Post, "/api/skills/inspect", r##"{"ok":true,"data":{"ok":true,"name":"release-notes","root":"project","trust":"untrusted","body":"# Release notes","resources":[],"scanAgain":true}}"##);
+        e.on(
+            Method::Post,
+            "/api/skill-studio/analyze",
+            reply!("analyze.json"),
+        );
+        let refused = serde_json::json!({ "ok": true, "data": { "ok": false, "name": "triage-ci", "reason": TAKEN } });
+        e.on(
+            Method::Post,
+            "/api/skill-studio/draft",
+            &refused.to_string(),
+        );
+        let mut h = shell_harness(e, theme_id, NARROW);
+        let whole = |h: &Harness<'_, Shell>, text: &str, place: &str| {
+            let at = h.get_by_label_contains(text).rect();
+            assert!(
+                window.contains_rect(at),
+                "{theme_id}, {place}: {at:?} is not inside {window:?}"
+            );
+        };
+
+        h.get_by_label("Inspect release-notes").scroll_to_me();
+        h.run_steps(8);
+        let row = h.get_by_label("Inspect release-notes").rect().center().y;
+        let pill = h
+            .query_all_by_label("untrusted")
+            .map(|n| n.rect().center())
+            .find(|c| (c.y - row).abs() < 20.0)
+            .expect("the row's trust pill");
+        h.hover_at(pill);
+        h.run_steps(60);
+        whole(&h, TIP, "tip");
+
+        h.get_by_label("Inspect release-notes").click();
+        h.run_steps(5);
+        h.hover_at(egui::pos2(2.0, 2.0));
+        h.run_steps(30);
+        whole(&h, TIP, "card");
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{theme_id}, card: {report}");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(5);
+
+        h.get_by_label("Draft skills from recent work").click();
+        h.run_steps(5);
+        h.get_by_label("Analyze").click();
+        h.run_steps(5);
+        h.get_by_label("Codify").click();
+        h.run_steps(12);
+        whole(&h, TAKEN, "toast");
+    }
 }

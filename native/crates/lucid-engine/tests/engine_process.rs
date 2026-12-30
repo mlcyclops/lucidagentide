@@ -232,10 +232,10 @@ async fn closed(file: &Path) {
     .await;
 }
 
-/// omp's helper in `folder`, with one language server whose user leaves after the first look. Gives what it is asked to
-/// stop.
+/// omp's helper in `folder`, with one language server that has two users at the first look and one fewer at each later
+/// one, down to `stay`. Gives what it is asked to stop.
 #[cfg(unix)]
-fn omp_helper(folder: &Path) -> std::sync::mpsc::Receiver<Value> {
+fn omp_helper(folder: &Path, stay: i32) -> std::sync::mpsc::Receiver<Value> {
     use std::io::{BufRead as _, BufReader, Write as _};
     std::fs::write(folder.join("token"), "0".repeat(64)).expect("written");
     let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
@@ -250,7 +250,7 @@ fn omp_helper(folder: &Path) -> std::sync::mpsc::Receiver<Value> {
             let answer = match request["op"].as_str() {
                 None => serde_json::json!({ "v": 1, "daemon": {} }),
                 Some("list") => {
-                    leases = i32::from(leases == 2);
+                    leases = (leases - 1).max(stay);
                     let unit = serde_json::json!({
                         "id": "lsp", "generation": "1", "state": "ready", "leases": leases,
                         "policy": { "hold": "leases" },
@@ -607,7 +607,7 @@ async fn it_ends_with_the_program_that_started_it() {
 #[tokio::test]
 async fn after_a_killed_app_it_settles_omps_helper() {
     let data = Folder::new();
-    let stopped = omp_helper(&data.0);
+    let stopped = omp_helper(&data.0, 0);
     let mut parent = Command::new("bun");
     parent
         .args(["-e", "setInterval(() => {}, 1000)"])
@@ -624,6 +624,85 @@ async fn after_a_killed_app_it_settles_omps_helper() {
         (&asked["op"], &asked["unit"]),
         (&"stop".into(), &"lsp".into())
     );
+}
+
+/// A `git` that takes 8 s, found before any other, and a session in a repository under the home folder, so that a count
+/// of the code activity is under way for that long. Gives `PATH` with it in front.
+#[cfg(unix)]
+fn slow_git(data: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (repo, bin) = (data.join("home/repo"), data.join("bin"));
+    let sessions = data.join("home/.omp/agent/sessions/w");
+    for folder in [&repo.join(".git"), &bin, &sessions] {
+        std::fs::create_dir_all(folder).expect("made");
+    }
+    let session = serde_json::json!({ "type": "session", "cwd": repo });
+    std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
+    let git = bin.join("git");
+    std::fs::write(&git, "#!/bin/sh\nsleep 8\nexit 1\n").expect("written");
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = std::env::var("PATH").expect("PATH");
+    format!("{}:{path}", bin.to_str().expect("UTF-8"))
+}
+
+/// The app was killed while a request still writes: the locks of its groups and of its port stay with the program until it
+/// has ended.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_killed_app_its_locks_are_held_until_the_program_has_ended() {
+    let data = Folder::new();
+    // The language server keeps a user, so the program stays a while after its engine.
+    let _stopped = omp_helper(&data.0, 1);
+    let path = slow_git(&data.0);
+    let owners = data.0.join("owners.json");
+    std::fs::write(&owners, r#"{ "usage": "rust" }"#).expect("written");
+    let mut parent = Command::new("bun");
+    parent
+        .args(["-e", "setInterval(() => {}, 1000)"])
+        .kill_on_drop(true);
+    let mut parent = parent.spawn().expect("starts");
+    let pid = parent.id().expect("runs").to_string();
+    let env = [("LUCID_MAIN_PID", pid.as_str()), ("PATH", path.as_str())];
+    let desktop = repo().join("desktop");
+    let engine = ["bun", "-e", ENGINE, desktop.to_str().expect("UTF-8")];
+    let port = free_port();
+    let args = ["--owners", owners.to_str().expect("UTF-8")];
+    let folder = std::env::temp_dir();
+    let mut program =
+        Program::spawn(port, &data.0, &folder, &engine, &env, Some(LINE), &args).read();
+    program.until_up().await;
+    let mut client = connect_when_up(program.addr).await;
+    client
+        .send(format!(
+            "GET /api/code-activity?count=1 HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-main-token-of-this-start-0\r\n\r\n",
+            program.addr
+        ))
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let locks = ["usage".to_owned(), format!("front-door-{port}")];
+    let free = |group: &str| {
+        let lock = lucid_base::common_lock::group_lock(&data.0, group, Duration::ZERO);
+        lock.expect("a lock file").is_some()
+    };
+    assert!(!free(&locks[0]) && !free(&locks[1]), "held while it runs");
+    let began = std::time::Instant::now();
+    parent.kill().await.expect("it can be killed");
+    soon("the end", async {
+        while program.child.try_wait().expect("asked").is_none() {
+            if let Some(group) = locks.iter().find(|group| free(group)) {
+                // The system lets go of a lock just before the end of its process is seen.
+                let ended = tokio::time::timeout(Duration::from_millis(500), program.child.wait());
+                assert!(
+                    ended.await.is_ok(),
+                    "{group} is free and the program runs on"
+                );
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    let stayed = began.elapsed();
+    assert!(stayed > Duration::from_secs(1), "{stayed:?}");
 }
 
 #[tokio::test]

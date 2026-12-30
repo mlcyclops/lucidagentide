@@ -114,9 +114,10 @@ a user can observe it do is listed in `engine-behaviors.md`. Those rows are open
 of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
 reads only `inventory.md` today, so its totals leave them out.
 
-Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
-HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
-are still open, and their status is corrected in a later change.
+Until the cutover ships, the TypeScript engine keeps running behind `lucid-engine-rs` ("Engine owners" below), and
+the Rust app talks to that program over the same loopback HTTP API as the Electron renderer. It answers the groups the
+table gives to it and passes every other request on. The TypeScript engine is not a Rust equivalent: rows marked
+`parity` on its proof alone are still open, and their status is corrected in a later change.
 
 ## Engine owners
 
@@ -165,10 +166,36 @@ the engine does not start.
 **The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
 names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups. One without
 such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
-with state files that it owns. Before such a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held.
+with state files that it owns:
+
+- `usage`, `incidents` and `skills` stay sound when several processes write their files, so their locks are shared: every
+  `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
+  lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
+  allow that. The lock of any other group belongs to one `lucid-engine-rs`.
+- While it takes or gives the locks of groups it holds `owner-switch` alone. Another one waits up to 12 s for that,
+  longer than the holder waits for anything: up to 5 s for shared groups, all of them together (only a TypeScript engine
+  that looks whether one is free can have it alone, and that one can stand still). Until it has the lock of a group,
+  `lucid-engine-rs` does not answer for it: a request gets 503, as while the engine is away.
+- Before a group goes to it, it makes sure that no `engine-<port>` and no `alone-<n>` is held. It takes a shared group
+  first and then sees whether another `lucid-engine-rs` had it already ([common-lock.md](common-lock.md)): if so it does
+  not ask, because that one has asked, and no TypeScript engine can have taken the group since.
+- An `engine-<its own port>` that is held is the engine of a `lucid-engine-rs` that was killed, which ends a moment later:
+  it is waited for. So is an `engine-<port>` of another port whose `front-door-<port>` is free, for up to 10 s and before
+  anything is taken; one that does not end by then counts as an engine that runs, and is not waited for again until the
+  owners change. Only a regular file counts as the lock of an engine; one that cannot be opened counts as held.
+- A TypeScript engine that is in the way before `lucid-engine-rs` has had an engine of its own up (the Electron app, an
+  older release) does not stop the start: for this run every group with state files goes to TypeScript, and the log names
+  the other one. A shared group that a `lucid-engine-rs` has stays with it. Later, a change of owners that brings a group
+  here is refused while that engine runs, and the user is told.
+
 A group without state files, like `bundled`, has nothing to lock: every `lucid-engine-rs` on the folder answers its routes.
-So two LUCIDs share a folder as long as all groups with state files are TypeScript, and no such group moves while both run:
-the user is told the port of the other one, or that it has no start line.
+So two LUCIDs share a folder when both give each group with state files to the same engine and those in Rust are shared
+ones. No other group with state files moves while both run: the user is told the port of the other one, or that it has no
+start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
+start with it and the last owners count again.
+
+An older release of the Rust app, one whose engine still wants `usage`, `incidents` or `skills` for itself, ends with a message and
+does not start while a newer one runs on the folder. The newer one starts beside an older one that runs already.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
 `front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
@@ -180,8 +207,9 @@ groups. One that does not is from another release: it is not used, and the log s
 **Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
 TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
 ([internal-calls.md](internal-calls.md)) in `x-lucid-internal`; for everybody else it is refused like the rest of the group.
-All other checks stay, so the request also carries the token of the one who sent it. A lent route only reads, or only
-checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
+All other checks stay, so the request also carries the token of the one who sent it. A lent route writes no file of a
+group its engine does not own, and `mustOwn` refuses that. It may write files of its engine's own groups and call out to
+the network.
 
 **Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
 counts before the table, at the start and again for each line `owners` on standard input. The TypeScript engine ends as a
@@ -190,6 +218,18 @@ it is busy ([internal-calls.md](internal-calls.md)): a chat turn, a goal loop, a
 grooming of a knowledge graph or a render. While it is, the change waits, the log says for what, and
 everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
 that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
+
+A request that `lucid-engine-rs` answers for a group with state files takes a guard once its body is in, before it does
+anything, and keeps it to the end of its work, also when the client has gone; so does the deletion of old incidents.
+`voice` takes none: a model download would hold a change for as long as it takes. A change is made only while no guard
+is out, of any group: a request can have something to record in the TypeScript engine. Until then the change waits as
+for a busy engine, and everything goes on; after a minute the user is told. It is found out by holding the guards back
+for up to 1 s, at later tries for 100 ms; a request that comes meanwhile waits for it. From then until an engine is up
+again, over the tries to start one and the way back to the last owners too, a request that comes to take a guard waits for
+up to 30 s, and not past the moment at which that start has taken 30 s, and then gets 503, and nothing is done. That ends
+earlier when the change is taken back, or no other owners are left to try. An engine that does not answer is ended without
+all this. A group goes only while no guard is out. An engine that ended by itself or by that, while a request is at work
+on a group that is to go, starts with the owners it had; once it is up the change waits for the request as any change does.
 
 Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
 and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long

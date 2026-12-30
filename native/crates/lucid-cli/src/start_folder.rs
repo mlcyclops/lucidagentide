@@ -13,7 +13,8 @@
 //! values of the names that decide how the agent's commands run, so that omp takes them from the user
 //! and not from the project's env files.
 //!
-//! Paths are text, as in [`crate::repo`]. The path rules are those of Linux and macOS.
+//! Paths are text, as in [`crate::repo`], by the rules of this system; [`start_root`] takes those of the
+//! platform it is given.
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -58,9 +59,17 @@ pub(crate) fn is_js_space(c: char) -> bool {
     c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
 }
 
+/// Whether `a` and `b` name one environment variable: Windows takes a name in any case.
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || cfg!(windows) && a.eq_ignore_ascii_case(b)
+}
+
 /// The value of `name` when it is set and not empty.
 fn set<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
-    env.get(name).map(String::as_str).filter(|v| !v.is_empty())
+    env.get(name)
+        .or_else(|| env.iter().find(|(k, _)| same_name(k, name)).map(|(_, v)| v))
+        .map(String::as_str)
+        .filter(|v| !v.is_empty())
 }
 
 /// The value of `name` in an env file when it is not empty.
@@ -82,9 +91,22 @@ fn cwd() -> String {
         .unwrap_or_default()
 }
 
-/// Node's `path.resolve` on Linux and macOS: `parts` from the last absolute one on, else from `cwd`, with
-/// `.`, `..` and doubled or trailing slashes taken out.
+/// Node's `path.resolve`: `parts` from the last absolute one on, else from `cwd`, with `.`, `..` and
+/// doubled or trailing separators taken out, by the rules of this system.
 pub fn resolve(cwd: &str, parts: &[&str]) -> String {
+    resolve_for(platform(), cwd, parts)
+}
+
+/// [`resolve`] by the rules of `platform`.
+fn resolve_for(platform: &str, cwd: &str, parts: &[&str]) -> String {
+    if platform == "win32" {
+        resolve_win32(cwd, parts)
+    } else {
+        resolve_posix(cwd, parts)
+    }
+}
+
+fn resolve_posix(cwd: &str, parts: &[&str]) -> String {
     let mut path = String::new();
     for part in parts.iter().rev().chain(std::iter::once(&cwd)) {
         if part.is_empty() {
@@ -112,12 +134,103 @@ pub fn resolve(cwd: &str, parts: &[&str]) -> String {
     format!("/{}", kept.join("/"))
 }
 
+/// A Windows path's device (`C:` or `\\server\share`, "" for none), whether it starts at a root, and
+/// what follows the device.
+fn split_win32(path: &str) -> (&str, bool, &str) {
+    let sep = |c: char| c == '/' || c == '\\';
+    let bytes = path.as_bytes();
+    if let Some(named) = path.strip_prefix(sep).and_then(|p| p.strip_prefix(sep)) {
+        if let Some(server) = named.find(sep).filter(|&n| n > 0) {
+            let share = &named[server + 1..];
+            let length = share.find(sep).unwrap_or(share.len());
+            if length > 0 {
+                let (device, rest) = path.split_at(2 + server + 1 + length);
+                return (device, true, rest);
+            }
+        }
+    } else if bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':') {
+        let (device, rest) = path.split_at(2);
+        return (device, rest.starts_with(sep), rest);
+    }
+    ("", path.starts_with(sep), path)
+}
+
+/// Node's `path.win32.resolve`. A part on another drive than the one already named counts as none; the
+/// folder Windows keeps for each drive is not looked at.
+fn resolve_win32(cwd: &str, parts: &[&str]) -> String {
+    let mut device = String::new();
+    let mut rooted = false;
+    let mut tails = Vec::new();
+    for part in parts.iter().rev().copied().chain([cwd]) {
+        if part.is_empty() {
+            continue;
+        }
+        let (own, root, rest) = split_win32(part);
+        if !own.is_empty() {
+            let own = own.replace('/', "\\");
+            if device.is_empty() {
+                device = own;
+            } else if !own.eq_ignore_ascii_case(&device) {
+                continue;
+            }
+        }
+        if !rooted {
+            tails.push(rest);
+            rooted = root;
+        }
+        if rooted && !device.is_empty() {
+            break;
+        }
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in tails.iter().rev().flat_map(|t| t.split(['/', '\\'])) {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                kept.pop();
+            }
+            name => kept.push(name),
+        }
+    }
+    format!("{device}\\{}", kept.join("\\"))
+}
+
+/// Node's `path.isAbsolute` of `platform`.
+fn is_absolute(platform: &str, path: &str) -> bool {
+    match path.as_bytes() {
+        [b'/', ..] => true,
+        [b'\\', ..] => platform == "win32",
+        [drive, b':', b'/' | b'\\', ..] => platform == "win32" && drive.is_ascii_alphabetic(),
+        _ => false,
+    }
+}
+
+/// `path.join` of `platform`, for parts of which the first is absolute.
+fn join_for(platform: &str, parts: &[&str]) -> String {
+    if platform == "win32" {
+        resolve_win32("", &[&parts.join("\\")])
+    } else {
+        join_path(parts)
+    }
+}
+
+/// A path that Windows' `canonicalize` gave, without its `\\?\` form, as `realpathSync` names it.
+fn plain(path: String) -> String {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(local) = path.strip_prefix(r"\\?\") {
+        local.to_owned()
+    } else {
+        path
+    }
+}
+
 /// The absolute `path` with its links followed, as far as it is there; the rest stays as named.
 fn real_path(path: &str) -> String {
     for there in Path::new(path).ancestors() {
         if let Ok(real) = fs::canonicalize(there) {
-            let rest = path[there.as_os_str().len()..].trim_start_matches('/');
-            let real = real.to_string_lossy().into_owned();
+            let rest = path[there.as_os_str().len()..].trim_start_matches(std::path::is_separator);
+            let real = plain(real.to_string_lossy().into_owned());
             return if rest.is_empty() {
                 real
             } else {
@@ -128,10 +241,16 @@ fn real_path(path: &str) -> String {
     path.to_owned()
 }
 
-/// Is the absolute `path` the folder `dir` or in it?
-fn lies_in(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+/// Is the absolute `path` the folder `dir` or in it? Windows compares without regard to case.
+fn lies_in(platform: &str, path: &str, dir: &str) -> bool {
+    if platform != "win32" {
+        return path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    }
+    let (path, dir) = (path.to_lowercase(), dir.to_lowercase());
+    path.strip_prefix(&dir)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
 }
 
 /// Where the start folder lives: the app's data root (`LUCID_DATA_ROOT`), else LUCID's folder in the
@@ -139,24 +258,26 @@ fn lies_in(path: &str, dir: &str) -> bool {
 /// contained agent may write), is not used. As in the TypeScript, `\` also ends the first name below
 /// `~/.omp`, so a name there that begins `..\` counts as outside, and a link check then refuses it.
 pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
-    let absolute = |name: &str| env.get(name).filter(|d| Path::new(d).is_absolute());
+    let absolute = |name: &str| set(env, name).filter(|d| is_absolute(platform, d));
     if let Some(given) = absolute("LUCID_DATA_ROOT") {
         let cwd = cwd();
-        let given = resolve(&cwd, &[given]);
-        let omp = resolve(&cwd, &[home, ".omp"]);
-        if !lies_in(&given, &omp) || given[omp.len()..].starts_with("/..\\") {
+        let given = resolve_for(platform, &cwd, &[given]);
+        let omp = resolve_for(platform, &cwd, &[home, ".omp"]);
+        if !lies_in(platform, &given, &omp)
+            || platform != "win32" && given[omp.len()..].starts_with("/..\\")
+        {
             return given;
         }
     }
     let or = |name: &str, fallback: &[&str]| {
-        absolute(name).map_or_else(|| join_path(fallback), String::clone)
+        absolute(name).map_or_else(|| join_for(platform, fallback), str::to_owned)
     };
     let base = match platform {
         "win32" => or("LOCALAPPDATA", &[home, "AppData", "Local"]),
         "darwin" => join_path(&[home, "Library", "Application Support"]),
         _ => or("XDG_CONFIG_HOME", &[home, ".config"]),
     };
-    join_path(&[&base, "LucidAgentIDE"])
+    join_for(platform, &[&base, "LucidAgentIDE"])
 }
 
 /// [`start_root`], refused when a link leads it into `~/.omp`. Another folder is not taken in its place:
@@ -164,7 +285,7 @@ pub fn start_root(env: &Env, home: &str, platform: &str) -> String {
 fn data_root(env: &Env, home: &str, platform: &str) -> Result<String, StartFolderError> {
     let root = start_root(env, home, platform);
     let omp = join_path(&[home, ".omp"]);
-    if lies_in(&real_path(&root), &real_path(&omp)) {
+    if lies_in(platform, &real_path(&root), &real_path(&omp)) {
         return Err(StartFolderError(format!(
             "LUCID did not start the agent: its data folder {root} leads into {omp}, which the agent may write. Set LUCID_DATA_ROOT to a folder outside it."
         )));
@@ -263,7 +384,7 @@ fn users_alone(root: &str) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-#[expect(clippy::unnecessary_wraps, reason = "on Unix it can refuse")]
+#[expect(clippy::unnecessary_wraps, reason = "Linux and macOS can refuse")]
 fn users_alone(_root: &str) -> io::Result<()> {
     Ok(())
 }
@@ -357,7 +478,14 @@ fn remove(path: &str) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
+        // Windows removes a link to a folder as a folder.
+        Ok(_) => fs::remove_file(path).or_else(|e| {
+            if cfg!(windows) {
+                fs::remove_dir(path)
+            } else {
+                Err(e)
+            }
+        }),
     }
 }
 
@@ -396,6 +524,7 @@ pub fn start_folder(root: &str) -> Result<String, StartFolderError> {
         .and_then(|real| {
             real.into_os_string()
                 .into_string()
+                .map(plain)
                 .map_err(|_| io::Error::other("its path is not Unicode"))
         })
         .and_then(|real| users_alone(&real).map(|()| real))
@@ -854,7 +983,7 @@ pub fn assert_no_project_values(
 pub fn start_env(env: &Env) -> Env {
     let mut out = env.clone();
     out.extend(users_own(env).into_iter().map(|(k, v)| (k.to_owned(), v)));
-    out.remove("BUN_OPTIONS");
+    out.retain(|name, _| !same_name(name, "BUN_OPTIONS"));
     out
 }
 
@@ -1036,6 +1165,60 @@ pub(crate) mod testing {
             .iter()
             .map(|(k, v)| (k.clone(), v.as_str().expect("text").to_owned()))
             .collect()
+    }
+}
+
+/// The path rules of Windows, which need no Windows to be checked. The expected paths are those of
+/// Node's `path.win32`.
+#[cfg(test)]
+mod windows_paths {
+    use super::*;
+
+    #[test]
+    fn a_path_is_resolved_as_path_win32_resolves_it() {
+        for (cwd, parts, want) in [
+            (
+                r"C:\repo",
+                &[r"C:\Users\bob\AppData"][..],
+                r"C:\Users\bob\AppData",
+            ),
+            (r"C:\repo", &["D:/data/../x/"], r"D:\x"),
+            (r"C:\repo", &["data", "./a"], r"C:\repo\data\a"),
+            (r"C:\repo", &[r"\tools"], r"C:\tools"),
+            (r"C:\repo", &[r"c:sub"], r"c:\repo\sub"),
+            (r"C:\repo", &["D:sub"], r"D:\sub"),
+            (r"C:\repo", &[r"\\srv\share\d\..\e"], r"\\srv\share\e"),
+            (r"C:\repo", &["//srv/share"], r"\\srv\share\"),
+            (r"C:\repo", &[r"C:\.."], r"C:\"),
+        ] {
+            assert_eq!(resolve_for("win32", cwd, parts), want, "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn the_start_root_of_windows_is_the_data_root_unless_it_is_relative_or_in_the_omp_folder() {
+        let home = r"C:\Users\bob";
+        let local = r"C:\Users\bob\AppData\Local\LucidAgentIDE";
+        let root = |name: &str, value: &str| {
+            let env = Env::from([(name.to_owned(), value.to_owned())]);
+            start_root(&env, home, "win32")
+        };
+        let given = r"C:\Users\bob\AppData\Roaming\LucidAgentIDE";
+        assert_eq!(root("LUCID_DATA_ROOT", given), given);
+        assert_eq!(root("LUCID_DATA_ROOT", "data"), local);
+        assert_eq!(root("LUCID_DATA_ROOT", r"c:\users\BOB\.OMP\x"), local);
+        assert_eq!(
+            root("LUCID_DATA_ROOT", r"C:\Users\bob\.ompx"),
+            r"C:\Users\bob\.ompx"
+        );
+        assert_eq!(root("LOCALAPPDATA", "E:/cfg/"), r"E:\cfg\LucidAgentIDE");
+    }
+
+    #[test]
+    fn the_long_form_of_a_windows_path_is_taken_off() {
+        assert_eq!(plain(r"\\?\C:\a".to_owned()), r"C:\a");
+        assert_eq!(plain(r"\\?\UNC\srv\share\a".to_owned()), r"\\srv\share\a");
+        assert_eq!(plain("/a/b".to_owned()), "/a/b");
     }
 }
 

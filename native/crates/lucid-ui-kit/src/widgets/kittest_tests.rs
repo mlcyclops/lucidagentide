@@ -212,6 +212,79 @@ fn secret_field_keeps_no_undo_history() {
     assert_eq!(h.state().as_str(), "");
 }
 
+/// A form that shows one record, then none, then another.
+struct Form {
+    shown: bool,
+    name: String,
+}
+
+fn click_field(h: &mut Harness<'_, Form>) {
+    let at = h.get_by_role(Role::TextInput).rect().center();
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+}
+
+/// The form with "first job" typed into it, a key a frame.
+fn form() -> Harness<'static, Form> {
+    let mut h = Harness::new_ui_state(
+        |ui, f: &mut Form| {
+            ui.label("Job");
+            if f.shown {
+                text_field(ui, &mut f.name, "Name");
+            }
+        },
+        Form {
+            shown: true,
+            name: String::new(),
+        },
+    );
+    h.run();
+    click_field(&mut h);
+    for c in "first job".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h
+}
+
+fn undo(h: &mut Harness<'_, Form>) {
+    click_field(h);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    h.step();
+    h.step();
+}
+
+/// Ctrl+Z in a form that was closed and shows another record now does not bring the old text.
+#[test]
+fn undo_does_not_reach_into_the_record_shown_before() {
+    let mut h = form();
+    h.state_mut().shown = false;
+    h.run_steps(5);
+    h.state_mut().shown = true;
+    h.state_mut().name = "second job".to_owned();
+    h.run_steps(5);
+    for _ in 0..3 {
+        undo(&mut h);
+        assert_eq!(h.state().name, "second job");
+    }
+}
+
+/// In a field that stayed on the screen it still works.
+#[test]
+fn undo_works_in_a_field_that_stayed() {
+    let mut h = form();
+    undo(&mut h);
+    assert_ne!(h.state().name, "first job");
+}
+
 #[test]
 fn toasts_carry_alert_or_status_roles() {
     use super::{ToastOpts, ToastStack, ToastTone};

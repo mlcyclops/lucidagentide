@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Running this program beside the TypeScript engine before a group changes its owner. Off unless asked for.
+//! Running this program beside the TypeScript engine on a group that engine owns: before the group changes its owner,
+//! or after it was given back. The group compared is `usage`. Off unless asked for.
 //!
 //! The TypeScript engine owns the group and answers the user, untouched and without waiting. Afterwards a second
 //! request goes to it, this program answers the same one, and the two answers are compared. This program runs on copies
