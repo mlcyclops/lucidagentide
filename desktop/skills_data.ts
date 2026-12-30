@@ -80,21 +80,35 @@ function removableRootDir(root: SkillRoot, workspace: string, home: string): str
   return null;
 }
 
+type DirectorySkill = OmpSkill & { nativeInvocation?: string };
+/** omp's two discoveries for a workspace: what a session loads, and the directory with every built-in root. The
+ *  import is lazy on purpose (ADR-0177, see discoverRaw). */
+async function discoverBoth(workspace: string) {
+  const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
+  const enabled = await shoppingSkillSettings(workspace);
+  const builtinRoots = BUILTIN_SKILLS.map(builtinSkillRoot);
+  const management = { ...enabled, customDirectories: [...(enabled.customDirectories ?? []).filter(p => !builtinRoots.includes(p)), ...builtinRoots] };
+  const runtime = await discoverSkills(workspace, undefined, enabled);
+  const directory = await discoverSkills(workspace, undefined, management);
+  return { runtime, directory };
+}
+
+/** Every name omp has a skill under in this workspace, hidden skills included, for a new skill that must take none of
+ *  them. Throws when omp cannot be asked: no names would read as all names free. */
+export async function skillNamesInUse(workspace: string): Promise<string[]> {
+  const { runtime, directory } = await discoverBoth(workspace);
+  return [...new Set([...runtime.skills, ...directory.skills].flatMap(s => s?.name ? [s.name] : []))];
+}
+
 /** Raw omp discovery (fail-soft): the visible, named skills omp would load for this workspace. Returns
  *  [] on any discovery error so the directory degrades to bundled-only rather than throwing.
  *  The @oh-my-pi/pi-coding-agent import is LAZY + fail-soft ON PURPOSE (ADR-0177): a static import
  *  bricked v1.10.2 - the packaging filter stripped the .md prompt files that package imports at
  *  module load, so dev.ts died at BOOT and the engine never bound its port. An optional feature
  *  dependency must degrade the feature, never kill the engine. */
-type DirectorySkill = OmpSkill & { nativeInvocation?: string };
 export async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
   try {
-    const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
-    const enabled = await shoppingSkillSettings(workspace);
-    const builtinRoots = BUILTIN_SKILLS.map(builtinSkillRoot);
-    const management = { ...enabled, customDirectories: [...(enabled.customDirectories ?? []).filter(p => !builtinRoots.includes(p)), ...builtinRoots] };
-    const runtime = await discoverSkills(workspace, undefined, enabled);
-    const directory = await discoverSkills(workspace, undefined, management);
+    const { runtime, directory } = await discoverBoth(workspace);
     // Collisions are resolved independently in each discovery: disabling a built-in can promote the
     // user's alias to a bare name. Match by resource path, never reconstruct a launch from its display id.
     const nativeNames = new Map(runtime.skills.map(s => [resolve(s.filePath), s.name]));

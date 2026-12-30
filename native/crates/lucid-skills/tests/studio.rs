@@ -72,6 +72,25 @@ fn a_name_omp_already_has_is_refused_in_any_folder() {
 }
 
 #[test]
+fn a_hidden_skill_holds_its_name_and_no_answer_frees_none() {
+    let dir = TempDir::new();
+    let host = Host::default();
+    *locked(&host.hidden) = vec!["native/notes".into()];
+    assert_refused(&draft("notes", "body", &dir.0, &host));
+    let blind = Host {
+        blind: true,
+        ..Host::default()
+    };
+    let refused = draft("notes", "body", &dir.0, &blind);
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("cannot tell whether the name is free: discovery failed")
+    );
+    assert_eq!(saved(&dir.0, "notes"), None);
+    assert!(locked(&blind.scanned).is_empty() && locked(&host.scanned).is_empty());
+}
+
+#[test]
 fn a_file_in_place_of_the_folder_stays() {
     let dir = TempDir::new();
     let skills = dir.0.join(".omp/skills");

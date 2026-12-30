@@ -154,7 +154,7 @@ Tests: the 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the
 
 TS blob `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403`.
 
-- Trusted keys: `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
+- Trusted keys are loaded by whoever serves the routes (`lucid-engine`): `LUCID_SKILL_REGISTRY_KEYS`, else the file `LUCID_SKILL_REGISTRY_KEYS_PATH` names, else `~/.omp/lucid-registry-keys.json`; Ed25519 or uncompressed ECDSA P-256 `SubjectPublicKeyInfo`. Keys of other kinds are not used, and the refusal says how many.
 - Stricter than the original: extra files are installed only under a `manifestSignature` of the same trusted key that matches them; a wrong one installs nothing. Without one, `SKILL.md` alone is installed and the card says how many files were left out.
 - Stricter than the original: `.omp`, `.omp/skills` and `.omp/skills-replaced` are real folders; the skill's folder is built beside the old one and swapped in under the common lock (`.omp/locks/skills-write.lock`). The marker adds `files` (path to SHA-256), `filesLeftOut` and `replacedFolder`. An old folder that holds anything but unchanged files of a registry install is moved to `.omp/skills-replaced/<name>.<hex>` and the card says where.
 
@@ -173,15 +173,17 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 - A request whose body is not JSON, or `null`, answers 500, where the TS handler throws.
 - The reserved-command message has a comma where the TS has a long dash (the repository's writing rule).
 
-Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. The overrides and draft routes are answered by a booted `desktop/dev.ts`. 100 folders are committed; 1,000 folders (3,162 calls) gave the expected answers on Linux (`LUCID_SKILL_ROUTES_CASES`). `tests/studio.rs` covers what a draft refuses (a link, a file, two at once, the name in another folder) and which content a verdict stands for.
+Tests: `tests/routes.rs`, and `tests/skill_routes_diff.rs` over `tests/fixtures/skill_routes.json`: `bun native/crates/lucid-skills/diff/gen_skill_routes.ts [folders] [out]` builds skill folders, answers each call with the TypeScript modules, omp's real discovery and the real scanner, and the Rust routes replay them. The overrides and draft routes are answered by a booted `desktop/dev.ts`. 100 folders are committed; 1,000 folders (3,182 calls) gave the expected answers on Linux (`LUCID_SKILL_ROUTES_CASES`). `tests/studio.rs` covers what a draft refuses (a link, a file, two at once, the name in another folder) and which content a verdict stands for.
 
 ## Differences
 
 - `POST /api/skill-studio/draft` writes to the current workspace's `.omp/skills`. The TypeScript passes `""` as the workspace, so its file lands below the engine's own folder (`.omp/skills/.omp/skills/<slug>/`), where the user's directory does not look.
-- A draft only makes a new skill. It is refused, with a text that names the skill and nothing written, when omp's discovery already has a skill of that name in any root (a collision's `<namespace>/` and `~N` aside), or when anything is at `.omp/skills/<slug>` (making the folder under the lock of the write is the check). The TypeScript writes over the `SKILL.md` it finds in its folder.
+- A draft only makes a new skill. It is refused, with a text that names the skill and nothing written, when omp has a skill of that name in any root, hidden ones included (a collision's `<namespace>/` and `~N` aside), when omp cannot be asked for those names, or when anything is at `.omp/skills/<slug>` (making the folder under the lock of the write is the check). The TypeScript writes over the `SKILL.md` it finds in its folder.
 - A draft's frontmatter `name` is the slug, the folder's name, so omp reads the name that was checked. The TypeScript writes the name as sent. A candidate with an empty name is saved as `skill`; the TypeScript takes the next line for its name.
 - A `trusted` verdict holds only for the `SKILL.md` it was given to: the ledger line carries its `sha256`, and the directory asks the file again. A line without one, as the TypeScript writes it, gives no trust, so such a skill shows `untrusted` until this engine scans it. `suspicious` and `quarantined` stay with the name, whatever the file says now. The TypeScript reads a ledger with the extra field as before.
 - A draft name with a line break (`\n`, `\r`, U+0085, U+2028, U+2029) is an invalid candidate.
+- A publish sends the whole `SKILL.md` (up to 2 MiB, a larger one is refused). The TypeScript sends what an inspection
+  shows, the first 20,000 characters.
 
 ## Differential check
 

@@ -322,6 +322,9 @@ async function child(w: number, count: number, out: string): Promise<void> {
     const receipts = await dispatcher.publish(publish.buildSkillArtifact({ name: insp.name, version: version || "1.0.0", content: insp.body }), targets);
     call("publish", { name: s.name, ...(version ? { version } : {}), ...(targets ? { targets } : {}) }, { ok: receipts.some((r) => r.ok), receipts });
   }
+  // A skill omp does not have: publishing says what inspecting it says, as dev.ts answers.
+  const gone = await data.inspectSkill("no-such-skill", ws);
+  call("publish", { name: "no-such-skill" }, { ok: false, receipts: [], reason: gone.reason ?? "skill not found or empty" });
 
   for (const [i, s] of first.entries()) {
     if (i % 4 === 1) call("remove", { name: s.name }, await data.removeSkill(s.name, ws));
@@ -359,6 +362,11 @@ async function child(w: number, count: number, out: string): Promise<void> {
     };
     const valid = validateUserCommand(command);
     if (valid.ok) await decide(`${valid.command!.name}\n${valid.command!.description}\n${valid.command!.body}`);
+    call("command_create", { command }, await commands.createUserCommand(command, ws));
+  }
+  // A credential keyword as the short value of the one before it. No random choice: the other cases stay.
+  for (const [i, body] of (w === 0 ? ["api_key: secret: value12value12", "secret: pass: value12value12", 'secret=pass="value12value12"'] : []).entries()) {
+    const command = { name: `leak-${i}`, body };
     call("command_create", { command }, await commands.createUserCommand(command, ws));
   }
   call("command_delete", { name: `c${w}-0` }, { deleted: commands.deleteUserCommand(`c${w}-0`, ws) });

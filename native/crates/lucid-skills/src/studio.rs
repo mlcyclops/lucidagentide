@@ -59,12 +59,22 @@ impl<'a> Candidate<'a> {
     }
 
     /// Saves it under the workspace's `.omp/skills` when the gate passes it. Refused when omp already has a
-    /// skill of its name, in any folder, or something is where its folder would go.
+    /// skill of its name, hidden or not and in any folder, when that cannot be told, or when something is where
+    /// its folder would go.
     #[must_use]
     pub fn codify(&self, workspace: &Path, host: &dyn SkillsHost) -> Import {
         let slug = slugify(self.name);
-        let found = host.discover(workspace);
-        if found.iter().any(|s| bare_name(&s.name) == slug) {
+        let names = match host.skill_names(workspace) {
+            Ok(names) => names,
+            Err(why) => {
+                return Import {
+                    name: slug,
+                    reason: Some(format!("cannot tell whether the name is free: {why}")),
+                    ..Import::default()
+                };
+            }
+        };
+        if names.iter().any(|name| bare_name(name) == slug) {
             return taken(slug);
         }
         gated_import(slug, &self.skill_md(), workspace, host, Existing::Keep)
