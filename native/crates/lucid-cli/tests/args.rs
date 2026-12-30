@@ -513,15 +513,14 @@ fn the_session_kinds_are_those_of_omp_start() {
         &|_| true,
     )
     .expect("starts");
-    let files: Vec<String> = args
+    // Joined with this platform's separator, as Node's `join` does in `omp_start.ts`.
+    let omp = lucid_base::repo_root::join_path(&["/r", "harness", "omp"]);
+    let files: Vec<&str> = args
         .iter()
-        .map(|a| a.replace('\\', "/"))
         .filter_map(|a| {
-            Some(
-                a.strip_prefix("/r/harness/omp/")?
-                    .strip_suffix(".ts")?
-                    .to_owned(),
-            )
+            let file = a.strip_prefix(&omp)?;
+            file.strip_prefix(std::path::MAIN_SEPARATOR)?
+                .strip_suffix(".ts")
         })
         .collect();
     assert_eq!(files, order);

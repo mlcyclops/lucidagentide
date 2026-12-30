@@ -34,11 +34,8 @@ fn tips(common: &Path) -> Value {
 fn diff_repo_fs_origin_and_branch_tips_of_real_repositories() {
     let t = Tmp::new("fsorigin");
     let base = fs::canonicalize(t.path()).expect("real");
-    // git takes no path that begins with `\\?\`.
-    let base = base
-        .to_str()
-        .and_then(|b| b.strip_prefix(r"\\?\"))
-        .map_or_else(|| base.clone(), PathBuf::from);
+    // git takes no `\\?\` path, which is what Windows' `canonicalize` answers.
+    let base = PathBuf::from(base.to_str().expect("text").trim_start_matches(r"\\?\"));
     let global = base.join("global");
     fs::write(
         &global,

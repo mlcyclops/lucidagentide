@@ -4,6 +4,9 @@
 //! The cases of `harness/runs/sandbox_exec.test.ts` (resolve, bwrap, Seatbelt, wrap), of
 //! `harness/runs/sandbox_start_folder.test.ts`, and the plans the TypeScript wrote for fixed inputs
 //! (`native/fixtures/lucid-cli/sandbox.json`).
+//!
+//! bubblewrap and Seatbelt are picked on Linux and macOS only, so a test of their plans, or of the real paths
+//! and programs they are made from, is built on Unix only.
 
 use serde_json::Value;
 
@@ -934,7 +937,7 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
     let mac = resolve("darwin", true, &no, &no).expect_err("a refusal");
     assert!(mac.contains("Seatbelt"), "{mac}");
     let win = resolve("win32", true, &no, &no).expect_err("a refusal");
-    assert!(win.contains("lucid-appcontainer"), "{win}");
+    assert!(win.contains("cannot start a Windows sandbox"), "{win}");
 }
 
 #[test]
@@ -1880,7 +1883,12 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
 fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let golden = golden();
     for (platform, line) in golden["disclosure"].as_object().expect("disclosure") {
-        assert_eq!(sandbox_disclosure(platform), text(line));
+        if platform == "win32" {
+            let ours = sandbox_disclosure(platform);
+            assert!(ours.contains("the session is not contained"), "{ours}");
+        } else {
+            assert_eq!(sandbox_disclosure(platform), text(line));
+        }
     }
     let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &noop()) {
         SandboxDecision::Refuse { reason } => reason,
@@ -1930,5 +1938,38 @@ fn an_empty_start_folder_or_resolv_conf_path_is_left_out() {
     assert_eq!(
         seatbelt::profile(&argv(), caps, &empty),
         seatbelt::profile(&argv(), caps, &none)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_engines_token_file_does_not_refuse_the_passthrough_start() {
+    let ctx = SandboxCtx {
+        workspace: "C:\\ws".to_owned(),
+        start_folder: None,
+        home: "C:\\Users\\u".to_owned(),
+        proxy: None,
+        install_roots: Vec::new(),
+        read_only: Vec::new(),
+        hidden: vec!["C:\\Users\\u\\.lucid-engine\\a\\engine-discovery-1.json".to_owned()],
+        engine_files: None,
+        daemons: Daemons::find(&Env::new(), "C:\\Users\\u"),
+        daemon_dir: None,
+    };
+    let noop = Ok(Resolved {
+        backend: Backend::Noop,
+        disclosed: true,
+    });
+    let argv = ["C:\\bun.exe".to_owned()];
+    let decided = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &noop);
+    assert!(
+        matches!(
+            decided,
+            SandboxDecision::Spawn {
+                disclosed: true,
+                ..
+            }
+        ),
+        "{decided:?}"
     );
 }

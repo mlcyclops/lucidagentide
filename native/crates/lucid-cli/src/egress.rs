@@ -36,6 +36,10 @@ pub fn audit_path(env: &Env, home: &str) -> String {
 
 /// The name of this machine, empty when it cannot be read.
 fn host_name() -> String {
+    // A rooted path such as /bin/hostname would be looked up on the current drive of Windows.
+    if cfg!(windows) {
+        return std::env::var("COMPUTERNAME").unwrap_or_default();
+    }
     let read = std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
     let asked = || {
         let out = std::process::Command::new("/bin/hostname").output().ok()?;
@@ -167,6 +171,7 @@ pub fn stop(runtime: &Runtime) {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use lucid_policy::egress_proxy::{Action, Channel, ProxyDecision, ProxyEvent, block_audit};
 

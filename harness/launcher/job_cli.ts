@@ -31,7 +31,8 @@ import { discoveryDir, engineDataDir, makeEngineFilesDir } from "../../desktop/e
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
 import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
 import { engineDesktopDir, resolveEngineSpawn, type EngineSpawn } from "../../desktop/engine_launch.ts";
-import { herdBun, herdDataRoot, IDE_USER_DATA } from "./herd_cli.ts";
+import { herdDataRoot, IDE_USER_DATA, RUST_USER_DATA } from "./data_root.ts";
+import { herdBun } from "./herd_cli.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -133,17 +134,17 @@ const CREATOR_USER_DATA = "LucidCreator";
 
 /** The data folder of every engine a wake looks for: LUCID_DATA_ROOT when set, else the app's userData (herdDataRoot's
  *  rule); then every other LUCID desktop instance's userData: a non-default LUCID_PORT instance has `<name>-<port>`
- *  (main.ts), the Creator flavor its own product folder and its `-<port>` siblings; then ~/.omp, a standalone dev
+ *  (main.ts), the Rust app its own folder with a port, the Creator flavor its own product folder and its `-<port>` siblings; then ~/.omp, a standalone dev
  *  engine's. `list` reads the app-data base dir (names only). */
 export function wakeDiscoveryDirs(env: Env, platform: string = process.platform, home: string = homedir(), exists: (p: string) => boolean = existsSync, list: (dir: string) => string[] = (d) => { try { return readdirSync(d); } catch { return []; } }): string[] {
   const base = appDataBase(env, platform, home);
   const names = list(base);
-  const instances = [IDE_USER_DATA, CREATOR_USER_DATA].flatMap((n) => [n, ...names.filter((x) => new RegExp(`^${n}-\\d+$`).test(x)).sort()])
+  const instances = [IDE_USER_DATA, RUST_USER_DATA, CREATOR_USER_DATA].flatMap((n) => [n, ...names.filter((x) => new RegExp(`^${n}-\\d+$`).test(x)).sort()])
     .map((n) => join(base, n)).filter((d) => exists(d));
   return [...new Set([herdDataRoot(env, platform, home, exists), ...instances, join(home, ".omp")])];
 }
 
-/** The per-user app-data base Electron puts userData under (herd_cli.ts herdDataRoot's rule). */
+/** The per-user app-data base Electron puts userData under (data_root.ts herdDataRoot's rule). */
 function appDataBase(env: Env, platform: string, home: string): string {
   return platform === "win32" ? env.APPDATA || join(home, "AppData", "Roaming")
     : platform === "darwin" ? join(home, "Library", "Application Support")
@@ -213,7 +214,8 @@ type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: n
  *  exits), then a kill only if it has not exited within `graceMs`. */
 export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: { fetch?: typeof fetch; graceMs?: number } = {}): Promise<"shutdown" | "killed"> {
   const f = deps.fetch ?? fetch;
-  await f(`http://127.0.0.1:${engine.port}/api/engine/shutdown`, { method: "POST", headers: { "x-lucid-token": engine.token, [CLI_CLIENT_HEADER]: "job-wake" } }).catch(() => null);
+  // Without the content type the engine's front gate (desktop/origin_guard.ts) refuses every POST.
+  await f(`http://127.0.0.1:${engine.port}/api/engine/shutdown`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": engine.token, [CLI_CLIENT_HEADER]: "job-wake" } }).catch(() => null);
   const { promise: grace, resolve } = Promise.withResolvers<"timeout">();
   const t = setTimeout(() => resolve("timeout"), deps.graceMs ?? 10_000);
   (t as { unref?: () => void }).unref?.();

@@ -43,7 +43,10 @@ struct Program {
     child: Child,
     addr: SocketAddr,
     /// Standard input, once the start line is written.
-    #[cfg_attr(windows, expect(dead_code, reason = "held so that it stays open"))]
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "the tests that write to it need Unix")
+    )]
     input: Arc<Mutex<Option<ChildStdin>>>,
     out: Text,
     log: Text,

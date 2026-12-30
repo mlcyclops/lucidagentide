@@ -589,7 +589,7 @@ function fitSections(grid: HTMLElement): string[][] {
  *  so their height comes off the top before tiling. Null while the body is unmeasurable (hidden /
  *  minimized): the caller then plans against its last good size instead of collapsing every card.
  *  P-FLEET-BOARDS.1: `heads` false measures the whole body (Focus one puts the dividers in its strip, not above it).
- *  P-FLEET.RESTORE1: every number is LAYOUT px (offsetWidth, offsetHeight), never getBoundingClientRect. A restore
+ *  P-FLEET.RESTORE1: every number is LAYOUT px (resolved CSS sizes), never getBoundingClientRect. A restore
  *  measures while the genie still scales the dock up from its pill; the painted box is then pill-sized, and since the
  *  layout size never changes afterwards nothing would measure again, leaving every card a narrow sliver. */
 function measureFit(grid: HTMLElement, heads: boolean): { w: number; h: number } | null {
@@ -597,21 +597,24 @@ function measureFit(grid: HTMLElement, heads: boolean): { w: number; h: number }
   if (!body || body.clientHeight <= 0 || body.clientWidth <= 0) return null;
   const px = (v: string): number => Number.parseFloat(v) || 0;
   const bs = getComputedStyle(body);
-  let h = body.clientHeight - px(bs.paddingTop) - px(bs.paddingBottom);
+  // P-CHATFLEET.1: flex wraps BEFORE it shrinks. At fractional zoom offsetWidth can round UP,
+  // pushing the last card of every row down. Floor the actual grid width (already net of the
+  // body's padding and any scrollbar), and keep fractional heights until the final subtraction.
+  const w = Math.floor(px(getComputedStyle(grid).width));
+  let h = px(bs.height) - px(bs.paddingTop) - px(bs.paddingBottom);
   // P-RS-LANES.1: the Remote section's head owns a full row too (its wrapper is display:contents). A head the
   // shown board hides takes no row.
   const sel = ":scope > .fleet-group-head, :scope > .fleet-spawn-card, :scope > .fleet-remote > .fleet-remote-head:not([data-board-off])";
   for (const x of heads ? grid.querySelectorAll<HTMLElement>(sel) : []) {
     const xs = getComputedStyle(x);
-    h -= x.offsetHeight + px(xs.marginTop) + px(xs.marginBottom) + CARD_GAP;
+    h -= px(xs.height) + px(xs.marginTop) + px(xs.marginBottom) + CARD_GAP;
   }
   // A + Lane form taller than the panel leaves nothing to tile: plan at 1px and autofit's own floor
   // (FIT_MIN_H tiles, the body scrolls) takes over, rather than report "unmeasured" and keep a stale plan.
-  return { w: grid.offsetWidth, h: Math.max(1, Math.floor(h)) };
+  return { w, h: Math.max(1, Math.floor(h)) };
 }
 
-/** Plan and paint. The width is a flex basis exactly like the free layout (`0 1 Wpx`: shrink 1 so a
- *  sub-pixel overshoot gives way instead of wrapping a row); the height is inline, which is also what
+/** Plan and paint. The width is a flex basis as in Free; the height is inline, which is also what
  *  lets the transcript take the slack and pins the composer to the card's bottom. Writes are skipped
  *  when unchanged so the 2.5s poll costs no style invalidation. */
 function applyFit(grid: HTMLElement, remeasure: boolean): void {
@@ -2648,6 +2651,7 @@ export function autoRiskModal(onAccept: (allLanes: boolean) => void): void {
       <h2 class="modal-title" id="fleetAutoRiskTitle">Enable full auto-mode?</h2>
       <p class="modal-desc">Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.</p>
       <p class="modal-desc">LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.</p>
+      <p class="modal-desc">Whoever you give an edit link to a shared session can use it too, your phone included.</p>
       <p class="modal-desc">By enabling it you accept the risk of the commands the agent chooses to run.</p>
       <label class="fleet-auto-all"><input type="checkbox" data-auto-all /><span>Apply to all agents, including new ones</span></label>
       <div class="modal-actions">

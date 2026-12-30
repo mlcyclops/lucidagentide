@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import TABLE from "./fixtures/session_start_cases.json";
+import { SESSION_START_MS } from "./session_start.ts";
 import { type Call, closeRig, openRig, type Plan, run, sh, subAgent, wait, write, writeBlocked } from "./scripts/session_start/rig.ts";
 
 setDefaultTimeout(200_000);
@@ -39,7 +40,7 @@ async function check(start: keyof typeof TABLE.runs, place: (typeof TABLE.places
   expect(reads).toContain(c.reads);
   expect(reads).toContain("Reinstall LUCID to repair it");
   if (start !== "side completion") expect(reads.match(/\(\w+_(?:extension|extensions|gate)\)/g)).toEqual([c.reads]); // that part and no other
-  expect(refused.ms).toBeLessThan(c.ms ?? 25_000);
+  expect(refused.ms).toBeLessThan(c.ms ?? SESSION_START_MS); // refused by what was reported, not because the wait ran out
 }
 
 describe.skipIf(process.platform === "win32")("a session starts when its extensions have reported", () => {

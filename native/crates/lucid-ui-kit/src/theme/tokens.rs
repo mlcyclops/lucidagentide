@@ -3207,6 +3207,7 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
         ".composer textarea",
         &[
             ("flex", "1"),
+            ("min-width", "0"),
             ("background", "transparent"),
             ("border", "0"),
             ("resize", "none"),
