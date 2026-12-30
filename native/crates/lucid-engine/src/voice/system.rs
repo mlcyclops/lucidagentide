@@ -516,7 +516,9 @@ impl Read for Body {
 
 #[cfg(test)]
 mod tests {
-    use super::{Downloads, Head, head, windows_listeners};
+    #[cfg(unix)]
+    use super::Downloads;
+    use super::{Head, head, windows_listeners};
 
     /// `curl()` with the stand-in `curl`.
     #[cfg(unix)]
