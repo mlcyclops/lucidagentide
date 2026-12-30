@@ -29,6 +29,24 @@ pub struct OwnedChild {
     job: Option<windows::Job>,
 }
 
+/// Windows: ends `child`, and all it starts, when this program ends in any way, also when it is killed.
+///
+/// # Errors
+///
+/// The system refused; the child runs on without it.
+#[cfg(windows)]
+pub fn end_with_this_program(child: &Child) -> io::Result<()> {
+    static JOB: std::sync::OnceLock<windows::Job> = std::sync::OnceLock::new();
+    let job = if let Some(job) = JOB.get() {
+        job
+    } else {
+        // Two at once make two jobs, and the one that is not kept holds nobody.
+        let made = windows::Job::ending_with_its_owner()?;
+        JOB.get_or_init(|| made)
+    };
+    job.add(child)
+}
+
 /// How a child ended: its exit code, `None` when a signal ended it.
 pub type ExitCode = Option<i32>;
 
@@ -180,14 +198,15 @@ mod windows {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
-        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
 
-    /// A job object that lets members leave on request and ends nobody when it is closed.
+    /// A job object.
     #[derive(Debug)]
     pub(super) struct Job(OwnedHandle);
 
@@ -200,11 +219,23 @@ mod windows {
     }
 
     impl Job {
+        /// Lets members leave on request and ends nobody when it is closed.
         fn holding(child: &Child) -> io::Result<Self> {
+            let job = Self::with(JOB_OBJECT_LIMIT_BREAKAWAY_OK)?;
+            job.add(child)?;
+            Ok(job)
+        }
+
+        /// Ends its members when its only handle closes: with the program that made it.
+        pub(super) fn ending_with_its_owner() -> io::Result<Self> {
+            Self::with(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        }
+
+        fn with(limits: u32) -> io::Result<Self> {
             // SAFETY: both arguments may be null: no attributes, no name.
             let job = owned(unsafe { CreateJobObjectW(ptr::null(), ptr::null()) })?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            info.BasicLimitInformation.LimitFlags = limits;
             // SAFETY: `info` is the struct this class takes, with its size.
             let set = unsafe {
                 SetInformationJobObject(
@@ -217,12 +248,17 @@ mod windows {
             if set == 0 {
                 return Err(io::Error::last_os_error());
             }
+            Ok(Self(job))
+        }
+
+        pub(super) fn add(&self, child: &Child) -> io::Result<()> {
             // SAFETY: both handles are open.
-            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
-            {
+            let added =
+                unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), child.as_raw_handle()) };
+            if added == 0 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self(job))
+            Ok(())
         }
 
         /// The pids in the job, or `None` when the list is refused or longer than the room for it.
@@ -352,6 +388,7 @@ mod tests {
 /// What a Windows run has to show; `PORTING.md` lists it.
 #[cfg(all(test, windows))]
 mod windows_tests {
+    use std::io::{BufRead as _, BufReader};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -394,5 +431,45 @@ mod windows_tests {
         assert!(helper().is_some(), "a stranger was ended");
         end.signal(&row, Signal::Kill);
         until(|| helper().is_none().then_some(()));
+    }
+
+    const HELPER: &str = "LUCID_TEST_END_WITH_THIS_PROGRAM";
+
+    /// This test starts itself again as the program in between. That one starts a child that waits, and is killed.
+    #[test]
+    fn a_child_ends_when_the_program_that_started_it_is_killed() {
+        if std::env::var_os(HELPER).is_some() {
+            let child = Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("a child");
+            end_with_this_program(&child).expect("in the job");
+            eprintln!("ready");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            return;
+        }
+        let me = std::env::current_exe().expect("this test");
+        let mut between = Command::new(me)
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .arg("owned_child::windows_tests::a_child_ends_when_the_program_that_started_it_is_killed")
+            .env(HELPER, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the program in between");
+        let mut said = BufReader::new(between.stderr.take().expect("stderr")).lines();
+        while said.next().expect("it goes on").expect("read") != "ready" {}
+        let began = std::time::Instant::now();
+        between.kill().expect("killed");
+        between.wait().expect("ended");
+        // The child holds the same output, so it reads to its end only when both have ended.
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut between.stdout.take().expect("stdout"), &mut out)
+            .expect("read");
+        assert!(began.elapsed().as_secs() < 30, "the child ran on");
     }
 }

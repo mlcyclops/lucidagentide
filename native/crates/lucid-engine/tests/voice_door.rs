@@ -639,11 +639,13 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
     );
     let spawned = fake.spawned.lock().expect("lock").clone();
     let model = home.0.join(".omp/whisper").join(TINY);
+    // Windows takes either separator, and so does `Path`.
+    assert_eq!(Path::new(&spawned[0].1[1]), model);
     assert_eq!(
         spawned[0].1,
         [
             "-m",
-            &*model.to_string_lossy(),
+            &spawned[0].1[1],
             "--host",
             "127.0.0.1",
             "--port",
@@ -1419,6 +1421,33 @@ async fn a_clip_waits_for_the_staging_of_another_before_it_starts_the_server() {
     assert_eq!(fake.spawns(), 0, "it waits");
     drop(staging);
     assert_eq!(soon("the clip", clip).await.expect("answered"), 200);
+    assert_eq!(fake.spawns(), 1);
+}
+
+/// Without the lock nobody can say whether another front door is still copying the server in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clip_starts_no_server_when_the_lock_of_the_staging_cannot_be_used() {
+    let home = Folder::new();
+    with_model(&home.0);
+    stage(&home.0);
+    let locks = home.0.join(".omp/whisper/locks");
+    std::fs::write(&locks, "a file where the folder of the locks goes").expect("written");
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Missing, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+    assert_eq!(
+        soon("the clip", send_clip(&front)).await.expect("answered"),
+        200
+    );
+    assert_eq!(fake.spawns(), 0);
+
+    std::fs::remove_file(&locks).expect("removed");
+    assert_eq!(
+        soon("the clip", send_clip(&front)).await.expect("answered"),
+        200
+    );
     assert_eq!(fake.spawns(), 1);
 }
 

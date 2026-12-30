@@ -137,7 +137,8 @@ fn is_left(pid: u32, args: &str) -> Option<bool> {
 /// 2000 chars). On Linux `LD_LIBRARY_PATH` is prefixed with the binary's directory. A launch error is not
 /// returned as `Err`: it surfaces through `WhisperProc::failure` as
 /// `Could not start whisper-server: <message>`, an exit as `whisper-server exited (<code|signal>)`, each
-/// followed by `: <trimmed stderr>` when stderr is non-empty.
+/// followed by `: <trimmed stderr>` when stderr is non-empty. On Windows the server ends with this program, also when that
+/// is killed.
 pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
     let mut cmd = Command::new(bin);
     cmd.args(args)
@@ -173,6 +174,9 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             };
         }
     };
+    // Its port and its model would stay taken after an engine that was killed. Refused: the server runs all the same.
+    #[cfg(windows)]
+    let _ = lucid_base::owned_child::end_with_this_program(&child);
     let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
     if let Some(mut pipe) = child.stderr.take() {

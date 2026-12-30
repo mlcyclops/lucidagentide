@@ -369,6 +369,13 @@ fn curl(curl: &str, url: &str, downloads: &Downloads) -> Result<HttpResponse, St
             "=https",
             "--proto-redir",
             "=https",
+            // A download holds the locks and the turn of Install and Start, so one that stands still has to end.
+            "--connect-timeout",
+            "30",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "60",
             "--suppress-connect-headers",
             "-D",
             "-",
@@ -592,6 +599,26 @@ mod tests {
         std::io::Read::read_to_string(&mut res.body.expect("a body"), &mut body).expect("read");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((res.status, body.as_str()), (200, "hello"));
+    }
+
+    /// curl itself ends a transfer that stands still, when it is told to.
+    #[cfg(unix)]
+    #[test]
+    fn curl_is_told_to_end_a_download_that_stands_still() {
+        let dir = std::env::temp_dir().join(format!("voice-curl-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        let curl = dir.join("curl");
+        crate::exec_file::executable(
+            &curl,
+            "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: 1000\\r\\n\\r\\n'\necho \"$@\"\n",
+        );
+        let res = stand_in_curl(&curl, &Downloads::default());
+        let mut given = String::new();
+        std::io::Read::read_to_string(&mut res.body.expect("a body"), &mut given).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        for limit in ["--connect-timeout 30", "--speed-limit 1 --speed-time 60"] {
+            assert!(given.contains(limit), "{given}");
+        }
     }
 
     #[test]
