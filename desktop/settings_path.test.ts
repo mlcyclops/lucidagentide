@@ -859,7 +859,8 @@ describe("two processes", () => {
   test("1,000 changes each to different settings: none is lost", async () => {
     const file = scratch({ kept: "yes" });
     const owner = await child("owner", file);
-    const a = await child("writer", file, { SP_URL: url(owner.port), SP_NAME: "a" });
+    // This is about lost changes. On a loaded machine one of the thousand can outlast the usual five seconds.
+    const a = await child("writer", file, { SP_URL: url(owner.port), SP_NAME: "a", SP_WAIT: "20000" });
     const [mine, theirs] = await Promise.all([owner.tell("write own 1000"), a.tell("write 1000")]);
     expect([mine, theirs]).toEqual(["wrote 1000 failed 0", "wrote 1000 failed 0"]);
     const s = onDisk(file);
