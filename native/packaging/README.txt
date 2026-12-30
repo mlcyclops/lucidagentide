@@ -30,6 +30,7 @@ The lucid command in a terminal
   Windows  Not in this package yet.
   lucid --help lists what it does; herd, kb, agent-firewall and browser-relay are not in this package yet.
   lucid check says whether a session can start.
+  Beside an installed Lucid Agent, open the app once first: until then lucid starts no session or job.
 
 Not in this preview
   The editor extensions, the browser relay for Chrome, and jobs that run while the app is closed. A job armed here

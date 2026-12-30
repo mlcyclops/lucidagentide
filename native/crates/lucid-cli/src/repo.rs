@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_base::repo_root::{RepoCandidateInput, RepoResolution, join_path, resolve_repo};
 
-use crate::data_root::engine_root_on_disk;
+use crate::data_root::{engine_root_on_disk, is_old_app_folder, root_on_disk};
 
 /// The environment as text, as the TypeScript sees it: what is not Unicode in a value shows as U+FFFD, so
 /// that a variable which names nothing is refused rather than taken for not set. A variable whose name is not
@@ -41,6 +41,17 @@ pub fn process_env() -> Env {
 /// Whether `repo` is the one of a package of the Rust app: `cargo xtask package` writes `parts.json` beside it.
 pub(crate) fn is_rust_package(repo: &str) -> bool {
     Path::new(&join_path(&[repo, "..", "parts.json"])).is_file()
+}
+
+/// Why a package of the Rust app starts no omp and no engine now: the data folder it would use is the old app's,
+/// which the Rust app only ever reads. `None` in a checkout and in the old app's package.
+pub(crate) fn old_app_refusal() -> Option<&'static str> {
+    let repo = repo_root().ok()?;
+    let home = std::env::home_dir()?;
+    let root = root_on_disk(&process_env(), &home.to_string_lossy())?;
+    (is_rust_package(repo) && is_old_app_folder(&root)).then_some(
+        "open the Lucid Agent (Rust) app once first. It copies your data from the installed Lucid Agent; until then this lucid would write into that app's folder",
+    )
 }
 
 /// What the packaged Rust app names for its engine (`lucid-app/src/packaged.rs`, `beside_env`), for the engine and

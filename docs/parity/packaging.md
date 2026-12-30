@@ -64,7 +64,7 @@ build, and so does a new version of Bun or Python until its licence file is ther
 - **The `lucid` command** is the Rust program (`crates/lucid-cli`) at `resources/repo/bin/lucid`, on macOS and Linux. It
   takes Bun, omp and Python from the package. Where `resources/parts.json` lies it also names the package's resources and
   the job task owner to what it starts, as the app does. Of `harness/launcher` only the modules the engine imports go in,
-  so `herd`, `kb`, `agent-firewall` and `browser-relay` are refused. Windows has no `lucid`: there the session, `acp` and
+  so `herd`, `kb`, `agent-firewall` and `browser-relay` are refused. While the data folder it would use is the old app's, it starts no omp and no engine. Windows has no `lucid`: there the session, `acp` and
   `--mode rpc` still run the TypeScript launcher. `tools/package_start.sh` runs the packaged command after the app. No
   system task is registered for a job, and no browser relay host (the installed LUCID keeps its own).
 - **A copy before the first start.** Settings, the vault's file and the job list in `~/.omp` are used by the installed

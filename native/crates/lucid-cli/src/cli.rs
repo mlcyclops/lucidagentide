@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use crate::repo::{process_env, repo_root};
+use crate::repo::{old_app_refusal, process_env, repo_root};
 use crate::{delegate, environment, preflight, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
@@ -144,6 +144,12 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             Mode::Check => say(out, &preflight::check_answer(&Err(why)).0, 1),
             _ => say(err, &format!("lucid: {why}.\n"), 1),
         };
+    }
+    // Each of these starts omp or an engine, which write into the data folder. `check` and `stats` do not.
+    if matches!(asked, Mode::Session | Mode::Acp | Mode::Rpc | Mode::Job)
+        && let Some(why) = old_app_refusal()
+    {
+        return say(err, &format!("lucid: {why}.\n"), 1);
     }
     match asked {
         Mode::Help => say(err, HELP, 0),

@@ -113,6 +113,19 @@ fn instance_of(candidate: &str, name: &str) -> bool {
         .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `root` is the data folder of the old (Electron) app, or of an instance of it on another port.
+pub(crate) fn is_old_app_folder(root: &str) -> bool {
+    let root = root.replace('\\', "/");
+    // Lowercase: macOS and Windows take any spelling for the same folder.
+    let name = root
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name == IDE_USER_DATA || instance_of(&name, IDE_USER_DATA)
+}
+
 /// Every data folder whose engines are looked for, in order and each once: [`data_root`], then the data
 /// folder of every desktop app instance that exists (the Electron app, its `-<port>` instances, the Rust app
 /// and the Creator build with theirs), then `<home>/.omp`. `list` gives the names in the per-user folder. A folder
@@ -289,6 +302,19 @@ mod tests {
     }
 
     // harness/launcher/herd_cli.test.ts: "the IDE's data root from a plain terminal".
+    #[test]
+    fn the_old_apps_folder_and_its_instances_are_told_from_others() {
+        for (root, old) in [
+            ("/c/lucidagentide-desktop", true),
+            ("C:\\R\\LucidAgentIDE-Desktop-5400\\", true),
+            ("/c/LucidAgentIDE-5329", false),
+            ("/c/lucidagentide-desktop-old", false),
+            ("/home/u/.omp", false),
+        ] {
+            assert_eq!(is_old_app_folder(root), old, "{root}");
+        }
+    }
+
     #[test]
     fn the_given_data_root_wins() {
         let given = env(&[("LUCID_DATA_ROOT", "/given")]);
