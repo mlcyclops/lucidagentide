@@ -394,7 +394,19 @@ fn the_compaction_settings_come_from_the_same_omp_started_the_same_way() {
     let seen = fs::read_to_string(&seen).expect("started");
     let lines: Vec<&str> = seen.lines().collect();
     assert_eq!(lines.len(), 2, "{seen}");
-    assert_eq!(lines[0], lines[1], "both start it in one place");
+    // Windows may name the folder short (`RUNNER~1`) on one side and long on the other.
+    let place = |line: &str| {
+        let (folder, options) = line.rsplit_once(" [").expect("folder and options");
+        (
+            fs::canonicalize(folder).expect("the start folder"),
+            options.to_owned(),
+        )
+    };
+    assert_eq!(
+        place(lines[0]),
+        place(lines[1]),
+        "both start it in one place"
+    );
     assert!(lines[0].ends_with("omp-start []"), "{seen}");
 }
 
