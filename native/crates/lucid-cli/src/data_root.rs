@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Where the desktop app keeps its data and where a running engine is looked for (`herdDataRoot` of
-//! `harness/launcher/herd_cli.ts`; `wakeDiscoveryDirs` and `wakeDataRoot` of `harness/launcher/job_cli.ts`).
+//! `harness/launcher/data_root.ts`; `wakeDiscoveryDirs` and `wakeDataRoot` of `harness/launcher/job_cli.ts`).
 //! An engine publishes its discovery file in the folder of its data folder in `<home>/.lucid-engine`
 //! (ADR-R014, [`token_dirs`]).
 //!

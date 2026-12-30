@@ -31,7 +31,8 @@ Disk space
   450 MB more, so that agents go on while the app is replaced. install.sh --remove deletes that copy too.
 
 Beside an installed Lucid Agent
-  Both can be open at the same time. This app is an instance of its own, with its own data folder:
+  Quit the installed Lucid Agent for the first start of this app: it copies your data then. Afterwards both can be
+  open at the same time. This app is an instance of its own, with its own data folder:
     Linux    ~/.config/LucidAgentIDE-5329
     macOS    ~/Library/Application Support/LucidAgentIDE-5329
     Windows  %APPDATA%\LucidAgentIDE-5329
@@ -47,11 +48,16 @@ Beside an installed Lucid Agent
     cp ~/.omp/lucid-preview-backup-<date>/lucid-scheduled-jobs.json ~/.omp/lucid-scheduled-jobs.json
   On Windows ~ is %USERPROFILE% and the command is copy. A file that was not there has no copy.
 
-  You find again what lies in ~/.omp: your sessions, settings, model list, and the sign-ins of the agent.
-  You do not find again what lies in the data folder of the other app: security findings and usage figures,
-  incidents, installed add-ons and their data, Fleet boards and held agents, paired devices, folders you
-  allowed for the sandbox, Creator projects, and the window's own settings. Nothing of it is changed or lost.
+  Both apps use what lies in ~/.omp: your sessions, your model list and the sign-ins of the agent.
+  At its first start this app copies the rest from the data folder of the other app: settings, security findings
+  and usage figures, incidents, installed add-ons and their data, Fleet boards, paired devices, folders you allowed
+  for the sandbox, and Creator projects. The other app's folder is only read. From then on each app keeps its own:
+  what you change in one does not show in the other.
+  Not copied: the window's own settings, such as theme and layout, and agents the other app still holds.
+  A data folder that an earlier preview has used gets no copy. To get one, quit both apps, rename that folder, and
+  start this app again.
 
 Licence
   LICENSE.txt is the licence of Lucid Agent. The folder licenses has the notices of everything others made; packages
-  under node_modules have theirs beside them.
+  under node_modules have theirs beside them. The MP3 and WAV reader, symphonia, is under the Mozilla Public License 2.0;
+  its source, unchanged, is at https://crates.io/crates/symphonia.

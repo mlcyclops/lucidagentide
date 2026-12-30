@@ -31,7 +31,8 @@ import { discoveryDir, engineDataDir, makeEngineFilesDir } from "../../desktop/e
 import { loadJobs } from "../../desktop/scheduled_jobs.ts";
 import { CLI_CLIENT_HEADER } from "../../desktop/job_wake.ts";
 import { engineDesktopDir, resolveEngineSpawn, type EngineSpawn } from "../../desktop/engine_launch.ts";
-import { herdBun, herdDataRoot, IDE_USER_DATA } from "./herd_cli.ts";
+import { herdDataRoot, IDE_USER_DATA } from "./data_root.ts";
+import { herdBun } from "./herd_cli.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -143,7 +144,7 @@ export function wakeDiscoveryDirs(env: Env, platform: string = process.platform,
   return [...new Set([herdDataRoot(env, platform, home, exists), ...instances, join(home, ".omp")])];
 }
 
-/** The per-user app-data base Electron puts userData under (herd_cli.ts herdDataRoot's rule). */
+/** The per-user app-data base Electron puts userData under (data_root.ts herdDataRoot's rule). */
 function appDataBase(env: Env, platform: string, home: string): string {
   return platform === "win32" ? env.APPDATA || join(home, "AppData", "Roaming")
     : platform === "darwin" ? join(home, "Library", "Application Support")

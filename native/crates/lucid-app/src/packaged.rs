@@ -239,7 +239,7 @@ pub(crate) fn backup_once(omp: &Path, data: &Path, day: &str) -> Result<Option<P
 }
 
 /// A folder only this user can open.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]
