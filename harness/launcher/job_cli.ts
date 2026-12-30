@@ -214,7 +214,8 @@ type Child = { exited: Promise<unknown>; exitCode: number | null; kill: (sig?: n
  *  exits), then a kill only if it has not exited within `graceMs`. */
 export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: { fetch?: typeof fetch; graceMs?: number } = {}): Promise<"shutdown" | "killed"> {
   const f = deps.fetch ?? fetch;
-  await f(`http://127.0.0.1:${engine.port}/api/engine/shutdown`, { method: "POST", headers: { "x-lucid-token": engine.token, [CLI_CLIENT_HEADER]: "job-wake" } }).catch(() => null);
+  // Without the content type the engine's front gate (desktop/origin_guard.ts) refuses every POST.
+  await f(`http://127.0.0.1:${engine.port}/api/engine/shutdown`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": engine.token, [CLI_CLIENT_HEADER]: "job-wake" } }).catch(() => null);
   const { promise: grace, resolve } = Promise.withResolvers<"timeout">();
   const t = setTimeout(() => resolve("timeout"), deps.graceMs ?? 10_000);
   (t as { unref?: () => void }).unref?.();

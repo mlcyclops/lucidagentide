@@ -139,7 +139,7 @@ assert(signing.windowsSignerConfigured({ LUCID_WIN_AZURE_SIGN: "1" }) && signing
 let threw = "";
 try { signing.withWindowsSigning({ appId: "x" }, { LUCID_RELEASE_RUN: "1" }); } catch (e) { threw = String((e as Error).message); }
 assert(threw.includes("P-RELEASE.7") && threw.includes("TECHLEAD 187 LLC"), "withWindowsSigning() THROWS on a release run with no signer");
-assert(signing.withWindowsSigning({ appId: "x" }, { LUCID_RELEASE_RUN: "1", CSC_LINK: "x.pfx" }).appId === "x", "...returns the config untouched on a release run signed by the .pfx fallback (electron-builder reads CSC_LINK itself)");
+assert(signing.withWindowsSigning({ appId: "x" }, { LUCID_RELEASE_RUN: "1", CSC_LINK: "x.pfx" }).appId === "x", "...keeps the config on a release run signed by the .pfx fallback (electron-builder reads CSC_LINK itself)");
 const signed = signing.withWindowsSigning({ appId: "x" }, { LUCID_RELEASE_RUN: "1", LUCID_WIN_AZURE_SIGN: "1" }) as { win: { azureSignOptions: Record<string, string> } };
 assert(signed.win.azureSignOptions.certificateProfileName === signing.AZURE_ARTIFACT_SIGNING.certificateProfileName, "...and signs through Azure on a release run with the Azure switch on");
 assert(signing.withWindowsSigning({ appId: "x" }, {}).appId === "x", "...a non-release run with no signer stays unsigned (test builds are not gated)");

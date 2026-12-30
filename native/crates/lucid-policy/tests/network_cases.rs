@@ -58,14 +58,25 @@ fn managed_of(v: &Json) -> Option<ManagedEgressPolicy> {
 }
 
 #[test]
-fn the_copy_equals_the_shared_case_file_where_both_exist() {
+fn every_shared_case_is_in_the_copy_as_it_is() {
     let shared = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../desktop/fixtures/policy_cases/network.json");
     match std::fs::read_to_string(shared) {
-        Ok(text) => assert!(
-            text == CASES,
-            "native/fixtures/policy_cases/network.json differs from desktop/fixtures/policy_cases/network.json"
-        ),
+        // The copy may hold more: rules this crate has before the TypeScript does.
+        Ok(text) => {
+            let shared: Json = serde_json::from_str(&text).expect("the shared cases");
+            for name in ["cases", "stored_files", "quiet"] {
+                let copy = section(name);
+                let copy = copy.as_array().expect(name);
+                for case in shared[name].as_array().expect(name) {
+                    assert!(copy.contains(case), "{name}: {case}");
+                }
+            }
+            let copy = section("hosts");
+            for (target, host) in shared["hosts"].as_object().expect("hosts") {
+                assert_eq!(copy.get(target), Some(host), "{target}");
+            }
+        }
         Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}"),
     }
 }
