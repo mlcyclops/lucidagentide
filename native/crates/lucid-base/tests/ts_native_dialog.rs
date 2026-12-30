@@ -406,12 +406,13 @@ mod run_to_text {
 
     #[test]
     fn char_native_dialog_run_to_text_never_resolves_a_bare_name_through_a_relative_path_entry() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = std::env::temp_dir().join(format!("lucid-relpath-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let tool = dir.join("lucid-rel-tool");
-        // A shell without input ends with 0. A link, because a file just written may be busy: a program that
-        // another test starts at that moment still holds it open.
-        std::os::unix::fs::symlink("/bin/sh", &tool).expect("link");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("script");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         // The same folder, spelled from the working folder.
         let cwd = std::env::current_dir().expect("cwd");
         let mut relative = "../".repeat(cwd.components().count() - 1);
