@@ -8,8 +8,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
+import { browserPermission } from "./browser_permission.ts";
 import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
-import { ALLOWED_ONCE, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
+import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
 type Details = (args: unknown) => string | string[] | undefined;
 const form = (name: string, args: unknown, details?: Details, options = ["Approve", "Deny"]): unknown => ({
@@ -17,7 +18,7 @@ const form = (name: string, args: unknown, details?: Details, options = ["Approv
   message: formatApprovalPrompt({ name, ...(details ? { formatApprovalDetails: details } : {}) }, args),
   requestedSchema: { type: "object", properties: { value: { type: "string", enum: options } }, required: ["value"] },
 });
-const input = (p: unknown): Record<string, string> | undefined => toolApproval(p)?.request.toolCall.rawInput;
+const input = (p: unknown): Record<string, unknown> | undefined => toolApproval(p)?.request.toolCall.rawInput;
 const command: Details = (a) => [`Command: ${(a as { command: string }).command}`];
 const DENIED = { action: "decline" };
 
@@ -31,6 +32,21 @@ describe("toolApproval", () => {
     expect(input(form("web_search", {}, () => ["Query: rust egui"]))).toEqual({ query: "rust egui" });
   });
 
+  test("browser forms preserve structured destinations, but script text or a truncated payload cannot grant a site", () => {
+    const permission = (args: unknown) => browserPermission(input(form("browser", args)));
+    const url = "https://example.com/map";
+    expect(permission({ action: "open", url, app: "chromium" })).toEqual({ kind: "site", url, confirm: false });
+    expect(permission({ action: "open", url, init_scripts: ["script"] })).toEqual({ kind: "site", url, confirm: true });
+    expect(permission({ action: "call", chain: [{ method: "goto", args: [url] }] })).toEqual({ kind: "site", url, confirm: false });
+    expect(permission({ action: "call", chain: [{ method: "screenshot", args: [{ fullPage: true }] }] })).toEqual({ kind: "inspect" });
+    for (const args of [
+      { action: "open", name: "main" }, { action: "run", url }, { action: "open", url, user_agent: "a".repeat(30_000) },
+      { action: "call", chain: [{ method: "screenshot", args: [{ path: "capture.png" }] }] },
+      { action: "call", chain: [{ method: "evaluate", args: [url] }] },
+      { action: "call", chain: [{ method: "frame", args: ["main"] }, { method: "goto", args: [url] }] },
+    ]) expect(permission(args)).toEqual({ kind: "operation" });
+  });
+
   test("a value with several lines cannot pass for another argument", () => {
     const reason = "fine\n  \"path\": \"C:\\\\safe\"\n\"path\": \"C:\\\\safe\"";
     expect(input(form("sandbox_grant_dir", { reason, mode: "read" }))).toEqual({ mode: "read" });
@@ -42,6 +58,20 @@ describe("toolApproval", () => {
     expect(input(form("bash", { command: "ls\nrm -rf /" }, command))).toEqual({ command: "ls\nrm -rf /" });
     expect(input(form("bash", { command: "ls […12ch elided…]" }, command))).toEqual({});
     expect(input(form("bash", { command: "a && b" }, () => ["Command:", "  ? a", "  ? b"]))).toEqual({});
+  });
+
+  // ADR-0841 with ADR-0863: eval comes as a form, and its code is rated as that of any other ask.
+  test("the code of eval is rated, whatever stands before it", async () => {
+    const { classifyExecAsk } = await import("./exec_policy.ts");
+    const details: Details = (a) => { const { language, code } = a as Record<string, string>; return [`Language: ${language}`, `Code:\n${code}`]; };
+    const rated = (language: string, code: string) => {
+      const { tool, toolCall } = toolApproval(form("eval", { language, code }, details))!.request;
+      return classifyExecAsk(toolCall, tool);
+    };
+    expect(rated("js", "1 + 1")).toMatchObject({ shown: "1 + 1", cls: { key: "eval", alwaysPrompt: false } });
+    expect(rated("js", "let a = 1\n\nsh('rm -rf build')")?.cls).toMatchObject({ tier: "T4", alwaysPrompt: true });
+    expect(rated("js\nCode:\nfine", "sh('rm -rf build')")?.cls.alwaysPrompt).toBe(true);
+    expect(input(form("eval", {}, () => ["Language: js", "Code:\n"]))).toEqual({});
   });
 
   test("a tool without a rule hands on no argument, only what omp says it does", () => {
@@ -90,6 +120,67 @@ describe("toolApproval", () => {
       const { toolCall } = remoteRequest(call) as { toolCall: unknown };
       expect(classifyAsk(toolCall, "/w").action, tool).toBe("remote");
     }
+  });
+});
+
+// The request of omp 19.7 on, as 19.8.7 sends it on a step it announced before.
+describe("cardApproval", () => {
+  const OPTIONS = [["allow_once", "Allow once"], ["allow_always", "Always allow in this session"], ["reject_once", "Reject"]].map(([kind, name]) => ({ optionId: `id:${kind}`, kind, name }));
+  const known = new AnnouncedTools();
+  known.note({ sessionUpdate: "tool_call", toolCallId: "e1", name: "eval", title: "rm(\"all\")", kind: "execute" });
+  known.note({ sessionUpdate: "tool_call", toolCallId: "w1", name: "write", title: "write: a.txt", kind: "edit" });
+  known.note({ sessionUpdate: "tool_call_update", toolCallId: "u1", name: "write" });
+  const card = (toolCallId: string, rawInput: unknown, more: object = {}, options = OPTIONS): unknown =>
+    ({ sessionId: "s", toolCall: { toolCallId, status: "pending", rawInput, ...more }, options });
+
+  test("the step it is on names the tool, and the rules get the arguments", () => {
+    const call = cardApproval(card("e1", { language: "js", code: "a\nb" }), known)!;
+    expect([call.tool, call.ruled, call.request.detail]).toEqual(["eval", true, "a\nb"]);
+    expect(call.request.toolCall).toEqual({ kind: "eval", rawInput: { language: "js", code: "a\nb" } });
+    const write = cardApproval(card("w1", { path: "a.txt", content: "new", url: "https://x.example" }), known)!;
+    expect([write.tool, write.ruled, write.details]).toEqual(["write", false, "path: a.txt\ncontent: new\nurl: https://x.example"]);
+  });
+
+  test("a call that was not announced is asked about like a command, whatever its arguments say", () => {
+    for (const id of ["nobody", "u1"]) {
+      const call = cardApproval(card(id, { path: "a.txt" }), known)!;
+      expect([call.ruled, call.request.toolCall.kind]).toEqual([true, "execute"]);
+    }
+  });
+
+  test("a call that is no step of the conversation is named by omp's own text", () => {
+    const text = formatApprovalPrompt({ name: "web_search" }, { query: "rust" });
+    const own = (t: string) => card("omp-side:1", { query: "rust" }, { title: "Web Search", kind: "other", content: [{ type: "content", content: { type: "text", text: t } }] });
+    expect(cardApproval(own(text), known)?.tool).toBe("web_search");
+    expect(cardApproval(own("Hello"), known)).toBeNull(); // it says what it does itself: the way of a command
+  });
+
+  test("an ACP browser card uses its structured input and retains details of opaque operations", () => {
+    const raw = { action: "run", fn: "() => document.title", name: "maps" };
+    const own = formatApprovalPrompt({ name: "browser" }, raw);
+    const appearance = { title: "browser", kind: "other", content: [{ type: "content", content: { type: "text", text: own } }] };
+    const call = cardApproval(card("omp-side:1", raw, appearance), known);
+    expect(browserPermission(call?.request.toolCall.rawInput)).toEqual({ kind: "operation" });
+    expect(call?.details).toContain(raw.fn);
+  });
+
+  test("a command, a delete and LUCID's own requests are not read here", () => {
+    expect(cardApproval(card("b1", { command: "ls" }, { title: "ls", kind: "execute" }), known)).toBeNull();
+    expect(cardApproval(cardApproval(card("e1", {}), known)!.request, known)).toBeNull();
+    for (const p of [null, {}, { toolCall: null }]) expect(cardApproval(p, known)).toBeNull();
+  });
+
+  test("a yes is for this call only, a no is omp's own no, and neither picks what omp did not offer", () => {
+    const call = cardApproval(card("w1", {}), known)!;
+    expect(call.answer(ALLOWED_ONCE)).toEqual({ outcome: { outcome: "selected", optionId: "id:allow_once" } });
+    for (const no of [null, {}, { outcome: { outcome: "cancelled" } }]) expect(call.answer(no)).toEqual({ outcome: { outcome: "selected", optionId: "id:reject_once" } });
+    const always = cardApproval(card("w1", {}, {}, [OPTIONS[1]!]), known)!;
+    expect(always.answer(ALLOWED_ONCE)).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  test("a very long argument is cut, and says so", () => {
+    expect(cardApproval(card("w1", { content: "a".repeat(30_000) }), known)?.cut).toBe(true);
+    expect(cardApproval(card("w1", { content: "a" }), known)?.cut).toBe(false);
   });
 });
 

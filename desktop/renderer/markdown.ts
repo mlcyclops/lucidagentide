@@ -56,7 +56,15 @@ function reinsertMath(html: string, store: string[]): string {
   return html.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g"), (_, i) => store[Number(i)] ?? "");
 }
 
-// Open links in the OS browser, never in-app; harden every anchor.
+// Keep drive paths and file URLs inert through sanitization. Only the transcript
+// click handler can resolve them, subject to the engine's workspace check.
+DOMPurify.addHook("uponSanitizeAttribute", (node, attr) => {
+  if (node.tagName === "A" && attr.attrName === "href") {
+    attr.attrValue = attr.attrValue.replace(/^(file(?=:\/\/)|[a-z](?=:(?:[\\/]|%5c))):/i, "$1%3A");
+  }
+});
+
+// Harden every anchor, including external links opened in the OS browser.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "A") {
     node.setAttribute("target", "_blank");

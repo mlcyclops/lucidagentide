@@ -22,7 +22,7 @@ use crate::proc::Tool;
 
 /// The versions of omp LUCID starts. One joins the list when the real one passes the tests of this
 /// module.
-pub const TESTED_OMP: [&str; 2] = ["19.6.0", "19.8.12"];
+pub const TESTED_OMP: [&str; 3] = ["19.6.0", "19.8.7", "19.8.12"];
 /// The versions of Bun LUCID runs omp with, by the same rule: the one it ships
 /// (`desktop/build/fetch-runtimes.ts`).
 pub const TESTED_BUN: [&str; 1] = ["1.4.4"];
@@ -189,7 +189,7 @@ fn tested(script: &Path) -> Result<(), String> {
     } else {
         Err(format!(
             "omp {version}, and LUCID was tested with {}",
-            TESTED_OMP.join(" and ")
+            TESTED_OMP.join(", ")
         ))
     }
 }
