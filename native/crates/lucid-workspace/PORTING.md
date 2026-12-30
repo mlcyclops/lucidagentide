@@ -11,9 +11,7 @@ Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob
 commit in the last column, the one that brought the port in (for `repo_activity.ts` and `repo_collect.ts`, the one
 it was brought up to date from).
 commit in the last column, the one that brought the port in (for `repo_activity.ts`, the one it was brought up to
-date from).
-commit in the last column, the one that brought the port in. After `checked against` it is the source that
-`staging` holds at that commit, compared with the port.
+date from). After `checked against` it is the source that `staging` holds at that commit, compared with the port.
 
 | TypeScript source | blob | as of |
 |---|---|---|
