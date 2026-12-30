@@ -13,9 +13,12 @@
 //! says so and passes, except with `LUCID_BOTH_PROGRAMS` set, as the step of CI that installs them does.
 #![cfg(target_os = "linux")]
 
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
+
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -102,17 +105,15 @@ impl World {
         let script = format!(
             "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nexec '{FAKE_OMP}' \"$@\"\n"
         );
-        std::fs::write(&omp, script).expect("omp");
-        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        exec_file::executable(&omp, script);
         // The `bun` says that omp ran, as the other stand-in does.
         let bun_omp = world.path("bun-omp");
-        std::fs::write(&bun_omp, "#!/usr/bin/env bun\n").expect("omp");
+        exec_file::executable(&bun_omp, "#!/usr/bin/env bun\n");
         let bun = world.outside.join("bun");
-        std::fs::write(
+        exec_file::executable(
             &bun,
             "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nexit 7\n",
-        )
-        .expect("bun");
+        );
         // The scanner's Python in the folder beside the second home folder, a file next to it, and an omp that
         // says whether it can read that file.
         let (home, beside) = (world.outside.join("h"), world.outside.join("h\\x"));
@@ -120,30 +121,20 @@ impl World {
             std::fs::create_dir_all(dir).expect("folder");
         }
         let python = beside.join("python");
-        std::fs::copy(FAKE_SIDECAR, &python).expect("scanner");
+        exec_file::executable(&python, std::fs::read(FAKE_SIDECAR).expect("scanner"));
         std::fs::write(beside.join("file"), "not for omp").expect("file");
         let looking = world.path("looking-omp");
         let script = format!(
             "#!/bin/sh\nprintf 'ns=%s\\n' \"$(readlink /proc/self/ns/mnt)\"\nif [ -r \"$BESIDE\" ]; then echo beside=read; else echo beside=absent; fi\nexec '{FAKE_OMP}' \"$@\"\n"
         );
-        std::fs::write(&looking, &script).expect("omp");
+        exec_file::executable(&looking, &script);
         // In a folder of its own inside that home folder, which this program keeps read-only.
         let at_home = home.join("bin/omp");
         std::fs::create_dir_all(home.join("bin")).expect("folder");
-        std::fs::write(&at_home, script).expect("omp");
+        exec_file::executable(&at_home, script);
         let sibling = world.outside.join("sibling");
         std::fs::create_dir_all(&sibling).expect("folder");
         std::fs::write(sibling.join("file"), "not for omp").expect("file");
-        for file in [
-            Path::new(&bun_omp),
-            &bun,
-            &python,
-            Path::new(&looking),
-            &at_home,
-        ] {
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(file, mode).expect("executable");
-        }
         // `../omp` names the script from the project, which the TypeScript looks from, and from the start
         // folder, which it starts from.
         symlink(&omp, world.root.join("data/omp")).expect("link");

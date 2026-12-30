@@ -6,6 +6,9 @@
 //! (`desktop/engine_owners.ts`), for the start line and for the calls (`desktop/internal_routes.ts`).
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -1598,7 +1601,6 @@ const COUNT: &str = "/api/code-activity?count=1";
 /// Gives the folder of that `git`.
 #[cfg(unix)]
 fn slow_git(data: &Path, seconds: u32) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     // Only a repository under the home folder is counted.
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
@@ -1608,8 +1610,7 @@ fn slow_git(data: &Path, seconds: u32) -> PathBuf {
     let session = json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    std::fs::write(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n")).expect("written");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    exec_file::executable(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n"));
     bin
 }
 

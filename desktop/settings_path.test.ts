@@ -221,15 +221,32 @@ describe("the owner's route", () => {
     const file = scratch({ asksageOnly: true });
     writeFileSync(`${file}.bak`, "{}");
     const owner = await child("owner", file);
-    await owner.tell("slow 600");
-    asSender(owner.port, { waitMs: 300 });
+    // Between the two: the sender waits long enough for any machine, and its wait ends once the owner has answered,
+    // because its clock is moved past it then. No step depends on how fast anything runs.
+    const wait = 600_000;
+    const clock = performance.now.bind(performance);
+    let passed = 0, lose = false;
+    const answers: string[] = [];
+    performance.now = () => clock() + passed;
+    const between = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+      const reply = await fetch(url(owner.port), { method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN }, body: await req.text() });
+      const said = await reply.clone().json() as { result: string }; // our own route; another shape fails the check below
+      answers.push(said.result);
+      passed += 2 * wait;
+      return lose ? new Response("", { status: 502 }) : reply;
+    } });
+    cleanup.push(() => { performance.now = clock; return between.stop(true); });
+    asSender(between.port!, { waitMs: wait });
+    await owner.tell("lapse");
     expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
-    await owner.tell("slow 1800");
+    expect(onDisk(`${file}.bak`)).toEqual({ asksageOnly: true }); // it got that far: the look before the rename refused
+    lose = true; // the same, and the owner's answer never arrives
+    await owner.tell("lapse");
     expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
-    await owner.tell("effects"); // it is done with the message
+    expect(answers).toEqual(["expired", "expired"]);
     expect(onDisk(file)).toEqual({ asksageOnly: true });
     expect(asksageOnly()).toBe(true);
-  });
+  }, 60_000);
 });
 
 describe("a sender", () => {

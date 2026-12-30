@@ -4,6 +4,9 @@
 //! Port of `desktop/native_dialog.test.ts` (5 tests), then characterization tests of the pick
 //! flows (scripted runner) and of `run_to_text` (real `sh`).
 
+#[cfg(unix)]
+#[path = "support/exec_file.rs"]
+mod exec_file;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -406,13 +409,10 @@ mod run_to_text {
 
     #[test]
     fn char_native_dialog_run_to_text_never_resolves_a_bare_name_through_a_relative_path_entry() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = std::env::temp_dir().join(format!("lucid-relpath-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let tool = dir.join("lucid-rel-tool");
-        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("script");
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::exec_file::executable(&tool, "#!/bin/sh\nexit 0\n");
         // The same folder, spelled from the working folder.
         let cwd = std::env::current_dir().expect("cwd");
         let mut relative = "../".repeat(cwd.components().count() - 1);
