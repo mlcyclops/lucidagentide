@@ -5,6 +5,9 @@
 //! own rule (`desktop/parent_watch.ts`).
 
 mod common;
+#[cfg(unix)]
+#[path = "../../lucid-base/tests/support/exec_file.rs"]
+mod exec_file;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -629,7 +632,6 @@ async fn after_a_killed_app_it_settles_omps_helper() {
 /// of the code activity is under way for that long. Gives `PATH` with it in front.
 #[cfg(unix)]
 fn slow_git(data: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
     for folder in [&repo.join(".git"), &bin, &sessions] {
@@ -638,8 +640,7 @@ fn slow_git(data: &Path) -> String {
     let session = serde_json::json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    std::fs::write(&git, "#!/bin/sh\nsleep 8\nexit 1\n").expect("written");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    exec_file::executable(&git, "#!/bin/sh\nsleep 8\nexit 1\n");
     let path = std::env::var("PATH").expect("PATH");
     format!("{}:{path}", bin.to_str().expect("UTF-8"))
 }
@@ -1116,7 +1117,6 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_whisper_server_it_started_ends_with_it() {
-    use std::os::unix::fs::PermissionsExt as _;
     let data = Folder::new();
     let whisper = data.0.join("home/.omp/whisper");
     std::fs::create_dir_all(&whisper).expect("made");
@@ -1129,17 +1129,14 @@ async fn the_whisper_server_it_started_ends_with_it() {
     )
     .expect("written");
     let server = data.0.join("whisper-server");
-    std::fs::write(
+    exec_file::executable(
         &server,
         format!(
             "#!/bin/sh\necho $$ > '{}'\nexec bun '{}' \"$@\"\n",
             pid_file.display(),
             script.display()
         ),
-    )
-    .expect("written");
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755))
-        .expect("made runnable");
+    );
     let owners = data.0.join("owners.json");
     std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
     let port = free_port().to_string();

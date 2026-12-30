@@ -77,8 +77,16 @@ its lock. The holder's lock belongs to the process and not to the handle, so the
 time, and like this it cannot. The holder looks after these rights every 5 seconds. A file system that refuses to change them does not
 stop a start. A backup of the data folder may report the empty file as unreadable.
 
-Two processes that try a group's lock at once can shut the file on each other, which looks like an error. Both sides
-therefore try again and report an error only when it comes back for a quarter of a second.
+Two processes that try a group's lock at once can shut the file on each other, so that the open of one is refused. That
+try is crossed when this is shown: before the open the file had access rights (the try saw them, or set 0600 itself),
+and after the refusal it has mode 000 again, asked before the try shuts it itself. A crossed try means that somebody
+else is at the lock, not that something is wrong: the next one follows after the pause, and after the deadline such
+tries go on for at most a quarter of a second more before the answer is "held". Any other refusal is told as an error
+once it has come back for a quarter of a second with no answer and no crossed try in between: a folder in the file's
+place, a file of another user, a read-only file system. SQLite opens a file read-only when it may not write it, so a
+try of the TypeScript side can also end with "attempt to write a readonly database", when the rights come back between
+its two opens. Nothing shows that one to be crossed, so it counts like any other refusal. Windows has no such rights,
+and nothing of this happens there.
 
 Rust must not lock the whole file on Windows, as `File::try_lock` of std does. A Windows lock also stops others from
 reading, and SQLite reads the start of the file before it asks for its lock.
