@@ -311,7 +311,7 @@ variables to start, or the refusal. `src/run.rs` calls it for the session, `acp`
 Deviations from the TypeScript:
 
 - Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
-  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. When a
+  helper and no MXC executor is found: the disclosed passthrough, or a refusal, each with a line of its own. When a
   `lucid-appcontainer` helper is found it refuses, with or without a policy, because this program cannot start
   the helper. The AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane
   rules, the list of reasons a Windows runtime was passed over) is not ported.
@@ -666,11 +666,17 @@ On Windows (`src/signals/windows.rs`, `src/omp_launch.rs`):
 - Every name of the environment is in capitals, and two that differ only in case with other values refuse.
 - The sandbox is the passthrough with its line, or a refusal: under a policy that requires isolation, and when
   `lucid-appcontainer` is on PATH, which the TypeScript starts and this program does not. No MXC executor, as
-  in the TypeScript launcher. So no egress proxy is started.
+  in the TypeScript launcher. So no egress proxy is started. The line about the sandbox and the refusals are
+  its own there: they say that this program cannot start a Windows sandbox yet.
 - An exit code is passed on with all its 32 bits.
+
+In a package of the Rust app, on every system, `LUCID_BUN_BIN`, `LUCID_OMP_BIN`, `LUCID_OMP_ONLY` and
+`SCANNER_PYTHON` name the package's own programs, whatever was set, and `PATH` has its `runtimes` first, as the
+app does it. When one of the programs is not there, nothing starts and `check` says so.
 
 Tests:
 
+- `src/run/refusals.rs`: a missing gate, a silent scanner and required isolation start nothing, on every system.
 - `src/run/tests.rs`: the cases of `harness/launcher/lucid_acp.test.ts` for `runAcp`, `runRpc` and `runTui`
   (never a start with a scanner that is down or a policy that requires a sandbox there is none for, the start in
   the start folder with the workspace as `--cwd`, the exit code and 127, the disclosure, the wrap with the proxy

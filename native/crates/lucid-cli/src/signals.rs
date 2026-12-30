@@ -12,7 +12,7 @@
 //!
 //! On Windows the console gives Ctrl-C, Ctrl-Break and the close of the window to every process attached to
 //! it, so nothing is passed on: while omp runs this program stays, to report omp's exit code. omp and all it
-//! starts are in a job that ends with this program, also when it is killed. Before omp exists Ctrl-C and
+//! starts are in a job that ends with this program, also when it is killed; what asks to leave the job leaves. Before omp exists Ctrl-C and
 //! Ctrl-Break end the start with 130, a closed window with 129 and a shutdown with 143.
 
 #[cfg(unix)]

@@ -163,6 +163,14 @@ fn compiled_by_bun(program: &[u8]) -> bool {
     holds(program, b"\n---- Bun! ----\n")
 }
 
+/// Whether `file` of a package is where its `lucid` lies, on any of the three systems.
+fn is_rust_lucid(file: &str) -> bool {
+    !file.contains("node_modules/")
+        && ["/repo/bin/lucid", "/repo/bin/lucid.exe"]
+            .iter()
+            .any(|end| file.ends_with(end))
+}
+
 /// What in a package would lead a person or an editor to the TypeScript launcher: the package has none. `files`
 /// are its files, `texts` what a person reads or a menu runs.
 fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
@@ -195,11 +203,10 @@ fn check_no_launcher(folder: &Path) -> Result<()> {
         .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
         .collect();
     let mut found = launcher_traces(&files, &texts);
-    if files.iter().any(|f| f == RUST_PROGRAM) {
-        let program =
-            fs::read(folder.join(RUST_PROGRAM)).map_err(|e| format!("{RUST_PROGRAM}: {e}"))?;
+    for f in files.iter().filter(|f| is_rust_lucid(f)) {
+        let program = fs::read(folder.join(f)).map_err(|e| format!("{f}: {e}"))?;
         if compiled_by_bun(&program) {
-            found.push(format!("{RUST_PROGRAM}: it is a script compiled by Bun"));
+            found.push(format!("{f}: it is a script compiled by Bun"));
         }
     }
     // What is left of the launcher's folder are modules the engine imports: none of them is a program to start.
@@ -1340,6 +1347,26 @@ mod tests {
     fn a_lucid_exe_that_bun_compiled_is_told_from_the_rust_one() {
         assert!(compiled_by_bun(b"MZ..\n---- Bun! ----\n"));
         assert!(!compiled_by_bun(b"MZ..lucid"));
+    }
+
+    #[test]
+    fn a_lucid_that_bun_compiled_is_refused_on_every_system() {
+        let folder = std::env::temp_dir().join(format!("xtask-lucid-{}", std::process::id()));
+        for rel in [
+            "resources/repo/bin/lucid",
+            "Contents/Resources/repo/bin/lucid",
+            "resources/repo/bin/lucid.exe",
+        ] {
+            let _ = fs::remove_dir_all(&folder);
+            let file = folder.join(rel);
+            fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            fs::write(&file, b"\x7fELF..lucid").expect("program");
+            check_no_launcher(&folder).expect(rel);
+            fs::write(&file, b"MZ..\n---- Bun! ----\n").expect("program");
+            let why = check_no_launcher(&folder).expect_err(rel);
+            assert!(why.contains("compiled by Bun"), "{why}");
+        }
+        fs::remove_dir_all(&folder).expect("remove");
     }
 
     #[test]

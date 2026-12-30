@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use crate::repo::{old_app_refusal, process_env, repo_root};
+use crate::repo::{damaged_package, old_app_refusal, process_env, repo_root};
 use crate::{delegate, environment, preflight, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
@@ -139,6 +139,16 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         asked,
         Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job | Mode::Delegate(_)
     ) && let Some(why) = environment::refusal()
+    {
+        return match asked {
+            Mode::Check => say(out, &preflight::check_answer(&Err(why)).0, 1),
+            _ => say(err, &format!("lucid: {why}.\n"), 1),
+        };
+    }
+    if matches!(
+        asked,
+        Mode::Session | Mode::Acp | Mode::Rpc | Mode::Check | Mode::Job
+    ) && let Some(why) = damaged_package()
     {
         return match asked {
             Mode::Check => say(out, &preflight::check_answer(&Err(why)).0, 1),

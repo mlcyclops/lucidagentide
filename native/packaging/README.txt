@@ -27,7 +27,10 @@ The lucid command in a terminal
            ~/.local/opt/lucid-agent-rust/resources/repo/bin/lucid, or resources/repo/bin/lucid in the unpacked folder.
   macOS    "/Applications/Lucid Agent (Rust).app/Contents/Resources/repo/bin/lucid", after the app was opened once
            as above.
-  Windows  Not in this package yet.
+  Windows  lucid.exe, in the folder resources\repo\bin of the unpacked folder. Do not put that folder on
+           PATH: a lucid started with it there starts no session yet. Its sessions are not contained by a sandbox.
+  lucid here uses the Bun, omp and Python of this package; LUCID_BUN_BIN, LUCID_OMP_BIN and SCANNER_PYTHON
+  are ignored.
   lucid --help lists what it does; herd, kb, agent-firewall and browser-relay are not in this package yet.
   lucid check says whether a session can start.
   Beside an installed Lucid Agent, open the app once first: until then lucid starts no session or job.

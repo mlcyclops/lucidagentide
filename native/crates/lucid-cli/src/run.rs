@@ -38,6 +38,8 @@ use crate::signals::Ended;
 use crate::start_folder::{is_js_space, lucid_start, resolve};
 
 mod live;
+#[cfg(test)]
+mod refusals;
 
 pub use live::start_here;
 

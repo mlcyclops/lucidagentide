@@ -18,6 +18,7 @@ use lucid_base::exe_path::{is_executable, is_fully_qualified, program_path};
 use lucid_base::repo_root::{RepoCandidateInput, RepoResolution, join_path, resolve_repo};
 
 use crate::data_root::{engine_root_on_disk, is_old_app_folder, root_on_disk};
+use crate::preflight::arch;
 use crate::start_folder::plain;
 
 /// The environment as text, as the TypeScript sees it: what is not Unicode in a value shows as U+FFFD, so
@@ -60,8 +61,56 @@ pub(crate) fn old_app_refusal() -> Option<&'static str> {
     )
 }
 
-/// What the packaged Rust app names for its engine (`lucid-app/src/packaged.rs`, `beside_env`), for the engine and
-/// the omp this program starts from the same package:
+/// The programs of the package `repo` is in: the variable that names each, what it is, and where it lies.
+fn own_programs(repo: &str) -> [(&'static str, &'static str, String); 4] {
+    let omp = join_path(&[repo, "node_modules", ".bin", &exe("omp")]);
+    let python = format!("python-{}-{}", platform(), arch());
+    let leaf = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "bin/python3"
+    };
+    [
+        (
+            "LUCID_BUN_BIN",
+            "Bun",
+            join_path(&[repo, "..", "runtimes", &exe("bun")]),
+        ),
+        ("LUCID_OMP_BIN", "omp", omp.clone()),
+        ("LUCID_OMP_ONLY", "omp", omp),
+        (
+            "SCANNER_PYTHON",
+            "the scanner's Python",
+            join_path(&[repo, "..", "runtimes", &python, leaf]),
+        ),
+    ]
+}
+
+/// The line for the first program the package `repo` is in does not hold.
+fn missing_program(repo: &str) -> Option<String> {
+    own_programs(repo)
+        .into_iter()
+        .find(|(_, _, path)| !Path::new(path).is_file())
+        .map(|(_, what, path)| {
+            format!(
+                "this installation of LUCID is damaged: {what} is not there ({path}). Install LUCID again"
+            )
+        })
+}
+
+/// Why a package of the Rust app starts nothing: a program it brings is gone, and no other stands in for it.
+/// `None` in a checkout and in the old app's package.
+pub(crate) fn damaged_package() -> Option<String> {
+    let repo = repo_root().ok()?;
+    is_rust_package(repo)
+        .then(|| missing_program(repo))
+        .flatten()
+}
+
+/// What the packaged Rust app names for its engine (`lucid-app/src/packaged.rs`, `env` and `beside_env`), for the
+/// engine and the omp this program starts from the same package:
+/// - `LUCID_BUN_BIN`, `LUCID_OMP_BIN`, `LUCID_OMP_ONLY`, `SCANNER_PYTHON`: the package's own, whatever was set;
+/// - `PATH`: the package's `runtimes` first;
 /// - `LUCID_RESOURCES`: the engine and the gate then keep their database in a data folder, never in the package;
 /// - `LUCID_JOB_TASK_OWNER`: no system task and no browser relay host of an installed LUCID is changed;
 /// - `LUCID_DATA_ROOT`, unless given: the data folder that database then lies in.
@@ -69,6 +118,16 @@ fn package_env(env: &mut Env, repo: &str, home: &str) {
     if !is_rust_package(repo) {
         return;
     }
+    for (name, _, path) in own_programs(repo) {
+        env.insert(name.to_owned(), path);
+    }
+    // As the app does: what runs `bun` by its name gets the package's too.
+    let runtimes = join_path(&[repo, "..", "runtimes"]);
+    let path = match env.get("PATH").filter(|p| !p.is_empty()) {
+        Some(old) => format!("{runtimes}{}{old}", if cfg!(windows) { ';' } else { ':' }),
+        None => runtimes,
+    };
+    env.insert("PATH".to_owned(), path);
     env.insert("LUCID_RESOURCES".to_owned(), join_path(&[repo, ".."]));
     env.insert("LUCID_JOB_TASK_OWNER".to_owned(), format!("rust:{repo}"));
     if env.get("LUCID_DATA_ROOT").is_none_or(String::is_empty)
@@ -355,6 +414,24 @@ mod tests {
         assert_eq!(packaged["LUCID_DATA_ROOT"], "/d", "a given root stays");
         assert_eq!(packaged["LUCID_RESOURCES"], dir.path("resources"));
         assert_eq!(packaged["LUCID_JOB_TASK_OWNER"], format!("rust:{repo}"));
+        let mut other = env(&[("LUCID_OMP_BIN", "/other/omp"), ("PATH", "/usr/bin")]);
+        package_env(&mut other, &repo, &home);
+        assert_eq!(
+            other["LUCID_OMP_BIN"],
+            dir.path("resources/repo/node_modules/.bin/omp")
+        );
+        assert_eq!(other["LUCID_OMP_ONLY"], other["LUCID_OMP_BIN"]);
+        let first = std::env::split_paths(&other["PATH"])
+            .next()
+            .expect("a folder");
+        assert_eq!(first, Path::new(&dir.path("resources/runtimes")));
+        for (_, _, path) in own_programs(&repo) {
+            let why = missing_program(&repo).expect("one is not there");
+            assert!(why.contains("Install LUCID again"), "{why}");
+            std::fs::create_dir_all(Path::new(&path).parent().expect("parent")).expect("folder");
+            std::fs::write(path, "").expect("program");
+        }
+        assert_eq!(missing_program(&repo), None);
     }
 
     #[test]

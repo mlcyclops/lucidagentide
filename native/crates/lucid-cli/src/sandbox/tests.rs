@@ -937,7 +937,7 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
     let mac = resolve("darwin", true, &no, &no).expect_err("a refusal");
     assert!(mac.contains("Seatbelt"), "{mac}");
     let win = resolve("win32", true, &no, &no).expect_err("a refusal");
-    assert!(win.contains("lucid-appcontainer"), "{win}");
+    assert!(win.contains("cannot start a Windows sandbox"), "{win}");
 }
 
 #[test]
@@ -1883,7 +1883,12 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
 fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let golden = golden();
     for (platform, line) in golden["disclosure"].as_object().expect("disclosure") {
-        assert_eq!(sandbox_disclosure(platform), text(line));
+        if platform == "win32" {
+            let ours = sandbox_disclosure(platform);
+            assert!(ours.contains("the session is not contained"), "{ours}");
+        } else {
+            assert_eq!(sandbox_disclosure(platform), text(line));
+        }
     }
     let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &noop()) {
         SandboxDecision::Refuse { reason } => reason,
