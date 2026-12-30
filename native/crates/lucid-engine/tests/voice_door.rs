@@ -638,12 +638,14 @@ async fn start_serves_the_model_stop_ends_it_and_the_loaded_model_stays() {
         json!({ "ok": true, "data": { "ok": true, "tier": "tiny" } })
     );
     let spawned = fake.spawned.lock().expect("lock").clone();
-    let model = home.0.join(".omp/whisper").join(TINY);
+    // As TS writes it: the folder, a `/` and the file name.
+    let folder = home.0.join(".omp").join("whisper");
+    let model = format!("{}/{TINY}", folder.display());
     assert_eq!(
         spawned[0].1,
         [
             "-m",
-            &*model.to_string_lossy(),
+            &*model,
             "--host",
             "127.0.0.1",
             "--port",

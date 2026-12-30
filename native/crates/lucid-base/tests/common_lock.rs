@@ -909,13 +909,14 @@ fn a_group_somebody_holds_alone_is_not_shared() {
 /// not take for another sharer.
 #[test]
 fn a_typescript_reader_is_not_taken_for_a_sharer() {
-    // The lock that stays: a transaction that has read.
+    // The lock that stays: a transaction that has read. The database stays referred to until the end: garbage
+    // collection closes one that is not, and the lock with it.
     const SCRIPT: &str = "const bun = !!process.versions.bun; \
         const m = await import(bun ? 'bun:sqlite' : 'node:sqlite'); \
         const db = new (bun ? m.Database : m.DatabaseSync)(process.env.FILE); \
         db.exec('BEGIN; SELECT count(*) FROM sqlite_schema'); \
         console.log('reading'); \
-        process.stdin.once('data', () => process.exit(0));";
+        process.stdin.once('data', () => { db.close(); process.exit(0); });";
     for &r in &RUNTIMES[1..] {
         let dir = Dir::new();
         std::fs::create_dir(dir.0.join("locks")).expect("mkdir");

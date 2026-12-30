@@ -1309,8 +1309,8 @@ mod tests {
                 .open(&here)
                 .expect("held");
             for name in [&here, &there] {
-                assert!(fs::remove_file(name).is_err());
-                assert!(fs::rename(name, &other).is_err());
+                assert!(fs::remove_file(name).is_err(), "removed {name:?}");
+                assert!(fs::rename(name, &other).is_err(), "renamed {name:?}");
                 assert_eq!(fs::read_to_string(name).expect("read"), "report");
             }
             assert!(fs::rename(&here, &there).is_err());

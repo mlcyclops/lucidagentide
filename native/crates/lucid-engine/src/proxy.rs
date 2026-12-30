@@ -55,6 +55,9 @@ const LATE_WAIT: Duration = Duration::from_secs(30);
 const LATE_REQUESTS: usize = 64;
 /// Connections past [`Limits::connections`] that still get an answer saying so.
 const SPARE_CONNECTIONS: usize = 32;
+/// How long a closing connection is read on Windows for what its client still sends.
+#[cfg(windows)]
+const LINGER: Duration = Duration::from_secs(2);
 /// How long the supervisor may take to see that the engine has ended, once a connection has failed. A system closes the
 /// files of a process a moment before it reports the end.
 const END_WAIT: Duration = Duration::from_secs(2);
@@ -404,6 +407,13 @@ impl FrontDoor {
             _ = serving => {}
             () = client_left(&stream, &talk) => {}
             () = nothing_asked(self.limits.first_head_wait, &talk) => {}
+        }
+        // hyper and its socket are gone, so this is the only owner.
+        #[cfg(windows)]
+        if talk.begun.load(Ordering::Acquire)
+            && let Some(stream) = Arc::into_inner(stream)
+        {
+            linger(stream).await;
         }
     }
 
@@ -1460,6 +1470,19 @@ fn label<B>(request: &Request<B>) -> Arc<str> {
     format!("{} {}{more}", request.method(), &path[..end]).into()
 }
 
+/// Windows resets a connection that is closed with bytes unread, and the client then loses an answer that it has not
+/// read yet, a 413 to a body still on its way for one. So say that nothing more comes and read until the client closes.
+#[cfg(windows)]
+async fn linger(mut stream: TcpStream) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let _ = timeout(LINGER, async {
+        stream.shutdown().await?;
+        let mut rest = [0; 4096];
+        while stream.read(&mut rest).await? > 0 {}
+        io::Result::Ok(())
+    })
+    .await;
+}
 /// What the watchers of a client's connection know about its requests.
 #[derive(Debug, Default)]
 struct Talk {
