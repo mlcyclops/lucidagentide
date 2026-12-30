@@ -170,7 +170,8 @@ pub fn stop(runtime: &Runtime) {
     runtime.block_on(stop_egress_proxy());
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use lucid_policy::egress_proxy::{Action, Channel, ProxyDecision, ProxyEvent, block_audit};
 

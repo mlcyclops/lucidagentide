@@ -43,9 +43,7 @@ pub fn bun_flags(start: &str) -> [String; 3] {
 /// The script a `.bunx` file names, relative to the folder above the shim's: its UTF-16LE text starts with
 /// that path, a quote, a NUL and `bun`.
 fn bunx_script(head: &[u8]) -> Option<String> {
-    let units = head
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let units = head.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c));
     let text: String = char::decode_utf16(units)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
@@ -311,7 +309,8 @@ mod bunx_tests {
 }
 
 // The paths and modes of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;

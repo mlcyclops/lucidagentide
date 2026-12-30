@@ -284,7 +284,8 @@ pub fn engine_root_on_disk(env: &Env, home: &str) -> Option<String> {
 }
 
 // The joined paths of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

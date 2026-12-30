@@ -584,8 +584,10 @@ pub fn wrap_for_profile(
 mod tests;
 
 // The plans of bubblewrap and Seatbelt are compared by POSIX paths, and neither is picked on Windows.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod differential;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod differential_selftest;

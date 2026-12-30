@@ -292,7 +292,8 @@ pub(crate) fn bun_and_origin(env: &Env, repo: &str) -> Result<(String, bool), No
 }
 
 // The paths and the PATH separator of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;

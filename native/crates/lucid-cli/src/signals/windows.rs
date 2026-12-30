@@ -80,7 +80,7 @@ fn start(mut cmd: Command) -> io::Result<(Child, KillJob)> {
         ));
     }
     cmd.creation_flags(SUSPENDED);
-    let mut child = tokio::process::Command::from(cmd)
+    let child = tokio::process::Command::from(cmd)
         .kill_on_drop(true)
         .spawn()?;
     let (Some(handle), Some(pid)) = (child.raw_handle(), child.id()) else {

@@ -182,7 +182,8 @@ fn wait(mut cmd: Command) -> io::Result<i32> {
 }
 
 // The paths and the PATH separator of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use crate::repo::{NoBun, repo_root};

@@ -1083,7 +1083,8 @@ pub fn work_folders<S: AsRef<str>>(args: &[S], workspace: &str, cwd: &str) -> Ve
 }
 
 /// Folders and the golden file for the tests of the start of omp.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 pub(crate) mod testing {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
@@ -1224,7 +1225,8 @@ mod windows_paths {
 }
 
 // The paths, modes and owners of these tests are those of Linux and macOS.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
