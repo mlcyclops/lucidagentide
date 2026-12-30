@@ -4,8 +4,9 @@ name: Package the Rust app
 #   git push origin HEAD:refs/heads/package/<name>
 # and delete the branch after. (workflow_dispatch would need this file on the default branch.)
 #
-# Linux is built on GitHub's Ubuntu 22.04: the program then runs on every system with glibc
-# 2.35 or newer, and our own runners have no WebKitGTK. macOS is built on our ARM runner; there is no Intel build.
+# All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
+# newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
+# and Windows machines stay between runs, so the last step deletes the build there.
 
 on:
   push:
@@ -21,6 +22,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
+  RUSTUP_TOOLCHAIN: "1.100"
 
 jobs:
   package:
@@ -31,9 +34,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: linux, runs-on: ubuntu-22.04 }
+          - { system: linux, runs-on: [self-hosted, Linux, X64] }
           - { system: macos, runs-on: [self-hosted, macOS, ARM64] }
-          - { system: windows, runs-on: windows-latest }
+          - { system: windows, runs-on: [self-hosted, windows, r630-win] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,3 +77,7 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+      - name: delete the build (macOS, Windows)
+        if: always() && runner.os != 'Linux'
+        shell: bash
+        run: rm -rf native/target

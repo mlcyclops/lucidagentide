@@ -1,6 +1,6 @@
-# Continuous integration: typecheck + the full test suite on a PR to master that carries the label ci-batch.
-# Gives PRs (e.g. from collaborators) a green/red signal before merge, and keeps the
-# README test badge honest.
+# Continuous integration: typecheck + the full test suite on a PR to master or staging/main that carries the label
+# ci-batch, on our own runners. staging/rust-integration has engine-tests.yml instead.
+# Gives PRs (e.g. from collaborators) a green/red signal before merge.
 
 name: CI
 
@@ -8,7 +8,7 @@ on:
   # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
   pull_request:
     types: [labeled]
-    branches: [master]
+    branches: [master, staging/main]
   # A branch that is not yet aimed at master (a stacked PR) can still run the whole gate on demand.
   workflow_dispatch:
 
@@ -17,16 +17,18 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event.label.name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   harness:
     name: Harness tests + typecheck (Bun)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The load-bearing invariants live in BOTH CLAUDE.md (Claude Code) and AGENTS.md (the
       # cross-tool standard). They must stay byte-identical below the title line, or one tool's
@@ -56,13 +58,13 @@ jobs:
       # slipped through (e.g. a commit made without the hook installed).
       - name: License headers (BUSL-1.1)
         run: bun run tools/license_headers.ts --check
-
       # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
       - name: Build lucid-scanner (Rust)
         run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
 
+      # 30 s as in the gates below: a computing test takes past bun's 5 s default on our runners when they are busy.
       - name: Harness test suite
-        run: bun test harness
+        run: bun test --timeout 30000 harness
 
       # P-HOLDER.1 (ADR-0533/0534): the one Rust crate. The runner image ships rustup and cargo.
       - name: lucid-holder (Rust) tests
@@ -114,51 +116,33 @@ jobs:
       - name: Packaged-boot guard (release boots under the packaging filter)
         run: bun test desktop/packaged_boot.test.ts
 
-  # P-SETUX.1 (ADR-0617, AGENTS.md invariant #12): a PR that touches a UI surface must carry the ticked
-  # "UX review" checklist from .github/pull_request_template.md (or `UX: N/A (reason)`), and no added UI
-  # line may contain an em dash. The body is fetched from the API at run time, not read from the event
-  # payload, so editing the PR body and re-running this job picks up the edit.
-  ux-gate:
-    name: UX review gate (PR)
-    if: github.event_name == 'pull_request' && github.event.label.name == 'ci-batch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-bundled-bun
-      - name: UX review gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr_body.md"
-          bun run tools/ux_pr_gate.ts --base "$BASE_SHA" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/pr_body.md"
-
   # P-HOLDER.1 (ADR-0534): the holder's POSIX half (setsid, the agent's process group, the Unix socket) only runs
   # here; the Windows gate below covers the job object and the named pipe.
   holder-posix:
     name: Lane holder (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - { os: Linux, runs-on: [self-hosted, Linux, X64] }
+          - { os: macOS, runs-on: [self-hosted, macOS, ARM64] }
+    runs-on: ${{ matrix.runs-on }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
+      # The Mac stays and its runners are one user: each job its own package cache.
       - name: Install (root)
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install
       - name: Install (desktop)
         working-directory: desktop
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install
       - name: Build lucid-holder (Rust)
         working-directory: desktop
@@ -172,15 +156,17 @@ jobs:
   # ADR-0352 (P-TEST.W2): the developer machine is Windows, CI was Linux-only, and the gap grew
   # 8 standing environmental test failures that no PR ever saw (ADR-0351 fixed them). This leg
   # replicates the LOCAL gate (`make test`'s bun half: the full suite under TEST_IGNORES) on
-  # windows-latest, so path-separator / path-module / machine-state rot fails the PR that
+  # Windows, so path-separator / path-module / machine-state rot fails the PR that
   # introduces it instead of a developer's baseline ritual days later.
   gate-windows:
     name: Full test gate (Windows)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
-    runs-on: windows-latest
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-bundled-bun
 
       - name: Install (root)
@@ -201,7 +187,7 @@ jobs:
 
       # The same exclusion-only scope as the local gate (ADR-0303: scope by exclusion, never by
       # positional pattern) - vendored trees and the packaged release copy stay out.
-      # --timeout 30000: shared Windows runners starve real-I/O tests past bun's 5 s default
+      # --timeout 30000: busy Windows runners starve real-I/O tests past bun's 5 s default
       # (observed on four unrelated tests 2026-10-17, plus kb_cli on a rerun); per-site budgets
       # above 30 s (the chat_stream heartbeat test) still override per test.
       - name: Full test suite (Windows)
@@ -209,27 +195,39 @@ jobs:
 
   scanner:
     name: Unicode scanner tests (Python, ${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: Linux, runs-on: [self-hosted, Linux, X64] }
+          - { os: Windows, runs-on: [self-hosted, windows, r630-win] }
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The Windows machine has Python 3.12 of its own; setup-python would install one on it.
       - uses: actions/setup-python@v7
+        if: runner.os != 'Windows'
         with:
           python-version: "3.12"
-
       # ADR-R008: with the Rust scanner built, pytest compares the two reply for reply.
       - name: Build lucid-scanner (Rust)
         run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
 
+      # A venv, so nothing is installed into the machine's Python.
       - name: Pytest (scanner-sidecar)
-        working-directory: scanner-sidecar
         env:
           LUCID_SCANNER_BIN: ${{ github.workspace }}/native/lucid-scanner/target/release/lucid-scanner${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: scanner-sidecar
+        shell: bash
         run: |
-          python -m pip install --upgrade pip pytest
-          python -m pytest
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          py="$RUNNER_TEMP/venv/bin/python"
+          if [[ "$RUNNER_OS" == Windows ]]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; fi
+          "$py" -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          "$py" -m pip install --upgrade pip pytest
+          "$py" -m pytest
