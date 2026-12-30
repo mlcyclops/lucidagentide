@@ -402,6 +402,7 @@ mod real {
     use lucid_engine::owner_switch::OwnerSwitch;
     use lucid_engine::owners::OwnerTable;
     use lucid_engine::start_line::Told;
+    use lucid_models::engine_discovery::{discovery_dir, discovery_path};
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
 
@@ -563,9 +564,8 @@ mod real {
 
         /// The process of the engine that published itself last, once that is not `not`.
         async fn pid(&self, not: u64) -> u64 {
-            let file = self
-                .data
-                .join(format!("engine-discovery-{}.json", self.port));
+            let folder = discovery_dir(self.data.to_str(), &self.data.with_file_name("home"));
+            let file = discovery_path(&folder, self.port);
             tokio::time::timeout(START, async {
                 loop {
                     let pid = std::fs::read(&file)

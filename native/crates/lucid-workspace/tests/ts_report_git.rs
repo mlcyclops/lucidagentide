@@ -735,8 +735,10 @@ fn ts_report_copy_an_address_of_theirs_for_this_folder_is_the_one_shown_and_fetc
         &format!("[url \"{}/\"]\n\tinsteadOf = work:\n", address(&root)),
     );
     let host = Fake::default();
+    // git compares with the real path: the temporary folder of a Mac is reached through a link.
+    let real = s(&std::fs::canonicalize(&work).unwrap());
     host.global(&format!(
-        "[includeIf \"gitdir:{work}/\"]\n\tpath = {root}/inc\n"
+        "[includeIf \"gitdir:{real}/\"]\n\tpath = {root}/inc\n"
     ));
     let a = collect(&host, &work, Want::Fetch);
     assert_eq!(
