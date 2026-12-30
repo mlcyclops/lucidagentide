@@ -73,15 +73,16 @@ a group in use that this program holds.
 ## The group `voice`
 
 Answered here when the table gives `voice` to this program: `/api/whisper/status`, `POST /api/whisper/install`,
-`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`. The group
-cannot move yet: the rest of it writes `lucid-gui.json`, a file of the group `settings`, or needs the stored keys, the
-sign-ins in `agent.db` and the CUI lockdown.
+`start`, `stop` and `remove`, with the answers of `desktop/dev.ts`, and the files under `~/.omp/whisper`.
+`/api/voice-settings` and `/api/voice/endpoints*` belong to the group `settings`, because they write `lucid-gui.json`.
 
-| Request | Why it stays with the TypeScript engine |
+The group cannot move yet, because of the server. The TypeScript engine starts a whisper-server for a lent
+`/api/transcribe` although it gave the group up (`whisperOnDemand` in `desktop/dev.ts`; `mustOwn` guards the download
+of a model there, not the start of the server), and `stop` here does not reach that server.
+
+| Request | Why the TypeScript engine answers it; the table lends it |
 |---|---|
-| `/api/voice-settings`, `POST /api/voice/endpoints/import`, `activate`, `remove` | They write the voice settings in `lucid-gui.json`. |
-| `/api/voice/endpoints` | It imports what the handoff folder holds into `lucid-gui.json`. |
-| `/api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
+| `GET /api/voices`, `POST /api/tts/speak`, `POST /api/transcribe` | Keys, sign-ins, the lockdown and its audit; Whistle runs its model in the engine. |
 
 What a start does not do here, and the TypeScript engine does:
 
