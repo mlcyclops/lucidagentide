@@ -78,6 +78,12 @@ tools:
   # enabled tool stays a top-level tool call, so each keeps its own approval rule, gate and ACP card.
   commands: false
 
+# omp can draw a running bash command as steps in its own terminal, and then sends the whole record of them with every
+# progress update. LUCID does not show it. A loop with 6000 rounds makes updates of 3.5 MB, the lane holder ends a
+# client with more than 8 MB waiting, and the session stopped with "the lane holder closed the connection".
+display:
+  shellVisualization: false
+
 # P-EGRESS.3 (ADR-0864): the security gate holds a call that names a web address until the user answered, and omp ends
 # a hook (as a block) after this time. Longer than a card stays open (5 minutes); the scanner has its own 5 seconds.
 extensionHandlers:
