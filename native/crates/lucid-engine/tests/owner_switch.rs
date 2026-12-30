@@ -91,6 +91,11 @@ const calls = {
 Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   const path = new URL(req.url).pathname;
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  // A record that takes its time.
+  if (path === "/internal/security/event" && existsSync(data + "/slow")) {
+    note("slow", "got");
+    await Bun.sleep(1500);
+  }
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
   // A lent request, which can take its time.
@@ -1881,7 +1886,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.restart_agent().await, Ok(()));
     assert_eq!(calls.current_session().await, Ok(None));
     assert_eq!(calls.reload_credentials().await, Ok(()));
-    assert_eq!(calls.record_block(&block).await, Ok("b1".to_owned()));
+    assert_eq!(calls.record_block(&block).await, Ok(()));
     let seen = lines(&done);
     assert_eq!(seen[..2], ["restart", "reload"]);
     let seen: Value = serde_json::from_str(&seen[2]).expect("JSON");
@@ -1918,6 +1923,35 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
     assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+}
+
+/// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of
+/// it.
+#[tokio::test]
+async fn a_change_of_owner_waits_for_a_record_on_its_way() {
+    let data = Folder::new();
+    let running = Running::start(&data, "{}").await;
+    running.up().await;
+    let seen = data.0.join("slow");
+    std::fs::write(&seen, "").expect("written");
+    let calls = running.calls(TOKEN);
+    let record = tokio::spawn(async move {
+        calls
+            .record_reachout(ReachoutKind::ReportFetch, FETCHED)
+            .await
+    });
+    soon("the record", async {
+        while lines(&seen).is_empty() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    running.wish(r#"{ "knowledge": "rust" }"#);
+    running.owned_by(Owner::Rust).await;
+    assert_eq!(record.await.expect("it ran"), Ok(()), "it was answered");
+    let done = lines(&data.0.join("calls"));
+    assert_eq!(done.len(), 1, "the engine wrote it down: {done:?}");
+    running.stop().await;
 }
 
 const FETCHED: &str = "report: git fetch host.invalid (ok)";

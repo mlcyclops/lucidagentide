@@ -349,22 +349,6 @@ async fn every_route_needs_the_ui_token_in_its_header() {
 }
 
 #[tokio::test]
-async fn a_block_record_that_did_not_reach_the_engine_is_sent_once_more() {
-    let place = Place::new();
-    let front = Front::start(&place).await;
-    let files = json!({ "files": [{ "name": "bad.md", "content": format!("x{HIDDEN}") }] });
-    // Not reached once, then twice: the second try is the last.
-    for (refused, recorded) in [(1, 1), (2, 1)] {
-        front.stand.refused.store(refused, Ordering::SeqCst);
-        let done = front.data("POST", "/api/skills/import", &files).await;
-        assert_eq!(done["results"][0]["blocked"], true, "{done}");
-        assert_eq!(front.stand.refused.load(Ordering::SeqCst), 0);
-        let blocks = front.stand.bodies("POST /internal/security/block");
-        assert_eq!(blocks.len(), recorded, "after {refused} refused");
-    }
-}
-
-#[tokio::test]
 async fn a_long_reason_is_cut_to_what_the_engine_takes() {
     let place = Place::new();
     let front = Front::start(&place).await;
@@ -860,6 +844,23 @@ async fn once_the_engine_has_come_up_a_refusal_stands_without_it() {
     assert_eq!(done["results"][0]["blocked"], true, "{done}");
     assert!(!place.ws.join(".omp/skills/bad").exists());
     assert_eq!(front.stand.asked(), Vec::<String>::new());
+
+    // The block was kept: it arrives once the engine is up again, and once only.
+    front.state.send_replace(front.up.clone());
+    soon("the block", async {
+        while front
+            .stand
+            .bodies("POST /internal/security/block")
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let blocks = front.stand.bodies("POST /internal/security/block");
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    assert_eq!(blocks[0]["tool"], "skill_import");
 }
 
 #[tokio::test]

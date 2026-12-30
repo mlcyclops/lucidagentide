@@ -246,6 +246,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut _whisper = None;
+    // And the log says what the TypeScript engine never got.
+    let mut _unsent = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
@@ -267,12 +269,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 told.main_token.clone(),
             );
             let incidents = incidents(&group, told.main_token.clone(), served, switch.guards());
-            let voice = Arc::new(Voice::new(voice::Config::new(
-                group.home.clone(),
-                &command.folder,
-                group.env.clone(),
-                told.main_token.clone(),
-            )));
+            let voice = voice_group(&group, &command.folder, &told.main_token);
             _whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
@@ -284,6 +281,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            _unsent = Some(ReportUnsent(calls.clone()));
             door = door.with_internal(calls).with_skills(skills);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
@@ -383,6 +381,15 @@ async fn watch_owners(file: PathBuf, want: watch::Sender<OwnerTable>) {
     want.closed().await;
 }
 
+/// Says in the log how many records were left, when dropped.
+struct ReportUnsent(InternalCalls);
+
+impl Drop for ReportUnsent {
+    fn drop(&mut self) {
+        self.0.report_unsent();
+    }
+}
+
 /// Ends the whisper-server of the group `voice` when dropped.
 struct StopWhisper(Arc<Voice>);
 
@@ -390,6 +397,17 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// The group `voice`, for the engine installed in `folder`.
+fn voice_group(group: &Config, folder: &Path, ui_token: &str) -> Arc<Voice> {
+    let config = voice::Config::new(
+        group.home.clone(),
+        folder,
+        group.env.clone(),
+        ui_token.to_owned(),
+    );
+    Arc::new(Voice::new(config))
 }
 
 /// The group `skills`, for the engine installed in `folder`.

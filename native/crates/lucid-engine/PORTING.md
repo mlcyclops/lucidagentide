@@ -117,8 +117,8 @@ TypeScript engine:
 |---|---|
 | The skills omp would load | `/internal/skills/discover`; the list is empty |
 | The names in use, hidden skills included, for a draft | `/internal/skills/discover` with `names`; the draft is refused |
-| A refusal, for the Security panel | `/internal/security/block`, once more when it did not reach the engine, with `reason` and `findings` cut to 4,000 characters; one request waits 30 s for all its records; the refusal stands and the log names the tool only |
-| What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; logged |
+| A refusal, for the Security panel | `/internal/security/block`, with `reason` and `findings` cut to 4,000 characters; one that did not reach the engine is kept and sent once an engine is up (`docs/parity/internal-calls.md`, "Once"); one request waits 30 s for all its records; the refusal stands and the log names the tool only |
+| What became of a drafted command | `/internal/command/event`, with the reason cut to 300 characters; kept in the same way; logged |
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; no answer counts as a running turn |
 
