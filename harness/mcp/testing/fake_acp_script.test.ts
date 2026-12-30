@@ -276,6 +276,13 @@ describe("shipped fleet demo scripts", () => {
       expect(report?.attention).toHaveLength(1);
       expect(report?.diagrams).toHaveLength(1);
     },
+    // P-CHATLINK.1: the links demo_p_chatlink_1.mjs clicks: files of the workspace, one gone, one outside, one on the web.
+    "file-links": (text) => {
+      const targets = [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]!);
+      expect(targets.filter((t) => /^https:/.test(t))).toHaveLength(1);
+      expect(targets).toContain("src/server.ts#L3");
+      expect(targets).toContain("../outside.md");
+    },
     // P-GITAI.1: Draft with AI's commit message (desktop/git_ai.ts cleanDraft reads it): a short subject, a body
     "commit-draft": (text) => {
       const msg = cleanDraft(text);

@@ -8,8 +8,8 @@
 
 ### The AI coding agent leadership can actually approve.
 
-A desktop AI coding agent with a security gate that cannot fail open, live AI spend tracking,<br/>
-and proof of which model wrote every line. It works with the models your teams already pay for.
+Build with the AI models you already use. Set approval rules, track costs,<br/>
+and see which model wrote each line of code.
 
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest"><img src="https://img.shields.io/github/v/release/mlcyclops/lucidagentide?sort=semver&display_name=tag&label=stable&color=2ea44f&style=flat-square&cacheSeconds=3600" alt="Latest stable release" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/mlcyclops/lucidagentide/codeql.yml?branch=master&label=CodeQL&logo=github&logoColor=white&style=flat-square" alt="CodeQL" /></a>
@@ -18,14 +18,7 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.5">v2.8.2-beta.5</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.5/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.5/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.5">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.5">Linux x64 / arm64</a><br/>
-<sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
-
-<b>Download v2.8.1, the current stable release</b><br/>
+<b>Download LUCID for free</b><br/>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe"><img src="https://img.shields.io/badge/Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Apple Silicon" /></a>
 <a href="https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg"><img src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS Intel" /></a>
@@ -34,13 +27,20 @@ and proof of which model wrote every line. It works with the models your teams a
 <a href="https://lucid-agents.com"><b>Website</b></a> ·
 <a href="https://docs.lucid-agents.com"><b>Docs</b></a> ·
 <a href="https://store.lucid-agents.com"><b>Store</b></a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1"><b>Release notes</b></a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.4"><b>Release notes</b></a> ·
 <a href="docs/guides/README.md"><b>Guides</b></a> ·
 <a href="docs/SUPPORT.md"><b>Support</b></a>
 
 </div>
 
 ---
+
+## New in v2.8.4
+
+**v2.8.4 is the current stable release.** [All downloads and release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.4)
+
+- **Keep working after approving a website.** Browser approval cards show the actual URL, and screenshots of an open tab in Agent mode no longer ask you to approve a website again.
+- **Fit Main beside another app.** LUCID now shrinks to 384 × 340, with tighter side gutters below 420px. Sessions and Inspector still slide out from the title bar when you need them.
 
 ## Why leadership says yes
 
@@ -104,9 +104,12 @@ Sign in with the subscriptions you already have or bring an API key. Keys stay i
 <br/><sub><b>Spend per model</b> · <b>A first view for each role</b> · <b>Your agent on your phone</b> · <b>Memory with a trust label on every fact</b></sub>
 </div>
 
+<details>
+<summary><b>Earlier releases and feature tours</b></summary>
+
 ## New in v2.8.1
 
-**v2.8.1 is the current stable release.** [Release notes and every download](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1). It brings everything from the seven 2.7.2 test builds (betas) to everyone, plus two fixes. If you already run LUCID, it updates itself; on a Mac, run `brew upgrade --cask lucidagentide`.
+[Release notes and downloads](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.1). This release brought together the seven 2.7.2 test builds and two fixes.
 
 **The short version.** LUCID can now draw pictures of how your code works, sign in with the Google AI plan you already pay for, and let you walk through everything it has learned as a small world you can explore. Installers are smaller, and seventy Agent Worlds are now in the store. Every screenshot below is a capture of the real application.
 
@@ -288,6 +291,8 @@ Visualize draws your AI agents as characters and their work as streams of light.
 
 Also in 2.6: a Windows sandbox that names exactly what it needs, a Fleet button that always brings your agents back, and a notice when a sign-in expires. [2.6.1 release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.6.1).
 
+</details>
+
 ## Built for every seat at the table
 
 | | You get | Guide |
@@ -303,7 +308,7 @@ Also in 2.6: a Windows sandbox that names exactly what it needs, a Fleet button 
 | :-- | :-- | :-- |
 | **Windows** | [Installer](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe) · [Portable](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-portable.exe) | Built in. Installers are signed by TECHLEAD 187 LLC. |
 | **macOS** | [Apple Silicon](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg) · [Intel](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg) | Homebrew, below |
-| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb and .rpm](https://github.com/mlcyclops/lucidagentide/releases/latest) | Install the new file over the old one |
+| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.4/lucidagentide-desktop_2.8.4_amd64.deb) · [.rpm](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.4/lucidagentide-desktop-2.8.4.x86_64.rpm) | Install the new file over the old one |
 
 Nothing else to install: every build bundles what it needs and works offline. On macOS, Homebrew installs and updates LUCID with no security prompt:
 

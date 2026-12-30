@@ -1154,6 +1154,48 @@ button{font-family:inherit}
 .win-ctrls button.close:hover{background:var(--red);color:var(--on-fill);
   box-shadow:0 1px 6px -1px rgb(var(--red-rgb) / .6)}
 
+/* P-COMPOSER.COMPACT: only the main canvas changes. The same rails become click-to-open drawers.
+   The composer keeps the first grid track; optional side views keep the second. */
+#app-inner.compact-main>.body{position:relative;grid-template-columns:minmax(0,1fr) auto;overflow:clip;
+  --compact-sidebar-width:min(var(--sidebar-w,236px),300px,calc(100% - 104px))}
+#app-inner.compact-main>.body>.center{grid-area:1/1;--main-composer-gutter:8px}
+#app-inner.compact-main :is(#activityRail,#sidebar,#inspector){position:absolute;inset-block:0;z-index:94;
+  pointer-events:none;transition:transform var(--t-slow) var(--ease-out)}
+#app-inner.compact-main #activityRail{left:0;opacity:1;transform:translateX(-100%)}
+#app-inner.compact-main #sidebar{left:54px;width:var(--compact-sidebar-width);opacity:1;border-right:1px solid var(--line-soft);
+  transform:translateX(calc(-100% - 54px));box-shadow:var(--shadow-md)}
+#app-inner.compact-main #inspector{right:0;width:min(var(--inspector-w,440px),380px,calc(100% - 50px));min-width:0;max-width:none;
+  transform:translateX(100%);opacity:1;align-items:stretch;padding:0;gap:0;overflow:hidden;
+  border:0;border-left:1px solid var(--line-soft);box-shadow:var(--shadow-md)}
+#app-inner.compact-main :is(#sidebar,#inspector)>.resizer{display:none}
+#app-inner.compact-main.compact-left-open :is(#activityRail,#sidebar),#app-inner.compact-main.compact-right-open #inspector{
+  pointer-events:auto;transform:none}
+#app-inner.compact-main .insp-tabs{gap:7px}
+#app-inner.compact-main .insp-tab{min-width:0;white-space:nowrap}
+.compact-rail-icon,.compact-rail-label{display:inline-flex}
+#compactRight .compact-rail-icon{scale:-1 1}
+.titlebar .compact-rail-toggle[aria-expanded=true]{border-color:var(--accent);color:var(--accent-2)}
+@media (max-width:700px){
+  #app-inner.compact-main .titlebar{padding-inline:8px 4px;gap:7px}
+  #app-inner.compact-main .titlebar .tb-chip{padding-inline:6px}
+  #app-inner.compact-main .titlebar #tbRepo{min-width:0;max-width:none;flex:none}
+  #app-inner.compact-main .titlebar #tbRepo>span,#app-inner.compact-main .titlebar :is(#tbAskLucid,#tbStage,#tbMore)>span:not(.ic),
+  #app-inner.compact-main .titlebar #tbMore>.ic:last-child,.compact-rail-label,#app-inner.compact-main .brand .pi{display:none}
+  #app-inner.compact-main .win-ctrls{margin-left:0}
+  #app-inner.compact-main .win-ctrls button{width:24px}
+  #app-inner.compact-main .win-ctrls button.close{margin-left:7px}
+  #app-inner.compact-main .statusbar{gap:6px;padding-inline:8px;overflow:hidden}
+  #app-inner.compact-main .statusbar :is(.right,.seg-mid){gap:6px}
+}
+/* At laptop split widths, give the thread and composer the same narrow gutter. */
+@media (width < 420px){
+  #app-inner.compact-main>.body>.center{--main-composer-gutter:6px}
+  #app-inner.compact-main>.body>.center>.chat>.thread{max-width:none;padding-inline:var(--main-composer-gutter)}
+}
+@media (prefers-reduced-motion:reduce){
+  #app-inner.compact-main :is(#activityRail,#sidebar,#inspector){transition:none}
+}
+
 /* The single implicit row defaults to `auto` (content-sized), so a tall column (the chat + its composer,
    or a full rail) overflowed the viewport and CLIPPED the prompt bar / mic when the window was shrunk
    vertically. `minmax(0,1fr)` pins the row to the available height and lets columns shrink below content,
@@ -1886,7 +1928,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .reportlink a{color:var(--accent-2);font-weight:500;text-decoration:none;cursor:pointer}
 .reportlink a:hover{text-decoration:underline}
 
-.composer-wrap{padding:10px 26px 18px}
+.composer-wrap{padding:10px var(--main-composer-gutter,12px) 18px}
 /* The ninja's hit target: an invisible button tracking only his visible pixels ABOVE the prompt, so
    he can be hovered, clicked and tabbed to without ever covering the input or its buttons. */
 .composer-mascot-hit{position:absolute;z-index:4;padding:0;border:0;background:transparent;cursor:pointer}
@@ -2355,6 +2397,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .goal-auto.on .ga-toggle{background:color-mix(in srgb,var(--green) 30%,transparent);border-color:color-mix(in srgb,var(--green) 50%,var(--line))}
 .goal-auto.on .ga-toggle::after{transform:translateX(13px);background:var(--green)}
 .ga-run,.ga-del{flex:none;width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--line);border-radius:7px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;transition:background var(--t),color var(--t),border-color var(--t)}
+.ga-auto{flex:none;height:26px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg-1);color:var(--txt-3);font-size:11px;white-space:nowrap;cursor:pointer}
+.ga-auto:hover{color:var(--txt);border-color:var(--txt-4)}
+.ga-auto[aria-pressed="true"]{color:var(--amber-txt);border-color:color-mix(in srgb,var(--amber) 50%,var(--line));background:color-mix(in srgb,var(--amber) 10%,var(--bg-1))}
+.goal-auto-check{margin-top:10px}
 .ga-run:hover{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .ga-del:hover{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
 .goal-loop{display:flex;flex-direction:column;gap:10px}
@@ -2653,7 +2699,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    to fit up to this, then the textarea scrolls internally so long prompts stay readable. */
 /* padding-left here is the small gap to the LEFT of the cursor/text (not the box frame); the box's
    own inset is .composer's padding. */
-.composer textarea{flex:1;background:transparent;border:0;resize:none;color:var(--txt);
+.composer textarea{flex:1;min-width:0;background:transparent;border:0;resize:none;color:var(--txt);
   font-family:inherit;font-size:15px;line-height:1.5;padding:7px 0 7px 4px;max-height:82px;outline:none;user-select:text;
   scrollbar-width:thin;caret-color:var(--accent-2)}
 .composer textarea::placeholder{color:var(--txt-4);transition:color var(--t) var(--ease);
@@ -2698,9 +2744,14 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 /* On a really short window, shrink the composer's footprint so a buffer of the thread (~3 lines) stays
    visible above it — the keyboard hint is informational, and the padding + tools can tighten up. */
 @media (max-height:560px){
-  .composer-wrap{padding:6px 26px 9px}
+  .composer-wrap{padding-block:6px 9px}
   .composer-hint{display:none}
   .composer-tools{margin-top:6px}
+}
+
+@media (max-height:400px){
+  #app-inner.compact-main .chat-hint{padding:8px 12px;gap:4px}
+  #app-inner.compact-main .chat-hint .bs{display:none}
 }
 
 /* ── P-FLEET.L8: the composer is driving a FLEET LANE ─────────────────────────────────────────────── */
@@ -3125,6 +3176,25 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .seg button:hover{color:var(--txt-2)}
 .seg button.on{background:var(--bg-4);color:var(--txt);box-shadow:0 1px 0 rgb(var(--sh-rgb) / .3)}
 .seg button.on.acc{color:var(--accent-2)}
+/* P-AUTO.FULL2: Agent's two kinds, under the mode row (in the flow, so the scrolling popover never clips them) */
+.seg button[data-agent-kinds]{display:flex;align-items:center;justify-content:center;gap:4px;flex:1.4;white-space:nowrap}
+.seg button[data-agent-kinds] .ic{flex:none;transition:transform var(--t)}
+.seg button[data-agent-kinds][aria-expanded=true] .ic{transform:rotate(90deg)}
+.mode-kinds{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.mode-kinds[hidden]{display:none}
+.mode-kinds button{display:flex;align-items:flex-start;gap:9px;width:100%;text-align:left;background:var(--bg-2);border:1px solid var(--line);
+  border-radius:8px;padding:9px 10px;color:var(--txt-2);font:inherit;font-size:13px;cursor:pointer;transition:border-color var(--t),color var(--t)}
+.mode-kinds button:hover:not(:disabled){border-color:var(--line-strong);color:var(--txt)}
+.mode-kinds button[aria-checked=true]{border-color:var(--accent-2);color:var(--txt)}
+.mode-kinds button:focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}
+.mode-kinds button:disabled{opacity:.55;cursor:default}
+.mode-kind-ic{flex:none;line-height:1.4}
+.mode-kinds [data-val=auto] .mode-kind-ic{color:var(--amber-txt)}
+.mode-kind-tx{min-width:0}
+.mode-kind-tx b,.mode-kind-tx small{display:block}
+.mode-kind-tx b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mode-kind-tx small{margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--txt-3)}
+.model-badge .mb-auto{display:inline-flex;flex:none;color:var(--amber-txt)}
 
 /* ───────────────────────── toast / popover ───────────────────────── */
 /* P-OVERLAP.1 (#675): LAYER 310, above every modal scrim (.modal-ov 200 with the Provider Hub, Settings 97/98, Ask
@@ -3770,16 +3840,16 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
    `display:none` REMOVES an item from grid placement, so every later panel re-slots leftward (the
    center collapses into an `auto` track, Settings lands mid-screen, the 1fr track sits empty). The
    rails must therefore COLLAPSE IN PLACE (width 0, still placed), never leave the grid. */
-#app-inner.immersive .rail{width:0;min-width:0;padding:0;border:0;opacity:0;pointer-events:none;overflow:hidden;
+#app-inner.immersive:not(.compact-main) .rail{width:0;min-width:0;padding:0;border:0;opacity:0;pointer-events:none;overflow:hidden;
   transition:width var(--t) var(--ease),opacity var(--t) var(--ease),padding var(--t) var(--ease)}
 /* Hover-peek (user call, 2026-08-01): the mouse near the left edge slides the rail back in as a push
    drawer (still a grid item - never out of flow, see the hazard note above); moving away tucks it. */
-#app-inner.immersive.rail-peek .rail{width:54px;min-width:54px;opacity:1;pointer-events:auto;padding:10px 0;border-right:1px solid var(--line-soft)}
+#app-inner.immersive.rail-peek:not(.compact-main) .rail{width:54px;min-width:54px;opacity:1;pointer-events:auto;padding:10px 0;border-right:1px solid var(--line-soft)}
 /* The sessions sidebar rides the same peek: while the rail is out, the hamburger can open it and it
    pushes in at its normal width (its own .collapsed rule still zeroes it when the user closed it).
    Without this the width:0!important below held the chat list shut on the stage, so every session
    looked missing (live-bug 2026-09-24). The inspector never peeks. */
-#app-inner.immersive:not(.rail-peek) .sidebar,#app-inner.immersive .inspector{width:0!important;min-width:0;opacity:0;border:0;box-shadow:none;pointer-events:none;overflow:hidden}
+#app-inner.immersive:not(.rail-peek,.compact-main) .sidebar,#app-inner.immersive:not(.compact-main) .inspector{width:0!important;min-width:0;opacity:0;border:0;box-shadow:none;pointer-events:none;overflow:hidden}
 /* --arcade-h is the live height of the open arcade (app.ts syncArcadeGap). The stage covers <main>,
    and the game mounts inside that same main BELOW the composer, so without this the big ninja is
    painted straight over the playfield. Lift the stage floor instead of moving the game. */
@@ -4949,6 +5019,12 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .kg-unlock-hint.err{color:var(--red)}
 .kg-unlock-note{font-size:11px;color:var(--txt-4);max-width:320px;opacity:.85}
 
+.modal.chat-media{margin:auto;width:min(960px,92vw);padding:16px}
+.chat-media::backdrop{background:rgb(var(--scrim-rgb) / .7)}
+.chat-media header{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.chat-media .modal-title{flex:1;min-width:0;margin:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-media :is(video,audio){display:block;width:100%;max-height:72vh;border-radius:8px}
+
 /* first-open modal (e.g. corporate-email attribution prompt) */
 .modal-ov{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:rgb(var(--scrim-rgb) / .6);
   backdrop-filter:blur(3px);animation:fade var(--t) var(--ease)}
@@ -5320,6 +5396,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .set-note.warn{border-color:color-mix(in srgb,var(--amber) 40%,var(--line-soft));background:color-mix(in srgb,var(--amber-dim) 50%,var(--bg-2))}
 .set-note.warn>.ic:first-child{color:var(--amber)}
 .set-note.warn>span{display:block}
+.set-note.warn code{overflow-wrap:anywhere} /* a file path may be wider than the card */
 .judge-ban{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:8px;align-items:center;margin-top:6px}
 .judge-ban code{white-space:nowrap}
 .judge-ban .abadge{white-space:nowrap}
@@ -9118,6 +9195,12 @@ html.ask-b #settings{bottom:var(--ask-b,0px)}
 html.ask-r #settings[data-layout="panel"]{width:min(560px,calc(100vw - var(--ask-r,0px)))}
 html.ask-r #settings[data-layout="window"]{width:min(1100px,calc(94vw - var(--ask-r,0px)))}
 html.ask-b #settings[data-layout="window"]{height:min(760px,calc(100vh - 64px - var(--ask-b,0px)))}
+/* P-ASKLUCID.EDGE2: so do the dialogs (#891): a docked Ask Lucid sat on their buttons. Their widths are in vw, so the card
+   is held to the room that is left. The boot and About films (.about-ov, 300) lie above him and keep the window. */
+html.ask-r :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov){right:var(--ask-r,0px);grid-template-columns:minmax(0,1fr)}
+html.ask-b :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov){bottom:var(--ask-b,0px);grid-template-rows:minmax(0,1fr)}
+html.ask-r :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov)>*{max-width:calc(100% - 24px)}
+html.ask-b :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov)>*{max-height:calc(100% - 24px);overflow:auto}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 

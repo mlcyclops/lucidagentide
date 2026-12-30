@@ -28,11 +28,13 @@
 // `ctx.loop` is true (inside a goal loop). The per-entry `callBudget` is a per-loop cap the loop RUNNER
 // enforces (it needs mutable per-loop counters), not this pure matcher - see acp_backend.ts.
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { errCode, writeAtomic } from "./atomic_file.ts";
+import type { ManagedEgressPolicy } from "./managed_config.ts";
 
-const FILE = join(homedir(), ".omp", "lucid-whitelist.json");
+export const WHITELIST_FILE = join(homedir(), ".omp", "lucid-whitelist.json");
 
 /** Bump only via a migration-aware load (never edit an entry shape in place). */
 export const WHITELIST_SCHEMA_VERSION = 1;
@@ -86,6 +88,9 @@ export interface WhitelistStore {
   version: number;
   entries: WhitelistEntry[];
   posture: EgressPosture;
+  /** The file is present but could not be read: every host asks. Set on load and kept by the store edits, so the
+   *  next save keeps a copy of the old text; never written to the file. */
+  unreadable?: boolean;
 }
 
 /** Context for a verdict (the current project / whether we're inside a goal loop). Reserved for the
@@ -97,21 +102,75 @@ export interface WhitelistContext {
 
 export const emptyStore = (): WhitelistStore => ({ version: WHITELIST_SCHEMA_VERSION, entries: [], posture: { ...DEFAULT_POSTURE } });
 
-// ── host / ip primitives (self-contained; egress_policy has its own extractHost) ─────────────────────
+// ── host / ip primitives (the one host function: egress_policy.ts, the proxy and the list checks use it) ──
 
-/** Lowercase host of a URL or a bare host, port stripped; null if nothing host-like. */
+/** An authority (user info, host and port) longer than this has no host. */
+export const MAX_AUTHORITY = 1024;
+
+/** P-POLICY.4 (ADR-0843): the host of a web target, or null when it has none (such a target always asks).
+ *  The URL parser decides: the target as given, or with `https://` in front when it has no scheme. The host
+ *  comes back lowercased, without port, user info, brackets or trailing dots; IPv4 numbers become dotted
+ *  quads. Only http, https, ws and wss targets have a host; a local path or a target with a backslash (clients
+ *  read that one differently) has none. The input can come from a contained process: every step is linear. */
 export function normalizeHost(target: string): string | null {
-  if (!target) return null;
-  const t = target.trim();
-  try {
-    const h = new URL(t).hostname.toLowerCase();
-    return stripBrackets(h) || null;
-  } catch {
-    const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^/:\s]+)/i.exec(t);
-    return m ? stripBrackets(m[1]!.toLowerCase()) : null;
-  }
+  const t = (target ?? "").replace(/[\t\n\r]/g, "").trim(); // the parser drops tabs and line breaks too
+  if (!t || /^[~/]/.test(t) || t.includes("\\")) return null;
+  const head = t.split(/[/?#]/, 1)[0]!;
+  const authority = t.replace(/^[a-z][a-z0-9+.-]*:\/+/i, "").split(/[/?#]/, 1)[0]!;
+  if (Math.max(head.length, authority.length) > MAX_AUTHORITY) return null;
+  if (/^[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*$/i.test(t)) return parsedHost(`https://[${t}]`); // bare IPv6
+  // `localhost:3000` and `example.com:8443` are a host and a port; any other `name:` is a scheme.
+  const colon = head.indexOf(":");
+  const name = head.slice(0, colon);
+  const bare = colon < 0 || head.startsWith("[") || ((name.includes(".") || name.toLowerCase() === "localhost") && /^\d*$/.test(head.slice(colon + 1)));
+  if (bare) return parsedHost(`https://${t}`);
+  return /^[a-z][a-z0-9+.-]*:/i.test(t) ? parsedHost(t) : null;
 }
-const stripBrackets = (h: string): string => h.replace(/^\[/, "").replace(/\]$/, "");
+
+function parsedHost(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (!/^(?:https?|wss?):$/.test(u.protocol)) return null;
+    const h = u.hostname.replace(/^\[|\]$/g, "");
+    let end = h.length;
+    while (h[end - 1] === ".") end--;
+    if (!end) return null;
+    return end === h.length ? h : parsedHost(`https://${h.slice(0, end)}`); // a number left without its dots is an address
+  } catch { return null; }
+}
+
+/** The IPv4 address a host stands for: itself, or the one inside ::ffff:0:0/96 or 64:ff9b::/96 (NAT64); else null. */
+export function ipv4Of(host: string): string | null {
+  if (isIpv4(host)) return host;
+  const g = ipv6Groups(host);
+  if (!g) return null;
+  const mapped = g[5] === 0xffff && g.slice(0, 5).every((x) => x === 0);
+  const nat64 = g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0);
+  return mapped || nat64 ? [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255].join(".") : null;
+}
+
+/** The eight groups of an IPv6 host as normalizeHost spells it; null for any other host. */
+export function ipv6Groups(host: string): number[] | null {
+  if (!host.includes(":")) return null;
+  const [left = "", right = ""] = host.split("::");
+  const l = left ? left.split(":") : [];
+  const r = right ? right.split(":") : [];
+  return [...l, ...Array<string>(Math.max(0, 8 - l.length - r.length)).fill("0"), ...r].map((x) => parseInt(x, 16));
+}
+
+// Addresses and names that serve a cloud machine's own credentials, as the vendors document them.
+const METADATA_HOSTS = new Set([
+  "169.254.169.254", "fd00:ec2::254", // AWS EC2; the IPv4 address also Google, Azure and Oracle
+  "169.254.170.2", "169.254.170.23", "fd00:ec2::23", // AWS ECS tasks, EKS pods
+  "metadata.google.internal", "metadata.goog", "fd20:ce::254", // Google
+  "fd00:c1::a9fe:a9fe", // Oracle
+  "100.100.100.200", // Alibaba
+]);
+
+/** A cloud metadata service: only an exact entry of the user allows it. */
+export function isMetadataHost(host: string): boolean {
+  return METADATA_HOSTS.has(ipv4Of(host) ?? host);
+}
 
 /** True for a dotted-quad IPv4 literal (each octet 0-255). */
 export function isIpv4(host: string): boolean {
@@ -132,36 +191,103 @@ export function ipv4ToInt(ip: string): number | null {
   return n >>> 0;
 }
 
-/** Does `host` fall inside a single IP or an IPv4 CIDR (`10.0.0.0/8`)? Pure, IPv4-only for now. */
+/** Is `host` a single IP, or inside an IPv4 CIDR (`10.0.0.0/8`)? An IPv6 host that carries an IPv4 address
+ *  counts as that address. Pure; CIDR blocks are IPv4-only. */
 export function matchIp(pattern: string, host: string): boolean {
-  const hostInt = ipv4ToInt(host);
-  if (hostInt === null) return false;
+  const v4 = ipv4Of(host);
   const p = pattern.trim();
   const slash = p.indexOf("/");
   if (slash < 0) {
-    const patInt = ipv4ToInt(p);
-    return patInt !== null && patInt === hostInt;
+    const one = normalizeHost(p);
+    if (!one) return false;
+    return v4 ? ipv4Of(one) === v4 : host.includes(":") && one === host;
   }
+  const hostInt = v4 ? ipv4ToInt(v4) : null;
   const base = ipv4ToInt(p.slice(0, slash));
-  const bitsRaw = Number(p.slice(slash + 1));
-  if (base === null || !Number.isInteger(bitsRaw) || bitsRaw < 0 || bitsRaw > 32) return false;
-  if (bitsRaw === 0) return true; // /0 = everything
-  const mask = (0xffffffff << (32 - bitsRaw)) >>> 0;
+  const bits = p.slice(slash + 1);
+  if (hostInt === null || base === null || !/^\d{1,2}$/.test(bits) || Number(bits) > 32) return false;
+  if (Number(bits) === 0) return true; // /0 = everything
+  const mask = (0xffffffff << (32 - Number(bits))) >>> 0;
   return (base & mask) === (hostInt & mask);
+}
+
+/** One entry of a host list: a host (`sub`: written `*.name`, so it covers subdomains) or an IPv4 CIDR block. */
+export interface HostEntry { host: string; sub: boolean; cidr?: string }
+
+/** Read a host-list entry with the host function: a leading `*.` or `.`, a port and a scheme are accepted.
+ *  Null when it cannot be read. Pure. */
+export function parseHostEntry(raw: unknown): HostEntry | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  const sub = text.startsWith("*.");
+  const t = text.replace(/^\*?\./, "");
+  if (!t || /^[~\\/]/.test(t)) return null;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(t);
+  const slash = t.indexOf("/");
+  if (!hasScheme && slash > 0) {
+    const base = normalizeHost(t.slice(0, slash));
+    if (base && (isIpv4(base) || base.includes(":"))) { // an address with a slash is a block, not a path
+      return !sub && matchIp(t, base) ? { host: "", sub: false, cidr: t } : null;
+    }
+  }
+  const host = normalizeHost(t) ?? (hasScheme ? null : normalizeHost(`https://${t}`)); // `build01:443`
+  if (!host || !(host.includes(":") || /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/.test(host))) return null;
+  return { host, sub };
+}
+
+/** Does the entry cover this (normalized) host? `subdomains` is for the deny and always-ask lists, where
+ *  every entry covers its subdomains. Pure. */
+export function entryCovers(e: HostEntry, host: string, subdomains: boolean): boolean {
+  if (e.cidr) return matchIp(e.cidr, host);
+  if (host === e.host) return true;
+  const v4 = ipv4Of(host);
+  if (v4 !== null && v4 === ipv4Of(e.host)) return true;
+  return (e.sub || subdomains) && host.endsWith(`.${e.host}`);
+}
+
+/** May this allow entry open this host? A metadata host needs an entry for exactly that host. Pure. */
+export function entryAllows(e: HostEntry, host: string): boolean {
+  return entryCovers(e, host, false) && !(isMetadataHost(host) && (e.sub || e.cidr));
 }
 
 /** Does `host` match a domain pattern? `*.example.com` matches example.com and any subdomain; an exact
  *  pattern matches only itself. Case-insensitive; a leading dot is tolerated. */
 export function matchDomain(pattern: string, host: string): boolean {
-  const pat = pattern.trim().toLowerCase().replace(/^\./, "");
-  const h = host.trim().toLowerCase();
-  if (!pat || !h) return false;
-  if (pat.startsWith("*.")) {
-    const suffix = pat.slice(2);
-    if (!suffix) return false;
-    return h === suffix || h.endsWith("." + suffix);
+  const e = parseHostEntry(pattern);
+  return !!e && !e.cidr && entryAllows(e, host);
+}
+
+/** A managed host list, read whole: blank entries are skipped; null when the list or any entry cannot be read. */
+function managedList(list: unknown): HostEntry[] | null {
+  if (list == null) return [];
+  if (!Array.isArray(list)) return null;
+  const out: HostEntry[] = [];
+  for (const raw of list) {
+    if (typeof raw === "string" && !raw.trim()) continue;
+    const e = parseHostEntry(raw);
+    if (!e) return null;
+    out.push(e);
   }
-  return h === pat;
+  return out;
+}
+
+/** True when the managed allow or deny list cannot be read: a policy like that makes every host ask. */
+export function managedListsUnreadable(managed: ManagedEgressPolicy | null | undefined): boolean {
+  return !managedList(managed?.deniedHosts) || !managedList(managed?.allowedHosts);
+}
+
+/** The one check of a target against the managed host lists (websites, plugin downloads, image edits). Null
+ *  when they do not stand in the way. A denied entry covers its subdomains; an allowed entry is exact unless
+ *  written `*.name`. Pure. */
+export function managedHostProblem(managed: Pick<ManagedEgressPolicy, "allowedHosts" | "deniedHosts"> | null | undefined, target: string): "unreadable" | "denied" | "not-listed" | null {
+  const denied = managedList(managed?.deniedHosts);
+  const allowed = managedList(managed?.allowedHosts);
+  if (!denied || !allowed) return "unreadable";
+  if (!denied.length && !allowed.length) return null;
+  const host = normalizeHost(target);
+  if (!host) return "not-listed";
+  if (denied.some((e) => entryCovers(e, host, true))) return "denied";
+  return allowed.length && !allowed.some((e) => entryCovers(e, host, false)) ? "not-listed" : null;
 }
 
 // ── verdict (the load-bearing, fail-closed grant) ───────────────────────────────────────────────────
@@ -189,8 +315,7 @@ export function whitelistMatch(store: WhitelistStore | null | undefined, target:
       if (e.scope === "project") { if (!proj || !e.project || normProject(e.project) !== proj) continue; }
       else if (e.scope === "loop") { if (!ctx.loop) continue; }
       // else "always": no scope constraint.
-      const ok = e.kind === "ip" ? matchIp(e.pattern, host) : matchDomain(e.pattern, host);
-      if (ok) return e;
+      if (e.kind !== "ip" ? matchDomain(e.pattern, host) : matchIp(e.pattern, host) && !(isMetadataHost(host) && e.pattern.includes("/"))) return e;
     } catch { /* fail-closed: a bad entry never grants access */ }
   }
   return null;
@@ -237,7 +362,12 @@ export function sanitizePosture(raw: unknown): EgressPosture {
 
 /** Pure: set the posture, preserving entries. */
 export function setPosture(store: WhitelistStore, posture: Partial<EgressPosture>): WhitelistStore {
-  return { version: WHITELIST_SCHEMA_VERSION, entries: [...(store.entries ?? [])], posture: sanitizePosture({ ...store.posture, ...posture }) };
+  return edited(store, [...(store.entries ?? [])], { ...store.posture, ...posture });
+}
+
+/** The store after an edit. The `unreadable` mark stays for the save. */
+function edited(store: WhitelistStore, entries: WhitelistEntry[], posture: unknown = store.posture): WhitelistStore {
+  return { version: WHITELIST_SCHEMA_VERSION, entries, posture: sanitizePosture(posture), ...(store.unreadable && { unreadable: true }) };
 }
 
 function sanitizeEntry(e: unknown): WhitelistEntry | null {
@@ -272,30 +402,69 @@ function sanitizeAuth(a: unknown): AuthRef | null {
 
 /** Add or replace an entry by id. Pure - returns a NEW store, never mutates; preserves the posture. */
 export function upsertEntry(store: WhitelistStore, entry: WhitelistEntry): WhitelistStore {
-  const posture = sanitizePosture(store.posture);
   const clean = sanitizeEntry(entry);
-  if (!clean) return { version: WHITELIST_SCHEMA_VERSION, entries: [...(store.entries ?? [])], posture };
-  const rest = (store.entries ?? []).filter((e) => e.id !== clean.id);
-  return { version: WHITELIST_SCHEMA_VERSION, entries: [...rest, clean], posture };
+  if (!clean) return edited(store, [...(store.entries ?? [])]);
+  return edited(store, [...(store.entries ?? []).filter((e) => e.id !== clean.id), clean]);
 }
 
 /** Remove an entry by id. Pure; preserves the posture. */
 export function removeEntry(store: WhitelistStore, id: string): WhitelistStore {
-  return { version: WHITELIST_SCHEMA_VERSION, entries: (store.entries ?? []).filter((e) => e.id !== id), posture: sanitizePosture(store.posture) };
+  return edited(store, (store.entries ?? []).filter((e) => e.id !== id));
 }
 
 // ── thin persistence (machine-level, like egress_policy / settings) ──────────────────────────────────
 
-export function loadWhitelist(): WhitelistStore {
+/** The object in a store file: undefined when the file is missing, null when it is present but cannot be read. */
+export function readStoreFile(path: string): Record<string, unknown> | null | undefined {
   try {
-    if (!existsSync(FILE)) return emptyStore();
-    return sanitizeStore(JSON.parse(readFileSync(FILE, "utf8")));
-  } catch { return emptyStore(); }
+    const v: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch (e) {
+    if (errCode(e) !== "ENOENT") return null;
+    try { lstatSync(path); return null; } catch { return undefined; } // a link to nowhere is present
+  }
 }
 
+/** Where a store file is written: the file itself, or what it links to, so a link stays a link. A link to a missing
+ *  file gives that file's path. Throws when the folder of a link's target cannot be found. The system finds each
+ *  folder (`native`): `..` after a linked folder is the parent of the folder it links to. */
+function storeTarget(path: string): string {
+  try { return realpathSync.native(path); } catch (e) { if (errCode(e) !== "ENOENT") throw e; }
+  let link: string;
+  try { link = readlinkSync(path); } catch { return path; } // no file yet
+  const folder = isAbsolute(link) ? dirname(link) : `${realpathSync.native(dirname(path))}/${dirname(link)}`;
+  return storeTarget(join(realpathSync.native(folder), basename(link)));
+}
+
+/** Replace a store file whole (atomic, user-only). When the store was loaded as `unreadable`, or the file cannot be
+ *  read now, its old text is first copied beside it as `<name>.<time>.bad`; when that copy fails, the file stays as
+ *  it is. `note` ends the log line of such a write. Throws on failure. */
+export function writeStoreFile(path: string, store: { unreadable?: boolean }, note = ""): void {
+  const { unreadable, ...value } = store;
+  const target = storeTarget(path);
+  let kept = "";
+  if (unreadable || readStoreFile(path) === null) {
+    const copy = `${path}.${Date.now()}.bad`;
+    try {
+      copyFileSync(target, copy);
+      chmodSync(copy, 0o600);
+      kept = `its old text is kept in ${copy}`;
+    } catch (e) {
+      if (errCode(e) !== "ENOENT") throw e;
+      kept = "it had no text to keep"; // a link to a missing file
+    }
+  }
+  writeAtomic(target, JSON.stringify(value, null, 2));
+  if (kept) console.error(`[egress] ${path} could not be read and was written new; ${kept}${note}`);
+}
+
+/** A missing file is the default store; an unreadable one has no entries, both toggles off, and is marked. */
+export function loadWhitelist(): WhitelistStore {
+  const raw = readStoreFile(WHITELIST_FILE);
+  return raw === null ? { ...emptyStore(), posture: { allowAll: false, allowWebSearch: false }, unreadable: true } : sanitizeStore(raw);
+}
+
+/** Save a change the user made. Work nobody asked for must not save a store marked `unreadable`. */
 export function saveWhitelist(store: WhitelistStore): void {
-  try {
-    writeFileSync(FILE, JSON.stringify(sanitizeStore(store), null, 2), "utf8");
-    chmodSync(FILE, 0o600); // user-only; the config isn't secret but there's no reason to widen it
-  } catch { /* best-effort; never break a turn */ }
+  try { writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable }); } catch { /* best-effort; never break a turn */ }
 }

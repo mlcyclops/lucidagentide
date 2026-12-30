@@ -93,11 +93,12 @@ function requestPermission(sessionId: string, toolCall: unknown = { title: "rm -
 
 /** P-ASK.2: omp's approval form for one tool, as it sends it for every tool it does not ask about with
  *  session/request_permission. */
-function requestApprovalForm(sessionId: string, tool: string): Promise<unknown> {
+function requestApprovalForm(sessionId: string, tool: string, args?: string): Promise<unknown> {
   const id = nextId++;
   const { promise, resolve } = Promise.withResolvers<unknown>();
   pending.set(id, resolve);
-  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\nDetails of ${tool}${process.env.FAKE_ACP_LONG_FORM ? ` ${"x".repeat(2000)}[\u2026500ch elided\u2026]` : ""}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
+  const details = args ? `Arguments:\n${args}` : `Details of ${tool}${process.env.FAKE_ACP_LONG_FORM ? ` ${"x".repeat(2000)}[\u2026500ch elided\u2026]` : ""}`;
+  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\n${details}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
   return promise;
 }
 
@@ -308,12 +309,12 @@ async function handle(line: string): Promise<void> {
       process.exit(1); // mid-turn death: session/prompt never gets its response
     }
     // P-CTRL-REMOTE.1: "[ask <toolCall JSON>]" in the prompt asks permission for exactly that tool call, in any
-    // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations.
-    const scripted = /\[ask (\{.*\})\]/.exec(promptText);
-    const form = /\[approve (\S+)\]/.exec(promptText);
-    const outcome = form ? await requestApprovalForm(sessionId, form[1]!) : scripted
-      ? await requestPermission(sessionId, JSON.parse(scripted[1]!))
-      : MODE === "permission" ? await requestPermission(sessionId) : undefined;
+    // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations. Several
+    // asks, one per line, are asked in order within the one turn; the reply reports the last outcome.
+    const form = /\[approve ([^\s\]]+)(?: (\{.*\}))?\]/.exec(promptText);
+    let outcome = form ? await requestApprovalForm(sessionId, form[1]!, form[2])
+      : MODE === "permission" && !/\[ask \{/.test(promptText) ? await requestPermission(sessionId) : undefined;
+    for (const scripted of promptText.matchAll(/\[ask (\{.*\})\]/g)) outcome = await requestPermission(sessionId, JSON.parse(scripted[1]!));
     // P-HOLDER.1: "[then Ns]" waits N seconds AFTER the ask was answered, so a test can let the engine go between
     // the answer and the reply.
     const then = /\[then (\d+)s\]/.exec(promptText);
