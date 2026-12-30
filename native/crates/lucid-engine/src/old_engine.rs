@@ -15,6 +15,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock};
@@ -23,6 +24,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
+use crate::owners::OwnerTable;
+use crate::voice::Voice;
 
 /// Why no engine may start now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +52,12 @@ pub trait OldEngine: Send {
         Vec::new()
     }
 
+    /// An engine is about to start with the owners in `owners`. It starts when this has returned.
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let _ = owners;
+        std::future::ready(())
+    }
+
     /// An engine has started and listens on `socket`.
     ///
     /// # Errors
@@ -64,6 +73,8 @@ const HOLDERS: &str = "lane-holders";
 /// The port of the dictation server without `LUCID_WHISPER_PORT` (`desktop/whisper_runtime.ts`). An engine expects no
 /// other server there.
 const WHISPER_PORT: u16 = 9111;
+/// The variable that names the dictation server's port.
+const PORT: &str = "LUCID_WHISPER_PORT";
 const ANSWER: Duration = Duration::from_secs(1);
 
 /// The data folder of this front door's engines.
@@ -76,6 +87,8 @@ pub struct DataFolder {
     /// The dictation server's port when another LUCID has the usual one. It stays for the run: the next engine finds and
     /// ends the server of one that was killed.
     whisper_port: Option<u16>,
+    /// The group `voice` of this program, which is told before each start whose it is.
+    voice: Option<Arc<Voice>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -108,10 +121,34 @@ impl DataFolder {
             holders: None,
             whisper: None,
             whisper_port: None,
+            voice: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
         }
+    }
+
+    /// Tells `voice` before each start of an engine whose the group is and which port the engine got for the dictation
+    /// server.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
+        self.voice = Some(voice);
+        self
+    }
+
+    /// The port for the dictation server when another LUCID has the usual one. Asked for once.
+    fn dictation_port(&mut self) -> Option<u16> {
+        if self.whisper.is_none() && self.whisper_port.is_none() {
+            let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
+            let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
+            // One for each user, whatever the data folder is.
+            let user = std::env::home_dir().map(|home| home.join(".omp"));
+            self.whisper = user.and_then(|user| take(&user, &format!("whisper-{port}")));
+            if self.whisper.is_none() {
+                self.whisper_port = free_port().ok();
+            }
+        }
+        self.whisper_port
     }
 
     fn reason(&self, why: &str) -> String {
@@ -203,7 +240,6 @@ impl OldEngine for DataFolder {
     }
 
     fn not_shared(&mut self) -> Vec<(&'static str, String)> {
-        const PORT: &str = "LUCID_WHISPER_PORT";
         let mut env = Vec::new();
         let holders = self
             .holders
@@ -215,21 +251,20 @@ impl OldEngine for DataFolder {
             // The engine's own switch: its agents then end with it.
             env.push(("LUCID_LANE_HOLDERS", "0".to_owned()));
         }
-        let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
-        let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
-        // One for each user, whatever the data folder is.
-        let user = std::env::home_dir().map(|home| home.join(".omp"));
-        let group = format!("whisper-{port}");
-        if self.whisper.is_none() && self.whisper_port.is_none() {
-            self.whisper = user.and_then(|user| take(&user, &group));
-            if self.whisper.is_none() {
-                self.whisper_port = free_port().ok();
-            }
-        }
-        if let Some(port) = self.whisper_port {
+        if let Some(port) = self.dictation_port() {
             env.push((PORT, port.to_string()));
         }
         env
+    }
+
+    fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
+        let port = self.dictation_port();
+        let (voice, owners) = (self.voice.clone(), owners.clone());
+        async move {
+            if let Some(voice) = voice {
+                voice.engine_starts(&owners, port).await;
+            }
+        }
     }
 
     fn started(&mut self, socket: &Path) -> io::Result<()> {

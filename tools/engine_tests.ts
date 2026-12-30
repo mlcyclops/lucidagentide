@@ -38,8 +38,7 @@ const TEST_FILE = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|c
 const BATCH = 12;
 /** Loaded CI hosts starve real-I/O tests past bun's 5 s default, as on the Windows gate (ci.yml). */
 const TEST_TIMEOUT_MS = 30_000;
-/** One batch may hold desktop/session_start_live.test.ts, which starts a real omp for each of its rows: about seven
- *  minutes alone on the runner, more beside other jobs. The job itself ends after 20 minutes. */
+/** Far over the slowest batch (under three minutes). The job itself ends after 20 minutes. */
 const BATCH_TIMEOUT_MS = 15 * 60_000;
 
 export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped" }
@@ -132,7 +131,7 @@ async function runBatch(index: number, files: string[], work: string, prefix: st
   const xml = join(dir, "junit.xml"), logPath = join(dir, "log.txt");
   const log = openSync(logPath, "w");
   const child = Bun.spawn(
-    [...prefix, process.execPath, "test", "--timeout", String(TEST_TIMEOUT_MS), "--reporter=junit", `--reporter-outfile=${xml}`, ...files.map((f) => `./${f}`)],
+    [...prefix, process.execPath, "test", "--timeout", String(TEST_TIMEOUT_MS), "--max-concurrency", "8", "--reporter=junit", `--reporter-outfile=${xml}`, ...files.map((f) => `./${f}`)],
     { cwd: REPO, env: { ...process.env, CI: "true", TMPDIR: join(dir, "tmp") }, stdin: "ignore", stdout: log, stderr: log, timeout: BATCH_TIMEOUT_MS, killSignal: "SIGKILL" },
   );
   const exit = await child.exited;

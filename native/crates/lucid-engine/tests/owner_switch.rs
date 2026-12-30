@@ -107,6 +107,14 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   }
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
+  // What a report asks for, the names of the saved keys and the speech of its podcast: not given while the file
+  // `hold` is there.
+  if (path === "/api/vault/list" || path === "/api/tts/speak") {
+    note("asked", path);
+    while (existsSync(data + "/hold")) await Bun.sleep(10);
+    const spoken = { audioB64: "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAABAA==", mime: "audio/wav", note: "" };
+    return Response.json({ ok: true, data: path === "/api/tts/speak" ? spoken : { entries: [] } });
+  }
   // A lent request, which can take its time.
   if (path === "/api/usage/limits/report") {
     const report = await req.text();
@@ -149,7 +157,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
@@ -465,8 +473,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str =
-    r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -859,6 +866,52 @@ async fn a_typescript_engine_and_a_front_door_never_own_usage_together() {
         engines_gone(&data.0, &[port]).await;
     }
     println!("(the engine owns, the front door's usage): {outcomes:?}");
+}
+
+/// The built-in table gives `reports` to both, and both move the same briefs at once: each move is made once, and no
+/// brief is lost or copied.
+#[tokio::test]
+async fn two_front_doors_own_reports_together_and_each_move_of_a_brief_is_made_once() {
+    let data = Folder::new();
+    let shelf = data.0.join("home/.omp/lucid-briefs");
+    let archive = shelf.join("archived");
+    std::fs::create_dir_all(&archive).expect("made");
+    let names: Vec<String> = (0..40).map(|i| format!("{i}-manager.md")).collect();
+    for name in &names {
+        std::fs::write(shelf.join(name), name).expect("written");
+    }
+    let mut a = Front::start(&data.0, "a", free_port(), "{}").await;
+    a.up(1).await;
+    let mut b = Front::start(&data.0, "b", free_port(), "{}").await;
+    b.up(1).await;
+    assert!(!free(&data.0, "reports"), "held");
+    let mut clients = [connect_when_up(a.addr).await, connect_when_up(b.addr).await];
+    for (verb, made, from, to) in [
+        ("archive", "archived", &shelf, &archive),
+        ("restore", "restored", &archive, &shelf),
+    ] {
+        for name in &names {
+            let body = json!({ "kind": "brief", "rel": name }).to_string();
+            let path = format!("/api/report/{verb}");
+            let [one, two] = &mut clients;
+            let (one, two) = tokio::join!(
+                one.ask(post(&a, &path, &body)),
+                two.ask(post(&b, &path, &body))
+            );
+            let done = [one, two].map(|(code, _, answer)| {
+                let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+                assert_eq!(code, 200, "{answer}");
+                answer["data"][made].as_bool().expect("says whether")
+            });
+            assert_ne!(done[0], done[1], "{verb} {name}: one of the two");
+            assert!(!from.join(name).exists(), "{verb} {name}");
+            let kept = std::fs::read_to_string(to.join(name)).expect("there");
+            assert_eq!(&kept, name, "{verb}");
+        }
+    }
+    a.stop().await;
+    b.stop().await;
+    assert!(free(&data.0, "reports"), "nobody is left");
 }
 
 /// A group that another front door has does not take the shared one with it: the second comes up with `knowledge` in
@@ -1353,6 +1406,96 @@ async fn the_engine_is_not_ended_under_a_request_of_a_group_that_stays() {
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(2).await;
     assert_eq!(front.usage_by().await, Owner::Typescript);
+    front.stop().await;
+}
+
+fn read(front: &Front, path: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {MAIN}\r\n\r\n",
+        front.addr
+    )
+}
+
+/// Wishes `reports` to the TypeScript engine while `client`'s report is under way, until `end` lets it finish: the
+/// engine takes the group only once that is answered, and goes on meanwhile.
+async fn the_group_stays_until_answered(
+    front: &mut Front,
+    data: &Path,
+    mut client: Conn,
+    end: impl FnOnce(),
+) {
+    front.give("a", r#"{ "reports": "typescript" }"#).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        get(front, WRITE).await,
+        200,
+        "the app goes on: {}",
+        front.log()
+    );
+    assert_eq!(lines(&data.join("starts")).len(), 1, "{}", front.log());
+    end();
+    let head = soon("the answer", client.head()).await.expect("answered");
+    let body = client.body(&head).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(common::status(&head), 200, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    front.up(2).await;
+    let request = read(front, "/api/reports");
+    let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!((code, &body["by"]), (200, &json!("typescript")), "{body}");
+}
+
+#[tokio::test]
+async fn a_brief_the_picker_and_the_podcast_end_before_their_group_goes() {
+    for target in ["/api/brief", "/api/report/repos", "/api/brief/audio"] {
+        let data = Folder::new();
+        workspace(&data.0);
+        let hold = data.0.join("hold");
+        std::fs::write(&hold, "").expect("written");
+        let owners = r#"{ "reports": "rust" }"#;
+        let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+        front.up(1).await;
+        let mut client = connect_when_up(front.addr).await;
+        let request = match target {
+            "/api/brief/audio" => post(&front, target, "{}"),
+            _ => read(&front, target),
+        };
+        client.send(request).await;
+        soon("the question to the engine", async {
+            while !data.0.join("asked").exists() {
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
+        let end = || std::fs::remove_file(&hold).expect("removed");
+        the_group_stays_until_answered(&mut front, &data.0, client, end).await;
+        front.stop().await;
+    }
+}
+
+/// The rollup asks the engine nothing: it is held by a ledger that is a pipe.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_rollup_ends_before_its_group_goes() {
+    let data = Folder::new();
+    let ledger = data.0.join("home/.omp/lucid-eval-metrics.jsonl");
+    std::fs::create_dir_all(ledger.parent().expect("parent")).expect("made");
+    let made = std::process::Command::new("mkfifo").arg(&ledger).status();
+    assert!(made.expect("mkfifo runs").success());
+    let owners = r#"{ "reports": "rust" }"#;
+    let mut front = Front::start(&data.0, "a", free_port(), owners).await;
+    front.up(1).await;
+    let mut client = connect_when_up(front.addr).await;
+    client.send(post(&front, "/api/eval/rollup", "{}")).await;
+    // The pipe opens for writing once the rollup reads it. A thread of its own, which nothing waits for.
+    let (opened, writer) = oneshot::channel();
+    std::thread::spawn(move || opened.send(std::fs::File::options().write(true).open(ledger)));
+    let writer = soon("the read of the ledger", writer)
+        .await
+        .expect("opened")
+        .expect("a writer");
+    the_group_stays_until_answered(&mut front, &data.0, client, || drop(writer)).await;
     front.stop().await;
 }
 

@@ -14,7 +14,9 @@ While the TypeScript engine and the Rust engine run side by side, one program wr
 
 **The address.** `LUCID_SETTINGS_OWNER_URL` is the whole address of the route: `http`, a loopback address in numbers (`127.0.0.0/8` or `[::1]`), a port, a path. A name, another scheme, a user, a query or a fragment is refused. The address has to stay the same when the owner restarts. `LUCID_SETTINGS_OWNER_HOST` is the Host header, for an owner that listens on a private port and gives out a public one. The request goes there directly, through no proxy.
 
-**The token** comes in the engine's start line, as `settingsToken` ([engine-start-line.md](engine-start-line.md)). A Rust engine takes it from there and from nowhere else. A TypeScript engine with a start line does the same: it only reads the settings until it has the line, and then takes its part. One that is started without a line reads `LUCID_SETTINGS_TOKEN`.
+**The token** comes in the engine's start line, as `settingsToken` ([engine-start-line.md](engine-start-line.md)). A Rust engine never takes it from the environment. A TypeScript engine with a start line does the same: it only reads the settings until it has the line, and then takes its part. One that is started without a line reads `LUCID_SETTINGS_TOKEN`.
+
+**Behind `lucid-engine-rs`** the TypeScript engine is the owner and `lucid-engine-rs` a sender. It takes the token from the app's line, so that a sender of the app is let in with it, or makes one for its run. A group of it changes a setting through `native/crates/lucid-engine/src/settings_link.rs`: the message goes over the engine's socket file, only to the engine that `lucid-engine-rs` started and that has proven itself, and the group goes on once the owner has confirmed. While no such engine is up nothing is sent. The port the app knows refuses `/internal/`, so no sender reaches this owner through it.
 
 **The start.** Whoever starts an engine sets its part each time. An unknown role, a missing token or an address that is not allowed stops the process with a message. An engine removes the role, the address and the host from its environment and leaves its children `LUCID_SETTINGS_OWNED`, an absolute path. A process is a reader when that path and its own settings file are the same file: compare them with links and relative parts resolved, and without letter case on Windows and macOS. A process with another settings file is not concerned. Electron's main process only reads settings, so it gets `LUCID_SETTINGS_OWNED`. The owner starts first.
 
@@ -228,5 +230,7 @@ An object may be older than the last change from outside. The owner therefore al
 - A reader must not trust size and time alone: two writes in one clock tick can leave both unchanged. The TypeScript side reads a file again until it is 100 ms old.
 
 ## Tests
+
+`native/crates/lucid-engine/tests/settings_link.rs` covers the owner behind `lucid-engine-rs` and its link; its ignored tests use the real engine and end it in the middle of a change, and `settings-path.yml` runs them on Linux.
 
 `desktop/settings_path.test.ts` runs the examples, checks the two lists above against the code, and covers the sender, the secrets and the file. Two processes make 1,000 changes each and none is lost. The owner is killed again and again while 1,000 changes come in, and once for good. `desktop/settings_path_engine.test.ts` runs the real engine in both parts. CI: `.github/workflows/settings-path.yml`, on Linux and Windows.

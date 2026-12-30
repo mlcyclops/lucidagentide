@@ -26,9 +26,12 @@ Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({
 const { join } = await import("node:path");
 const { homedir } = await import("node:os");
 const root = process.env.REPO;
+// Before the line is taken, as desktop/dev.ts imports it: it takes its part once it has the line's token.
+const { takeSettingsToken } = await import(join(root, "desktop/settings_store.ts"));
 const { takeHandoff, engineProof } = await import(join(root, "desktop/engine_handoff.ts"));
 const { parentWatchConfig, parentAlive } = await import(join(root, "desktop/parent_watch.ts"));
 const line = await takeHandoff();
+takeSettingsToken(line.settingsToken);
 const owners = await import(join(root, "desktop/engine_owners.ts"));
 owners.takeOwners(line.owners, owners.readOwnerTable(root));
 // The engine before it ends a moment after the program that started it.

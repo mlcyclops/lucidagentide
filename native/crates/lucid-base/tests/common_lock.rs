@@ -16,7 +16,8 @@ use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lucid_base::common_lock::{
-    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_shared,
+    APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock, group_lock_no_link,
+    group_lock_shared,
 };
 
 /// Only bounds a failure: no result depends on it.
@@ -1167,6 +1168,31 @@ fn a_foreign_folder_is_an_error() {
     if !dir.0.join(APP_LOCK).exists() {
         assert!(got.is_err(), "{got:?}");
     }
+}
+
+/// `group_lock_no_link` takes the lock in a plain folder and opens nothing behind a link.
+#[cfg(unix)]
+#[test]
+fn a_lock_path_that_is_a_link_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let dir = Dir::new();
+    let locks = dir.0.join("locks");
+    let target = dir.0.join("target");
+    std::fs::create_dir(&target).expect("folder");
+    let refused = || {
+        let e = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect_err("a link");
+        assert_eq!(e.to_string(), "the lock path is a link");
+        assert_eq!(std::fs::read_dir(&target).expect("list").count(), 0);
+    };
+    symlink(&target, &locks).expect("link");
+    refused();
+    std::fs::remove_file(&locks).expect("removed");
+    std::fs::create_dir(&locks).expect("folder");
+    symlink(target.join("made"), locks.join("x.lock")).expect("link");
+    refused();
+    std::fs::remove_file(locks.join("x.lock")).expect("removed");
+    let lock = group_lock_no_link(&dir.0, "x", Duration::ZERO).expect("lock");
+    assert!(lock.is_some(), "free");
 }
 
 /// Waiting ends at the limit even when the lock never comes free.

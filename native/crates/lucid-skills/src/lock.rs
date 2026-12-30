@@ -13,7 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lucid_base::common_lock::{FileLock, group_lock};
+use lucid_base::common_lock::{FileLock, group_lock_no_link};
 
 use crate::real_file;
 use crate::skill_publish::sha256_hex;
@@ -69,12 +69,7 @@ fn real_place(place: &Path) -> PathBuf {
 /// # Errors
 /// `locks` or the lock file is a link or cannot be opened, or another engine still holds it after `wait`.
 pub(crate) fn writer(folder: &Path, group: &str, wait: Duration) -> io::Result<FileLock> {
-    let locks = folder.join("locks");
-    let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_symlink());
-    if linked(&locks) || linked(&locks.join(format!("{group}.lock"))) {
-        return Err(io::Error::other("the lock path is a link"));
-    }
-    group_lock(folder, group, wait)?
+    group_lock_no_link(folder, group, wait)?
         .ok_or_else(|| io::Error::other("another engine is writing there; try again"))
 }
 

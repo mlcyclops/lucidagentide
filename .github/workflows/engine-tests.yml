@@ -99,10 +99,10 @@ jobs:
           bun run tools/license_headers.ts --check || status=1
           bun tools/engine_owners.ts || status=1
           exit "$status"
-      # Every first-party test file outside the trees the Makefile's TEST_IGNORES names, four batches side by
-      # side. The step ends with how many tests ran, every test left out with its reason, and the ten slowest files.
+      # Every first-party test file outside the trees the Makefile's TEST_IGNORES names, eight batches side by
+      # side: they mostly wait. The step ends with how many tests ran, every test left out with its reason, and the ten slowest files.
       - name: bun test
         if: ${{ !cancelled() }}
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bun tools/engine_tests.ts --jobs 4
+        run: bun tools/engine_tests.ts --jobs 8

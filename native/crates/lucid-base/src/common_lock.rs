@@ -389,6 +389,23 @@ pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Opti
     wait_for_group(folder, group, Holders::One, wait)
 }
 
+/// [`group_lock`] for a folder that somebody else may write too, such as one an agent writes: a `locks` folder or lock
+/// file that is a link is refused before it is opened.
+///
+/// # Errors
+/// `locks` or the lock file is a link, or as [`group_lock`].
+pub fn group_lock_no_link(
+    folder: &Path,
+    group: &str,
+    wait: Duration,
+) -> io::Result<Option<FileLock>> {
+    let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_symlink());
+    if linked(&folder.join("locks")) || linked(&group_file(folder, group)) {
+        return Err(io::Error::other("the lock path is a link"));
+    }
+    group_lock(folder, group, wait)
+}
+
 /// [`group_lock`] for a group that several processes write safely together: any number of them hold it at once, and
 /// while one does, every [`group_lock`] is refused, that of `desktop/common_lock.ts` included. `None` when somebody
 /// still holds it alone after `wait`. On Linux and macOS a process holds each file once: a second try of the holder

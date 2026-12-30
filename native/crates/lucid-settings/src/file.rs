@@ -55,7 +55,8 @@ pub(crate) fn backup(path: &Path) -> PathBuf {
 fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match with_retry(|| std::fs::read(path)) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        // A file in the way of a folder of the path: there is no file, as the TypeScript reads it.
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -316,6 +317,16 @@ fn replace_all(bytes: &[u8], texts: &[String]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_through_a_file_has_no_settings() {
+        let dir = std::env::temp_dir().join(format!("lucid-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        std::fs::write(dir.join("file"), "x").expect("written");
+        let found = read(&dir.join("file").join("s.json"));
+        std::fs::remove_dir_all(&dir).expect("it is ours");
+        assert!(matches!(found, Ok(Found::Missing)), "{:?}", found.err());
+    }
 
     #[test]
     fn the_time_is_looked_at_before_each_further_try_of_the_rename() {

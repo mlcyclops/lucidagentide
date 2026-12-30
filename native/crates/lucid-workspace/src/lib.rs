@@ -37,6 +37,8 @@ pub mod repo_collect;
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
 pub mod repo_identity;
+/// The report's own copy of a repository's remote (port of `desktop/report_copy.ts`).
+pub mod report_copy;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).
 pub mod symbol_graph;
 /// Update progress port.
