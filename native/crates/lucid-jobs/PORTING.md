@@ -12,7 +12,7 @@
 | src/loop_preflight.rs | desktop/loop_preflight.ts | 385e9315fcb714e21c0092dc0e0a0c53bcb2a3ec |
 | src/goal_memory.rs, src/plain_dir.rs | desktop/goal_memory.ts at commit 8a556f345 | 92b7ccc5ec13f6056e9788f426310788c5510eba |
 | src/loop_runlog.rs | desktop/loop_runlog.ts | 45245b3ff543f5766bf02b3e540f4c32680ed549 |
-| src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
+| src/loop_report.rs | desktop/loop_report.ts | 513df90415a48a8a66fb71b4b4af4d02bc988496 |
 
 ## Test mapping
 
