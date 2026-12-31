@@ -13,6 +13,9 @@
                   DowngradeErrorMessage="A newer version of Lucid Agent is installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="app.ico" SourceFile="$(var.Icon)" />
+    <!-- Every file is written over what lies there. Else one of the old app's with a version number (a program Bun
+         compiled) counts as newer than ours without one, is not written, and goes with the old product. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <Property Id="ARPPRODUCTICON" Value="app.ico" />
     <Property Id="ARPNOMODIFY" Value="1" />
 

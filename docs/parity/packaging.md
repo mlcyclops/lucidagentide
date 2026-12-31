@@ -68,7 +68,10 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
   own uninstaller with `--updated`, so data, tasks and shortcuts stay; `--updated /S` from electron-updater ends with
   the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. Going back, the
   old Setup uninstalls the Rust app the same way.
-- **MSI**: the old MSI's upgrade code, so it replaces that one. A Setup over an MSI install lands beside it, as before.
+- **MSI**: the old MSI's upgrade code, so it replaces that one; it writes over every file, else a file of the old app
+  with a version number counts as newer and goes with the old product. A Setup over an MSI install removes the MSI,
+  elevated, else it stops: the old app's updater would leave both (deliberate change). An MSI over a per-user Setup
+  install lands beside it, as before: a management tool cannot remove a user's install.
 - **Uninstall** (`windows/cleanup.ps1`, both installers): ends what runs from the folder, removes the `LUCID Job *`
   tasks, the `lucid.cmd` with the marker, `lucid://` and the browser relay host when they point into the folder, the
   local agent manifests and crash dumps. The data stays. The old app also removed a per-machine Windows Error Reporting

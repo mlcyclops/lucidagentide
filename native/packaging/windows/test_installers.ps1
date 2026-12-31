@@ -5,7 +5,8 @@
 # for real, and test_remove.ps1 runs before and after it. Never run this on a computer somebody uses.
 #   test_installers.ps1 -Dir <folder with LucidAgent-Setup.exe and LucidAgent-win-x64.msi> -Released 2.8.4
 # Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start of the new app and its
-# `lucid`; over itself while it runs; the uninstaller; back to the released app. MSI: over the released MSI; removal.
+# `lucid`; over itself while it runs; the uninstaller; back to the released app; over the released MSI. MSI: over the
+# released MSI; removal.
 param(
   [Parameter(Mandatory = $true)] [string] $Dir,
   [Parameter(Mandatory = $true)] [string] $Released
@@ -19,8 +20,25 @@ function Check([bool] $ok, [string] $what) {
 }
 function Run([string] $file, [string[]] $arguments) {
   $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-  if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "$file did not end" }
+  if (-not $p.WaitForExit(600000)) {
+    # What hangs, and the window it may wait in.
+    $hung = Get-CimInstance Win32_Process |
+      Where-Object { $_.Name -match 'Lucid|Uninstall|Un_|msiexec|old-' } |
+      ForEach-Object { "$($_.ProcessId) $($_.CommandLine) [$((Get-Process -Id $_.ProcessId).MainWindowTitle)]" }
+    Write-Host "::error::$file $arguments did not end: $($hung -join '%0A')"
+    $p.Kill()
+    throw "$file did not end"
+  }
   $p.ExitCode
+}
+# The program's own check of what lies beside it; what it says is the failure's text.
+function Check-Install([string] $folder) {
+  $said = Join-Path $work 'check-install.txt'
+  Use-Blank-Home
+  $p = Start-Process "$folder\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
+  Use-Real-Home
+  Get-Content $said
+  Check ($p.ExitCode -eq 0) "--check-install $(Get-Content $said -Tail 3)"
 }
 function Wait-Until([scriptblock] $done, [int] $seconds) {
   for ($i = 0; $i -lt $seconds * 5; $i++) {
@@ -90,16 +108,12 @@ Check ([bool](Get-Job-Task)) "the scheduled job's task stays"
 Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) 'desktop and Start menu shortcuts'
 
 Write-Host '--- the new app'
-$said = Join-Path $work 'check-install.txt'
-Use-Blank-Home
-$p = Start-Process "$app\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
-Use-Real-Home
-Get-Content $said
-Check ($p.ExitCode -eq 0) '--check-install'
+Check-Install $app
 Start-App
 Check (Wait-Until { try { (Invoke-RestMethod -TimeoutSec 2 http://127.0.0.1:5319/api/health).ok } catch { $false } } 180) 'the app starts and its engine answers on the release port'
 Use-Blank-Home
-$version = & "$app\resources\repo\bin\lucid.exe" --no-engine --version 2>&1 | Out-String
+# cmd joins the two outputs: Windows PowerShell would stop at the first line the program says on stderr.
+$version = cmd /c "`"$app\resources\repo\bin\lucid.exe`" --no-engine --version 2>&1" | Out-String
 $code = $LASTEXITCODE
 Use-Real-Home
 Write-Host $version
@@ -112,14 +126,15 @@ Check ((Run $setup '/S') -eq 0) 'Setup installs over the running app'
 Check (-not (Get-Running)) 'the running app was closed'
 
 Write-Host '--- uninstall'
-Use-Blank-Home
+# The lucid command was written into the empty home. The uninstaller runs in the real one, where its shortcuts are.
+$command = "$env:LOCALAPPDATA\Microsoft\WindowsApps\lucid.cmd"
+Copy-Item "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd" $command
 [void](Run $uninstaller '/currentuser', '/S')
 Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the uninstaller ends'
-Use-Real-Home
 Check (-not (Test-Path $app)) 'no program is left'
 Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'no shortcut is left'
 Check (-not (Get-Job-Task)) 'no task is left'
-Check (-not (Test-Path "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd")) 'no lucid command is left'
+Check (-not (Test-Path $command)) 'no lucid command is left'
 Check (-not (Test-Path 'HKCU:\Software\Classes\lucid')) 'no lucid:// link is left'
 Check ([Environment]::GetEnvironmentVariable('Path', 'User') -eq $userPath) 'PATH is as before'
 Check ((Get-Content $marker) -eq 'kept') 'the data stays'
@@ -133,19 +148,25 @@ Check ((Get-Content $marker) -eq 'kept') 'the data stays'
 [void](Run $uninstaller '/currentuser', '/S')
 Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the released app uninstalls'
 
-Write-Host '--- MSI'
 $all = "$env:ProgramFiles\LucidAgentIDE"
 function Get-Msi { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'LucidAgentIDE' }
 function Msi([string] $verb, [string] $package) { Run 'msiexec.exe' $verb, "`"$package`"", '/qn', '/norestart', '/l*v', "`"$work\msi.log`"" }
+
+Write-Host '--- Setup over the released MSI'
+Check ((Msi '/i' $oldMsi) -eq 0) 'the released MSI installs'
+Check ((Run $setup '/S') -eq 0) 'Setup installs'
+Check (@(Get-Msi).Count -eq 0) "the released MSI's entry is gone"
+Check (-not (Test-Path "$all\resources\app.asar")) "the released MSI's program is gone"
+[void](Run $uninstaller '/currentuser', '/S')
+Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the uninstaller ends'
+
+Write-Host '--- MSI'
 Check ((Msi '/i' $oldMsi) -eq 0) 'the released MSI installs'
 Check ((Msi '/i' $msi) -eq 0) 'the MSI installs over it'
 Check (@(Get-Msi).Count -eq 1) 'one installed program'
 Check (-not (Test-Path "$all\resources\app.asar")) 'the old program is gone'
 Check ((Get-Content "$all\resources\install-kind" -Raw).Trim() -eq 'msi') 'install-kind is msi'
-Use-Blank-Home
-$p = Start-Process "$all\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
-Use-Real-Home
-Check ($p.ExitCode -eq 0) '--check-install'
+Check-Install $all
 schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
 Check ((Msi '/x' $msi) -eq 0) 'the MSI removes'
 Check (-not (Test-Path $all)) 'no program is left'

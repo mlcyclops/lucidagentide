@@ -242,7 +242,8 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y proot jq
           sh native/packaging/linux/fedora_root.sh "$RUNNER_TEMP/fedora"
-          proot -S "$RUNNER_TEMP/fedora" -b "$PWD:/work" -w /work \
+          # -k: dnf crashes under this proot with the system calls of a newer kernel, so it is told of an older one.
+          PROOT_TMPDIR="$RUNNER_TEMP" proot -k 5.4.0 -S "$RUNNER_TEMP/fedora" -b "$PWD:/work" -w /work \
             /bin/sh native/packaging/linux/test_packages.sh release rpm "old/${{ matrix.old }}"
       - name: Start it (AppImage)
         if: matrix.kind == 'appimage'

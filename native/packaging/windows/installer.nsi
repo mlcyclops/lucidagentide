@@ -21,7 +21,8 @@ Unicode true
 ; electron-builder's key for the app id com.lucidagentide.desktop (UUID version 5).
 !define APP_GUID "06dfb053-4084-54aa-85ca-1f4e4d9425da"
 !define INSTALL_KEY "Software\${APP_GUID}"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}"
+!define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
+!define UNINSTALL_KEY "${UNINSTALL_ROOT}\${APP_GUID}"
 !define EXE "LucidAgentIDE.exe"
 !define UNINSTALLER "Uninstall LucidAgentIDE.exe"
 !define LINK "Lucid Agent.lnk"
@@ -148,6 +149,37 @@ FunctionEnd
   SetRegView default
 !macroend
 
+; The MSI, the Electron app's or ours, installs for the whole computer too; only Windows Installer removes it,
+; elevated. Its entry is keyed by a product code, found by name.
+!macro RemoveMsiIn VIEW
+  SetRegView ${VIEW}
+  StrCpy $R4 0
+  ${Do}
+    EnumRegKey $R2 HKLM "${UNINSTALL_ROOT}" $R4
+    ${If} $R2 == ""
+      ${ExitDo}
+    ${EndIf}
+    ReadRegStr $R3 HKLM "${UNINSTALL_ROOT}\$R2" "DisplayName"
+    ReadRegDWORD $R5 HKLM "${UNINSTALL_ROOT}\$R2" "WindowsInstaller"
+    ${If} $R3 == "LucidAgentIDE"
+    ${AndIf} $R5 == 1
+      StrCpy $OldDir "$PROGRAMFILES64\LucidAgentIDE"
+      nsExec::ExecToLog '${RUN_SCRIPT} "$PLUGINSDIR\cleanup.ps1" -InstallDir "$OldDir"'
+      Pop $R0
+      ExecShellWait "runas" "$SYSDIR\msiexec.exe" "/x $R2 /qn /norestart" SW_HIDE
+      ReadRegStr $R3 HKLM "${UNINSTALL_ROOT}\$R2" "DisplayName"
+      ${If} $R3 != ""
+        SetRegView default
+        MessageBox MB_OK|MB_ICONSTOP "The Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
+        Call Fail
+      ${EndIf}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R4 $R4 + 1
+  ${Loop}
+  SetRegView default
+!macroend
+
 ; Ends what runs from the install folder, after asking unless the updater started this.
 Function StopApp
   ${If} $Updated == "1"
@@ -217,6 +249,8 @@ Section "install"
   !insertmacro RemoveForAllUsersIn 64
   !insertmacro RemoveForAllUsersIn 32
   Call StopApp
+  !insertmacro RemoveMsiIn 64
+  !insertmacro RemoveMsiIn 32
   Call RemoveOld
   SetOutPath "$INSTDIR"
   SetOverwrite on

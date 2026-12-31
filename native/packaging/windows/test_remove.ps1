@@ -28,6 +28,8 @@ if (Test-Path $uninstaller) {
 }
 Stop-Installed
 
+$command = "$env:LOCALAPPDATA\Microsoft\WindowsApps\lucid.cmd"
+if ((Get-Content -LiteralPath $command -Raw) -like "*$app*") { Remove-Item -LiteralPath $command -Force }
 Get-ScheduledTask -TaskName 'LUCID Job *' | Unregister-ScheduledTask -Confirm:$false
 Remove-Item -LiteralPath $app, $all -Recurse -Force
 foreach ($folder in 'Desktop', 'Programs', 'CommonDesktopDirectory', 'CommonPrograms') {
