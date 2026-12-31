@@ -423,6 +423,18 @@
       "files": []
     },
     {
+      "name": "code-graph",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/codegraph"
+      ],
+      "lent": ["POST /api/codegraph"],
+      "files": [
+        { "file": "workspace:.omp/codegraph.json", "by": ["desktop/code_graph.ts"] }
+      ]
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -518,7 +530,6 @@
         "POST /api/checkout/gate",
         "GET /api/checkout/peers",
         "GET /api/checkout/write",
-        "ANY /api/codegraph",
         "ANY /api/commands",
         "ANY /api/config",
         "POST /api/config/refresh",
@@ -746,7 +757,6 @@
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/automations.json", "by": ["desktop/automations.ts"] },
-        { "file": "workspace:.omp/codegraph.json", "by": ["desktop/code_graph.ts"] },
         { "file": "workspace:.omp/codegraph-symbol.json", "by": ["desktop/symbol_graph.ts"] },
         { "file": "workspace:.omp/images/**", "by": ["desktop/dev.ts"] },
         { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
