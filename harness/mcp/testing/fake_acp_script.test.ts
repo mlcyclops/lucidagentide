@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { listSubagentRuns, type SubagentIo } from "../../../desktop/subagent_activity.ts";
 import { cleanDraft } from "../../../desktop/git_ai.ts";
 import { parseReport } from "../../../desktop/job_report.ts";
@@ -282,6 +283,11 @@ describe("shipped fleet demo scripts", () => {
       expect(targets.filter((t) => /^https:/.test(t))).toHaveLength(1);
       expect(targets).toContain("src/server.ts#L3");
       expect(targets).toContain("../outside.md");
+    },
+    // The document demo must resolve beside the project, with the number sign in the filename, not a fragment.
+    "document-link": (text) => {
+      const target = /\[quarterly report\]\(([^)]+)\)/.exec(text)?.[1];
+      expect(target).toBe(pathToFileURL(join("/work", "Outside reports", "Quarterly report #1.pdf")).href);
     },
     // P-GITAI.1: Draft with AI's commit message (desktop/git_ai.ts cleanDraft reads it): a short subject, a body
     "commit-draft": (text) => {
