@@ -242,7 +242,8 @@ fn from_a_shell(launch: &mut Launch) {
         ("HTTPS_PROXY", "http://p.example"),
         ("SSL_CERT_FILE", "/opt/ca.pem"),
         ("CLAUDE_CODE_CLIENT_CERT", "/opt/me.pem"),
-        ("CLAUDE_CODE_CLIENT_KEY", "/opt/me.key"),
+        // In a folder every machine has: only then is it a file's name and no key to hide.
+        ("CLAUDE_CODE_CLIENT_KEY", "/usr/me.key"),
         ("SSLKEYLOGFILE", "/opt/keys"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://o.example"),
         ("", "x"),
@@ -295,7 +296,7 @@ fn omp_gets_what_the_user_started_lucid_with_but_for_a_few_names() {
         ("ASKSAGE_BASE_URL", "https://s.example"),
         ("AZURE_OPENAI_BASE_URL", "https://a.example"),
         ("CLAUDE_CODE_CLIENT_CERT", "/opt/me.pem"),
-        ("CLAUDE_CODE_CLIENT_KEY", "/opt/me.key"),
+        ("CLAUDE_CODE_CLIENT_KEY", "/usr/me.key"),
         ("EDITOR", "vi"),
         ("HOME", &home),
         ("HTTPS_PROXY", "http://p.example"),
