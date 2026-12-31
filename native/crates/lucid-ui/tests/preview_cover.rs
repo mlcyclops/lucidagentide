@@ -81,6 +81,15 @@ fn a_dock_beside_the_page_does_not_hide_it() {
             h.remove_cursor();
             h.run_steps(8);
             assert_shown(&h, &format!("{place} {size:?}"));
+            // He takes width from the window: the chat beside the page keeps a box one can type in.
+            if place == "Dock right" {
+                let composer = h
+                    .get_by_role_and_label(Role::MultilineTextInput, "Message the agent")
+                    .rect();
+                // The smallest window holds three columns: less room, still a box.
+                let least = if size.x < 1000.0 { 180.0 } else { 250.0 };
+                assert!(composer.width() >= least, "{size:?}: {composer:?}");
+            }
             // The sessions panel folds away or comes back.
             h.get_by_role_and_label(Role::Button, "LUCID").click();
             h.run_steps(8);

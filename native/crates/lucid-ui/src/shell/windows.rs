@@ -95,6 +95,10 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
 const PREVIEW_W: &str = "lucid.preview-w";
 /// The least and, as a share of the window, the most it can be dragged to.
 const PREVIEW_MIN: f32 = 360.0;
+/// Beside Ask Lucid at the right the chat keeps this much, and the preview may go down to
+/// [`PREVIEW_BESIDE_ASK`] for it.
+const CHAT_BESIDE_ASK: f32 = 390.0;
+const PREVIEW_BESIDE_ASK: f32 = 230.0;
 
 /// The layer of the open side panel. The docks share its order, so it can lie over them and still
 /// under every popover and dialog.
@@ -117,8 +121,11 @@ impl Shell {
         });
         let most = (window * 0.5).round();
         let fit = |w: f32| w.min(most).max(PREVIEW_MIN.min(most));
-        let width = kept.map_or(width, fit);
+        let mut width = kept.map_or(width, fit);
         let all = ui.available_rect_before_wrap();
+        if self.ask_right {
+            width = width.min((all.width() - CHAT_BESIDE_ASK).max(PREVIEW_BESIDE_ASK));
+        }
         let edge = Rect::from_x_y_ranges(
             all.right() - width - 3.0..=all.right() - width + 3.0,
             all.y_range(),
