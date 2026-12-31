@@ -8,15 +8,16 @@
 
 use std::cell::RefCell;
 
-use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::By;
+use egui::{Pos2, Vec2};
+use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::nav::SettingsLayout;
 use lucid_ui::areas::settings::{SettingsArea, drawn_cards};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
 };
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::{audit_harness, report_card};
 use lucid_ui_kit::theme::Palette;
 
@@ -297,6 +298,131 @@ pub(crate) fn shot(h: &mut Harness<'_, St>, name: &str) {
         let png = h.render().expect("render");
         png.save(format!("{dir}/{name}.png")).expect("save");
     }
+}
+
+/// The window sizes a changed surface is checked at.
+pub(crate) const SIZES: [Vec2; 4] = [
+    Vec2::new(940.0, 600.0),
+    Vec2::new(1320.0, 860.0),
+    Vec2::new(1920.0, 1080.0),
+    Vec2::new(2560.0, 1440.0),
+];
+
+/// A primary press and release at `pos`, as a mouse sends them.
+pub(crate) fn real_click<S>(h: &mut Harness<'_, S>, pos: Pos2) {
+    h.hover_at(pos);
+    h.run_steps(1);
+    h.drag_at(pos);
+    h.run_steps(1);
+    h.drop_at(pos);
+    h.run_steps(8);
+}
+
+/// Real wheel turns until the node reading `label` lies inside the window, then a real click on
+/// its center. `over` is where the wheel turns for a list; a tab strip is turned on its own row.
+pub(crate) fn scroll_and_click<S>(h: &mut Harness<'_, S>, over: Pos2, label: &str) {
+    let window = h.ctx.content_rect().shrink2(egui::vec2(24.0, 24.0));
+    for _ in 0..40 {
+        let at = h.get_by_label(label).rect();
+        if window.contains_rect(at) {
+            return real_click(h, at.center());
+        }
+        let (pos, delta) = if at.right() > window.right() {
+            // The side panel is on the right, so its strip is turned near that edge.
+            (
+                Pos2::new(window.right() - 100.0, at.center().y),
+                egui::vec2(-120.0, 0.0),
+            )
+        } else {
+            (over, egui::vec2(0.0, -120.0))
+        };
+        h.hover_at(pos);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(8);
+    }
+    let at = h.get_by_label(label).rect();
+    panic!("{label} never came into view: {at:?} in {window:?}");
+}
+
+/// A shell on `engine`, its Settings opened by a real click on the rail.
+pub(crate) fn shell_settings(
+    engine: FakeEngine,
+    theme: &str,
+    size: Vec2,
+) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(0.05)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(20);
+    // Start toasts lie over the right edge: put them away as a user would.
+    loop {
+        let close = h.query_all_by_label("Close").next().map(|n| n.rect());
+        let Some(close) = close else { break };
+        real_click(&mut h, close.center());
+    }
+    let rail = h.get_by_role_and_label(Role::Button, "Settings").rect();
+    real_click(&mut h, rail.center());
+    assert_eq!(
+        h.state().nav().overlay(),
+        Some(AreaId::Settings),
+        "Settings is open"
+    );
+    h
+}
+
+/// Esc closes Settings. Opened again from the keyboard alone, focus goes into it, and Esc puts it
+/// back on the rail button. (After a mouse press the shell has no focused opener to give it to.)
+pub(crate) fn esc_returns_to_the_rail(h: &mut Harness<'_, Shell>) {
+    let rail = |h: &Harness<'_, Shell>| {
+        h.get_by_role_and_label(Role::Button, "Settings")
+            .is_focused()
+    };
+    h.key_press(egui::Key::Escape);
+    h.run_steps(8);
+    assert_eq!(h.state().nav().overlay(), None, "Esc closed Settings");
+    let mut tabs = 0;
+    while !rail(h) {
+        assert!(tabs < 200, "Tab never reaches the rail's Settings");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        tabs += 1;
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    assert_eq!(
+        h.state().nav().overlay(),
+        Some(AreaId::Settings),
+        "Settings is open"
+    );
+    assert!(!rail(h), "focus went into Settings");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(8);
+    assert_eq!(h.state().nav().overlay(), None, "Esc closed Settings");
+    assert!(rail(h), "focus came back");
+}
+
+/// Nothing lies over the node reading `part`: its center belongs to the Settings layer.
+pub(crate) fn uncovered(h: &Harness<'_, Shell>, part: &str) {
+    let at = h.get_by_label_contains(part).rect();
+    assert!(h.ctx.content_rect().contains_rect(at), "{part}: {at:?}");
+    let title = h
+        .get_by_role_and_label(Role::Label, "Settings")
+        .rect()
+        .center();
+    assert_eq!(
+        h.ctx.layer_id_at(at.center()),
+        h.ctx.layer_id_at(title),
+        "{part}"
+    );
 }
 
 /// Audits and snapshots the frame into `docs/parity/evidence/<name>.png`.

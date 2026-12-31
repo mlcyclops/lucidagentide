@@ -341,3 +341,15 @@ commit in the last column, the one that brought the port in.
 - CSS ease-in-out approximated with smoothstep.
 - Reduced motion: rain stays at 0.8 opacity.
 - TS fallback to Developer for unknown role: unrepresentable in the Rust enum.
+
+## Full auto (P-AUTO.FULL2, ADR-0865)
+
+`mode.rs` and `full_auto.rs`. The engine decides; the window shows its answer, and no answer, an unreadable
+one or an engine that is down reads as off. Read again on engine start or replacement, session open or new,
+folder change, turn end and picker open; a failed read is retried 3 times.
+
+Differences from the Electron app:
+
+- Agent opens its two kinds on click and keyboard, not on hover.
+- Share shows the guest switch before a share only with "Let a guest drive this session" ticked, under Start,
+  so that Start stays on screen.

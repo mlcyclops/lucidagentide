@@ -388,6 +388,9 @@ impl JobsSheet {
 
     /// Draws the sheet when open, and handles its replies.
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if let Some(id) = self.focus_to.take() {
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
         if !self.open {
             // The close-time read lands here, so the header count follows it.
             self.land(ctx);
@@ -401,17 +404,14 @@ impl JobsSheet {
         self.policy.pump(now, ctx);
         self.models.pump(now, ctx, &self.policy);
         self.reports.pump(ctx);
-        if let Some(id) = self.focus_to.take() {
-            ui.ctx().memory_mut(|m| m.request_focus(id));
-        }
         let close = view::sheet(ui, ctx, self);
         if close {
             self.open = false;
             // `close` reads the list again (`refreshJobs`) for the header tile.
             self.refresh(ctx);
-            if let Some(id) = self.opener.take() {
-                ui.ctx().memory_mut(|m| m.request_focus(id));
-            }
+            // Next frame, when the sheet no longer holds the input back from the opener.
+            self.focus_to = self.opener.take();
+            ui.ctx().request_repaint();
         }
     }
 

@@ -1390,3 +1390,150 @@ fn a_saved_automations_full_auto_takes_the_note_before_it_is_turned_on() {
     assert_eq!(body, json!({ "id": "a1", "on": true, "acceptRisk": true }));
     assert!(has(&h, "The schedule keeps its setting."));
 }
+
+/// The four window sizes of the UX checklist, smallest first.
+const SIZES: [Vec2; 4] = [
+    Vec2::new(940.0, 600.0),
+    Vec2::new(1320.0, 860.0),
+    Vec2::new(1920.0, 1080.0),
+    Vec2::new(2560.0, 1440.0),
+];
+
+fn sized(engine: &Fake, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut h = harness(engine);
+    h.state_mut().set_theme(theme);
+    h.set_size(size);
+    settle(&mut h);
+    h
+}
+
+/// A press with the pointer at the control's middle: it works only when nothing lies over it.
+fn point<S>(h: &mut Harness<'static, S>, role: Role, label: &str) {
+    h.get_by_role_and_label(role, label).scroll_to_me();
+    settle(h);
+    let at = h.get_by_role_and_label(role, label).rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    settle(h);
+}
+
+fn clean<S>(h: &Harness<'static, S>, what: &str) {
+    let report = lucid_ui_kit::audit::audit_harness(h);
+    assert!(report.is_clean(), "{what}: {report:?}");
+}
+
+/// With `LUCID_SHOTS` set, the frame goes there as `<name>.png`.
+fn shot<S>(h: &mut Harness<'static, S>, name: &str) {
+    if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+        let png = h.render().expect("render");
+        png.save(format!("{dir}/{name}.png")).expect("save");
+    }
+}
+
+fn focused<S>(h: &Harness<'static, S>, role: Role, label: &str) -> bool {
+    h.query_all_by_role_and_label(role, label)
+        .any(|n| n.accesskit_node().is_focused())
+}
+
+#[test]
+fn the_mode_row_and_the_risk_note_work_by_pointer_and_keys_at_every_size() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let shade = theme.trim_start_matches("lucid-");
+            let engine = Fake::default()
+                .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+                .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+            let mut h = sized(&engine, theme, size);
+            let badge = h
+                .get_all_by_label_contains("Model: ")
+                .next()
+                .expect("badge")
+                .rect()
+                .center();
+            h.hover_at(badge);
+            h.drag_at(badge);
+            h.drop_at(badge);
+            settle(&mut h);
+            point(&mut h, Role::RadioButton, "Agent");
+            clean(&h, &format!("{at} kinds"));
+            // Both kinds are whole inside the window, also where the description wraps.
+            let last = h.get_by_label_contains("Full auto: ").rect();
+            assert!(last.max.y <= size.y - 8.0, "{at}: {last:?}");
+            shot(&mut h, &format!("mode-kinds-{shade}-{}", size.x));
+            let full = "Full auto: Never asks. Runs every command and opens every site; only CUI lockdown and your organization's policy stop it.";
+            point(&mut h, Role::RadioButton, full);
+            assert!(focused(&h, Role::Button, "Cancel"), "{at}: focus goes in");
+            clean(&h, &format!("{at} note"));
+            shot(&mut h, &format!("risk-note-{shade}-{}", size.x));
+            h.key_press(Key::Escape);
+            settle(&mut h);
+            assert!(!has(&h, "Enable full auto-mode?"), "{at}: Esc closes");
+            assert!(
+                focused(&h, Role::RadioButton, "Agent"),
+                "{at}: focus returns"
+            );
+            // The keyboard alone: Space on Agent opens its kinds.
+            h.key_press(Key::Space);
+            settle(&mut h);
+            point(&mut h, Role::RadioButton, full);
+            engine.answers.lock().expect("lock").insert(
+                "/api/modes".into(),
+                mode_answer("auto", FullAutoIs::Accepted),
+            );
+            point(&mut h, Role::Button, "Accept risk and enable");
+            assert!(badge_says_full_auto(&h), "{at}: {:?}", engine.paths());
+            shot(&mut h, &format!("badge-on-{shade}-{}", size.x));
+        }
+    }
+}
+
+#[test]
+fn the_dial_the_schedule_box_and_the_automations_switch_work_by_pointer_at_every_size() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false, "fullAuto": false },
+    ] });
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let shade = theme.trim_start_matches("lucid-");
+            let engine = Fake::default()
+                .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+                .answer("/api/automations", &list.to_string())
+                .answer("/api/automations/full-auto", r#"{"ok":true,"data":{}}"#);
+            let mut h = sized(&engine, theme, size);
+            open_form(&mut h);
+            point(&mut h, Role::Button, "Full auto");
+            assert!(focused(&h, Role::Button, "Cancel"), "{at}: focus goes in");
+            clean(&h, &format!("{at} schedule note"));
+            h.key_press(Key::Escape);
+            settle(&mut h);
+            assert!(has(&h, "Run a goal loop"), "{at}: only the note closes");
+            assert!(
+                focused(&h, Role::Button, "Full auto"),
+                "{at}: focus returns"
+            );
+            assert_eq!(engine.count("/api/automations/full-auto"), 0);
+            shot(&mut h, &format!("goal-automations-{shade}-{}", size.x));
+
+            point(&mut h, Role::Button, "Advanced");
+            open_dial(&mut h);
+            h.get_all_by_label("T2 allowed")
+                .last()
+                .expect("row")
+                .scroll_to_me();
+            settle(&mut h);
+            shot(&mut h, &format!("goal-dial-{shade}-{}", size.x));
+            choose(&mut h, "Schedule", "Daily at\u{2026}");
+            point(&mut h, Role::CheckBox, "Run it in full auto");
+            shot(&mut h, &format!("goal-schedule-{shade}-{}", size.x));
+            clean(&h, &format!("{at} form"));
+            point(&mut h, Role::Button, "Full auto");
+            point(&mut h, Role::Button, "Accept risk and enable");
+            let body = engine.body_of("/api/automations/full-auto");
+            assert_eq!(body["on"], true, "{at}");
+        }
+    }
+}

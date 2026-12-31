@@ -29,7 +29,7 @@ use super::wire::{self, Checker, Choice, Control};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::policy::PolicyReads;
 use crate::areas::fleet::shots::automations::{Form as Schedule, Sched, Unit};
-use crate::areas::providers::full_auto::{NoteAnswer, RiskNote, Seen};
+use crate::areas::providers::full_auto::{NoteAnswer, Refocus, RiskNote, Seen};
 use crate::areas::providers::picker_families::is_auxiliary_model;
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -264,6 +264,7 @@ pub(super) struct Form {
     run_auto: Option<bool>,
     /// The risk note, before the first use of full auto, and what waits for it.
     note: Option<(RiskNote, Noted)>,
+    refocus: Refocus,
     with: RunWith,
     policy: PolicyReads,
     pub(super) checker: Fetch<Checker>,
@@ -419,6 +420,7 @@ impl Form {
             auto: Seen::default(),
             run_auto: None,
             note: None,
+            refocus: Refocus::default(),
             with,
             policy: PolicyReads::default(),
             checker: Fetch::Loading,
@@ -636,7 +638,10 @@ impl Form {
         let mut run = None;
         Dialog::new(Id::unique("goal-form"), "Run a goal loop")
             .width(560.0)
-            .show(egui, &mut open, |ui| run = self.body(ui, ctx));
+            .show(egui, &mut open, |ui| {
+                self.refocus.run(ui);
+                run = self.body(ui, ctx);
+            });
         if let Some(launch) = run {
             return Outcome::Run(launch);
         }
@@ -667,24 +672,25 @@ impl Form {
             }
         }
         self.history.viewer(egui);
-        if let Some(id) = self.history.wants_note.take() {
-            self.note = Some((RiskNote::default(), Noted::Schedule(id)));
+        if let Some((id, opener)) = self.history.wants_note.take() {
+            self.note = Some((RiskNote::opened_by(opener), Noted::Schedule(id)));
         }
         if let Some((note, noted)) = &mut self.note {
-            match note.show(egui, ctx) {
-                NoteAnswer::Open => {}
-                NoteAnswer::Cancel => self.note = None,
-                NoteAnswer::Accept => {
-                    self.auto.state.accepted = true;
-                    self.history.full_auto.accepted = true;
-                    match noted {
-                        Noted::Save => self.save(ctx),
-                        Noted::Schedule(id) => {
-                            History::set_full_auto(&self.ask, ctx, id, FullAuto::On);
-                        }
+            let answer = note.show(egui, ctx);
+            if answer == NoteAnswer::Accept {
+                self.auto.state.accepted = true;
+                self.history.full_auto.accepted = true;
+                match noted {
+                    Noted::Save => self.save(ctx),
+                    Noted::Schedule(id) => {
+                        History::set_full_auto(&self.ask, ctx, id, FullAuto::On);
                     }
-                    self.note = None;
                 }
+            }
+            if answer != NoteAnswer::Open
+                && let Some((note, _)) = self.note.take()
+            {
+                self.refocus.later(egui, note.opener);
             }
         }
         if !open && self.preflight.is_none() && self.note.is_none() && !self.history.viewing()
@@ -1211,16 +1217,15 @@ impl Form {
                         self.focus = true;
                     }
                 }
-                if last
-                    && self.scheduled
-                    && ui
-                        .add_enabled(!self.saving, Button::new("Save automation").icon("clock"))
-                        .clicked()
-                {
-                    if self.save_in_full_auto() && !self.auto.state.accepted {
-                        self.note = Some((RiskNote::default(), Noted::Save));
-                    } else {
-                        self.save(ctx);
+                if last && self.scheduled {
+                    let save = Button::new("Save automation").icon("clock");
+                    let r = ui.add_enabled(!self.saving, save);
+                    if r.clicked() {
+                        if self.save_in_full_auto() && !self.auto.state.accepted {
+                            self.note = Some((RiskNote::opened_by(r.id), Noted::Save));
+                        } else {
+                            self.save(ctx);
+                        }
                     }
                 }
                 if ui.add(Button::new("Cancel")).clicked() {

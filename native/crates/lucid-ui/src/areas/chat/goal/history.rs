@@ -56,7 +56,7 @@ pub(super) struct History {
     /// What the engine says of full auto, for the saved automations' own switch.
     pub(super) full_auto: FullAutoState,
     /// The automation waiting for the risk note to be accepted.
-    pub(super) wants_note: Option<String>,
+    pub(super) wants_note: Option<(String, egui::Id)>,
     /// The user's own choice to show the loop history, over the automatic fold.
     stats_open: Option<bool>,
 }
@@ -377,13 +377,14 @@ impl History {
                             let words = RichText::new("Full auto").color(ink);
                             let tip = if a.full_auto { AUTO_IS_ON } else { AUTO_IS_OFF };
                             let choice = egui::Button::selectable(a.full_auto, words);
-                            if tooltip(ui.add(choice), tip).clicked() {
+                            let r = tooltip(ui.add(choice), tip);
+                            if r.clicked() {
                                 if a.full_auto {
                                     History::set_full_auto(ask, ctx, &a.id, FullAuto::Off);
                                 } else if full.accepted {
                                     History::set_full_auto(ask, ctx, &a.id, FullAuto::On);
                                 } else {
-                                    wants = Some(a.id.clone());
+                                    wants = Some((a.id.clone(), r.id));
                                 }
                             }
                         }

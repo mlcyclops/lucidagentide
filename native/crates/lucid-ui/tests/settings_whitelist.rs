@@ -18,7 +18,9 @@ use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use serde_json::{Value, json};
 use support::{
-    FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, shot, show_card,
+    FakeEngine, NARROW, SIZES, St, WIDE, audit, esc_returns_to_the_rail, evidence, fixture,
+    harness, panel, real_click, saying, scroll_and_click, shell_settings, shot, show_card,
+    uncovered,
 };
 
 fn engine(list: &str, posture: &str) -> FakeEngine {
@@ -391,4 +393,72 @@ fn a_damaged_unreadable_field_or_list_never_reads_as_empty() {
 
     let h = open(lucid_dark(), WIDE, engine("empty", "posture-enforced"));
     assert!(h.query_by_label_contains("could not be read").is_none());
+}
+
+fn unread_engine() -> FakeEngine {
+    let files = json!(["/home/u/.omp/lucid-whitelist.json"]);
+    engine("empty", "posture-enforced").get("/api/whitelist/posture", &unread_posture(&files))
+}
+
+/// The warning in the real window: visible and uncovered, the switch under it takes a real
+/// press, and Esc closes Settings back to its opener, window and side panel.
+#[test]
+fn ux_unreadable_warning_takes_real_input_and_esc_returns() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            for side in [false, true] {
+                let mut h = shell_settings(unread_engine(), theme, size);
+                if side {
+                    let to_side = h.get_by_label("Show settings as a side panel").rect();
+                    real_click(&mut h, to_side.center());
+                }
+                let middle = h.ctx.content_rect().center();
+                scroll_and_click(&mut h, middle, "Security & secrets");
+                let over = h.ctx.content_rect().right_bottom() - egui::vec2(200.0, 150.0);
+                scroll_and_click(&mut h, over, "Network Whitelist");
+                h.run_steps(8);
+                scroll_and_click(&mut h, over, "Allow web search");
+                uncovered(&h, UNREAD);
+                // No route takes the change: the refusal proves the press reached the switch.
+                assert!(
+                    h.query_by_label("Not changed").is_some(),
+                    "{theme} {size:?} side panel {side}"
+                );
+                esc_returns_to_the_rail(&mut h);
+            }
+        }
+    }
+}
+
+#[test]
+fn ux_unreadable_warning_passes_the_layout_audit() {
+    for (theme, palette) in [("dark", lucid_dark()), ("light", lucid_light())] {
+        for size in SIZES.into_iter().chain([NARROW]) {
+            for side in [false, true] {
+                let mut h = harness(palette, size, unread_engine(), |a| {
+                    if side {
+                        panel(a);
+                    }
+                    show_card(a, "security", "whitelist");
+                });
+                h.run();
+                h.get_by_label_contains(UNREAD);
+                audit(&h, &format!("whitelist {theme} {size:?} side panel {side}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn ux_a_slow_or_failing_list_is_never_called_empty() {
+    let slow = engine("empty", "posture-enforced").silent(Method::Get, "/api/whitelist");
+    let mut h = harness(lucid_dark(), WIDE, slow, |a| {
+        show_card(a, "security", "whitelist");
+    });
+    h.run_steps(8);
+    assert!(h.query_by_label_contains(NONE_YET).is_none());
+    let failed = engine("empty", "posture-enforced").fail(Method::Get, "/api/whitelist", "down");
+    let h = open(lucid_dark(), WIDE, failed);
+    h.get_by_label_contains("Could not load this card.");
+    assert!(h.query_by_label_contains(NONE_YET).is_none());
 }

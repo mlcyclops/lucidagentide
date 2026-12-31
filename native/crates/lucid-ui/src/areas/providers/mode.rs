@@ -20,7 +20,7 @@ use lucid_ui_kit::type_scale::{ROW_TITLE, SMALL, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::{Value, json};
 
-use super::full_auto::{FullAutoState, NoteAnswer, ORG_OFF, RiskNote};
+use super::full_auto::{FullAutoState, NoteAnswer, ORG_OFF, Refocus, RiskNote};
 use super::picker::reply_data;
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -134,6 +134,10 @@ pub(super) struct ModeSwitch {
     retries: u8,
     /// Agent's two kinds are shown.
     kinds: bool,
+    kinds_h: f32,
+    /// The Agent segment, as last drawn: it opens the risk note.
+    agent_id: Option<egui::Id>,
+    refocus: Refocus,
     /// The risk note, before full auto is asked for the first time.
     note: Option<RiskNote>,
     inbox: Inbox,
@@ -148,7 +152,8 @@ impl ModeSwitch {
     /// The room the row takes.
     pub(super) fn height(&self) -> f32 {
         if self.kinds {
-            ROW_H + 8.0 + 2.0 * (KIND_H + KIND_GAP)
+            // As last drawn: the description wraps with the width.
+            ROW_H + 8.0 + self.kinds_h.max(2.0 * (KIND_H + KIND_GAP))
         } else {
             ROW_H + 8.0
         }
@@ -278,6 +283,7 @@ impl ModeSwitch {
     /// Draws the row, Agent's two kinds under it and the risk note over the window.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
+        self.refocus.run(ui);
         let mut pressed = None;
         let mut retry = false;
         // As high as the switch, so that the label stands beside its middle.
@@ -318,6 +324,7 @@ impl ModeSwitch {
                     // The kit numbers the segments under the group; a press on Agent opens its kinds,
                     // also when it is the chosen one.
                     let agent = ui.ctx().read_response(group.id.with(0));
+                    self.agent_id = Some(group.id.with(0));
                     if agent.as_ref().is_some_and(egui::Response::clicked) {
                         self.kinds = !self.kinds;
                     } else if group.changed() {
@@ -338,25 +345,34 @@ impl ModeSwitch {
                 }
             },
         );
+        let mut chosen = None;
         if self.kinds
             && let (None, Known::Is(on)) = (self.asked, self.known)
-            && let Some(kind) = self.kinds_ui(ui, on)
         {
+            let top = ui.cursor().top();
+            chosen = self.kinds_ui(ui, on).map(|kind| (on, kind));
+            let h = ui.cursor().top() - top;
+            if (h - self.kinds_h).abs() > 0.5 {
+                self.kinds_h = h;
+                ui.ctx().request_repaint();
+            }
+        }
+        if let Some((on, kind)) = chosen {
             self.kinds = false;
             if kind == UiMode::Auto && !self.full.accepted {
-                self.note = Some(RiskNote::default());
+                self.note = self.agent_id.map(RiskNote::opened_by);
             } else if kind != on {
                 pressed = Some(kind);
             }
         }
         if let Some(note) = &mut self.note {
-            match note.show(ui.ctx(), ctx) {
-                NoteAnswer::Open => {}
-                NoteAnswer::Cancel => self.note = None,
-                NoteAnswer::Accept => {
-                    self.note = None;
-                    pressed = Some(UiMode::Auto);
-                }
+            let answer = note.show(ui.ctx(), ctx);
+            if answer != NoteAnswer::Open {
+                self.refocus.later(ui.ctx(), note.opener);
+                self.note = None;
+            }
+            if answer == NoteAnswer::Accept {
+                pressed = Some(UiMode::Auto);
             }
         }
         if retry {

@@ -12,7 +12,9 @@ use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::onboarding::cui::DOD_TITLE;
 use lucid_ui::areas::providers::picker::CONFIG_CACHE_KEY;
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, UiPrefs};
+use lucid_ui::areas::{
+    AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, UiPrefs,
+};
 use lucid_ui::shell::Shell;
 use serde_json::{Value, json};
 
@@ -991,4 +993,89 @@ fn onboarding_a_damaged_policy_is_said_and_asks_no_email() {
     let h = open(None);
     assert!(!has(&h, "policy"));
     assert!(has(&h, "Set your work email"));
+}
+
+/// The two start toasts at every size and theme: their buttons are inside the window, apart from
+/// each other and on top, a real press opens Settings, "Close" brings the older toast forward, and
+/// the keyboard reaches them too.
+#[test]
+fn ux_policy_toasts_take_real_input() {
+    const BOTH: &str = r#"{"damaged":"/etc/lucid/managed.json","reason":"it is not valid JSON","ignoredVariablePath":"/tmp/mine.json"}"#;
+    let sizes = [
+        Vec2::new(940.0, 600.0),
+        Vec2::new(1320.0, 860.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            let at = format!("{theme} {size:?}");
+            let open = || {
+                let fake = answered();
+                fake.world().policy = Some(BOTH);
+                let mut shell = Shell::new(Box::new(fake));
+                shell.set_theme(theme);
+                let mut h = Harness::builder()
+                    .with_size(size)
+                    .with_step_dt(1.0 / 60.0)
+                    .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+                h.run_steps(60);
+                h
+            };
+            let mut h = open();
+            if size == sizes[0]
+                && let Ok(dir) = std::env::var("LUCID_SHOTS")
+            {
+                let mut shell = Shell::new(Box::new(answered()));
+                shell.set_theme(theme);
+                let mut before = Harness::builder()
+                    .with_size(size)
+                    .with_step_dt(1.0 / 60.0)
+                    .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+                before.run_steps(60);
+                let short = theme.trim_start_matches("lucid-");
+                for (shown, when) in [(&mut before, "before"), (&mut h, "after")] {
+                    let png = shown.render().expect("render");
+                    png.save(format!("{dir}/policy-toasts-{short}-{when}.png"))
+                        .expect("save");
+                }
+            }
+            assert!(has(&h, "The company policy cannot be read"), "{at}");
+            let names = ["Open Settings", "Close", "Dismiss notification"];
+            let rects = names.map(|n| h.get_by_label(n).rect());
+            for (i, r) in rects.iter().enumerate() {
+                assert!(h.ctx.content_rect().contains_rect(*r), "{at}: {}", names[i]);
+                for other in &rects[i + 1..] {
+                    assert!(!r.intersects(*other), "{at}: {} overlaps", names[i]);
+                }
+            }
+            click_at(&mut h, rects[1].center());
+            h.run_steps(30);
+            // The older toast comes forward with its own buttons.
+            assert!(has(&h, "/tmp/mine.json is not used"), "{at}");
+            assert!(!has(&h, "Until it is repaired"), "{at}");
+
+            let mut h = open();
+            let to_settings = h.get_by_label("Open Settings").rect().center();
+            click_at(&mut h, to_settings);
+            h.run_steps(30);
+            assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings), "{at}");
+            h.key_press(Key::Escape);
+            h.run_steps(8);
+            assert_eq!(h.state().nav().overlay(), None, "{at}");
+
+            let mut h = open();
+            let focused = |h: &Harness<'_, Shell>| h.get_by_label("Open Settings").is_focused();
+            let mut tabs = 0;
+            while !focused(&h) {
+                assert!(tabs < 200, "{at}: Tab never reaches the toast");
+                h.key_press(Key::Tab);
+                h.run_steps(2);
+                tabs += 1;
+            }
+            h.key_press(Key::Enter);
+            h.run_steps(30);
+            assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings), "{at}");
+        }
+    }
 }

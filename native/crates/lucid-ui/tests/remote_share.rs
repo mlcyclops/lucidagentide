@@ -167,6 +167,8 @@ impl Engine for Fake {
         w.calls.push((call.path.clone(), body.clone()));
         let answer = match call.path.as_str() {
             path if w.broken == Some(path) => Err(EngineError::Failed("HTTP 500".into())),
+            "/api/modes" => Ok(envelope(r#"{"ui":"agent","fullAuto":{"guests":true}}"#)),
+            "/api/collab/guest-auto" => Ok(envelope(r#"{"guests":false}"#)),
             "/api/collab/status" => Ok(envelope(&w.status_json())),
             "/api/collab/start" => Ok(if let Some(why) = w.refuse_start {
                 format!(r#"{{"ok":false,"error":"{why}"}}"#)
@@ -1142,5 +1144,178 @@ fn shot(h: &mut Harness<'static, State>, name: &str) {
     if let Ok(dir) = std::env::var("LUCID_SHOTS") {
         let png = h.render().expect("render");
         png.save(format!("{dir}/{name}.png")).expect("save");
+    }
+}
+
+#[test]
+fn the_guest_full_auto_switch_is_pressable_at_every_size() {
+    let name = "Prompts from the edit link follow my full auto";
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let at = format!("{theme_id} {}x{}", size.x, size.y);
+            let engine = Fake::default();
+            lock(&engine.0).relay = Some("wss://relay.example".to_owned());
+            let mut h = harness_at(engine, theme_id, size);
+            open(&mut h);
+            assert!(h.query_by_label(name).is_none(), "{at}: view only");
+            click(&mut h, DRIVE_BOX);
+            h.get_by_label(name).scroll_to_me();
+            h.run();
+            let warning = "Anyone with that link can then run commands on this computer.";
+            assert!(h.query_by_label(warning).is_some(), "{at}");
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+            if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+                let png = h.render().expect("render");
+                let shade = theme_id.trim_start_matches("lucid-");
+                png.save(format!("{dir}/share-guest-auto-{shade}-{}.png", size.x))
+                    .expect("save");
+            }
+            h.get_by_label(name).click();
+            h.run();
+            let on = h.get_by_label(name).accesskit_node().toggled();
+            assert_eq!(on, Some(egui::accesskit::Toggled::False), "{at}");
+        }
+    }
+}
+
+fn press_at(h: &mut Harness<'static, State>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(4);
+}
+
+/// Real wheel turns over the dock until the node reading `label` is above the dock's foot.
+fn into_view(h: &mut Harness<'static, State>, label: &str) -> egui::Pos2 {
+    for _ in 0..30 {
+        let at = h.get_by_label(label).rect();
+        let foot = h.get_by_label("Join someone else's session").rect().top();
+        if at.bottom() < foot - 4.0 {
+            return at.center();
+        }
+        let over = h.state().docks[0].center();
+        h.hover_at(over);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -80.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(8);
+    }
+    panic!("{label} never came into view");
+}
+
+/// Each note is inside the dock, on the dock's layer, and nothing overlaps.
+fn notes_on_top(h: &Harness<'static, State>, notes: &[&str], at: &str) {
+    let dock = h.state().docks[0];
+    let title = h
+        .get_by_role_and_label(egui::accesskit::Role::Heading, "Session Share")
+        .rect()
+        .center();
+    for note in notes {
+        let r = h.get_by_label(note).rect();
+        assert!(dock.contains_rect(r), "{at}: {note} {r:?} in {dock:?}");
+        assert_eq!(
+            h.ctx.layer_id_at(r.center()),
+            h.ctx.layer_id_at(title),
+            "{at}: {note}"
+        );
+    }
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{at}: {report:?}");
+}
+
+/// The refusal and the ended notes where the dock first floats and snapped beside the rail: the
+/// controls under them take real presses and keys, and Esc closes the dock.
+#[test]
+fn ux_share_notes_take_real_input() {
+    const WHY: &str = "your organization allows only approved relays";
+    const ENDED: &str = "Sharing stopped: the relay was taken off the approved list";
+    const ENTER: &str = "Enter a relay your organization approves.";
+    const NO_RELAY: &str = "Enter a self-hosted wss:// URL, or tick the public relay.";
+    let sizes = [
+        Vec2::new(940.0, 600.0),
+        Vec2::new(1320.0, 860.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    let engine = |refused: bool| {
+        Fake::with(|w| {
+            w.relay = Some("wss://relay.example".into());
+            w.ended = Some(r#""the relay was taken off the approved list""#);
+            if refused {
+                w.refused = Some(r#""your organization allows only approved relays""#);
+            }
+        })
+    };
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            for snapped in [false, true] {
+                let at = format!("{theme_id} {size:?} snapped {snapped}");
+                let snap = |h: &mut Harness<'static, State>| {
+                    if !snapped {
+                        return;
+                    }
+                    let dock = h.state().docks[0];
+                    let from = dock.min + egui::vec2(120.0, 20.0);
+                    let to = from + egui::vec2(80.0 - dock.left(), 0.0);
+                    h.drag_at(from);
+                    h.run_steps(1);
+                    h.hover_at(to);
+                    h.run_steps(2);
+                    h.drop_at(to);
+                    h.run_steps(3);
+                    assert_eq!(h.state().docks[0].left(), 66.0, "{at}");
+                };
+
+                let mut h = harness_at(engine(true), theme_id, size);
+                snap(&mut h);
+                notes_on_top(&h, &[ENDED, WHY, ENTER], &at);
+                for name in ["Minimize Session Share", "Close Session Share"] {
+                    h.get_by_label(name);
+                }
+                // A press with nothing chosen answers with the form's own words.
+                let save = into_view(&mut h, "Save relay");
+                press_at(&mut h, save);
+                assert!(h.query_by_label(NO_RELAY).is_some(), "{at}");
+                h.key_press(egui::Key::Escape);
+                h.run_steps(3);
+                assert_eq!(h.state().docks, [], "{at}");
+
+                // A relay that may be used: the ended note stays and Start is still in reach.
+                let e = engine(false);
+                let mut h = harness_at(e.clone(), theme_id, size);
+                snap(&mut h);
+                notes_on_top(&h, &[ENDED], &at);
+                let start = into_view(&mut h, "Start sharing");
+                press_at(&mut h, start);
+                assert_eq!(e.sent("/api/collab/start").len(), 1, "{at}");
+            }
+        }
+    }
+}
+
+/// No note is made up while the answer is out, or when it cannot be read.
+#[test]
+fn ux_share_notes_are_quiet_while_the_status_is_unknown() {
+    let slow = Fake::configured();
+    lock(&slow.0).hold = Some("/api/collab/status");
+    let broken = Fake::with(|w| w.broken = Some("/api/collab/status"));
+    for (engine, says) in [(slow, "Loading\u{2026}"), (broken, "HTTP 500")] {
+        let h = harness(engine);
+        assert!(h.query_by_label_contains(says).is_some(), "{says}");
+        assert!(h.query_by_label_contains("Sharing stopped").is_none());
+        assert!(h.query_by_label_contains("approves").is_none());
+        assert!(!has(&h, "Start sharing"));
     }
 }

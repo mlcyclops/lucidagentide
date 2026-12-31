@@ -54,13 +54,17 @@ pub(super) fn area(
     ui.add_space(8.0);
     match (&a.data, view::jobs_tile(a.data.as_ref(), now, tz)) {
         (Some(d), Some(t)) => {
-            if tile(ui, ctx, &t, d, now, tz, zone) {
+            let r = tile(ui, ctx, &t, d, now, tz, zone);
+            a.opener = Some(r.id);
+            if r.clicked() {
                 out.push(Action::Open);
             }
         }
         (Some(_), None) => {
             one_line_label(ui, "No scheduled jobs yet.");
-            if ui.button("Add a scheduled job").clicked() {
+            let r = ui.button("Add a scheduled job");
+            a.opener = Some(r.id);
+            if r.clicked() {
                 out.push(Action::Open);
             }
         }
@@ -78,6 +82,13 @@ pub(super) fn area(
                 one_line_label(ui, "Loading scheduled jobs\u{2026}");
             }
         },
+    }
+    // A frame after the close, when the sheet no longer holds the input back from the tile.
+    if a.sheet.is_none() && std::mem::take(&mut a.focus_back) {
+        if let Some(id) = a.opener {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        ui.ctx().request_repaint();
     }
     if a.opening.is_some() {
         one_line_label(ui, "Opening scheduled jobs\u{2026}");
@@ -109,7 +120,7 @@ fn tile(
     now: i64,
     tz: i32,
     zone: Option<&str>,
-) -> bool {
+) -> egui::Response {
     let stroke = if t.attn {
         (1.5, color(ctx, "amber", Color32::YELLOW))
     } else {
@@ -118,8 +129,7 @@ fn tile(
     let text = RichText::new(format!("{}\n{}", t.n, t.label));
     let resp = ui.add(Button::new(text).stroke(stroke).min_size(vec2(88.0, 48.0)));
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Scheduled jobs"));
-    let resp = resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz, zone));
-    resp.clicked()
+    resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz, zone))
 }
 
 /// The hover card (`jobsHoverHtml`): the 7 by 24 grid, the next five runs, the summary.
@@ -224,7 +234,11 @@ fn sheet(
     ui.horizontal(|ui| {
         ui.label(RichText::new("Scheduled jobs").strong().size(16.0));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, "\u{00D7}", "Close").clicked() {
+            let close = icon_button(ui, "\u{00D7}", "Close");
+            if std::mem::take(&mut sh.focus_in) {
+                close.request_focus();
+            }
+            if close.clicked() {
                 out.push(Action::Close);
             }
         });
@@ -234,7 +248,10 @@ fn sheet(
         ui.label(RichText::new(zone).weak());
     }
     ui.separator();
-    let max_h = ui.ctx().content_rect().height() - 120.0;
+    // egui centers the modal: what the head leaves must keep it clear of the shell's title bar
+    // (40 px), which lies over it, and as far from the bottom.
+    let frame = 2.0 * 40.0 + 16.0;
+    let max_h = (ui.ctx().content_rect().height() - frame - ui.min_rect().height()).max(120.0);
     // An Area sizes from its last frame, so without a floor the viewport never grows past it.
     ScrollArea::vertical()
         .max_height(max_h)

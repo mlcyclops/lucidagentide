@@ -60,6 +60,10 @@ pub struct JobsArea {
     opening: Option<Opening>,
     /// The open sheet.
     sheet: Option<Sheet>,
+    /// The tile (or "Add a scheduled job") that opens the sheet, and whether it gets the focus
+    /// back now that the sheet closed.
+    opener: Option<egui::Id>,
+    focus_back: bool,
 }
 
 #[derive(Debug, Default)]
@@ -80,6 +84,8 @@ struct Sheet {
     err: String,
     /// Rows whose History is open.
     hist_open: HashSet<String>,
+    /// The sheet just opened: the focus goes to its Close button.
+    focus_in: bool,
     /// Focus the Name field next frame (Edit pressed).
     focus_name: bool,
     /// Give focus back to this row's Edit button (Cancel or a save).
@@ -101,6 +107,7 @@ impl Sheet {
             editing: None,
             err: String::new(),
             hist_open: HashSet::new(),
+            focus_in: true,
             focus_name: false,
             focus_edit: None,
             saving: false,
@@ -262,6 +269,7 @@ impl JobsArea {
     /// Esc, the backdrop or Close (`close`): drop the sheet and refresh the tile.
     fn close_sheet(&mut self, ctx: &AreaCtx<'_>, time: f64) {
         self.sheet = None;
+        self.focus_back = true;
         self.refresh(ctx, time);
     }
 

@@ -447,6 +447,10 @@ Stricter than `app.ts`, or different from it:
 - While a loop's stream is read without its turn in the thread, nothing staged or typed is sent and Stop
   stays.
 
+The dial stands at `goal_dial.ts`'s defaults and says allowed or blocked for every row but Shell; in full
+auto every row is at T4 and locked. A schedule has its own full auto (a box on save, a button on each saved
+goal), behind the same risk note.
+
 ## The look of the conversation (port/visual-chat)
 
 Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.

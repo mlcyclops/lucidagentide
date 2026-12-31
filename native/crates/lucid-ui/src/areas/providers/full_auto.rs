@@ -79,18 +79,55 @@ pub(crate) enum NoteAnswer {
     Accept,
 }
 
-/// The risk note of full auto (`withAutoRisk`): Fleet's, and one acceptance covers both.
+/// Gives a control the focus back after the note closed. egui counts the closed note as the top modal for
+/// one more pass, and takes the focus from everything under it.
 #[derive(Debug, Default)]
-pub(crate) struct RiskNote(RiskBox);
+pub(crate) struct Refocus(Option<(egui::Id, u64)>);
+
+impl Refocus {
+    pub(crate) fn later(&mut self, egui: &egui::Context, id: egui::Id) {
+        self.0 = Some((id, egui.cumulative_pass_nr() + 2));
+        egui.request_repaint();
+    }
+
+    /// Call each frame where the control is drawn, before it.
+    pub(crate) fn run(&mut self, ui: &Ui) {
+        let Some((id, due)) = self.0 else {
+            return;
+        };
+        if ui.ctx().cumulative_pass_nr() >= due {
+            ui.memory_mut(|m| m.request_focus(id));
+            self.0 = None;
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// The risk note of full auto (`withAutoRisk`): Fleet's, and one acceptance covers both.
+#[derive(Debug)]
+pub(crate) struct RiskNote {
+    risk: RiskBox,
+    /// The control that asked. Its owner gives it the focus back with [`Refocus`].
+    pub(crate) opener: egui::Id,
+}
 
 impl RiskNote {
+    pub(crate) fn opened_by(opener: egui::Id) -> Self {
+        Self {
+            risk: RiskBox::default(),
+            opener,
+        }
+    }
+
     /// Draws the note. Accept with "all agents" ticked also turns Fleet's full auto-mode on.
     pub(crate) fn show(&mut self, egui: &egui::Context, ctx: &AreaCtx<'_>) -> NoteAnswer {
-        match risk_dialog(egui, "main", None, &mut self.0) {
+        let press = risk_dialog(egui, "main", None, &mut self.risk);
+        match press {
             RiskPress::None => NoteAnswer::Open,
             RiskPress::Cancel => NoteAnswer::Cancel,
             RiskPress::Accept => {
-                if self.0.all {
+                if self.risk.all {
                     let body = json!({ "on": true, "acceptRisk": true }).to_string();
                     // Fleet shows its own state.
                     ctx.engine()

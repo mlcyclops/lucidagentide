@@ -25,7 +25,10 @@ use lucid_ui::areas::fleet::sched::model::{
     row_meta, row_target, stay_open_note,
 };
 use lucid_ui::areas::preview::{Desktop, PathCall};
-use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
+use lucid_ui::areas::{
+    AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -831,6 +834,10 @@ type Asked = Arc<Mutex<Vec<(&'static str, String)>>>;
 
 /// A desktop whose opener answers `found` and records what it was asked for.
 fn desktop(h: &Harness<'static, State>, found: fn(&str) -> bool) -> Asked {
+    desktop_in(&h.ctx, found)
+}
+
+fn desktop_in(ctx: &egui::Context, found: fn(&str) -> bool) -> Asked {
     let asked = Asked::default();
     let call = |what: &'static str| -> PathCall {
         let asked = Arc::clone(&asked);
@@ -844,7 +851,7 @@ fn desktop(h: &Harness<'static, State>, found: fn(&str) -> bool) -> Asked {
         open_file: call("open"),
         show_in_folder: call("show"),
     }
-    .install(&h.ctx);
+    .install(ctx);
     asked
 }
 
@@ -948,4 +955,147 @@ fn sched_new_job_sends_the_picked_model_and_report() {
     let p = posts(&h);
     assert_eq!(p[0].1["model"], "google/gem-y");
     assert_eq!(p[0].1["report"], true);
+}
+
+struct InShell(FakeEngine);
+
+impl std::fmt::Debug for InShell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InShell")
+    }
+}
+
+impl Engine for InShell {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let ours = [
+            "/api/jobs",
+            "/api/config",
+            "/api/asksage",
+            "/api/managed",
+            "/api/local-providers",
+            "/api/auth",
+        ]
+        .iter()
+        .any(|p| call.path == *p || call.path.starts_with("/api/jobs/"));
+        if ours {
+            self.0.call(call, reply);
+        } else {
+            reply(Err(EngineError::Failed("offline".into())));
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// The sheet as the app shows it: over the shell, opened from the Fleet's More menu by real presses.
+fn in_shell(theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let engine = InShell(FakeEngine {
+        jobs: Mutex::new(Some(REPORTS)),
+        targets: Mutex::new(TARGETS),
+        create: Mutex::new(r#"{"ok":true,"data":{}}"#),
+        calls: Arc::default(),
+        hold: Mutex::new(false),
+        held: Mutex::default(),
+    });
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    shell.set_nav(shell.nav().open(AreaId::Fleet));
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(6);
+    let at = h
+        .get_by_role_and_label(Role::Button, "More")
+        .rect()
+        .center();
+    double_press::press_at(&mut h, at);
+    let at = h
+        .get_by_role_and_label(Role::Button, "Jobs")
+        .rect()
+        .center();
+    double_press::press_at(&mut h, at);
+    h.run_steps(4);
+    h
+}
+
+/// Every control this change adds, at every size of the checklist: reachable by a real press and on
+/// top; Esc closes the sheet only, and the focus goes back to More.
+#[test]
+fn sched_sheet_takes_real_presses_in_the_shell() {
+    const LAYER: &str = "fleet-jobs-sheet";
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = in_shell(theme, size);
+            let asked = desktop_in(&h.ctx, |_| true);
+            assert!(
+                h.get_by_role_and_label(Role::Button, "Close")
+                    .accesskit_node()
+                    .is_focused(),
+                "the focus goes into the sheet at {size:?}"
+            );
+            let press = |h: &mut Harness<'static, Shell>, role, label: &str| {
+                let at = double_press::reach(h, role, label, LAYER);
+                double_press::press_at(h, at);
+            };
+            press(&mut h, Role::Button, "History");
+            double_press::all_buttons_named(&h);
+            press(&mut h, Role::Button, "Copy this report's path");
+            assert!(h.query_by_label("Path copied").is_some(), "{size:?}");
+            // The first of the two folder buttons is the HTML report's.
+            press(&mut h, Role::Button, "Show this report in its folder");
+            press(&mut h, Role::Button, "Open this report in your browser");
+            wait_for(&asked, 2);
+            press(&mut h, Role::ComboBox, "Model");
+            assert!(
+                h.query_by_label("Gem Y").is_some(),
+                "the list opens at {size:?}"
+            );
+            let at = h.get_by_label("Gem Y").rect().center();
+            double_press::press_at(&mut h, at);
+            assert_eq!(
+                h.get_by_role_and_label(Role::ComboBox, "Model")
+                    .accesskit_node()
+                    .value()
+                    .as_deref(),
+                Some("Gem Y")
+            );
+            press(&mut h, Role::CheckBox, REPORT);
+            assert_eq!(
+                h.get_by_role_and_label(Role::CheckBox, REPORT)
+                    .accesskit_node()
+                    .toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            assert!(
+                h.query_by_label("New job").is_none(),
+                "Esc closes the sheet"
+            );
+            assert!(
+                h.get_by_role_and_label(Role::Button, "More")
+                    .accesskit_node()
+                    .is_focused(),
+                "the focus returns to the opener at {size:?}"
+            );
+        }
+    }
+}
+
+const REPORT: &str = "Write an HTML report of each run and open it in the browser";
+
+/// The box audit with a history open and a job in the form, at every size of the checklist.
+#[test]
+fn sched_runs_and_form_keep_their_spacing_at_every_size() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = harness(theme, size, Some(REPORTS));
+            desktop_in(&h.ctx, |_| true);
+            open_history(&mut h);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+        }
+    }
 }

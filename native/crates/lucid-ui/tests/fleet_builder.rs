@@ -701,3 +701,43 @@ fn schedule_runs_unfold_under_their_last_line() {
     h.run();
     assert!(h.query_by_label("Succeeded").is_none());
 }
+
+/// The new controls take real presses and keep their spacing at every size of the checklist.
+#[test]
+fn schedule_model_report_and_runs_take_real_presses_at_every_size() {
+    const REPORT: &str = "Write an HTML report of each run and open it in the browser";
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let (mut h, _) = harness(theme, size, Agents::Up);
+            show(&mut h, Screen::Schedule);
+            let press = |h: &mut Harness<'static, State>, role, label: &str| {
+                h.get_by_role_and_label(role, label).scroll_to_me();
+                h.run_steps(8);
+                let at = h.get_by_role_and_label(role, label).rect();
+                assert!(h.ctx.content_rect().contains_rect(at), "{label} {size:?}");
+                double_press::press_at(h, at.center());
+            };
+            press(&mut h, egui::accesskit::Role::CheckBox, REPORT);
+            assert_eq!(
+                h.get_by_role_and_label(egui::accesskit::Role::CheckBox, REPORT)
+                    .accesskit_node()
+                    .toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            press(&mut h, egui::accesskit::Role::ComboBox, "Model");
+            assert!(h.query_by_label("Gem Y").is_some(), "{size:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(4);
+            assert!(h.query_by_label("Gem Y").is_none(), "Esc closes the list");
+            press(
+                &mut h,
+                egui::accesskit::Role::Button,
+                "Last run Wed, Oct 7, 2:00 AM: Succeeded",
+            );
+            assert!(h.query_by_label("Failed").is_some(), "{size:?}");
+            double_press::all_buttons_named(&h);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+        }
+    }
+}

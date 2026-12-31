@@ -13,9 +13,11 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::jobs::JobsArea;
+use lucid_ui::areas::preview::{Desktop, PathCall};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
 };
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
@@ -752,4 +754,187 @@ fn a_second_press_takes_no_second_job() {
         let calls = h.state().calls();
         calls.iter().filter(|c| c.1 == "/api/jobs/delete").count()
     });
+}
+
+struct InShell(FakeEngine);
+
+impl std::fmt::Debug for InShell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InShell")
+    }
+}
+
+/// The shell's other areas ask for routes this fake does not answer: they read as offline.
+impl Engine for InShell {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let ours = [
+            "/api/jobs",
+            "/api/config",
+            "/api/asksage",
+            "/api/managed",
+            "/api/local-providers",
+            "/api/auth",
+        ]
+        .iter()
+        .any(|p| call.path == *p || call.path.starts_with("/api/jobs/"));
+        if ours {
+            self.0.call(call, reply);
+        } else {
+            reply(Err(EngineError::Failed("offline".into())));
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// One job whose runs have an HTML report, another file and no end.
+const REPORTS: &str = r#"{"ok":true,"data":{"jobs":[{"id":"j1","name":"Nightly","prompt":"p","cron":"0 2 * * *","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","history":[
+ {"startedAt":1791338400000,"endedAt":1791338820000,"outcome":"ok","report":"/home/ana/.lucid/reports/portal/nightly.html"},
+ {"startedAt":1791252000000,"endedAt":1791255600000,"outcome":"timeout","note":"canceled after 60 min","report":"/home/ana/run.sh"}],
+ "target":{"laneId":"l1","name":"Portal","cwd":"/w/portal"}}],"running":[],"upcoming":[]}}"#;
+const REPORT: &str = "Write an HTML report of each run and open it in the browser";
+
+fn reports() -> Mode {
+    Mode::Reply {
+        list: REPORTS,
+        targets: reply!("api_jobs_targets.ok"),
+        run: reply!("api_jobs.run_ok"),
+        update: reply!("api_jobs.update_ok"),
+    }
+}
+
+/// The app with the sheet opened as a user does: Ctrl+K, the palette entry, Enter.
+fn in_shell(theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let engine = InShell(FakeEngine {
+        mode: reports(),
+        calls: Arc::default(),
+        held: Arc::default(),
+    });
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(6);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    h.event(egui::Event::Text("Scheduled jobs".into()));
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    h
+}
+
+#[test]
+fn jobs_sheet_takes_real_presses_in_the_shell() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = in_shell(theme, size);
+            let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+            let call = || -> PathCall {
+                let asked = Arc::clone(&asked);
+                Arc::new(move |p: &str| {
+                    asked.lock().expect("lock").push(p.to_owned());
+                    true
+                })
+            };
+            Desktop {
+                views: None,
+                open_file: call(),
+                show_in_folder: call(),
+            }
+            .install(&h.ctx);
+            // The title bar's window Close and the sheet's Close share a name: the sheet's has the focus.
+            let close = h
+                .get_all_by_label("Close")
+                .find(|n| n.accesskit_node().is_focused())
+                .expect("the focus goes into the sheet");
+            let at = close.rect();
+            assert!(
+                at.top() >= 40.0,
+                "Close under the title bar at {size:?}: {at:?}"
+            );
+            let layer = h.ctx.layer_id_at(at.center()).expect("a layer").id;
+            let press = |h: &mut Harness<'static, Shell>, role, label: &str| {
+                h.query_all_by_role_and_label(role, label)
+                    .next()
+                    .expect(label)
+                    .scroll_to_me();
+                h.run_steps(8);
+                let rect = h
+                    .query_all_by_role_and_label(role, label)
+                    .next()
+                    .expect(label)
+                    .rect();
+                assert!(h.ctx.content_rect().contains_rect(rect), "{label} {size:?}");
+                assert!(rect.top() >= 40.0, "{label} {size:?}: {rect:?}");
+                assert_eq!(
+                    h.ctx.layer_id_at(rect.center()).map(|l| l.id),
+                    Some(layer),
+                    "{label} covered at {size:?}"
+                );
+                double_press::press_at(h, rect.center());
+            };
+            press(&mut h, Role::Button, "History");
+            double_press::all_buttons_named(&h);
+            press(&mut h, Role::Button, "Copy this report's path");
+            assert!(h.query_by_label("Path copied").is_some(), "{size:?}");
+            press(&mut h, Role::Button, "Open this report in your browser");
+            for _ in 0..500 {
+                if !asked.lock().expect("lock").is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(asked.lock().expect("lock").len(), 1);
+            press(&mut h, Role::ComboBox, "Model");
+            assert!(
+                h.query_by_label("Gem Y").is_some(),
+                "the list opens at {size:?}"
+            );
+            h.key_press(egui::Key::Escape);
+            h.run_steps(4);
+            assert!(h.query_by_label("Gem Y").is_none(), "Esc closes the list");
+            assert!(h.query_by_label("New job").is_some(), "and not the sheet");
+            press(&mut h, Role::CheckBox, REPORT);
+            assert_eq!(
+                h.get_by_role_and_label(Role::CheckBox, REPORT)
+                    .accesskit_node()
+                    .toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            h.key_press(egui::Key::Escape);
+            h.run_steps(8);
+            assert!(
+                h.query_by_label("New job").is_none(),
+                "Esc closes the sheet"
+            );
+            assert_eq!(h.state().nav().overlay(), Some(AreaId::Jobs), "and only it");
+            assert!(
+                h.get_by_role_and_label(Role::Button, "Scheduled jobs")
+                    .accesskit_node()
+                    .is_focused(),
+                "the focus returns to the tile at {size:?}"
+            );
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            assert_eq!(h.state().nav().overlay(), None);
+        }
+    }
+}
+
+#[test]
+fn jobs_sheet_runs_keep_their_spacing_at_every_size() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = harness(reports(), theme, size);
+            open_sheet(&mut h);
+            h.get_by_label("History").click();
+            h.run();
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+        }
+    }
 }
