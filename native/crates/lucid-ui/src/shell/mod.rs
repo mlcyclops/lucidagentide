@@ -591,6 +591,11 @@ impl Shell {
             .extend(typed.into_iter().filter(|e| !is_enter(e)));
     }
 
+    /// Takes back what [`Shell::type_ahead`] brought and no message box has yet, for the shell that comes next.
+    pub fn take_typed_ahead(&mut self) -> Vec<egui::Event> {
+        std::mem::take(&mut self.ahead)
+    }
+
     /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
     pub fn typed(ui: &Ui) -> Vec<egui::Event> {
         ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
