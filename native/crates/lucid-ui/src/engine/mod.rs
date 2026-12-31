@@ -21,6 +21,9 @@ use crate::areas::{
 /// How long [`ApiEngine::ask`] waits. The routes it is for answer at once.
 const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How often [`ApiEngine::ask_while`] looks up from its wait.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Wakes the UI thread (egui's `Context::request_repaint`).
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
 
@@ -106,14 +109,36 @@ impl ApiEngine {
     ///
     /// As [`Engine::call`] replies.
     pub fn ask(&self, call: EngineCall) -> Result<String, EngineError> {
+        self.ask_while(call, ASK_LIMIT, &mut || ())
+    }
+
+    /// As [`ApiEngine::ask`], for an answer that may take until `limit`. `meanwhile` runs on this thread ten times a
+    /// second until it is there; it must not call the engine.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::call`] replies.
+    pub fn ask_while(
+        &self,
+        call: EngineCall,
+        limit: std::time::Duration,
+        meanwhile: &mut dyn FnMut(),
+    ) -> Result<String, EngineError> {
         if !self.is_running() {
             return Err(down());
         }
-        let sent = Self::send(&self.client, call);
         self.rt.block_on(async {
-            tokio::time::timeout(ASK_LIMIT, sent)
-                .await
-                .unwrap_or_else(|_| Err(EngineError::Failed("the engine did not answer".into())))
+            let sent = tokio::time::timeout(limit, Self::send(&self.client, call));
+            let mut sent = std::pin::pin!(sent);
+            loop {
+                match tokio::time::timeout(LOOK, &mut sent).await {
+                    Ok(Ok(answer)) => return answer,
+                    Ok(Err(_)) => {
+                        return Err(EngineError::Failed("the engine did not answer".into()));
+                    }
+                    Err(_) => meanwhile(),
+                }
+            }
         })
     }
 
@@ -397,6 +422,40 @@ mod tests {
         }
         assert!(wakes.load(Ordering::SeqCst) > 0);
         assert!(!format!("{e:?}").contains("TOKEN-MARKER-7"));
+    }
+
+    #[test]
+    fn a_long_wait_keeps_looking_up_and_ends_with_the_answer_or_the_limit() {
+        // It takes the connection, and answers nothing before it is told to.
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (go, told) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _ = told.recv();
+            // The first call was given up; the second is the one that is answered.
+            for s in l.incoming().take(2) {
+                let mut s = s.expect("accept");
+                let _ = s.read(&mut [0_u8; 8192]);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+                );
+            }
+        });
+        let (e, _) = engine(port);
+        let call = || EngineCall::get("/api/x");
+        let given_up = e.ask_while(call(), Duration::from_millis(250), &mut || ());
+        let why = EngineError::Failed("the engine did not answer".into());
+        assert_eq!(given_up, Err(why));
+
+        let mut looks = 0;
+        let answer = e.ask_while(call(), Duration::from_secs(20), &mut || {
+            looks += 1;
+            if looks == 3 {
+                go.send(()).expect("it waits");
+            }
+        });
+        assert_eq!((answer.as_deref(), looks >= 3), (Ok("ok"), true));
     }
 
     #[test]

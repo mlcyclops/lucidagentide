@@ -30,6 +30,10 @@ const TICK: Duration = Duration::from_millis(500);
 const LOOK: Duration = Duration::from_millis(8);
 /// The window thread is woken again after so many looks, should it have missed the first time.
 const WAKE_EVERY: u32 = 32;
+/// How long the engine may take to hand over its commands. It has them no more once it answers, so a call that is given
+/// up loses them. It answers nothing while it runs a program and waits for it, 45 s at most (`readMxcProbe`, then
+/// `mxcRoundTripProbe` in `desktop/mxc_runtime.ts`).
+const COMMANDS_LIMIT: Duration = Duration::from_secs(50);
 /// The widest picture the agent gets.
 const WIDEST: u32 = 1100;
 /// The moves of a drag (`agentBrowserDrag`).
@@ -532,6 +536,13 @@ trait Mailbox {
     fn is_up(&self) -> bool;
     /// The body of its answer.
     fn ask(&self, call: EngineCall) -> Option<String>;
+    /// As `ask`, for an answer that may take until `limit`. `meanwhile` runs again and again until it is there.
+    fn ask_while(
+        &self,
+        call: EngineCall,
+        limit: Duration,
+        meanwhile: &mut dyn FnMut(),
+    ) -> Option<String>;
 }
 
 impl Mailbox for ApiEngine {
@@ -541,6 +552,15 @@ impl Mailbox for ApiEngine {
 
     fn ask(&self, call: EngineCall) -> Option<String> {
         self.ask(call).ok()
+    }
+
+    fn ask_while(
+        &self,
+        call: EngineCall,
+        limit: Duration,
+        meanwhile: &mut dyn FnMut(),
+    ) -> Option<String> {
+        self.ask_while(call, limit, meanwhile).ok()
     }
 }
 
@@ -573,30 +593,39 @@ struct Browser<E> {
     opened: bool,
     /// What the engine and the pill know of the page.
     told: Page,
+    /// The window has ended and the engine does not know it yet: whether by its own X.
+    untold: Option<bool>,
 }
 
-impl<E: Mailbox> Browser<E> {
+impl<E: Mailbox + Clone> Browser<E> {
     /// Posts, and lets a failure be: the engine may be on its way back.
     fn post(&self, path: &str, body: &Value) {
         let _ = self.engine.ask(EngineCall::post(path, body.to_string()));
     }
 
-    /// Does what the window reported since the last look: its X, or a page that moved on.
-    fn look(&mut self) {
+    /// Hears the window and takes away one that has ended, without a word to the engine.
+    fn notice(&mut self) {
         let Some(live) = &mut self.live else { return };
         live.hear(0);
         if live.over.is_none() && take_close_asked(&self.ctx) {
             live.over = Some(ENDED.to_owned());
         }
         if live.over.is_some() {
-            let by_user = live.by_user;
+            self.untold = Some(live.by_user);
             self.end();
+        }
+    }
+
+    /// Does what the window reported since the last look: its X, or a page that moved on.
+    fn look(&mut self) {
+        self.notice();
+        if let Some(by_user) = self.untold.take() {
             self.post(
                 "/api/browser/status",
                 &json!({ "active": false, "closedByUser": by_user }),
             );
-            return;
         }
+        let Some(live) = &self.live else { return };
         if live.page != self.told {
             self.told = live.page.clone();
             self.post(
@@ -708,6 +737,20 @@ impl<E: Mailbox> Browser<E> {
         }
         self.look();
         let commands = self.commands();
+        // The window ended while the engine took its time: what it hands over now was meant for that window, and an
+        // `open` among it does not undo the user's X.
+        if let Some(by_user) = self.untold {
+            self.look();
+            let why = if by_user { CLOSED } else { ENDED };
+            for id in commands.iter().filter_map(|c| c["id"].as_str()) {
+                let failed = Err(why.to_owned().into());
+                self.post(
+                    "/api/browser/result",
+                    &result_body(id, failed, Page::default()),
+                );
+            }
+            return;
+        }
         if commands.is_empty() {
             self.compare();
         }
@@ -717,8 +760,10 @@ impl<E: Mailbox> Browser<E> {
     }
 
     /// The commands that wait at the engine, which has them no more then.
-    fn commands(&self) -> Vec<Value> {
-        let body = self.engine.ask(EngineCall::get("/api/browser/commands"));
+    fn commands(&mut self) -> Vec<Value> {
+        let call = EngineCall::get("/api/browser/commands");
+        let engine = self.engine.clone();
+        let body = engine.ask_while(call, COMMANDS_LIMIT, &mut || self.notice());
         let body = body.and_then(|body| lucid_base::json::parse(&body).ok());
         match body.map(|mut body| body["data"]["commands"].take()) {
             Some(Value::Array(commands)) => commands,
@@ -769,6 +814,7 @@ pub(crate) fn serve(engine: ApiEngine, seat: &Seat, window: AgentWindow, ending:
         shots: 0,
         opened: false,
         told: Page::default(),
+        untold: None,
     };
     while goes_on() {
         browser.tick();
@@ -1139,6 +1185,8 @@ mod between {
     #[derive(Default)]
     struct Post {
         down: bool,
+        /// It answers nothing.
+        stalled: bool,
         queue: Vec<Value>,
         active: bool,
         posts: Vec<(String, Value)>,
@@ -1204,6 +1252,23 @@ mod between {
                 b.posts.push((call.path, body));
                 Some("{}".to_owned())
             })
+        }
+
+        fn ask_while(
+            &self,
+            call: EngineCall,
+            limit: Duration,
+            meanwhile: &mut dyn FnMut(),
+        ) -> Option<String> {
+            let until = Instant::now() + limit;
+            while self.with(|b| b.stalled) {
+                if Instant::now() > until {
+                    return None;
+                }
+                meanwhile();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.ask(call)
         }
     }
 
@@ -1288,6 +1353,7 @@ mod between {
             shots: 0,
             opened: false,
             told: Page::default(),
+            untold: None,
         };
         (browser, engine, Screen::on(views))
     }
@@ -1357,6 +1423,47 @@ mod between {
         assert_eq!(engine.result("load")["error"], CLOSED);
         assert_eq!(engine.result("click")["error"], CLOSED);
         assert_eq!(engine.ends(), [json!(true)]);
+    }
+
+    #[test]
+    fn the_window_ends_at_once_while_the_engine_takes_its_time() {
+        for by_user in [true, false] {
+            let (mut browser, engine, screen) = with_a_page();
+            engine.with(|b| {
+                b.stalled = true;
+                b.queue.push(open("again", "https://example.com/"));
+            });
+            let views = browser.views.clone().expect("views");
+            let id = browser.live.as_ref().expect("open").view.id();
+            let ctx = browser.ctx.clone();
+            let seen = std::thread::scope(|s| {
+                let user = s.spawn(|| {
+                    if by_user {
+                        views.push(id, Event::Closed);
+                    } else {
+                        ask_to_close(&ctx);
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    let seen = (screen.closed(), engine.ends().len());
+                    engine.with(|b| b.stalled = false);
+                    seen
+                });
+                browser.tick();
+                user.join().expect("the user")
+            });
+            assert_eq!(seen, (1, 0), "gone, and nothing asked of a silent engine");
+            assert_eq!(engine.ends(), [json!(by_user)]);
+            let why = if by_user { CLOSED } else { ENDED };
+            assert_eq!(engine.result("again")["error"], why);
+            assert!(
+                browser.live.is_none(),
+                "the old command opens no new window"
+            );
+            // The agent may open it again.
+            engine.with(|b| b.queue.push(open("later", "https://example.com/")));
+            browser.tick();
+            assert_eq!(engine.result("later")["ok"], true);
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@ Different on purpose:
   page, and the commands behind it run.
 - "Close tab" and "Stop agent" close the window directly, besides the engine's route, and a window the engine counts as
   closed is closed at the next look. The engine can drop a close it has waited for too long.
+- The engine has 50 s to hand over its commands, because it keeps none it has answered with. The window's X and the chat's
+  buttons work meanwhile. Commands that come after one of them were for the window that is gone and fail.
 - Input is waited for until the page has it, at most half a second and a tenth of a second a key. A step after it
   then finds it done, and a text of which the page took only a part is reported as failed.
 - A drag rests on its target for 150 ms before the button comes up: the X11 drag and drop needs the target's answer.
