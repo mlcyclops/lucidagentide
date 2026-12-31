@@ -204,7 +204,7 @@ fn send(h: &mut Harness<'static, State>, prompt: &str) {
 }
 
 /// The link as the shell's monitor would report it.
-fn link(h: &mut Harness<'static, State>, state: &str, stable: bool) {
+fn link(h: &mut Harness<'static, State>, (state, stable): (&str, bool)) {
     let view = NetView::from_json(&json!({ "state": state, "stable": stable })).expect("a view");
     h.state().requests.set_net(
         Some(&view),
@@ -349,9 +349,9 @@ fn a_usage_limit_after_output_adds_its_own_card() {
 fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
     let engine = Script::new(&[DONE]);
     let mut h = wide(engine.clone());
-    link(&mut h, "offline", false);
+    link(&mut h, ("offline", false));
     send(&mut h, "from the train");
-    assert!(engine.sent().is_empty(), "held, not sent");
+    assert_eq!(engine.sent(), [""; 0], "held, not sent");
     assert!(
         has(&h, "from the train"),
         "the prompt shows, on an empty thread too"
@@ -363,10 +363,10 @@ fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
     ));
     h.get_by_label("Send now").click();
     settle(&mut h);
-    assert!(engine.sent().is_empty(), "still offline");
-    link(&mut h, "online", false);
-    assert!(engine.sent().is_empty(), "not stable yet");
-    link(&mut h, "online", true);
+    assert_eq!(engine.sent(), [""; 0], "still offline");
+    link(&mut h, ("online", false));
+    assert_eq!(engine.sent(), [""; 0], "not stable yet");
+    link(&mut h, ("online", true));
     settle(&mut h);
     assert_eq!(engine.sent(), ["from the train"]);
     assert!(
@@ -379,12 +379,12 @@ fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
 fn stop_waiting_keeps_the_prompt_and_sends_nothing() {
     let engine = Script::new(&[DONE]);
     let mut h = wide(engine.clone());
-    link(&mut h, "offline", false);
+    link(&mut h, ("offline", false));
     send(&mut h, "never mind");
     h.get_by_label("Stop waiting").click();
     settle(&mut h);
-    link(&mut h, "online", true);
-    assert!(engine.sent().is_empty());
+    link(&mut h, ("online", true));
+    assert_eq!(engine.sent(), [""; 0]);
     assert!(has(
         &h,
         "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself."
@@ -396,13 +396,13 @@ fn stop_waiting_keeps_the_prompt_and_sends_nothing() {
 fn a_new_session_gives_a_held_prompt_back_instead_of_sending_it_there() {
     let engine = Script::new(&[DONE]);
     let mut h = wide(engine.clone());
-    link(&mut h, "offline", false);
+    link(&mut h, ("offline", false));
     send(&mut h, "keep me");
     let s = h.state_mut();
     let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
     Area::on_event(&mut s.area, &ShellEvent::SessionReset, &ctx);
-    link(&mut h, "online", true);
-    assert!(engine.sent().is_empty());
+    link(&mut h, ("online", true));
+    assert_eq!(engine.sent(), [""; 0]);
     assert_eq!(
         h.get_by_role(Role::MultilineTextInput)
             .accesskit_node()
@@ -416,7 +416,7 @@ fn a_new_session_gives_a_held_prompt_back_instead_of_sending_it_there() {
 fn a_network_failure_resends_twice_then_offers_another_model() {
     let engine = Script::new(&[WIRE, WIRE, WIRE]);
     let mut h = wide(engine.clone());
-    link(&mut h, "online", false);
+    link(&mut h, ("online", false));
     send(&mut h, "p");
     assert!(
         has(&h, "Waiting for a stable connection"),
@@ -424,12 +424,43 @@ fn a_network_failure_resends_twice_then_offers_another_model() {
     );
     assert!(!has(&h, "No response from Anthropic"));
     assert_eq!(engine.sent().len(), 1);
-    link(&mut h, "online", true);
+    link(&mut h, ("online", true));
     for _ in 0..6 {
         settle(&mut h);
     }
     assert_eq!(engine.sent(), ["p", "p", "p"], "two automatic resends");
     assert!(has(&h, "No response from Anthropic"), "then the model card");
+}
+
+/// A start that timed out is not the model's fault: LUCID waits, sends again twice, then offers
+/// the restart.
+#[test]
+fn an_agent_that_never_started_is_resent_then_gets_the_engine_card() {
+    const SLOW: &str = "{\"type\":\"no-response\",\"model\":\"claude\",\"reason\":\"acp: initialize timed out after 60s\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::new(&[SLOW, SLOW, SLOW]).answer(
+        "/api/recovery/recover",
+        r#"{"ok":true,"data":{"ok":true,"reason":"r"}}"#,
+    );
+    let mut h = wide(engine.clone());
+    send(&mut h, "hello");
+    assert!(has(&h, "LUCID is still starting up"));
+    link(&mut h, ("online", true));
+    for _ in 0..6 {
+        settle(&mut h);
+    }
+    assert_eq!(engine.sent().len(), 3);
+    assert!(has(&h, "The agent engine did not start"));
+    assert!(h.query_by_label_contains("No response from").is_none());
+    h.get_by_label("Restart agent").click();
+    settle(&mut h);
+    assert_eq!(engine.posts("/api/recovery/recover"), 1);
+    assert!(
+        h.state()
+            .requests
+            .take_toasts()
+            .iter()
+            .any(|t| t.title == "Agent restarted")
+    );
 }
 
 /// Every card, at every window size the checklist names and in both themes: boxes keep their
@@ -456,9 +487,9 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                 let engine = Script::new(&[turn]).answer("/api/accounts/after-limit", OFFER);
                 let mut h = harness(engine, size, palette);
                 if what == "standby" {
-                    link(&mut h, "online", false);
+                    link(&mut h, ("online", false));
                 } else if what == "held" {
-                    link(&mut h, "offline", false);
+                    link(&mut h, ("offline", false));
                 }
                 send(&mut h, "fix the crash in the parser");
                 settle(&mut h);

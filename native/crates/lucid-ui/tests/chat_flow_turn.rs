@@ -85,41 +85,6 @@ fn a_stopped_call_loses_its_stop_button() {
 }
 
 #[test]
-fn an_agent_that_never_started_gets_the_engine_card() {
-    let engine = Fake::default()
-        .on(
-            "/api/chat",
-            Ok(concat!(
-                r#"{"type":"no-response","model":"claude","reason":"acp: initialize timed out after 60s"}"#,
-                "\n",
-                r#"{"type":"done"}"#
-            )),
-        )
-        .on("/api/recovery/recover", Err("boom"))
-        .on(
-            "/api/recovery/recover",
-            Ok(r#"{"ok":true,"data":{"ok":true,"reason":"r"}}"#),
-        );
-    let mut h = chat(&engine);
-    send(&mut h, "hello");
-    assert!(has(&h, "The agent engine did not start"));
-    assert!(h.query_by_label_contains("No response from").is_none());
-    click(&mut h, "Restart agent");
-    assert_eq!(
-        toasts(&h),
-        toast("The agent did not restart", "The engine did not answer.")
-    );
-    click(&mut h, "Restart agent");
-    assert_eq!(
-        toasts(&h),
-        toast(
-            "Agent restarted",
-            "Send your message again when you are ready."
-        )
-    );
-}
-
-#[test]
 fn check_in_closes_on_a_click_elsewhere() {
     let engine = running(&[]);
     let mut h = chat(&engine);

@@ -1272,9 +1272,11 @@ impl Area for ChatArea {
             }
             let serial = self.transcript.serial();
             let holds = self.cards.holds();
-            let asker = holds
-                .then(|| self.transcript.asker().to_owned())
-                .unwrap_or_default();
+            let asker = if holds {
+                self.transcript.asker().to_owned()
+            } else {
+                String::new()
+            };
             let transcript = &mut self.transcript;
             // Borrowed by the hook for this draw; nothing it calls reaches the area.
             let parts = &mut self.parts;

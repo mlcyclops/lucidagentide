@@ -127,7 +127,8 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
 - `approvals.rs`: answers go to `POST /api/chat/permission {id, optionId}`, fire and forget. Asks
   still open when a turn ends are denied with a null option. Website, local-file and command asks
   dock above the composer.
-- `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
+- `turn_end.rs`: reasoning block, the wording of the failure cards, health note chip, reconnect banner text.
+- `cards.rs`: the cards of a failed or held turn (no response, usage-limit offer, network stand-by, offline hold).
 - Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
   most (`ndjson_stream.ts`). While the engine is marked down it sends nothing;
   it goes on once the new engine passed the nonce check. Only when the stream gave up does the banner show;
@@ -368,10 +369,10 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-297: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
 - APPA-298: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
 - APPA-299: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-300: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-301: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-302: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-303: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-300: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-301: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-302: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-303: done, tests/chat_cards.rs::an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back
 - APPA-304: left, no restart-agent or stop-command call on `Engine` yet
 - APPA-305: left, no restart-agent or stop-command call on `Engine` yet
 - APPA-306: left, no restart-agent or stop-command call on `Engine` yet
@@ -471,3 +472,11 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
   The first run step that raises it is not ported yet.
 - When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.
+
+## Failure cards: deliberate differences from app.ts
+
+- A retry never overwrites or sends along a draft in the composer; "<model> & retry" sends only once the engine confirmed the switch, and only when no other turn ran meanwhile. app.ts sends even after a refused switch.
+- Each switch button works once per card; a double click sends one switch and one prompt.
+- A held prompt stands after the thread with its card, not inside it, and leaves when it is sent. Its files stay in the tray as sending; "Stop waiting" gives them back.
+- A new or other session gives a held prompt back to the composer; app.ts drops it.
+- The computer's own online/offline report is not read (egui has none); the engine's probe decides.
