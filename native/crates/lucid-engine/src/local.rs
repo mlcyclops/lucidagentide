@@ -106,6 +106,8 @@ pub enum Outcome {
     Data(Bytes),
     /// What its `Response.json` sends, with this status.
     Status(StatusCode, String),
+    /// What its `json(value, status)` sends: never stored, with this status.
+    Unstored(StatusCode, Bytes),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
 }

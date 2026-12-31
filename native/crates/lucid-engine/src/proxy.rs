@@ -899,6 +899,11 @@ impl FrontDoor {
             .map_err(|e| Refusal::Broken(e.to_string()))?;
             match outcome {
                 Outcome::Data(body) => Ok(data_reply(body)),
+                Outcome::Unstored(status, body) => {
+                    let mut response = data_reply(body);
+                    *response.status_mut() = status;
+                    Ok(response)
+                }
                 // `Response.json` of the engine.
                 Outcome::Status(status, body) => {
                     Ok(reply(status, "application/json;charset=utf-8", body))

@@ -46,6 +46,7 @@ use lucid_engine::boards::FleetBoards;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::local::Local;
+use lucid_engine::market::Market;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -64,6 +65,8 @@ use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::settings_file;
 use lucid_policy::managed_config::PolicySources;
+use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
+use lucid_vault::vault_store::VaultStore;
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
@@ -394,6 +397,21 @@ fn reports_group(
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
 }
 
+/// The vault of saved keys and sign-ins, `keyVaultDir()`: beside the settings file `LUCID_GUI_SETTINGS_FILE` names,
+/// else beside `~/.omp/lucid-gui.json`, which does not move with the data root. Opens nothing yet.
+fn key_vault(home: &Path, folder: &Path) -> EngineVault {
+    let file = std::env::var_os("LUCID_GUI_SETTINGS_FILE")
+        .filter(|file| !file.is_empty())
+        .map_or_else(
+            || home.join(".omp").join("lucid-gui.json"),
+            |file| folder.join(file),
+        );
+    let named = std::env::var_os(VAULT_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| folder.join(dir).into_os_string());
+    EngineVault::system(&engine_vault_dir(&file, named.as_deref()))
+}
+
 /// The groups that answer on their own, for the engine installed in `folder`.
 fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
@@ -413,6 +431,7 @@ fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
         Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
         Arc::new(CodeGraphs::new(&group.home, folder, settings)),
         Arc::new(System::default()),
+        Arc::new(Market::new(VaultStore::new(key_vault(&group.home, folder)))),
     ]
 }
 
