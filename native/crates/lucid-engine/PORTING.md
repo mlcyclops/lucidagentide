@@ -294,6 +294,16 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 Differences: when the vault cannot be read, a change of the receipts is refused; the TypeScript engine sets the vault
 aside and starts a new one.
 
+## The group `git-ai`
+
+The built-in table gives it to this program. It answers `/api/git-ai/status` and `commit` (`src/git_ai.rs`, as
+`desktop/git_ai.ts`): git runs as the user with `lucid_workspace::host_git`, a commit runs the repository's hooks
+unless the organization's policy forbids it, and each decision goes to the TypeScript engine's audit. An agent's folder
+is asked of `GET /api/fleet/status`. `POST /api/git-ai/draft` asks a model and is lent to the TypeScript engine.
+
+Differences: the output of a hook that refused a commit is kept by this program, so it does not survive a change of the
+owner. While the TypeScript engine is down, status and commit answer 500.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
