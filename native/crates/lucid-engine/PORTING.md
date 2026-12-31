@@ -459,7 +459,13 @@ TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `22caf22
 `src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
 itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
 prepares it (`/internal/agent/prepare`): the skills of the workspace as omp's own SDK finds them, and the addresses for
-the extensions. On purpose different:
+the extensions.
+
+`src/chat/host.rs` is what `prompt()` does around a turn: the rule for the model before every prompt, and three questions
+to the TypeScript engine (`/internal/chat/preamble`, `ended`, `usage-limit`), which still keeps the persona, the profile
+and the logs of turns. The first model of a new session (`applyStartupModel`) and Creator mode are not here yet.
+
+On purpose different:
 
 - The settings files for omp are written to `engine-chat` in the start folder's root, so the two engines never write
   the same one.

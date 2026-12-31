@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! A start of the main agent, from the settings on disk to the process: the scripted omp of `lucid-models` runs in the
-//! sandbox of this machine and writes down what it got.
+//! A start of the main agent, from the settings on disk to the process, and turns in it: the scripted omp of
+//! `lucid-models` runs in the sandbox of this machine and writes down what it got.
 
 #![cfg(unix)]
 
@@ -17,26 +17,30 @@ mod omp;
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_base::repo_root::RepoResolution;
+use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{Config, Launcher};
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::settings::{self, SettingsGroup};
 use lucid_engine::workspace::Workspace;
 use lucid_models::acp::Handlers;
+use lucid_models::omp_start::Ready;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
+use lucid_session::agent_turn::{Command, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::turn_life::{Ask, Chat, Clocks, Files, Next, Sent, to_json};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::fips_crypto::FipsCrypto;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use common::{Conn, Folder, HANG, SmallEngine, limit_run, prove, who};
+use common::{Conn, Folder, HANG, SmallEngine, limit_run, prove, soon, who};
 
 const KEY: &str = "sk-stored-0123456789";
 const LINK: &str = "http://127.0.0.1:1/api/kb/retrieve?t=agents";
@@ -44,24 +48,49 @@ const LINK: &str = "http://127.0.0.1:1/api/kb/retrieve?t=agents";
 /// A home folder with the scripted omp in it, and a small engine that prepares a start.
 struct Bench {
     folder: Folder,
-    launcher: Arc<Launcher>,
+    launcher: Option<Launcher>,
+    /// What the small engine was told of turns that ended.
+    ended: Arc<Mutex<Vec<Value>>>,
     /// Whether the engine refuses to prepare.
     refuses: Arc<AtomicBool>,
     _engine: SmallEngine,
     _state: watch::Sender<EngineState>,
 }
 
-async fn prepare(mut c: Conn, who: Identity, skills: PathBuf, refuses: Arc<AtomicBool>) {
+async fn helper(
+    mut c: Conn,
+    who: Identity,
+    skills: PathBuf,
+    refuses: Arc<AtomicBool>,
+    ended: Arc<Mutex<Vec<Value>>>,
+) {
     if !prove(&mut c, &who).await {
         return;
     }
     while let Some(head) = c.head().await {
-        let _ = c.body(&head).await;
-        assert!(head.starts_with("POST /internal/agent/prepare "), "{head}");
+        let body: Value = serde_json::from_slice(&c.body(&head).await).expect("JSON");
+        let path = head.split(' ').nth(1).expect("a path");
+        let data = match path {
+            "/internal/agent/prepare" => json!({
+                "skills": skills,
+                "env": { "LUCID_KB_RETRIEVE_URL": LINK },
+                "mcpServers": [{ "name": "one" }],
+            }),
+            "/internal/chat/preamble" => {
+                json!({ "preamble": format!("<for {}/>\n\n", body["session"]) })
+            }
+            "/internal/chat/usage-limit" => {
+                json!({ "limited": body["error"].as_str().expect("a text").contains("429") })
+            }
+            "/internal/chat/ended" => {
+                ended.lock().expect("not poisoned").push(body);
+                Value::Null
+            }
+            other => panic!("not a call of a chat: {other}"),
+        };
         let (status, answer) = if refuses.load(Ordering::SeqCst) {
             ("500 No", json!({ "ok": false, "error": "internal error" }))
         } else {
-            let data = json!({ "skills": skills, "env": { "LUCID_KB_RETRIEVE_URL": LINK } });
             ("200 OK", json!({ "ok": true, "data": data }))
         };
         let answer = answer.to_string();
@@ -75,11 +104,17 @@ async fn prepare(mut c: Conn, who: Identity, skills: PathBuf, refuses: Arc<Atomi
 
 impl Bench {
     fn new(settings: &Value, policy: Option<&Value>) -> Self {
+        Self::with(settings, policy, json!({ "prompts": {} }))
+    }
+
+    /// With an omp that follows `steps`.
+    fn with(settings: &Value, policy: Option<&Value>, mut steps: Value) -> Self {
         limit_run();
+        steps["chat"] = json!(true);
         let folder = Folder::new();
         // With its links resolved: the sandbox shows folders by their real names.
         let root = folder.0.canonicalize().expect("there");
-        omp::stand_in(&root, &json!({ "chat": true, "prompts": {} }));
+        omp::stand_in(&root, &steps);
         fs::create_dir_all(root.join(".omp/agent")).expect("made");
         fs::create_dir_all(root.join("data")).expect("made");
         let file = root.join("data/lucid-gui.json");
@@ -114,14 +149,22 @@ impl Bench {
 
         let it = who();
         let refuses = Arc::new(AtomicBool::new(false));
+        let ended = Arc::default();
         let socket = root.join("e.sock");
         let (as_who, no, skills) = (
             it.clone(),
             Arc::clone(&refuses),
             root.join("settings/lucid-shopping.json"),
         );
+        let told = Arc::clone(&ended);
         let engine = SmallEngine::on_file(&socket, move |c| {
-            prepare(c, as_who.clone(), skills.clone(), Arc::clone(&no))
+            helper(
+                c,
+                as_who.clone(),
+                skills.clone(),
+                Arc::clone(&no),
+                Arc::clone(&told),
+            )
         });
         let (up, mut lifeline) = Engine::started(&socket, std::process::id(), it);
         tokio::spawn(async move {
@@ -160,7 +203,8 @@ impl Bench {
         let launcher = Launcher::new(config, vault(), settings, calls, Handle::current());
         Self {
             folder,
-            launcher: Arc::new(launcher),
+            launcher: Some(launcher),
+            ended,
             refuses,
             _engine: engine,
             _state: state,
@@ -172,42 +216,80 @@ impl Bench {
     }
 
     /// Starts omp, and gives its variables and its arguments. Or why it did not start.
-    async fn start(&self) -> Result<(HashMap<String, String>, Vec<String>), String> {
-        let (launcher, root) = (Arc::clone(&self.launcher), self.root());
+    async fn start(&mut self) -> Result<(HashMap<String, String>, Vec<String>), String> {
+        let (launcher, root) = (self.launcher.take().expect("back"), self.root());
         let run = tokio::task::spawn_blocking(move || {
-            let seen = [root.join("variables"), root.join("trace")];
-            for file in &seen {
-                let _ = fs::remove_file(file);
+            for file in ["variables", "trace"] {
+                let _ = fs::remove_file(root.join(file));
             }
-            let log = root.join("omp.log");
-            let omp = launcher
-                .launch()?
-                .connect(Handlers::default(), Some(log.clone()));
-            omp.client().start();
-            let end = Instant::now() + HANG;
-            let whole = |file: &PathBuf| {
-                let text = fs::read_to_string(file).ok()?;
-                serde_json::from_str::<Value>(text.lines().next()?).ok()
-            };
-            let (variables, trace) = loop {
-                if let (Some(v), Some(t)) = (whole(&seen[0]), whole(&seen[1])) {
-                    break (v, t);
-                }
-                assert!(
-                    Instant::now() < end,
-                    "omp did not start: {}",
-                    fs::read_to_string(&log).unwrap_or_default()
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            };
-            assert!(omp.stop(), "it ended");
-            let args = trace["start"]["args"].clone();
-            Ok((
-                serde_json::from_value(variables).expect("texts"),
-                serde_json::from_value(args).expect("texts"),
-            ))
+            let started = launcher.launch().map(|ready| Self::run(ready, &root));
+            (launcher, started)
         });
-        run.await.expect("no panic")
+        let (launcher, started) = run.await.expect("no panic");
+        self.launcher = Some(launcher);
+        started
+    }
+
+    fn run(ready: Ready, root: &Path) -> (HashMap<String, String>, Vec<String>) {
+        let seen = [root.join("variables"), root.join("trace")];
+        let log = root.join("omp.log");
+        let omp = ready.connect(Handlers::default(), Some(log.clone()));
+        omp.client().start();
+        let end = Instant::now() + HANG;
+        let whole = |file: &PathBuf| {
+            let text = fs::read_to_string(file).ok()?;
+            serde_json::from_str::<Value>(text.lines().next()?).ok()
+        };
+        let (variables, trace) = loop {
+            if let (Some(v), Some(t)) = (whole(&seen[0]), whole(&seen[1])) {
+                break (v, t);
+            }
+            assert!(
+                Instant::now() < end,
+                "omp did not start: {}",
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(omp.stop(), "it ended");
+        let args = trace["start"]["args"].clone();
+        (
+            serde_json::from_value(variables).expect("texts"),
+            serde_json::from_value(args).expect("texts"),
+        )
+    }
+
+    /// A chat in this app.
+    fn chat(&mut self) -> Arc<Chat> {
+        let host = Host::new(self.launcher.take().expect("one chat"));
+        let files = Files::of_engine(&self.root(), 7);
+        let clocks = Clocks::default();
+        Arc::new(Chat::new(Box::new(host), Arc::new(AskAll), clocks, files))
+    }
+
+    /// What omp was sent: the method and its parameters.
+    fn sent(&self) -> Vec<(String, Value)> {
+        let trace = fs::read_to_string(self.root().join("trace")).unwrap_or_default();
+        let lines = trace
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).expect("a line"));
+        lines
+            .filter_map(|l| Some((l["method"].as_str()?.to_owned(), l["params"].clone())))
+            .collect()
+    }
+
+    /// The turns the small engine was told of, once there are `count`.
+    async fn told(&self, count: usize) -> Vec<Value> {
+        soon("the end of the turn", async {
+            loop {
+                let ended = self.ended.lock().expect("not poisoned").clone();
+                if ended.len() >= count {
+                    return ended;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
     }
 
     fn overlay(&self, name: &str) -> String {
@@ -216,9 +298,129 @@ impl Bench {
     }
 }
 
+/// Asks about everything.
+struct AskAll;
+
+impl Judge for AskAll {
+    fn judge(&self, _: Request<'_>) -> Verdict {
+        Verdict::Ask
+    }
+    fn remember(&self, _: &Command, _: Meaning) {}
+    fn record(&self, _: &Decision) {}
+}
+
+/// Says `text`, and gives the events of the turn as the window gets them.
+async fn say(chat: &Arc<Chat>, text: &str) -> Vec<Value> {
+    let (chat, ask) = (Arc::clone(chat), Ask::new(text));
+    let run = tokio::task::spawn_blocking(move || {
+        let Sent::Started(window) = chat.send(ask) else {
+            panic!("no turn began");
+        };
+        let mut events = Vec::new();
+        loop {
+            match window.next(HANG) {
+                Next::Event(seen) => events.push(to_json(&seen)),
+                Next::Over => return events,
+                other => panic!("not an end: {other:?}"),
+            }
+        }
+    });
+    run.await.expect("no panic")
+}
+
+/// The settings of a user with one model server of their own.
+fn own_server(model: &str) -> Value {
+    json!({
+        "lastModel": "x/forbidden",
+        "localProviders": [{
+            "id": "p", "name": "P", "ompProvider": "mine", "baseUrl": "https://a.example/v1",
+            "api": "openai-completions", "authKind": "none", "zone": "external", "enabled": true,
+            "models": [{ "id": model }],
+        }],
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_runs_with_what_the_other_engine_keeps_and_is_told_to_it() {
+    let steps = json!({ "prompts": {
+        "hello": [{ "chunk": "good " }, { "chunk": "day" }],
+        "more": [{ "error": "429 too many requests" }],
+        "alone": [{ "chunk": "still here" }],
+    } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let chat = bench.chat();
+    say(&chat, "hello").await;
+    let sent = bench.sent();
+    let of = |method: &str| -> Vec<Value> {
+        let all = sent.iter().filter(|(m, _)| m == method);
+        all.map(|(_, params)| params.clone()).collect()
+    };
+    let opened = &of("session/new")[0];
+    assert_eq!(opened["mcpServers"], json!([{ "name": "one" }]), "servers");
+    let ws = omp::text(&bench.root().join("ws"));
+    assert_eq!(opened["cwd"], ws, "the workspace of the settings");
+    let text = &of("session/prompt")[0]["prompt"][0]["text"];
+    assert_eq!(text, "<for \"s1\"/>\n\nhello", "what stands before it");
+    let told = &bench.told(1).await[0];
+    assert_eq!(told["asked"], "hello", "without the preamble");
+    assert_eq!(told["answer"], "good day", "whole");
+    assert_eq!(told["session"], "s1", "its session");
+    assert_eq!(told["ran"]["ok"], true, "{told}");
+    assert!(told["ran"]["firstMs"].is_u64(), "{told}");
+
+    let events = say(&chat, "more").await;
+    let limited = events.iter().any(|e| e["usageLimit"] == true);
+    assert!(limited, "{events:?}");
+    assert_eq!(bench.told(2).await[1]["ran"]["ok"], false, "it failed");
+
+    // Without that engine a turn has no persona, but it runs.
+    bench.refuses.store(true, Ordering::SeqCst);
+    let events = say(&chat, "alone").await;
+    let answer = events.iter().any(|e| e["text"] == "still here");
+    assert!(answer, "{events:?}");
+    let sent = bench.sent();
+    let last = &sent.last().expect("sent").1["prompt"][0]["text"];
+    assert_eq!(last, "alone", "nothing before it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_prompt_goes_to_a_model_the_policy_does_not_permit() {
+    let policy = json!({ "models": { "allowed": ["only-this"] } });
+    for refuse in [false, true] {
+        let refused: &[&str] = if refuse { &["mine/only-this"] } else { &[] };
+        let steps = json!({
+            "models": { "offered": ["mine/other", "mine/only-this"], "refuse": refused },
+            "prompts": { "hello": [{ "chunk": "good day" }] },
+        });
+        let mut bench = Bench::with(&own_server("only-this"), Some(&policy), steps);
+        let events = say(&bench.chat(), "hello").await;
+        let methods: Vec<_> = bench.sent().into_iter().map(|(m, _)| m).collect();
+        let at = |method: &str| methods.iter().position(|m| m == method);
+        let switched = at("session/set_config_option").expect("asked to switch");
+        let told = &bench.told(1).await[0];
+        if refuse {
+            assert_eq!(at("session/prompt"), None, "{methods:?}");
+            let blocked = format!("{events:?}").contains("[blocked: Could not switch");
+            assert!(blocked, "{events:?}");
+            assert_eq!(told["ran"], Value::Null, "omp got nothing");
+        } else {
+            assert!(at("session/prompt") > Some(switched), "{methods:?}");
+            assert_eq!(told["model"], "mine/only-this", "the model it ran on");
+        }
+    }
+
+    // An omp that does not say its models: nobody knows which one would answer.
+    let steps = json!({ "prompts": { "hello": [{ "chunk": "good day" }] } });
+    let mut bench = Bench::with(&own_server("only-this"), Some(&policy), steps);
+    let events = say(&bench.chat(), "hello").await;
+    assert!(format!("{events:?}").contains("[blocked: "), "{events:?}");
+    let prompted = bench.sent().iter().any(|(m, _)| m == "session/prompt");
+    assert!(!prompted, "omp got nothing");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn omp_starts_with_what_is_stored_now() {
-    let bench = Bench::new(
+    let mut bench = Bench::new(
         &json!({
             "keys": { "OPENAI_API_KEY": KEY, "PATH": "/tmp/not-this" },
             "asksageDatasets": ["a", "b"],
@@ -267,7 +469,7 @@ async fn a_contained_omp_reaches_the_network_through_the_proxy_only() {
         eprintln!("skipped: no bubblewrap here");
         return;
     }
-    let bench = Bench::new(&json!({}), None);
+    let mut bench = Bench::new(&json!({}), None);
     let (env, _) = bench.start().await.expect("it starts");
     for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY"] {
         let proxy = env.get(name).expect("steered");
@@ -277,7 +479,7 @@ async fn a_contained_omp_reaches_the_network_through_the_proxy_only() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_starts_when_the_other_engine_does_not_prepare_it() {
-    let bench = Bench::new(&json!({}), None);
+    let mut bench = Bench::new(&json!({}), None);
     bench.refuses.store(true, Ordering::SeqCst);
     let why = bench.start().await.expect_err("refused");
     assert!(why.contains("could not be prepared"), "{why}");
@@ -289,21 +491,12 @@ async fn nothing_starts_when_the_other_engine_does_not_prepare_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_policy_that_permits_no_known_model_starts_nothing() {
     let policy = json!({ "models": { "allowed": ["only-this"] } });
-    let provider = |id: &str| {
-        json!({
-            "id": "p", "name": "P", "ompProvider": "mine", "baseUrl": "https://a.example/v1",
-            "api": "openai-completions", "authKind": "none", "zone": "external", "enabled": true,
-            "models": [{ "id": id }],
-        })
-    };
-    let other = json!({ "localProviders": [provider("other")], "lastModel": "mine/other" });
-    let bench = Bench::new(&other, Some(&policy));
+    let mut bench = Bench::new(&own_server("other"), Some(&policy));
     let why = bench.start().await.expect_err("refused");
     assert!(why.contains("permitted"), "{why}");
     assert!(!bench.root().join("variables").exists(), "omp never ran");
 
-    let known = json!({ "localProviders": [provider("only-this")], "lastModel": "x/forbidden" });
-    let bench = Bench::new(&known, Some(&policy));
+    let mut bench = Bench::new(&own_server("only-this"), Some(&policy));
     let (env, _) = bench.start().await.expect("it starts");
     assert_eq!(env["LUCID_MODEL"], "mine/only-this", "not the last one");
     assert!(env["LUCID_PERMITTED_MODELS"].contains("mine/only-this"));

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
@@ -52,7 +52,7 @@ use lucid_vault::meetings_hub::{
 };
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::vault_store::VaultStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::engine::TOKENS;
@@ -129,6 +129,8 @@ pub struct Launcher {
     folder: PathBuf,
     providers: Arc<VaultEnv>,
     secrets: EnvFiles,
+    /// The workspace of the last start, and the tool servers for its session.
+    last: Mutex<(PathBuf, Value)>,
 }
 
 impl fmt::Debug for Launcher {
@@ -202,18 +204,23 @@ impl Launcher {
             folder,
             providers,
             secrets,
+            last: Mutex::new((PathBuf::new(), json!([]))),
         }
     }
 
-    /// The workspace of now. Blocks.
-    ///
-    /// # Errors
-    /// The settings cannot be read.
-    pub fn workspace(&self) -> Result<PathBuf, String> {
-        self.config
-            .workspace
-            .current()
-            .map_err(|e| format!("the settings cannot be read: {e}"))
+    /// The workspace of the last start and the `mcpServers` of a session there. The agent of that start works there,
+    /// whatever was chosen since.
+    pub(super) fn last(&self) -> (PathBuf, Value) {
+        let last = self.last.lock();
+        last.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(super) fn calls(&self) -> &InternalCalls {
+        &self.calls
+    }
+
+    pub(super) fn runtime(&self) -> &Handle {
+        &self.runtime
     }
 
     /// A start in its sandbox. Blocks: not to be called on a thread of the runtime.
@@ -233,6 +240,7 @@ impl Launcher {
             .runtime
             .block_on(self.calls.prepare_agent(&now.workspace))
             .map_err(|e| format!("the agent could not be prepared: {e}"))?;
+        let servers = prepared.mcp_servers.clone();
         let launch = self.describe(&now, prepared, &resolution)?;
         let checked = launch.check().map_err(|e| e.to_string())?;
         let sandbox = if isolates(&resolution) {
@@ -253,15 +261,18 @@ impl Launcher {
                 },
             }
         };
-        checked.contain(sandbox).map_err(|e| e.to_string())
+        let ready = checked.contain(sandbox).map_err(|e| e.to_string())?;
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = (now.workspace, servers);
+        Ok(ready)
     }
 
     fn now(&self) -> Result<Now, String> {
         let values = values(&self.settings)?;
         let model = values.get("lastModel").and_then(Value::as_str);
+        let workspace = self.config.workspace.current();
         Ok(Now {
             providers: local_providers(&values),
-            workspace: self.workspace()?,
+            workspace: workspace.map_err(|e| format!("the settings cannot be read: {e}"))?,
             model: model.unwrap_or_default().to_owned(),
             values,
         })
@@ -295,7 +306,9 @@ impl Launcher {
         prepared: PreparedAgent,
         resolution: &BackendResolution,
     ) -> Result<Launch, String> {
-        let (rule, offered) = self.model_rule(now)?;
+        let offered = self.offered(now);
+        let rule = self.model_rule(&now.values, &now.providers, &offered, None)?;
+        let offered = rule.permitted();
         let judgment = self.view("/api/judgment")?;
         let who = self.view("/api/settings")?["attribution"].take();
         let bans: Vec<String> = array(&judgment["bans"])
@@ -382,8 +395,20 @@ impl Launcher {
         Ok(found.resolution.bin)
     }
 
-    /// The rule for the chat's model, and the models it permits of those omp offered last.
-    fn model_rule(&self, now: &Now) -> Result<(ModelRule, Vec<String>), String> {
+    /// The rule for a turn on `current`, of the models omp offers.
+    pub(super) fn turn_rule(&self, offered: &[String], current: &str) -> Result<ModelRule, String> {
+        let values = values(&self.settings)?;
+        self.model_rule(&values, &local_providers(&values), offered, Some(current))
+    }
+
+    /// The rule for the chat's model by the policy of now.
+    fn model_rule(
+        &self,
+        values: &Object,
+        providers: &[LocalProviderDef],
+        offered: &[String],
+        current: Option<&str>,
+    ) -> Result<ModelRule, String> {
         let loaded = load_policy(&self.config.policy);
         let managed = loaded
             .policy
@@ -399,8 +424,7 @@ impl Launcher {
                 ManagedConfig::read(&Value::Object(about))
             })
             .transpose()?;
-        let enclaves: Vec<_> = now
-            .providers
+        let enclaves: Vec<_> = providers
             .iter()
             .map(|p| EnclaveProviderRef {
                 omp_provider: p.omp_provider.clone(),
@@ -409,22 +433,19 @@ impl Launcher {
                 base_url: Some(p.base_url.clone()),
             })
             .collect();
-        let offered = self.offered(now);
-        let rule = ModelRule::new(ModelFacts {
+        Ok(ModelRule::new(ModelFacts {
             managed: managed
                 .as_ref()
                 .map_or(Managed::NotManaged, Managed::Config),
-            lockdown: if is_on(&now.values, "asksageOnly") {
+            lockdown: if is_on(values, "asksageOnly") {
                 Lockdown::On
             } else {
                 Lockdown::Off
             },
             local_providers: &enclaves,
-            offered: &offered,
-            current: None,
-        });
-        let permitted = rule.permitted();
-        Ok((rule, permitted))
+            offered,
+            current,
+        }))
     }
 
     /// The models omp offered when it ran last (`omp-catalog.json`), then those of the user's own model servers.
@@ -439,12 +460,7 @@ impl Launcher {
             .unwrap_or_default();
         let mut out = Vec::new();
         if catalog["v"] == 1 {
-            let model = array(&catalog["configOptions"]).find(|option| option["id"] == "model");
-            for option in model.into_iter().flat_map(|m| array(&m["options"])) {
-                // An option, or a group of them.
-                let inner = array(&option["options"]).chain([option]);
-                out.extend(inner.filter_map(|o| Some(o["value"].as_str()?.to_owned())));
-            }
+            out = models_of(&catalog["configOptions"]);
         }
         for p in now.providers.iter().filter(|p| p.enabled) {
             for m in &p.models {
@@ -714,11 +730,22 @@ fn models(
     }))
 }
 
+/// The models in omp's `configOptions`.
+pub(super) fn models_of(options: &Value) -> Vec<String> {
+    let model = array(options).find(|option| option["id"] == "model");
+    let listed = model.into_iter().flat_map(|m| array(&m["options"]));
+    // An option, or a group of them.
+    listed
+        .flat_map(|option| array(&option["options"]).chain([option]))
+        .filter_map(|o| Some(o["value"].as_str()?.to_owned()))
+        .collect()
+}
+
 fn is_on(values: &Object, key: &str) -> bool {
     values.get(key) == Some(&Value::Bool(true))
 }
 
-fn array(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn array(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
