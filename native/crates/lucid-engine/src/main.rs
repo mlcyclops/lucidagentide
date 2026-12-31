@@ -41,6 +41,7 @@ use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
+use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::codegraph::CodeGraphs;
@@ -70,6 +71,7 @@ use lucid_vault::vault_store::VaultStore;
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
@@ -299,10 +301,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             door = door
-                .with_internal(calls)
+                .with_internal(calls.clone())
                 .with_skills(skills)
                 .with_reports(reports)
-                .with_locals(told.main_token.clone(), local_groups(&group, &command.folder));
+                .with_locals(told.main_token.clone(), local_groups(&group, &command.folder, calls));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -397,6 +399,15 @@ fn reports_group(
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
 }
 
+/// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.
+fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
+    Box::new(move |allowed, reason| {
+        if let Err(e) = Handle::current().block_on(calls.record_commit(allowed, reason)) {
+            log(format_args!("a commit decision is not in the audit: {e}"));
+        }
+    })
+}
+
 /// The vault of saved keys and sign-ins, `keyVaultDir()`: beside the settings file `LUCID_GUI_SETTINGS_FILE` names,
 /// else beside `~/.omp/lucid-gui.json`, which does not move with the data root. Opens nothing yet.
 fn key_vault(home: &Path, folder: &Path) -> EngineVault {
@@ -413,7 +424,7 @@ fn key_vault(home: &Path, folder: &Path) -> EngineVault {
 }
 
 /// The groups that answer on their own, for the engine installed in `folder`.
-fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
+fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
     let env: HashMap<String, String> = group
         .env
@@ -429,7 +440,15 @@ fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
             PolicySources::from_process(),
         )),
         Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
-        Arc::new(CodeGraphs::new(&group.home, folder, settings)),
+        Arc::new(CodeGraphs::new(&group.home, folder, settings.clone())),
+        Arc::new(GitAi::new(
+            &group.home,
+            folder,
+            settings,
+            environment(),
+            PolicySources::from_process(),
+            commit_audit(calls),
+        )),
         Arc::new(System::default()),
         Arc::new(Market::new(VaultStore::new(key_vault(&group.home, folder)))),
     ]

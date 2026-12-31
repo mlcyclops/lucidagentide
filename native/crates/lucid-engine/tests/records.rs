@@ -198,6 +198,28 @@ async fn kept_records_arrive_in_their_order_once_an_engine_is_up() {
 }
 
 #[tokio::test]
+async fn a_commit_decision_is_a_security_event() {
+    let stand = Stand::new();
+    stand.come_up();
+    for (allowed, reason) in [(true, "hooks run: lane"), (false, "required isolation: lane")] {
+        assert_eq!(stand.calls.record_commit(allowed, reason).await, Ok(()));
+    }
+    stand.until_arrived(2).await;
+    let event = |decision: &str, reason: &str| {
+        let body = json!({ "type": "exec_decision", "tool": "git_ai.commit",
+            "decision": decision, "reason": reason });
+        ("/internal/security/event".to_owned(), body)
+    };
+    assert_eq!(
+        stand.arrived(),
+        [
+            event("allow", "hooks run: lane"),
+            event("block", "required isolation: lane"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_record_without_an_answer_is_not_sent_again() {
     let stand = Stand::new();
     stand.seen.mute.store(true, Ordering::SeqCst);

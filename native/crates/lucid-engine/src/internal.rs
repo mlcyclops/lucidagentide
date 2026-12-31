@@ -337,6 +337,30 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts into the audit whether a commit from the commit panel may run the repository's hooks, and why, in 1 to 300
+    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_commit(&self, allowed: bool, reason: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Commit<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            tool: &'static str,
+            decision: &'static str,
+            reason: &'a str,
+        }
+        let body = Commit {
+            kind: "exec_decision",
+            tool: "git_ai.commit",
+            decision: if allowed { "allow" } else { "block" },
+            reason,
+        };
+        let what = "a commit decision".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
