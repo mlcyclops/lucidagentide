@@ -10,10 +10,10 @@ use std::sync::LazyLock;
 
 use lucid_session::util::js_trim;
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::index::{Index, archive_root};
-use super::text::Kind;
+use super::index::{Index, Transcript, archive_root};
+use super::text::{Kind, Meta};
 
 /// One line of the lane-session ledger.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +103,40 @@ struct Lane<'a> {
     events: u64,
 }
 
+/// A session of the timeline, before it is written.
+struct Seen<'a> {
+    file: &'a Transcript,
+    meta: &'a Meta,
+    lane: Option<&'a Lane<'a>>,
+    kind: &'static str,
+    folder: &'a str,
+    junk: bool,
+}
+
+impl Seen<'_> {
+    fn json(&self) -> Value {
+        let mut row = json!({
+            "sessionId": self.meta.id,
+            "kind": self.kind,
+            "title": self.meta.title,
+            "cwd": self.file.parsed.scwd,
+            "wsName": self.folder,
+            "model": self.meta.model,
+            "turns": self.meta.turns,
+            "updatedAt": self.file.mtime_ms,
+        });
+        if let Some(lane) = self.lane {
+            row["laneId"] = json!(lane.record.lane_id);
+            row["laneName"] = json!(lane.record.name);
+            row["laneEvents"] = json!(lane.events);
+        }
+        if self.junk {
+            row["selfTest"] = Value::Bool(true);
+        }
+        row
+    }
+}
+
 /// `index` and `limit` of `Array.slice`: whole numbers, within the list.
 #[expect(
     clippy::cast_possible_truncation,
@@ -132,60 +166,42 @@ pub(super) fn page(index: &Index, root: &Path, ledger_path: &Path, query: &Query
                 events: 1,
             });
     }
-    let mut entries: Vec<(f64, bool, Map<String, Value>)> = Vec::new();
-    for files in [index.scan(root), index.scan(&archive_root(root))] {
-        for file in &files {
-            let parsed = &file.entry.parsed;
-            let Some(meta) = &parsed.meta else {
-                continue;
-            };
-            let lane = lanes.get(meta.id.as_str());
-            let kind = match (meta.kind, lane) {
-                (Kind::Ingest, _) => "ingest",
-                (_, Some(_)) => "lane",
-                _ => "chat",
-            };
-            if query.kind.as_deref().is_some_and(|wanted| wanted != kind) {
-                continue;
-            }
-            let folder = base_name(&parsed.scwd);
-            let junk = is_self_test(folder, &meta.title, meta.turns);
-            let updated_at = file.entry.mtime_ms;
-            let value = json!({
-                "sessionId": meta.id,
-                "kind": kind,
-                "title": meta.title,
-                "cwd": parsed.scwd,
-                "wsName": folder,
-                "model": meta.model,
-                "turns": meta.turns,
-                "updatedAt": updated_at,
-            });
-            let Value::Object(mut row) = value else {
-                unreachable!("an object was written")
-            };
-            if let Some(lane) = lane {
-                row.insert("laneId".to_owned(), json!(lane.record.lane_id));
-                row.insert("laneName".to_owned(), json!(lane.record.name));
-                row.insert("laneEvents".to_owned(), json!(lane.events));
-            }
-            if junk {
-                row.insert("selfTest".to_owned(), Value::Bool(true));
-            }
-            entries.push((updated_at, junk, row));
+    let files = [index.scan(root), index.scan(&archive_root(root))];
+    let mut entries = Vec::new();
+    for file in files.iter().flatten() {
+        let Some(meta) = &file.parsed.meta else {
+            continue;
+        };
+        let lane = lanes.get(meta.id.as_str());
+        let kind = match (meta.kind, lane) {
+            (Kind::Ingest, _) => "ingest",
+            (_, Some(_)) => "lane",
+            _ => "chat",
+        };
+        if query.kind.as_deref().is_some_and(|wanted| wanted != kind) {
+            continue;
         }
+        let folder = base_name(&file.parsed.scwd);
+        entries.push(Seen {
+            file,
+            meta,
+            lane,
+            kind,
+            folder,
+            junk: is_self_test(folder, &meta.title, meta.turns),
+        });
     }
-    let self_test = entries.iter().filter(|e| e.1).count();
-    entries.retain(|e| query.self_test || !e.1);
+    let self_test = entries.iter().filter(|e| e.junk).count();
+    entries.retain(|e| query.self_test || !e.junk);
     // Stable: at one time the sessions folder comes before the archive, as it was listed.
-    entries.sort_by(|a, b| b.0.total_cmp(&a.0));
+    entries.sort_by(|a, b| b.file.mtime_ms.total_cmp(&a.file.mtime_ms));
     let total = entries.len();
     let limit = position(query.limit.clamp(1.0, 500.0));
     let shown: Vec<Value> = entries
-        .into_iter()
+        .iter()
         .skip(position(query.offset))
         .take(limit)
-        .map(|e| Value::Object(e.2))
+        .map(Seen::json)
         .collect();
     json!({ "entries": shown, "total": total, "selfTest": self_test })
 }

@@ -15,8 +15,10 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::list::Folder;
+use super::index::Index;
+use super::list::{self, Folder, SpokeFilter};
 use super::text::EXTRACT_SYSTEM;
+use super::timeline;
 use super::{Config, History, Plan};
 use crate::engine::EngineState;
 use crate::internal::{InternalCalls, Live, LiveLane};
@@ -357,6 +359,99 @@ fn without_damaged(mut answer: Value) -> Value {
         }
     }
     answer
+}
+
+const TIMING: &str = r#"
+Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({ exports: { DuckDBInstance: {} }, loader: "object" })); } });
+const { join } = await import("node:path");
+const s = await import(join(process.env.REPO, "desktop/sessions.ts"));
+const t = await import(join(process.env.REPO, "desktop/timeline.ts"));
+s.__setSessionIndexStore(null);
+const [root, cwd] = [process.env.ROOT, process.env.CWD];
+const time = async (name, f) => { const at = performance.now(); await f(); console.log(`typescript ${name}: ${(performance.now() - at).toFixed(1)} ms`); };
+await time("first list", () => s.listSessions(cwd, root));
+for (let n = 0; n < 3; n++) await time("list", () => s.listSessions(cwd, root));
+for (const q of ["deploy", "nowhere-to-be-found", "tail parser cache"]) await time(`search ${q}`, () => s.searchSessions(q, { cwd, root }));
+await time("timeline", () => t.listTimeline({}, root, join(cwd, "none")));
+process.exit(0);
+"#;
+
+/// `cargo test --release -p lucid-engine --lib history -- --ignored --nocapture`: 2,000 sessions of about 40 KB.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn speed_beside_the_typescript_engine() {
+    let home =
+        Home(std::env::temp_dir().join(format!("lucid-history-speed-{}", std::process::id())));
+    let workspace = home.0.join("work");
+    let root = home.0.join(".omp/agent/sessions");
+    fs::create_dir_all(&workspace).expect("made");
+    let mut rng = Rng(7);
+    let mut bytes = 0;
+    for n in 0..2000_u64 {
+        let mut text =
+            json!({ "type": "session", "id": format!("s-{n}"), "cwd": workspace }).to_string();
+        for _ in 0..30 {
+            for role in ["user", "assistant"] {
+                let said: String = (0..12).map(|_| sentence(&mut rng)).collect();
+                let line = json!({ "type": "message", "message": { "role": role, "content": said, "usage": { "input": 1 } } });
+                text.push('\n');
+                text.push_str(&line.to_string());
+            }
+        }
+        text.push('\n');
+        bytes += text.len();
+        write(
+            &root.join("-work").join(format!("{n}.jsonl")),
+            &text,
+            1_700_000_000_000_000 + n * 1_000_000,
+        );
+    }
+    println!("2000 sessions, {} MB", bytes / 1_000_000);
+    let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
+    let ran = Command::new(bun)
+        .args(["-e", TIMING])
+        .env("HOME", &home.0)
+        .env("REPO", REPO)
+        .env("ROOT", &root)
+        .env("CWD", &workspace)
+        .output()
+        .expect("bun runs");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let index = Index::default();
+    let folder = Folder::new(&workspace, &home.0);
+    let filter = SpokeFilter::default();
+    let time = |name: &str, work: &dyn Fn() -> usize| {
+        let at = std::time::Instant::now();
+        let rows = work();
+        println!(
+            "rust {name}: {:.1} ms ({rows} rows)",
+            at.elapsed().as_secs_f64() * 1000.0
+        );
+    };
+    let listed = || list::list(&index, &root, &folder, &filter).sessions.len();
+    time("first list", &listed);
+    for _ in 0..3 {
+        time("list", &listed);
+    }
+    for q in ["deploy", "nowhere-to-be-found", "tail parser cache"] {
+        time(&format!("search {q}"), &|| {
+            list::search(&index, &root, &folder, q, &filter).total
+        });
+    }
+    time("timeline", &|| {
+        let asked = timeline::Query {
+            limit: 100.0,
+            ..timeline::Query::default()
+        };
+        timeline::page(&index, &root, &workspace.join("none"), &asked)["entries"]
+            .as_array()
+            .map_or(0, Vec::len)
+    });
 }
 
 #[test]

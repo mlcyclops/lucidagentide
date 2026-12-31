@@ -148,7 +148,7 @@ pub(super) fn clear_ingest(index: &Index, root: &Path, folder: &Folder) -> usize
         .scan(root)
         .iter()
         .filter(|file| {
-            let parsed = &file.entry.parsed;
+            let parsed = &file.parsed;
             parsed.meta.as_ref().is_some_and(|m| m.kind == Kind::Ingest) && folder.is(&parsed.scwd)
         })
         // Asked again of the file as it is now.

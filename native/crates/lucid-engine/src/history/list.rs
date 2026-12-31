@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use lucid_session::util::slice_utf16;
 use serde_json::{Map, Value, json};
@@ -39,6 +40,11 @@ impl Folder {
 
     pub(super) fn is(&self, scwd: &str) -> bool {
         norm(scwd) == self.norm
+    }
+
+    /// Whether `file` ran here, by the form the index keeps.
+    fn ran(&self, file: &Transcript) -> bool {
+        file.cwd == self.norm
     }
 }
 
@@ -143,10 +149,10 @@ impl<'a> Row<'a> {
     /// The row of `file` in a list about `folder`, if it belongs there.
     fn of(file: &'a Transcript, folder: &Folder, place: Place) -> Option<Self> {
         let archived = place == Place::Archive;
-        let parsed = &file.entry.parsed;
-        let updated_at = file.entry.mtime_ms;
+        let parsed = &file.parsed;
+        let updated_at = file.mtime_ms;
         if let Some(meta) = &parsed.meta {
-            return folder.is(&parsed.scwd).then(|| Self {
+            return folder.ran(file).then(|| Self {
                 id: &meta.id,
                 title: &meta.title,
                 model: &meta.model,
@@ -160,7 +166,7 @@ impl<'a> Row<'a> {
             });
         }
         // A damaged file says at most where it ran; its folder says it too.
-        let here = parsed.damaged && (folder.is(&parsed.scwd) || file.folder == folder.dir);
+        let here = parsed.damaged && (folder.ran(file) || *file.folder == *folder.dir);
         here.then(|| Self {
             id: &file.name,
             title: DAMAGED_TITLE,
@@ -184,7 +190,11 @@ pub(super) enum Place {
 }
 
 /// The rows of `folder`, newest first.
-pub(super) fn rows<'a>(files: &'a [Transcript], folder: &Folder, place: Place) -> Vec<Row<'a>> {
+pub(super) fn rows<'a>(
+    files: &'a [Arc<Transcript>],
+    folder: &Folder,
+    place: Place,
+) -> Vec<Row<'a>> {
     files
         .iter()
         .filter_map(|f| Row::of(f, folder, place))
@@ -199,26 +209,48 @@ pub(super) struct SpokeFilter {
     pub(super) keep: HashSet<String>,
 }
 
+/// The part of a list that is shown.
+struct View {
+    rows: Vec<Map<String, Value>>,
+    total: usize,
+    hidden: usize,
+}
+
 impl SpokeFilter {
-    /// The rows to show, each tagged with its lane, and how many are held back.
-    fn view(&self, rows: Vec<Map<String, Value>>) -> (Vec<Map<String, Value>>, usize) {
+    /// The first `take` of `items` that show, written by `json` and tagged with their lane, how many show in all and
+    /// how many are held back.
+    fn view<'a, T>(
+        &self,
+        items: impl Iterator<Item = T>,
+        take: usize,
+        id: impl Fn(&T) -> &'a str,
+        json: impl Fn(&T) -> Map<String, Value>,
+    ) -> View {
         let mut hidden = 0;
-        let rows = rows
-            .into_iter()
-            .filter_map(|mut row| {
-                let id = row["id"].as_str().unwrap_or_default();
-                let Some(name) = self.spokes.get(id) else {
-                    return Some(row);
-                };
-                if !self.show && !self.keep.contains(id) {
-                    hidden += 1;
-                    return None;
-                }
-                row.insert("spoke".to_owned(), Value::String(name.clone()));
-                Some(row)
+        let shown: Vec<T> = items
+            .filter(|item| {
+                let id = id(item);
+                let held = !self.show && self.spokes.contains_key(id) && !self.keep.contains(id);
+                hidden += usize::from(held);
+                !held
             })
             .collect();
-        (rows, hidden)
+        let rows = shown
+            .iter()
+            .take(take)
+            .map(|item| {
+                let mut row = json(item);
+                if let Some(name) = self.spokes.get(id(item)) {
+                    row.insert("spoke".to_owned(), Value::String(name.clone()));
+                }
+                row
+            })
+            .collect();
+        View {
+            rows,
+            total: shown.len(),
+            hidden,
+        }
     }
 }
 
@@ -233,13 +265,8 @@ pub(super) struct Listing {
 pub(super) fn list(index: &Index, root: &Path, folder: &Folder, filter: &SpokeFilter) -> Listing {
     let active = index.scan(root);
     let all = rows(&active, folder, Place::Sessions);
-    let chats = all
-        .iter()
-        .filter(|r| r.kind == Kind::Chat)
-        .map(Row::json)
-        .collect();
-    let (mut sessions, hidden_spokes) = filter.view(chats);
-    sessions.truncate(40);
+    let chats = all.iter().filter(|r| r.kind == Kind::Chat);
+    let chats = filter.view(chats, 40, |r| r.id, |r| r.json());
     let ingest = all
         .iter()
         .filter(|r| r.kind == Kind::Ingest)
@@ -252,9 +279,9 @@ pub(super) fn list(index: &Index, root: &Path, folder: &Folder, filter: &SpokeFi
         .filter(|r| r.kind == Kind::Chat)
         .count();
     Listing {
-        sessions,
+        sessions: chats.rows,
         ingest,
-        hidden_spokes,
+        hidden_spokes: chats.hidden,
         archived,
     }
 }
@@ -354,30 +381,34 @@ pub(super) fn search(
         let label = format!("{}\n{}\n{spoke}", row.title, row.model);
         let in_label: Vec<bool> = patterns.iter().map(|p| p.is_match(&label)).collect();
         let Some(first_missing) = in_label.iter().position(|found| !found) else {
-            named.push(row.json());
+            named.push((row, None));
             continue;
         };
-        if !patterns
+        if patterns
             .iter()
             .zip(&in_label)
             .all(|(p, &in_label)| in_label || p.is_match(row.text))
         {
-            continue;
+            said.push((row, Some(first_missing)));
         }
-        let mut hit = row.json();
-        if let Some(m) = patterns[first_missing].find(row.text) {
-            hit.insert(
-                "snippet".to_owned(),
-                Value::String(snippet(row.text, m.start(), m.end())),
-            );
-        }
-        said.push(hit);
     }
     named.append(&mut said);
-    let (mut hits, hidden) = filter.view(named);
-    let total = hits.len();
-    hits.truncate(SEARCH_LIMIT);
-    found(hits, total, hidden)
+    let view = filter.view(
+        named.into_iter(),
+        SEARCH_LIMIT,
+        |(row, _)| row.id,
+        |(row, missing)| {
+            let mut hit = row.json();
+            if let Some(m) = missing.and_then(|term| patterns[term].find(row.text)) {
+                hit.insert(
+                    "snippet".to_owned(),
+                    Value::String(snippet(row.text, m.start(), m.end())),
+                );
+            }
+            hit
+        },
+    );
+    found(view.rows, view.total, view.hidden)
 }
 
 /// The file of session `id`: the sessions folder first, then the archive (`sessionFilePath`).
