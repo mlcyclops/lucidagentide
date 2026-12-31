@@ -21,6 +21,8 @@ export const REPO_CLONE = "/internal/workspace/clone";
 export const SECURITY_EVENT = "/internal/security/event";
 export const COMMAND_EVENT = "/internal/command/event";
 export const SKILLS_DISCOVER = "/internal/skills/discover";
+export const HISTORY_LIVE = "/internal/history/live";
+export const HISTORY_STEPS = "/internal/history/steps";
 const BODY_MAX = 64 * 1024;
 const REASON_MAX = 300;
 
@@ -42,7 +44,12 @@ export interface InternalCalls {
   discoverSkills(workspace: string): Promise<InternalSkill[]>;
   /** Every name a skill of the workspace has, hidden ones included. Throws when that cannot be found out. */
   skillNames(workspace: string): Promise<string[]>;
+  /** Which sessions the main chat and the lanes hold. */
+  liveSessions(): InternalLive;
+  /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
+  sessionSteps(sessionId: string, userTotal: number): unknown[];
 }
+export interface InternalLive { sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
 const done = (data: unknown = null): Response => Response.json({ ok: true, data });
@@ -97,6 +104,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
+    case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
+    case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
   }
   if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });

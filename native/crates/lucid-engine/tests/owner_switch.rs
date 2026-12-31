@@ -2168,6 +2168,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/security/event",
         "/internal/command/event",
         "/internal/skills/discover",
+        "/internal/history/live",
+        "/internal/history/steps",
         "/x/../internal/session",
         "/%2e/internal/session",
     ] {

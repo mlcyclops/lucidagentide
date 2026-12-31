@@ -3306,6 +3306,13 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   skillNames: skillNamesInUse,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
+  liveSessions: () => ({
+    sessionId: backend.currentSessionId() ?? null,
+    busy: backend.switchBlocker() !== null,
+    driven: fleet.promotedLane()?.sessionId ?? null,
+    lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
+  }),
+  sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
     ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
