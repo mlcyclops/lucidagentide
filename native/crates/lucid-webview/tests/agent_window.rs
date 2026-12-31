@@ -530,10 +530,10 @@ Promise.race([worker, none]).then((v) => document.body.dataset.worker = v);
             rig.load(&at("/reach")).expect("loads");
             assert_eq!(rig.noted("done"), "no,no,no,no,no,no");
             let worker = rig.noted("worker");
-            if let Some(why) = worker.strip_prefix("none: ") {
-                skip("a service worker's request", why);
-            } else {
-                assert_eq!(worker, "no", "a service worker's request");
+            match worker.strip_prefix("none: ") {
+                // WebKitGTK has them, so there it has to be tried.
+                Some(why) if !cfg!(target_os = "linux") => skip("a service worker's request", why),
+                _ => assert_eq!(worker, "no", "a service worker's request"),
             }
             rig.idle(Duration::from_millis(500));
             unreached();
