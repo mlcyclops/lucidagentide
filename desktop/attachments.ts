@@ -368,7 +368,7 @@ export async function attachmentsPromptBlock(rawIds: unknown, deps: Pick<AttachD
   let budget = ATTACH_LIMITS.promptCharsTotal;
   for (const id of ids) {
     const dir = findStaged(deps.root, id);
-    if (!dir) continue;
+    if (!dir) return { ok: false, error: "A file you attached is no longer there. Remove it and add it again." };
     const meta = readMeta(dir, id);
     if (!meta) return { ok: false, error: "An attached file's record is damaged. Remove it and add the file again." };
     if (meta.kind === "image") { images++; continue; }

@@ -128,6 +128,7 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   said["null"] = await answer("/api/chat", null);
   said["an answer to nothing"] = await answer("/api/chat/permission", { id: "nope", optionId: "allow_once" });
   said["too many files"] = await say("hello", { attachments: Array.from({ length: 999 }, (_, i) => `f${i}`) });
+  said["a file that is gone"] = await say("hello", { attachments: ["gone-1"] });
   said["who watches"] = await say("hello", { share: { view: 1, edit: 1 } });
   said.tool = await say("with a tool");
   said.refusal = await say("a refusal");
