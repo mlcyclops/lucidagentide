@@ -8,8 +8,8 @@
 //! per-launch token lives inside the [`lucid_api::Client`] the app hands in and is never read
 //! here: areas see paths and bodies only.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_api::{ApiError, Chat, Client};
 use tokio::sync::watch;
@@ -36,6 +36,18 @@ pub struct ApiEngine {
     chat: Chat,
     running: watch::Sender<bool>,
     repaint: Repaint,
+    /// For [`Engine::take_notes`].
+    notes: Arc<Mutex<Vec<String>>>,
+}
+
+/// The note beside an answer that says yes.
+fn saved_note(body: &str) -> Option<String> {
+    if !body.contains("\"savedNote\"") {
+        return None;
+    }
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    let note = answer.get("savedNote")?.as_str()?;
+    (answer.get("ok") == Some(&true.into())).then(|| note.to_owned())
 }
 
 impl std::fmt::Debug for ApiEngine {
@@ -86,6 +98,7 @@ impl ApiEngine {
             client,
             running: watch::Sender::new(false),
             repaint,
+            notes: Arc::default(),
         })
     }
 
@@ -216,18 +229,28 @@ impl Engine for ApiEngine {
         let client = self.client.clone();
         let repaint = Arc::clone(&self.repaint);
         let up = self.is_running();
+        let notes = matches!(call.method, Method::Post).then(|| Arc::clone(&self.notes));
         self.rt.spawn(async move {
-            reply(if up {
+            let answer = if up {
                 Self::send(&client, call).await
             } else {
                 Err(down())
-            });
+            };
+            if let (Some(notes), Ok(body)) = (notes, &answer) {
+                let mut notes = notes.lock().unwrap_or_else(PoisonError::into_inner);
+                notes.extend(saved_note(body));
+            }
+            reply(answer);
             repaint();
         });
     }
 
     fn is_running(&self) -> bool {
         *self.running.borrow()
+    }
+
+    fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn src_url(&self, path_and_query: &str) -> Option<String> {
@@ -401,6 +424,24 @@ mod tests {
         e.mark_up();
         wakes.store(0, Ordering::SeqCst);
         (e, wakes)
+    }
+
+    #[test]
+    fn a_note_beside_a_saved_change_is_given_once() {
+        let answer = r#"{"ok":true,"data":1,"savedNote":"Not yet."}"#;
+        let (port, _req) = serve_once("200 OK", "application/json", answer);
+        let (e, _) = engine(port);
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::post("/api/x", "{}"),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        assert_eq!(got, Ok(answer.to_owned()));
+        assert_eq!(e.take_notes(), ["Not yet."]);
+        assert_eq!(e.take_notes(), Vec::<String>::new());
+        assert_eq!(saved_note(r#"{"ok":false,"savedNote":"no"}"#), None);
+        assert_eq!(saved_note(r#"{"ok":true,"data":{"savedNote":"no"}}"#), None);
     }
 
     #[test]

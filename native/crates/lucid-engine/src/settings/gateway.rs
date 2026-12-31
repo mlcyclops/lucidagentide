@@ -4,6 +4,10 @@
 //! `/api/asksage`, `/api/embeddings-config` and the switch of `/api/ratelimits`: endpoints the TypeScript engine
 //! calls. What asks one of them is lent to that engine.
 
+use lucid_models::local_providers::{
+    HostConfirmRequired, LocalAuthKind, LocalProviderApi, LocalProviderDef, Zone, base_url_origin,
+    vault_binding_reasons,
+};
 use lucid_policy::judgment_policy::{JudgmentProvider, resolve_judgment_provider};
 use lucid_policy::lockdown_route::{EnclaveProviderRef, enclave_host_set, lockdown_egress_exempt};
 use lucid_policy::managed_config::managed_asksage_only;
@@ -11,7 +15,9 @@ use lucid_session::util::{js_number, js_string, js_trim, truthy};
 use lucid_settings::change::Object;
 use serde_json::{Value, json};
 
-use super::{Asked, Routed, SettingsGroup, Stop, done, list, on, or, text};
+use super::providers::{Confirmed, all, asks, confirm, vault_has};
+use super::{Answer, Asked, Routed, SettingsGroup, Stop, done, list, on, or, text};
+use crate::usage::js;
 
 const DEFAULT_BASE: &str = "https://api.civ.asksage.ai/server";
 const DEFAULT_MODEL: &str = "gpt-5.6-luna";
@@ -148,6 +154,47 @@ fn active(group: &SettingsGroup, values: &Object) -> bool {
         || group.env("LUCID_EMBEDDINGS_KEY").is_some()
 }
 
+/// The endpoint as a provider without an id, which no stored one is, for [`vault_binding_reasons`].
+fn as_provider(config: &Value) -> LocalProviderDef {
+    let kind = text(config, "authKind");
+    let sends = matches!(kind, Some("bearer" | "apikey"));
+    LocalProviderDef {
+        id: String::new(),
+        name: "Semantic search".to_owned(),
+        omp_provider: String::new(),
+        base_url: text(config, "baseUrl").unwrap_or_default().to_owned(),
+        api: LocalProviderApi::OpenaiCompletions,
+        auth_kind: LocalAuthKind::None,
+        vault_ref: text(config, "vaultRef")
+            .filter(|_| sends)
+            .map(str::to_owned),
+        header_name: None,
+        zone: Zone::External,
+        enclave: None,
+        models: Vec::new(),
+        enabled: true,
+        created_at: 0.0,
+        updated_at: 0.0,
+    }
+}
+
+/// What the user has to say yes to before `next` is stored: a key that is there goes to a host it does not go to yet.
+fn to_confirm(
+    group: &SettingsGroup,
+    values: &Object,
+    next: &Value,
+    confirmed: &Confirmed<'_>,
+) -> Option<HostConfirmRequired> {
+    let next = as_provider(next);
+    let stored = values.get(EMBEDDINGS).filter(|v| v.is_object());
+    let others = stored.map(as_provider).into_iter().chain(all(values));
+    let others: Vec<_> = others.collect();
+    let reasons = vault_binding_reasons(&next, &others, &|r| vault_has(group, r));
+    let origin = base_url_origin(&next.base_url).unwrap_or(next.base_url);
+    let ask = HostConfirmRequired::new(&origin, &next.vault_ref.unwrap_or_default(), reasons);
+    (!ask.reasons.is_empty() && !confirmed.is_for(&ask)).then_some(ask)
+}
+
 fn embeddings_view(group: &SettingsGroup, error: Option<&str>) -> Routed {
     let values = group.values()?;
     let mut out = json!({
@@ -190,7 +237,25 @@ pub(super) fn embeddings(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
         }
         Some(config)
     };
-    group.update(|values| put(values, EMBEDDINGS, next))?;
+    let confirmed = Confirmed::of(&body);
+    let ask = group.update(|values| {
+        let ask = next
+            .as_ref()
+            .and_then(|next| to_confirm(group, values, next, &confirmed));
+        if ask.is_none() {
+            put(values, EMBEDDINGS, next);
+        }
+        ask
+    })?;
+    if let Some(ask) = ask {
+        let mut view = embeddings_view(group, Some(&asks(&ask)))?;
+        if let Answer::Json(body) = &mut view {
+            let mut answer: Value = serde_json::from_slice(body).map_err(|_| Stop::Unusable)?;
+            answer["data"]["confirm"] = confirm(&ask);
+            *body = js::stringify(&answer);
+        }
+        return Ok(view);
+    }
     // The key of an endpoint is one of the credentials.
     group.agent.reload_credentials();
     embeddings_view(group, None)

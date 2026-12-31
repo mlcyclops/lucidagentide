@@ -8,7 +8,6 @@
 // happen under this lock, in every one of them. The Rust side is `store_lock::policy_write` of lucid-policy, over the
 // same lock file (common_lock.ts).
 
-import { Database } from "bun:sqlite";
 import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { groupLockSync } from "./common_lock.ts";
@@ -25,7 +24,7 @@ export function changePolicy<T>(file: string, change: () => T): T {
   const folder = dirname(file);
   // The agent's programs may write this folder: a link would have the lock take the access rights of another file.
   if (isLink(join(folder, "locks")) || isLink(join(folder, "locks", `${POLICY_LOCK_GROUP}.lock`))) throw new Error("the lock path is a link");
-  const lock = groupLockSync(Database, folder, POLICY_LOCK_GROUP, WAIT_MS);
+  const lock = groupLockSync(folder, POLICY_LOCK_GROUP, WAIT_MS);
   if (!lock) throw new Error("another LUCID is saving an answer");
   try { return change(); } finally { lock.release(); }
 }

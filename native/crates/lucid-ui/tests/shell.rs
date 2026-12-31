@@ -564,6 +564,42 @@ fn look() {
     }
 }
 
+/// Its engine saved a change that the running agent does not have yet.
+#[derive(Debug)]
+struct Noted(Rc<RefCell<Vec<String>>>);
+
+impl Engine for Noted {
+    fn call(&self, _: EngineCall, reply: EngineReply) {
+        reply(Err(EngineError::NotStarted));
+    }
+
+    fn is_running(&self) -> bool {
+        false
+    }
+
+    fn take_notes(&self) -> Vec<String> {
+        self.0.take()
+    }
+}
+
+#[test]
+fn a_note_of_the_engine_is_shown() {
+    let notes = Rc::<RefCell<Vec<String>>>::default();
+    let shell = Shell::new(Box::new(Noted(Rc::clone(&notes))));
+    let mut h = Harness::builder()
+        .with_size(NARROW)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("not in use yet").is_none());
+    let note = "The agent that is running does not answer and still works with the old settings. It gets the new ones as soon as it answers again.";
+    notes
+        .borrow_mut()
+        .extend([note.to_owned(), note.to_owned()]);
+    h.run_steps(20);
+    // Once, however many changes said so.
+    assert!(h.query_by_label_contains("not in use yet").is_some());
+}
+
 /// `lucid-ui-kit/build.rs` sets these; without them parallel snapshot tests crash the process.
 #[cfg(windows)]
 #[test]

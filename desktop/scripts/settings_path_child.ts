@@ -4,6 +4,7 @@
 // The other process of settings_path.test.ts. One command per line on stdin, one answer per line on stdout.
 //   owner    prints its port, then serves the route. "save <key> <value>", "hold", "release <key> <value>", "effects",
 //            "write <name> <n>", "lapse" (the next write of the .bak file moves the clock past every open change)
+//   alone    no role. "write <name> <n>"
 //   writer   a sender. "write <n>", "error"
 //   env      prints what a child of a taking-part engine can do, and what one gets that is started without `env`
 
@@ -29,6 +30,12 @@ async function write(name: string, n: number): Promise<string> {
   return `wrote ${n - failed} failed ${failed}`;
 }
 
+/** Loaded before it gives way to others, saved after: what arrives in between must survive. */
+async function writeOwn([name, n]: string[]): Promise<string> {
+  for (let i = 0; i < Number(n); i++) { const s = load(); await new Promise((r) => setImmediate(r)); put(s, `${name}${i}`, i); }
+  return `wrote ${n} failed 0`;
+}
+
 const mode = process.argv[2];
 const commands: Record<string, (args: string[]) => string | Promise<string>> = {};
 if (mode === "owner") {
@@ -48,13 +55,11 @@ if (mode === "owner") {
       _setSettingsIoForTest({ renameSync: (from, to) => { if (String(to).endsWith(".bak")) Date.now = () => clock() + 3_600_000; renameSync(from, to); } });
       return "lapse";
     },
-    // Loaded before it gives way to the requests, saved after: what arrives in between must survive.
-    write: async ([name, n]: string[]) => {
-      for (let i = 0; i < Number(n); i++) { const s = load(); await new Promise((r) => setImmediate(r)); put(s, `${name}${i}`, i); }
-      return `wrote ${n} failed 0`;
-    },
+    write: writeOwn,
   });
   say(String(srv.port));
+} else if (mode === "alone") {
+  commands.write = writeOwn;
 } else if (mode === "writer") {
   configureSettingsPath({ role: "sender", url: SP_URL!, token, waitMs: SP_WAIT ? Number(SP_WAIT) : undefined });
   Object.assign(commands, { write: ([n]: string[]) => write(SP_NAME, Number(n)), error: () => lastError });

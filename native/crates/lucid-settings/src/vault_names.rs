@@ -73,6 +73,12 @@ pub trait Vault: Send + Sync {
     fn is_there(&self) -> bool {
         true
     }
+
+    /// Whether [`Self::update`] is worth a try without a user who asked for it: a locked key store may ask for a
+    /// password each time.
+    fn opens(&self) -> bool {
+        self.is_there()
+    }
 }
 
 /// An entry that may have a secret.

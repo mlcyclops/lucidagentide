@@ -447,6 +447,24 @@ What differs on purpose:
 - A key store that does not answer within a second is asked on in the background, up to a minute, and the vault is
   unreadable until then. TypeScript waits only at its start; both keep no key in plain text meanwhile.
 
-Several `lucid-engine-rs` on one folder each compare a change with the file and replace it whole. Two changes in the same
-few milliseconds can still lose the earlier one, as between two TypeScript engines. A lock for the write in the data folder
-would end that.
+- `savedNote` beside `data`: a change is saved, but the TypeScript engine does not answer, so the running agent still has
+  the old setting. The restart is sent once that engine answers (`src/settings/agent.rs`) and dropped when a new one has
+  started. Both windows show the note as a toast.
+
+The same on both sides:
+
+- One lock for each change of the settings file, `locks/settings-file.lock` beside it, keeps several LUCIDs from writing
+  at once ([common-lock.md](../../../docs/parity/common-lock.md)). Whoever does not get it within 5 s saves nothing and says so.
+- A new address for the search endpoint with a stored key is saved after the same yes as an own model server's
+  (`confirm` in the answer, `confirmOrigin` and `confirmVaultRef` in the next request).
+- Secrets stay in the settings file only where there is no key store at all: `secret-tool` or `security` is not installed, or
+  no program offers the Secret Service. When a key store refuses or is silent, a new secret is not saved and the
+  answer says so. Everything else is, and secrets the file holds already stay there.
+- The first copy of an older settings file never replaces a file that is there.
+
+Good to know:
+
+- `/api/asksage/datasets`, `personas` and `tokens` are lent for `GET` alone. No client in this repository sends a `POST` to
+  them; it gets 501.
+- The journal of filled `.env` files belongs to all LUCIDs on the folder: one that starts or ends blanks the values another one filled in.
+- A keyring prompt that nobody answers for a minute can come up again at the next read.

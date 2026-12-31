@@ -1454,12 +1454,8 @@ impl EngineVault {
                 ),
                 Err(e) => status(custody, VaultState::Unreadable, Some(e.to_string())),
             },
-            // It may have the key of this vault: nothing is kept in plain text meanwhile.
-            Err(miss) if miss.is_silent() => status(
-                custody,
-                VaultState::Unreadable,
-                Some(NOT_ANSWERED.to_owned()),
-            ),
+            // A key store that refuses or is silent: nothing is kept in plain text meanwhile.
+            Err(MasterMiss::Unreadable(why)) => status(custody, VaultState::Unreadable, Some(why)),
             Err(miss) => status(
                 VaultCustody::PlaintextFile,
                 VaultState::Unavailable,

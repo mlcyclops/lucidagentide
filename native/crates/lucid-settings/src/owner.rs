@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use lucid_base::common_lock::FileLock;
 use lucid_base::origin_guard::{ReqShape, is_allowed_request, token_valid};
 use serde_json::{Value, json};
 
@@ -115,7 +116,7 @@ pub struct Owner {
     vault: Arc<dyn Vault>,
     follow_up: Box<dyn FollowUp>,
     log: Log,
-    /// Held while the file is read, compared and written.
+    /// Held while the file is read, compared and written, and then [`file::lock`] too, always in this order.
     writing: Mutex<()>,
     /// Held while the work after a change runs, so that two messages do not restart an agent at once.
     following_up: Mutex<()>,
@@ -179,6 +180,12 @@ impl Drop for Working<'_> {
     }
 }
 
+/// The file is this owner's to write, until this goes away.
+struct Writing<'a> {
+    _everywhere: FileLock,
+    _here: MutexGuard<'a, ()>,
+}
+
 /// What a process answers that is not the owner. Host and Origin come first, as on every route.
 pub fn not_the_owner(request: &Request<'_>) -> Response {
     if is_allowed_request(request.shape, request.port) {
@@ -229,26 +236,53 @@ impl Owner {
     /// # Errors
     /// When the file exists and cannot be read, or cannot be repaired.
     pub fn load(&self) -> Result<Settings, FileError> {
-        self.load_in(&lock(&self.writing))
+        let here = lock(&self.writing);
+        // Most of the time there is nothing to write, and then nobody has to wait for another program.
+        let file = match file::read(&self.path)? {
+            file::Found::Missing => Object::new(),
+            file::Found::Good { settings, .. } if !has_plain(&settings) || !self.vault.opens() => {
+                settings
+            }
+            _ => match self.alone(here) {
+                Ok(writing) => return self.load_in(&writing),
+                Err(e) => self.unrepaired(&e)?,
+            },
+        };
+        Ok(self.with_secrets(file))
     }
 
-    fn load_in(&self, writing: &MutexGuard<'_, ()>) -> Result<Settings, FileError> {
+    /// Keeps other threads and other programs from writing the file.
+    fn alone<'a>(&self, here: MutexGuard<'a, ()>) -> Result<Writing<'a>, FileError> {
+        Ok(Writing {
+            _everywhere: file::lock(&self.path)?,
+            _here: here,
+        })
+    }
+
+    /// The profile while the file cannot be written: a damaged one is read from its copy.
+    fn unrepaired(&self, why: &FileError) -> Result<Object, FileError> {
+        let copy = file::read_as_it_is(&self.path, None)?;
+        (self.log)(&format!("the settings file cannot be repaired yet: {why}"));
+        Ok(copy)
+    }
+
+    fn load_in(&self, writing: &Writing<'_>) -> Result<Settings, FileError> {
         let file = match self.current(writing) {
             Ok((file, _)) => file,
             // It is damaged and cannot be repaired now, for example on a full disk: its copy is still the profile.
-            Err(e @ FileError::Io(_)) => {
-                let copy = file::read_as_it_is(&self.path, None)?;
-                (self.log)(&format!("the settings file cannot be repaired yet: {e}"));
-                copy
-            }
+            Err(e @ FileError::Io(_)) => self.unrepaired(&e)?,
             Err(e) => return Err(e),
         };
+        Ok(self.with_secrets(file))
+    }
+
+    fn with_secrets(&self, file: Object) -> Settings {
         let vault = self.vault.read().unwrap_or_else(|e| {
             (self.log)(&format!("the vault cannot be read: {e}"));
             BTreeMap::default()
         });
         let (shown, _) = fill_in(&file, &vault);
-        Ok(Settings::loaded(file, shown))
+        Settings::loaded(file, shown)
     }
 
     /// The only way the owner writes its own changes: loads the settings, lets `change` change them and writes what
@@ -268,7 +302,7 @@ impl Owner {
     /// # Errors
     /// Nothing was saved.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), SaveError> {
-        let writing = lock(&self.writing);
+        let writing = self.alone(lock(&self.writing))?;
         let mut settings = self.load_in(&writing)?;
         change(&mut settings);
         self.save_in(&writing, settings)
@@ -283,7 +317,7 @@ impl Owner {
         self.update(|settings| settings.undo(before, after))
     }
 
-    fn save_in(&self, writing: &MutexGuard<'_, ()>, settings: Settings) -> Result<(), SaveError> {
+    fn save_in(&self, writing: &Writing<'_>, settings: Settings) -> Result<(), SaveError> {
         if settings.changes_a_secret() && !self.vault.is_there() {
             return self.save_plain(writing, settings);
         }
@@ -337,11 +371,7 @@ impl Owner {
     }
 
     /// [`Self::save_in`] on a machine without a vault.
-    fn save_plain(
-        &self,
-        writing: &MutexGuard<'_, ()>,
-        settings: Settings,
-    ) -> Result<(), SaveError> {
+    fn save_plain(&self, writing: &Writing<'_>, settings: Settings) -> Result<(), SaveError> {
         let (loaded, wanted) = settings.keep_in()?;
         let (mut file, bytes) = self.current(writing)?;
         for change in diff(&loaded, &wanted) {
@@ -368,12 +398,9 @@ impl Owner {
     }
 
     /// The file as it is now, repaired, with its secrets in the vault. Also its bytes.
-    fn current(
-        &self,
-        _writing: &MutexGuard<'_, ()>,
-    ) -> Result<(Object, Option<Vec<u8>>), FileError> {
+    fn current(&self, _writing: &Writing<'_>) -> Result<(Object, Option<Vec<u8>>), FileError> {
         let (file, bytes) = file::read_and_repair(&self.path, self.clock.wall_ms(), &*self.log)?;
-        if !has_plain(&file) || !self.vault.is_there() {
+        if !has_plain(&file) || !self.vault.opens() {
             return Ok((file, bytes));
         }
         match self.move_secrets(&file) {
@@ -529,7 +556,7 @@ impl Owner {
 
     /// Compares and writes in one step. The changes that were written; `None` when the file holds something else.
     fn write(&self, message: &Message) -> Result<Option<Vec<Change>>, FileError> {
-        let writing = lock(&self.writing);
+        let writing = self.alone(lock(&self.writing))?;
         let (file, bytes) = self.current(&writing)?;
         let seen = without_plain(&file);
         let mut new = file.clone();
