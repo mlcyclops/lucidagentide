@@ -247,6 +247,16 @@ with a message and does not start: its engine finds a group in use that this pro
 engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
 `LUCID_ENGINE_DIRECT`.
 
+## The group `fleet-boards`
+
+The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over
+`<data folder>/fleet-boards.json` with `lucid_workspace::fleet_boards`. Every front door on a data folder may own the
+group at once: each change holds the lock `fleet-boards-write`. The TypeScript engine does not write the file while it
+does not own the group. Way back: `--owners` with `{"fleet-boards": "typescript"}`.
+
+Differences: a body that is no JSON gets 500 `{"ok":false,"error":"internal error"}`, where the engine's own server
+answers with its error page.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
