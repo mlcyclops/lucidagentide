@@ -1435,6 +1435,7 @@ fn a_second_pick_waits_for_the_open_dialog() {
 }
 
 /// A bar of its own, with what it asked to send.
+#[cfg(unix)]
 struct Bar {
     c: Composer,
     requests: Requests,
