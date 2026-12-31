@@ -13,10 +13,10 @@
 //! neither is done.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -47,13 +47,15 @@ use wry::{
 };
 
 use super::agent::{Answer, Told};
+use super::in_turn::Turns;
 use crate::agent::{AgentWindow, Modifier, Mouse, WINDOW_SIZE, WINDOW_TITLE, port_rule};
 
 /// Keeps the system's own menu shut, which no picture shows and which stops the app until it is closed. The page's own
 /// menus still open.
 const NO_MENU: &str = r#"addEventListener("contextmenu", (e) => e.preventDefault(), true)"#;
-/// How often a load is looked at, in seconds.
+/// How often a load and an open question are looked at, in seconds.
 const LOOK: f64 = 0.25;
+const NEW_PAGE: &str = "another page came before this was done";
 const NO_SELECT: &str = "this is a drop-down list, which macOS opens as a menu no picture shows; choose its option with browser_run";
 const NO_FILES: &str = "LUCID's agent browser uploads no files";
 const NO_DRAG: &str = "drag and drop is not done on macOS, and this would be dragged";
@@ -76,13 +78,6 @@ struct Load {
     idle: Cell<u8>,
 }
 
-/// The input that waits while the page is asked about the one before it.
-#[derive(Default)]
-struct Queue {
-    asking: Cell<bool>,
-    waiting: RefCell<VecDeque<Box<dyn FnOnce()>>>,
-}
-
 /// Where input goes. A copy of it is kept by what waits for the page's answer.
 #[derive(Clone)]
 struct Input {
@@ -92,7 +87,7 @@ struct Input {
     /// Held as long as the window: `WebKit` forgets a named script world with its last holder, and our scripts keep what
     /// they know of the page there between two calls.
     world: Retained<WKContentWorld>,
-    queue: Rc<Queue>,
+    turns: Rc<Turns>,
     /// The number of the last mouse event.
     events: Rc<Cell<isize>>,
     /// The left button went down on something the system would drag.
@@ -114,6 +109,7 @@ pub(super) struct Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.watch.invalidate();
+        self.input.turns.forget();
         // First, so that closing the window here tells nobody.
         // SAFETY: the object `addObserverForName` gave.
         unsafe { NSNotificationCenter::defaultCenter().removeObserver((*self.closing).as_ref()) };
@@ -150,13 +146,18 @@ impl Window {
         let load = Rc::<Load>::default();
         let (moves, saves, crashed) = (Rc::clone(told), Rc::clone(told), Rc::clone(told));
         let finished = Rc::clone(&load);
+        let turns = Rc::<Turns>::default();
+        let ends = Rc::clone(&turns);
         let web = rules
             .with_data_store_identifier(digest(a.store.as_os_str().as_encoded_bytes()))
             .with_incognito(old)
             .with_initialization_script_for_main_only(NO_MENU, false)
             // In place of `agent::rules`'s, to see the finish for `look`.
             .with_on_page_load_handler(move |event, url| match event {
-                PageLoadEvent::Started => moves.moved(url),
+                PageLoadEvent::Started => {
+                    ends.end(NEW_PAGE);
+                    moves.moved(url);
+                }
                 PageLoadEvent::Finished => {
                     finished.waiting.set(false);
                     moves.loaded();
@@ -176,7 +177,7 @@ impl Window {
         no_full_screen(&view);
         let dialogs = Dialogs::before(&view, told, mtm)?;
         let closing = on_close(&native, told);
-        let watch = watch(&view, &load, told);
+        let watch = watch(&view, &load, &turns, told);
         native.makeKeyAndOrderFront(None);
         native.makeFirstResponder(Some(&view));
         let input = Input {
@@ -185,7 +186,7 @@ impl Window {
             mtm,
             // SAFETY: on the main thread.
             world: unsafe { WKContentWorld::worldWithName(ns_string!("lucid-agent"), mtm) },
-            queue: Rc::default(),
+            turns,
             events: Rc::default(),
             draggable: Rc::default(),
         };
@@ -265,23 +266,26 @@ impl Window {
     }
 
     pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64, done: Answer) {
-        let input = self.input.clone();
-        self.input.in_turn(move || input.mouse(mouse, x, y, done));
+        self.input
+            .in_turn(done, move |input, done| input.mouse(mouse, x, y, done));
     }
 
     pub(super) fn key(&self, key: &str, held: &[Modifier], done: Answer) {
-        let (input, key, held) = (self.input.clone(), key.to_owned(), held.to_vec());
-        self.input.in_turn(move || input.key(&key, held, done));
+        let (key, held) = (key.to_owned(), held.to_vec());
+        self.input
+            .in_turn(done, move |input, done| input.key(&key, held, done));
     }
 
     pub(super) fn text(&self, text: &str, done: Answer) {
-        let (input, text) = (self.input.clone(), text.to_owned());
-        self.input.in_turn(move || input.text(text, done));
+        let text = text.to_owned();
+        self.input
+            .in_turn(done, move |input, done| input.text(text, done));
     }
 
     pub(super) fn fill(&self, text: &str, done: Answer) {
-        let (input, text) = (self.input.clone(), text.to_owned());
-        self.input.in_turn(move || input.fill(&text, done));
+        let text = text.to_owned();
+        self.input
+            .in_turn(done, move |input, done| input.fill(&text, done));
     }
 
     pub(super) fn script(&self, js: &str, done: Answer) {
@@ -311,32 +315,20 @@ impl Window {
 }
 
 impl Input {
-    /// Does `job` after all input before it.
-    fn in_turn(&self, job: impl FnOnce() + 'static) {
-        if self.queue.asking.get() {
-            self.queue.waiting.borrow_mut().push_back(Box::new(job));
-        } else {
-            job();
-        }
+    /// Does `job` after all input before it, or answers why it was not done.
+    fn in_turn(&self, done: Answer, job: impl FnOnce(&Self, Answer) + 'static) {
+        let input = self.clone();
+        self.turns.in_turn(move |go| match go {
+            Ok(()) => job(&input, done),
+            Err(why) => done(Err(why)),
+        });
     }
 
     /// Asks the page before going on; what is asked for meanwhile waits.
     fn ask(&self, js: &str, then: impl FnOnce(&Self, Result<Value, String>) + 'static) {
-        self.queue.asking.set(true);
         let input = self.clone();
-        self.script(
-            js,
-            Box::new(move |found| {
-                then(&input, found);
-                input.queue.asking.set(false);
-                while !input.queue.asking.get() {
-                    // Not borrowed while the job runs: it may add to the queue.
-                    let job = input.queue.waiting.borrow_mut().pop_front();
-                    let Some(job) = job else { break };
-                    job();
-                }
-            }),
-        );
+        let answer = self.turns.ask(move |found| then(&input, found));
+        self.script(js, answer);
     }
 
     /// Runs an expression in our own world and waits for its promise.
@@ -749,10 +741,17 @@ fn on_close(window: &NSWindow, told: &Rc<Told>) -> Retained<ProtocolObject<dyn N
     }
 }
 
-/// Looks at the load again and again, until `invalidate`.
-fn watch(view: &Retained<WKWebView>, load: &Rc<Load>, told: &Rc<Told>) -> Retained<NSTimer> {
-    let (view, load, told) = (view.clone(), Rc::clone(load), Rc::clone(told));
+/// Looks at the load and the open question again and again, until `invalidate`.
+fn watch(
+    view: &Retained<WKWebView>,
+    load: &Rc<Load>,
+    turns: &Rc<Turns>,
+    told: &Rc<Told>,
+) -> Retained<NSTimer> {
+    let (view, load) = (view.clone(), Rc::clone(load));
+    let (turns, told) = (Rc::clone(turns), Rc::clone(told));
     let look = RcBlock::new(move |_: NonNull<NSTimer>| {
+        turns.look(Instant::now());
         if !load.waiting.get() {
             return;
         }

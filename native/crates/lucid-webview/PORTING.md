@@ -62,6 +62,8 @@ carries it, so the Linux library needed no new function.
 - macOS: wry names no reason for a failed load; Cmd+Q, H, M and W are refused. A press on a `select` or a file field is
   answered with why, as are Space and the arrows on a focused `select`; `browser_run` chooses options. Drag and drop is not
   done, sliders and canvases are dragged. The page is asked first, and a frame of another site cannot be.
+  It has 2 s to answer (`host/in_turn.rs`). After that, or when another page comes, that input and all behind it fail, and
+  nothing of it is done later.
 - macOS: a picture is `takeSnapshot`'s, which leaves out WebGL and video. Typed keys go through the user's input source,
   which may compose them; `Do::Fill` does not. Storage is in WebKit's own store under a name made from the folder.
 - Windows: a file chooser is taken over by `Page.setInterceptFileChooserDialog`, `window.print()` does nothing. wry waits
