@@ -140,7 +140,7 @@ import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYT
 import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline render + download of tool images
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
-import { openSessionWithConsent } from "./session_consent.ts";
+import { openSessionWithConsent, whyClosed } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
 import { cadenceToCron, externalWakeHtml, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, osTaskToast, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798), P-WAKE.1 (ADR-0483)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
@@ -889,15 +889,20 @@ function sessRow(s: SessionInfo & { snippet?: string }, active: boolean, query =
   // The row can come from the localStorage cache, so `turns` is untyped data: render it only as a number.
   const turns = Math.max(0, Math.trunc(Number(s.turns)) || 0);
   const turnsText = `${turns} turn${turns === 1 ? "" : "s"}`;
-  return `<div class="sess ${active ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
+  // A file that cannot be opened says why. One that cannot be read right now may be whole: no button removes it.
+  const why = whyClosed(s);
+  const badLine = why ? `<div class="sess-live sess-bad">${esc(why)}</div>` : "";
+  const badAttr = s.damaged ? ` data-bad="damaged"` : s.unreadable ? ` data-bad="unreadable"` : "";
+  return `<div class="sess ${active && !why ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""}${badAttr} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
       <div class="t">${query ? markTerms(s.title, query) : esc(s.title)}</div>
       <div class="m"><b>${esc(modelLabel(s.model))}</b> · ${turnsText} · ${relTime(s.updatedAt)}</div>
       ${badge ? `<div class="sess-live sess-live-${badge.tone}">${esc(badge.text)}</div>` : spokeLine}
       ${archLine}
       ${impLine}
+      ${badLine}
       ${s.snippet ? `<div class="sess-snip">${markTerms(s.snippet, query)}</div>` : ""}
-      ${badge ? "" : archBtn}
-      <button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>
+      ${badge || s.unreadable ? "" : archBtn}
+      ${s.unreadable ? "" : `<button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>`}
     </div>`;
 }
 
@@ -21806,7 +21811,8 @@ function wire(): void {
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
     // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
-    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
+    const bad = s.dataset.bad;
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined, damaged: bad === "damaged" || undefined, unreadable: bad === "unreadable" || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.

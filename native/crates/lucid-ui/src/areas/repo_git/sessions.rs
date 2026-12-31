@@ -24,6 +24,10 @@ pub(super) struct SessionRow {
     live: Option<SessionLive>,
     spoke: Option<String>,
     pub(super) imported: bool,
+    /// Its file was read and holds no session.
+    damaged: bool,
+    /// Its file could not be read; it may be whole.
+    pub(super) unreadable: bool,
     /// Only search finds these; opening one restores it.
     pub(super) archived: bool,
     /// The matching conversation text of a search hit.
@@ -43,9 +47,21 @@ impl SessionRow {
             live: v.get("live").and_then(parse_live),
             spoke: text("spoke").filter(|s| !s.is_empty()).map(str::to_owned),
             imported: v.get("imported").and_then(Value::as_bool) == Some(true),
+            damaged: v.get("damaged").and_then(Value::as_bool) == Some(true),
+            unreadable: v.get("unreadable").and_then(Value::as_bool) == Some(true),
             archived: v.get("archived").and_then(Value::as_bool) == Some(true),
             snippet: text("snippet").filter(|s| !s.is_empty()).map(str::to_owned),
         })
+    }
+
+    /// Why the row cannot be opened (`whyClosed`).
+    pub(super) fn why_closed(&self) -> Option<&'static str> {
+        if self.unreadable {
+            Some("Can't be read right now. It is tried again the next time the list loads.")
+        } else {
+            self.damaged
+                .then_some("Holds no readable chat, so there is nothing to open.")
+        }
     }
 
     pub(super) fn badge(&self) -> Option<LiveBadge> {

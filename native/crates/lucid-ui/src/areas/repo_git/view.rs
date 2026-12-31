@@ -901,6 +901,9 @@ fn row_body(
                 .color(amber),
         );
     }
+    if let Some(why) = row.why_closed() {
+        ui.add(Label::new(RichText::new(why).small().strong().color(amber)).wrap());
+    }
     if let Some(snippet) = &row.snippet {
         let font = TextStyle::Small.resolve(ui.style());
         let text = TextFormat::simple(font, dim);
@@ -912,6 +915,10 @@ fn row_body(
 
 /// The row's buttons, right to left: Delete, then Archive or Restore.
 fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
+    // A file that cannot be read may be whole: no button removes or moves it.
+    if row.unreadable {
+        return [None, None];
+    }
     // A live session cannot move.
     let shelve = match (row.badge(), row.archived) {
         (Some(_), _) => None,
@@ -954,7 +961,8 @@ fn session_row(
         names,
         now_ms,
     } = style;
-    let active = active == Some(&row.id);
+    // A row that cannot be opened is never the chat in hand.
+    let active = active == Some(&row.id) && row.why_closed().is_none();
     let accent = color(palette, "accent", ui);
     let (fill, stroke) = if active {
         (color(palette, "bg-2", ui), accent.gamma_multiply(0.6))
