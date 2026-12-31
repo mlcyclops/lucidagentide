@@ -828,14 +828,16 @@ function recoverCorrupt(file: string, err: unknown, read: { st: Stats; bytes: Bu
     if (mayReread) return loadFile(file, false);
     throw new Error(`settings: ${file} kept changing during corrupt-file recovery; refusing to guess`);
   }
-  let restored: GuiSettings | null = null;
-  try { restored = parseSettings(readFileSync(bakFile(file), "utf8")); } catch { /* no usable backup */ }
+  const restored = readBackup(file); // throws while the backup is held: defaults now would replace a good profile
   const why = String((err as Error)?.message ?? err).slice(0, 120);
   const kept = `${file}.corrupt-${Date.now()}`;
   if (!restored) {
     // Nothing to restore: move the bad file aside (copy it if the rename is refused) and start from defaults.
     try { withRetry(() => io.renameSync(file, kept)); } catch {
-      try { writeFileSync(kept, read.bytes, { flag: "wx", mode: 0o600 }); } catch { /* best effort */ }
+      try { writeFileSync(kept, read.bytes, { flag: "wx", mode: 0o600 }); } catch (e) {
+        // Neither moved nor copied: the next save would replace the only copy of these bytes.
+        throw new Error(`settings: ${file} is damaged (${why}) and could not be set aside (${errCode(e) ?? String(e).slice(0, 120)}); it stays as it is`, { cause: e });
+      }
     }
     console.error(`[settings] ${file} was unreadable (${why}); no usable backup, starting from defaults.`);
     loadMemo = null;
@@ -856,21 +858,42 @@ function recoverCorrupt(file: string, err: unknown, read: { st: Stats; bytes: Bu
   return structuredClone(restored);
 }
 
+/** The last good copy; null when there is none or it is damaged too. Throws while another program holds it. */
+function readBackup(file: string): GuiSettings | null {
+  const copy = bakFile(file);
+  let text: string;
+  try { text = withRetry(() => { io.openFault?.(copy); return readFileSync(copy, "utf8"); }); } catch (e) {
+    if (errCode(e) === "ENOENT") return null;
+    throw new Error(`settings: ${copy} exists but cannot be read (${errCode(e) ?? String(e).slice(0, 120)}); refusing to start from an empty profile`, { cause: e });
+  }
+  try { return parseSettings(text); } catch { return null; }
+}
+
 /** The file's bytes with the stat of the same descriptor; bytes null when `known` recognizes the stat, null when there
  *  is no file. */
 function readPrimary(file: string, known: (st: Stats) => boolean): { st: Stats; bytes: Buffer | null } | null {
   try {
-    let fd: number;
+    let missing = 0;
     for (let attempt = 0; ; attempt++) { // withRetry inlined: fd must stay a direct openSync handle
-      try { io.openFault?.(file); fd = openSync(file, "r"); break; } catch (e) {
+      try {
+        io.openFault?.(file);
+        const fd = openSync(file, "r");
+        try {
+          const st = fstatSync(fd);
+          return { st, bytes: known(st) ? null : readFileSync(fd) }; // a locked range refuses the read, not the open
+        } finally { closeSync(fd); }
+      } catch (e) {
+        // On Windows the name can be gone for a moment while a rename replaces the file. A file that was ever
+        // replaced has a `.bak`; taking that moment for a first run would go by the defaults.
+        if (process.platform === "win32" && errCode(e) === "ENOENT" && missing < 5 && existsSync(bakFile(file))) {
+          missing++;
+          Bun.sleepSync(5);
+          continue;
+        }
         if (attempt >= 9 || !RETRYABLE.includes(errCode(e) ?? "")) throw e;
         Bun.sleepSync(15);
       }
     }
-    try {
-      const st = fstatSync(fd);
-      return { st, bytes: known(st) ? null : readFileSync(fd) };
-    } finally { closeSync(fd); }
   } catch (e) {
     if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return null; // ENOTDIR: a parent is not a folder, so there is no file
     // It exists but cannot be opened or read (a lock that outlived the retries, a permission or I/O
@@ -1013,7 +1036,7 @@ function persist(file: string, s: GuiSettings, source: VaultSource = "typed", ex
   // Keep the previous generation as the backup, but never let a corrupt primary overwrite a good backup.
   // Once the vault holds the secrets the backup is written stripped too: plaintext never survives in .bak.
   try {
-    const prev = readFileSync(file, "utf8");
+    const prev = withRetry(() => readFileSync(file, "utf8"));
     const prevS = parseSettings(prev);
     writeAtomic(bakFile(file), vaulted && holdsSecrets(prevS) ? JSON.stringify(withoutSecrets(prevS), null, 2) : prev);
   } catch { /* first save, or the primary is unreadable: leave the existing backup alone */ }
@@ -1273,8 +1296,8 @@ function sharedFile(file: string): GuiSettings {
     return s;
   } catch (e) {
     const why = String((e as Error)?.message ?? e).slice(0, 120);
-    let copy = memo?.s;
-    try { copy ??= parseSettings(readFileSync(bakFile(file), "utf8")); } catch {
+    const copy = memo?.s ?? readBackup(file);
+    if (!copy) {
       throw new Error(`settings: ${file} is damaged (${why}) and there is no good copy of it. This part of LUCID does not repair it: start the part that keeps the settings first`, { cause: e });
     }
     if (damagedNoted !== file) console.error(`[settings] ${file} is damaged (${why}); using the last good copy until its owner has repaired it.`);
