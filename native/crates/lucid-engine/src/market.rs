@@ -15,6 +15,7 @@ use lucid_vault::vault_store::VaultStore;
 use serde_json::{Map, Value, json};
 
 use crate::local::{Asked, Local, Outcome, number};
+use crate::log::log;
 
 /// The longest body, in UTF-16 units.
 const MAX_BODY: usize = 64 * 1024;
@@ -53,6 +54,12 @@ fn view(view: &AuthView) -> Value {
     out
 }
 
+/// `fail(500, error)` for a vault that refused; why goes to the log, and a vault error names no value.
+fn kept_not(error: &str, cause: &std::io::Error) -> Outcome {
+    log(format_args!("{error}: {cause}"));
+    fail(StatusCode::INTERNAL_SERVER_ERROR, error)
+}
+
 /// The body when it is a JSON object of a bounded size.
 fn object(body: &[u8]) -> Option<Map<String, Value>> {
     // `req.text()` replaces what is not UTF-8 and drops a byte order mark.
@@ -77,11 +84,8 @@ impl Market {
         let Some(record) = body.get("record").and_then(parse_token_record) else {
             return fail(StatusCode::BAD_REQUEST, "not a sign-in record");
         };
-        if self.store.set_market_auth(&record).is_err() {
-            return fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the engine vault did not keep the sign-in",
-            );
+        if let Err(e) = self.store.set_market_auth(&record) {
+            return kept_not("the engine vault did not keep the sign-in", &e);
         }
         let mut data = json!({
             "signedIn": true,
@@ -121,12 +125,7 @@ impl Market {
             drop: drop.unwrap_or_default(),
         };
         self.store.write_receipts(&patch).map_or_else(
-            |_| {
-                fail(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "the engine vault did not keep the receipts",
-                )
-            },
+            |e| kept_not("the engine vault did not keep the receipts", &e),
             |count| done(&json!({ "count": count })),
         )
     }
@@ -155,12 +154,7 @@ impl Local for Market {
                 match path {
                     "/api/market/auth" => self.sign_in(&body),
                     "/api/market/auth/clear" => self.store.clear_market_auth().map_or_else(
-                        |_| {
-                            fail(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                "the engine vault could not be read",
-                            )
-                        },
+                        |e| kept_not("the engine vault could not be read", &e),
                         |()| done(&json!({ "signedIn": false })),
                     ),
                     _ => self.change_receipts(body),
