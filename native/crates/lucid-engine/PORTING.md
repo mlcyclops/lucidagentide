@@ -276,6 +276,8 @@ under host git's rules, with the saved key names the TypeScript engine gives (`G
 The built-in table gives it to this program. It answers `/api/codegraph` on the current workspace with
 `lucid_workspace::code_graph`: both levels are read, and the file graph is built and saved as `.omp/codegraph.json`.
 `POST` with `{"level": "symbol"}` is lent to the TypeScript engine, which alone writes `.omp/codegraph-symbol.json`.
+Every front door on a data folder may own the group at once: the file lies in the workspace, which apps on other data
+folders write as well, so a lock of the data folder would not keep it to one writer.
 
 Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
 edges can come in another order.
