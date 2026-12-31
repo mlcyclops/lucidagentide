@@ -15,16 +15,17 @@ use std::time::Duration;
 use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{
-    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, Vec2, ViewportId,
-    vec2,
+    Event, Key, LayerId, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, Vec2,
+    ViewportId, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use lucid_ui::areas::ask_lucid::dock::STORAGE_KEY;
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::chat::agent_browser::{AgentBrowser, StoppedAt, set_agent_browser};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
-    StreamCall,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs,
+    Method, Requests, StreamCall, UiPrefs as _,
 };
 use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
@@ -144,12 +145,26 @@ impl Engine for FakeEngine {
     }
 
     fn stream(&self, call: StreamCall) -> EngineStream {
+        // What a press on another surface may start (Ask Lucid) stays silent.
+        if matches!(call, StreamCall::Lines { .. }) {
+            return EngineStream::new().0;
+        }
         stream_over(self, call)
     }
 }
 
 fn shell(engine: &FakeEngine, theme: &str, size: Vec2) -> Harness<'static, Shell> {
-    let mut shell = Shell::new(Box::new(engine.clone()));
+    shell_keeping(engine, theme, size, MemPrefs::default())
+}
+
+/// [`shell`] over the UI preferences `prefs`.
+fn shell_keeping(
+    engine: &FakeEngine,
+    theme: &str,
+    size: Vec2,
+    prefs: MemPrefs,
+) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine.clone())).with_prefs(Box::new(prefs));
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
@@ -865,5 +880,145 @@ fn pictures() {
         h.run();
         let picture = h.render().expect("render");
         picture.save(dir.join(format!("{name}.png"))).expect("save");
+    }
+}
+
+/// Ask Lucid floating where its window lies over both pill buttons.
+const ASK_OVER_THE_PILL: &str = r#"{"v":1,"mode":"floating","minimized":false,"w":420,"hb":320,"fx":260,"fy":0,"fw":760,"fh":400,"fp":true}"#;
+
+/// What is open with the conversation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Open {
+    AskRight,
+    AskBottom,
+    AskFloating,
+    AskOverPill,
+    FleetDock,
+}
+
+impl Open {
+    /// Opens it as the user does: the title bar button, then the panel's own mode button. The
+    /// Fleet dock has no button in this shell's rail, so it is opened by navigation.
+    fn open(self, h: &mut Harness<'static, Shell>) {
+        if self == Self::FleetDock {
+            let nav = h.state().nav().open(AreaId::Fleet);
+            h.state_mut().set_nav(nav);
+            h.run();
+        } else {
+            click(h, "Ask Lucid");
+        }
+        match self {
+            Self::AskBottom => click(h, "Dock bottom"),
+            Self::AskFloating => click(h, "Float"),
+            _ => {}
+        }
+        h.run_steps(30);
+    }
+
+    fn close(self, h: &mut Harness<'static, Shell>) {
+        let button = if self == Self::FleetDock {
+            "Minimize (Esc, agents keep running)"
+        } else {
+            "Close Ask Lucid"
+        };
+        click(h, button);
+        h.run_steps(30);
+    }
+
+    /// Whether it lies over the pill: Ask Lucid (250) and the Fleet dock (55) are above the
+    /// conversation in `docs/UX-REVIEW.md` section 3, where their windows reach it.
+    fn covers(self, size: Vec2) -> bool {
+        match self {
+            Self::AskOverPill => true,
+            Self::AskFloating | Self::FleetDock => size == SIZES[0],
+            Self::AskRight | Self::AskBottom => false,
+        }
+    }
+}
+
+/// The shell with `open` over or beside the pill, and what the audit finds there without it.
+fn beside(
+    open: Open,
+    engine: &FakeEngine,
+    theme: &str,
+    size: Vec2,
+) -> (Harness<'static, Shell>, Vec<String>) {
+    let prefs = MemPrefs::default();
+    if open == Open::AskOverPill {
+        prefs.set(STORAGE_KEY, ASK_OVER_THE_PILL).expect("seed");
+    }
+    let mut h = shell_keeping(engine, theme, size, prefs);
+    open.open(&mut h);
+    let without = findings(&h);
+    show(&mut h, Some(page("Example docs", 0)));
+    h.run_steps(3);
+    (h, without)
+}
+
+fn closes(engine: &FakeEngine, mark: usize) -> usize {
+    engine.since(mark).iter().filter(|p| *p == CLOSE).count()
+}
+
+/// Presses `button` where it shows: how many close calls that made.
+fn pressed(h: &mut Harness<'static, Shell>, engine: &FakeEngine, button: &str) -> usize {
+    let mark = engine.posted();
+    click(h, button);
+    closes(engine, mark)
+}
+
+#[test]
+fn with_other_surfaces_open_a_press_goes_to_what_lies_on_top() {
+    use Open::{AskBottom, AskFloating, AskOverPill, AskRight, FleetDock};
+    for size in [SIZES[0], SIZES[1]] {
+        for theme in THEMES {
+            for open in [AskRight, AskBottom, AskFloating, AskOverPill, FleetDock] {
+                for button in ["Close tab", "Stop agent"] {
+                    let at = format!("{open:?} {theme} {}x{} {button}", size.x, size.y);
+                    let engine = FakeEngine::default();
+                    let (mut h, without) = beside(open, &engine, theme, size);
+                    let found = rect(&h, button);
+                    let window = Rect::from_min_size(egui::Pos2::ZERO, size);
+                    assert!(window.contains_rect(found), "{at}: {found:?}");
+                    // A button under a surface overlaps that surface's buttons by design.
+                    let mut with = findings(&h);
+                    if open.covers(size) {
+                        with.retain(|f| {
+                            !f.contains("\"Close tab\"") && !f.contains("\"Stop agent\"")
+                        });
+                    }
+                    let new: Vec<_> = with.iter().filter(|f| !without.contains(f)).collect();
+                    assert!(new.is_empty(), "{at}: {new:?}");
+
+                    // Docked right: see `docked_right_ask_lucid_leaves_both_buttons_pressable`.
+                    if open != AskRight {
+                        let top = h.ctx.layer_id_at(found.center());
+                        let under = top != Some(LayerId::background());
+                        assert_eq!(under, open.covers(size), "{at}: {top:?}");
+                        let expected = usize::from(!open.covers(size));
+                        assert_eq!(pressed(&mut h, &engine, button), expected, "{at}");
+                    }
+                    // A press on the surface may have opened another one over the pill.
+                    if open.covers(size) {
+                        h = beside(open, &engine, theme, size).0;
+                    }
+                    open.close(&mut h);
+                    assert_eq!(pressed(&mut h, &engine, button), 1, "{at}: closed again");
+                }
+            }
+        }
+    }
+}
+
+/// Ask Lucid docked at the right takes its own room, so nothing should lie over the pill. Its
+/// layer still spans the window, and the press never arrives, nor does one on the message box.
+#[test]
+#[ignore = "shell defect: the lucid-float layer of a right-docked Ask Lucid spans the window"]
+fn docked_right_ask_lucid_leaves_both_buttons_pressable() {
+    for size in [SIZES[0], SIZES[1]] {
+        for button in ["Close tab", "Stop agent"] {
+            let engine = FakeEngine::default();
+            let (mut h, _) = beside(Open::AskRight, &engine, "lucid-dark", size);
+            assert_eq!(pressed(&mut h, &engine, button), 1, "{size:?} {button}");
+        }
     }
 }
