@@ -104,9 +104,9 @@ candidate: make it pub there and delete the copy.
 
 - The `+` menu, file tray, image strip, path field, drag and drop and Ctrl+U live in
   `composer/`; `Composer::ui_with` draws them for a bar built `ComposerOpts::with_attachments`.
-- Add files, Add folder and Ctrl+U open the system dialog (`AreaCtx::file_dialog`). It takes one
-  file at a time: `FileDialog::PickFile` has no multiple selection, the old picker had. Where no
-  dialog can open, a path field under the bar takes a typed path.
+- Add files, Add folder and Ctrl+U open the system dialog (`AreaCtx::file_dialog`). Add files
+  takes several (`FileDialog::PickFiles`), as the old picker did. Where no dialog can open, a path
+  field under the bar takes one typed path.
 - The bar asks `GET /api/attachments/policy` once, and again on focus after a failed ask; with no
   policy the `+` is hidden and dropped files are refused.
 - Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
@@ -289,7 +289,7 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 
 - CHAT-001: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-002: done, tests/chat_attach.rs::pick_stage_send_and_settle, tests/chat_attach.rs::policy_unreachable_reads_off_then_asks_again_on_focus
-- CHAT-003: done, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
+- CHAT-003: done, tests/chat_attach.rs::several_picked_files_stage_and_a_bad_one_is_blocked, tests/chat_attach.rs::picked_files_over_the_limit_say_so, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-005: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-006: done, tests/chat_attach.rs::plus_menu_rows_and_toggle

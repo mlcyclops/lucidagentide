@@ -9,9 +9,6 @@
 //! Add files and Add folder open the system dialog ([`AreaCtx::file_dialog`]); what is picked is
 //! added as a drop is, and a cancel adds nothing. Where no dialog can open, a small path field
 //! under the bar takes a typed or pasted path instead.
-//!
-//! Deliberate difference: the dialog takes one file at a time ([`FileDialog::PickFile`] has no
-//! multiple selection, the old picker had).
 
 use std::path::Path;
 
@@ -187,6 +184,21 @@ struct PathField {
     focus: bool,
 }
 
+/// One file of a selection. One that cannot be sized still gets its chip, which then says the
+/// file could not be read.
+fn listed(path: &Path) -> PickedFile {
+    PickedFile::from_path(path).unwrap_or_else(|| PickedFile {
+        name: path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned(),
+        path: Some(path.to_owned()),
+        rel: None,
+        size: 0,
+    })
+}
+
 /// What `path` names, as the tray takes it; the error line when nothing of that kind is there.
 fn picked(from: AddFrom, path: &Path) -> Result<Vec<PickedFile>, &'static str> {
     match from {
@@ -251,7 +263,7 @@ impl PlusMenu {
                 button_label: String::new(),
             }
         } else {
-            FileDialog::PickFile {
+            FileDialog::PickFiles {
                 title: item_text(PlusItemId::Files).0.to_owned(),
                 filters: Vec::new(),
             }
@@ -422,6 +434,10 @@ impl PlusMenu {
                     Ok(files) => return Some(PlusEvent::Add(files, from)),
                     Err(e) => self.show_path_field(from, p.display().to_string(), e.to_owned()),
                 },
+                FileDialogResult::PickedMany(paths) => {
+                    let files = paths.iter().map(|p| listed(p)).collect();
+                    return Some(PlusEvent::Add(files, from));
+                }
                 FileDialogResult::Failed(why) => self.show_path_field(
                     from,
                     String::new(),

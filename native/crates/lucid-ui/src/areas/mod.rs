@@ -492,6 +492,13 @@ pub enum FileDialog {
         /// File type filters; none shows all files.
         filters: Vec<FileFilter>,
     },
+    /// Choose one or more existing files; answers [`FileDialogResult::PickedMany`].
+    PickFiles {
+        /// Dialog title; empty takes "Choose a file".
+        title: String,
+        /// File type filters; none shows all files.
+        filters: Vec<FileFilter>,
+    },
     /// Choose a path and write `text` there, owner-only (0600 where the OS honors it).
     SaveText {
         /// Dialog title; empty takes "Save file".
@@ -514,6 +521,10 @@ impl fmt::Debug for FileDialog {
                 .finish_non_exhaustive(),
             Self::PickFile { title, .. } => f
                 .debug_struct("PickFile")
+                .field("title", title)
+                .finish_non_exhaustive(),
+            Self::PickFiles { title, .. } => f
+                .debug_struct("PickFiles")
                 .field("title", title)
                 .finish_non_exhaustive(),
             Self::SaveText { title, text, .. } => f
@@ -554,6 +565,8 @@ impl FileFilter {
 pub enum FileDialogResult {
     /// The chosen path (for [`FileDialog::SaveText`], the path written).
     Picked(PathBuf),
+    /// The files chosen in [`FileDialog::PickFiles`].
+    PickedMany(Vec<PathBuf>),
     /// The user cancelled.
     Cancelled,
     /// No dialog could be shown, or the save failed; a short message for the user.

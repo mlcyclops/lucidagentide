@@ -886,7 +886,7 @@ impl PreviewArea {
                 .tone(ToastTone::Warn)
                 .timeout(3400.0),
             ),
-            FileDialogResult::Cancelled => {}
+            FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => {}
         }
     }
 

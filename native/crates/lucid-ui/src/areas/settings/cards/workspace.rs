@@ -327,7 +327,7 @@ impl Card for Workspace {
             match r {
                 FileDialogResult::Picked(p) => self.open(ctx, &p.to_string_lossy()),
                 FileDialogResult::Failed(_) => self.browser = Some(FolderBrowser::new(ctx)),
-                FileDialogResult::Cancelled => {}
+                FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => {}
             }
         }
     }

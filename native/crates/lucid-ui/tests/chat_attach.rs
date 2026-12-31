@@ -204,7 +204,7 @@ fn pick(h: &mut Harness<'static, Direct>, path: &Path) {
     h.run();
     h.get_by_label("Add files or photos").click();
     h.run();
-    answer(h, FileDialogResult::Picked(path.to_owned()));
+    answer(h, FileDialogResult::PickedMany(vec![path.to_owned()]));
 }
 
 /// Ends the one dialog the bar has open with `result`.
@@ -821,7 +821,7 @@ fn dropped_folder_note_and_ctrl_u() {
     h.run();
     let why = "no file dialog on this system";
     let asked = answer(&mut h, FileDialogResult::Failed(why.to_owned()));
-    assert!(matches!(asked, FileDialog::PickFile { .. }), "{asked:?}");
+    assert!(matches!(asked, FileDialog::PickFiles { .. }), "{asked:?}");
     assert!(
         h.query_by_label(PATH_FIELD_FILES).is_some(),
         "path field open"
@@ -1273,7 +1273,7 @@ fn add_files_and_folder_use_the_system_dialog_at_every_size() {
             let picker = Picker::default();
             picker.0.lock().expect("picker").script.extend([
                 FileDialogResult::Cancelled,
-                FileDialogResult::Picked(one.clone()),
+                FileDialogResult::PickedMany(vec![one.clone()]),
                 FileDialogResult::Picked(d.join("proj")),
                 FileDialogResult::Failed("no file dialog on this system".to_owned()),
             ]);
@@ -1315,10 +1315,10 @@ fn add_files_and_folder_use_the_system_dialog_at_every_size() {
                 matches!(
                     asked.as_slice(),
                     [
-                        FileDialog::PickFile { title: files, .. },
-                        FileDialog::PickFile { .. },
+                        FileDialog::PickFiles { title: files, .. },
+                        FileDialog::PickFiles { .. },
                         FileDialog::PickFolder { title: folder, .. },
-                        FileDialog::PickFile { .. },
+                        FileDialog::PickFiles { .. },
                     ] if files == "Add files or photos" && folder == "Add folder"
                 ),
                 "{at}: {asked:?}"
@@ -1339,5 +1339,68 @@ fn a_second_pick_waits_for_the_open_dialog() {
         h.run();
     }
     let asked = answer(&mut h, FileDialogResult::Cancelled);
-    assert!(matches!(asked, FileDialog::PickFile { .. }), "{asked:?}");
+    assert!(matches!(asked, FileDialog::PickFiles { .. }), "{asked:?}");
+}
+
+/// The pointer rests on the chip and its tooltip gives `line`.
+fn chip_says(h: &mut Harness<'static, Direct>, chip: &str, line: &str) {
+    let at = h.get_by_label(chip).rect().center();
+    h.hover_at(at);
+    for _ in 0..40 {
+        h.step();
+    }
+    assert!(h.query_by_label_contains(line).is_some(), "{chip}: {line}");
+}
+
+fn pick_many(h: &mut Harness<'static, Direct>, paths: Vec<PathBuf>) {
+    h.get_by_label(PLUS_BUTTON_NAME).click();
+    h.run();
+    h.get_by_label("Add files or photos").click();
+    h.run();
+    answer(h, FileDialogResult::PickedMany(paths));
+}
+
+#[test]
+fn several_picked_files_stage_and_a_bad_one_is_blocked() {
+    // CHAT-003
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let d = tmp("many");
+    pick_many(
+        &mut h,
+        vec![
+            file(&d, "a.txt", b"a"),
+            d.join("gone.txt"),
+            file(&d, "b.txt", b"bb"),
+        ],
+    );
+    assert!(h.query_by_label("a.txt, 1 B").is_some());
+    assert!(h.query_by_label("b.txt, 2 B").is_some());
+    chip_says(
+        &mut h,
+        "gone.txt, Blocked",
+        "Blocked: The file could not be read.",
+    );
+    assert_eq!(eng.calls_to("/api/attachments").len(), 2);
+}
+
+#[test]
+fn picked_files_over_the_limit_say_so() {
+    // CHAT-003
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let d = tmp("many-over");
+    let paths = (0..11)
+        .map(|i| file(&d, &format!("f{i:02}.txt"), b"x"))
+        .collect();
+    pick_many(&mut h, paths);
+    for _ in 0..12 {
+        h.run();
+    }
+    assert_eq!(eng.calls_to("/api/attachments").len(), 10);
+    chip_says(
+        &mut h,
+        "f10.txt, Blocked",
+        "Blocked: Up to 10 files per message, images included.",
+    );
 }
