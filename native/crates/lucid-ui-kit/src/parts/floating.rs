@@ -17,6 +17,7 @@ use super::{Button, IconButton, surface};
 use crate::look::{Look, Part, look};
 use crate::paint::{Fill, fill_rect, paint_icon};
 use crate::type_scale::{NOTE, PANEL_TITLE, TITLE};
+use crate::widgets::keep_clear;
 
 /// The dimmed layer behind something modal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +196,7 @@ pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, desc: &str) {
     let title_y = mark.size.y + 12.0;
     let desc_y = title_y + title_g.size().y + 7.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, desc_y + desc_h), Sense::hover());
+    keep_clear(ui.ctx(), rect.intersect(ui.clip_rect()));
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{title}. {desc}")));
     let mid = rect.center().x;
     let at = Rect::from_min_size(pos2(mid - mark.size.x / 2.0, rect.top()), mark.size);
@@ -220,6 +222,7 @@ pub fn panel_header(ui: &mut Ui, icon: &str, title: &str) -> bool {
     let part = &l.panel_head;
     let size = vec2(ui.available_width(), part.outer_height(l.icon_ghost.size.y));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    keep_clear(ui.ctx(), rect.intersect(ui.clip_rect()));
     let inner = rect - part.margin();
     let at = Rect::from_min_size(
         pos2(inner.left(), inner.center().y - 8.0),
@@ -440,6 +443,7 @@ fn dock_header(ui: &mut Ui, icon: &str, title: &str, open: &mut bool) -> egui::R
     let button = 26.0;
     let size = vec2(ui.available_width(), part.outer_height(button) + 1.0);
     let (rect, drag) = ui.allocate_exact_size(size, Sense::drag());
+    keep_clear(ui.ctx(), rect);
     drag.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, format!("Move {title}")));
     let top = egui::CornerRadius {
         nw: 11,

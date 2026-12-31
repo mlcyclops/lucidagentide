@@ -6,7 +6,7 @@
 
 use egui::{Button, Color32, Frame, Label, Margin, RichText, TextEdit, Ui, vec2};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{field_id, one_line_label, text_field, tooltip};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
 use super::super::super::{AreaCtx, EngineCall};
@@ -219,7 +219,7 @@ impl Form {
     /// The instructions, the auto-approve box and the live preview note.
     fn details(&mut self, ui: &mut Ui, p: &Palette, cron: &Result<Cron, &'static str>, now: i64) {
         ui.label("Instructions or goal");
-        let r = ui.add(
+        let mut r = ui.add(
             TextEdit::multiline(&mut self.prompt)
                 .id(field_id(ui, "Instructions or goal"))
                 .hint_text("What should it do, and what counts as done?")
@@ -227,6 +227,7 @@ impl Form {
                 .desired_rows(4)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut r, &mut self.prompt);
         ui.ctx()
             .accesskit_node_builder(r.id, |n| n.set_label("Instructions or goal"));
         self.model_pick(ui);

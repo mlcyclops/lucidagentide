@@ -16,6 +16,7 @@ use lucid_ui_kit::paint::{alpha, hairline};
 use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
+use lucid_ui_kit::widgets::clipboard_menu;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::skin::{IconBtn, at, line, line_in, text_width};
@@ -645,7 +646,8 @@ fn draft_field(ui: &mut Ui, o: &mut Open, label: &str, hint: Option<&str>, acts:
                 if let Some(h) = hint {
                     te = te.hint_text(h);
                 }
-                let r = ui.add(te);
+                let mut r = ui.add(te);
+                clipboard_menu(&mut r, &mut o.draft);
                 ui.ctx()
                     .accesskit_node_builder(r.id, |n| n.set_label(label));
                 if std::mem::take(&mut o.focus_box) {

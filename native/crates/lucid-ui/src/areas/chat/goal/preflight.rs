@@ -10,6 +10,7 @@ use lucid_ui_kit::markdown::{self, Doc, prose::Ends};
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, ButtonKind};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW_TITLE};
+use lucid_ui_kit::widgets::clipboard_menu;
 use serde_json::json;
 
 use super::super::transcript::prose;
@@ -173,12 +174,13 @@ impl Preflight {
         select(ui, "Scope", &mut self.scope, &self.scopes, width);
         let field = |ui: &mut Ui, name: &str, hint: &str, value: &mut String| {
             ROW_TITLE.line_label(ui, name, l.txt_2);
-            let r = ui.add(
+            let mut r = ui.add(
                 TextEdit::multiline(value)
                     .desired_rows(2)
                     .desired_width(f32::INFINITY)
                     .hint_text(hint),
             );
+            clipboard_menu(&mut r, value);
             ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
         };
         field(

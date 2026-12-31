@@ -18,7 +18,7 @@ use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, PANEL_TITLE, ROW_TITLE, SMALL, TITLE};
-use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, clipboard_menu, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::super::composer::slash::SkillChip;
@@ -871,13 +871,14 @@ impl Form {
             self.preflight = Some(Preflight::open(&self.goal, &self.command, &self.ask, ctx));
         }
         section(ui, "Goal");
-        let r = ui.add(
+        let mut r = ui.add(
             TextEdit::multiline(&mut self.goal)
                 .desired_rows(3)
                 .min_size(egui::vec2(0.0, 66.0))
                 .desired_width(f32::INFINITY)
                 .hint_text("e.g. Make all auth tests pass and fix any lint errors"),
         );
+        clipboard_menu(&mut r, &mut self.goal);
         ui.ctx()
             .accesskit_node_builder(r.id, |n| n.set_label("Goal"));
         if self.focus {
@@ -920,12 +921,13 @@ impl Form {
                 }
             });
         }
-        let r = ui.add(
+        let mut r = ui.add(
             TextEdit::singleline(&mut self.command)
                 .id(id)
                 .desired_width(f32::INFINITY)
                 .hint_text("e.g. npm test && npm run lint"),
         );
+        clipboard_menu(&mut r, &mut self.command);
         ui.ctx()
             .accesskit_node_builder(r.id, |n| n.set_label("Verification command"));
         if r.changed() {

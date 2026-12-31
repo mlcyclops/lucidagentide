@@ -15,6 +15,7 @@ use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, settling};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
+use lucid_ui_kit::widgets::clipboard_menu;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::dock::menu_row;
@@ -808,7 +809,7 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
                     job.wrap.max_width = wrap;
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                ui.add_enabled(
+                let mut r = ui.add_enabled(
                     enabled,
                     TextEdit::multiline(draft)
                         .id(id)
@@ -819,7 +820,9 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
                         .desired_width(f32::INFINITY)
                         .min_size(vec2(0.0, INPUT_LINE))
                         .hint_text(hint),
-                )
+                );
+                clipboard_menu(&mut r, draft);
+                r
             })
             .inner
     });

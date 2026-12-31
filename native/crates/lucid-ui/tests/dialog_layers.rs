@@ -221,6 +221,13 @@ fn goal_form(w: &mut Window) {
 }
 
 fn export_history(w: &mut Window) {
+    // Ask Lucid docked in a narrow window has put the sessions panel away.
+    if w.h
+        .query_by_label("Export or import session history")
+        .is_none()
+    {
+        w.click("Sessions panel");
+    }
     w.click("Export or import session history");
     w.click("Export history\u{2026}");
 }

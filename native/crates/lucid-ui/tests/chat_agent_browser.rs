@@ -1031,3 +1031,28 @@ fn docked_right_ask_lucid_leaves_both_buttons_pressable() {
         }
     }
 }
+
+/// A toast (here the one for a window that did not close) goes below the pill's row, at every size.
+#[test]
+fn no_toast_lies_over_the_pills_buttons() {
+    for size in SIZES {
+        let engine = FakeEngine {
+            on_close: OnClose::Fail,
+            ..FakeEngine::default()
+        };
+        let mut h = shell(&engine, "lucid-dark", size);
+        show(&mut h, Some(page("Example docs", 0)));
+        click(&mut h, "Close tab");
+        h.run_steps(8);
+        assert!(
+            h.query_by_label("The browser window did not close")
+                .is_some(),
+            "{size:?}"
+        );
+        for button in ["Close tab", "Stop agent"] {
+            let at = rect(&h, button).center();
+            let top = h.ctx.layer_id_at(at).map(|l| l.order);
+            assert_ne!(top, Some(egui::Order::Tooltip), "{button} at {size:?}");
+        }
+    }
+}

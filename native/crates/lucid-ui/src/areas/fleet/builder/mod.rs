@@ -23,7 +23,8 @@ use egui::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, field_id, icon_button, one_line_label, text_field, tooltip,
+    ToastOpts, ToastTone, clipboard_menu, field_id, icon_button, one_line_label, text_field,
+    tooltip,
 };
 use serde_json::{Value, json};
 
@@ -1309,12 +1310,14 @@ impl Builder {
             ui.label(name);
             let mut v = text(n, key).to_owned();
             let r = if multi {
-                ui.add(
+                let mut r = ui.add(
                     TextEdit::multiline(&mut v)
                         .id(field_id(ui, name))
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
-                )
+                );
+                clipboard_menu(&mut r, &mut v);
+                r
             } else {
                 text_field(ui, &mut v, name)
             };
@@ -1393,12 +1396,13 @@ impl Builder {
             return;
         }
         ui.label("Task each run");
-        let task = ui.add(
+        let mut task = ui.add(
             TextEdit::multiline(&mut self.sched_task)
                 .id(field_id(ui, "Task each run"))
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut task, &mut self.sched_task);
         named(ui, &task, "Task each run");
         ui.horizontal(|ui| {
             ui.label("Cadence");
@@ -1526,13 +1530,14 @@ impl Builder {
     fn run_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         ui.label(RichText::new("Run agent").strong());
         ui.label("Task for the agent");
-        let task = ui.add(
+        let mut task = ui.add(
             TextEdit::multiline(&mut self.run_task)
                 .id(field_id(ui, "Task for the agent"))
                 .hint_text("e.g. What is the capital of France?")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut task, &mut self.run_task);
         named(ui, &task, "Task for the agent");
         let running = self.busy.iter().any(|k| matches!(k, Key2::Run(_)));
         if tooltip(
@@ -1768,12 +1773,13 @@ fn timeout_field(ui: &mut Ui, n: &mut Value, id: &str, edit: &mut Option<(String
         let Some((_, buf)) = edit.as_mut() else {
             return;
         };
-        let r = ui.add(
+        let mut r = ui.add(
             TextEdit::singleline(buf)
                 .id(field_id(ui, "Timeout (s)"))
                 .hint_text("default")
                 .desired_width(80.0),
         );
+        clipboard_menu(&mut r, buf);
         named(ui, &r, "Timeout (s)");
         if !r.lost_focus() {
             return;
@@ -1892,14 +1898,13 @@ fn branch_choices(
                 .map_or(text(e, "to"), |l| l.1.as_str());
             let mut v = text(e, "label").to_owned();
             ui.add(Label::new(format!("Choice \u{bb} {to}")).truncate());
-            if ui
-                .add(
-                    TextEdit::singleline(&mut v)
-                        .id(field_id(ui, text(e, "id")))
-                        .hint_text("e.g. yes / no / escalate"),
-                )
-                .changed()
-            {
+            let mut r = ui.add(
+                TextEdit::singleline(&mut v)
+                    .id(field_id(ui, text(e, "id")))
+                    .hint_text("e.g. yes / no / escalate"),
+            );
+            clipboard_menu(&mut r, &mut v);
+            if r.changed() {
                 edge_labels.push((text(e, "id").to_owned(), v));
             }
         }

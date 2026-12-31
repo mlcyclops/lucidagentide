@@ -380,13 +380,13 @@ impl TimelineDock {
         let mut focus_ids = vec![filter_id];
         self.head(ui, ctx);
         ui.separator();
-        let filter = ui.add(
+        let mut filter = ui.add(
             TextEdit::singleline(&mut self.filter)
                 .id(filter_id)
                 .hint_text(FILTER_HINT)
                 .desired_width(f32::INFINITY),
         );
-        clipboard_menu(&filter, &mut self.filter);
+        clipboard_menu(&mut filter, &mut self.filter);
         ui.add_space(4.0);
         let avail = ui.available_size();
         if avail.x >= TWO_PANE_MIN {

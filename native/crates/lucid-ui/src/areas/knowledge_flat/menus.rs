@@ -13,7 +13,9 @@ use lucid_api::personal::{
     ImportState as JobState, PersonalImportEstimate, PersonalImportJob, PersonalImportStart,
     PersonalScope, PersonalStatus,
 };
-use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, button, field_id, one_line_label};
+use lucid_ui_kit::widgets::{
+    Popover, ToastOpts, ToastTone, button, clipboard_menu, field_id, one_line_label,
+};
 use serde_json::{Value, json};
 
 use super::{data, post, send};
@@ -259,12 +261,13 @@ impl Menus {
             ui.set_width(280.0);
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             one_line_label(ui, &format!("Knowledge graphs ({})", list.kgs.len()));
-            let filter = ui.add(
+            let mut filter = ui.add(
                 TextEdit::singleline(&mut self.filter)
                     .id(field_id(ui, "Filter graphs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Filter graphs\u{2026}"),
             );
+            clipboard_menu(&mut filter, &mut self.filter);
             filter.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter graphs")
             });
@@ -645,12 +648,13 @@ impl Menus {
                 });
             });
             ui.label("Curated, role-specific knowledge graphs. Packs are delivered by the LUCID add-on; \"Get pack\" opens the product page.");
-            let search = ui.add(
+            let mut search = ui.add(
                 TextEdit::singleline(&mut self.packs_query)
                     .id(field_id(ui, "Search role packs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Search role packs\u{2026}"),
             );
+            clipboard_menu(&mut search, &mut self.packs_query);
             search.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search role packs")
             });

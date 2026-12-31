@@ -9,7 +9,7 @@ use egui::{
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
 use lucid_ui_kit::parts::keyed;
-use lucid_ui_kit::widgets::{field_id, icon_button, one_line_label, text_field};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
 use super::report::{OWN_MODEL, REPORT_LABEL, Reports};
@@ -449,11 +449,12 @@ fn form(
             ui.label(RichText::new("New job").strong());
         }
         let name = field_row(ui, "Name", |ui| {
-            let r = ui.add(
+            let mut r = ui.add(
                 TextEdit::singleline(&mut v.name)
                     .id(field_id(ui, "Name"))
                     .hint_text("Nightly ticket triage"),
             );
+            clipboard_menu(&mut r, &mut v.name);
             name_node(ui, &r, "Name");
             r
         });
@@ -490,12 +491,13 @@ fn form(
         }
         model_row(ui, v, &models);
         field_row(ui, "Prompt", |ui| {
-            let r = ui.add(
+            let mut r = ui.add(
                 TextEdit::multiline(&mut v.prompt)
                     .id(field_id(ui, "Prompt"))
                     .desired_rows(3)
                     .hint_text("What the agent should do when the job fires"),
             );
+            clipboard_menu(&mut r, &mut v.prompt);
             name_node(ui, &r, "Prompt");
         });
         field_row(ui, "When", |ui| when(ui, v, now, tz));
@@ -560,12 +562,13 @@ fn when(ui: &mut Ui, v: &mut view::JobFormValues, now: i64, tz: i32) {
             name_node(ui, &r.response, "When");
             if v.kind == CadenceKind::Cron {
                 let cron = field_id(ui, "Cron expression");
-                let c = ui.add_sized(
+                let mut c = ui.add_sized(
                     vec2(160.0, 20.0),
                     TextEdit::singleline(&mut v.cron)
                         .id(cron)
                         .hint_text("0 2 * * 1-5"),
                 );
+                clipboard_menu(&mut c, &mut v.cron);
                 name_node(ui, &c, "Cron expression");
             } else {
                 text_field(ui, &mut v.hhmm, "Time (HH:MM)");

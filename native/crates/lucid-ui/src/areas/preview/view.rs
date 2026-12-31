@@ -13,7 +13,7 @@ use lucid_ui_kit::markdown;
 use lucid_ui_kit::paint::{alpha, mix};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::{CAPTION, LABEL};
-use lucid_ui_kit::widgets::{tip_text::tip_esc, tooltip};
+use lucid_ui_kit::widgets::{clipboard_menu, keep_clear, tip_text::tip_esc, tooltip};
 
 use super::pan::{self, Pan};
 use super::tabs::{self, Strip, StripPress};
@@ -253,6 +253,7 @@ fn path_field(ui: &mut Ui, path: &str, field: &mut String, id: Id, palette: &Pal
         RichText::new("Open a local file\u{2026} (path or file://)").color(color("txt-4")),
     );
     let (rect, _) = ui.allocate_exact_size(vec2(width, 26.0), egui::Sense::hover());
+    keep_clear(ui.ctx(), rect);
     let back = ui.painter().add(egui::Shape::Noop);
     let text = TextEdit::singleline(field)
         .id(id)
@@ -263,7 +264,8 @@ fn path_field(ui: &mut Ui, path: &str, field: &mut String, id: Id, palette: &Pal
         .text_color(color("txt"))
         .hint_text(hint.font(font))
         .desired_width(width);
-    let shown = ui.put(rect, text);
+    let mut shown = ui.put(rect, text);
+    clipboard_menu(&mut shown, field);
     ui.ctx()
         .accesskit_node_builder(shown.id, |node| node.set_label(PATH_NAME));
     let line = if shown.has_focus() {

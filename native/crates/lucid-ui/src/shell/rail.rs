@@ -281,7 +281,12 @@ impl Shell {
                     // Two entries open Skills and plugins; the first one is the one that lights.
                     let on = Some(i.press) == self.lit() && i.icon != "plugins";
                     let at = slot(top);
-                    if button(ui, p, at, i.icon, i.tip, on).clicked() {
+                    let r = button(ui, p, at, i.icon, i.tip, on);
+                    if r.clicked() {
+                        // A click leaves nothing focused: the dock gives the keys back to this.
+                        if i.press == Press::Share {
+                            r.request_focus();
+                        }
                         pressed = Some(i);
                     }
                     if i.press == Press::Share && crate::areas::remote::is_live(ui.ctx()) {
@@ -311,7 +316,9 @@ impl Shell {
                 }
                 top += high + GAP;
                 let on = self.nav.overlay() == Some(AreaId::Settings);
-                if button(ui, p, slot(top), "sliders", "Settings", on).clicked() {
+                let settings = button(ui, p, slot(top), "sliders", "Settings", on);
+                if settings.clicked() {
+                    self.opener = Some(settings.id);
                     self.open_area(ui.ctx(), AreaId::Settings);
                 }
             });

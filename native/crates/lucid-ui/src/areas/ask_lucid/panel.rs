@@ -15,7 +15,7 @@ use egui::{
 };
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::tip_text::tip_value;
-use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{button, clipboard_menu, keep_clear, one_line_label, tooltip};
 
 use super::attach::{self, Attach, Picker, Sent};
 use super::cards::{self, Cards};
@@ -428,7 +428,7 @@ impl AskLucid {
             self.close_requested = true;
         }
 
-        Panel::top("ask-lucid-head")
+        let head = Panel::top("ask-lucid-head")
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
             .show(ui, |ui| {
                 let line = self.status_line(now).to_owned();
@@ -438,10 +438,13 @@ impl AskLucid {
                     Status::Idle | Status::Working => 0.0,
                 };
                 super::window::head(self, ui, now, (figure, share), |ui| {
-                    ui.label(RichText::new("Ask Lucid").strong().size(16.0));
-                    one_line_label(ui, &line);
+                    ui.add(
+                        egui::Label::new(RichText::new("Ask Lucid").strong().size(16.0)).extend(),
+                    );
+                    ui.add(egui::Label::new(&line).wrap());
                 });
             });
+        keep_clear(ui.ctx(), head.response.rect);
 
         // (question, kind, asked by a suggestion)
         let red = color("red-txt", ui.visuals().error_fg_color);
@@ -536,7 +539,7 @@ impl AskLucid {
                         .id_salt("ask-lucid-input-scroll")
                         .max_height(160.0)
                         .show(ui, |ui| {
-                            let resp = ui.add(
+                            let mut resp = ui.add(
                                 TextEdit::multiline(&mut self.input)
                                     .id(input_id)
                                     .hint_text("Ask Lucid anything")
@@ -544,6 +547,7 @@ impl AskLucid {
                                     .desired_width(w)
                                     .min_size(vec2(w, 38.0)),
                             );
+                            clipboard_menu(&mut resp, &mut self.input);
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
                             // The policy is asked again whenever the input takes focus.

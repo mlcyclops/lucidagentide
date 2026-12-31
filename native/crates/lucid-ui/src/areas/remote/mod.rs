@@ -326,6 +326,7 @@ impl Area for RemoteArea {
             return Vec::new();
         }
         self.keys(ui, ctx);
+        self.share_dock.give_back(ui.ctx());
         let mut drawn = Vec::new();
         if self.share_dock.is_shown() {
             drawn.push(self.share_ui(ui, window, ctx));
