@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { chatMediaResponse, resolveChatLink, sameChatShare } from "./chat_link.ts";
 
@@ -107,6 +108,23 @@ if (process.platform === "win32") test("a Windows drive and a workspace share ca
   for (const bad of ["D:/aux.pdf", "D:/ads:stream.pdf", "D:/bad./guide.pdf", "D:guide.pdf", "\\\\.\\C:\\guide.pdf"]) {
     expect(await resolveChatLink(base, bad)).toHaveProperty("error");
   }
+});
+
+if (process.platform === "win32") test("a document or movie on a mapped drive opens, one behind a junction on it does not", async () => {
+  const drive = [..."QRSTUVWXYZ"].map(l => l + ":").find(d => !existsSync(d + "\\"))!;
+  expect(spawnSync("subst", [drive, other], { windowsHide: true }).status).toBe(0);
+  try {
+    for (const name of ["Mapped.pdf", "mapped.mp4"]) writeFileSync(join(other, name), "x");
+    mkdirSync(join(other, "real"));
+    writeFileSync(join(other, "real", "a.pdf"), "x");
+    symlinkSync(join(other, "real"), join(other, "moved"), "junction");
+    const open = async (path: string) => "confirmed" in await resolveChatLink(root, path, { confirmedPath: path });
+    // The case of the name does not matter to Windows.
+    for (const name of ["Mapped.pdf", "mapped.PDF", "real\\a.pdf"]) expect(await open(`${drive}\\${name}`)).toBe(true);
+    expect(await open(`${drive}\\moved\\a.pdf`)).toBe(false);
+    const movie = `${drive}\\mapped.mp4`;
+    expect((await chatMediaResponse(root, mediaUrl(movie, movie, true), null)).status).toBe(200);
+  } finally { spawnSync("subst", [drive, "/D"], { windowsHide: true }); }
 });
 
 function mediaUrl(href: string, path: string, approved = false): URL {

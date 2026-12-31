@@ -3,7 +3,7 @@
 
 // ADR-0869: the engine chooses the workspace, never the Markdown or the renderer.
 import { realpath, stat } from "node:fs/promises";
-import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { previewKindOf } from "./preview_resolve.ts";
 import { previewMaxBytes } from "./preview_file.ts";
@@ -40,6 +40,14 @@ function inside(root: string, path: string): boolean {
   return !!rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
+/** Whether `path` is a file that no link or junction leads elsewhere. A mapped drive (`N:`) is no redirect: only the
+ *  way from its root on counts. */
+async function exactFile(path: string): Promise<boolean> {
+  const drive = parse(path).root;
+  const [top, real, info] = await Promise.all([realpath(drive), realpath(path), stat(path)]);
+  return info.isFile() && !relative(join(top, path.slice(drive.length)), real);
+}
+
 export async function resolveChatLink(root: string | undefined, href: string,
   options: { confirmedPath?: string; blockSystemOpen?: boolean } = {}): Promise<ChatLink> {
   if (!root || !isAbsolute(root)) return { error: "This chat has no active workspace." };
@@ -74,7 +82,7 @@ export async function resolveChatLink(root: string | undefined, href: string,
       // Expand only that prefix before displaying it. Never follow a link in the document's suffix.
       if (!outside) path = resolve(await realpath(root), relative(root, path));
       if (options.confirmedPath === undefined) return { path, document: true, outside, confirmed: false };
-      if (options.confirmedPath !== path || relative(path, await realpath(path)) || !(await stat(path)).isFile()) {
+      if (options.confirmedPath !== path || !await exactFile(path)) {
         return { error: "The requested file is missing, redirected or has changed." };
       }
       return { path, document: true, outside, confirmed: true };
@@ -101,9 +109,7 @@ export async function chatMediaResponse(root: string | undefined, url: URL, rang
     return new Response(null, { status: 403 });
   }
   try {
-    if (link.outside && (relative(link.path, await realpath(link.path)) || !(await stat(link.path)).isFile())) {
-      return new Response(null, { status: 403 });
-    }
+    if (link.outside && !await exactFile(link.path)) return new Response(null, { status: 403 });
     const file = Bun.file(link.path);
     const size = file.size;
     const headers = new Headers({ "content-type": link.media, "accept-ranges": "bytes", "cache-control": "no-store",
