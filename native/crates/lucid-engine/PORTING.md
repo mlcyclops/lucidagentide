@@ -426,6 +426,22 @@ TypeScript replace the DuckDB module with an empty one. The ignored tests start 
 `tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
 the head of each says how to run it.
 
+## The group `history`
+
+`src/history/` answers the routes that read, search, restore, tidy, export and import saved sessions, as
+`desktop/dev.ts` does. Archive and delete stay with the TypeScript engine.
+
+Where it differs:
+
+- A session file that holds no chat is listed as "Damaged session file", and one that cannot be read right now as
+  "Session file can't be read right now", with its last title if this run has read it. The TypeScript engine lists
+  neither. Both windows say why such a row does not open, and an export names what it left out.
+- A value nested more than 100 deep in a transcript is replaced by "[nested too deeply to keep]", and a number too
+  large for JSON by null. The rest of the line is kept, and an export says so. The TypeScript engine keeps the deep value.
+
+`cargo test --release -p lucid-engine --lib history::differential::speed -- --ignored --nocapture` compares the two on
+18,000 sessions.
+
 ## The group `settings`
 
 `src/settings/` answers the routes of the group, and `src/settings/differential.rs` compares them with the TypeScript

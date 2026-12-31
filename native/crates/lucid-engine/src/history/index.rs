@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The transcripts under one root, `<root>/<folder>/*.jsonl`, each parsed once per change of its time or size: the
-//! session index of `desktop/sessions.ts`. Every request looks at the whole tree, so what another program just moved,
-//! wrote or removed is seen. Nothing outside the root is ever read: a link that leads out of it is passed over.
+//! session index of `desktop/sessions.ts`. A list looks at the whole tree, so what another program just moved, wrote
+//! or removed is seen; one session is looked up without that. Links are followed, for reading. What changes files
+//! asks [`within`] first.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::list::norm;
 use super::text::{Parsed, parse_session_text};
@@ -27,18 +29,37 @@ pub(super) struct Transcript {
     size: u64,
     /// Where it ran, as folders are compared ([`super::list::norm`]).
     pub(super) cwd: String,
+    /// The last read of the file failed. `parsed` is what an earlier one gave, if there was one, and the next
+    /// request reads the file again.
+    pub(super) unreadable: bool,
     pub(super) parsed: Parsed,
 }
 
-/// What has been parsed, by root and path.
+impl Transcript {
+    /// Whether `id` names this transcript.
+    fn is(&self, id: &str) -> bool {
+        let parsed = &self.parsed;
+        parsed.meta.as_ref().is_some_and(|m| m.id == id)
+            || self.name == id
+            || parsed.record_id == id
+    }
+}
+
+/// The transcripts of one root by path.
+type Known = HashMap<OsString, Arc<Transcript>>;
+
+/// What has been parsed, by root.
 #[derive(Debug, Default)]
 pub(super) struct Index {
-    cache: Mutex<HashMap<PathBuf, HashMap<OsString, Arc<Transcript>>>>,
+    cache: Mutex<HashMap<PathBuf, Known>>,
 }
 
 /// Whether `path`, with every link resolved, lies under `root`, itself resolved.
 pub(super) fn within(root: &Path, path: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|real| real != root && real.starts_with(root))
+    let Ok(root) = fs::canonicalize(root) else {
+        return false;
+    };
+    fs::canonicalize(path).is_ok_and(|real| real != root && real.starts_with(&root))
 }
 
 /// What `dir` holds.
@@ -47,6 +68,30 @@ fn entries(dir: &Path) -> impl Iterator<Item = fs::DirEntry> {
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
+}
+
+/// A directory entry that is a transcript by its name, with that name and its folder's.
+type Named = (fs::DirEntry, String, Arc<str>);
+
+/// Every transcript name of `root`. No file is asked about.
+fn names(root: &Path) -> Vec<Named> {
+    let mut named = Vec::new();
+    for dir in entries(root) {
+        // A link may lead to a folder; what leads elsewhere has no entries to read.
+        if !dir.file_type().is_ok_and(|k| k.is_dir() || k.is_symlink()) {
+            continue;
+        }
+        let Ok(folder) = dir.file_name().into_string() else {
+            continue;
+        };
+        let folder: Arc<str> = folder.into();
+        named.extend(entries(&dir.path()).filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.strip_suffix(".jsonl")?;
+            Some((entry, name, Arc::clone(&folder)))
+        }));
+    }
+    named
 }
 
 /// A file the walk saw.
@@ -58,17 +103,13 @@ struct Found {
     size: u64,
 }
 
-/// What the walk asks of one directory entry: the state of the file, a link followed while it stays inside.
-fn stat(
-    real_root: &Path,
-    (entry, name, folder): &(fs::DirEntry, String, Arc<str>),
-) -> Option<Found> {
+/// What the walk asks of one directory entry: the state of the file.
+fn stat((entry, name, folder): &Named) -> Option<Found> {
     let path = entry.path();
     // Asked of the open folder, which costs less than the whole path again.
     let meta = match entry.file_type() {
         Ok(kind) if !kind.is_symlink() => entry.metadata(),
-        Ok(_) if within(real_root, &path) => fs::metadata(&path),
-        _ => return None,
+        _ => fs::metadata(&path),
     };
     let meta = meta.ok().filter(fs::Metadata::is_file)?;
     Some(Found {
@@ -82,28 +123,8 @@ fn stat(
 
 /// Every transcript of `root`.
 fn walk(root: &Path) -> Vec<Found> {
-    let Ok(real_root) = fs::canonicalize(root) else {
-        return Vec::new();
-    };
-    let mut named = Vec::new();
-    for dir in entries(root) {
-        let Ok(kind) = dir.file_type() else { continue };
-        let leads_out = kind.is_symlink() && !within(&real_root, &dir.path());
-        if !(kind.is_dir() || kind.is_symlink()) || leads_out {
-            continue;
-        }
-        let Ok(folder) = dir.file_name().into_string() else {
-            continue;
-        };
-        let folder: Arc<str> = folder.into();
-        named.extend(entries(&dir.path()).filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            name.strip_suffix(".jsonl")?;
-            Some((entry, name, Arc::clone(&folder)))
-        }));
-    }
     // A stat of every file is most of what a request costs, so many are shared out.
-    on_threads(&named, 256, |entry| stat(&real_root, entry))
+    on_threads(&names(root), 256, stat)
         .into_iter()
         .flatten()
         .collect()
@@ -134,48 +155,73 @@ fn on_threads<T: Sync, R: Send>(
     })
 }
 
-/// The transcript of a file that was just seen. One that cannot be read counts as damaged.
-fn read(found: &Found) -> Arc<Transcript> {
-    let parsed = match fs::read(&found.path) {
-        Ok(bytes) => parse_session_text(&String::from_utf8_lossy(&bytes), &found.name),
-        Err(_) => Parsed {
-            record_id: found.name.clone(),
-            damaged: true,
-            ..Parsed::default()
-        },
+/// The transcript of a file that was just seen; `None` when it is gone since. A read that fails says nothing about
+/// what the file holds: what was read `before` stays.
+fn read(found: &Found, before: Option<&Transcript>) -> Option<Arc<Transcript>> {
+    let (parsed, unreadable) = match fs::read(&found.path) {
+        Ok(bytes) => (
+            parse_session_text(&String::from_utf8_lossy(&bytes), &found.name),
+            false,
+        ),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            let earlier = before.map_or_else(
+                || Parsed {
+                    record_id: found.name.clone(),
+                    ..Parsed::default()
+                },
+                |t| t.parsed.clone(),
+            );
+            (earlier, true)
+        }
     };
-    Arc::new(Transcript {
+    Some(Arc::new(Transcript {
         path: found.path.clone(),
         name: found.name.clone(),
         folder: Arc::clone(&found.folder),
         mtime_ms: found.mtime_ms,
         size: found.size,
         cwd: norm(&parsed.scwd),
+        unreadable,
         parsed,
-    })
+    }))
 }
 
 impl Index {
+    fn cache(&self) -> MutexGuard<'_, HashMap<PathBuf, Known>> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Every transcript under `root`, newest first.
     pub(super) fn scan(&self, root: &Path) -> Vec<Arc<Transcript>> {
-        // Held over the whole scan: requests that come together parse a changed file once.
-        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = cache.get(root);
+        // Not under the lock: a lookup does not wait for a walk.
         let found = walk(root);
+        // Held over the parsing: requests that come together parse a changed file once.
+        let mut cache = self.cache();
+        let known = cache.get(root);
         let mut all = Vec::with_capacity(found.len());
         let mut changed = Vec::new();
         for file in &found {
-            match known.and_then(|k| k.get(file.path.as_os_str())) {
+            let before = known.and_then(|k| k.get(file.path.as_os_str()));
+            match before {
                 Some(t)
-                    if t.mtime_ms.to_bits() == file.mtime_ms.to_bits() && t.size == file.size =>
+                    if !t.unreadable
+                        && t.mtime_ms.to_bits() == file.mtime_ms.to_bits()
+                        && t.size == file.size =>
                 {
                     all.push(Arc::clone(t));
                 }
-                _ => changed.push(file),
+                _ => changed.push((file, before)),
             }
         }
         let moved = !changed.is_empty() || known.map_or(0, HashMap::len) != all.len();
-        all.extend(on_threads(&changed, 2, |file| read(file)));
+        all.extend(
+            on_threads(&changed, 2, |(file, before)| {
+                read(file, before.map(|t| &**t))
+            })
+            .into_iter()
+            .flatten(),
+        );
         if moved {
             let kept = all
                 .iter()
@@ -183,6 +229,7 @@ impl Index {
                 .collect();
             cache.insert(root.to_path_buf(), kept);
         }
+        drop(cache);
         all.sort_unstable_by(|a, b| {
             b.mtime_ms
                 .total_cmp(&a.mtime_ms)
@@ -191,16 +238,48 @@ impl Index {
         all
     }
 
-    /// The file of session `id` under `root`. An id is only ever compared, never made into a path.
+    /// The file of session `id` under `root`, found without looking at every file: in what is already parsed, else
+    /// among the files named for it (`<time>_<id>.jsonl`). An id is only ever compared, never made into a path.
+    pub(super) fn quick(&self, id: &str, root: &Path) -> Option<PathBuf> {
+        if id.is_empty() {
+            return None;
+        }
+        let known = self.cache().get(root).and_then(|known| {
+            known
+                .values()
+                .filter(|t| t.is(id))
+                .max_by(|a, b| a.mtime_ms.total_cmp(&b.mtime_ms))
+                .map(|t| t.path.clone())
+        });
+        if let Some(path) = known.filter(|p| p.is_file()) {
+            return Some(path);
+        }
+        names(root)
+            .iter()
+            .filter(|(_, name, _)| {
+                name == id
+                    || name
+                        .strip_suffix(".jsonl")
+                        .is_some_and(|stem| stem.ends_with(id))
+            })
+            .filter_map(stat)
+            .filter_map(|file| read(&file, None))
+            .filter(|t| t.is(id))
+            .max_by(|a, b| a.mtime_ms.total_cmp(&b.mtime_ms))
+            .map(|t| t.path.clone())
+    }
+
+    /// The file of session `id` under `root`, wherever its name is.
+    pub(super) fn search_all(&self, id: &str, root: &Path) -> Option<PathBuf> {
+        self.scan(root)
+            .iter()
+            .find(|t| t.is(id))
+            .map(|t| t.path.clone())
+    }
+
+    /// The file of session `id` under `root`.
     pub(super) fn find(&self, id: &str, root: &Path) -> Option<PathBuf> {
-        let all = self.scan(root);
-        let by_id = |t: &&Arc<Transcript>| {
-            let parsed = &t.parsed;
-            parsed.meta.as_ref().is_some_and(|m| m.id == id)
-                || t.name == id
-                || parsed.record_id == id
-        };
-        all.iter().find(by_id).map(|t| t.path.clone())
+        self.quick(id, root).or_else(|| self.search_all(id, root))
     }
 }
 

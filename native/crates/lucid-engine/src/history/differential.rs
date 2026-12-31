@@ -373,10 +373,28 @@ await time("first list", () => s.listSessions(cwd, root));
 for (let n = 0; n < 3; n++) await time("list", () => s.listSessions(cwd, root));
 for (const q of ["deploy", "nowhere-to-be-found", "tail parser cache"]) await time(`search ${q}`, () => s.searchSessions(q, { cwd, root }));
 await time("timeline", () => t.listTimeline({}, root, join(cwd, "none")));
+await time("open chat", () => s.sessionMessages(process.env.ID, 50, root));
 process.exit(0);
 "#;
 
-/// `cargo test --release -p lucid-engine --lib history -- --ignored --nocapture`: 2,000 sessions of about 40 KB.
+/// What a move costs a process that has listed nothing, as the TypeScript engine does while the history is not its own.
+const MOVES: &str = r#"
+Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({ exports: { DuckDBInstance: {} }, loader: "object" })); } });
+const { join } = await import("node:path");
+const s = await import(join(process.env.REPO, "desktop/sessions.ts"));
+s.__setSessionIndexStore(null);
+const [root, cwd, id] = [process.env.ROOT, process.env.CWD, process.env.ID];
+const time = (name, f) => { const at = performance.now(); f(); console.log(`typescript ${name}: ${(performance.now() - at).toFixed(1)} ms`); };
+time("find", () => s.sessionFilePath(id, root));
+time("archive", () => s.archiveSession(id, { cwd, root }));
+time("restore", () => s.restoreSession(id, root));
+time("delete", () => s.deleteSession(id, cwd, root));
+process.exit(0);
+"#;
+
+/// `cargo test --release -p lucid-engine --lib history -- --ignored --nocapture`: 18,000 sessions of about 11 KB.
+const SPEED_SESSIONS: u64 = 18_000;
+
 #[test]
 #[ignore = "a measurement, not a check"]
 fn speed_beside_the_typescript_engine() {
@@ -387,10 +405,10 @@ fn speed_beside_the_typescript_engine() {
     fs::create_dir_all(&workspace).expect("made");
     let mut rng = Rng(7);
     let mut bytes = 0;
-    for n in 0..2000_u64 {
+    for n in 0..SPEED_SESSIONS {
         let mut text =
             json!({ "type": "session", "id": format!("s-{n}"), "cwd": workspace }).to_string();
-        for _ in 0..30 {
+        for _ in 0..8 {
             for role in ["user", "assistant"] {
                 let said: String = (0..12).map(|_| sentence(&mut rng)).collect();
                 let line = json!({ "type": "message", "message": { "role": role, "content": said, "usage": { "input": 1 } } });
@@ -401,26 +419,31 @@ fn speed_beside_the_typescript_engine() {
         text.push('\n');
         bytes += text.len();
         write(
-            &root.join("-work").join(format!("{n}.jsonl")),
+            &root.join("-work").join(format!("2026-01-01_s-{n}.jsonl")),
             &text,
             1_700_000_000_000_000 + n * 1_000_000,
         );
     }
-    println!("2000 sessions, {} MB", bytes / 1_000_000);
+    println!("{SPEED_SESSIONS} sessions, {} MB", bytes / 1_000_000);
     let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
-    let ran = Command::new(bun)
-        .args(["-e", TIMING])
-        .env("HOME", &home.0)
-        .env("REPO", REPO)
-        .env("ROOT", &root)
-        .env("CWD", &workspace)
-        .output()
-        .expect("bun runs");
-    println!(
-        "{}{}",
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    let one = format!("s-{}", SPEED_SESSIONS / 2);
+    let typescript = |script: &str| {
+        let ran = Command::new(&bun)
+            .args(["-e", script])
+            .env("HOME", &home.0)
+            .env("REPO", REPO)
+            .env("ROOT", &root)
+            .env("CWD", &workspace)
+            .env("ID", &one)
+            .output()
+            .expect("bun runs");
+        println!(
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    };
+    typescript(TIMING);
 
     let index = Index::default();
     let folder = Folder::new(&workspace, &home.0);
@@ -433,6 +456,11 @@ fn speed_beside_the_typescript_engine() {
             at.elapsed().as_secs_f64() * 1000.0
         );
     };
+    let opened = |index: &Index| {
+        let (page, _) = list::transcript(index, &root, &one, 50);
+        page["messages"].as_array().map_or(0, Vec::len)
+    };
+    time("open chat, cold", &|| opened(&Index::default()));
     let listed = || list::list(&index, &root, &folder, &filter).sessions.len();
     time("first list", &listed);
     for _ in 0..3 {
@@ -452,6 +480,9 @@ fn speed_beside_the_typescript_engine() {
             .as_array()
             .map_or(0, Vec::len)
     });
+    time("open chat", &|| opened(&index));
+    // Last: it deletes the session the others opened.
+    typescript(MOVES);
 }
 
 #[test]

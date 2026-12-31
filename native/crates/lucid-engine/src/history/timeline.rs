@@ -169,7 +169,8 @@ pub(super) fn page(index: &Index, root: &Path, ledger_path: &Path, query: &Query
     let files = [index.scan(root), index.scan(&archive_root(root))];
     let mut entries = Vec::new();
     for file in files.iter().flatten() {
-        let Some(meta) = &file.parsed.meta else {
+        // One that cannot be read right now comes back with the next request.
+        let Some(meta) = file.parsed.meta.as_ref().filter(|_| !file.unreadable) else {
             continue;
         };
         let lane = lanes.get(meta.id.as_str());

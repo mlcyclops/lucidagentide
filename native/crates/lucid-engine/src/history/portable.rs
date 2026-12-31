@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::text::{
-    IMPORTED_SESSION_TYPE, canonical_model_id, is_ask_lucid_prompt, is_ingest_prompt,
+    IMPORTED_SESSION_TYPE, canonical_model_id, is_ask_lucid_prompt, is_ingest_prompt, parse_row,
     shown_user_text, typed_text,
 };
 use crate::usage::js;
@@ -223,6 +223,11 @@ fn mark_halves(text: &str) -> Cow<'_, str> {
 /// `JSON.parse`, half characters kept.
 pub(super) fn parse(text: &str) -> Option<Value> {
     lucid_base::json::parse(&mark_halves(text)).ok()
+}
+
+/// [`parse`] for what a transcript holds: a value that cannot be held is left out alone ([`parse_row`]).
+fn parse_held(text: &str) -> Option<(Value, bool)> {
+    parse_row(&mark_halves(text)).ok()
 }
 
 /// A text as the scanner is handed it: a marker is a broken character to it.
@@ -510,20 +515,30 @@ fn result_message(
     })
 }
 
-/// `sessionToHistory`: the session and whether it is a throwaway one; `None` without a message to export. A line
-/// that is no JSON is skipped.
+/// What a transcript gives an export.
+pub(super) struct Picked {
+    pub(super) session: Value,
+    /// An extraction or Ask Lucid session, which a project export leaves out.
+    pub(super) throwaway: bool,
+    /// A value of it could not be held and was replaced.
+    pub(super) cut: bool,
+}
+
+/// `sessionToHistory`; `None` without a message to export. A line that is no JSON is skipped.
 pub(super) fn session_of(
     content: &str,
     fallback_id: &str,
     pictures: Pictures,
     f: &Sanitizer,
-) -> Option<(Value, bool)> {
+) -> Option<Picked> {
     let mut header = None;
     let mut rows = Vec::new();
+    let mut cut = false;
     for line in content.split('\n').filter(|l| !js_trim(l).is_empty()) {
-        let Some(row @ Value::Object(_)) = parse(line) else {
+        let Some((row @ Value::Object(_), left_out)) = parse_held(line) else {
             continue;
         };
+        cut |= left_out;
         if row["type"] == "session" && header.is_none() {
             header = Some(row);
         } else {
@@ -610,34 +625,61 @@ pub(super) fn session_of(
         "model": f.apply(&model),
         "messages": messages,
     });
-    Some((session, throwaway))
+    Some(Picked {
+        session,
+        throwaway,
+        cut,
+    })
 }
 
 /// Every text of a session the scanner reads (`historyTexts`). Image data is checked by its alphabet instead.
-pub(super) fn texts(session: &Value) -> Vec<&str> {
-    let mut out: Vec<&str> = ["id", "title", "model", "created_at"]
-        .map(|field| text_of(&session[field]))
+pub(super) fn texts(session: &Value) -> Vec<Cow<'_, str>> {
+    let mut out: Vec<Cow<'_, str>> = ["id", "title", "model", "created_at"]
+        .map(|field| text_of(&session[field]).into())
         .to_vec();
     for m in session["messages"].as_array().into_iter().flatten() {
-        out.push(text_of(&m["at"]));
+        out.push(text_of(&m["at"]).into());
         if m["role"] == "assistant" {
-            out.push(text_of(&m["model"]));
+            out.push(text_of(&m["model"]).into());
         }
         if m["role"] == "tool_result" {
-            out.extend([text_of(&m["tool_call_id"]), text_of(&m["tool_name"])]);
+            out.extend([&m["tool_call_id"], &m["tool_name"]].map(|v| text_of(v).into()));
         }
         for p in m["parts"].as_array().into_iter().flatten() {
             match p["type"].as_str() {
-                Some("text" | "thinking") => out.push(text_of(&p["text"])),
+                Some("text" | "thinking") => out.push(text_of(&p["text"]).into()),
                 Some("tool_call") => {
-                    out.extend(["id", "name", "arguments"].map(|f| text_of(&p[f])));
+                    out.extend(["id", "name", "arguments"].map(|f| text_of(&p[f]).into()));
+                    // What the arguments say once read: an escape in them is its character there.
+                    if let Some((arguments, _)) = parse_held(text_of(&p["arguments"])) {
+                        decoded(&arguments, &mut out);
+                    }
                 }
-                Some("image") => out.push(text_of(&p["mime"])),
+                Some("image") => out.push(text_of(&p["mime"]).into()),
                 _ => {}
             }
         }
     }
     out
+}
+
+/// Every key and string of `value`, in the order JavaScript reads them.
+fn decoded<'a>(value: &Value, out: &mut Vec<Cow<'a, str>>) {
+    match value {
+        Value::String(s) => out.push(s.clone().into()),
+        Value::Array(items) => items.iter().for_each(|v| decoded(v, out)),
+        Value::Object(map) => {
+            let unsorted = Style {
+                sorted: false,
+                ..CANONICAL
+            };
+            for (key, v) in ordered(map, unsorted) {
+                out.push(key.clone().into());
+                decoded(v, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 // ── a file that comes in ────────────────────────────────────────────────────
@@ -715,7 +757,7 @@ fn valid_part(p: &Value, role: &str, pictures: Pictures) -> bool {
             assistant
                 && has_exactly(p, &["type", "id", "name", "arguments"], &[])
                 && strings(&["id", "name", "arguments"])
-                && parse(text_of(&p["arguments"])).is_some_and(|a| a.is_object())
+                && parse_held(text_of(&p["arguments"])).is_some_and(|(a, _)| a.is_object())
         }
         Some("image") => {
             !assistant
@@ -926,7 +968,7 @@ fn omp_message(m: &Value) -> Value {
                         "type": "toolCall",
                         "id": p["id"],
                         "name": p["name"],
-                        "arguments": parse(text_of(&p["arguments"])).unwrap_or_else(|| json!({})),
+                        "arguments": parse_held(text_of(&p["arguments"])).map_or_else(|| json!({}), |(a, _)| a),
                     }),
                     Some("text") => json!({ "type": "text", "text": p["text"] }),
                     _ => json!({ "type": "text", "text": IMAGE_OMITTED }),

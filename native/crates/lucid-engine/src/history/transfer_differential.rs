@@ -67,6 +67,14 @@ for (const ask of i.exports) {
 const whole = out.exports[0].result.file;
 const edit = (change) => { const v = JSON.parse(whole); change(v); return x.asciiJson(v, 2) + "\n"; };
 const first = (v) => v.sessions[0];
+const rehashed = (change) => edit((v) => {
+  change(v);
+  v.manifest.sessions = v.sessions.map((q) => ({ id: q.id, sha256: x.sha256(x.asciiJson(q)), messages: q.messages.length }));
+  v.manifest.payload_sha256 = x.sha256(x.asciiJson(v.sessions));
+});
+// The scanner's character as the arguments write it: an escape that is read back into the character.
+const escaped = "\\u" + i.finding.charCodeAt(0).toString(16).padStart(4, "0");
+const call = (v) => v.sessions.flatMap((q) => q.messages).flatMap((m) => m.parts).find((p) => p.type === "tool_call");
 const cases = [
   ["as exported", whole],
   ["the same again", whole],
@@ -91,6 +99,11 @@ const cases = [
   ["twice", edit((v) => { v.sessions[1] = first(v); })],
   ["foreign part", edit((v) => { first(v).messages[0].parts.push({ type: "file", path: "/etc" }); })],
   ["changed text", edit((v) => { first(v).title += "!"; })],
+  ["escaped in an argument", rehashed((v) => { call(v).arguments = `{"a":["${escaped}"]}`; })],
+  ["escaped in an argument's name", rehashed((v) => { call(v).arguments = `{"${escaped}":1}`; })],
+  ["a finding in the project", rehashed((v) => { v.manifest.project = i.finding; })],
+  ["a finding in the app", rehashed((v) => { v.manifest.app = i.finding; })],
+  ["a finding in the app's version", rehashed((v) => { v.manifest.app_version = i.finding; })],
 ];
 for (const [name, text] of cases) {
   const r = await x.importHistory(text, { cwd: i.other, root: i.importRoot, decide, record, now: () => i.now, home: i.home });
