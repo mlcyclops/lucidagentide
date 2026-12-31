@@ -345,6 +345,23 @@ fn a_guests_refused_prompt_does_not_go_by_itself_after_the_share_ended() {
 }
 
 #[test]
+fn a_guests_refused_prompt_rests_while_the_share_is_being_stopped() {
+    setup!(engine, q, ctx, chat, &[Turn::NoAccount]);
+    chat.composer.set_text("my draft");
+    guest(&mut chat, &ctx, "clean up");
+    Area::on_event(&mut chat, &ShellEvent::of(GuestsHold(true)), &ctx);
+    chat.composer.set_text("");
+    chat.send("mine".into(), &ctx, 0.0);
+    frames(&mut chat, &ctx);
+    assert_eq!(engine.texts(), ["clean up", "mine"]);
+    // The share goes on: it follows the next turn, as any staged prompt.
+    Area::on_event(&mut chat, &ShellEvent::of(GuestsHold(false)), &ctx);
+    chat.send("more".into(), &ctx, 1.0);
+    frames(&mut chat, &ctx);
+    assert_eq!(engine.texts(), ["clean up", "mine", "more", "clean up"]);
+}
+
+#[test]
 fn a_held_prompt_leaves_with_its_own_pictures_and_files() {
     setup!(engine, q, ctx, chat, &[]);
     link(&q, "offline");
