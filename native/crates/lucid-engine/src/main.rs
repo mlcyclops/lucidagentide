@@ -37,13 +37,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
+use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::folders::Folders;
+use lucid_engine::git_ai::{self, GitAi};
+use lucid_engine::goals::GoalReads;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
+use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
+use lucid_engine::market::Market;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
@@ -54,13 +61,17 @@ use lucid_engine::reports::{self, Reports};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
+use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::settings_file;
 use lucid_policy::managed_config::PolicySources;
+use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
+use lucid_vault::vault_store::VaultStore;
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
@@ -290,9 +301,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             door = door
-                .with_internal(calls)
+                .with_internal(calls.clone())
                 .with_skills(skills)
-                .with_reports(reports);
+                .with_reports(reports)
+                .with_locals(
+                    told.main_token.clone(),
+                    local_groups(&group, &command.folder, calls),
+                );
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -385,6 +400,61 @@ fn reports_group(
         told.main_token.clone(),
     );
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
+}
+
+/// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.
+fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
+    Box::new(move |decision, reason| {
+        if let Err(e) = Handle::current().block_on(calls.record_commit(decision, reason)) {
+            log(format_args!("a commit decision is not in the audit: {e}"));
+        }
+    })
+}
+
+/// The vault of saved keys and sign-ins, `keyVaultDir()`: beside the settings file `LUCID_GUI_SETTINGS_FILE` names,
+/// else beside `~/.omp/lucid-gui.json`, which does not move with the data root. Opens nothing yet.
+fn key_vault(home: &Path, folder: &Path) -> EngineVault {
+    let file = std::env::var_os("LUCID_GUI_SETTINGS_FILE")
+        .filter(|file| !file.is_empty())
+        .map_or_else(
+            || home.join(".omp").join("lucid-gui.json"),
+            |file| folder.join(file),
+        );
+    let named = std::env::var_os(VAULT_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| folder.join(dir).into_os_string());
+    EngineVault::system(&engine_vault_dir(&file, named.as_deref()))
+}
+
+/// The groups that answer on their own, for the engine installed in `folder`.
+fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<dyn Local>> {
+    let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+    let env: HashMap<String, String> = group
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let settings = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    vec![
+        Arc::new(FleetBoards::new(&group.home, folder, data_root)),
+        Arc::new(Folders::new(
+            group.home.clone(),
+            folder,
+            PolicySources::from_process(),
+        )),
+        Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
+        Arc::new(CodeGraphs::new(&group.home, folder, settings.clone())),
+        Arc::new(GitAi::new(
+            &group.home,
+            folder,
+            settings,
+            environment(),
+            PolicySources::from_process(),
+            commit_audit(calls),
+        )),
+        Arc::new(System::default()),
+        Arc::new(Market::new(VaultStore::new(key_vault(&group.home, folder)))),
+    ]
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
