@@ -1629,17 +1629,137 @@ fn a_first_read_that_fails_is_said() {
     assert!(has(&h, "The mode could not be read"));
 }
 
+/// `switchBlocker`'s answer while a goal loop drives the chat, a scheduled one too
+/// (`desktop/acp_backend_recovery.test.ts`).
+const LOOP_RUNS: &str = "a goal loop is running";
+
+fn busy_answer(busy: &str) -> String {
+    json!({ "ok": true, "data": { "busy": busy } }).to_string()
+}
+
+/// A timer-started goal without full auto, over a chat that is in full auto: what the engine says is the
+/// schedule's, and the badge must not take it for the chat's.
+#[test]
+fn a_scheduled_goal_does_not_turn_the_badge_off() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+    // The run ends: the chat's mode is read again.
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    h.run_steps(200);
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+/// The user's own goal in full auto answers the mode the chat was in: nothing is in doubt.
+#[test]
+fn the_users_own_goal_in_full_auto_stays_quiet() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"));
+}
+
+/// The form takes the mode for the chat's by the same rule.
+#[test]
+fn a_goal_form_opened_over_a_schedule_promises_no_limits() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "a goal or schedule is running"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+}
+
+#[test]
+fn run_loop_reads_the_mode_again_and_starts_nothing_when_it_changed() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0, "not on limits that changed");
+    assert!(has(&h, "The mode changed"));
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 1, "what is shown now runs");
+}
+
+#[test]
+fn a_mode_read_that_hangs_offers_retry_and_holds_resume_and_run_now() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false },
+    ] });
+    let engine = Fake::default()
+        .answer("/api/automations", &list.to_string())
+        .answer(
+            "/api/goal/resumable",
+            r#"{"ok":true,"data":[{"rel":"g/1","goal":"fix it","condition":"","command":"","iterations":2}]}"#,
+        )
+        .hold("/api/modes");
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    assert!(!has(&h, "Retry"), "a read is given its time");
+    let run_now = h.get_by_role_and_label(Role::Button, "Run now");
+    assert!(run_now.accesskit_node().is_disabled());
+    let resume = h.get_by_label_contains("fix it");
+    assert!(resume.accesskit_node().is_disabled());
+    h.run_steps(160);
+    let before = engine.count("/api/modes");
+    press(&mut h, "Retry");
+    assert_eq!(engine.count("/api/modes"), before + 1);
+}
+
 /// A timer-started schedule answers the mode with its own choice. The badge says it cannot tell, and reads
 /// the chat's mode again once the run ended.
 #[test]
 fn a_schedules_mode_is_not_taken_for_the_chats() {
-    let busy = |b: &str| json!({ "ok": true, "data": { "busy": b } }).to_string();
     let engine = Fake::default()
         .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
-        .answer("/api/session/busy", &busy("an automation is running"));
+        .answer(
+            "/api/session/busy",
+            &busy_answer("an automation is running"),
+        );
     let mut h = harness(&engine);
     assert!(has(&h, "The mode could not be read"));
-    set_answer(&engine, "/api/session/busy", &busy(""));
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
     set_answer(
         &engine,
         "/api/modes",

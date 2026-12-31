@@ -147,6 +147,17 @@ impl RiskNote {
     }
 }
 
+/// `switchBlocker`'s two answers while a goal loop or a scheduled goal drives the chat (`acp_backend.ts`).
+/// A scheduled goal says the first too: it runs as a loop.
+const LOOP_OWNS: [&str; 2] = ["a goal loop is running", "an automation is running"];
+
+/// Whether a `/api/session/busy` answer says a loop owns the chat. A mode read then may be the loop's, not
+/// the chat's.
+pub(crate) fn loop_owns(data: &Value) -> bool {
+    let busy = data.get("busy").and_then(Value::as_str);
+    busy.is_some_and(|b| LOOP_OWNS.contains(&b))
+}
+
 /// An answer about full auto and the number of the call it answers.
 type Inbox = Arc<Mutex<Vec<(u64, Result<Value, String>)>>>;
 

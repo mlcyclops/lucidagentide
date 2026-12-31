@@ -27,6 +27,7 @@ use super::parts::ChatPart;
 use super::parts::guest::GuestStop;
 use super::transcript::prose;
 use super::{ChatArea, snapshot_fields, tell_quarantined};
+use crate::areas::providers::ChatMode;
 use crate::areas::reports::{Piece, chart};
 use crate::areas::{
     AreaCtx, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall, StreamItem,
@@ -92,6 +93,8 @@ const LOST_TOAST: &str = "goal-lost";
 #[derive(Debug, Default)]
 pub(super) struct Part {
     form: Option<Box<form::Form>>,
+    /// Whether the chat's last confirmed mode was full auto ([`ChatMode`]).
+    confirmed: Option<bool>,
     live: Option<Live>,
     /// Why a Stop was not confirmed.
     stop_refused: Arc<Mutex<Option<String>>>,
@@ -280,6 +283,9 @@ impl ChatPart for Part {
     }
 
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if let Some(&ChatMode(full)) = event.get() {
+            self.confirmed = full;
+        }
         if event.get::<OpenGoal>().is_some() {
             self.open(&chat.composer, ctx);
         } else if event.get::<GuestStop>().is_some() && self.cancel(ctx).is_some() {
@@ -297,6 +303,7 @@ impl ChatPart for Part {
 
     fn thread_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(form) = &mut self.form else { return };
+        form.confirmed = self.confirmed;
         match form.show(ui, ctx) {
             form::Outcome::Open => {}
             form::Outcome::Closed => self.form = None,

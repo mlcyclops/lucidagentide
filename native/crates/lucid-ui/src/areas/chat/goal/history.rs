@@ -55,6 +55,8 @@ pub(super) struct History {
     viewer: Option<Viewer>,
     /// What the engine says of full auto, for the saved automations' own switch.
     pub(super) full_auto: FullAutoState,
+    /// Whether the form knows the mode: nothing runs from here before.
+    pub(super) mode_read: bool,
     /// The automation waiting for the risk note to be accepted.
     pub(super) wants_note: Option<(String, egui::Id)>,
     /// The user's own choice to show the loop history, over the automatic fold.
@@ -306,7 +308,9 @@ impl History {
             let row = ListRow::new(head(&r.goal, 64))
                 .icon("refresh")
                 .trailing(&iters);
-            if ui.push_id(n, |ui| ui.add(row)).inner.clicked() {
+            let read = self.mode_read;
+            let pressed = ui.push_id(n, |ui| ui.add_enabled(read, row)).inner;
+            if pressed.clicked() {
                 let condition = if r.condition.is_empty() {
                     &r.goal
                 } else {
@@ -354,6 +358,7 @@ impl History {
         };
         let mut out = None;
         let (full, mut wants) = (self.full_auto, None);
+        let mode_read = self.mode_read;
         for a in &saved.list {
             ui.push_id(&a.id, |ui| {
                 ui.horizontal(|ui| {
@@ -369,7 +374,8 @@ impl History {
                         if ui.add(IconButton::new("trash", "Delete")).clicked() {
                             write("/api/automations/delete", json!({ "id": a.id }));
                         }
-                        if ui.add(IconButton::new("bolt", "Run now")).clicked() {
+                        let now = IconButton::new("bolt", "Run now");
+                        if ui.add_enabled(mode_read, now).clicked() {
                             out = Some(run_now(a, &saved.run));
                         }
                         if full.allowed && !a.agent {

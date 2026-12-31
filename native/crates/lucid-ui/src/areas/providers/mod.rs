@@ -31,6 +31,11 @@ pub mod role_icons;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PromptSent;
 
+/// The mode the engine last confirmed as the chat's changed: whether it is full auto, `None` once the
+/// engine that said so is gone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ChatMode(pub(crate) Option<bool>);
+
 /// The title bar model badge was pressed: show the model picker.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ShowModels;

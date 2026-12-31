@@ -29,7 +29,7 @@ use super::wire::{self, Checker, Choice, Control};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::policy::PolicyReads;
 use crate::areas::fleet::shots::automations::{Form as Schedule, Sched, Unit};
-use crate::areas::providers::full_auto::{NoteAnswer, Refocus, RiskNote, Seen};
+use crate::areas::providers::full_auto::{NoteAnswer, Refocus, RiskNote, Seen, loop_owns};
 use crate::areas::providers::picker_families::is_auxiliary_model;
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -84,6 +84,9 @@ const DIAL_FOOT: &str = "Until you move a row, the goal may edit files, use the 
 /// The schedule's own full auto: the box's name and what it means.
 const MODE_FIRST: &str =
     "The rows show once the mode is read: in full auto every row stands at T4.";
+const LOOP_ANSWERED: &str = "a goal or schedule is running";
+/// How long a mode read may take before Retry is offered.
+const MODE_PATIENCE_S: f64 = 5.0;
 const RUN_AUTO: &str = "Run it in full auto";
 const RUN_AUTO_WHAT: &str = "Each run uses every tool without asking, while nobody is at the desk. Off, it keeps to the limits a /goal has by default.";
 const TIERS: [(&str, &str); 5] = [
@@ -263,6 +266,15 @@ pub(super) struct Form {
     /// What the engine says of full auto. Until it did, nothing runs from this form: a goal in full auto
     /// takes every row to T4, whatever the dial shows.
     auto: Fetch<Seen>,
+    /// Whether the chat's last confirmed mode was full auto: a loop that owns the chat may say another.
+    pub(super) confirmed: Option<bool>,
+    /// Number of the last mode read; an older one says nothing.
+    mode_reads: u64,
+    /// When it was sent: Retry is offered when it takes too long.
+    mode_read_at: f64,
+    /// "Run loop" waits for the read it asked for, and then goes.
+    run_checked: bool,
+    go: bool,
     /// The schedule's box, once the user touched it; until then it is on in a chat in full auto.
     run_auto: Option<bool>,
     /// The risk note, before the first use of full auto, and what waits for it.
@@ -427,6 +439,11 @@ impl Form {
             budget: String::new(),
             dial,
             auto: Fetch::Loading,
+            confirmed: None,
+            mode_reads: 0,
+            mode_read_at: 0.0,
+            run_checked: false,
+            go: false,
             run_auto: None,
             note: None,
             refocus: Refocus::default(),
@@ -483,11 +500,57 @@ impl Form {
 
     fn read_mode(&mut self, ctx: &AreaCtx<'_>) {
         self.auto = Fetch::Loading;
+        self.fetch_mode(ctx);
+    }
+
+    /// Reads the mode, then whether a loop owns the chat; what is shown stays meanwhile.
+    fn fetch_mode(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode_reads += 1;
+        self.mode_read_at = ctx.time();
+        let n = self.mode_reads;
         self.ask
-            .data(ctx, EngineCall::get("/api/modes"), |f, d, _| {
-                f.auto = Fetch::of(d, |d| d.get("ui").is_some().then(|| Seen::of(d)));
-                f.history.full_auto = f.seen().state;
+            .data(ctx, EngineCall::get("/api/modes"), move |f, d, ctx| {
+                if n != f.mode_reads {
+                    return;
+                }
+                let read = Fetch::of(d, |d| d.get("ui").is_some().then(|| Seen::of(d)));
+                let Fetch::Ready(seen) = read else {
+                    f.mode_read(read, ctx);
+                    return;
+                };
+                let call = EngineCall::get("/api/session/busy");
+                f.ask.data(ctx, call, move |f, d, ctx| {
+                    if n != f.mode_reads {
+                        return;
+                    }
+                    let in_doubt = d.is_ok_and(|d| loop_owns(&d)) && f.confirmed != Some(seen.on);
+                    let read = if in_doubt {
+                        Fetch::Failed(LOOP_ANSWERED.into())
+                    } else {
+                        Fetch::Ready(seen)
+                    };
+                    f.mode_read(read, ctx);
+                });
             });
+    }
+
+    fn mode_read(&mut self, read: Fetch<Seen>, ctx: &AreaCtx<'_>) {
+        let shown = self.seen().on;
+        self.auto = read;
+        self.history.full_auto = self.seen().state;
+        if std::mem::take(&mut self.run_checked)
+            && let Some(seen) = self.auto.ready()
+        {
+            if seen.on == shown {
+                self.go = true;
+            } else {
+                warn(
+                    ctx,
+                    "The mode changed",
+                    "The form now shows the limits this goal runs with. Press Run loop again.",
+                );
+            }
+        }
     }
 
     /// What was read of full auto; off and not offered before.
@@ -758,6 +821,7 @@ impl Form {
             "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
         );
         let folded = !self.guided || self.step > 1;
+        self.history.mode_read = self.auto.ready().is_some();
         let mut run = self
             .history
             .ui(ui, &self.ask, ctx, folded, &mut self.closing);
@@ -1208,6 +1272,39 @@ impl Form {
         self.brief.ui(ui, &self.ask, ctx);
     }
 
+    /// What is said of a mode that is being read or could not be.
+    fn mode_line(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
+        let waits = self.run_checked || matches!(self.auto, Fetch::Loading);
+        let (words, ink) = match &self.auto {
+            _ if waits => ("Reading the mode\u{2026}".to_owned(), l.txt_3),
+            Fetch::Failed(why) if why == LOOP_ANSWERED => {
+                (format!("Couldn't read the mode: {why}"), l.red_txt)
+            }
+            Fetch::Failed(_) => ("Couldn't read the mode".to_owned(), l.red_txt),
+            _ => return,
+        };
+        // A read that hangs has no timeout of its own.
+        let late = ctx.time() - self.mode_read_at >= MODE_PATIENCE_S;
+        if waits && !late {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(MODE_PATIENCE_S));
+        }
+        let retry = ui
+            .horizontal(|ui| {
+                SMALL.line_label(ui, &words, ink);
+                (!waits || late) && ui.button("Retry").clicked()
+            })
+            .inner;
+        if retry {
+            if self.run_checked {
+                self.fetch_mode(ctx);
+            } else {
+                self.read_mode(ctx);
+            }
+        }
+    }
+
     /// The estimate, Back, Cancel, Save automation, Next and Run loop.
     fn actions(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Launch> {
         let l = look(ui.ctx());
@@ -1217,31 +1314,21 @@ impl Form {
         }
         let last = !self.guided || self.step == STEPS;
         let mut run = None;
-        let ready = self.auto.ready().is_some();
-        match &self.auto {
-            Fetch::Ready(_) => {}
-            Fetch::Loading => {
-                SMALL.line_label(ui, "Reading the mode\u{2026}", l.txt_3);
-            }
-            Fetch::Failed(_) => {
-                let retry = ui
-                    .horizontal(|ui| {
-                        SMALL.line_label(ui, "Couldn't read the mode", l.red_txt);
-                        ui.button("Retry").clicked()
-                    })
-                    .inner;
-                if retry {
-                    self.read_mode(ctx);
-                }
-            }
+        if std::mem::take(&mut self.go) {
+            run = self.press_run(ctx);
+            // A queued setting is sent on the next frame.
+            ui.ctx().request_repaint();
         }
+        let ready = self.auto.ready().is_some();
+        self.mode_line(ui, ctx);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if last && self.apply.is_none() {
                     let b = Button::new("Run loop").icon("bolt").kind(ButtonKind::Ok);
-                    if ui.add_enabled(ready, b).clicked() {
-                        run = self.press_run(ctx);
-                        // A queued setting is sent on the next frame.
+                    if ui.add_enabled(ready && !self.run_checked, b).clicked() {
+                        // The mode may have changed since the form read it.
+                        self.run_checked = true;
+                        self.fetch_mode(ctx);
                         ui.ctx().request_repaint();
                     }
                 }

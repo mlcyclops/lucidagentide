@@ -353,3 +353,7 @@ Differences from the Electron app:
 - Agent opens its two kinds on click and keyboard, not on hover.
 - Share shows the guest switch before a share only with "Let a guest drive this session" ticked, under Start,
   so that Start stays on screen.
+
+While a goal loop or schedule drives the chat (`switchBlocker`), a mode answer counts only if it equals
+the last confirmed one; else the badge, picker and goal form say it could not be read until the run ends.
+"Run loop" reads the mode again first. The Electron app does neither.

@@ -19,9 +19,10 @@ use lucid_ui_kit::type_scale::{ROW_TITLE, SMALL, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::{Value, json};
 
-use super::full_auto::{FullAutoState, NoteAnswer, ORG_OFF, Refocus, RiskNote};
+use super::ChatMode;
+use super::full_auto::{FullAutoState, NoteAnswer, ORG_OFF, Refocus, RiskNote, loop_owns};
 use super::picker::reply_data;
-use crate::areas::{AreaCtx, EngineCall, EngineError, ModeMark};
+use crate::areas::{AreaCtx, EngineCall, EngineError, ModeMark, ShellEvent};
 
 /// How much the agent may do without asking (`UiMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,21 +110,20 @@ enum Known {
     Failed,
     /// No engine took the question: nothing can run either.
     NoEngine,
-    /// A schedule runs in the chat: what the engine says now is the schedule's mode, not the chat's.
+    /// A loop or schedule drives the chat and the engine says another mode than the chat's last one: it may
+    /// be the loop's.
     Scheduled,
     Is(UiMode),
 }
 
-/// `switchBlocker` while a scheduled goal owns the chat.
-const SCHEDULE_RUNS: &str = "an automation is running";
 /// Why the picker shows no mode then.
-const SCHEDULE_HERE: &str = "Couldn't read the mode: a schedule is running";
+const SCHEDULE_HERE: &str = "Couldn't read the mode: a goal or schedule is running";
 
 #[derive(Debug)]
 enum Answer {
     /// The confirmed mode and full auto's state, or why there is none.
     Mode(Result<(UiMode, FullAutoState), EngineError>),
-    /// Whether a scheduled goal owns the chat.
+    /// Whether a loop or schedule owns the chat.
     Busy(bool),
 }
 
@@ -143,6 +143,8 @@ pub(super) struct ModeSwitch {
     known: Known,
     /// The last mode the engine confirmed as the chat's, until that engine is gone.
     last: Option<UiMode>,
+    /// A mode that differs from `last`, until the engine says that no loop answered it.
+    pending: Option<UiMode>,
     full: FullAutoState,
     /// The change on its way to the engine.
     asked: Option<UiMode>,
@@ -204,7 +206,7 @@ impl ModeSwitch {
             // What the engine that left said holds no more.
             if std::mem::take(&mut self.up) {
                 self.known = Known::Reading;
-                self.last = None;
+                self.confirm(ctx, None);
                 self.asked = None;
                 self.note = None;
                 self.sent += 1;
@@ -229,10 +231,20 @@ impl ModeSwitch {
     /// Another engine answers now: what the last one said holds no more.
     pub(super) fn replaced(&mut self, ctx: &AreaCtx<'_>) {
         self.known = Known::Reading;
-        self.last = None;
+        self.confirm(ctx, None);
         self.asked = None;
         self.note = None;
         self.read(ctx);
+    }
+
+    /// Keeps `mode` as the chat's and tells the goal form.
+    fn confirm(&mut self, ctx: &AreaCtx<'_>, mode: Option<UiMode>) {
+        let full = |m: Option<UiMode>| m.map(|m| m == UiMode::Auto);
+        if full(mode) != full(self.last) {
+            ctx.raise(ShellEvent::of(ChatMode(full(mode))));
+        }
+        self.last = mode;
+        self.pending = None;
     }
 
     fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
@@ -260,8 +272,7 @@ impl ModeSwitch {
             EngineCall::get("/api/session/busy"),
             Box::new(move |r| {
                 // An answer that does not come leaves the mode as read.
-                let runs = reply_data(r)
-                    .is_ok_and(|d| d.get("busy").and_then(Value::as_str) == Some(SCHEDULE_RUNS));
+                let runs = reply_data(r).is_ok_and(|d| loop_owns(&d));
                 push(&inbox, n, Answer::Busy(runs));
             }),
         );
@@ -276,18 +287,21 @@ impl ModeSwitch {
             }
             match answer {
                 Answer::Mode(mode) => self.land(ctx, mode),
+                // Nothing is in doubt when the answer was the chat's own mode.
                 Answer::Busy(true) => {
-                    self.known = Known::Scheduled;
-                    self.retry_at = Some(ctx.time() + RETRY_S);
-                }
-                // The run ended: what the chat is in is asked anew.
-                Answer::Busy(false) if self.known == Known::Scheduled => {
-                    self.known = Known::Reading;
-                    self.read(ctx);
+                    if self.pending.take().is_some() || self.known == Known::Scheduled {
+                        self.known = Known::Scheduled;
+                        self.retry_at = Some(ctx.time() + RETRY_S);
+                    }
                 }
                 Answer::Busy(false) => {
-                    if let Known::Is(mode) = self.known {
-                        self.last = Some(mode);
+                    if let Some(mode) = self.pending {
+                        self.known = Known::Is(mode);
+                        self.confirm(ctx, Some(mode));
+                    } else if self.known == Known::Scheduled {
+                        // The run ended: what the chat is in is asked anew.
+                        self.known = Known::Reading;
+                        self.read(ctx);
                     }
                 }
             }
@@ -296,9 +310,9 @@ impl ModeSwitch {
 
     fn land(&mut self, ctx: &AreaCtx<'_>, answer: Result<(UiMode, FullAutoState), EngineError>) {
         let asked = self.asked.take();
+        self.pending = None;
         let mode = if let Ok((mode, full)) = &answer {
             self.retries = 0;
-            self.known = Known::Is(*mode);
             self.full = *full;
             Some(*mode)
         } else {
@@ -314,16 +328,25 @@ impl ModeSwitch {
             None
         };
         let Some(asked) = asked else {
-            // A schedule that owns the chat answers with its own choice, Agent or full auto.
-            if matches!(mode, Some(UiMode::Agent | UiMode::Auto)) {
+            // A loop that owns the chat answers with its own choice, Agent or full auto.
+            if let Some(mode @ (UiMode::Agent | UiMode::Auto)) = mode {
+                if self.last == Some(mode) {
+                    self.known = Known::Is(mode);
+                } else {
+                    self.pending = Some(mode);
+                }
                 self.ask_busy(ctx);
-            } else {
-                self.last = mode.or(self.last);
+            } else if let Some(mode) = mode {
+                self.known = Known::Is(mode);
+                self.confirm(ctx, Some(mode));
             }
             return;
         };
-        self.last = mode.or(self.last);
+        if let Some(mode) = mode {
+            self.known = Known::Is(mode);
+        }
         if mode == Some(asked) {
+            self.confirm(ctx, mode);
             ctx.toast(
                 ToastOpts::new(format!("Mode: {}", asked.name()), asked.what()).timeout(2400.0),
             );
@@ -340,10 +363,9 @@ impl ModeSwitch {
             .tone(ToastTone::Warn)
             .timeout(6000.0),
         );
-        if mode.is_none() {
-            self.known = Known::Reading;
-            self.read(ctx);
-        }
+        // Read again, by the rule for a loop.
+        self.known = Known::Reading;
+        self.read(ctx);
     }
 
     fn ask(&mut self, ctx: &AreaCtx<'_>, m: UiMode) {
