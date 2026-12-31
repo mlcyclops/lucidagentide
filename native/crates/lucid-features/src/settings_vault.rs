@@ -85,6 +85,10 @@ impl Vault for SettingsVault {
     fn is_there(&self) -> bool {
         self.0.vault().status().state != VaultState::Unavailable
     }
+
+    fn opens(&self) -> bool {
+        self.0.vault().status().state == VaultState::Ok
+    }
 }
 
 impl DestinationSettings for Owner {

@@ -26,12 +26,23 @@ const KEYCHAIN_SERVICE: &str = "LUCID Engine Vault";
 const LIBSECRET_SERVICE: &str = "lucid-engine-vault";
 /// Long enough for a user to answer an unlock prompt, shorter than a lock's stale age.
 const TIMEOUT: Duration = Duration::from_secs(15);
+const TIMED_OUT: &str = "timed out";
 /// The same for a read that nobody waits for: the user may have to type a password first.
 const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a caller waits for such a read.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// Why there is no key while the store has not said whether it has one.
 pub(super) const NOT_ANSWERED: &str = "The keyring has not answered yet";
+/// Why a tool did not run.
+const NOT_INSTALLED: &str = "not installed";
+/// What `secret-tool` says in English where nothing on this machine keeps secrets: no session bus, or no program on it
+/// that offers the Secret Service. Any other failure may be a keyring that refuses.
+const NO_SERVICE: [&str; 4] = [
+    "Cannot autolaunch D-Bus",
+    "Cannot spawn a message bus",
+    "Could not connect: No such file or directory",
+    "org.freedesktop.secrets was not provided by any .service files",
+];
 /// More output than this is not an answer.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
@@ -70,7 +81,7 @@ impl VaultBackendKind {
 pub enum MasterMiss {
     /// There is no record: one may be created.
     Absent,
-    /// The key store cannot be reached.
+    /// This machine has no key store.
     Unavailable(String),
     /// A record may exist but was not read: never replace it.
     Unreadable(String),
@@ -98,6 +109,15 @@ impl MasterMiss {
                 Some(d).filter(|d| !d.is_empty()).map(|d| &**d)
             }
         }
+    }
+}
+
+/// Why `tool` gave no answer. Only a tool that is not there says that the machine has no key store.
+fn failed(tool: &str, why: &str) -> MasterMiss {
+    match why {
+        NOT_INSTALLED => MasterMiss::Unavailable(format!("{tool}: {why}")),
+        TIMED_OUT => MasterMiss::Unreadable(NOT_ANSWERED.to_owned()),
+        _ => MasterMiss::Unreadable(format!("{tool}: {why}")),
     }
 }
 
@@ -276,17 +296,22 @@ fn collect(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
 /// Runs a tool with `input` on its standard input. The error never holds the input or the output.
 fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result<Output, String> {
     if !program.is_absolute() {
-        return Err("not installed".to_owned());
+        return Err(NOT_INSTALLED.to_owned());
     }
     let deadline = Instant::now() + timeout;
     let mut child = Command::new(program)
         .args(args.iter().map(OsStr::new))
+        // `NO_SERVICE` is English.
+        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map(Reaped)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => NOT_INSTALLED.to_owned(),
+            _ => e.to_string(),
+        })?;
     if let Some(mut stdin) = child.0.stdin.take() {
         // Far smaller than a pipe holds, so this cannot block. A tool that does not read it is judged by
         // its exit code. Dropping the pipe ends the input.
@@ -298,7 +323,7 @@ fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result
     let status = loop {
         match child.0.try_wait().map_err(|e| e.to_string())? {
             Some(status) => break status,
-            None if left().is_zero() => return Err("timed out".to_owned()),
+            None if left().is_zero() => return Err(TIMED_OUT.to_owned()),
             None => thread::sleep(Duration::from_millis(5)),
         }
     };
@@ -311,7 +336,7 @@ fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result
             String::from_utf8_lossy(&raw)
                 .trim()
                 .chars()
-                .take(120)
+                .take(200)
                 .collect()
         },
     })
@@ -370,8 +395,8 @@ impl OsKeyStore for KeychainStore {
             &self.account,
             "-w",
         ];
-        let out = run(&self.program, &args, b"", self.timeout)
-            .map_err(|e| MasterMiss::Unavailable(format!("security: {e}")))?;
+        let out =
+            run(&self.program, &args, b"", self.timeout).map_err(|e| failed("security", &e))?;
         match out.code {
             Some(0) => decode_key(&out.stdout),
             // errSecItemNotFound
@@ -458,16 +483,21 @@ impl OsKeyStore for LibsecretStore {
     }
 
     fn read(&self) -> MasterRead {
-        let unavailable = |what: &str, e: String| MasterMiss::Unavailable(format!("{what}: {e}"));
         let out = self
             .run(&["lookup"], b"", self.timeout)
-            .map_err(|e| unavailable("secret-tool", e))?;
+            .map_err(|e| failed("secret-tool", &e))?;
         if out.code == Some(0) && has_text(&out.stdout) {
             return decode_key(&out.stdout);
         }
         if out.code != Some(1) || !out.stderr.is_empty() {
             let exited = format!("secret-tool exited {}", code_text(out.code));
-            return Err(MasterMiss::Unavailable(if out.stderr.is_empty() {
+            let none = NO_SERVICE.iter().any(|said| out.stderr.contains(said));
+            let miss = if none {
+                MasterMiss::Unavailable
+            } else {
+                MasterMiss::Unreadable
+            };
+            return Err(miss(if out.stderr.is_empty() {
                 exited
             } else {
                 format!("{exited}: {}", out.stderr)
@@ -477,10 +507,10 @@ impl OsKeyStore for LibsecretStore {
         // means "absent". `search --unlock` lists matching items, locked or not: none listed does.
         let found = self
             .run(&["search", "--unlock"], b"", self.timeout)
-            .map_err(|e| unavailable("secret-tool search", e))?;
+            .map_err(|e| failed("secret-tool search", &e))?;
         if found.code != Some(0) {
             let why = format!("exited {}: {}", code_text(found.code), found.stderr);
-            return Err(unavailable("secret-tool search", why));
+            return Err(failed("secret-tool search", &why));
         }
         if !has_text(&found.stdout) {
             return Err(MasterMiss::Absent);
