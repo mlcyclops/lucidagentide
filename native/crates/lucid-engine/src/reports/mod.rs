@@ -22,6 +22,8 @@ mod brief;
 mod eval;
 mod repos;
 
+pub(crate) use repos::saved_names;
+
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt;

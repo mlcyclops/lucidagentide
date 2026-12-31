@@ -16,6 +16,7 @@ use lucid_policy::incident_store::engine_data_root;
 use lucid_settings::FileError;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
+use lucid_vault::env_name_policy::provider_config_envs;
 use lucid_workspace::agent_folder::real_path;
 use serde_json::Value;
 
@@ -100,6 +101,19 @@ impl Workspace {
         } else {
             self.folder.clone()
         })
+    }
+
+    /// `liveProviderNames()` with `saved`, the names of the vault's keys: also what Settings > Providers configures and
+    /// the keys the settings file holds itself. Blocks.
+    ///
+    /// # Errors
+    /// When the settings cannot be read.
+    pub(crate) fn provider_names(&self, mut saved: Vec<String>) -> Result<Vec<String>, FileError> {
+        saved.extend(provider_config_envs().into_iter().map(str::to_owned));
+        if let Some(Value::Object(keys)) = self.load()?.values.get("keys") {
+            saved.extend(keys.keys().cloned());
+        }
+        Ok(saved)
     }
 
     /// The workspace the settings name, when it exists.

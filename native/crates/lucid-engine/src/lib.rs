@@ -12,7 +12,8 @@
 //! port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
 //! the group `reports`, and [`compare`] runs a group beside its owner before it changes hands. A group whose answers
-//! need nothing the front door holds is a [`local::Local`]: [`boards`] is the group `fleet-boards`.
+//! need nothing the front door holds is a [`local::Local`]: [`boards`] is the group `fleet-boards`,
+//! [`folders`] the group `folders` and [`goals`] the group `goal-reads`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -30,6 +31,8 @@ pub mod boards;
 pub mod bundled;
 pub mod compare;
 pub mod engine;
+pub mod folders;
+pub mod goals;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;

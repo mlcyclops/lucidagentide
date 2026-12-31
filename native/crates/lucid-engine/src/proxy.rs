@@ -298,8 +298,11 @@ impl FrontDoor {
             door.once_up(move || skills.engine_is_up());
         }
         if let Some(reports) = door.reports.clone() {
-            reports.ask_with(door.ask_engine());
+            reports.ask_with(door.ask_engine(reports.ui_token()));
             door.once_up(move || reports.engine_is_up());
+        }
+        for asker in door.locals.iter().filter_map(|local| local.asker()) {
+            asker.fill(door.ask_engine(&door.ui_token));
         }
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
@@ -343,17 +346,13 @@ impl FrontDoor {
         });
     }
 
-    /// The way in which the group `reports` asks the engine: as the app does, with the UI token the group asks for,
+    /// The way in which a group asks the engine: as the app does, with `token`, the UI token the group asks for,
     /// and marked as a request of this program, so that a route the table lends is answered.
-    fn ask_engine(&self) -> reports::AskEngine {
+    fn ask_engine(&self, token: &str) -> reports::AskEngine {
         let way = self.way();
         let host = format!("127.0.0.1:{}", self.public_port);
         let internal = self.internal.clone();
-        let token: Arc<str> = self
-            .reports
-            .as_ref()
-            .map_or("", |reports| reports.ui_token())
-            .into();
+        let token: Arc<str> = token.into();
         Box::new(move |method, path, body| {
             let way = way.clone();
             let not_sent = |e: String| Refusal::Unreachable(e);

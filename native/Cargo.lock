@@ -3197,6 +3197,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "libc",
+ "lucid-attach",
  "lucid-base",
  "lucid-cli",
  "lucid-features",

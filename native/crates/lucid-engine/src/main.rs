@@ -40,6 +40,8 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::folders::Folders;
+use lucid_engine::goals::GoalReads;
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::local::Local;
@@ -393,7 +395,21 @@ fn reports_group(
 /// The groups that answer on their own, for the engine installed in `folder`.
 fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
-    vec![Arc::new(FleetBoards::new(&group.home, folder, data_root))]
+    let env: HashMap<String, String> = group
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let settings = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    vec![
+        Arc::new(FleetBoards::new(&group.home, folder, data_root)),
+        Arc::new(Folders::new(
+            group.home.clone(),
+            folder,
+            PolicySources::from_process(),
+        )),
+        Arc::new(GoalReads::new(&group.home, folder, settings, env)),
+    ]
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so

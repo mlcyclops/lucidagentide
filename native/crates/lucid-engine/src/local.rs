@@ -6,10 +6,65 @@
 //! block. A group registers itself with `FrontDoor::with_locals`.
 
 use std::fmt;
+use std::sync::OnceLock;
+use std::time::Duration;
 
-use hyper::StatusCode;
 use hyper::body::Bytes;
+use hyper::{Method, StatusCode};
 use serde_json::Value;
+use tokio::runtime::Handle;
+use tokio::time::timeout;
+
+use crate::reports::{AskEngine, saved_names};
+
+/// How long a group waits for an answer of the TypeScript engine.
+const ASK_WAIT: Duration = Duration::from_secs(10);
+
+/// How a group asks the TypeScript engine, as the app does. The front door that serves the group fills it.
+#[derive(Default)]
+pub struct Asker(OnceLock<AskEngine>);
+
+impl fmt::Debug for Asker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Asker").finish_non_exhaustive()
+    }
+}
+
+impl Asker {
+    pub(crate) fn fill(&self, ask: AskEngine) {
+        let _ = self.0.set(ask);
+    }
+
+    /// The status and body of `GET path`, `None` when the engine does not answer in time. Blocks, so it is only for
+    /// the thread of [`Local::answer`].
+    pub(crate) fn get(&self, path: &'static str) -> Option<(StatusCode, Bytes)> {
+        let asked = (self.0.get()?)(Method::GET, path, Bytes::new());
+        Handle::current()
+            .block_on(async { timeout(ASK_WAIT, asked).await })
+            .ok()?
+            .ok()
+    }
+
+    /// The names of the keys the user saved in the vault, which only the engine that owns the settings reads, or why
+    /// there are none to go by. Blocks.
+    pub(crate) fn saved_key_names(&self) -> Result<Vec<String>, String> {
+        let (status, body) = self
+            .get("/api/vault/list")
+            .ok_or("the engine did not name the saved keys")?;
+        saved_names(status, &body)
+    }
+}
+
+/// A number as `JSON.stringify` writes it: a whole one without a fraction, and what is not finite as `null`.
+#[must_use]
+#[expect(clippy::cast_possible_truncation, reason = "a whole number in range")]
+pub fn number(x: f64) -> Value {
+    if x.fract() == 0.0 && x.abs() < 9e15 {
+        Value::from(x as i64)
+    } else {
+        Value::from(x)
+    }
+}
 
 /// What a request asks of a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +157,11 @@ pub trait Local: Send + Sync + fmt::Debug {
     /// repairs them is down, such a request is refused.
     fn needs_workspace(&self) -> bool {
         false
+    }
+
+    /// Where the group asks the TypeScript engine, for one that does.
+    fn asker(&self) -> Option<&Asker> {
+        None
     }
 
     /// The answer. Blocks.
