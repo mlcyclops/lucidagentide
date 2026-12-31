@@ -61,7 +61,7 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { dangerModeAllowed, managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, parseOmpShellPath, prepareOmpDaemon, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, pinnedShell, prepareOmpDaemon, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import { START_ENV } from "../harness/omp/loaded_marks.ts";
 import { SessionStart } from "./session_start.ts";
 import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
@@ -437,9 +437,7 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
   // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
-  let shellPath: string | null = null;
-  try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
-  const g = appContainerRuntimeGrants({ repoRoot: roots.repoRoot, home: homedir(), bunBin: roots.bunBin, ompBin, shellPath, gitRoot: discoverGitRoot(process.env) });
+  const g = appContainerRuntimeGrants({ repoRoot: roots.repoRoot, home: homedir(), bunBin: roots.bunBin, ompBin, shellPath: pinnedShell(homedir(), workspace), gitRoot: discoverGitRoot(process.env) });
   // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
   // uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
   const policy = managedPolicyFolderPlan();

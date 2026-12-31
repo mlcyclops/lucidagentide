@@ -98,7 +98,7 @@ pub fn resolve(cwd: &str, parts: &[&str]) -> String {
 }
 
 /// [`resolve`] by the rules of `platform`.
-fn resolve_for(platform: &str, cwd: &str, parts: &[&str]) -> String {
+pub(crate) fn resolve_for(platform: &str, cwd: &str, parts: &[&str]) -> String {
     if platform == "win32" {
         resolve_win32(cwd, parts)
     } else {
@@ -136,7 +136,7 @@ fn resolve_posix(cwd: &str, parts: &[&str]) -> String {
 
 /// A Windows path's device (`C:` or `\\server\share`, "" for none), whether it starts at a root, and
 /// what follows the device.
-fn split_win32(path: &str) -> (&str, bool, &str) {
+pub(crate) fn split_win32(path: &str) -> (&str, bool, &str) {
     let sep = |c: char| c == '/' || c == '\\';
     let bytes = path.as_bytes();
     if let Some(named) = path.strip_prefix(sep).and_then(|p| p.strip_prefix(sep)) {
@@ -196,7 +196,7 @@ fn resolve_win32(cwd: &str, parts: &[&str]) -> String {
 }
 
 /// Node's `path.isAbsolute` of `platform`.
-fn is_absolute(platform: &str, path: &str) -> bool {
+pub(crate) fn is_absolute(platform: &str, path: &str) -> bool {
     match path.as_bytes() {
         [b'/', ..] => true,
         [b'\\', ..] => platform == "win32",
@@ -226,7 +226,7 @@ pub(crate) fn plain(path: String) -> String {
 }
 
 /// The absolute `path` with its links followed, as far as it is there; the rest stays as named.
-fn real_path(path: &str) -> String {
+pub(crate) fn real_path(path: &str) -> String {
     for there in Path::new(path).ancestors() {
         if let Ok(real) = fs::canonicalize(there) {
             let rest = path[there.as_os_str().len()..].trim_start_matches(std::path::is_separator);

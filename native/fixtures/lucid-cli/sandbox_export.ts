@@ -4,10 +4,11 @@
 // What sandbox.json holds, built from the TypeScript sandbox (harness/runs/sandbox_exec.ts): the bwrap and Seatbelt
 // plans for fixed inputs, the cases of the differential test, the plans for a folder layout with links, the starts
 // over home folders that are on disk (the engine folder, ADR-R014), the decisions for homes with env files and links,
-// the disclosure lines, the refusals and the proxy variables. export.ts writes it; sandbox_export.test.ts checks
+// the disclosure lines, the refusals, the proxy variables and the Windows containers. export.ts writes it; sandbox_export.test.ts checks
 // that the file is what this builds today.
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { windowsGolden } from "./sandbox_windows_export.ts";
 
 const here = import.meta.dir;
 
@@ -241,5 +242,5 @@ async function build(): Promise<string> {
   // One case of `decisions`, of `linked`, of `covered` and of `files` per line.
   const lines = (name: string, items: unknown[]) => ` "${name}": [\n${items.map((d) => JSON.stringify(d)).join(",\n")}\n ]`;
   const rest = JSON.stringify({ plans, disclosure, refusals, proxyEnv: sb.proxyChildEnv("http://127.0.0.1:8888") }, null, 1);
-  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)},\n${lines("covered", covered)},\n${lines("files", files)}\n}\n`;
+  return `${rest.slice(0, -2)},\n${lines("decisions", decisions)},\n${lines("linked", linked)},\n${lines("covered", covered)},\n${lines("files", files)},\n "windows": {\n${Object.entries(windowsGolden()).map(([name, v]) => `  "${name}": ${JSON.stringify(v)}`).join(",\n")}\n }\n}\n`;
 }

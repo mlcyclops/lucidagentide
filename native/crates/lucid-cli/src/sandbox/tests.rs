@@ -62,6 +62,7 @@ fn ctx() -> SandboxCtx {
         engine_files: None,
         daemons: Daemons::default(),
         daemon_dir: None,
+        windows: super::win_grants::WindowsGrants::default(),
     }
 }
 
@@ -138,6 +139,8 @@ fn noop() -> BackendResolution {
     Ok(Resolved {
         backend: Backend::Noop,
         disclosed: true,
+        required: false,
+        fallback: Vec::new(),
     })
 }
 
@@ -149,6 +152,8 @@ fn bwrap_backend() -> BackendResolution {
     Ok(Resolved {
         backend: Backend::Bwrap(BWRAP_BIN.to_owned()),
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     })
 }
 
@@ -160,6 +165,8 @@ fn contained(backend: Backend) -> BackendResolution {
     Ok(Resolved {
         backend,
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     })
 }
 
@@ -247,12 +254,8 @@ fn the_sandbox_program_is_probed_and_started_by_the_absolute_path_the_lookup_gav
     ];
     for answer in answers {
         probed.borrow_mut().clear();
-        for (platform, require_isolation) in [
-            ("linux", false),
-            ("linux", true),
-            ("darwin", false),
-            ("win32", false),
-        ] {
+        for (platform, require_isolation) in [("linux", false), ("linux", true), ("darwin", false)]
+        {
             let opts = ResolveOpts {
                 platform,
                 require_isolation,
@@ -921,13 +924,9 @@ fn darwin_resolves_seatbelt_and_discloses_when_it_is_missing_or_cannot_apply_a_p
 }
 
 #[test]
-fn windows_discloses_the_passthrough_without_a_helper_and_refuses_with_one() {
-    let r = resolve("win32", false, &no, &yes).expect("a backend");
+fn windows_takes_no_helper_from_path() {
+    let r = resolve("win32", false, &yes, &yes).expect("a backend");
     assert_eq!((r.backend, r.disclosed), (Backend::Noop, true));
-    for required in [false, true] {
-        let reason = resolve("win32", required, &yes, &yes).expect_err("a refusal");
-        assert!(reason.contains("lucid-appcontainer"), "{reason}");
-    }
 }
 
 #[test]
@@ -937,7 +936,7 @@ fn required_isolation_with_no_isolating_backend_refuses_on_every_platform() {
     let mac = resolve("darwin", true, &no, &no).expect_err("a refusal");
     assert!(mac.contains("Seatbelt"), "{mac}");
     let win = resolve("win32", true, &no, &no).expect_err("a refusal");
-    assert!(win.contains("cannot start a Windows sandbox"), "{win}");
+    assert!(win.contains("lucid-appcontainer"), "{win}");
 }
 
 #[test]
@@ -1481,6 +1480,7 @@ fn a_folder_a_daemon_is_told_to_use_is_covered_by_the_plan_or_the_start_is_refus
                     home: home.clone(),
                     daemons: Daemons::find(&env, &home),
                     daemon_dir: Some(format!("{run}/contained/1-a")),
+                    windows: super::win_grants::WindowsGrants::default(),
                     proxy: Some(proxy(None)),
                     ..ctx()
                 };
@@ -1585,6 +1585,7 @@ fn seatbelt_hides_omps_daemon_folders_and_allows_the_sessions_own() {
     let dir = "/nonexistent/u/.omp/run/contained/7-ab";
     let with = SandboxCtx {
         daemon_dir: Some(dir.to_owned()),
+        windows: super::win_grants::WindowsGrants::default(),
         ..without
     };
     let own = [
@@ -1738,6 +1739,8 @@ fn a_profile_without_network_is_refused_on_the_passthrough_and_cut_off_in_a_sand
     let seatbelt = Ok(Resolved {
         backend: Backend::Seatbelt(SEATBELT_BIN.to_owned()),
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     });
     let d = wrap_for_profile(&argv(), CONTAINER_LOCAL, &ctx(), &seatbelt);
     let SandboxDecision::Spawn { plan, isolated, .. } = d else {
@@ -1859,6 +1862,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
             engine_files: None,
             daemons: Daemons::find(&env_of(case), &text(&c["home"])),
             daemon_dir: c.get("daemonDir").map(text),
+            windows: super::win_grants::WindowsGrants::default(),
         };
         let caps = ProfileCaps {
             can_write: case["caps"]["canWrite"] == true,
@@ -1883,12 +1887,7 @@ fn the_bwrap_arguments_and_the_seatbelt_profile_equal_the_typescripts_for_fixed_
 fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let golden = golden();
     for (platform, line) in golden["disclosure"].as_object().expect("disclosure") {
-        if platform == "win32" {
-            let ours = sandbox_disclosure(platform);
-            assert!(ours.contains("the session is not contained"), "{ours}");
-        } else {
-            assert_eq!(sandbox_disclosure(platform), text(line));
-        }
+        assert_eq!(sandbox_disclosure(platform), text(line));
     }
     let refused = |caps| match wrap_for_profile(&argv(), caps, &ctx(), &noop()) {
         SandboxDecision::Refuse { reason } => reason,
@@ -1955,10 +1954,13 @@ fn an_engines_token_file_does_not_refuse_the_passthrough_start() {
         engine_files: None,
         daemons: Daemons::find(&Env::new(), "C:\\Users\\u"),
         daemon_dir: None,
+        windows: super::win_grants::WindowsGrants::default(),
     };
     let noop = Ok(Resolved {
         backend: Backend::Noop,
         disclosed: true,
+        required: false,
+        fallback: Vec::new(),
     });
     let argv = ["C:\\bun.exe".to_owned()];
     let decided = wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, &noop);
