@@ -129,11 +129,17 @@ fn each_kind_of_session_names_its_parts_and_settings() {
          vault_redact_extension!"
     );
     let with = |more: &[&str]| -> Vec<String> {
-        let names = ["acp_config.yml"].iter().chain(&OVERLAYS).chain(more);
+        let fixed = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
+        let names = fixed.iter().chain(&OVERLAYS).chain(more);
         names.map(ToString::to_string).collect()
     };
     assert_eq!(config, with(&["bash-rules.json", "native_session.yml"]));
     assert_eq!(last, "--append-system-prompt=--help is no option here");
+    let args = launch.check().expect("complete").spawn().args.clone();
+    let asks = args
+        .windows(2)
+        .any(|a| a == ["--approval-mode", "always-ask"]);
+    assert!(asks, "every tool that writes or runs asks: {args:?}");
 
     launch.models = managed();
     let last_ones = [
@@ -181,6 +187,8 @@ fn a_chat_starts_only_with_every_part_it_needs() {
         "native_session.yml",
         "native_managed_models.yml",
         "acp_config.yml",
+        "cache_config.yml",
+        "browser_approval.yml",
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",

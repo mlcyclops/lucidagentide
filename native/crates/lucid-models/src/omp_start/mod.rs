@@ -165,6 +165,8 @@ const CHAT: [Part; 26] = [
     ("vault_redact_extension", true),
 ];
 const CODE_GRAPH: &str = "codegraph_extension";
+/// LUCID's settings files that are the same for every session, in the order of `ompConfigs()`.
+const STATIC: [&str; 3] = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
 const SHORT_ANSWER: [Part; 5] = [
     ("security_extension", true),
     ("refuse_tools_extension", true),
@@ -505,6 +507,8 @@ impl Launch {
         match &self.session {
             // One argument each: no text becomes an option of its own.
             Session::Chat { instructions, .. } => {
+                // omp's own default runs every tool unasked (`ASK_ALL_ARGS` of `desktop/tool_approval.ts`).
+                args.extend(["--approval-mode".into(), "always-ask".into()]);
                 args.push(format!("--append-system-prompt={instructions}"));
             }
             Session::ShortAnswer => args.push("--tools=".into()),
@@ -558,7 +562,7 @@ impl Launch {
             &o.skills,
         ];
         self.base.outside_omp(written.map(PathBuf::as_path))?;
-        let mut files = vec![parts.join("acp_config.yml")];
+        let mut files = STATIC.map(|name| parts.join(name)).to_vec();
         files.extend(written.map(Clone::clone));
         if let Models::Managed(_) = self.models {
             files.push(parts.join("native_managed_models.yml"));
