@@ -65,7 +65,7 @@ use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_policy::managed_config::PolicySources;
-use lucid_session::agent_turn::{Command, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Verdict};
 use lucid_session::turn_life::{Clocks, Files};
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
@@ -552,7 +552,9 @@ impl Judge for NothingAllowed {
         }
     }
 
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Err("this engine keeps no answers yet".to_owned())
+    }
 
     fn record(&self, _: &Decision) {}
 }

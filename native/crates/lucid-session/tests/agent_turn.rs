@@ -76,14 +76,15 @@ impl Judge for Rule {
                 .map_or(0, |r| u8::try_from(r).expect("a rank")),
         })
     }
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        if meaning == Meaning::Everything {
-            self.kept.lock().expect("kept").insert("everything".into());
-            return;
-        }
-        assert_eq!(meaning, Meaning::Program, "nothing else is kept here");
-        let program = command.program.clone().expect("a program");
-        self.kept.lock().expect("kept").insert(program);
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        let program = question.command.as_ref().and_then(|c| c.program.clone());
+        let kept = match meaning {
+            Meaning::Everything => "everything".to_owned(),
+            Meaning::Program => program.ok_or("no program")?,
+            _ => return Err("nothing else is kept here".to_owned()),
+        };
+        self.kept.lock().expect("kept").insert(kept);
+        Ok(())
     }
     fn record(&self, decision: &Decision) {
         self.log.lock().expect("log").push(decision.clone());
@@ -273,11 +274,9 @@ fn as_the_original(question: &Question, number: usize) -> Value {
     let mut out = TurnEvent::Question(Box::new(question.clone())).to_json();
     out.as_object_mut().expect("an object").remove("asks");
     out["id"] = json!(format!("perm_{number}"));
-    (out["tool"], out["detail"]) = if question.command.is_some() {
-        (json!("exec"), json!(line(question)))
-    } else {
-        (json!(question.kind), json!(question.said[0].whole()))
-    };
+    if question.command.is_none() {
+        (out["tool"], out["detail"]) = (json!(question.kind), json!(question.said[0].whole()));
+    }
     out
 }
 
@@ -1446,7 +1445,9 @@ impl Judge for Fixed {
         self.1.lock().expect("log").push(format!("{request:?}"));
         self.0.clone()
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Err("the disk is full".to_owned())
+    }
     fn record(&self, decision: &Decision) {
         let line = format!("{} {:?}", decision.allowed, decision.how);
         self.1.lock().expect("log").push(line);
@@ -1590,8 +1591,12 @@ impl Policy for Open {
     fn context(&self, _: &str) -> lucid_policy::network_whitelist::WhitelistContext {
         lucid_policy::network_whitelist::WhitelistContext::default()
     }
-    fn keep_program(&self, _: &str) {}
-    fn keep_everything(&self) {}
+    fn keep_program(&self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn keep_everything(&self) -> std::io::Result<()> {
+        Ok(())
+    }
     fn record(&self, decision: &Decision) {
         self.0.lock().expect("log").push(decision.clone());
     }
@@ -1643,8 +1648,7 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
         let answer = match seen.len() {
             0 => "exec:allow-turn",
             1 | 2 => "exec:allow-once",
-            3 => "allow_once",
-            _ => "Deny",
+            _ => "egress:deny",
         };
         seen.push((about, choices.join(" ")));
         assert!(bench.turns.answer(&question.id, Some(answer)), "{answer}");
@@ -1664,9 +1668,8 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
             (about("ls -la"), always.to_owned()),
             (
                 about("https://other.example/notes.txt"),
-                "allow_once reject_once".to_owned()
+                "egress:allow-once egress:allow-site egress:danger egress:deny".to_owned()
             ),
-            (None, "Approve Deny".to_owned()),
         ]
     );
     let person = |id: &str| Decided::Person(id.into());
@@ -1680,11 +1683,10 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
     assert_eq!(how[3], (true, person("exec:allow-once")));
     assert_eq!(how[4], (true, person("exec:allow-once")));
     assert!(matches!(how[5], (true, Decided::Rule(_))), "a file is read");
-    assert_eq!(how[6], (true, person("allow_once")));
-    assert_eq!(how[7], (false, person("Deny")));
-    let once = selected("allow_once");
-    let mut replies = vec![once; 7];
-    replies.push(json!({ "action": "decline" }));
+    assert_eq!(how[6], (false, person("egress:deny")));
+    assert!(matches!(how[7], (true, Decided::Rule(_))), "by the mode");
+    let mut replies = vec![selected("allow_once"); 6];
+    replies.extend([selected("reject_once"), accepted("Approve")]);
     assert_eq!(bench.replies(), replies);
 }
 
@@ -1709,4 +1711,156 @@ fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over
     });
     assert_eq!(bench.how(), [(false, Decided::NoAnswer)]);
     assert!(waited < Duration::from_millis(5700), "{waited:?}");
+}
+
+fn a_site() -> Site {
+    Site {
+        address: "https://a.example/x".into(),
+        local_file: false,
+        remember: None,
+    }
+}
+
+#[test]
+fn an_answer_for_good_that_cannot_be_saved_is_a_no() {
+    let steps = json!({ "Q": [command("c1", "make"), { "chunk": "end" }] });
+    let one = Command {
+        program: Some("make".into()),
+        reason: "it writes".into(),
+        always_ask: false,
+        programs: vec!["make".into()],
+        reach: 1,
+    };
+    let site = Verdict::AskSite {
+        site: a_site(),
+        confirm: false,
+    };
+    for (verdict, choice) in [
+        (Verdict::AskCommand(one.clone()), "exec:allow-program"),
+        (Verdict::AskCommand(one), "exec:danger"),
+        (site.clone(), "egress:allow-site"),
+        (site, "egress:danger"),
+    ] {
+        let (bench, log) = with_judge(&steps, verdict);
+        let mut said = Vec::new();
+        bench.run("Q", |event| {
+            if let Some(question) = asked(event) {
+                assert!(bench.turns.answer(&question.id, Some(choice)), "{choice}");
+            }
+            said.push(event.to_json()["type"].clone());
+        });
+        assert_eq!(bench.replies(), [selected("reject_once")], "{choice}");
+        assert_eq!(said, ["permission", "note", "token", "done"], "{choice}");
+        let how = log.lock().expect("log").pop();
+        assert_eq!(how.as_deref(), Some("false NotSaved(\"the disk is full\")"));
+    }
+}
+
+#[test]
+fn a_site_that_is_allowed_does_not_allow_the_rest_of_the_call() {
+    let verdict = Verdict::AskSite {
+        site: a_site(),
+        confirm: true,
+    };
+    let once = "egress:allow-once";
+    for (answers, reply) in [
+        (vec![once, "allow_once"], "allow_once"),
+        (vec![once, "reject_once"], "reject_once"),
+        (vec!["egress:deny"], "reject_once"),
+    ] {
+        let (bench, _) = with_judge(&json!({ "Q": [command("c1", "x")] }), verdict.clone());
+        let (mut left, mut ids) = (answers.iter(), Vec::new());
+        bench.run("Q", |event| {
+            let Some(question) = asked(event) else { return };
+            assert_eq!(question.site.is_some(), ids.is_empty());
+            assert!(!ids.contains(&question.id), "a new question");
+            assert!(bench.turns.answer(&question.id, left.next().copied()));
+            // An answer that comes twice says nothing about the next question.
+            assert!(!bench.turns.answer(&question.id, Some(once)));
+            ids.push(question.id.clone());
+        });
+        assert_eq!(bench.replies(), [selected(reply)], "{answers:?}");
+    }
+}
+
+#[test]
+fn a_plan_starts_when_a_person_says_so() {
+    let plan = json!({ "form": "Approve plan \"A\"?\n1. do it", "options": ["Approve and execute", "Refine plan"] });
+    let bench = Bench::plain(&json!({ "Q": [plan, plan, plan] }));
+    let mut answers = [Some("allow"), Some("reject"), None].into_iter();
+    bench.run("Q", |event| {
+        let Some(question) = asked(event) else { return };
+        let mut shown = event.to_json();
+        shown["asks"].take();
+        assert_eq!(
+            shown,
+            json!({
+                "type": "permission", "id": question.id, "tool": "plan", "asks": null,
+                "detail": "Approve plan \"A\"?\n1. do it",
+                "options": [
+                    { "optionId": "allow", "name": "Approve and start", "kind": "allow_once" },
+                    { "optionId": "reject", "name": "Keep planning", "kind": "reject_once" },
+                ],
+            })
+        );
+        assert!(
+            !bench
+                .turns
+                .answer(&question.id, Some("Approve and execute"))
+        );
+        assert!(
+            bench
+                .turns
+                .answer(&question.id, answers.next().expect("one"))
+        );
+    });
+    let declined = json!({ "action": "decline" });
+    let started = accepted("Approve and execute");
+    assert_eq!(bench.replies(), [started, declined.clone(), declined]);
+}
+
+#[test]
+fn a_call_omp_does_not_ask_about_is_decided_in_the_turn_that_runs() {
+    let bench = Bench::plain(&json!({ "Q": [{ "chunk": "on" }, { "until": "never" }] }));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let decide = |session: &str, id: &'static str, line: &str| {
+        let heard = Arc::clone(&heard);
+        let call = json!({ "command": line });
+        bench
+            .turns
+            .decide(session, id, ("bash", &call), move |allowed| {
+                heard.lock().expect("heard").push((id, allowed));
+            });
+    };
+    decide("s1", "no turn runs", "make");
+    let mut questions = 0;
+    bench.run("Q", |event| {
+        if matches!(event, TurnEvent::Token(_)) {
+            decide("another", "another session", "make");
+            for id in ["yes", "no", "given up", "stopped"] {
+                decide("s1", id, "make");
+            }
+        }
+        let Some(question) = asked(event) else { return };
+        questions += 1;
+        match questions {
+            1 => assert!(bench.turns.answer(&question.id, Some("exec:allow-once"))),
+            2 => assert!(bench.turns.answer(&question.id, Some("exec:deny"))),
+            3 => bench.turns.take_back("given up"),
+            _ => assert!(bench.turns.stop()),
+        }
+    });
+    let heard = heard.lock().expect("heard");
+    let refused = |id| (id, false);
+    assert_eq!(
+        *heard,
+        [
+            refused("no turn runs"),
+            refused("another session"),
+            ("yes", true),
+            refused("no"),
+            refused("given up"),
+            refused("stopped"),
+        ]
+    );
 }

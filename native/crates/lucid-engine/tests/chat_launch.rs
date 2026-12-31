@@ -35,7 +35,7 @@ use lucid_engine::workspace::Workspace;
 use lucid_models::acp::Handlers;
 use lucid_models::omp_start::Ready;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
-use lucid_session::agent_turn::{Command, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Verdict};
 use lucid_session::turn_life::{Ask, Chat, Clocks, Files, Next, Sent, to_json};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::fips_crypto::FipsCrypto;
@@ -315,7 +315,9 @@ impl Judge for AskAll {
     fn judge(&self, _: Request<'_>) -> Verdict {
         Verdict::Ask
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 

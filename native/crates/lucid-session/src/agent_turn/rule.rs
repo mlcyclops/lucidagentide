@@ -13,27 +13,31 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
+use std::io;
 
 use lucid_policy::egress_policy::{
-    EgressStore, EgressVerdict, decide_egress, default_egress_path, is_local_file_target,
-    load_egress,
+    EgressChoice, EgressDecision, EgressStore, EgressVerdict, decide_egress, default_egress_path,
+    full_auto_egress, is_local_file_target, load_egress, record_egress,
 };
 use lucid_policy::exec_policy::{
     ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, default_exec_path,
-    exec_store, exec_verdict, load_exec, managed_denied, save_exec,
+    exec_store, exec_verdict, managed_denied, update_exec,
 };
 use lucid_policy::json::Value as Rated;
-use lucid_policy::lockdown_route::lockdown_egress_exempt;
-use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy, RiskTier, managed_config};
+use lucid_policy::lockdown_route::{http_host, lockdown_egress_exempt};
+use lucid_policy::managed_config::{
+    DangerKind, ManagedConfig, ManagedEgressPolicy, RiskTier, managed_config,
+};
 use lucid_policy::network_whitelist::{
     EgressPosture, WhitelistContext, WhitelistStore, default_whitelist_path, empty_store,
     load_whitelist,
 };
 use serde_json::Value;
 
+use super::browser::{self, Browser};
 use super::places::{self, Address};
-use super::{Command, Decision, Judge, Meaning, Request, Verdict};
+use super::question::Question;
+use super::{Command, Decision, Folder, Judge, Meaning, Request, Site, Verdict};
 
 /// The network rules as they stand.
 #[derive(Debug, Clone)]
@@ -75,18 +79,18 @@ impl Network {
 }
 
 /// Change the user's standing answers about commands. What the organization limits is not written.
-fn keep(change: impl FnOnce(&mut ExecStore)) {
-    static ONE_WRITER: Mutex<()> = Mutex::new(());
-    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(path) = default_exec_path() {
-        let mut store = load_exec(&path);
+fn keep(change: impl FnOnce(&mut ExecStore)) -> io::Result<()> {
+    let path = default_exec_path()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
+    update_exec(&path, |store| {
+        let mut store = store.clone();
         change(&mut store);
-        save_exec(&path, &store);
-    }
+        store
+    })
 }
 
-/// What the rules read and where they keep things. Called on the thread that reads omp: every
-/// method returns at once.
+/// What the rules read and where they keep things. What decides is called on the thread that reads
+/// omp and returns at once; what keeps an answer may wait for a file.
 ///
 /// The rules themselves are those of `lucid-policy`: the policy in force and the user's files, read
 /// at every question, so a change counts from the next one on. The app says what only it knows
@@ -104,6 +108,25 @@ pub trait Policy: Send + Sync {
     /// Record a decision.
     fn record(&self, decision: &Decision);
 
+    /// Whether the agent asks about nothing in `session`, as far as the organization leaves that open for `kind`.
+    fn full_auto(&self, _session: &str, _kind: DangerKind) -> bool {
+        false
+    }
+    /// Whether this machine can give the agent a folder for good.
+    ///
+    /// # Errors
+    /// It cannot, for this reason. Nobody is asked then.
+    fn can_grant_folders(&self) -> Result<(), String> {
+        Err("a folder can be granted for good only on Windows".to_owned())
+    }
+    /// A person granted `folder`.
+    ///
+    /// # Errors
+    /// It is not granted, for this reason.
+    fn grant_folder(&self, _folder: &Folder) -> Result<(), String> {
+        self.can_grant_folders()
+    }
+
     /// The command rules, with the organization's limits applied.
     fn commands(&self) -> ExecStore {
         exec_store()
@@ -113,17 +136,52 @@ pub trait Policy: Send + Sync {
         Network::in_force()
     }
     /// A person allowed this program for good.
-    fn keep_program(&self, program: &str) {
+    ///
+    /// # Errors
+    /// It was not saved.
+    fn keep_program(&self, program: &str) -> io::Result<()> {
         keep(|store| {
             if !store.allow_programs.iter().any(|p| p == program) {
                 store.allow_programs.push(program.to_owned());
             }
-        });
+        })
     }
     /// A person allowed every command for good.
-    fn keep_everything(&self) {
-        keep(|store| store.danger_mode = true);
+    ///
+    /// # Errors
+    /// It was not saved.
+    fn keep_everything(&self) -> io::Result<()> {
+        keep(|store| store.danger_mode = true)
     }
+    /// A person allowed this site for good, or every site.
+    ///
+    /// # Errors
+    /// It was not saved.
+    fn keep_site(&self, site: &Site, choice: EgressChoice) -> io::Result<()> {
+        record_egress(&site.address, choice, site.remember)
+    }
+}
+
+/// An address the agent opens without its browser.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::exhaustive_structs, reason = "the caller builds it")]
+pub struct WebTarget<'a> {
+    /// The address.
+    pub url: &'a str,
+    /// Only it is contacted, and no reader service.
+    pub direct: bool,
+}
+
+/// What the rules say about an address the agent opens without its browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a new answer must be handled")]
+pub enum WebRule {
+    /// It may be opened.
+    Allow,
+    /// A person decides about this site.
+    Ask(Site),
+    /// It may not, for this reason, which the agent reads.
+    Refuse(String),
 }
 
 /// The [`Judge`] over a [`Policy`].
@@ -279,11 +337,35 @@ fn target(arguments: Option<&Value>) -> Option<&str> {
         .find(|address| !address.is_empty())
 }
 
+/// The site a call visits, when it names one.
+fn visited<'a>(request: &Request<'a>) -> Option<&'a str> {
+    if request.tool == Some("browser")
+        && let Browser::Site { url, .. } = browser::action(request.arguments)
+    {
+        return Some(url);
+    }
+    target(request.arguments)
+}
+
 /// omp asks because the user set a folder to ask every time.
 fn restricted_folder(description: Option<&str>) -> bool {
     let mut lines = description.unwrap_or_default().lines();
     lines.any(|line| line.starts_with("Reason: Restricted folder:"))
 }
+
+/// `address` can only be a file of this machine or a site.
+fn site(address: &str, decision: Option<EgressDecision>) -> Site {
+    Site {
+        address: address.to_owned(),
+        local_file: is_local_file_target(address),
+        remember: decision.and_then(|d| d.remember),
+    }
+}
+
+/// What the agent reads when an address stays closed.
+const NO_PUBLIC_WEB: &str = "CUI lockdown is on and this is a CUI session, so nothing on the public web may be opened. Do not look for another way; tell the user";
+const READ_RAW: &str = "under CUI lockdown a page on this machine or an enclave host is read with :raw at the end of its address, because the normal reader may pass the address on to a public service";
+const CONFINED: &str = "web access is blocked: this session must reach no public site";
 
 fn web(address: &str) -> bool {
     let starts = |p: &str| {
@@ -324,14 +406,17 @@ impl<P: Policy> Rules<P> {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
-        let store = self.0.commands();
+        let mut store = self.0.commands();
+        let full_auto = self.0.full_auto(request.session, DangerKind::Exec);
+        // As if every command were allowed, for as long as it is on. What the organization denies still asks.
+        store.danger_mode |= full_auto;
         let attended = self.0.person(request.session);
         let opts = ExecOpts {
             unattended: !attended,
             turn_allowed: false,
         };
         let verdict = exec_verdict(&store, &class, opts);
-        if verdict == ExecVerdict::Allow && request.tool.is_some() {
+        if verdict == ExecVerdict::Allow && (request.tool.is_some() || full_auto) {
             return allow(&class.reason);
         }
         let denied = managed_denied(&store, &class);
@@ -356,19 +441,118 @@ impl<P: Policy> Rules<P> {
         })
     }
 
-    /// Whether the network rules allow `address` without a person. The same decision reads the
+    /// None: the network rules allow `address` without a person. The same decision reads the
     /// organization's host lists, and asks about an address without a host, as a file has none.
-    fn open(network: &Network, context: &WhitelistContext, address: &Address) -> bool {
-        let Address::Site(address) = address else {
-            return false;
-        };
+    fn closed(
+        network: &Network,
+        context: &WhitelistContext,
+        address: &str,
+    ) -> Option<EgressDecision> {
         let managed = network.managed.as_ref();
         let (whitelist, hosts) = (&network.whitelist, &network.hosts);
         let site = places::site(address);
         let decision = decide_egress(&site, context, managed, whitelist, hosts);
         // Nobody counts the calls of a loop here, so an entry with a limit allows none of them.
-        let limited = decision.entry.is_some_and(|e| e.call_budget.is_some());
-        decision.verdict == EgressVerdict::Allow && !(limited && context.r#loop == Some(true))
+        let limited = decision
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.call_budget.is_some());
+        let open =
+            decision.verdict == EgressVerdict::Allow && !(limited && context.r#loop == Some(true));
+        (!open).then_some(decision)
+    }
+
+    /// Whether full auto opens these: none of them is a site the organization closes.
+    fn full_auto_opens(&self, session: &str, network: &Network, sites: &[&str]) -> bool {
+        let opens = |site: Option<&str>| full_auto_egress(site, network.managed.as_ref());
+        let is_file = |site: &str| is_local_file_target(site);
+        self.0.full_auto(session, DangerKind::Egress)
+            && if sites.is_empty() {
+                opens(None)
+            } else {
+                sites.iter().all(|s| {
+                    is_file(s) && opens(None) || !is_file(s) && opens(Some(&places::site(s)))
+                })
+            }
+    }
+
+    /// Whether the agent may open `target` without its browser (`webReadRule` of `desktop/web_read_policy.ts`).
+    pub fn web_read(&self, session: &str, target: WebTarget<'_>) -> WebRule {
+        let WebTarget { url, direct } = target;
+        if http_host(Some(url)).is_none() {
+            let start: String = url.chars().take(200).collect();
+            return WebRule::Refuse(format!("{start} is not a valid web address"));
+        }
+        if let Some(inside) = self.0.confined(session) {
+            if !lockdown_egress_exempt(Some(url), &inside) {
+                return WebRule::Refuse(NO_PUBLIC_WEB.to_owned());
+            }
+            if !direct {
+                return WebRule::Refuse(READ_RAW.to_owned());
+            }
+        }
+        let network = self.0.network();
+        if self.full_auto_opens(session, &network, &[url]) {
+            return WebRule::Allow;
+        }
+        Self::closed(&network, &self.0.context(session), url).map_or(WebRule::Allow, |decision| {
+            WebRule::Ask(site(url, Some(decision)))
+        })
+    }
+
+    /// Whether every site is open in `session`, so that it does not matter where one leads.
+    pub fn any_site(&self, session: &str) -> bool {
+        self.0.full_auto(session, DangerKind::Egress)
+            && self.0.confined(session).is_none()
+            && self.0.network().managed.is_none()
+    }
+
+    /// A call of omp's browser that visits no site; the others go by the rule for sites, with whether they do more.
+    fn browser(&self, request: &Request<'_>) -> Result<bool, Verdict> {
+        let does = browser::action(request.arguments);
+        let confirm = matches!(does, Browser::Site { confirm: true, .. });
+        if matches!(does, Browser::Site { .. }) && !confirm {
+            return Ok(false);
+        }
+        if self.0.confined(request.session).is_some() {
+            return Err(refuse(CONFINED));
+        }
+        match does {
+            Browser::Site { .. } => Ok(confirm),
+            Browser::Inspect if self.0.network().managed.is_none() => {
+                Err(self.by_mode(request, "it only looks at a page that is open"))
+            }
+            Browser::Inspect | Browser::Operation => Err(self.person(request, Verdict::Ask)),
+        }
+    }
+
+    /// Allowed, unless this session asks about everything.
+    fn by_mode(&self, request: &Request<'_>, reason: &str) -> Verdict {
+        if self.0.asks_all(request.session) {
+            self.person(request, Verdict::Ask)
+        } else {
+            allow(reason)
+        }
+    }
+
+    /// A folder for good is always a person's decision.
+    fn folder(&self, request: &Request<'_>) -> Verdict {
+        let text = |key: &str| {
+            let value = request.arguments.and_then(|a| a[key].as_str());
+            value.unwrap_or_default().trim()
+        };
+        if let Err(why) = self.0.can_grant_folders() {
+            return refuse(why);
+        }
+        if text("path").is_empty() {
+            return refuse("the call names no folder");
+        }
+        let folder = Folder {
+            path: text("path").to_owned(),
+            write: text("mode") == "read-write",
+            reason: text("reason").chars().take(200).collect(),
+        };
+        self.person(request, Verdict::AskFolder(folder))
     }
 
     /// A call that reaches out; None when it does not.
@@ -380,9 +564,7 @@ impl<P: Policy> Rules<P> {
             .iter()
             .any(|n| matches!(class_of(Some(n), None), Class::Search | Class::Network));
         if request.tool.is_none() && reaching && self.0.confined(request.session).is_some() {
-            return Some(refuse(
-                "web access is blocked: this session must reach no public site",
-            ));
+            return Some(refuse(CONFINED));
         }
         let places_tool = matches!(class, Class::Look | Class::Change | Class::Removal);
         let addresses: Vec<Address> = match (class, request.arguments) {
@@ -392,7 +574,7 @@ impl<P: Policy> Rules<P> {
             }
             // omp gave no arguments: its own text is all there is to read.
             (_, None) if places_tool => places::addresses(request.description.unwrap_or_default()),
-            _ => target(request.arguments)
+            _ => visited(request)
                 .map(|address| Address::Site(address.to_owned()))
                 .into_iter()
                 .collect(),
@@ -416,71 +598,82 @@ impl<P: Policy> Rules<P> {
             };
             // A tool that opens files opens no address at all then, and a search names none.
             if places_tool || addresses.is_empty() || !addresses.iter().all(stays) {
-                return Some(refuse(
-                    "web access is blocked: this session must reach no public site",
-                ));
+                return Some(refuse(CONFINED));
             }
         }
-        let ask = self.person(request, Verdict::Ask);
-        if request.tool.is_none() || class == Class::Unknown {
-            return Some(ask);
-        }
         let network = self.0.network();
-        if class == Class::Search {
-            // A query is no host, so no site decision applies to it. While a file about sites
-            // cannot be read, the switch does not count.
-            let readable = !network.whitelist.unreadable && !network.hosts.unreadable;
-            return Some(if readable && network.whitelist.posture.allow_web_search {
-                allow("web search is switched on")
-            } else {
-                ask
-            });
+        let sites: Option<Vec<&str>> = addresses
+            .iter()
+            .map(|a| match a {
+                Address::Site(site) => Some(site.as_str()),
+                Address::Unreadable(_) => None,
+            })
+            .collect();
+        let ask = || self.person(request, Verdict::Ask);
+        let Some(sites) = sites else {
+            return Some(ask());
+        };
+        let confirm = request.tool == Some("browser")
+            && match self.browser(request) {
+                Ok(confirm) => confirm,
+                Err(verdict) => return Some(verdict),
+            };
+        // A site that is open does not open the rest of the call.
+        let opened = |reason| {
+            if confirm { ask() } else { allow(reason) }
+        };
+        if self.full_auto_opens(request.session, &network, &sites) {
+            return Some(opened("full auto is on"));
+        }
+        if request.tool.is_none() {
+            return Some(ask());
+        }
+        // A query is no host, so no site decision applies to it. While a file about sites
+        // cannot be read, the switch does not count.
+        let readable = !network.whitelist.unreadable && !network.hosts.unreadable;
+        if class == Class::Search && readable && network.whitelist.posture.allow_web_search {
+            return Some(allow("web search is switched on"));
         }
         let context = self.0.context(request.session);
-        let allowed =
-            !addresses.is_empty() && addresses.iter().all(|a| Self::open(&network, &context, a));
-        Some(if allowed {
-            allow("the network rules allow every address of the call")
-        } else {
-            ask
+        let mut closed = sites
+            .iter()
+            .filter_map(|s| Some((*s, Self::closed(&network, &context, s)?)));
+        Some(match (closed.next(), closed.next()) {
+            (None, _) if !sites.is_empty() => {
+                opened("the network rules allow every address of the call")
+            }
+            // One card is about one site.
+            (Some((address, decision)), None) => {
+                let site = site(address, Some(decision));
+                self.person(request, Verdict::AskSite { site, confirm })
+            }
+            _ => ask(),
         })
     }
 
     fn decide(&self, request: &Request<'_>) -> Verdict {
         let class = class_of(request.tool, request.kind);
-        let ask = || self.person(request, Verdict::Ask);
+        if request.plan {
+            return self.person(request, Verdict::Ask);
+        }
         let has = |key: &str| request.arguments.is_some_and(|a| a[key].is_string());
         let carries_a_command = ["command", "cmd", "script"].into_iter().any(has);
         if class == Class::Command || (request.tool.is_none() && carries_a_command) {
             return self.command(request);
         }
+        if class == Class::FolderGrant {
+            return self.folder(request);
+        }
         if let Some(verdict) = self.outside(request, class) {
             return verdict;
         }
-        let quiet = match class {
-            // omp asks about a removal by itself, in every mode.
-            Class::Look | Class::Quiet | Class::Own | Class::Removal => true,
-            // An edit that removes its file.
-            Class::Change => {
-                request.tool == Some("edit") && matches!(request.kind, Some("delete" | "move"))
-            }
-            // A standing folder grant changes the machine, and a tool no rule knows may do
-            // anything: never without a person. The others were settled above.
-            Class::FolderGrant
-            | Class::Unknown
-            | Class::Command
-            | Class::Search
-            | Class::Network => false,
-        };
-        // What has no name is not allowed by a rule, and a folder set to ask every time asks.
-        let allowed = request.tool.is_some()
-            && quiet
-            && !restricted_folder(request.description)
-            && !self.0.asks_all(request.session);
-        if allowed {
-            allow("a tool that is allowed by its name")
+        // The mode decides about the rest, as TypeScript does (`permitByMode`). What has no name is not allowed by it,
+        // and a folder set to ask every time asks.
+        let certain = request.tool.is_some() && !restricted_folder(request.description);
+        if certain || self.0.full_auto(request.session, DangerKind::Exec) {
+            self.by_mode(request, "this mode does not ask about the tool")
         } else {
-            ask()
+            self.person(request, Verdict::Ask)
         }
     }
 }
@@ -490,13 +683,26 @@ impl<P: Policy> Judge for Rules<P> {
         self.decide(&request)
     }
 
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        match (meaning, &command.program) {
-            (Meaning::Everything, _) => self.0.keep_everything(),
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        let program = question.command.as_ref().and_then(|c| c.program.as_ref());
+        let site = |choice| {
+            let site = question.site.as_ref().filter(|s| !s.local_file);
+            site.map(|site| self.0.keep_site(site, choice))
+        };
+        let kept = match meaning {
+            Meaning::Everything => Some(self.0.keep_everything()),
             // A command that always asks has no program to keep.
-            (Meaning::Program, Some(program)) => self.0.keep_program(program),
-            _ => {}
-        }
+            Meaning::Program => program.map(|program| self.0.keep_program(program)),
+            Meaning::Site => site(EgressChoice::AllowSite),
+            Meaning::EverySite => site(EgressChoice::Danger),
+            Meaning::Folder => {
+                let folder = question.grant.as_ref().ok_or("no folder was asked about")?;
+                return self.0.grant_folder(folder);
+            }
+            Meaning::Once | Meaning::Turn | Meaning::Refuse => return Ok(()),
+        };
+        kept.ok_or("nothing was asked about that can be kept")?
+            .map_err(|e| e.to_string())
     }
 
     fn record(&self, decision: &Decision) {

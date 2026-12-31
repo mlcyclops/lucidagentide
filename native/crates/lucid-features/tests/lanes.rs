@@ -33,7 +33,9 @@ use lucid_features::lanes::view::{
 };
 use lucid_features::turn_progress::DurationHistory;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
-use lucid_session::agent_turn::{Command as Asked, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{
+    Command as Asked, Decision, Judge, Meaning, Question, Request, Verdict,
+};
 use lucid_workspace::write_claims::{Claimant, WriteClaims, WriteVerdict};
 use serde_json::{Value, json};
 
@@ -133,7 +135,9 @@ impl Judge for Rule {
             }
         }
     }
-    fn remember(&self, _command: &Asked, _meaning: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _decision: &Decision) {}
 }
 

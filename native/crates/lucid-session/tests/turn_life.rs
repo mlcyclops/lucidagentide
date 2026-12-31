@@ -17,7 +17,7 @@ use lucid_base::health_watch::{HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, HealthConfig}
 use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Request, TurnEvent, Verdict,
+    Decision, Judge, Limits, Meaning, Question, Request, TurnEvent, Verdict,
 };
 use lucid_session::turn_life::*;
 use lucid_session::turn_recovery::{TurnEvent as Seen, TurnSnapshot};
@@ -45,7 +45,9 @@ impl Judge for AskAll {
     fn judge(&self, _: Request<'_>) -> Verdict {
         Verdict::Ask
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 
@@ -1154,7 +1156,9 @@ impl Judge for AllowAll {
             reason: "recorded".into(),
         }
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 

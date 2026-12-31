@@ -259,16 +259,18 @@ Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Resp
 
 ## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
 
-Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `browser.rs` what a call of omp's browser does (desktop/browser_permission.ts 23f0092c94ab797d86a9a86ae60e77b0dc15afa5), `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
 
 The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
 
 | TS | Rust |
 | --- | --- |
 | `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
-| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too; its `detail` is `argumentText` of desktop/tool_approval.ts (8eef24d6e94f0228daa468071ce69ce8419af359), with the folder and the variables a call sets on lines of their own |
 | `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
 | `cancel()` | `Turns::stop()` |
+| `approveCall`, `askEgress` for a page read without the browser | `Turns::decide`, `Turns::ask_site`, `Turns::take_back`: a call omp does not ask about itself |
+| `webReadRule` (desktop/web_read_policy.ts 8c0968913f8ef9229a8ee4376aca4cfe18b0be36) | `Rules::web_read` |
 | `exec_policy`, `egress_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record`. `Rules` is the `Judge` of the chat. Its `Policy` reads the policy in force and the user's files through `lucid-policy`; the app says who is there, which mode and project a session has, and keeps the log |
 
 What holds:
@@ -276,7 +278,7 @@ What holds:
 - A tool runs when a person chose an option that allows it, or the `Judge` allowed it, while its turn runs. No answer in time, Stop, the end of the turn, a dead omp, and a question omp takes back refuse.
 - An answer counts once, for its own question, before its time is over, and only if it was offered. The id of a question is not used again, also not by the next engine.
 - State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
-- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined.
+- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined. The form that asks whether a plan may start is a person's.
 - A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
 - A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
 - A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
@@ -284,7 +286,8 @@ What holds:
 - Allowing a command tells omp to allow this one call. The command shown is the one in the request.
 - "For the rest of this turn" covers the commands that start only programs of the allowed one and reach no further than it did (the rating's tier). When the programs of a command cannot be told it covers that very call again, and for a command that always asks it covers that call.
 - The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
-- `answer` is true, and the log says allowed, only when omp was told.
+- An answer that counts for longer than the turn is saved before omp hears of it, while the turn can end or be stopped. When it cannot be saved the call is refused and the window gets a `note`.
+- `answer` is true when omp was told, or the site of a call was allowed and the call itself is asked about next. The log says allowed only then.
 - Pieces and questions of another session are not part of the turn. A turn whose window broke off lasts until omp's reply, and no other begins before it.
 - omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. The thread waits for the reply (`Pending::wait_looking`) until the next question or Stop is due, and at most for the shorter of the two limits. A window that does not keep up gets several pieces of text as one.
 - An emoji cut between two pieces is held back until it is whole.
@@ -300,11 +303,13 @@ The rule of the chat (`Rules`, `tests/tool_rule.rs`, and in front of the scripte
 - A command is rated once, and that rating goes with the question to the grants of the turn and to what is kept.
 - An entry for a site that has a limit of calls allows nothing by itself while a loop runs.
 - A session that must reach no public site gets no web search and no public address, and its tools for files open no address at all.
-- Tools that only look, and LUCID's own, run by their exact names, unless omp asks because of a folder the user set to ask every time, or the session asks about everything. A removal runs by its name too. A standing folder grant is always a person's. Every other tool asks.
+- The mode decides about a tool that no rule covers, as `permitByMode` does: it runs, unless the session asks about everything. When omp asks because of a folder the user set to ask every time, a person decides; TypeScript lets the call through. A standing folder grant is always a person's, and is refused where a folder cannot be granted.
+- Leave to visit a site covers the visit. A browser call that also starts a program, takes over a tab or runs a script is asked about after the site; one that acts in a page is always a person's.
+- In full auto nothing asks but what the organization closes and what the browser does in a page.
 - With nobody there, whatever would ask is refused.
 - A test reads the tool names out of `harness/omp/*_extension.ts` and fails when one has no rule.
 
-In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, goal loops, the website and folder questions, line counts, ownership, and what is kept after a turn. What the app makes of a call (previews, design documents, drafts of agents and slash commands) and the picture of how far a turn is go through the `App` trait of `turn_life`.
+In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, goal loops, line counts, ownership, and what is kept after a turn. What the app makes of a call (previews, design documents, drafts of agents and slash commands) and the picture of how far a turn is go through the `App` trait of `turn_life`.
 
 ## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
 

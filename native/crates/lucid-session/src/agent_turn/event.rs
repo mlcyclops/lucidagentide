@@ -26,6 +26,9 @@ const ASSIGNMENT: usize = 200;
 const PICTURES: usize = 8;
 const PICTURE_BYTES: usize = 24 * 1024 * 1024;
 
+const NOT_SAVED: &str =
+    "Your answer could not be saved, so nothing was saved and the request was denied. Try again.";
+
 /// The counts of a turn, as omp last reported them.
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "the three fields of the update")]
@@ -105,6 +108,8 @@ pub enum TurnEvent {
     /// The question with this id is over without an answer: its time was up, omp took it back, or
     /// the turn was stopped or ended.
     QuestionGone(String),
+    /// A person's answer that counts for longer could not be saved, so the call was refused.
+    NotSaved,
     /// Nothing happened for a while.
     Slow {
         /// Since the last event.
@@ -204,6 +209,7 @@ impl TurnEvent {
             }
             Self::Question(question) => question.to_json(),
             Self::QuestionGone(id) => json!({ "type": "permission-gone", "id": id }),
+            Self::NotSaved => json!({ "type": "note", "text": NOT_SAVED }),
             Self::Slow { waited, pending } => {
                 json!({ "type": "slow", "waitedMs": ms(waited), "pending": pending })
             }

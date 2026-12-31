@@ -5,9 +5,11 @@
 
 use std::fmt;
 
+use lucid_policy::egress_policy::RememberKind;
 use serde_json::{Value, json};
 
-use super::text::{Text, visible_line};
+use super::Verdict;
+use super::text::{Text, is_blank, visible_line};
 
 /// What an option means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,8 +25,24 @@ pub enum Meaning {
     Program,
     /// Every command from now on, kept by [`Judge::remember`](super::Judge::remember).
     Everything,
+    /// This site from now on, kept by [`Judge::remember`](super::Judge::remember).
+    Site,
+    /// Every site from now on, kept by [`Judge::remember`](super::Judge::remember).
+    EverySite,
+    /// This folder until the user takes it back, kept by [`Judge::remember`](super::Judge::remember).
+    Folder,
     /// No.
     Refuse,
+}
+
+impl Meaning {
+    /// Whether the answer counts for more than this turn.
+    pub(super) fn stands(self) -> bool {
+        match self {
+            Self::Program | Self::Everything | Self::Site | Self::EverySite | Self::Folder => true,
+            Self::Once | Self::Turn | Self::Refuse => false,
+        }
+    }
 }
 
 /// One answer a person can give.
@@ -69,6 +87,37 @@ pub struct Command {
     pub reach: u8,
 }
 
+/// A site the agent wants to visit, or a file it wants to open in the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "the rule builds it")]
+pub struct Site {
+    /// The address as the call gives it.
+    pub address: String,
+    /// It is a file of this machine, so there is no site to remember.
+    pub local_file: bool,
+    /// What "always allow this site" keeps besides, for a name that asked about its address.
+    pub remember: Option<RememberKind>,
+}
+
+/// A folder the agent wants for good.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "the rule builds it")]
+pub struct Folder {
+    /// The folder.
+    pub path: String,
+    /// It may write there too.
+    pub write: bool,
+    /// Why, in the agent's words.
+    pub reason: String,
+}
+
+impl Folder {
+    /// How far the access goes.
+    pub fn access(&self) -> &'static str {
+        if self.write { "read-write" } else { "read" }
+    }
+}
+
 /// One argument of a call, or one variable of its environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -103,11 +152,81 @@ pub struct Question {
     pub description: Option<Text>,
     /// Set when the rule judged it as a command.
     pub command: Option<Command>,
+    /// Set when it is about a site or a file in the browser.
+    pub site: Option<Site>,
+    /// Set when it is about a folder for good.
+    pub grant: Option<Folder>,
     /// What can be answered.
     pub choices: Vec<Choice>,
 }
 
 impl Question {
+    /// What `verdict` asks about, and nothing of the call yet.
+    pub fn about(verdict: &Verdict) -> Self {
+        let (mut command, mut site, mut grant) = (None, None, None);
+        match verdict {
+            Verdict::AskCommand(asked) => command = Some(asked.clone()),
+            Verdict::AskSite { site: asked, .. } => site = Some(asked.clone()),
+            Verdict::AskFolder(asked) => grant = Some(asked.clone()),
+            Verdict::Ask | Verdict::Allow { .. } | Verdict::Refuse { .. } => {}
+        }
+        Self {
+            id: String::new(),
+            tool: None,
+            kind: None,
+            said: Vec::new(),
+            arguments: None,
+            folder: None,
+            environment: Vec::new(),
+            description: None,
+            command,
+            site,
+            grant,
+            choices: Vec::new(),
+        }
+    }
+
+    /// Whether the choices are LUCID's own: omp hears of yes or no only.
+    pub(super) fn has_own_choices(&self) -> bool {
+        self.command.is_some() || self.site.is_some() || self.grant.is_some()
+    }
+
+    /// What the window shows first: a command, a code, a query or an address by itself, else every argument on a line
+    /// of its own (`argumentText` of `desktop/tool_approval.ts`), and what changes how it runs.
+    fn detail(&self) -> String {
+        let shown = |text: &Text| {
+            let left = text.length() - text.shown().chars().count();
+            if left == 0 {
+                return text.shown().to_owned();
+            }
+            format!(
+                "{} … ({left} more characters, not shown here)",
+                text.shown()
+            )
+        };
+        let line = |label: &str, a: &Argument| format!("{label}{}: {}", a.name, shown(&a.value));
+        let arguments = self.arguments.as_deref().unwrap_or_default();
+        let subject = |a: &&Argument| {
+            matches!(&*a.name, "command" | "code" | "query" | "url") && !is_blank(a.value.whole())
+        };
+        let alone = arguments
+            .iter()
+            .find(subject)
+            .filter(|_| self.command.is_some() || arguments.len() == 1);
+        let mut lines: Vec<String> = match (alone, &self.arguments) {
+            (Some(subject), _) => vec![shown(&subject.value)],
+            (None, Some(_)) => arguments.iter().map(|a| line("", a)).collect(),
+            (None, None) => Vec::new(),
+        };
+        if lines.is_empty() {
+            let own = self.description.iter().chain(&self.said).next();
+            lines.extend(own.map(shown));
+        }
+        lines.extend(self.folder.iter().map(|f| format!("folder: {}", shown(f))));
+        lines.extend(self.environment.iter().map(|a| line("variable ", a)));
+        lines.join("\n")
+    }
+
     /// Every text with its part and its label.
     fn texts(&self) -> impl Iterator<Item = (String, String, &Text)> {
         let list = |key: &'static str, label: &'static str, list| {
@@ -163,7 +282,7 @@ impl Question {
             "type": "permission",
             "id": self.id,
             "tool": self.tool.as_ref().or(self.kind.as_ref()).map_or("tool", String::as_str),
-            "detail": self.to_string(),
+            "detail": self.detail(),
             "options": options,
             "asks": {
                 "tool": self.tool,
@@ -175,7 +294,21 @@ impl Question {
                 "description": self.description.as_ref().map(|t| t.to_json("description")),
             },
         });
+        if let Some(site) = &self.site {
+            out["egress"] = json!(true);
+            out["localFile"] = json!(site.local_file);
+            out["url"] = json!(visible_line(&site.address));
+            out["detail"] = out["url"].clone();
+        }
+        if let Some(folder) = &self.grant {
+            let mut detail = format!("{} access to {}", folder.access(), folder.path);
+            if !folder.reason.is_empty() {
+                detail = format!("{detail} - {}", folder.reason);
+            }
+            out["detail"] = json!(visible_line(&detail));
+        }
         if let Some(command) = &self.command {
+            out["tool"] = json!("exec");
             out["exec"] = json!(true);
             out["reason"] = json!(command.reason);
             out["danger"] = json!(command.always_ask);

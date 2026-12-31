@@ -48,7 +48,7 @@ use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim}
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Prompt, Question, Request, TurnEvent, Turns, Verdict,
+    Decision, Judge, Limits, Meaning, Prompt, Question, Request, TurnEvent, Turns, Verdict,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
 use lucid_workspace::fleet_resources::{PressureSample, lane_admission, push_sample};
@@ -417,8 +417,11 @@ impl Judge for LaneJudge {
         let verdict = self.inner.judge(request);
         let always = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
-            Verdict::Ask => false,
+            // A plan starts when a person says so.
+            Verdict::Ask => request.plan,
             Verdict::AskCommand(command) => command.always_ask,
+            Verdict::AskSite { confirm, .. } => *confirm,
+            Verdict::AskFolder(_) => true,
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
@@ -447,8 +450,8 @@ impl Judge for LaneJudge {
         }
     }
 
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.inner.remember(command, meaning);
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.inner.remember(question, meaning)
     }
 
     fn record(&self, decision: &Decision) {

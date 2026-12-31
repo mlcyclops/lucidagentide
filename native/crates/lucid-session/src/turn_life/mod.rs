@@ -58,7 +58,7 @@ pub use notes::{CARRIED_MARKER, NoteRefused, Notes};
 pub use window::{Next, Window};
 
 use crate::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Request, TurnEnd, TurnEvent, Turns, Verdict,
+    Decision, Judge, Limits, Meaning, Question, Request, TurnEnd, TurnEvent, Turns, Verdict,
 };
 use crate::chat_gate::ChatGate;
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
@@ -496,8 +496,8 @@ impl Judge for Shared {
     fn judge(&self, request: Request<'_>) -> Verdict {
         self.0.judge(request)
     }
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.0.remember(command, meaning);
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.0.remember(question, meaning)
     }
     fn record(&self, decision: &Decision) {
         self.0.record(decision);
@@ -986,6 +986,13 @@ impl Chat {
         }
         turn.stop();
         true
+    }
+
+    /// The turn that runs in omp, for a call omp does not ask about itself ([`Turns::decide`]). None when none runs.
+    pub fn in_omp(&self) -> Option<Turns> {
+        let turn = self.turn()?;
+        let omp = locked(&turn.in_omp).clone()?;
+        Some(omp.turns)
     }
 
     /// Give a person's answer to a question of the turn that runs, as

@@ -21,6 +21,7 @@
 //! omp alive.
 
 mod asked;
+mod browser;
 mod event;
 mod inbox;
 mod places;
@@ -45,8 +46,8 @@ use lucid_models::omp_start::Omp;
 use serde_json::{Value, json};
 
 pub use event::{TurnEvent, Usage};
-pub use question::{Argument, Choice, Command, Meaning, Question};
-pub use rule::{Network, Policy, Rules};
+pub use question::{Argument, Choice, Command, Folder, Meaning, Question, Site};
+pub use rule::{Network, Policy, Rules, WebRule, WebTarget};
 pub use text::Text;
 
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
@@ -88,6 +89,8 @@ pub struct Request<'a> {
     pub agents_title: Option<&'a str>,
     /// omp's own description of the call. It quotes the arguments.
     pub description: Option<&'a str>,
+    /// omp asks whether its plan may start, which is no call of a tool.
+    pub plan: bool,
 }
 
 impl<'a> Request<'a> {
@@ -102,6 +105,7 @@ impl<'a> Request<'a> {
             arguments: None,
             agents_title: None,
             description: None,
+            plan: false,
         }
     }
 }
@@ -148,6 +152,15 @@ pub enum Verdict {
     Ask,
     /// Ask a person about a command.
     AskCommand(Command),
+    /// Ask a person about a site.
+    AskSite {
+        /// The site.
+        site: Site,
+        /// The call does more than visit it: once the site is allowed, ask about the call too.
+        confirm: bool,
+    },
+    /// Ask a person about a folder for good.
+    AskFolder(Folder),
     /// Refuse without a question.
     Refuse {
         /// Why, for the log.
@@ -173,6 +186,8 @@ pub enum Decided {
     NoTurn,
     /// Refused: omp took the question back.
     TakenBack,
+    /// Refused: the person's answer counts for longer, and could not be saved, for this reason.
+    NotSaved(String),
     /// Refused: nothing that can be shown and answered, for this reason.
     NotUnderstood(String),
     /// Not allowed: omp was gone before it could be told.
@@ -191,13 +206,17 @@ pub struct Decision {
     pub question: Option<Question>,
 }
 
-/// Decides what needs no person, and keeps what a person decided for good. Called on the thread that
-/// reads omp, so it must not wait. Only a request of the turn that runs gets here.
+/// Decides what needs no person, and keeps what a person decided for good. Only a request of the turn
+/// that runs gets here.
 pub trait Judge: Send + Sync {
-    /// What to do about `request`.
+    /// What to do about `request`. Called on the thread that reads omp, so it must not wait.
     fn judge(&self, request: Request<'_>) -> Verdict;
-    /// A person chose [`Meaning::Program`] or [`Meaning::Everything`] for `command`.
-    fn remember(&self, command: &Command, meaning: Meaning);
+    /// Keep the answer `meaning` to `question`, which counts for longer than the turn. Called on the
+    /// thread of the answer, before omp hears of it.
+    ///
+    /// # Errors
+    /// It was not kept, for this reason. The call is refused then.
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String>;
     /// Record a decision.
     fn record(&self, decision: &Decision);
 }
@@ -274,11 +293,66 @@ impl fmt::Display for AlreadyRunning {
 
 impl std::error::Error for AlreadyRunning {}
 
+/// Who waits for the decision about a call.
+enum Reply {
+    Omp(Responder),
+    Caller(Caller),
+}
+
+/// The caller of [`Turns::decide`]. It hears once, and no when nobody answers it.
+struct Caller {
+    /// No id a request of omp can have.
+    id: Value,
+    done: Option<Box<dyn FnOnce(bool) + Send>>,
+}
+
+impl Drop for Caller {
+    fn drop(&mut self) {
+        if let Some(done) = self.done.take() {
+            done(false);
+        }
+    }
+}
+
+impl Reply {
+    fn id(&self) -> &Value {
+        match self {
+            Self::Omp(responder) => responder.id(),
+            Self::Caller(caller) => &caller.id,
+        }
+    }
+
+    /// False: nobody heard it.
+    fn respond(self, outcome: Value) -> bool {
+        match self {
+            Self::Omp(responder) => responder.respond(outcome),
+            Self::Caller(mut caller) => {
+                let allowed = outcome["outcome"]["optionId"] == ALLOW;
+                if let Some(done) = caller.done.take() {
+                    done(allowed);
+                }
+                true
+            }
+        }
+    }
+}
+
+/// The options of a call omp does not ask about itself.
+const ALLOW: &str = "allow";
+const REJECT: &str = "reject";
+
+/// The id of [`Turns::decide`] as a request has one.
+fn call_id(id: &str) -> Value {
+    json!({ "call": id })
+}
+
 /// A question that waits.
 struct Parked {
     question: Question,
     asked: Asked,
-    responder: Responder,
+    reply: Reply,
+    /// Once this one is allowed, the call itself is asked about.
+    confirm: bool,
     until: Instant,
 }
 
@@ -493,8 +567,8 @@ impl Inner {
     /// Refuse questions that were taken out of the turn.
     fn refuse(&self, gone: Vec<Parked>, how: &Decided) {
         for parked in gone {
-            let reply = parked.asked.refuse(&parked.question);
-            parked.responder.respond(reply);
+            let refusal = parked.asked.refuse(&parked.question);
+            parked.reply.respond(refusal);
             self.judge.record(&Decision {
                 allowed: false,
                 how: how.clone(),
@@ -528,6 +602,7 @@ impl Inner {
             arguments: asked.arguments.as_ref(),
             agents_title: asked.title.as_deref(),
             description: asked.description.as_deref(),
+            plan: asked.is_plan(),
         }) {
             Verdict::Allow { reason } if text::is_blank(&reason) => Verdict::Ask,
             // A program without a name cannot be allowed by name.
@@ -544,17 +619,33 @@ impl Inner {
         }
     }
 
+    /// omp asks whether something may run.
     fn request(&self, method: &str, params: &Value, responder: Responder) {
-        let Some(refusal) = asked::refusal(method) else {
-            responder.fail("this client does not handle that request");
-            return;
-        };
+        match asked::refusal(method) {
+            Some(refusal) => {
+                let reply = Reply::Omp(responder);
+                self.settle((method, params), reply, refusal, Inner::verdict);
+            }
+            None => {
+                responder.fail("this client does not handle that request");
+            }
+        }
+    }
+
+    /// Answer a request as `rule` says, or put it to a person.
+    fn settle(
+        &self,
+        (method, params): (&str, &Value),
+        reply: Reply,
+        refusal: Value,
+        rule: impl FnOnce(&Self, &str, &Asked) -> Verdict,
+    ) {
         let session = params["sessionId"].as_str().unwrap_or_default();
         let mut twins = Vec::new();
         let asked = match Self::open(&mut locked(&self.live), session) {
             Ok(live) => {
                 // omp could not tell which of them an answer is for.
-                twins = live.withdraw(|p| p.responder.id() == responder.id());
+                twins = live.withdraw(|p| p.reply.id() == reply.id());
                 if twins.is_empty() {
                     Asked::read(method, params, &live.announced).map_err(Decided::NotUnderstood)
                 } else {
@@ -566,33 +657,29 @@ impl Inner {
         let asked = match asked {
             Ok(asked) => asked,
             Err(how) => {
-                responder.respond(refusal);
+                reply.respond(refusal);
                 self.refuse(twins, &how);
                 let shown = Asked::read(method, params, &HashMap::new()).ok();
                 self.judge.record(&Decision {
                     allowed: false,
                     how,
-                    question: shown.map(|asked| asked.question(None)),
+                    question: shown.map(|asked| asked.question(&Verdict::Ask)),
                 });
                 return;
             }
         };
-        let verdict = self.verdict(session, &asked);
-        let command = match &verdict {
-            Verdict::AskCommand(command) => Some(command.clone()),
-            _ => None,
-        };
-        let mut question = asked.question(command);
+        let verdict = rule(self, session, &asked);
+        let mut question = asked.question(&verdict);
         let once = asked.allow_once();
         // An answer that allows has to reach omp as one.
         let answerable = question
             .choices
             .iter()
             .any(|c| c.meaning != Meaning::Refuse)
-            && (question.command.is_none() || once.is_some());
+            && (!question.has_own_choices() || once.is_some());
 
         let mut slot = locked(&self.live);
-        let (reply, how) = match (Self::open(&mut slot, session), verdict, once) {
+        let (outcome, how) = match (Self::open(&mut slot, session), verdict, once) {
             (Err(how), ..) => (Err(refusal), how),
             (_, Verdict::Refuse { reason }, _) => (Err(refusal), Decided::Rule(reason)),
             (_, Verdict::Allow { reason }, Some(once)) => (Ok(once), Decided::Rule(reason)),
@@ -601,13 +688,21 @@ impl Inner {
             {
                 (Ok(once), Decided::Turn)
             }
-            (Ok(live), Verdict::Ask | Verdict::AskCommand(_), _) if answerable => {
+            (
+                Ok(live),
+                verdict @ (Verdict::Ask
+                | Verdict::AskCommand(_)
+                | Verdict::AskSite { .. }
+                | Verdict::AskFolder(_)),
+                _,
+            ) if answerable => {
                 question.id = next_id();
                 live.send(TurnEvent::Question(Box::new(question.clone())));
                 live.parked.push(Parked {
                     question,
                     asked,
-                    responder,
+                    reply,
+                    confirm: matches!(verdict, Verdict::AskSite { confirm: true, .. }),
                     until: Instant::now() + self.limits.answer,
                 });
                 return;
@@ -617,8 +712,8 @@ impl Inner {
                 (Err(refusal), Decided::NotUnderstood(why))
             }
         };
-        let allows = reply.is_ok();
-        let sent = responder.respond(reply.unwrap_or_else(|refusal| refusal));
+        let allows = outcome.is_ok();
+        let sent = reply.respond(outcome.unwrap_or_else(|refusal| refusal));
         drop(slot);
         let how = if allows && !sent {
             Decided::NotDelivered
@@ -636,7 +731,7 @@ impl Inner {
     fn taken_back(&self, request: &Value) {
         let gone = locked(&self.live)
             .as_mut()
-            .map(|live| live.withdraw(|p| p.responder.id() == request));
+            .map(|live| live.withdraw(|p| p.reply.id() == request));
         self.refuse(gone.unwrap_or_default(), &Decided::TakenBack);
     }
 
@@ -1015,8 +1110,72 @@ impl Turns {
         thought.into_iter().chain(text).collect()
     }
 
+    /// Decide about a call that omp does not ask about itself, such as one of a sub-agent: as if omp had asked, in the
+    /// turn of `session`. `done` hears once whether it may run, on any thread and under the lock of these turns, so it
+    /// must not wait or call them. `id`: [`take_back`](Self::take_back) names the call by it.
+    pub fn decide(
+        &self,
+        session: &str,
+        id: &str,
+        (tool, arguments): (&str, &Value),
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        self.ask(session, id, (tool, arguments), done, Inner::verdict);
+    }
+
+    /// As [`decide`](Self::decide), when the rule was asked before and a person has to answer about `site`.
+    pub fn ask_site(
+        &self,
+        session: &str,
+        id: &str,
+        tool: &str,
+        site: Site,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let arguments = json!({ "url": site.address });
+        self.ask(session, id, (tool, &arguments), done, |_, _, _| {
+            Verdict::AskSite {
+                site,
+                confirm: false,
+            }
+        });
+    }
+
+    fn ask(
+        &self,
+        session: &str,
+        id: &str,
+        (tool, arguments): (&str, &Value),
+        done: impl FnOnce(bool) + Send + 'static,
+        rule: impl FnOnce(&Inner, &str, &Asked) -> Verdict,
+    ) {
+        let params = json!({
+            "sessionId": session,
+            "toolCall": { "name": tool, "rawInput": arguments },
+            "options": [
+                { "optionId": ALLOW, "kind": "allow_once" },
+                { "optionId": REJECT, "kind": "reject_once" },
+            ],
+        });
+        let reply = Reply::Caller(Caller {
+            id: call_id(id),
+            done: Some(Box::new(done)),
+        });
+        let method = "session/request_permission";
+        let refusal = asked::refusal(method).unwrap_or_default();
+        self.inner.settle((method, &params), reply, refusal, rule);
+    }
+
+    /// The call `id` of [`decide`](Self::decide) was given up: its question is gone, and it hears no.
+    pub fn take_back(&self, id: &str) {
+        self.inner.taken_back(&call_id(id));
+    }
+
     /// Give a person's answer to the question `id`; None refuses. False, and nothing is allowed,
     /// when that question does not wait (any more), does not offer `choice`, or omp is gone.
+    ///
+    /// An answer that counts for longer than the turn is saved first; when that fails the call is
+    /// refused and the window hears of it. May wait for a file.
     pub fn answer(&self, id: &str, choice: Option<&str>) -> bool {
         let mut slot = locked(&self.inner.live);
         let Some(live) = slot.as_mut() else {
@@ -1034,18 +1193,66 @@ impl Turns {
                 None => return false,
             },
         };
+        // From here on nobody else can answer it.
         let Some(parked) = live.take(id) else {
             return false;
         };
+        let meaning = choice.as_ref().map_or(Meaning::Refuse, |c| c.meaning);
+        let mut saved = Ok(());
+        if meaning.stands() {
+            let turn = Arc::clone(&live.inbox);
+            drop(slot);
+            saved = self.inner.judge.remember(&parked.question, meaning);
+            slot = locked(&self.inner.live);
+            // The turn may be over by now, or stopped.
+            let same = slot.as_ref().filter(|l| Arc::ptr_eq(&l.inbox, &turn));
+            let how = match same {
+                Some(live) if live.stopped.is_some() => Some(Decided::Stopped),
+                Some(live) if !live.over => None,
+                _ => Some(Decided::NoTurn),
+            };
+            if let Some(how) = how {
+                drop(slot);
+                self.inner.refuse(vec![parked], &how);
+                return false;
+            }
+        }
+        let Some(live) = slot.as_mut() else {
+            return false;
+        };
+        if let Err(why) = saved {
+            live.send(TurnEvent::NotSaved);
+            drop(slot);
+            self.inner.refuse(vec![parked], &Decided::NotSaved(why));
+            return true;
+        }
+        let person = Decided::Person(choice.as_ref().map(|c| c.id.clone()).unwrap_or_default());
+        if parked.confirm && meaning != Meaning::Refuse {
+            let mut question = parked.asked.question(&Verdict::Ask);
+            question.id = next_id();
+            live.send(TurnEvent::Question(Box::new(question.clone())));
+            let about = parked.question;
+            live.parked.push(Parked {
+                question,
+                confirm: false,
+                until: Instant::now() + self.inner.limits.answer,
+                ..parked
+            });
+            drop(slot);
+            self.inner.judge.record(&Decision {
+                allowed: true,
+                how: person,
+                question: Some(about),
+            });
+            return true;
+        }
         let Parked {
             question,
             asked,
-            responder,
+            reply,
             ..
         } = parked;
-        let command = question.command.as_ref();
-        let meaning = choice.as_ref().map_or(Meaning::Refuse, |c| c.meaning);
-        let sent = responder.respond(match &choice {
+        let sent = reply.respond(match &choice {
             Some(choice) => asked.reply(&question, choice),
             None => asked.refuse(&question),
         });
@@ -1054,26 +1261,16 @@ impl Turns {
         } else {
             live.send(TurnEvent::QuestionGone(question.id.clone()));
         }
-        if let (true, Meaning::Turn, Some(command)) = (sent, meaning, command)
+        if let (true, Meaning::Turn, Some(command)) = (sent, meaning, &question.command)
             && !command.always_ask
         {
             live.grants
                 .push(Grant::of(command, asked.arguments.as_ref()));
         }
         drop(slot);
-        if let (true, Meaning::Program | Meaning::Everything, Some(command)) =
-            (sent, meaning, command)
-        {
-            self.inner.judge.remember(command, meaning);
-        }
-        let how = if sent {
-            Decided::Person(choice.map(|c| c.id).unwrap_or_default())
-        } else {
-            Decided::NotDelivered
-        };
         self.inner.judge.record(&Decision {
             allowed: sent && meaning != Meaning::Refuse,
-            how,
+            how: if sent { person } else { Decided::NotDelivered },
             question: Some(question),
         });
         sent
