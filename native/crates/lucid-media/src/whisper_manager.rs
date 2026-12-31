@@ -95,18 +95,34 @@ pub fn resolve_whisper_bin(io: &BinResolveIo<'_>) -> Option<ResolvedBin> {
     found(on_path, BinSource::Path)
 }
 
-/// In the environment of a server on Linux: the process id of the engine that started it.
+/// In the environment of a server on Linux and macOS: the process id of the engine that started it.
 const STARTED_BY: &str = "LUCID_WHISPER_STARTED_BY";
 
-/// Linux, from `/proc`: the servers of engines that have ended without stopping them, on any port. A server holds the
-/// process id of its engine in its environment, and it gets another parent only when that engine has ended. Empty on
-/// other systems.
+/// The servers of engines that have ended without stopping them, on any port, from `/proc` on Linux and from `ps` on
+/// macOS. A server holds the process id of its engine in its environment, and it gets another parent only when that
+/// engine has ended. Empty on Windows, where a server ends with its engine.
 pub fn left_whisper_servers() -> Vec<u32> {
+    let args = crate::whisper_install::whisper_server_args("", 0);
+    let args = &args[2..args.len() - 1];
+    if cfg!(target_os = "macos") {
+        let args = args.join(" ");
+        // The user's own processes with their environments. The system shows none for its own programs.
+        let listed = Command::new("/bin/ps")
+            .args(["-xwwE", "-o", "pid=,ppid=,command="])
+            .stdin(Stdio::null())
+            .output();
+        return listed.map_or_else(
+            |_| Vec::new(),
+            |ps| {
+                let lines = String::from_utf8_lossy(&ps.stdout);
+                lines.lines().filter_map(|l| left_in_ps(l, &args)).collect()
+            },
+        );
+    }
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }
-    let args = crate::whisper_install::whisper_server_args("", 0);
-    let args = args[2..args.len() - 1].join("\0");
+    let args = args.join("\0");
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -114,6 +130,16 @@ pub fn left_whisper_servers() -> Vec<u32> {
         .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| is_left(*pid, &args).unwrap_or(false))
         .collect()
+}
+
+/// The process id in a line of `ps` (process, parent, arguments and environment) when it is a server that is left.
+fn left_in_ps(line: &str, args: &str) -> Option<u32> {
+    let (pid, rest) = line.trim_start().split_once(' ')?;
+    let (parent, command) = rest.trim_start().split_once(' ')?;
+    let (_, env) = command.split_once(args)?;
+    let (_, engine) = env.split_once(&format!(" {STARTED_BY}="))?;
+    let engine = engine.split(' ').next()?;
+    (engine != parent).then(|| pid.parse().ok())?
 }
 
 /// `None` when it has ended or is another user's.
@@ -153,6 +179,8 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             lib_path.push(prev);
         }
         cmd.env("LD_LIBRARY_PATH", lib_path);
+    }
+    if cfg!(unix) {
         cmd.env(STARTED_BY, std::process::id().to_string());
     }
     let (mut child, job) = match spawn_held(&mut cmd) {
