@@ -12,8 +12,8 @@ commit in the last column, the one that brought the port in.
 |---|---|---|
 | `desktop/origin_guard.ts` | `5ae401a4af7e2fba9828e10059fc23bd423c7113` | `fec0a00aa9` |
 | `desktop/renderer/bridge.ts` | `8e6b31c972fd685f833cd2a71691789c192bc470` | `525d3fcd93` |
-| `desktop/renderer/chat_events.ts` | `74d40ece242d8f1239057d022fd7f23f3ec28790` | `fec0a00aa9` |
-| `desktop/renderer/ndjson_stream.ts` | `a5fbca8794bf5c4cf77ae0f9c7f5194b2b1a9cc0` | `525d3fcd93` |
+| `desktop/renderer/chat_events.ts` | `3c5882f8ba05e9af79f8a22edd7bb0d835dc899f` | `dcc8e7d0e4` |
+| `desktop/renderer/ndjson_stream.ts` | `2bf68a8eda01ca6534ed091a4153b74670210680` | `dcc8e7d0e4` |
 | `desktop/renderer/stream_end.ts` | `66f3c80f249110f3aa92a923625ea7ed14e28230` | `fec0a00aa9` |
 
 ## HTTP crate
@@ -50,6 +50,8 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
   missing `sessionId` as `None`. The engine always sends both (`dev.ts` `/api/chat/status`).
 - `ChatEvent::Error` is typed although `chat_events.ts` has no `error` member: the engine sends `{ type: "error",
   message }` (`dev.ts` `/api/chat` attachment refusal) and `TERMINAL_EVENT_TYPES` names it.
+- After an `error` the readers (`ndjson_stream.ts`, `ndjson.rs`) deliver a `done` that follows it directly, and
+  nothing else: at most 1 s when the socket stays open. A live tail ends on the `error`.
 - Redirects are not followed. The engine's API routes never redirect.
 - Enums the engine may extend read an unknown value as `Unknown`. Sending one fails with `ApiError::Decode`
   before any request (`Client::post`): the engine does not refuse an unknown word, it picks a default (Agent mode

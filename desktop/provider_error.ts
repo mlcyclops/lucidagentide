@@ -39,17 +39,22 @@ export function turnError(file: string, since: number): TurnError | null {
 }
 
 /** Why a prompt on `model` must not be sent: accounts are saved for its provider, but none is in use and no key
- *  is set (the one in use was removed). The request would leave with no credential. */
-export function noAccountInUse(
+ *  is set (the one in use was removed). The request would leave with no credential. In doubt it is sent.
+ *  A provider with `fields` signs in without the key slot too (access keys, a profile, a service account, the
+ *  machine's own identity), and only its own service can tell. `signedIn` says whether omp has a credential of its
+ *  own for one of these provider ids; it is asked last. */
+export async function noAccountInUse(
   model: string,
-  providers: readonly { id: string; name: string; env?: string; oauthId?: string }[],
+  providers: readonly { id: string; name: string; env?: string; oauthId?: string; fields?: readonly unknown[] }[],
   accounts: Record<string, readonly { active: boolean }[]>,
   env: Record<string, string | undefined>,
-): string | undefined {
+  signedIn: (ids: string[]) => Promise<boolean>,
+): Promise<string | undefined> {
   const of = model.split("/")[0];
   const prov = providers.find((p) => p.id === of || p.oauthId === of);
-  if (!prov) return undefined;
+  if (!prov || prov.fields?.length) return undefined;
   const list = accounts[prov.id];
   if (!list?.length || list.some((a) => a.active) || (prov.env && env[prov.env])) return undefined;
+  if (await signedIn(prov.oauthId ? [prov.id, prov.oauthId] : [prov.id]).catch(() => true)) return undefined;
   return `No ${prov.name} account is in use. Pick one in Providers, then send again.`;
 }

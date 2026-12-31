@@ -503,7 +503,7 @@ fn ready(
     let start = Button::new("Start sharing")
         .kind(ButtonKind::Ok)
         .icon("shareLive");
-    match foot(ui, &[(change, idle), (start, idle)]) {
+    match foot(ui, &[(change, idle), (start, idle && share.is_told())]) {
         Some(0) => share.form.changing = true,
         Some(_) => share.start(ctx),
         None => {}

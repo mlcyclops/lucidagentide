@@ -7329,3 +7329,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - shipped (feat/updater): the Rust app updates itself: new crate `lucid-updater` (https feed of GitHub or a mirror, resumable download checked by size and sha512, Authenticode publisher check, NSIS and AppImage install), the loop in `lucid-app` (4 h and after sleep, Later, agents held or stopped, way back after a bad version), `docs/parity/updates.md`.
 - stubbed: macOS, MSI, deb, rpm and folder installs are told how to update and install nothing; no macOS Help menu item; no differential download; CPU load is not read for the estimate. No real release was installed: the feed tests run against a local server.
 - next: a real upgrade on Windows and an AppImage from a published or mirrored release of two versions.
+
+## Engine: restarts, sign-ins and refused prompts
+- **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
+- **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
+- **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.

@@ -146,6 +146,8 @@ type Trust = Option<(String, String)>;
 struct Builder {
     tab: Tab,
     asked: bool,
+    /// The pass the schedules were last drawn in: a gap means they were away, and they are read again.
+    schedule_seen: Option<u64>,
     spec: Option<Value>,
     load_error: Option<String>,
     /// Of the agent in `spec`, and set only together with it (`set_spec`).
@@ -708,7 +710,6 @@ impl Builder {
         if !self.asked {
             self.asked = true;
             self.call(ctx, Key2::List, EngineCall::get("/api/agent"));
-            self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
         }
         let p = ctx.palette();
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -735,15 +736,21 @@ impl Builder {
                 (Tab::AgentSchedule, "Schedule this Agent"),
             ] {
                 if ui.selectable_label(self.tab == t, label).clicked() {
-                    if t == Tab::AgentSchedule && self.tab != t {
-                        self.form.opened();
-                    }
                     self.tab = t;
                 }
             }
         });
         ui.separator();
         if self.tab == Tab::AgentSchedule {
+            let pass = ui.ctx().cumulative_pass_nr();
+            if self
+                .schedule_seen
+                .replace(pass)
+                .is_none_or(|p| pass > p + 1)
+            {
+                self.form.opened();
+                self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
+            }
             let calls = ScrollArea::vertical()
                 .id_salt("ab-schedule")
                 .auto_shrink([false, false])

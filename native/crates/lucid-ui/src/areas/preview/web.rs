@@ -13,7 +13,7 @@ use egui::{Align2, Color32, EmbeddedView, FontId, Ui, Vec2};
 use lucid_api::knowledge::encode_uri_component;
 use lucid_base::url_policy::external_http_url;
 use lucid_webview::message::LucidMessage;
-use lucid_webview::sandbox::PREVIEW_SANDBOX;
+use lucid_webview::sandbox::{LOCAL_SERVER_SANDBOX, PREVIEW_SANDBOX};
 use lucid_webview::views::{Event, Layout, Source, View, Views};
 use serde_json::{Map, Value};
 
@@ -165,6 +165,10 @@ fn put(inbox: &Inbox, loaded: Loaded) {
     *inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
 }
 
+fn is_local(source: &Source) -> bool {
+    matches!(source, Source::Remote { sandbox, .. } if *sandbox == LOCAL_SERVER_SANDBOX)
+}
+
 /// Who asked for a photograph of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum For {
@@ -215,8 +219,11 @@ pub(super) enum Signal {
 
 /// One page in its web view.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub(super) struct WebPage {
     pub(super) view: View,
+    /// It is of a server on this computer.
+    pub(super) local: bool,
     content: Option<PreviewContentSize>,
     grows: u8,
     pan: bool,
@@ -235,12 +242,18 @@ pub(super) struct WebPage {
 
 impl WebPage {
     pub(super) fn open(views: &Views, source: Source) -> Self {
-        Self::on(views.open(source))
+        let local = is_local(&source);
+        Self::on(views.open(source), local)
     }
 
-    fn on(view: View) -> Self {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether it is of a server on this computer"
+    )]
+    fn on(view: View, local: bool) -> Self {
         Self {
             view,
+            local,
             content: None,
             grows: 0,
             pan: false,
@@ -255,12 +268,12 @@ impl WebPage {
 
     /// Shows `source` in the web view that already runs.
     pub(super) fn load(self, source: Source) -> Self {
-        let (mut view, pan) = (self.view, self.pan);
+        let (mut view, pan, local) = (self.view, self.pan, is_local(&source));
         view.load(source);
         // The view keeps its layer for moving across a load.
         Self {
             pan,
-            ..Self::on(view)
+            ..Self::on(view, local)
         }
     }
 
