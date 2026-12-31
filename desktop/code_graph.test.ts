@@ -5,7 +5,7 @@
 // Builds a tiny repo in a temp dir and asserts the resolved import edges, node kinds, and degree counts.
 
 import { test, expect, describe } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildCodeGraph, ingestCodeGraph, codeGraphStatus, loadCodeGraph } from "./code_graph.ts";
@@ -23,6 +23,29 @@ function fixture(): string {
 }
 
 describe("code graph (P-KG-CODE.1)", () => {
+  test.skipIf(process.platform === "win32")("what is no regular file is left out", () => {
+    const root = mkdtempSync(join(tmpdir(), "cg-"));
+    try {
+      writeFileSync(join(root, "b.ts"), "");
+      expect(Bun.spawnSync(["mkfifo", join(root, "a.ts")]).exitCode).toBe(0);
+      symlinkSync("a.ts", join(root, "to-fifo.ts"));
+      symlinkSync("b.ts", join(root, "to-file.ts"));
+      expect(buildCodeGraph(root).nodes.map((n) => n.id).sort()).toEqual(["b.ts", "to-file.ts"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("the saved graph is replaced whole, never written in place", () => {
+    const root = fixture();
+    try {
+      mkdirSync(join(root, ".omp"));
+      writeFileSync(join(root, ".omp", "codegraph.json"), "old");
+      linkSync(join(root, ".omp", "codegraph.json"), join(root, "held"));
+      ingestCodeGraph(root);
+      expect(readFileSync(join(root, "held"), "utf8")).toBe("old");
+      expect(codeGraphStatus(root).ingested).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("resolves relative imports into file→file edges, skips node_modules + external packages", () => {
     const root = fixture();
     try {

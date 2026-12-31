@@ -8,8 +8,7 @@
 //! An engine that cannot start shows its reason and never a fake success. Closing the window
 //! stops the engine tree. Everything that asks the system for processes runs off the window's thread. `--version` prints the version and exits.
 //!
-//! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
-//! to the UI (`lucid_shell::os::deep_link::AuthUrlInbox` has no receiving area).
+//! A `lucid://` sign-in link, from the start or from a second launch, goes to the engine ([`links`]).
 
 // An installed app opens no console window beside its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -17,11 +16,17 @@
 mod agent_browser;
 mod boot;
 mod calls;
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "Windows only; tested on every host")
+)]
+mod cli_forwarder;
 mod dialogs;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod frameless;
+mod links;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 mod notify;
@@ -40,15 +45,16 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use lucid_base::version::APP_VERSION;
 use lucid_shell::engine::supervisor::LatestOutput;
-use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
+use lucid_shell::os::{deep_link, opener};
 use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
@@ -217,6 +223,9 @@ struct App {
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
     product: &'static str,
+    /// The window's id for the desktop (Wayland `app_id`, X11 class): a release's is its menu entry's name, so
+    /// that the dock shows that entry's icon.
+    window_id: Option<&'static str>,
     last_check: Instant,
     relaunch: RelaunchCell,
     /// The preferences file was damaged and set aside: said once, when the shell shows.
@@ -227,6 +236,8 @@ struct App {
     session_over: Arc<AtomicBool>,
     /// The macOS menu's Quit was chosen.
     quit_asked: Arc<AtomicBool>,
+    /// What became of each `lucid://` link, to tell the user.
+    links_done: Receiver<links::Outcome>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
     /// The update loop; `None` in a build or install that checks nothing.
@@ -298,6 +309,14 @@ impl App {
         if self.quit_asked.swap(false, Ordering::SeqCst) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx.request_repaint();
+        }
+        match self.links_done.try_recv() {
+            Ok(links::Outcome::SignedIn) => self.shell.show_signed_in(),
+            Ok(links::Outcome::Refused) => self.shell.show_notice(
+                "Sign-in failed",
+                "The engine did not take the sign-in. Sign in again.",
+            ),
+            Err(_) => {}
         }
         self.shell.set_working_agents(self.watch.working());
         self.hear_updater(ctx);
@@ -483,17 +502,19 @@ impl eframe::App for App {
 }
 
 /// Single instance (ADR-0206), keyed on the port-suffixed userData: a second launch hands its
-/// argv to the first, which comes to the front, and quits (`Break`). A lock that cannot be taken
+/// argv to the first, which comes to the front and takes the link among them, and quits (`Break`). A lock that cannot be taken
 /// does not stop the app (`Continue(None)`), as Electron's lock failing open.
 fn single_instance(
     l: &Launch,
     ctx: &Arc<OnceLock<egui::Context>>,
+    links: &Sender<String>,
 ) -> ControlFlow<(), Option<single_instance::InstanceLock>> {
     match single_instance::acquire(&l.user_data, &std::env::args().collect::<Vec<_>>()) {
         Ok(Instance::Secondary) => ControlFlow::Break(()),
         Ok(Instance::Primary(lock)) => {
-            let c = Arc::clone(ctx);
-            let _ = lock.listen(move |_argv| {
+            let (c, links) = (Arc::clone(ctx), links.clone());
+            let _ = lock.listen(move |argv| {
+                links::queue(&argv, &links);
                 if let Some(c) = c.get() {
                     notify::raise(c);
                 }
@@ -626,6 +647,7 @@ fn start_engine(
     seat: Arc<agent_browser::Seat>,
     end: Ending,
     seen: Arc<notify::Watch>,
+    (links, links_done): (Receiver<String>, Sender<links::Outcome>),
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -647,6 +669,14 @@ fn start_engine(
             let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
             let window = Arc::clone(&ctx);
             std::thread::spawn(move || notify::run(&seen, &engine, &window, &ending, product));
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            std::thread::spawn(move || {
+                let waker = engine.clone();
+                links::serve(&links, &engine, &ending, |outcome| {
+                    let _ = links_done.send(outcome);
+                    waker.wake();
+                });
+            });
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -721,18 +751,73 @@ fn old_window(
     launch.old_window.then(|| (Arc::clone(old), without))
 }
 
-#[expect(clippy::print_stdout, reason = "--version prints to stdout")]
-fn print_version() {
-    println!("{}", env!("CARGO_PKG_VERSION"));
+/// `--version` and `--check-install`: answers on the terminal and opens nothing.
+fn asked_only() -> Option<eframe::Result> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
+            {
+                println!("{APP_VERSION}");
+            }
+            Some(Ok(()))
+        }
+        Some("--check-install") => Some(check_install()),
+        _ => None,
+    }
+}
+
+/// Makes this the one window of its data folder, takes the `lucid://` link of the command line and what a release
+/// registers. `Break`: another window has it, and got the link.
+fn first_start(
+    launch: Option<&Launch>,
+    ctx: &Arc<OnceLock<egui::Context>>,
+) -> ControlFlow<(), (Option<single_instance::InstanceLock>, Receiver<String>)> {
+    let (links, arriving) = mpsc::channel();
+    links::queue(&std::env::args().collect::<Vec<_>>(), &links);
+    let instance = match launch {
+        Some(l) => single_instance(l, ctx, &links)?,
+        None => None,
+    };
+    if let Some(l) = launch
+        && l.claims_links()
+    {
+        claim_links(l);
+    }
+    #[cfg(target_os = "macos")]
+    links::apple::watch(links);
+    ControlFlow::Continue((instance, arriving))
+}
+
+/// What an installed release takes for itself at each start: `lucid://` links, and on Windows the `lucid` command.
+fn claim_links(l: &Launch) {
+    #[cfg(windows)]
+    if let Some(package) = &l.package
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        cli_forwarder::install(std::path::Path::new(&local), &package.resources);
+    }
+    // Only Windows needs the launch.
+    #[cfg(not(windows))]
+    let _ = l;
+    // `reg.exe` and `xdg-settings` take their time.
+    std::thread::spawn(|| {
+        let _ = deep_link::register_protocol_client(
+            deep_link::AUTH_PROTOCOL,
+            "lucidagentide-desktop.desktop",
+            None,
+        );
+    });
+}
+
+/// A release's window id: the name of its menu entry.
+fn window_id(l: &Launch) -> Option<&'static str> {
+    let release = l.package.as_ref()?.channel == packaged::Channel::Release;
+    release.then_some("lucidagentide-desktop")
 }
 
 fn main() -> eframe::Result {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        print_version();
-        return Ok(());
-    }
-    if std::env::args().nth(1).as_deref() == Some("--check-install") {
-        return check_install();
+    if let Some(answer) = asked_only() {
+        return answer;
     }
     lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
@@ -751,12 +836,9 @@ fn main() -> eframe::Result {
         ));
         return Ok(());
     }
-    let instance = match &launch {
-        Ok(l) => match single_instance(l, &ctx_cell) {
-            ControlFlow::Break(()) => return Ok(()),
-            ControlFlow::Continue(lock) => lock,
-        },
-        Err(_) => None,
+    let (instance, arriving_links) = match first_start(launch.as_ref().ok(), &ctx_cell) {
+        ControlFlow::Break(()) => return Ok(()),
+        ControlFlow::Continue(first) => first,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let old = web::Engine::default();
@@ -764,11 +846,13 @@ fn main() -> eframe::Result {
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let (way_back, updater) = updates(&launch, &ctx_cell);
     let installing = update::Pending::default();
+    let window_id = launch.as_ref().ok().and_then(window_id);
     let ending = Ending::default();
     let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
     let session_over = heed_session_end(&ctx_cell);
     let seat = Arc::<agent_browser::Seat>::default();
+    let (tell, links_done) = mpsc::channel();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
             let (thread, rx) = start_engine(
@@ -777,6 +861,7 @@ fn main() -> eframe::Result {
                 Arc::clone(&seat),
                 ending.clone(),
                 Arc::clone(&watch),
+                (arriving_links, tell),
             );
             (Some(thread), Some(rx), None)
         }
@@ -800,12 +885,14 @@ fn main() -> eframe::Result {
         wire: None,
         failed,
         product,
+        window_id,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
         prefs_set_aside,
         watch,
         session_over,
         quit_asked: Arc::default(),
+        links_done,
         restarting: None,
         updater,
         installing: Arc::clone(&installing),
@@ -841,13 +928,15 @@ fn show(
     ending: &Ending,
     seat: Arc<agent_browser::Seat>,
 ) -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(WINDOW_TITLE)
+        // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+        .with_decorations(false)
+        .with_inner_size(START_SIZE)
+        .with_min_inner_size(MIN_SIZE);
+    viewport.app_id = app.window_id.map(str::to_owned);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
-            .with_decorations(false)
-            .with_inner_size(START_SIZE)
-            .with_min_inner_size(MIN_SIZE),
+        viewport,
         ..Default::default()
     };
     web::run(
@@ -1009,12 +1098,14 @@ mod tests {
             wire: None,
             failed: Some("The engine stopped.".to_owned()),
             product: "LUCID",
+            window_id: None,
             last_check: Instant::now(),
             relaunch: RelaunchCell::default(),
             prefs_set_aside: Rc::default(),
             watch: Arc::default(),
             session_over: Arc::default(),
             quit_asked: Arc::default(),
+            links_done: mpsc::channel().1,
             restarting: None,
             updater: None,
             installing: update::Pending::default(),

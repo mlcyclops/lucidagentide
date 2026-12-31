@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/build/runtime_pin.ts - P-RUNTIME-PIN.1 (ADR-0547, issue #598): the decisions fetch-runtimes.ts makes
+// native/packaging/scripts/runtime_pin.ts - P-RUNTIME-PIN.1 (ADR-0547, issue #598): the decisions fetch-runtimes.ts makes
 // about a runtime already on disk, kept pure so they are testable (fetch-runtimes.ts runs on import).
 //
 // A cached runtime used to count as good because the file existed. When the Bun pin moved from 1.4.2 to 1.4.4

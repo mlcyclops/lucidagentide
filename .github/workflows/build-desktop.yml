@@ -104,7 +104,7 @@ jobs:
         working-directory: desktop
 
       # The static bun + uv binaries the installed app needs (so it has no prerequisites) are now
-      # fetched + SHA-256-verified by desktop/build/fetch-runtimes.ts, which each `dist:<os>` script
+      # fetched + SHA-256-verified by native/packaging/scripts/fetch-runtimes.ts, which each `dist:<os>` script
       # runs first (pinned versions, vendor-cross-checked hashes — fail-closed). The old inline
       # `latest`-curl steps were unpinned/unverified AND shadowed that path, so they were removed.
       # electron-updater compares VERSION numbers. A rolling "latest" release that always ships 0.1.0
@@ -240,7 +240,7 @@ jobs:
       - name: Stage Azure Artifact Signing tools (Windows)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
-        run: ./desktop/build/stage-trusted-signing.ps1
+        run: ./native/packaging/windows/stage-trusted-signing.ps1
 
       - name: Build installer (${{ matrix.script }})
         run: bun run ${{ matrix.script }}
@@ -278,7 +278,7 @@ jobs:
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
         working-directory: desktop
-        run: ./build/verify-win-signatures.ps1 -ReleaseDir release -InstallerExtensions .exe, .msi
+        run: ../native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir release -InstallerExtensions .exe, .msi
 
       # Air-gap gate (ADR-0225): prove the PACKAGED app is self-contained — omp + the scanner's Python
       # resolve and RUN from bundled resources, so an air-gapped host works cold with no `bun add -g` /

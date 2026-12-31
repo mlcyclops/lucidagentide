@@ -286,6 +286,22 @@ export function flagStartsOf(script: string, flags: readonly string[]): void {
   }
 }
 
+/** omp asks for the real path of every `--trusted-extension` before it loads it. In a Windows container the mount manager
+ *  tells nobody one (EPERM, ADR-0397), and omp ends. From now on that answer, for a file directly in `dir`, is the path
+ *  itself: `dir` is LUCID's own folder as Bun resolved it when it loaded this process's preload from there, and a
+ *  container only reads it. Folders are compared as Windows does. Every other path and every other error stays as it
+ *  was. */
+export function realPathsIn(dir: string): void {
+  const native = realpathSync.native, key = (p: string) => win32.normalize(p).toLowerCase();
+  Object.assign(realpathSync, { native: (path: string, options?: BufferEncoding) => {
+    try { return native(path, options); } catch (e) {
+      const refused = e as NodeJS.ErrnoException;
+      if (refused.code === "EPERM" && win32.dirname(key(String(path))) === key(dir)) return path;
+      throw e;
+    }
+  } });
+}
+
 /** The script a Bun shim for omp runs, or null. Windows: `<dir>\bin\omp.exe` beside `omp.bunx`, whose UTF-16LE text
  *  starts with the script's path relative to `<dir>`, a closing quote, a NUL, then the runtime's name (`bun`). POSIX:
  *  `.bin/omp` links to (or is a copy of) the package's `dist/cli.js`, a script with a bun shebang. */

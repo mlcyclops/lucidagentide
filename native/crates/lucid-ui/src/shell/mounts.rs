@@ -93,7 +93,7 @@ impl Default for Mounts {
         Self {
             bell: AttentionBell::new(),
             settings_landed: false,
-            about: AboutPanel::new(env!("CARGO_PKG_VERSION")),
+            about: AboutPanel::new(lucid_base::version::APP_VERSION),
             card: UpdateCard::new(),
             recovery: RecoverySupervisor::new(),
             security: SecurityPanel::default(),

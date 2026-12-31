@@ -4,8 +4,12 @@
 it starts, on the system it is for. In CI: `git push origin HEAD:refs/heads/package/<name>`
 (`.github/workflows/package-rust.yml`), files kept for 14 days. No Electron, no Chromium.
 
-`native/packaging/parts.json` is the only list of what goes in. It starts from the files `desktop/package.json` ships and
-says what to leave out and why. The packages under `node_modules` are not listed anywhere: Bun follows the imports of the
+Without `--release` the build is a preview: it runs beside the released app and registers nothing. With `--release` it
+takes the released app's place (below). `resources/parts.json` records which, and the app and `lucid` read it;
+`resources/install-kind` says how the app was installed (`folder`, `nsis`, `msi`, `mac-zip`, `appimage`, `deb`, `rpm`).
+
+`native/packaging/parts.json` is the only list of what goes in (it no longer depends on `desktop/package.json` or on
+scripts that go away with Electron). The packages under `node_modules` are not listed anywhere: Bun follows the imports of the
 programs in `run`, and the same is done once more inside the finished package, so an import that leads nowhere stops the
 build.
 
@@ -38,6 +42,49 @@ each program from `cargo metadata`, the npm packages from `node_modules` and fro
 package that only names its licence gets the text in `native/packaging/licenses/text`. Anything without a notice stops the
 build, and so does a new version of Bun or Python until its licence file is there.
 
+## Release
+
+| system | files | installs to |
+|---|---|---|
+| Windows | `LucidAgent-Setup.exe` (NSIS, per user), `LucidAgent-win-x64.msi` (per machine) | `%LOCALAPPDATA%\Programs\LucidAgentIDE`, `Program Files\LucidAgentIDE` |
+| macOS arm64 | `LucidAgent-mac-arm64.zip`, ad-hoc signed | `LucidAgentIDE.app`, bundle id `com.lucidagentide.desktop` |
+| Linux x64 | `LucidAgent-x86_64.AppImage`, deb and rpm `lucidagentide-desktop` | `/opt/LucidAgentIDE`, `/usr/bin/lucidagentide-desktop` |
+
+A release also writes `latest.yml`, `latest-mac.yml` and `latest-linux.yml` for the updater
+(`native/xtask/src/package/feed.rs`); nothing uploads them yet.
+
+It uses the released app's port 5319, the data folder `LucidAgentIDE` (the Rust app's own; the old one is copied once),
+registers `lucid://`, and owns the scheduled jobs' system tasks and the browser relay host: it does not set
+`LUCID_JOB_TASK_OWNER`, so at its start the engine registers the tasks again with this install's `lucid`. For both it also
+ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
+
+- **`lucid://`**: a link on the command line, from a second start (which hands it to the running window) or from macOS
+  is held until the engine is up and its sign-in saved in the engine's vault (`crates/lucid-app/src/links.rs`). The window
+  says "Signed in" only when the engine took it; the old window said it before asking. An interrupted purchase is not
+  resumed yet: the Rust market area keeps none.
+- **Windows `lucid`**: each start writes `%LOCALAPPDATA%\Microsoft\WindowsApps\lucid.cmd` to `bin\lucid.exe`, as the old
+  app did; a `lucid.cmd` without the marker line stays (`crates/lucid-app/src/cli_forwarder.rs`).
+- **Setup over the old app**: same registry keys, name and shortcuts as electron-builder. It runs the installed version's
+  own uninstaller with `--updated`, so data, tasks and shortcuts stay; `--updated /S` from electron-updater ends with
+  the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. Going back, the
+  old Setup uninstalls the Rust app the same way.
+- **MSI**: the old MSI's upgrade code, so it replaces that one; it writes over every file, else a file of the old app
+  with a version number counts as newer and goes with the old product. A Setup over an MSI install removes the MSI,
+  elevated, else it stops: the old app's updater would leave both (deliberate change). An MSI over a per-user Setup
+  install lands beside it, as before: a management tool cannot remove a user's install.
+- **Uninstall** (`windows/cleanup.ps1`, both installers): ends what runs from the folder, removes the `LUCID Job *`
+  tasks, the `lucid.cmd` with the marker, `lucid://` and the browser relay host when they point into the folder, the
+  local agent manifests and crash dumps. The data stays. The old app also removed a per-machine Windows Error Reporting
+  key that the Rust app never writes.
+- **Linux**: the deb and rpm replace the old packages in place (nfpm). An upgrade over the old rpm registers, then
+  removes, the `update-alternatives` entry that the old package's uninstall script expects; without it dnf 5 fails the
+  upgrade. The tar.gz with `install.sh` stays for the preview.
+- **macOS**: the zip as before. The cask at the switch is `native/packaging/macos/lucidagentide.rb`.
+- **Signing**: Windows programs and installers are signed with Azure Artifact Signing (`windows/sign.ps1`, the
+  account and profile of the old build) when `LUCID_WIN_AZURE_SIGN=1`; CI sets it only on `package/sign-*` branches with
+  the secrets. Otherwise everything is unsigned and the run says so. macOS stays ad-hoc signed (no Apple certificate).
+- **Version**: the release version of `desktop/version.ts`; the release step raises it before building.
+
 ## Decided
 
 - **Bun runs the engine, there is no compiled `lucid-engine`.** That was made because Bun 1.3 could not read a `.ts` or
@@ -47,6 +94,9 @@ build, and so does a new version of Bun or Python until its licence file is ther
   110 MB more memory for as long as it runs, and 44 MB on disk beside the sources, which agents need anyway.
 - **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
   `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
+  `lucid` in a terminal starts it and the MXC executor from the package only, never from PATH or `~/.omp`, and only when
+  nobody but the package's owner and administrators can have changed them
+  (`native/crates/lucid-cli/PORTING.md`, "Windows containers").
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the folder `LucidAgentIDE`.
   The Rust app keeps a folder of its own when it becomes the released one (owner, 2026-12-30): then neither app can damage
@@ -56,16 +106,16 @@ build, and so does a new version of Bun or Python until its licence file is ther
   old folder is only read. While the old app is open the first start stops and asks the user to quit it, because its
   database would change under the copy. An interrupted copy is finished by the next start. The window's own settings
   (Chromium's Local Storage) are not in it.
-- **`lucid://` stays with the released app**: no package registers it.
-- **Scheduled jobs stay with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
+- **A preview leaves `lucid://` with the released app**: it registers nothing.
+- **A preview leaves scheduled jobs with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
   (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
   by deleting its folder. A job armed in it runs while it is open.
 - **The `lucid` command** is the Rust program (`crates/lucid-cli`) at `resources/repo/bin/lucid`, on macOS and Linux. It
   takes Bun, omp and Python from the package. Where `resources/parts.json` lies it also names the package's resources and
-  the job task owner to what it starts, as the app does. Of `harness/launcher` only the modules the engine imports go in,
+  in a preview the job task owner to what it starts, as the app does. Of `harness/launcher` only the modules the engine imports go in,
   so `herd`, `kb`, `agent-firewall` and `browser-relay` are refused. While the data folder it would use is the old app's, it starts no omp and no engine. Windows has no `lucid`: there the session, `acp` and
-  `--mode rpc` still run the TypeScript launcher. `tools/package_start.sh` runs the packaged command after the app. No
+  `--mode rpc` still run the TypeScript launcher. `tools/package_start.sh` runs the packaged command after the app. In a preview no
   system task is registered for a job, and no browser relay host (the installed LUCID keeps its own).
 - **A copy before the first start.** Settings, the vault's file and the job list in `~/.omp` are used by the installed
   LUCID too. Before its first start a packaged app copies the three to `~/.omp/lucid-preview-backup-<date>` (folder 0700,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/build/make-icons.ts - rasterize the brand SVGs into the icons
-// electron-builder consumes. Sources of truth are build/icon.svg (Agent) and
+// electron-builder consumes. Sources of truth are native/packaging/icon.svg (Agent) and
 // build/icon-creator.svg (Creator, P-SETUX.1 / ADR-0618; the Creator overlay
 // electron-builder.creator.cjs points every icon field at the -creator files).
 //
@@ -33,7 +33,7 @@ function renderPng(svg: string, size: number): Buffer {
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];
 
 for (const name of ["icon", "icon-creator"]) {
-  const svg = readFileSync(join(HERE, `${name}.svg`), "utf8");
+  const svg = readFileSync(name === "icon" ? join(HERE, "..", "..", "native", "packaging", "icon.svg") : join(HERE, `${name}.svg`), "utf8");
   // 1024 master → macOS icns (electron-builder) + a high-res reference.
   writeFileSync(join(HERE, `${name}.png`), renderPng(svg, 1024));
   writeFileSync(join(HERE, `${name}.ico`), await pngToIco(icoSizes.map((s) => renderPng(svg, s))));

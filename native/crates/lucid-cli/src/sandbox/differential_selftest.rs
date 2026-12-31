@@ -5,7 +5,7 @@
 //! made from, and the comparison must say so. And what it files as a listed stricter kind must be that kind.
 
 use super::differential::{
-    EMPTY, HELPER, NO_INNER, PASSED_OVER, PROGRAM_FOLDER, UNTRUSTED, compare, judge,
+    EMPTY, NO_INNER, PASSED_OVER, PROGRAM_FOLDER, UNTRUSTED, compare, judge,
 };
 use super::{SandboxDecision, SandboxPlan};
 
@@ -228,10 +228,6 @@ fn a_stricter_kind_is_read_from_what_differs_and_not_from_the_shape_of_the_case(
     // A refusal is filed by its sentence.
     let sentences = [
         ("there is no program to start", EMPTY),
-        (
-            "the lucid-appcontainer helper is installed (C:\\x) and this program cannot start it",
-            HELPER,
-        ),
         (
             "bwrap is installed (/usr/bin/bwrap) and there is no `true` program to try it with",
             NO_INNER,

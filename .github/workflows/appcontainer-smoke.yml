@@ -2,7 +2,7 @@
 # agent actually boots. Three field failures in a row (no stdio, no grants, bun 1.3.14's cwd walk) all
 # passed every unit test and every Linux check, because none of them ran a real AppContainer. This job
 # does: it builds the helper, then runs the REAL omp inside the container on the SAME bun version the
-# installer bundles (read from desktop/build/fetch-runtimes.ts), and fails unless it answers.
+# installer bundles (read from native/packaging/scripts/fetch-runtimes.ts), and fails unless it answers.
 name: Windows AppContainer smoke
 
 on:

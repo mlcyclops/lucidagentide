@@ -82,7 +82,7 @@ Kept in `parse_process_list`: a `ps` line whose command holds a line terminator 
 
 No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
 
-Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
+Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended; a process leaves a `KillJob` only where `Breakaway` allows it). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
 
 ### url_policy
 
@@ -737,22 +737,13 @@ Source: `desktop/version.ts` @ `6dbbcdd38bbde312b6217c15428e48184746f7be`
 
 | TS test name | Rust test name |
 |---|---|
-| (none; characterization) | char_version_app_version_is_the_ts_value |
 | (none; characterization) | char_version_app_version_is_semver_core_plus_optional_prerelease |
 | (none; characterization) | char_version_app_version_has_no_surrounding_whitespace_or_v_prefix |
 
-Differential: APP_VERSION 1 (the module exports one constant and no functions).
-
-- The module is 910 lines of release-notes comment plus `export const APP_VERSION`. The unit-prompt lists "omp-legacy-pi-modules" as an external import, but that name only appears inside a comment (desktop/version.ts:458); there is no runtime import, so nothing is left unported.
-- version.ts says desktop/package.json mirrors APP_VERSION. That is not tested from the crate: it would reach outside native/crates/lucid-base and go red on any TS version bump while the port is pinned to the shas.txt snapshot. Rule: Bump APP_VERSION in src/version.rs with each release; regenerating the differential fixture catches drift.
-
 **Behavior notes**
 
-- The TS file is 910 lines of release-notes comments plus one export, `APP_VERSION`. It imports nothing at runtime (`omp-legacy-pi-modules` appears only inside a comment), so nothing is left unported. The comments are not carried over.
-
-**Not differentially checked**
-
-- No functions; the one constant APP_VERSION is checked (1 case).
+- `build.rs` reads `APP_VERSION` from `desktop/version.ts`, so a release bumps one place. Nothing is compared differentially: the value is the source file's. When `desktop/` goes away, the constant moves here.
+- The release-notes comments of the TS file are not carried over.
 
 ### addon_seam
 

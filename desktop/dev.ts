@@ -527,7 +527,7 @@ function whisperDeps(): WhisperRuntimeDeps {
 }
 import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
+import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, loopbackExempted, pinnedShell, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { absoluteProgram, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
 import { brokerScope, refusedGitCall, runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
@@ -8472,10 +8472,11 @@ return Bun.serve({
         if (!target) return json({ ok: false, error: "target required" });
         return json({ ok: true, data: await checkouts.peers(target, cwd) });
       }
-      if (p === "/api/checkout/gate" && req.method === "GET") {
+      // POST { command }. GET with &command= is what a held lane started before that sends.
+      if (p === "/api/checkout/gate" && (req.method === "POST" || req.method === "GET")) {
         const target = String(url.searchParams.get("target") ?? "").trim();
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
-        const command = String(url.searchParams.get("command") ?? "");
+        const command = String((req.method === "POST" ? (await readBody<{ command?: unknown }>(req)).command : url.searchParams.get("command")) ?? "");
         if (!target) return json({ ok: false, error: "target required" });
         const d = await checkouts.gate(target, cwd, command);
         if (d.block) emitSecurityEvent({ category: "exec", type: "checkout_gate", decision: "block", severity: "low", tool: "git", reason: (d.reason ?? "").slice(0, 200) });
@@ -9199,8 +9200,6 @@ function sandboxControlNow(): SandboxControlView {
  *  same inputs acp_backend passes to appContainerRuntimeGrants, so the list matches the real grants. */
 function sandboxRuntimeFoldersNow(): RuntimeFolderView[] {
   if (!sandboxControlNow().available) return [];
-  let shellPath: string | null = null;
-  try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config */ }
-  const g = appContainerRuntimeGrants({ repoRoot: resolvedRepo().root, home: homedir(), bunBin: process.env.LUCID_BUN_BIN, ompBin: process.env.LUCID_OMP_BIN, shellPath, gitRoot: discoverGitRoot(process.env) });
+  const g = appContainerRuntimeGrants({ repoRoot: resolvedRepo().root, home: homedir(), bunBin: process.env.LUCID_BUN_BIN, ompBin: process.env.LUCID_OMP_BIN, shellPath: pinnedShell(homedir(), currentWorkspace()), gitRoot: discoverGitRoot(process.env) });
   return runtimeFolderView({ workspace: currentWorkspace(), grantRx: g.grantRx, grantRw: g.grantRw, tmpDir: g.tmpDir, policy: managedPolicyFolderPlan(false) });
 }
