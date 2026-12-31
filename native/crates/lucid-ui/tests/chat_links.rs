@@ -294,7 +294,7 @@ impl Window {
                         sandbox,
                     },
                 ) => {
-                    assert_eq!(mime, lucid_webview::policy::MEDIA_PAGE);
+                    assert_eq!(mime, lucid_webview::policy::MEDIA_PAGE, "the media page");
                     assert_eq!(sandbox, Some("allow-scripts"), "no origin of the engine's");
                     let page = String::from_utf8(body).expect("utf-8");
                     let src = page

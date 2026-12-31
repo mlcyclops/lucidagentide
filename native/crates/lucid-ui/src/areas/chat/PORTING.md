@@ -494,10 +494,13 @@ the old app; every other link with a scheme goes to `open_external`.
 
 Differences from the old app:
 
-- The player is the system web view loading the engine's `/api/chat/media` (token as `?t=`, frame with
-  no sandbox grant). The frame is not the app's document, so it does not autoplay: press play. No web view
-  has been watched playing media in the built app yet.
-- The old `<video>` reports `error`; a frame around the file reports nothing. A file the web view cannot
+- The player is a page of the app's own in the system web view, with a `<video>` or `<audio>` on the
+  engine's `/api/chat/media` (token as `?t=`), the old element's attributes included. The page may load
+  media from this machine and nothing else. A frame on the address alone never played in WebKit. Played in
+  the built app on Linux (`--cfg lucid_webkitgtk`, WebKitGTK 2.54); not yet on Windows or macOS.
+- Known fault of the `lucid_webkitgtk` build on X11: after a few opens of the player the app can exit with
+  `BadWindow` while the web view is taken down. That build is not the default one, and CI has no WebKitGTK.
+- The old `<video>` reports `error`; a page without scripts reports nothing. A file the web view cannot
   decode, or one the engine refuses, shows as the web view draws it, with "Open in system player" under
   it. A file outside the workspace that is not on disk closes the dialog with "Couldn't play the file".
 - "Open in system player" stands under the page, and alone in a window without web views (a Linux build
@@ -506,10 +509,8 @@ Differences from the old app:
   the system's opener run on a thread of their own. On Windows the opener is `ShellExecuteW` (not run on
   Windows yet).
 - Esc closes the dialog, from the window or from the page around the media. After a press inside the
-  media itself the keyboard is in the file's own frame, which says nothing to the app: Esc does not close
+  media itself the keyboard is in the media's frame, which says nothing to the app: Esc does not close
   then, Close does.
-- The old `<video>` has `controlslist="nodownload noremoteplayback"`. The frame has neither: the host
-  denies downloads, and the web view may offer casting or AirPlay.
 - The web view shows no right-press menu of its own, in this and every other view.
 - Main only: no `laneId`, since lane turns are not in this area.
 - A new session or workspace drops a pending link, question (its toast too) and player (app.ts drops them
