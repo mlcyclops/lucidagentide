@@ -1781,8 +1781,8 @@ mod tests {
         assert!(stage["stage"].get("e2ee_leader").is_none());
         assert_eq!(h.e2ee_keys(&cp, &cy, Some(&Value::from(2)), Some(&serde_json::json!([{"peer": bp, "blob": "AAAA"}]))).unwrap()["delivered"], Value::from(1));
 
-        // nothing of it in state.json
+        // nothing of it in state.json; a random hex id may hold the letters e2ee, so look for the names
         let snapshot = h.st.lock().snapshot();
-        assert!(!snapshot.contains("e2ee") && !snapshot.contains("BEGIN CERTIFICATE") && !snapshot.contains(&point) && !snapshot.contains(&"f".repeat(64)));
+        assert!(!snapshot.contains("e2ee_") && !snapshot.contains("\"e2ee\"") && !snapshot.contains("BEGIN CERTIFICATE") && !snapshot.contains(&point) && !snapshot.contains(&"f".repeat(64)));
     }
 }
