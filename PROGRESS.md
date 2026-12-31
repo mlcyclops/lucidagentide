@@ -7331,3 +7331,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
 - **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
 - **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.
+
+## Engine: groups with nothing in their way move to Rust
+- **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
+- **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
+- **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.
