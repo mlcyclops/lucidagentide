@@ -373,14 +373,11 @@ impl Shell {
         self.mounts.bell.open_lane(lane);
     }
 
-    /// What a close would lose: a running turn before a working agent before unsent text.
-    fn at_risk(areas: &[Box<dyn Area>], working_agents: usize) -> Option<AtRisk> {
-        let found = areas.iter().find_map(|a| a.at_risk());
-        if found != Some(AtRisk::Turn) && working_agents > 0 {
-            Some(AtRisk::Agent)
-        } else {
-            found
-        }
+    /// What a close would lose.
+    fn at_risk(areas: &[Box<dyn Area>], working_agents: usize) -> Vec<AtRisk> {
+        let agent = (working_agents > 0).then_some(AtRisk::Agent);
+        let found = areas.iter().flat_map(|a| a.at_risk());
+        found.chain(agent).collect()
     }
 
     /// Takes the relaunch an area asked for, with the tickets it answers. The app acts on it

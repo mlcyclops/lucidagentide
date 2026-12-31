@@ -1228,12 +1228,10 @@ impl Area for ChatArea {
         AreaId::Chat
     }
 
-    fn at_risk(&self) -> Option<AtRisk> {
-        if self.busy() {
-            Some(AtRisk::Turn)
-        } else {
-            self.composer.has_draft().then_some(AtRisk::Draft)
-        }
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let turn = self.busy().then_some(AtRisk::Turn);
+        let draft = self.composer.has_draft().then_some(AtRisk::Composer);
+        turn.into_iter().chain(draft).collect()
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {

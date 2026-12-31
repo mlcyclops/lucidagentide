@@ -9,7 +9,7 @@ use egui::{Id, Key, Modifiers, Ui, ViewportCommand};
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, dialog_header};
 
 /// Work that closing the window would lose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AtRisk {
     /// A turn or a goal loop of the conversation runs.
@@ -17,26 +17,63 @@ pub enum AtRisk {
     /// A Fleet agent works.
     Agent,
     /// The message box holds a prompt that was not sent.
-    Draft,
+    Composer,
+    /// The box of a Fleet agent's card holds unsent text; the agent's name, empty when unknown.
+    FleetAgent(String),
+    /// Ask Lucid's box holds unsent text.
+    AskLucid,
 }
 
-impl AtRisk {
-    /// `{reason} Closing now loses it.`
-    fn text(self) -> &'static str {
-        match self {
-            Self::Turn => "A turn is still streaming and will be cut off. Closing now loses it.",
-            Self::Agent => "An agent is still working and will be cut off. Closing now loses it.",
-            Self::Draft => "You have an unsent prompt in the composer. Closing now loses it.",
-        }
+/// The words of the question: what runs, where unsent text is, and what closing does. A draft in
+/// the message box alone reads as in the old app.
+fn words(risks: &[AtRisk]) -> String {
+    let mut said = Vec::new();
+    if risks.contains(&AtRisk::Turn) {
+        said.push("A turn is still streaming and will be cut off.".to_owned());
+    } else if risks.contains(&AtRisk::Agent) {
+        said.push("An agent is still working and will be cut off.".to_owned());
     }
+    let agents: Vec<&str> = risks
+        .iter()
+        .filter_map(|r| match r {
+            AtRisk::FleetAgent(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut places = Vec::new();
+    if risks.contains(&AtRisk::Composer) {
+        places.push("the composer".to_owned());
+    }
+    match agents.as_slice() {
+        [] => {}
+        [""] => places.push("a Fleet agent's box".to_owned()),
+        [name] => places.push(format!("the box of agent \"{name}\"")),
+        many => places.push(format!("the boxes of {} Fleet agents", many.len())),
+    }
+    if risks.contains(&AtRisk::AskLucid) {
+        places.push("Ask Lucid".to_owned());
+    }
+    match places.as_slice() {
+        [] => {}
+        [one] if one == "the composer" => {
+            said.push("You have an unsent prompt in the composer.".to_owned());
+        }
+        [one] => said.push(format!("You have unsent text in {one}.")),
+        [first @ .., last] => said.push(format!(
+            "You have unsent text in {} and {last}.",
+            first.join(", ")
+        )),
+    }
+    said.push("Closing now loses it.".to_owned());
+    said.join(" ")
 }
 
 const TITLE: &str = "Close LUCID?";
 
 /// The question while it is up.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Question {
-    risk: AtRisk,
+    words: String,
     /// What had the keyboard; "Stay" gives it back.
     opener: Option<Id>,
     /// Whether the dialog has taken the keyboard.
@@ -72,25 +109,29 @@ impl CloseGuard {
 
     /// Holds back a close asked for in this frame while `risk` says what it would lose. Asked
     /// again while the question is up, the window stays and no second question opens.
-    pub(super) fn hold(&mut self, ui: &Ui, risk: impl FnOnce() -> Option<AtRisk>) {
+    pub(super) fn hold(&mut self, ui: &Ui, risks: impl FnOnce() -> Vec<AtRisk>) {
         // Read before anything else takes the key: the question lies over all of it.
-        if let Self::Asking(q) = *self
+        if let Self::Asking(q) = self
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            self.stay(ui, q);
+            let opener = q.opener;
+            self.stay(ui, opener);
         }
         if matches!(self, Self::Allowed) || !ui.input(|i| i.viewport().close_requested()) {
             return;
         }
         if !self.is_asking() {
-            let Some(risk) = risk() else { return };
+            let risks = risks();
+            if risks.is_empty() {
+                return;
+            }
             let opener = ui.memory(egui::Memory::focused);
             // Nothing typed now may reach the message box behind the question.
             if let Some(id) = opener {
                 ui.memory_mut(|m| m.surrender_focus(id));
             }
             *self = Self::Asking(Question {
-                risk,
+                words: words(&risks),
                 opener,
                 focused: Focused::NotYet,
             });
@@ -103,9 +144,9 @@ impl CloseGuard {
         ui.ctx().request_repaint();
     }
 
-    fn stay(&mut self, ui: &Ui, q: Question) {
+    fn stay(&mut self, ui: &Ui, opener: Option<Id>) {
         *self = Self::Watching;
-        if let Some(id) = q.opener {
+        if let Some(id) = opener {
             ui.memory_mut(|m| m.request_focus(id));
         }
         ui.ctx().request_repaint();
@@ -114,22 +155,21 @@ impl CloseGuard {
     /// Draws the question. Escape and a press beside it mean "Stay", which also has the keyboard,
     /// so that Enter loses nothing.
     pub(super) fn ui(&mut self, ui: &mut Ui) {
-        let Self::Asking(q) = *self else { return };
+        let Self::Asking(q) = self else { return };
+        let (opener, focused) = (q.opener, q.focused);
         let mut open = true;
         let pressed = Dialog::new(Id::unique("lucid-close-guard"), TITLE)
             .show(ui.ctx(), &mut open, |ui| {
-                dialog_header(ui, "close", TITLE, q.risk.text());
-                buttons(ui, q.focused)
+                dialog_header(ui, "close", TITLE, &q.words);
+                buttons(ui, focused)
             })
             .flatten();
-        if let Self::Asking(q) = self {
-            q.focused = Focused::Yes;
-        }
+        q.focused = Focused::Yes;
         if pressed == Some(Choice::Close) {
             *self = Self::Allowed;
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         } else if pressed == Some(Choice::Stay) || !open {
-            self.stay(ui, q);
+            self.stay(ui, opener);
         }
     }
 }

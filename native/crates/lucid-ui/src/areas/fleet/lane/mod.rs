@@ -240,6 +240,12 @@ impl Lanes {
         }
     }
 
+    /// The lanes whose box holds a prompt that was not sent.
+    pub(super) fn unsent(&self) -> impl Iterator<Item = &str> {
+        let drafts = self.cards.iter().filter(|(_, c)| c.has_draft());
+        drafts.map(|(id, _)| id.as_str())
+    }
+
     /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
     /// this frame.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, status: &FleetStatus, now: f64) {

@@ -25,6 +25,7 @@ use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Reply, Role, Turn,
     bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
 };
+use crate::shell::AtRisk;
 use crate::areas::{Area, AreaCtx, AreaId, EngineStream, StreamCall, StreamItem};
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
@@ -715,6 +716,13 @@ impl AskLucid {
 impl Area for AskLucid {
     fn id(&self) -> AreaId {
         AreaId::AskLucid
+    }
+
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let unsent = !self.input.trim().is_empty()
+            || !self.attach.images().is_empty()
+            || self.attach.chips().next().is_some();
+        unsent.then_some(AtRisk::AskLucid).into_iter().collect()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

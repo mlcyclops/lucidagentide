@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
@@ -16,18 +17,24 @@ use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 
 const DRAFT: &str = "You have an unsent prompt in the composer. Closing now loses it.";
+const STATUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/status.json");
 const TURN: &str = "A turn is still streaming and will be cut off. Closing now loses it.";
-const AGENT: &str = "An agent is still working and will be cut off. Closing now loses it.";
+const AGENT: &str = "An agent is still working and will be cut off.";
 
 /// An engine that hangs: no call is answered and no turn ends.
 #[derive(Debug, Default, Clone)]
 struct Hung {
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    /// Answers the Fleet status, for a test that needs a card.
+    fleet: bool,
     turns: Arc<Mutex<Vec<StreamSink>>>,
 }
 
 impl Engine for Hung {
-    fn call(&self, call: EngineCall, _reply: EngineReply) {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        if self.fleet && call.path == "/api/fleet/status" {
+            reply(Ok(STATUS.to_owned()));
+        }
         self.calls.lock().expect("lock").push(call);
     }
     fn is_running(&self) -> bool {
@@ -167,7 +174,11 @@ fn a_running_turn_and_a_working_agent_are_asked_about() {
     h.state_mut().set_working_agents(2);
     assert!(close(&mut h));
     assert!(h.query_by_label_contains(AGENT).is_some());
-    assert!(h.query_by_label_contains(DRAFT).is_none());
+    assert!(
+        h.query_by_label_contains("unsent prompt in the composer")
+            .is_some(),
+        "and where the draft is"
+    );
 }
 
 /// The question lies over Settings, a floating Ask Lucid and the Fleet window: a real press reaches
@@ -201,6 +212,53 @@ fn the_question_lies_over_everything_open() {
         let report = audit_harness(&h);
         assert!(report.is_clean(), "{size:?}: {report:?}");
     }
+}
+
+fn says(h: &Harness<'static, Shell>, words: &str) -> bool {
+    h.query_by_label_contains(words).is_some()
+}
+
+/// Ask Lucid, docked or floating, keeps a draft of its own: closing names it.
+#[test]
+fn unsent_text_in_ask_lucid_is_asked_about() {
+    for size in [MIN_SIZE, START_SIZE] {
+        let mut h = open(&Hung::default(), "lucid-dark", size);
+        h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+            .type_text("how do I");
+        h.run_steps(3);
+        assert!(close(&mut h));
+        assert!(says(&h, "You have unsent text in Ask Lucid. Closing now loses it."));
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{size:?}: {report:?}");
+    }
+}
+
+/// A Fleet card's box, with the turn and the other boxes: every place is named.
+#[test]
+fn unsent_text_in_a_fleet_agents_box_is_named() {
+    let engine = Hung {
+        fleet: true,
+        ..Hung::default()
+    };
+    let mut h = open(&engine, "lucid-dark", [1920.0, 1080.0]);
+    let nav = h.state().nav().open(AreaId::Fleet);
+    h.state_mut().set_nav(nav);
+    h.run_steps(4);
+    let card = h
+        .query_all_by_label("Prompt this agent")
+        .next()
+        .expect("a card");
+    card.focus();
+    h.run_steps(2);
+    h.query_all_by_label("Prompt this agent")
+        .next()
+        .expect("a card")
+        .type_text("and then");
+    h.run_steps(3);
+    assert!(close(&mut h));
+    assert!(says(&h, "You have unsent text in the box of agent \"api-server\"."));
 }
 
 #[test]
