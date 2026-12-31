@@ -293,8 +293,7 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 `lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
 `POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
 
-Differences: when the vault cannot be read, a change of the receipts is refused; the TypeScript engine sets the vault
-aside and starts a new one.
+When the vault cannot be read, a change of the receipts is refused.
 
 ## The group `git-ai`
 
