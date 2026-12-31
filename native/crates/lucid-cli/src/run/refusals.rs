@@ -7,6 +7,7 @@ use std::cell::Cell;
 
 use super::{Host, run_rpc};
 use crate::repo::{Env, repo_root};
+use crate::sandbox::win_grants::WindowsGrants;
 use crate::sandbox::{Backend, BackendResolution, Resolved};
 use crate::signals::Ended;
 
@@ -41,6 +42,8 @@ fn start(
         watch: &|| {},
         sandbox: &|_| sandbox.clone(),
         proxy: &|| None,
+        grants: &|_| Ok(WindowsGrants::default()),
+        boots: &|_| Ok(()),
         spawn: &|_| {
             started.set(started.get() + 1);
             Ok(Ended::Code(0))
@@ -63,6 +66,8 @@ fn a_missing_gate_a_silent_scanner_and_required_isolation_start_nothing() {
     let passthrough = Ok(Resolved {
         backend: Backend::Noop,
         disclosed: true,
+        required: false,
+        fallback: Vec::new(),
     });
     // With nothing wrong the one start happens, so a count of none below means something.
     let (code, err, started) = start(repo, &Ok(()), &passthrough);

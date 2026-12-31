@@ -6,7 +6,7 @@
 //! own; the package has one already.
 //!
 //! Both are named by their place beside this program. When it is ended, the helper ends with it. Any failure exits
-//! with 1 and starts nothing.
+//! with 1 and starts nothing. Ctrl+C is for the session: this program goes on until that ends.
 
 use std::process::ExitCode;
 
@@ -28,15 +28,30 @@ fn start() -> std::io::Result<ExitCode> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// Takes Ctrl+C and Ctrl+Break, and leaves the closing of the window and the end of the Windows session to the system.
+#[cfg(windows)]
+unsafe extern "system" fn keep_running(event: u32) -> windows_sys::core::BOOL {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+
+    matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT).into()
+}
+
 #[cfg(windows)]
 fn start() -> std::io::Result<ExitCode> {
     use std::process::Command;
+
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
     let exe = std::env::current_exe()?;
     // <resources>/repo/bin/lucid-appcontainer.exe
     let repo = exe.ancestors().nth(2).ok_or(std::io::ErrorKind::NotFound)?;
     let tool = repo.join("tools").join("appcontainer");
     let bun = repo.with_file_name("runtimes").join("bun.exe");
+    // Not `SetConsoleCtrlHandler(None, 1)`: every program started from here would then ignore the keys too.
+    // SAFETY: `keep_running` has the signature the system calls, and stays for the life of this program.
+    if unsafe { SetConsoleCtrlHandler(Some(keep_running), 1) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     let mut child = Command::new(bun)
         // The working folder may be the agent's: its bunfig.toml, .env and tsconfig.json are not for this program.
         .arg(format!(

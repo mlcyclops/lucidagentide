@@ -24,7 +24,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts as RequestParts;
 use hyper::{Method, Request, Response, StatusCode, Version, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use lucid_base::origin_guard::{ReqShape, is_allowed_request};
+use lucid_base::origin_guard::{ReqShape, is_allowed_request, token_valid};
 use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
@@ -39,6 +39,7 @@ use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
+use crate::local::{self, Local, Outcome};
 use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
@@ -161,6 +162,10 @@ pub struct FrontDoor {
     voice: Option<Arc<Voice>>,
     /// The group `skills`, for when the table gives it to this program.
     skills: Option<Arc<Skills>>,
+    /// The groups that answer on their own, for when the table gives them to this program.
+    locals: Vec<Arc<dyn Local>>,
+    /// Opens the routes of `locals`.
+    ui_token: String,
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
@@ -189,6 +194,8 @@ impl FrontDoor {
             incidents: None,
             voice: None,
             skills: None,
+            locals: Vec::new(),
+            ui_token: String::new(),
             compare: None,
             bundled: None,
             internal: None,
@@ -260,6 +267,15 @@ impl FrontDoor {
         self
     }
 
+    /// Answers the routes of each of `groups` when the table gives that group to this program, to requests with
+    /// `ui_token`.
+    #[must_use]
+    pub fn with_locals(mut self, ui_token: String, groups: Vec<Arc<dyn Local>>) -> Self {
+        self.ui_token = ui_token;
+        self.locals = groups;
+        self
+    }
+
     /// Answers the routes of the group `bundled` with `bundled` when the table gives the group to this program.
     /// Without it they are answered with 501.
     #[must_use]
@@ -282,8 +298,11 @@ impl FrontDoor {
             door.once_up(move || skills.engine_is_up());
         }
         if let Some(reports) = door.reports.clone() {
-            reports.ask_with(door.ask_engine());
+            reports.ask_with(door.ask_engine(reports.ui_token()));
             door.once_up(move || reports.engine_is_up());
+        }
+        for asker in door.locals.iter().filter_map(|local| local.asker()) {
+            asker.fill(door.ask_engine(&door.ui_token));
         }
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
@@ -327,17 +346,13 @@ impl FrontDoor {
         });
     }
 
-    /// The way in which the group `reports` asks the engine: as the app does, with the UI token the group asks for,
+    /// The way in which a group asks the engine: as the app does, with `token`, the UI token the group asks for,
     /// and marked as a request of this program, so that a route the table lends is answered.
-    fn ask_engine(&self) -> reports::AskEngine {
+    fn ask_engine(&self, token: &str) -> reports::AskEngine {
         let way = self.way();
         let host = format!("127.0.0.1:{}", self.public_port);
         let internal = self.internal.clone();
-        let token: Arc<str> = self
-            .reports
-            .as_ref()
-            .map_or("", |reports| reports.ui_token())
-            .into();
+        let token: Arc<str> = token.into();
         Box::new(move |method, path, body| {
             let way = way.clone();
             let not_sent = |e: String| Refusal::Unreachable(e);
@@ -433,6 +448,7 @@ impl FrontDoor {
                 "skills",
             ]
             .into_iter()
+            .chain(self.locals.iter().map(|l| l.group()))
             .find(|n| *n == g.name())
         };
         let owner = group.map(Group::owner);
@@ -474,6 +490,12 @@ impl FrontDoor {
             calls
                 .mark(request.headers_mut())
                 .map_err(|_| Refusal::NotServed)?;
+        }
+        let own = name.and_then(|n| self.locals.iter().find(|l| l.group() == n));
+        if owner == Some(Owner::Rust)
+            && let Some(own) = own
+        {
+            return self.start_group(Arc::clone(own), request, path, label, talk);
         }
         if owner == Some(Owner::Rust) && name == Some("incidents") {
             return self.start_incidents(request, &path);
@@ -808,6 +830,98 @@ impl FrontDoor {
             };
             let _at_work = guard.await?;
             Ok(data_reply(usage.answer(read, id).await))
+        }))
+    }
+
+    /// A request of a group that answers on its own: checked for the UI token, then answered here, or passed on when
+    /// it is a lent route.
+    fn start_group(
+        &self,
+        group: Arc<dyn Local>,
+        request: Request<Incoming>,
+        path: String,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        if !token_valid(ui_token(request.headers()), &self.ui_token) {
+            return Err(Refusal::Unauthorized);
+        }
+        let asked = local::Asked::new(request.method().as_str(), &path, request.uri().query());
+        if group.takes(&asked) {
+            self.start_local(group, request, path, label)
+                .map(Started::Own)
+        } else {
+            self.pass_on(request, &path, label, talk)
+        }
+    }
+
+    fn start_local(
+        &self,
+        group: Arc<dyn Local>,
+        request: Request<Incoming>,
+        path: String,
+        label: &Arc<str>,
+    ) -> Result<Own, Refusal> {
+        if group.needs_workspace()
+            && let EngineState::Down(reason) = &*self.engine.borrow()
+        {
+            return Err(Refusal::EngineDown(reason.clone()));
+        }
+        let name = group.group();
+        // Only a group with state files makes a change of its owner wait: nothing else of it is left to another engine.
+        let guard = self
+            .owners
+            .borrow()
+            .groups()
+            .any(|g| g.name() == name && g.has_files())
+            .then(|| self.guard(name));
+        let delivery = self.delivery_later(label);
+        let (limit, wait) = (self.limits.body, self.limits.body_wait);
+        let (mut parts, body) = request.into_parts();
+        parts.version = Version::HTTP_11;
+        drop_connection_headers(&mut parts.headers);
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+            wait,
+            pause: None,
+        };
+        Ok(tokio::spawn(async move {
+            let body = upload
+                .collect()
+                .await
+                .map_err(|e| upload_refusal(&*e, limit))?
+                .to_bytes();
+            let at_work = match guard {
+                Some(guard) => Some(guard.await?),
+                None => None,
+            };
+            let method = parts.method.clone();
+            let query = parts.uri.query().map(str::to_owned);
+            let sent = body.clone();
+            // This task is not given up, so the guard is held to the end of the work.
+            let outcome = tokio::task::spawn_blocking(move || {
+                let _at_work = at_work;
+                group.answer(
+                    &local::Asked::new(method.as_str(), &path, query.as_deref()),
+                    &body,
+                )
+            })
+            .await
+            .map_err(|e| Refusal::Broken(e.to_string()))?;
+            match outcome {
+                Outcome::Data(body) => Ok(data_reply(body)),
+                Outcome::Unstored(status, body) => {
+                    let mut response = data_reply(body);
+                    *response.status_mut() = status;
+                    Ok(response)
+                }
+                // `Response.json` of the engine.
+                Outcome::Status(status, body) => {
+                    Ok(reply(status, "application/json;charset=utf-8", body))
+                }
+                Outcome::Pass => ask_engine(delivery, parts, sent).await,
+            }
         }))
     }
 

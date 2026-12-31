@@ -822,8 +822,9 @@ export function updateVault(vaultDir: string, delta: VaultDelta): Readonly<Recor
 }
 
 /** updateVault with the delta computed INSIDE the lock from the freshly decrypted entries, for writes that
- *  depend on what the vault holds right now (newer-wins imports, rotate-if-present). Same guarantees. */
-export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => VaultDelta): VaultEntries {
+ *  depend on what the vault holds right now (newer-wins imports, rotate-if-present). Same guarantees, except that
+ *  with `unopenable` "refuse" a file this key cannot open throws and stays where it is. */
+export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => VaultDelta, unopenable: "set-aside" | "refuse" = "set-aside"): VaultEntries {
   if (typeof Bun === "undefined") throw new Error(NO_BUN.detail);
   const dir = resolve(vaultDir);
   const store = storeFor(dir);
@@ -852,6 +853,7 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       try { current = openVault(master, JSON.parse(prior.toString("utf8")), now).entries; } catch (e) {
         if (e instanceof FipsRequiredError) throw e; // a policy refusal says nothing about the file: never set it aside
         if (e instanceof VaultFormatTooNewError) throw e; // another engine's newer format: unreadable here, never touched
+        if (unopenable === "refuse") throw new Error("the vault could not be opened with this account's master key, so nothing was written");
         const aside = `${file}.unreadable-${Date.now()}`;
         withRetry(() => renameSync(file, aside));
         console.error(`[vault] ${file} could not be opened with this account's master key (${String((e as Error)?.message ?? e).slice(0, 160)}); kept it as ${aside} and started a fresh vault.`);

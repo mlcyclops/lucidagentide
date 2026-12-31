@@ -14,8 +14,9 @@ import { join } from "node:path";
 const omp = process.argv[1]!;
 const self = import.meta.path;
 if (process.platform === "win32") {
-  const { flagStartsOf } = require("../../desktop/omp_bin.ts") as typeof import("../../desktop/omp_bin.ts"); // imports node:fs
+  const { flagStartsOf, realPathsIn } = require("../../desktop/omp_bin.ts") as typeof import("../../desktop/omp_bin.ts"); // imports node:fs
   flagStartsOf(omp, process.execArgv); // Bun's flags of this start, this file among them
+  realPathsIn(import.meta.dir); // the extensions omp is given lie beside this file
 } else {
   // omp builds each start of itself from process.execPath, also those its daemon and its native code make.
   const bun = process.execPath;

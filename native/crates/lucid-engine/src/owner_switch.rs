@@ -44,7 +44,15 @@ const MOMENT: Duration = Duration::from_millis(250);
 
 /// The groups that every front door on a data folder may own at once, because their files stay sound when several
 /// processes write them (`docs/parity/README.md`, "While both engines run"). All others belong to one at a time.
-const SHARED: &[&str] = &["usage", "incidents", "skills", "voice", "reports"];
+const SHARED: &[&str] = &[
+    "usage",
+    "incidents",
+    "skills",
+    "voice",
+    "reports",
+    "fleet-boards",
+    "code-graph",
+];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
 /// next one that finds a group shared knows that its holder has looked for TypeScript engines.
