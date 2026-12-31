@@ -185,8 +185,10 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
 - `$$ $$` stashes an empty display expression (KaTeX renders empty HTML, which is truthy). Kept.
 - Task list checkboxes vanish: marked emits `<input>`, and `SANITIZE` forbids `input`. The item
   text stays. Kept.
-- A link whose href DOMPurify drops (`javascript:`, `data:`, `file:`, any `foo:` scheme, a value
+- A link whose href DOMPurify drops (`javascript:`, `data:`, any `foo:` scheme, a value
   containing `-->` or `</script`) renders as plain text.
+- A reply's drive path (`C:\...`) or `file://` link is kept as `C%3A...` / `file%3A...`
+  (markdown.ts's `uponSanitizeAttribute` hook); previewed files (`parse_document`) get no such link.
 
 ### Does not port
 

@@ -1237,6 +1237,12 @@ pub trait Engine: fmt::Debug {
     /// Whether an engine is running, for the status line.
     fn is_running(&self) -> bool;
 
+    /// The address a web view's frame loads `path_and_query` from, token and all, since a `src` cannot set a
+    /// header. None when there is no engine to ask; only routes the engine opens to `?t=` answer it.
+    fn src_url(&self, _path_and_query: &str) -> Option<String> {
+        None
+    }
+
     /// Starts a turn stream and returns at once (`streamChat` / `attachChat` with `readChat`,
     /// `desktop/renderer/bridge.ts`). The area polls the handle each frame; an implementation that
     /// delivers from another thread requests an egui repaint per event. The default, for engines

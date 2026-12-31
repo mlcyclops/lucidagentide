@@ -14,6 +14,8 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+mod links;
+mod media_player;
 mod omp_needed;
 pub(crate) mod parts;
 pub mod queue;
@@ -1251,8 +1253,8 @@ impl Area for ChatArea {
         self.tick(ui, ctx, now);
         self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
-        // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
-        // draw and hand each to the shell's checked opener instead.
+        // Areas never open links themselves. Take the `OpenUrl` commands the thread emitted this
+        // draw and hand each to `links.rs` instead.
         self.poll_runs(ui, ctx);
         let before = ui.ctx().output(|o| o.commands.len());
         let mut picked = None;
@@ -1382,6 +1384,8 @@ impl Area for ChatArea {
             self.open_session(&id, ctx);
             self.composer.pause();
         }
+        self.timeline.ui(ui.ctx(), ctx);
+        self.each_part(|p, chat| p.thread_ui(chat, ui, ctx));
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));
             let mut urls = Vec::new();
@@ -1394,12 +1398,8 @@ impl Area for ChatArea {
             urls
         });
         for url in urls {
-            if let Err(e) = ctx.open_external(&url) {
-                ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
-            }
+            self.each_part(|p, _| p.on_link(&url, ui, ctx));
         }
-        self.timeline.ui(ui.ctx(), ctx);
-        self.each_part(|p, chat| p.thread_ui(chat, ui, ctx));
         if let Some(d) = download {
             self.download(&d, ctx);
         }

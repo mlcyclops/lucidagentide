@@ -62,7 +62,7 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 
 - JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
   crash). `transcript::prose` turns the link the kit's `markdown::show_links` returns into an egui
-  `OpenUrl`, and `ChatArea::ui` routes each through `AreaCtx::open_external` (refused: toast "Link not opened").
+  `OpenUrl`, and `ChatArea::ui` hands each to `links.rs` (see "Links and the media player").
 - `events.rs` turns a `lucid_api::ChatEvent`, or one NDJSON line, into the `ChatEvent` union
   (`chat_events.ts`) the area draws; an unknown `type` is `ChatEvent::Unknown`, never a panic.
 - `transcript.rs` appends tokens to the live turn's `String`; settled turns keep their parsed
@@ -471,3 +471,27 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
   The first run step that raises it is not ported yet.
 - When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.
+
+## Links and the media player (P-CHATLINK.1, ADR-0869)
+
+`links.rs` is `openAppLink` and `openChatFile`: a link with no scheme goes to `POST /api/chat/file-link`
+and only the engine's answer opens something (Preview's user tab, the Editor, the player, or
+"Couldn't open the file" with the engine's reason). A link with a scheme goes to `open_external`.
+`media_player.rs` is `playChatMedia`. Tests: `tests/chat_links.rs`.
+
+Differences from the old app:
+
+- The player is the system web view loading the engine's `/api/chat/media` (token as `?t=`, frame with
+  no sandbox grant). The frame is not the app's document, so it does not autoplay: press play. A file the
+  web view cannot decode shows as its own page says; there is no "Couldn't play the file" toast for it.
+  No web view has been watched playing media in the built app yet.
+- A window without web views (a Linux build without WebKitGTK, or a view that did not start) offers
+  "Open in system player". Before it opens, the path must still be exactly the file the engine named,
+  the rule `/api/chat/media` applies to files outside the workspace.
+- Main only: no `laneId`, since lane turns are not in this area.
+- A new session or workspace drops a pending link, question and player (app.ts drops them on a change of
+  folder or prompt target).
+- No "Save or discard your editor changes first.": the Editor asks before it replaces unsaved text and
+  Preview does not discard it.
+- A refused `mailto:` or other non-http link says "Link not opened"; the old app says nothing.
+

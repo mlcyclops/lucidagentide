@@ -64,6 +64,7 @@ pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
         Box::new(super::goal::Part::default()),
         Box::new(guest::Part::default()),
+        Box::new(super::links::Part::default()),
         Box::new(old_window::Part),
         Box::new(preview::Part),
         Box::new(palette::Part::default()),
@@ -106,6 +107,9 @@ pub(super) trait ChatPart: fmt::Debug {
 
     /// Once a frame, whether or not the conversation is drawn.
     fn background(&mut self, _chat: &mut ChatArea, _ctx: &AreaCtx<'_>) {}
+
+    /// A link of the thread was pressed. Nothing has been opened.
+    fn on_link(&mut self, _url: &str, _ui: &Ui, _ctx: &AreaCtx<'_>) {}
 
     /// Under the thread, after it drew.
     fn thread_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}

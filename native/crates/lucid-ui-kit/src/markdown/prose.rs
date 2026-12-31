@@ -473,10 +473,11 @@ impl Flow<'_> {
             let under =
                 Rect::from_min_size(hit.left_bottom() - vec2(0.0, 1.0), vec2(hit.width(), 1.0));
             ui.painter().rect_filled(under, 0.0, ink);
-            if r.on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(url)
-                .clicked()
-            {
+            let r = r
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(url);
+            // `openAppLink` also takes the middle button (`auxclick`).
+            if r.clicked() || r.middle_clicked() {
                 self.out.link = Some(url.to_owned());
             }
         }
