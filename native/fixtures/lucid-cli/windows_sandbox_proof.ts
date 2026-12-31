@@ -4,10 +4,11 @@
 // Proves on a real Windows machine that `lucid` contains its agent. This file is both the test and, with LUCID_PROOF set,
 // the agent that `lucid` starts and that tries what a session must not be able to do.
 //
-//   bun native/fixtures/lucid-cli/windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<omp's script>]
+//   bun native/fixtures/lucid-cli/windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<the real omp>]
 //
-// A package starts its own omp only. For the lucid.exe of an unpacked copy of one, the third word is that omp's script
-// (dist/cli.js): the real omp is asked for its first answer, and then its script is overwritten with this file.
+// With the third word the real omp is asked for its first answer too: node_modules/.bin/omp.exe of a checkout. A package
+// starts its own omp only. For the lucid.exe of an unpacked copy of one, the word is that omp's script (dist/cli.js),
+// which is overwritten with this file afterwards.
 // The second word is the container that has to be used; `none` when this machine is not set up for one. The container's
 // loopback exemption (`lucid-appcontainer.exe --register-loopback`) has to be registered before, and SCANNER_PYTHON set.
 // Works in a home folder of its own; exits 1 when a check fails.
@@ -63,8 +64,8 @@ async function agent(ask: Ask) {
 }
 
 async function prove() {
-  const [lucid, kind, script] = process.argv.slice(2);
-  if (!lucid || !kind) throw new Error("usage: windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<omp's script>]");
+  const [lucid, kind, real] = process.argv.slice(2);
+  if (!lucid || !kind) throw new Error("usage: windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<the real omp>]");
   const root = join(realpathSync.native(tmpdir()), `lucid-proof-${process.pid}`), home = join(root, "home");
   const failed: string[] = [];
   const check = (what: string, ok: boolean, saw: unknown = "") => {
@@ -114,8 +115,8 @@ async function prove() {
   };
 
   const run = (s: ReturnType<typeof scenario>) => spawnSync(lucid, ["acp"], { env: s.env, cwd: root, input: "from-stdin", encoding: "utf8", timeout: 240_000 });
-  if (script) {
-    const s = scenario("omp", "wait");
+  if (real) {
+    const s = scenario("omp", "wait", real.endsWith(".exe") ? { LUCID_OMP_ONLY: real } : {});
     // The answer ends the wait: with its input closed at once, omp may end before it answers.
     const p = spawn(lucid, ["acp"], { env: s.env, cwd: root, stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
@@ -129,7 +130,7 @@ async function prove() {
     p.kill("SIGKILL");
     const left = await gone(s.ws, []);
     check("nothing is left of it", left.length === 0, left);
-    writeFileSync(script, agentScript);
+    if (real.endsWith(".js")) writeFileSync(real, agentScript);
   }
   {
     const s = scenario("normal", "exit");
@@ -201,11 +202,14 @@ $null = [W.C]::FreeConsole(); $a = [W.C]::AttachConsole(${console_}); $null = [W
     check("Ctrl+C reaches the agent", pressed === 0 && (await until(join(s.ws, "interrupt-1"), 10_000)), pressed);
     await Bun.sleep(3000);
     const alive = processes(s.ws, seen.pids);
-    check("the session goes on after a Ctrl+C the agent handles", !existsSync(join(s.ws, "code")) && alive.length >= least, alive);
-    press();
-    check("a second Ctrl+C, on which the agent ends, ends lucid", await until(join(s.ws, "code"), 20_000));
+    // The executor itself ends on Ctrl+C, and the container with it: one press is the end there (0xC000013A).
+    if (kind !== "mxc") {
+      check("the session goes on after a Ctrl+C the agent handles", !existsSync(join(s.ws, "code")) && alive.length >= least, alive);
+      press();
+    }
+    check("the Ctrl+C on which the session ends, ends lucid", await until(join(s.ws, "code"), 20_000));
     const code = existsSync(join(s.ws, "code")) ? readFileSync(join(s.ws, "code"), "utf8").trim() : "";
-    check("with the agent's exit code", code === "9", code);
+    check("with the exit code of what it ran", code === (kind === "mxc" ? "-1073741510" : "9"), code);
     const left = await gone(s.ws, seen.pids);
     check("nothing is left after Ctrl+C", left.length === 0, left);
     if (left.length) spawnSync("taskkill", ["/F", "/T", "/PID", console_]);

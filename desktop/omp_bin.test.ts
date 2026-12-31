@@ -11,9 +11,23 @@
 // and ships in every tag from v1.11.8 onward.
 
 import { describe, expect, test } from "bun:test";
-import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
-import { readFileSync } from "node:fs";
+import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, realPathsIn, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+
+test("a real path nobody tells is the path itself, for LUCID's own files and for that refusal only", () => {
+  const native = realpathSync.native, own = join(import.meta.dir, "own");
+  let code = "EPERM";
+  try {
+    Object.assign(realpathSync, { native: (p: string) => { if (p.endsWith("known.ts")) return "/real/known.ts"; throw Object.assign(new Error(code), { code }); } });
+    realPathsIn(own);
+    expect(realpathSync.native(join(own, "known.ts"))).toBe("/real/known.ts");
+    expect(realpathSync.native(join(own, "gate.ts"))).toBe(join(own, "gate.ts"));
+    for (const other of [join(own, "deeper", "gate.ts"), join(own, "..", "gate.ts"), `${own}2/gate.ts`, "gate.ts"]) expect(() => realpathSync.native(other)).toThrow("EPERM");
+    code = "ENOENT";
+    expect(() => realpathSync.native(join(own, "gate.ts"))).toThrow("ENOENT");
+  } finally { Object.assign(realpathSync, { native }); }
+});
 
 const posix = (...p: string[]) => p.join("/");
 /** The omp on PATH, as exe_path.programPath reports it: an absolute path (P-SEC.SPAWNPATH1, ADR-0833). */

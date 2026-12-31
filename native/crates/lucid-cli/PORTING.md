@@ -457,7 +457,12 @@ What differs from the engine:
 Limits, the same as in the engine: a variable of the shell that is not LUCID's or omp's, an API key among them, does not
 reach a session in an MXC container (one in an AppContainer has them all), and a `SCANNER_PYTHON` outside the folders
 above is not readable in either. `git` in a session goes through the engine's broker; a session without an engine has
-none, and `git` says so.
+none, and `git` says so. Ctrl+C as a signal ends MXC's executor, and the container with it, also when the agent would
+have handled it; one in an AppContainer goes on. A program that reads the keys itself gets Ctrl+C as a key.
+
+No program in a container is told a real path (`realpathSync.native`: EPERM), and omp asks for one of every extension.
+`harness/omp/start_preload.ts` answers for the files beside it (`realPathsIn` in `desktop/omp_bin.ts`); without that omp
+ends at once in both containers, whichever launcher started it.
 
 `differential_windows.rs` compares with the `windows` part of `sandbox.json`: requests, arguments, folders, variables,
 choice and sentences. `native/fixtures/lucid-cli/windows_sandbox_proof.ts` tries on a real Windows machine what a session
