@@ -757,3 +757,46 @@ fn a_press_outside_the_page_takes_the_keyboard_back() {
     click(&mut h, "Mute the preview");
     assert!(commands(&h).contains(&Command::Blur(id)));
 }
+
+/// The question before the agent's server, at every size and in both themes: nothing overlaps, and
+/// the pointer reaches the button. `LUCID_UX_OUT=<folder>` also saves pictures.
+#[test]
+fn the_question_fits_and_the_pointer_reaches_open() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in [
+            vec2(520.0, 600.0),
+            vec2(940.0, 600.0),
+            vec2(1320.0, 860.0),
+            vec2(1920.0, 1080.0),
+            vec2(2560.0, 1440.0),
+        ] {
+            let mut h = dev(theme, size);
+            agent(&mut h, "http://localhost:5173");
+            h.run_steps(5);
+            click(&mut h, "Agent");
+            h.run_steps(3);
+            let at = format!("{theme}-{}x{}", size.x, size.y);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+            let save = |h: &mut Panel, name: &str| {
+                if let Ok(folder) = std::env::var("LUCID_UX_OUT") {
+                    let picture = h.render().expect("a picture");
+                    picture
+                        .save(format!("{folder}/{name}-{at}.png"))
+                        .expect("saved");
+                }
+            };
+            save(&mut h, "ask");
+            let button = h.get_by_label("Open http://localhost:5173").rect();
+            assert!(
+                button.right() <= size.x && button.bottom() <= size.y,
+                "{at}: {button:?}"
+            );
+            click(&mut h, "Open http://localhost:5173");
+            h.run_steps(5);
+            assert_eq!(remote(&h).len(), 1, "{at}");
+            assert!(audit_harness(&h).is_clean(), "{at}: the note");
+            save(&mut h, "network-note");
+        }
+    }
+}
