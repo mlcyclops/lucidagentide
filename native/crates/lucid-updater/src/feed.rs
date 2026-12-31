@@ -65,11 +65,17 @@ impl Source {
         }
     }
 
-    /// Where a person gets `version` by hand.
+    /// Where a person gets `version` by hand. It is shown and opened, so a mirror's credentials stay out of it.
     pub fn download_page(&self, version: &str) -> String {
         match self {
             Self::Github => format!("{REPOSITORY}/releases/tag/v{version}"),
-            Self::Mirror(url) => url.to_string(),
+            Self::Mirror(url) => {
+                let mut url = url.clone();
+                // Neither fails for an address with a host, which a mirror has.
+                let _ = url.set_username("");
+                let _ = url.set_password(None);
+                url.into()
+            }
         }
     }
 }
@@ -257,6 +263,15 @@ mod tests {
         }
         assert!(Source::mirror("http://mirror.corp.example/").is_none());
         assert!(Source::mirror("file:///tmp/feed/").is_none());
+    }
+
+    #[test]
+    fn the_download_page_names_no_credentials() {
+        let mirror = Source::mirror("https://user:word@mirror.corp.example/lucid").expect("mirror");
+        assert_eq!(
+            mirror.download_page("1.1.0"),
+            "https://mirror.corp.example/lucid/"
+        );
     }
 
     #[test]

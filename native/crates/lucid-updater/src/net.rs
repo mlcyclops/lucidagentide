@@ -13,7 +13,7 @@ use hyper::{Request, Response, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::client::legacy::connect::proxy::Tunnel;
+use hyper_util::client::legacy::connect::proxy::{SocksV4, SocksV5, Tunnel};
 use hyper_util::client::proxy::matcher::Matcher;
 use hyper_util::rt::TokioExecutor;
 use rustls_platform_verifier::BuilderVerifierExt as _;
@@ -117,8 +117,24 @@ impl Net {
                 .https_or_http()
                 .enable_http1()
         };
-        match proxy {
-            Some(proxy) => {
+        let Some(proxy) = proxy else {
+            return request_over(https().wrap_connector(http), request).await;
+        };
+        match proxy.uri().scheme_str() {
+            // The proxy looks the name up, as Chromium has it do for the old app.
+            Some("socks5" | "socks5h") => {
+                let mut socks = SocksV5::new(socks_uri(proxy.uri()), http);
+                if let Some((user, word)) = proxy.raw_auth() {
+                    socks = socks.with_auth(user.to_owned(), word.to_owned());
+                }
+                request_over(https().wrap_connector(socks), request).await
+            }
+            Some(version @ ("socks4" | "socks4a")) => {
+                let socks = SocksV4::new(socks_uri(proxy.uri()), http);
+                let socks = socks.local_dns(version == "socks4");
+                request_over(https().wrap_connector(socks), request).await
+            }
+            _ => {
                 let mut tunnel = Tunnel::new(proxy.uri().clone(), http);
                 if let Some(auth) = proxy.basic_auth() {
                     tunnel = tunnel.with_auth(auth.clone());
@@ -126,9 +142,19 @@ impl Net {
                 let connector: HttpsConnector<_> = https().wrap_connector(tunnel);
                 request_over(connector, request).await
             }
-            None => request_over(https().wrap_connector(http), request).await,
         }
     }
+}
+
+/// The address of a SOCKS proxy with its port, which the connector would otherwise take for that of plain http.
+fn socks_uri(proxy: &Uri) -> Uri {
+    if proxy.port().is_some() {
+        return proxy.clone();
+    }
+    let host = proxy.host().unwrap_or_default();
+    format!("socks5://{host}:1080/")
+        .parse()
+        .unwrap_or_else(|_| proxy.clone())
 }
 
 async fn request_over<C>(
@@ -172,5 +198,61 @@ pub(crate) async fn next(body: &mut Incoming) -> Result<Option<Bytes>, Error> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// A SOCKS5 server that asks for a name and a password and answers up to the first byte of TLS.
+    #[test]
+    fn a_socks_proxy_is_asked_in_its_own_words() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let proxy = format!(
+            "socks5://user:word@{}",
+            listener.local_addr().expect("address")
+        );
+        let served = std::thread::spawn(move || {
+            let mut stream = listener.accept().expect("connection").0;
+            let mut read = |n: usize| {
+                let mut got = vec![0; n];
+                stream.read_exact(&mut got).expect("a request");
+                got
+            };
+            // Version 5, one method: name and password.
+            assert_eq!(read(3), [5, 1, 2]);
+            stream.write_all(&[5, 2]).expect("method");
+            let mut read = |n: usize| {
+                let mut got = vec![0; n];
+                stream.read_exact(&mut got).expect("a request");
+                got
+            };
+            assert_eq!(read(11), b"\x01\x04user\x04word");
+            stream.write_all(&[1, 0]).expect("welcome");
+            let mut request = vec![0; 5 + 14 + 2];
+            stream.read_exact(&mut request).expect("a request");
+            // Connect to a name, which the proxy looks up, port 443.
+            assert_eq!(request, b"\x05\x01\x00\x03\x0emirror.example\x01\xbb");
+            stream
+                .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+                .expect("connected");
+            let mut first = [0];
+            stream.read_exact(&mut first).expect("tls");
+            assert_eq!(first, [0x16], "a TLS handshake");
+        });
+        let mut net = Net::new().expect("client");
+        net.proxies = Matcher::builder().all(proxy).build();
+        let url = Url::parse("https://mirror.example/latest.yml").expect("url");
+        let got = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(net.send(&url, 0));
+        served.join().expect("the proxy was asked as SOCKS5");
+        assert!(got.is_err(), "nobody answered the handshake");
     }
 }
