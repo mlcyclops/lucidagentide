@@ -264,6 +264,8 @@ impl Engine for FakeEngine {
 
 struct Rig {
     screen: McpScreen,
+    /// Another screen shows.
+    away: bool,
     engine: Box<dyn Engine>,
     requests: Requests,
     theme: &'static str,
@@ -272,6 +274,7 @@ struct Rig {
 fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harness<'static, Rig> {
     let rig = Rig {
         screen: McpScreen::new(),
+        away: false,
         engine,
         requests: Requests::default(),
         theme: theme_id,
@@ -281,6 +284,9 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
+                if rig.away {
+                    return;
+                }
                 let ctx = AreaCtx::new(palette, &rig.requests, rig.engine.as_ref());
                 rig.screen.ui(ui, &ctx);
             });
@@ -403,6 +409,24 @@ evidence_tests! {
     providers_mcp_error_dark_narrow: Error, "lucid-dark", NARROW, "narrow";
     providers_mcp_error_light_wide: Error, "lucid-light", WIDE, "wide";
     providers_mcp_error_light_narrow: Error, "lucid-light", NARROW, "narrow";
+}
+
+#[test]
+fn providers_mcp_reads_the_connectors_at_every_opening() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    let reads = |engine: &FakeEngine| {
+        let calls = engine.calls.lock().expect("lock");
+        calls.iter().filter(|c| c.path == "/api/mcp").count()
+    };
+    let first = reads(&engine);
+    settle(&mut h);
+    assert_eq!(reads(&engine), first, "not while it stays open");
+    h.state_mut().away = true;
+    settle(&mut h);
+    h.state_mut().away = false;
+    settle(&mut h);
+    assert_eq!(reads(&engine), first + 1);
 }
 
 #[test]

@@ -32,6 +32,9 @@ struct Fake(Rc<RefCell<Seen>>);
 #[derive(Default)]
 struct Seen {
     lists: usize,
+    /// How often the schedules were read, and whether the one there is runs now.
+    jobs: usize,
+    job_runs: bool,
     /// The id, also its name, and the trust label of the saved agent.
     listed: Option<(&'static str, &'static str)>,
     load_fails: bool,
@@ -76,6 +79,19 @@ impl Engine for Fake {
                     let id = path.trim_start_matches("/api/agent?id=");
                     Ok(json!({ "ok": true, "data": { "spec": saved_agent(id) } }).to_string())
                 }
+            }
+            (Method::Get, "/api/jobs") => {
+                let mut seen = self.0.borrow_mut();
+                seen.jobs += 1;
+                let running: &[&str] = if seen.job_runs { &["j1"] } else { &[] };
+                let job = json!({
+                    "id": "j1", "name": "Nightly triage", "cron": "0 9 * * *", "prompt": "Triage",
+                    "target": { "kind": "agent", "cwd": "" }, "armed": true, "history": [],
+                });
+                Ok(
+                    json!({ "ok": true, "data": { "jobs": [job], "running": running } })
+                        .to_string(),
+                )
             }
             (Method::Post, "/api/agent/run") => {
                 self.0.borrow_mut().held.push(reply);
@@ -191,6 +207,33 @@ fn closed_and_opened_again_it_keeps_the_draft() {
     let seen = engine.0.borrow();
     assert_eq!(seen.saves.len(), 1);
     assert_eq!(seen.saves[0]["spec"]["name"], "Nightly triage");
+}
+
+#[test]
+fn the_schedules_are_read_at_every_opening() {
+    let (mut h, engine) = shell(WIDE);
+    let tab = |h: &mut App, name: &str| {
+        h.get_by_label(name).click();
+        h.run_steps(6);
+    };
+    let reads = |engine: &Fake| engine.0.borrow().jobs;
+    engine.0.borrow_mut().job_runs = true;
+    press(&mut h, "Agent Builder");
+    tab(&mut h, "Schedule this Agent");
+    let first = reads(&engine);
+    h.run_steps(10);
+    assert_eq!(reads(&engine), first, "not while it stays open");
+
+    // The run ends while the other tab shows.
+    engine.0.borrow_mut().job_runs = false;
+    tab(&mut h, "Workflow");
+    tab(&mut h, "Schedule this Agent");
+    assert_eq!(reads(&engine), first + 1, "opened by its tab");
+
+    press(&mut h, "Close Agent Builder");
+    press(&mut h, "Agent Builder");
+    assert_eq!(reads(&engine), first + 2, "the panel opened on it");
+    assert_eq!(engine.0.borrow().lists, 1, "the draft is not read over");
 }
 
 #[test]
