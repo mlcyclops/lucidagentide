@@ -420,14 +420,20 @@ does the same with the built program, and a second session finds nothing the fir
 
 The specification is what the engine does for its own agent: `resolveAgentSandbox` and `agentSandboxCtx` of
 `desktop/acp_backend.ts`, `desktop/mxc_runtime.ts`, and the functions of `sandbox_exec.ts` and `sandbox_mxc.ts` that
-they call. The TypeScript launcher knows no MXC, gives a container no folders, and takes the helper from PATH, where the
-installer puts none: in a normal installation its sessions are not isolated.
+they call. The TypeScript launcher knows no MXC and gives a container no folders; it is not what is compared here.
 
 `windows_host.rs` asks the machine, `windows.rs` decides, `mxc.rs` and `appcontainer.rs` make the start, `win_grants.rs`
 says what a session is given. The order: the user's Off switch in the Security panel, the MXC executor, the
 `lucid-appcontainer` helper, then the passthrough with `[sandbox] not isolated (<kind>): <detail>` or, under a policy
-that requires isolation, the refusal. Each container first has to start `cmd.exe`, then the agent with `--version`. An
-agent that does not start in it is treated as no container at all.
+that requires isolation, the refusal. Each container first has to start `cmd.exe`, with its own
+folder as working folder, then the agent with `--version`. The passthrough is for a computer on which no container
+works. When one works and only the agent does not start in it, `lucid` refuses and names the switch that turns the
+sandbox off.
+
+What a session is given is judged by name and by real place: no folder may be, hold or lie in LUCID's data folder or the
+folder of MXC's requests, and the folder of temporary files has to lie in `~/.omp`. The `shellPath` of omp's settings
+adds the folder of that shell only when the file is there, by its real place, and not when it lies in the workspace or
+`~/.omp` (`pinnedShell` in `sandbox_exec.ts`, `windows_host::pinned_shell`); the engine and `lucid` look, not the session.
 
 `lucid-appcontainer.exe` is the TypeScript helper, started as the engine starts it. It takes Ctrl+C without ending, so
 the session gets the key and its exit code still reaches `lucid`.
@@ -443,11 +449,18 @@ to change them:
   one user belongs to that user, and who may change `lucid.exe` gains nothing from changing the helper.
 - No other party of these may change them: Everyone, Users, Guests, Anonymous, a container or a container capability
   (`S-1-15-*`). An access list that cannot be read in full counts as open to all, and so does a disk without them.
+- Trusted are therefore the system, the administrators, whoever installed LUCID, and the people signed in to this
+  computer as far as the folder's rights let them: the group Authenticated Users (`S-1-5-11`), which Windows gives rights
+  on folders beside `Program Files`, is no reason against a program, and neither is the right to add a file to its
+  folder. The same people can change `lucid.exe` there. An installation in `Program Files` leaves administrators only.
 - One that is there and not trusted refuses the session when no other container works, with or without a policy, unless
   the user turned the sandbox off. A LUCID checkout with a built helper is such a case when it is itself the workspace.
 
 What differs from the engine:
 
+- When a container works and the agent does not start in it, `lucid` refuses; the engine starts the chat beside it and
+  says so (`wrapAgentLaunch`). A terminal has no panel that keeps showing it. The Rust engine starts no Windows container
+  yet (`lucid_models::omp_start::Sandbox` only takes the answer); whoever adds it follows `lucid` here.
 - Folders the user approved for a chat are not given to a session in a terminal.
 - The Off switch counts only in a data folder outside `~/.omp`, and not from `LUCID_GUI_SETTINGS_FILE`.
 - The session also gets `TERM`, `COLORTERM`, `TERM_PROGRAM`, `WT_SESSION` and `NO_COLOR`.

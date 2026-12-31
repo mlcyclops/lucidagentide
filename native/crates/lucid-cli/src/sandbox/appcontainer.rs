@@ -5,11 +5,11 @@
 //! `harness/runs/sandbox_exec.ts`): the helper gives an `AppContainer` the folders it is told, starts the program in it
 //! and passes its exit code on.
 
-use std::process::Command;
 use std::time::Duration;
 
 use lucid_base::child::run_held;
 
+use super::windows::check_command;
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, proxy_child_env};
 
 /// The name of the helper.
@@ -66,7 +66,7 @@ pub(super) fn probe(helper: &str, cmd_exe: &str) -> bool {
         return false;
     }
     let echo = format!("echo {MARKER}");
-    let mut command = Command::new(helper);
+    let mut command = check_command(helper);
     command.arg("--workspace").arg(&folder);
     command.args(["--deny-network", "--", cmd_exe, "/c", &echo]);
     run_held(command, Duration::from_secs(60), 1 << 16)

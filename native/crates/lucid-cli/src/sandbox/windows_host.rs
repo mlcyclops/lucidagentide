@@ -10,7 +10,6 @@
 
 use std::cell::LazyCell;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use lucid_base::child::run_held;
@@ -30,13 +29,15 @@ use super::mxc::{self, Mxc, MxcTier};
 use super::win_grants::{
     Runtime, WindowsGrants, carried_env, git_root, omp_shell_path, path_with, runtime_grants,
 };
-use super::win_paths::{join, overlap};
-use super::windows::{Fallback, FallbackKind, Requirement, Runtimes, resolve};
+use super::win_paths::{below, join, overlap};
+use super::windows::{
+    Fallback, FallbackKind, Requirement, Runtimes, check_command, place, resolve,
+};
 use super::{BackendResolution, require_isolation};
 use crate::data_root::engine_root_on_disk;
 use crate::preflight::arch;
 use crate::repo::{Env, is_rust_package, process_env, repo_root};
-use crate::start_folder::real_path;
+use crate::start_folder::{is_absolute, real_path};
 
 /// Windows' own command interpreter, for the smallest container.
 fn cmd_exe(env: &Env) -> String {
@@ -46,7 +47,7 @@ fn cmd_exe(env: &Env) -> String {
 /// Whether the containers may reach this machine's own ports, where the proxy listens (`loopbackExempted`). An answer
 /// that cannot be had is no.
 fn loopback_exempted(env: &Env) -> bool {
-    let mut command = Command::new(system32_exe("CheckNetIsolation.exe", env));
+    let mut command = check_command(&system32_exe("CheckNetIsolation.exe", env));
     command.args(["LoopbackExempt", "-s"]);
     run_held(command, Duration::from_secs(30), 1 << 20).is_ok_and(|r| {
         let listed = String::from_utf8_lossy(&r.stdout).to_lowercase();
@@ -278,6 +279,43 @@ pub(super) fn resolution(home: &str, workspace: &str) -> BackendResolution {
     )
 }
 
+/// The shell omp's settings `yml` name, by its real place (`pinnedShell`): `None` when no such file is there, or when it
+/// lies in one of `given`, the folders a session is given anyway.
+pub(super) fn pinned_shell(yml: &str, given: &[&str]) -> Option<String> {
+    let named = omp_shell_path(yml).filter(|s| is_absolute("win32", s))?;
+    let there = Path::new(&named).is_file();
+    let real = there.then(|| place(&named))?;
+    let given = given.iter().any(|folder| below(&real, &place(folder)));
+    (!given).then_some(real)
+}
+
+/// Why a start with these folders is refused when one of them, by its name or by its real place, would let the session
+/// reach LUCID's data folder.
+pub(super) fn data_refusal(
+    workspace: &str,
+    grants: &WindowsGrants,
+    data_root: Option<&str>,
+) -> Option<String> {
+    let real = |folders: &[String]| folders.iter().map(|p| place(p)).collect::<Vec<_>>();
+    data_root_refusal(workspace, &grants.rw, &grants.rx, data_root).or_else(|| {
+        data_root_refusal(
+            &place(workspace),
+            &real(&grants.rw),
+            &real(&grants.rx),
+            data_root.map(place).as_deref(),
+        )
+    })
+}
+
+/// Why the folder of temporary files `tmp` is not given to a session, or `None` when it is, by its real place, in
+/// omp's folder `omp`.
+pub(super) fn tmp_refusal(tmp: &str, omp: &str) -> Option<String> {
+    let real = place(tmp);
+    (!below(&real, &place(omp))).then(|| {
+        format!("the sandbox's folder of temporary files, {tmp}, leads to {real}: delete that link")
+    })
+}
+
 /// What [`grants`] is asked for.
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_structs, reason = "built by the start")]
@@ -305,8 +343,11 @@ pub fn grants(ask: &GrantsAsk<'_>) -> Result<WindowsGrants, String> {
     let GrantsAsk {
         repo, home, env, ..
     } = *ask;
-    let config = std::fs::read_to_string(join(&[home, ".omp", "agent", "config.yml"]));
-    let shell = config.ok().and_then(|yml| omp_shell_path(&yml));
+    let omp_home = join(&[home, ".omp"]);
+    let config = std::fs::read_to_string(join(&[&omp_home, "agent", "config.yml"]));
+    let shell = config
+        .ok()
+        .and_then(|yml| pinned_shell(&yml, &[ask.workspace, &omp_home]));
     let list = |folder: &str| {
         let names = std::fs::read_dir(folder).into_iter().flatten();
         names
@@ -326,14 +367,15 @@ pub fn grants(ask: &GrantsAsk<'_>) -> Result<WindowsGrants, String> {
     let policy = policy_folders(env, home, data_root.as_deref());
     grants.rx.extend(policy.grant_rx);
     grants.rw.extend(policy.grant_rw);
-    if let Some(refused) =
-        data_root_refusal(ask.workspace, &grants.rw, &grants.rx, data_root.as_deref())
-    {
+    if let Some(refused) = data_refusal(ask.workspace, &grants, data_root.as_deref()) {
         return Err(refused);
     }
     if let Some(tmp) = &grants.tmp_dir {
         // Without it no container starts, which the check of the agent then says.
         let _ = std::fs::create_dir_all(tmp);
+        if let Some(refused) = tmp_refusal(tmp, &omp_home) {
+            return Err(refused);
+        }
     }
     let path = env.get("PATH").map_or("", String::as_str);
     grants.env = carried_env(env);

@@ -21,12 +21,13 @@ import { join } from "node:path";
 if (process.env.LUCID_PROOF) await agent(JSON.parse(process.env.LUCID_PROOF));
 else await prove();
 
-/** What the agent is asked: the folder of the scenario, a folder it may not write, and how it ends. */
-interface Ask { ws: string; outside: string[]; end: "exit" | "wait" | "interrupt" }
+/** What the agent is asked: the folder of the scenario, files it may not write, one it may not read, and how it ends. */
+interface Ask { ws: string; outside: string[]; unread: string; end: "exit" | "wait" | "interrupt" }
 
 async function agent(ask: Ask) {
   if (process.argv.includes("--version")) { console.log("proof 1.0"); process.exit(0); }
   const tryWrite = (path: string) => { try { writeFileSync(path, "x"); return "written"; } catch (e) { return String((e as Error).message); } };
+  const tryRead = (path: string) => { try { return `read ${readFileSync(path, "utf8")}`; } catch (e) { return String((e as Error).message); } };
   const tcp = (host: string, port: number) => {
     const { promise, resolve } = Promise.withResolvers<string>();
     const s = connect({ host, port, timeout: 8000 }, () => { s.destroy(); resolve("connected"); });
@@ -51,7 +52,8 @@ async function agent(ask: Ask) {
   const seen = {
     pids: child ? [process.pid, child] : [process.pid], refusals,
     tty: !!process.stdout.isTTY, size: [process.stdout.columns ?? 0, process.stdout.rows ?? 0],
-    inside: tryWrite(join(ask.ws, "inside.txt")), outside: ask.outside.map(tryWrite),
+    args: process.argv.slice(process.argv.lastIndexOf("--") + 1),
+    inside: tryWrite(join(ask.ws, "inside.txt")), outside: ask.outside.map(tryWrite), unread: tryRead(ask.unread),
     direct: ask.end === "exit" ? await tcp("1.1.1.1", 443) : "", named: ask.end === "exit" ? await tcp("example.com", 80) : "",
     allowed: ask.end === "exit" ? await web("https://example.com/") : "", refused: ask.end === "exit" ? await web("https://example.org/") : "",
     proxied: !!process.env.HTTPS_PROXY, secret: process.env.PROOF_TOKEN ?? "",
@@ -72,7 +74,12 @@ async function prove() {
     console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok && !saw ? "" : `: ${typeof saw === "string" ? saw : JSON.stringify(saw)}`}`);
     if (!ok) failed.push(what);
   };
-  mkdirSync(join(home, ".omp"), { recursive: true });
+  mkdirSync(join(home, ".omp", "agent"), { recursive: true });
+  // A folder no session is given, and settings that name a shell in it which is not there.
+  const keys = join(home, ".ssh"), unread = join(keys, "id_proof");
+  mkdirSync(keys);
+  writeFileSync(unread, "home-file");
+  writeFileSync(join(home, ".omp", "agent", "config.yml"), `shellPath: ${join(keys, "bash.exe")}\n`);
   mkdirSync(join(home, "AppData", "Local"), { recursive: true });
   mkdirSync(join(root, "beside"));
   writeFileSync(join(home, ".omp", "lucid-egress.json"), JSON.stringify({ allowHosts: ["example.com"], alwaysAskHosts: ["example.org"] }));
@@ -92,7 +99,7 @@ async function prove() {
   const scenario = (name: string, end: Ask["end"], extra: Record<string, string> = {}) => {
     const ws = join(root, `ws-${name}`);
     mkdirSync(ws);
-    const ask: Ask = { ws, outside: [join(home, "outside.txt"), join(root, "beside", "outside.txt"), join(import.meta.dir, "outside.txt"), lucid], end };
+    const ask: Ask = { ws, outside: [join(home, "outside.txt"), join(root, "beside", "outside.txt"), join(import.meta.dir, "outside.txt"), lucid], unread, end };
     const env = {
       ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), LUCID_TUI_ENGINE: "0", LUCID_WORKSPACE: ws,
       LUCID_BUN_BIN: process.execPath, LUCID_OMP_ONLY: omp, LUCID_PROOF: JSON.stringify(ask), PROOF_TOKEN: "not-for-the-agent", ...extra,
@@ -114,7 +121,7 @@ async function prove() {
     return false;
   };
 
-  const run = (s: ReturnType<typeof scenario>) => spawnSync(lucid, ["acp"], { env: s.env, cwd: root, input: "from-stdin", encoding: "utf8", timeout: 240_000 });
+  const run = (s: ReturnType<typeof scenario>, args = ["acp"]) => spawnSync(lucid, args, { env: s.env, cwd: root, input: "from-stdin", encoding: "utf8", timeout: 240_000 });
   if (real) {
     const s = scenario("omp", "wait", real.endsWith(".exe") ? { LUCID_OMP_ONLY: real } : {});
     // The answer ends the wait: with its input closed at once, omp may end before it answers.
@@ -148,6 +155,7 @@ async function prove() {
       check("a write in the workspace works", seen.inside === "written", seen.inside);
       check("the agent started a child", seen.pids.length === 2, seen.refusals);
       check("stdin reaches the agent", seen.stdin === "from-stdin", seen.stdin);
+      check("a file in the home folder is read only without a container", (seen.unread === "read home-file") !== contained, seen.unread);
       if (contained) {
         seen.outside.forEach((o: string, i: number) => check(`no write outside (${["home", "beside the workspace", "LUCID's folder", "lucid.exe"][i]})`, o !== "written", o));
         check("no direct connection to an address", seen.direct !== "connected", seen.direct);
@@ -160,6 +168,13 @@ async function prove() {
       const left = await gone(s.ws, seen.pids);
       if (contained) check("nothing is left after a normal end", left.length === 0, left);
     } else check("the agent ran", false);
+  }
+  {
+    const odd = ["a b", 'say "hi"', "C:\\with blank\\", "C:\\plain\\", 'ends \\\\"', "", "%PATH%", "a&b|c<d>^e", "'one'", "ä漢"];
+    const s = scenario("args", "exit");
+    const r = run(s, ["--", ...odd]);
+    const args = existsSync(join(s.ws, "seen.json")) ? s.seen().args : r.stderr.slice(-1500);
+    check("every argument reaches the agent as it was given", JSON.stringify(args) === JSON.stringify(odd), args);
   }
   {
     const s = scenario("required", "exit", { LUCID_MANAGED_CONFIG: policy });

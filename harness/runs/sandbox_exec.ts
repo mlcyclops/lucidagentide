@@ -35,7 +35,7 @@
 // `lucid-appcontainer` helper land here; the native helper itself + Linux slirp raw-socket forwarding are
 // follow-ups. Pure + hermetic: `which` is injectable and `ctx.proxy` is a plain path/URL record.
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
@@ -269,6 +269,19 @@ export function parseOmpShellPath(yml: string): string | null {
   else v = v.replace(/\s+#.*$/, ""); // a plain scalar may carry a trailing comment
   v = v.trim();
   return v && !v.startsWith("#") ? v : null;
+}
+
+/** The shell omp's settings under `home` name, by its real place: null when no such file is there, or when it lies in
+ *  `workspace` or `~/.omp`, which a session is given anyway. Runs in the engine, outside every container. */
+export function pinnedShell(home: string, workspace: string): string | null {
+  const omp = join(home, ".omp");
+  try {
+    const named = parseOmpShellPath(readFileSync(join(omp, "agent", "config.yml"), "utf8"));
+    if (!named || !win32Path.isAbsolute(named)) return null;
+    const shell = realpathSync.native(named);
+    if (!statSync(shell).isFile() || [workspace, omp].some((d) => windowsOverlap(shell, placeBy(realpathSync.native, d)))) return null;
+    return shell;
+  } catch { return null; } // no settings or no such file: omp looks for a shell itself
 }
 
 /** PURE: the install root of a shell exe, so its sibling tools (MinGit's git.exe, coreutils) come with

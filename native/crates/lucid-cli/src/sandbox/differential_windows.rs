@@ -178,7 +178,6 @@ fn kind_of(name: &str) -> FallbackKind {
         K::UserOff,
         K::MxcPrepPending,
         K::MxcLoopback,
-        K::RuntimeProbe,
         K::MxcRoundTrip,
         K::MxcRefused,
         K::MxcNoProbe,
@@ -423,6 +422,115 @@ fn what_an_mxc_session_is_started_with_is_out_of_its_reach_and_does_not_stay() {
     mxc::release(&foreign);
     assert!(other.exists());
     std::fs::remove_dir_all(dir.parent().expect("parent")).expect("removed");
+}
+
+/// An empty folder of this test, by its real path.
+#[cfg(unix)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("lucid-win-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("folder");
+    dir.canonicalize().expect("its real path")
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shell_of_the_settings_counts_where_its_file_is_and_by_its_real_place() {
+    use std::os::unix::fs::symlink;
+    let root = scratch("shell");
+    let at = |rest: &str| root.join(rest).to_string_lossy().into_owned();
+    for folder in ["protected", "git/bin", "ws/bin", "links"] {
+        std::fs::create_dir_all(root.join(folder)).expect("folder");
+    }
+    std::fs::write(at("protected/id"), "").expect("file");
+    for shell in ["git/bin/bash.exe", "ws/bin/bash.exe"] {
+        std::fs::write(at(shell), "").expect("file");
+    }
+    symlink(at("git/bin/bash.exe"), at("links/bash.exe")).expect("link");
+    symlink(at("protected/id"), at("links/sh.exe")).expect("link");
+    let ws = at("ws/bin");
+    let judge = |shell: &str| {
+        let shell = at(shell);
+        super::windows_host::pinned_shell(&format!("shellPath: {shell}\n"), &[&ws])
+    };
+    let git = Some(at("git/bin/bash.exe"));
+    assert_eq!(judge("git/bin/bash.exe"), git);
+    assert_eq!(judge("links/bash.exe"), git);
+    assert_eq!(judge("protected/bash.exe"), None);
+    assert_eq!(judge("missing/bash.exe"), None);
+    assert_eq!(judge("ws/bin/bash.exe"), None);
+    // The real name decides whether it is a shell.
+    let odd = judge("links/sh.exe").expect("the file it leads to");
+    assert_eq!(win_grants::shell_root(&odd, r"C:\Users\u"), None);
+    assert_eq!(
+        super::windows_host::pinned_shell("shellPath: bash.exe", &[]),
+        None
+    );
+    std::fs::remove_dir_all(root).expect("removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_is_judged_by_its_name_and_by_its_real_place() {
+    use std::os::unix::fs::symlink;
+    let root = scratch("places");
+    let at = |rest: &str| root.join(rest).to_string_lossy().into_owned();
+    for folder in ["data/mxc-requests", "omp/run", "ws", "other"] {
+        std::fs::create_dir_all(root.join(folder)).expect("folder");
+    }
+    symlink(at("data"), at("to-data")).expect("link");
+    let refusal = |ws: &str, rw: &str| {
+        let grants = win_grants::WindowsGrants {
+            rw: vec![at(rw)],
+            ..Default::default()
+        };
+        super::windows_host::data_refusal(&at(ws), &grants, Some(&at("data")))
+    };
+    assert_eq!(refusal("ws", "omp"), None);
+    assert!(refusal("to-data", "omp").is_some());
+    assert!(refusal("ws", "to-data").is_some());
+
+    let mxc = Mxc {
+        requests: at("data/mxc-requests"),
+        ..executor()
+    };
+    let ctx = ctx_of(&json!({ "ctx": { "workspace": at("to-data") } }));
+    let argv = [r"C:\bun.exe".to_owned()];
+    let plan = mxc::wrap(&mxc, &argv, ProfileCaps::TRUSTED_LOCAL, &ctx);
+    assert!(plan.is_err(), "{plan:?}");
+
+    let tmp = |name: &str| super::windows_host::tmp_refusal(&at(name), &at("omp"));
+    std::fs::create_dir(at("omp/tmp")).expect("folder");
+    symlink(at("other"), at("omp/away")).expect("link");
+    symlink(at("omp/run"), at("omp/within")).expect("link");
+    assert_eq!(tmp("omp/tmp"), None);
+    assert_eq!(tmp("omp/within"), None);
+    assert!(tmp("omp/away").is_some_and(|why| why.contains(&at("other"))));
+    std::fs::remove_dir_all(root).expect("removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_of_a_container_runs_in_the_folder_of_its_program() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = scratch("checks");
+    let program = root.join("program");
+    let script = "#!/bin/sh\npwd -P >> seen\n[ \"$1\" = --probe ] && echo '{\"tier\":\"base-container\"}' && exit\necho lucid-appcontainer-stdio-ok lucid-mxc-stdio-ok\n";
+    std::fs::write(&program, script).expect("script");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let program = program.to_string_lossy().into_owned();
+    assert!(appcontainer::probe(&program, "cmd"));
+    assert!(mxc::read_probe(&program).is_some());
+    let mxc = Mxc {
+        exe: program,
+        requests: root.join("mxc-requests").to_string_lossy().into_owned(),
+        ..executor()
+    };
+    assert_eq!(mxc::round_trip(&mxc, "cmd"), Ok(()));
+    let seen = std::fs::read_to_string(root.join("seen")).expect("where they ran");
+    let here = root.to_string_lossy().into_owned();
+    assert_eq!(seen.lines().collect::<Vec<_>>(), [here.as_str(); 3]);
+    std::fs::remove_dir_all(root).expect("removed");
 }
 
 #[test]

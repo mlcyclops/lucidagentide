@@ -8,6 +8,7 @@
 //! Everything here is decided from what it is given; [`super::windows_host`] looks at the machine.
 
 use std::io;
+use std::process::Command;
 
 use lucid_base::child::Held;
 use lucid_models::engine_discovery::engine_files_dir;
@@ -31,8 +32,6 @@ pub enum FallbackKind {
     MxcPrepPending,
     /// The executor's container cannot reach the proxy.
     MxcLoopback,
-    /// The agent did not start inside.
-    RuntimeProbe,
     /// The executor's smallest container failed.
     MxcRoundTrip,
     /// The executor's files are not the pinned ones.
@@ -56,7 +55,6 @@ impl FallbackKind {
             Self::UserOff => "user-off",
             Self::MxcPrepPending => "mxc-prep-pending",
             Self::MxcLoopback => "mxc-loopback",
-            Self::RuntimeProbe => "runtime-probe",
             Self::MxcRoundTrip => "mxc-round-trip",
             Self::MxcRefused => "mxc-refused",
             Self::MxcNoProbe => "mxc-no-probe",
@@ -207,13 +205,26 @@ pub(super) fn passthrough_lines(why: &Fallback) -> Vec<String> {
     );
     let second = match why.kind {
         K::MxcRoundTrip | K::MxcRefused | K::MxcNoProbe | K::HelperProbe | K::MxcNotStaged | K::HelperMissing => sandbox_disclosure("win32"),
-        K::UserOff | K::MxcPrepPending | K::MxcLoopback | K::RuntimeProbe | K::HelperLoopback => "[sandbox] exec is NOT runtime-isolated on this platform (win32). The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1).".to_owned(),
+        K::UserOff | K::MxcPrepPending | K::MxcLoopback | K::HelperLoopback => "[sandbox] exec is NOT runtime-isolated on this platform (win32). The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1).".to_owned(),
     };
     vec![first, second]
 }
 
+/// `program` by its absolute path, to be run outside every container for a check: in its own folder, whatever folder
+/// `lucid` was started in.
+pub(super) fn check_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.current_dir(dirname(program));
+    command
+}
+
+/// Whether one of the two is, holds or lies in the other, by name or by their real places.
+pub(super) fn meet(a: &str, b: &str) -> bool {
+    overlap(a, b) || overlap(&place(a), &place(b))
+}
+
 /// Where `path` really is, as far as it is there.
-fn place(path: &str) -> String {
+pub(super) fn place(path: &str) -> String {
     if cfg!(windows) {
         real_path(path)
     } else {
@@ -228,23 +239,18 @@ fn place(path: &str) -> String {
 pub(super) fn folder_refusal(ctx: &SandboxCtx, program: &str) -> Option<String> {
     let folder = engine_files_dir(std::path::Path::new(&ctx.home));
     let folder = folder.to_string_lossy();
-    let real = place(&folder);
     let program = dirname(program);
     let mut given = ctx
         .windows_folders()
         .chain([program])
         .filter(|p| !p.is_empty() && *p != ".");
-    if let Some(path) = given
-        .clone()
-        .find(|p| overlap(p, &folder) || overlap(&place(p), &real))
-    {
+    if let Some(path) = given.clone().find(|p| meet(p, &folder)) {
         return Some(format!(
             "{path} is, holds or lies in LUCID's engine folder ({folder}), which the sandbox is never given; choose another folder"
         ));
     }
     given.find_map(|path| {
-        let inside = |file: &&String| overlap(file, path) || overlap(&place(file), &place(path));
-        let file = ctx.hidden.iter().find(inside)?;
+        let file = ctx.hidden.iter().find(|file| meet(file, path))?;
         Some(format!(
             "the sandbox would be given {path}, and {file} in it holds the access of a running LUCID engine, which a Windows sandbox cannot hide: close that LUCID, or delete the file when it no longer runs - refusing to start"
         ))

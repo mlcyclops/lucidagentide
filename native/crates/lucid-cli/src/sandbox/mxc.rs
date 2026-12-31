@@ -12,7 +12,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use lucid_base::child::run_held;
@@ -21,6 +20,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::appcontainer::MONIKER;
 use super::win_paths::{join, overlap};
+use super::windows::{check_command, meet};
 use super::{ProfileCaps, SandboxCtx, SandboxPlan, proxy_child_env};
 
 /// The folder a request is written in, by its name.
@@ -301,7 +301,7 @@ pub fn wrap(
     ctx: &SandboxCtx,
 ) -> Result<SandboxPlan, String> {
     let dir = &mxc.requests;
-    if let Some(folder) = ctx.windows_folders().find(|p| overlap(p, dir)) {
+    if let Some(folder) = ctx.windows_folders().find(|p| meet(p, dir)) {
         return Err(format!(
             "the sandbox would be given {folder}, and LUCID writes what a session is started with in {dir}; choose another folder"
         ));
@@ -336,7 +336,7 @@ pub(super) fn not_pinned(dir: &str, platform: &str) -> Option<String> {
 
 /// Asks the executor what it can do here (`readMxcProbe`).
 pub(super) fn read_probe(exe: &str) -> Option<Probed> {
-    let mut command = Command::new(exe);
+    let mut command = check_command(exe);
     command.arg("--probe");
     let r = run_held(command, Duration::from_secs(15), 1 << 20).ok()?;
     (r.code == Some(0))
@@ -354,7 +354,7 @@ pub(super) fn round_trip(mxc: &Mxc, cmd_exe: &str) -> Result<(), String> {
     fs::create_dir_all(&folder).map_err(text)?;
     let path = stage(&probe_request(&folder.to_string_lossy()), &mxc.requests).map_err(text)?;
     let echo = format!("echo {MARKER}");
-    let mut command = Command::new(&mxc.exe);
+    let mut command = check_command(&mxc.exe);
     command.args(["--config", &path, "--", cmd_exe, "/c", &echo]);
     let done = run_held(command, Duration::from_secs(30), 1 << 16);
     // The next start deletes one that is still held.

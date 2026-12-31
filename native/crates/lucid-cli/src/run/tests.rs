@@ -580,7 +580,7 @@ fn a_windows_container_is_tried_with_the_agent_before_the_session_starts_in_it()
 
 #[cfg(unix)]
 #[test]
-fn an_agent_that_does_not_start_in_its_container_starts_beside_it_only_when_that_is_allowed() {
+fn an_agent_that_does_not_start_in_a_container_that_works_starts_nowhere() {
     let mut rig = Rig::new("windows-broken");
     rig.boots = Err("the contained agent runtime exited 1");
     rig.sandbox = Ok(helper());
@@ -589,24 +589,26 @@ fn an_agent_that_does_not_start_in_its_container_starts_beside_it_only_when_that
         resolv_conf_path: None,
     });
     let (code, err) = rig.acp(Isolate::No);
-    assert_eq!(code, 0);
+    assert_eq!((code, rig.started()), (1, 0), "{err}");
     let why =
         "the agent could not start inside the AppContainer: the contained agent runtime exited 1";
     assert!(
-        err.starts_with(&format!(
-            "[lucid acp] [sandbox] not isolated (runtime-probe): {why}\n"
-        )),
+        err.starts_with(&format!("[lucid acp] FAIL-CLOSED: {why}. ")),
         "{err}"
     );
-    let (launch, _) = rig.call();
-    assert!(!launch.env.contains_key("HTTPS_PROXY"));
+    // It says what the user can do, and names no policy where there is none.
+    assert!(
+        err.contains("turn the Windows sandbox off in the Security panel"),
+        "{err}"
+    );
+    assert!(!err.contains("policy"), "{err}");
 
     rig.sandbox = Ok(Resolved {
         required: true,
         ..helper()
     });
     let (code, err) = rig.acp(Isolate::No);
-    assert_eq!((code, rig.started()), (1, 1), "{err}");
+    assert_eq!((code, rig.started()), (1, 0), "{err}");
     assert!(
         err.contains(&format!(
             "managed policy requires runtime isolation, but {why}"

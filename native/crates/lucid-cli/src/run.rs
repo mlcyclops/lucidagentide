@@ -29,12 +29,12 @@ use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
 use crate::sandbox::folders::{install_folders, real_or};
 use crate::sandbox::{
-    Backend, BackendResolution, ProfileCaps, REQUIRED, Resolved, SandboxCtx, SandboxDecision,
-    SandboxPlan, SandboxProxy,
+    Backend, BackendResolution, ProfileCaps, REQUIRED, SandboxCtx, SandboxDecision, SandboxPlan,
+    SandboxProxy,
     daemon::{Cover, Daemons, in_its_place},
     host_platform, mxc,
     win_grants::WindowsGrants,
-    windows::{Fallback, FallbackKind, too_long},
+    windows::too_long,
     windows_host::GrantsAsk,
     wrap_for_profile,
 };
@@ -352,8 +352,8 @@ fn starts_inside(
 }
 
 /// The sandbox's decision on `argv`. A container of Windows can work here for `cmd.exe` and not for the agent, which
-/// reads far more, so there the agent is tried first (`wrapAgentLaunch` of `desktop/acp_backend.ts`); when it does not
-/// start, `resolution` becomes the passthrough that says so, or the refusal of a policy.
+/// reads far more, so there the agent is tried first (`wrapAgentLaunch` of `desktop/acp_backend.ts`). When it does not
+/// start, nothing does: a session could spoil the next one's start, so only the user turns the sandbox off.
 fn decide(
     argv: &[String],
     ctx: &SandboxCtx,
@@ -378,18 +378,15 @@ fn decide(
     };
     mxc::release(&plan.args);
     let detail = format!("the agent could not start inside the {kind}: {why}");
-    *resolution = if r.required {
-        Err(format!("{REQUIRED} {detail}"))
-    } else {
-        Ok(Resolved {
-            fallback: vec![Fallback {
-                kind: FallbackKind::RuntimeProbe,
-                detail,
-            }],
-            ..Resolved::new(Backend::Noop)
-        })
-    };
-    by(resolution, argv)
+    if r.required {
+        *resolution = Err(format!("{REQUIRED} {detail}"));
+        return by(resolution, argv);
+    }
+    SandboxDecision::Refuse {
+        reason: format!(
+            "{detail}. The sandbox itself works on this computer, so the session does not start without it. To start without a sandbox, turn the Windows sandbox off in the Security panel"
+        ),
+    }
 }
 
 /// What to start for `g`, after the lines the user reads about the sandbox and the engine were said
