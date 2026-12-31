@@ -242,7 +242,7 @@ pub struct HubUi {
     starting: BTreeSet<String>,
     /// Models to put back after a lost sign-in landed again.
     restore: Restore,
-    /// "Use <account>" on the toast after the account in use was removed: its button, provider and account.
+    /// "Use `<account>`" on the toast after the account in use was removed: its button, provider and account.
     offer: Option<(ToastAction, String, String)>,
     /// The tile that was just opened is brought into view once.
     reveal: Option<()>,

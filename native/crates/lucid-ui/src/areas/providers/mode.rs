@@ -158,6 +158,8 @@ pub(super) struct ModeSwitch {
     retries: u8,
     /// Agent's two kinds are shown.
     kinds: bool,
+    /// The pass the row was last drawn in.
+    seen: Option<u64>,
     kinds_h: f32,
     /// The Agent segment, as last drawn: it opens the risk note.
     agent_id: Option<egui::Id>,
@@ -386,6 +388,11 @@ impl ModeSwitch {
     /// Draws the row, Agent's two kinds under it and the risk note over the window.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
+        // The kinds close with their window: a gap in the passes means it was away.
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self.seen.replace(pass).is_some_and(|p| pass > p + 1) {
+            self.kinds = false;
+        }
         // Not while a change is out: the switch is locked then and takes no focus.
         if self.asked.is_none() {
             self.refocus.run(ui);

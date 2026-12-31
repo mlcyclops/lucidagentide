@@ -287,3 +287,59 @@ fn docked_right_he_leaves_the_chat_its_message_box() {
             .is_some()
     );
 }
+
+/// One Escape shuts what is in front: the right-click menu of his box, not him with it.
+#[test]
+fn escape_shuts_his_menu_and_leaves_him() {
+    for size in [MIN_SIZE, START_SIZE] {
+        for place in ["Dock right", "Dock bottom", "Float"] {
+            let mut h = open(size);
+            ask_lucid(&mut h);
+            h.get_by_label(place).click();
+            h.run_steps(6);
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .click();
+            h.run_steps(3);
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .click_secondary();
+            h.run_steps(4);
+            assert!(h.query_by_label_contains("Select all").is_some());
+            h.key_press(Key::Escape);
+            h.run_steps(4);
+            assert!(
+                h.query_by_label_contains("Select all").is_none(),
+                "{place} {size:?}: the menu stays"
+            );
+            assert!(
+                h.query_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                    .is_some(),
+                "{place} {size:?}: he closed too"
+            );
+        }
+    }
+}
+
+/// A dialog opened over him floating shuts on Escape, though he lies on top of it.
+#[test]
+fn escape_shuts_a_dialog_under_him() {
+    for size in [MIN_SIZE, START_SIZE] {
+        for area in [AreaId::Providers, AreaId::Settings, AreaId::Vault] {
+            let mut h = open(size);
+            ask_lucid(&mut h);
+            h.get_by_label("Float").click();
+            h.run_steps(6);
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .click();
+            h.run_steps(3);
+            let nav = h.state().nav().open(area);
+            h.state_mut().set_nav(nav);
+            h.run_steps(8);
+            // As many as he and the dialog are.
+            for _ in 0..2 {
+                h.key_press(Key::Escape);
+                h.run_steps(6);
+            }
+            assert_eq!(h.state().nav().overlay(), None, "{area:?} {size:?}");
+        }
+    }
+}

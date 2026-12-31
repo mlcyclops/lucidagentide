@@ -1264,16 +1264,17 @@ impl Shell {
         if dock.bottom() < under_bar.bottom() || dock.right() < under_bar.right() {
             return false;
         }
-        // The rect includes the half of the edge handle that sticks out, 3 px.
+        // The rect includes the half of the edge handle that sticks out. The window ends before it:
+        // whatever he paints over a web page hides the page.
         if dock.left() <= under_bar.left() {
-            let h = (window.bottom() - dock.top() - 3.0).max(0.0);
+            let h = (window.bottom() - dock.top()).max(0.0);
             Panel::bottom("lucid-ask-room")
                 .frame(Frame::NONE)
                 .exact_size(h)
                 .show(ui, |_| {});
             window.max.y -= h;
         } else if dock.top() <= under_bar.top() {
-            let w = (window.right() - dock.left() - 3.0).max(0.0);
+            let w = (window.right() - dock.left()).max(0.0);
             Panel::right("lucid-ask-room")
                 .frame(Frame::NONE)
                 .exact_size(w)

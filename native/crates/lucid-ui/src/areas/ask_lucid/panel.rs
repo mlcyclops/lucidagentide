@@ -422,6 +422,8 @@ impl AskLucid {
         if had_focus
             && !self.attach.menu_open()
             && !self.attach.path_focused()
+            // His right-click menu takes it first.
+            && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.close();

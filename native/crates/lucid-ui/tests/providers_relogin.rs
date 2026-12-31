@@ -772,3 +772,23 @@ fn providers_relogin_both_kinds_of_agent_are_inside_the_dialog() {
         }
     }
 }
+
+/// The kinds close with their dialog: opened again it shows none, and one press opens them.
+#[test]
+fn providers_relogin_the_kinds_close_with_their_dialog() {
+    let fake = Fake::lost();
+    fake.world().full_auto = Some(false);
+    let mut h = shell_at(&fake, SIZES[0], "lucid-dark");
+    let chip = h.get_by_label_contains("Model: ").rect().center();
+    press_at(&mut h, chip);
+    h.run_steps(8);
+    press(&mut h, "Agent");
+    press(&mut h, "Close Providers and models");
+    h.run_steps(8);
+    let chip = h.get_by_label_contains("Model: ").rect().center();
+    press_at(&mut h, chip);
+    h.run_steps(8);
+    assert!(h.query_by_label_contains("Full auto: ").is_none());
+    press(&mut h, "Agent");
+    assert!(h.query_by_label_contains("Full auto: ").is_some());
+}

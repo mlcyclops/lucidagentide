@@ -627,7 +627,11 @@ fn window_ui(
             .is_some_and(|f| focus_rect.contains_rect(f.rect))
     };
     // egui drops focus on Esc before this runs, so the focus remembered from last frame counts.
-    if p.window.focus_in && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+    // An open menu takes it first.
+    if p.window.focus_in
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
         p.window.focus_in = false;
         p.close_dock();
         return;

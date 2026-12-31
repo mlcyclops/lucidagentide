@@ -395,9 +395,14 @@ impl Shell {
                 })
                 .inner
             });
-        // Esc or a press outside belongs to a float or dialog drawn above the overlay.
-        let on_top =
-            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        // Esc or a press outside belongs to a float or dialog drawn above the overlay. Ask Lucid
+        // only takes Esc while he has the keyboard: the dialog can be opened under him.
+        let his = self
+            .focus_layer
+            .is_some_and(|l| l.id == Id::unique("lucid-float"));
+        let on_top = self.floating.is_some_and(|f| f != AreaId::AskLucid || his)
+            || self.prompt.is_some()
+            || self.frame.search.is_open();
         if resp.inner || (!on_top && resp.should_close()) {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();

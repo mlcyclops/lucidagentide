@@ -211,6 +211,8 @@ pub(super) struct FirstRun {
     /// The rule of the open dialog: just come up, it takes no input yet.
     settling: Settling,
     lockdown_on: bool,
+    /// The role was asked here: this is a first run.
+    welcomed: bool,
 }
 
 /// Cuts the auth reply to the number of configured providers: no account detail is kept.
@@ -435,13 +437,15 @@ impl FirstRun {
         } else {
             settling(egui, place(), step)
         };
+        // A first run is read first: what was to be said is said after it. Someone set up long
+        // ago is asked a single step, and hears at once what is wrong.
+        self.welcomed |= matches!(self.step, Step::Role);
+        if self.welcomed {
+            hold_toasts(egui);
+        }
         match self.step {
             Step::Loading | Step::Done => {}
-            // The welcome is read first: what was to be said is said after it.
-            Step::Role => {
-                hold_toasts(egui);
-                self.role_dialog(egui, ctx);
-            }
+            Step::Role => self.role_dialog(egui, ctx),
             Step::Email { .. } => self.email_dialog(egui, ctx),
             Step::Gov => self.gov_dialog(egui, ctx),
             Step::GovSetup { .. } => self.setup_dialog(egui, ctx),

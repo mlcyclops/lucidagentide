@@ -1083,3 +1083,28 @@ fn ux_policy_toasts_take_real_input() {
         }
     }
 }
+
+/// No toast lies over a first-run step: what there is to say waits until the run is over.
+#[test]
+fn onboarding_no_toast_lies_over_a_step() {
+    let fake = Fake::new(|_| {});
+    fake.world().policy = Some(r#"{"ignoredVariablePath":"/tmp/mine.json"}"#);
+    let mut h = open(&fake, NARROW);
+    for step in [
+        "Developer.",
+        "Skip - use box",
+        "Yes - set up CUI (gov) mode",
+    ] {
+        assert!(!has(&h, "Dismiss notification"), "before {step}");
+        press(&mut h, step);
+        h.run_steps(8);
+    }
+    assert!(!has(&h, "Dismiss notification"), "on the last step");
+    // The setup opens Settings for the key; the offer of a provider waits under it.
+    press(&mut h, "I'll add it later");
+    press(&mut h, "Close Settings");
+    assert!(!has(&h, "Dismiss notification"), "on the provider offer");
+    press(&mut h, "I'll do it later");
+    h.run_steps(30);
+    assert!(has(&h, "Dismiss notification"), "said after the run");
+}
