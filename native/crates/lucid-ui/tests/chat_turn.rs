@@ -923,7 +923,11 @@ fn a_finished_turn_raises_turn_ended_once() {
     let engine = Script::default();
     let mut h = direct(engine.clone());
     send(&mut h, "Fix the crash");
-    assert!(h.state().requests.take_events().is_empty(), "still running");
+    let early = h.state().requests.take_events();
+    assert!(
+        !early.contains(&lucid_ui::areas::ShellEvent::TurnEnded),
+        "still running: {early:?}"
+    );
     engine.release("/api/chat", Reply::Body(FULL_TURN));
     h.run();
     // The turn's usage samples travel as slice events; only the turn's own are counted here.

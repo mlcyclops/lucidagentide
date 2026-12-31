@@ -23,12 +23,13 @@ use serde_json::{Value as Json, json};
 
 use super::super::composer::slash::SkillChip;
 use super::brief::Brief;
-use super::history::{History, open_links};
+use super::history::{FullAuto, History, open_links};
 use super::preflight::Preflight;
 use super::wire::{self, Checker, Choice, Control};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::policy::PolicyReads;
 use crate::areas::fleet::shots::automations::{Form as Schedule, Sched, Unit};
+use crate::areas::providers::full_auto::{NoteAnswer, Refocus, RiskNote, Seen, loop_owns};
 use crate::areas::providers::picker_families::is_auxiliary_model;
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -68,14 +69,26 @@ const SKILL_DENY: [&str; 5] = [
     "explain",
     "session-handoff",
 ];
-const DIAL_ROWS: [(&str, &str); 6] = [
-    ("shell", "Shell"),
-    ("edit", "Edit files"),
-    ("delete", "Delete"),
-    ("web-fetch", "Web fetch"),
-    ("web-search", "Web search"),
-    ("subagent", "Subagents"),
+/// Each row: its key, its name, where it stands until the user moves it (`DIAL_DEFAULT`), and the tier of
+/// every call of the row (`ROW_TIER`; a shell command has a tier of its own), as `goal_dial.ts`.
+const DIAL_ROWS: [(&str, &str, usize, Option<usize>); 6] = [
+    ("shell", "Shell", 0, None),
+    ("edit", "Edit files", 1, Some(1)),
+    ("delete", "Delete", 0, Some(3)),
+    ("web-fetch", "Web fetch", 2, Some(2)),
+    ("web-search", "Web search", 2, Some(2)),
+    ("subagent", "Subagents", 2, Some(2)),
 ];
+const FULL_AUTO_FOOT: &str = "Full auto is on, so this goal runs with every row at T4.";
+const DIAL_FOOT: &str = "Until you move a row, the goal may edit files, use the web and delegate, but runs read-only commands only and deletes nothing. Catastrophic commands (rm -rf, sudo, pipe-to-shell) run only at T4, full auto.";
+/// The schedule's own full auto: the box's name and what it means.
+const MODE_FIRST: &str =
+    "The rows show once the mode is read: in full auto every row stands at T4.";
+const LOOP_ANSWERED: &str = "a goal or schedule is running";
+/// How long a mode read may take before Retry is offered.
+const MODE_PATIENCE_S: f64 = 5.0;
+const RUN_AUTO: &str = "Run it in full auto";
+const RUN_AUTO_WHAT: &str = "Each run uses every tool without asking, while nobody is at the desk. Off, it keeps to the limits a /goal has by default.";
 const TIERS: [(&str, &str); 5] = [
     ("T0", "read-only"),
     ("T1", "local"),
@@ -165,6 +178,15 @@ impl Asker {
     }
 }
 
+/// What waits for the risk note.
+#[derive(Debug)]
+enum Noted {
+    /// Save automation, in full auto.
+    Save,
+    /// A saved automation's switch.
+    Schedule(String),
+}
+
 /// What the form asks of its part.
 #[derive(Debug)]
 pub(super) enum Outcome {
@@ -241,6 +263,23 @@ pub(super) struct Form {
     pub(super) max: String,
     pub(super) budget: String,
     dial: BTreeMap<String, String>,
+    /// What the engine says of full auto. Until it did, nothing runs from this form: a goal in full auto
+    /// takes every row to T4, whatever the dial shows.
+    auto: Fetch<Seen>,
+    /// Whether the chat's last confirmed mode was full auto: a loop that owns the chat may say another.
+    pub(super) confirmed: Option<bool>,
+    /// Number of the last mode read; an older one says nothing.
+    mode_reads: u64,
+    /// When it was sent: Retry is offered when it takes too long.
+    mode_read_at: f64,
+    /// "Run loop" waits for the read it asked for, and then goes.
+    run_checked: bool,
+    go: bool,
+    /// The schedule's box, once the user touched it; until then it is on in a chat in full auto.
+    run_auto: Option<bool>,
+    /// The risk note, before the first use of full auto, and what waits for it.
+    note: Option<(RiskNote, Noted)>,
+    refocus: Refocus,
     with: RunWith,
     policy: PolicyReads,
     pub(super) checker: Fetch<Checker>,
@@ -356,7 +395,13 @@ pub(super) fn select(
         .truncate()
         .show_ui(ui, |ui| {
             for c in choices {
-                ui.selectable_value(value, c.value.clone(), &c.label);
+                // egui closes the list on a pointer press only; a pick by the keyboard closes it too.
+                if ui
+                    .selectable_value(value, c.value.clone(), &c.label)
+                    .clicked()
+                {
+                    ui.close();
+                }
             }
         });
     ui.ctx()
@@ -393,6 +438,15 @@ impl Form {
             max: "6".into(),
             budget: String::new(),
             dial,
+            auto: Fetch::Loading,
+            confirmed: None,
+            mode_reads: 0,
+            mode_read_at: 0.0,
+            run_checked: false,
+            go: false,
+            run_auto: None,
+            note: None,
+            refocus: Refocus::default(),
             with,
             policy: PolicyReads::default(),
             checker: Fetch::Loading,
@@ -410,6 +464,7 @@ impl Form {
         };
         History::load(&f.ask, ctx);
         f.read_config(ctx);
+        f.read_mode(ctx);
         f.ask
             .data(ctx, EngineCall::get("/api/checker-model"), |f, d, _| {
                 f.checker = Fetch::of(d, wire::checker);
@@ -441,6 +496,66 @@ impl Form {
                 }
             });
         f
+    }
+
+    fn read_mode(&mut self, ctx: &AreaCtx<'_>) {
+        self.auto = Fetch::Loading;
+        self.fetch_mode(ctx);
+    }
+
+    /// Reads the mode, then whether a loop owns the chat; what is shown stays meanwhile.
+    fn fetch_mode(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode_reads += 1;
+        self.mode_read_at = ctx.time();
+        let n = self.mode_reads;
+        self.ask
+            .data(ctx, EngineCall::get("/api/modes"), move |f, d, ctx| {
+                if n != f.mode_reads {
+                    return;
+                }
+                let read = Fetch::of(d, |d| d.get("ui").is_some().then(|| Seen::of(d)));
+                let Fetch::Ready(seen) = read else {
+                    f.mode_read(read, ctx);
+                    return;
+                };
+                let call = EngineCall::get("/api/session/busy");
+                f.ask.data(ctx, call, move |f, d, ctx| {
+                    if n != f.mode_reads {
+                        return;
+                    }
+                    let in_doubt = d.is_ok_and(|d| loop_owns(&d)) && f.confirmed != Some(seen.on);
+                    let read = if in_doubt {
+                        Fetch::Failed(LOOP_ANSWERED.into())
+                    } else {
+                        Fetch::Ready(seen)
+                    };
+                    f.mode_read(read, ctx);
+                });
+            });
+    }
+
+    fn mode_read(&mut self, read: Fetch<Seen>, ctx: &AreaCtx<'_>) {
+        let shown = self.seen().on;
+        self.auto = read;
+        self.history.full_auto = self.seen().state;
+        if std::mem::take(&mut self.run_checked)
+            && let Some(seen) = self.auto.ready()
+        {
+            if seen.on == shown {
+                self.go = true;
+            } else {
+                warn(
+                    ctx,
+                    "The mode changed",
+                    "The form now shows the limits this goal runs with. Press Run loop again.",
+                );
+            }
+        }
+    }
+
+    /// What was read of full auto; off and not offered before.
+    fn seen(&self) -> Seen {
+        self.auto.ready().copied().unwrap_or_default()
     }
 
     fn read_config(&mut self, ctx: &AreaCtx<'_>) {
@@ -605,7 +720,10 @@ impl Form {
         let mut run = None;
         Dialog::new(Id::unique("goal-form"), "Run a goal loop")
             .width(560.0)
-            .show(egui, &mut open, |ui| run = self.body(ui, ctx));
+            .show(egui, &mut open, |ui| {
+                self.refocus.run(ui);
+                run = self.body(ui, ctx);
+            });
         if let Some(launch) = run {
             return Outcome::Run(launch);
         }
@@ -636,7 +754,32 @@ impl Form {
             }
         }
         self.history.viewer(egui);
-        if !open && self.preflight.is_none() && !self.history.viewing() || self.closing {
+        if let Some((id, opener)) = self.history.wants_note.take() {
+            self.note = Some((RiskNote::opened_by(opener), Noted::Schedule(id)));
+        }
+        if let Some((note, noted)) = &mut self.note {
+            let answer = note.show(egui, ctx);
+            if answer == NoteAnswer::Accept {
+                if let Fetch::Ready(seen) = &mut self.auto {
+                    seen.state.accepted = true;
+                }
+                self.history.full_auto.accepted = true;
+                match noted {
+                    Noted::Save => self.save(ctx),
+                    Noted::Schedule(id) => {
+                        History::set_full_auto(&self.ask, ctx, id, FullAuto::On);
+                    }
+                }
+            }
+            if answer != NoteAnswer::Open
+                && let Some((note, _)) = self.note.take()
+            {
+                self.refocus.later(egui, note.opener);
+            }
+        }
+        if !open && self.preflight.is_none() && self.note.is_none() && !self.history.viewing()
+            || self.closing
+        {
             Outcome::Closed
         } else {
             Outcome::Open
@@ -678,6 +821,7 @@ impl Form {
             "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
         );
         let folded = !self.guided || self.step > 1;
+        self.history.mode_read = self.auto.ready().is_some();
         let mut run = self
             .history
             .ui(ui, &self.ask, ctx, folded, &mut self.closing);
@@ -1012,12 +1156,21 @@ impl Form {
         egui::CollapsingHeader::new("Speed vs risk \u{b7} per-command auto-run ceiling")
             .id_salt("goal-dial")
             .show(ui, |ui| {
-                for (key, name) in DIAL_ROWS {
-                    let mut tier = self
-                        .dial
-                        .get(key)
-                        .and_then(|t| TIERS.iter().position(|(id, _)| id == t))
-                        .unwrap_or(0);
+                // Without the mode the rows would promise limits that may not apply.
+                if self.auto.ready().is_none() {
+                    note(ui, MODE_FIRST);
+                    return;
+                }
+                let auto = self.seen().on;
+                for (key, name, default, row_tier) in DIAL_ROWS {
+                    let mut tier = if auto {
+                        4
+                    } else {
+                        self.dial
+                            .get(key)
+                            .and_then(|t| TIERS.iter().position(|(id, _)| id == t))
+                            .unwrap_or(default)
+                    };
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(90.0, ui.spacing().interact_size.y),
@@ -1028,19 +1181,25 @@ impl Form {
                             },
                         );
                         ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(80.0);
-                        let r = ui.add(egui::Slider::new(&mut tier, 0..=4).show_value(false));
+                        let slider = egui::Slider::new(&mut tier, 0..=4).show_value(false);
+                        let r = ui.add_enabled(!auto, slider);
                         ui.ctx().accesskit_node_builder(r.id, |n| {
                             n.set_label(format!("{name} auto-run ceiling"));
                         });
                         if r.changed() {
-                            self.dial.insert(key.to_owned(), TIERS[tier.min(4)].0.to_owned());
+                            self.dial
+                                .insert(key.to_owned(), TIERS[tier.min(4)].0.to_owned());
                             let _ = ctx.prefs().set(DIAL_KEY, &json!(self.dial).to_string());
                         }
-                        let (id, word) = TIERS[tier.min(4)];
+                        let (id, mut word) = TIERS[tier.min(4)];
+                        // Only a shell command has a tier of its own: any other row's stop is yes or no.
+                        if let Some(needs) = row_tier.filter(|_| tier < 4) {
+                            word = if tier >= needs { "allowed" } else { "blocked" };
+                        }
                         CAPTION.line_label(ui, &format!("{id} {word}"), l.txt_2);
                     });
                 }
-                note(ui, "Catastrophic commands (rm -rf, sudo, pipe-to-shell\u{2026}) run only at T4, full auto. Default is the safest (T0) posture.");
+                note(ui, if auto { FULL_AUTO_FOOT } else { DIAL_FOOT });
             });
     }
 
@@ -1103,7 +1262,47 @@ impl Form {
                 }
             }
         });
+        if self.scheduled && self.seen().state.allowed {
+            let mut on = self.run_auto.unwrap_or(self.seen().on);
+            if ui.checkbox(&mut on, RUN_AUTO).changed() {
+                self.run_auto = Some(on);
+            }
+            note(ui, RUN_AUTO_WHAT);
+        }
         self.brief.ui(ui, &self.ask, ctx);
+    }
+
+    /// What is said of a mode that is being read or could not be.
+    fn mode_line(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
+        let waits = self.run_checked || matches!(self.auto, Fetch::Loading);
+        let (words, ink) = match &self.auto {
+            _ if waits => ("Reading the mode\u{2026}".to_owned(), l.txt_3),
+            Fetch::Failed(why) if why == LOOP_ANSWERED => {
+                (format!("Couldn't read the mode: {why}"), l.red_txt)
+            }
+            Fetch::Failed(_) => ("Couldn't read the mode".to_owned(), l.red_txt),
+            _ => return,
+        };
+        // A read that hangs has no timeout of its own.
+        let late = ctx.time() - self.mode_read_at >= MODE_PATIENCE_S;
+        if waits && !late {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(MODE_PATIENCE_S));
+        }
+        let retry = ui
+            .horizontal(|ui| {
+                SMALL.line_label(ui, &words, ink);
+                (!waits || late) && ui.button("Retry").clicked()
+            })
+            .inner;
+        if retry {
+            if self.run_checked {
+                self.fetch_mode(ctx);
+            } else {
+                self.read_mode(ctx);
+            }
+        }
     }
 
     /// The estimate, Back, Cancel, Save automation, Next and Run loop.
@@ -1115,13 +1314,21 @@ impl Form {
         }
         let last = !self.guided || self.step == STEPS;
         let mut run = None;
+        if std::mem::take(&mut self.go) {
+            run = self.press_run(ctx);
+            // A queued setting is sent on the next frame.
+            ui.ctx().request_repaint();
+        }
+        let ready = self.auto.ready().is_some();
+        self.mode_line(ui, ctx);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if last && self.apply.is_none() {
                     let b = Button::new("Run loop").icon("bolt").kind(ButtonKind::Ok);
-                    if ui.add(b).clicked() {
-                        run = self.press_run(ctx);
-                        // A queued setting is sent on the next frame.
+                    if ui.add_enabled(ready && !self.run_checked, b).clicked() {
+                        // The mode may have changed since the form read it.
+                        self.run_checked = true;
+                        self.fetch_mode(ctx);
                         ui.ctx().request_repaint();
                     }
                 }
@@ -1141,13 +1348,17 @@ impl Form {
                         self.focus = true;
                     }
                 }
-                if last
-                    && self.scheduled
-                    && ui
-                        .add_enabled(!self.saving, Button::new("Save automation").icon("clock"))
-                        .clicked()
-                {
-                    self.save(ctx);
+                if last && self.scheduled {
+                    let save = Button::new("Save automation").icon("clock");
+                    let r = ui.add_enabled(ready && !self.saving, save);
+                    // Checked before the note: an accept must not end in "Add a goal".
+                    if r.clicked() && self.savable(ctx) {
+                        if self.save_in_full_auto() && !self.seen().state.accepted {
+                            self.note = Some((RiskNote::opened_by(r.id), Noted::Save));
+                        } else {
+                            self.save(ctx);
+                        }
+                    }
                 }
                 if ui.add(Button::new("Cancel")).clicked() {
                     self.closing = true;
@@ -1342,16 +1553,27 @@ impl Form {
         out
     }
 
-    fn save(&mut self, ctx: &AreaCtx<'_>) {
-        let goal = self.goal.trim();
-        if goal.is_empty() {
+    /// Whether a save asks for the schedule's full auto.
+    fn save_in_full_auto(&self) -> bool {
+        let seen = self.seen();
+        seen.state.allowed && self.run_auto.unwrap_or(seen.on)
+    }
+
+    /// Whether the form can be saved; says why not.
+    fn savable(&self, ctx: &AreaCtx<'_>) -> bool {
+        if self.goal.trim().is_empty() {
             warn(ctx, "Add a goal", "An automation needs a goal to pursue.");
-            return;
+            return false;
         }
         if number(&self.max).is_err() {
             warn(ctx, MAX_UNREAD.0, MAX_UNREAD.1);
-            return;
+            return false;
         }
+        true
+    }
+
+    fn save(&mut self, ctx: &AreaCtx<'_>) {
+        let goal = self.goal.trim();
         let command = self.command.trim();
         let mut body = json!({
             "goal": goal,
@@ -1359,14 +1581,23 @@ impl Form {
             "maxIters": iterations(&self.max),
             "cadence": self.schedule.cadence(),
         });
+        let auto = self.save_in_full_auto();
+        body["fullAuto"] = auto.into();
+        body["acceptRisk"] = auto.into();
         if !command.is_empty() {
             body["command"] = command.into();
         }
         let call = EngineCall::post("/api/automations", body.to_string());
         self.saving = true;
-        self.ask.data(ctx, call, |f, d, ctx| {
+        self.ask.data(ctx, call, move |f, d, ctx| {
             f.saving = false;
             match d {
+                // The engine saves the schedule also when it refuses its full auto.
+                Ok(saved) if auto && saved["fullAuto"] != true => warn(
+                    ctx,
+                    "Automation saved",
+                    "Full auto was not turned on for it: it keeps to the limits a /goal has by default.",
+                ),
                 Ok(_) => ctx.toast(
                     ToastOpts::new(
                         "Automation saved",

@@ -46,6 +46,11 @@ impl std::fmt::Debug for Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        // This window can have full auto, and has not read its risk note yet.
+        if call.path == "/api/modes" {
+            let modes = r#"{"ok":true,"data":{"ui":"agent","fullAuto":{"allowed":true,"accepted":false,"guests":true}}}"#;
+            return reply(Ok(modes.to_owned()));
+        }
         if let Some(body) = lockdown_off::answer(&call.path) {
             return reply(Ok(body.to_owned()));
         }
@@ -388,4 +393,43 @@ fn every_other_dialog_lies_over_ask_lucid_and_the_editor() {
         }
     }
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// The close question lies over the full-auto risk note; Escape closes what is on top first.
+#[test]
+fn the_close_question_lies_over_the_risk_note_and_escape_takes_it_first() {
+    let mut w = Window::new(START_SIZE);
+    agents_work(&mut w);
+    let badge =
+        w.h.get_all_by_label_contains("Model: ")
+            .next()
+            .expect("badge");
+    badge.click_accesskit();
+    w.h.run_steps(8);
+    w.h.get_by_role_and_label(Role::RadioButton, "Agent")
+        .click();
+    w.h.run_steps(8);
+    w.h.get_by_label_contains("Full auto: ").click();
+    w.h.run_steps(8);
+    let note = "Enable full auto-mode?";
+    assert!(
+        w.h.query_all_by_label_contains(note).next().is_some(),
+        "the note is open"
+    );
+    w.close();
+    let (there, dialog) = w.layers("Stay");
+    assert_eq!(there, dialog, "Stay is covered");
+    w.h.key_press(Key::Escape);
+    w.h.run_steps(8);
+    assert!(
+        w.h.query_by_label("Close LUCID?").is_none(),
+        "the question went"
+    );
+    assert!(
+        w.h.query_all_by_label_contains(note).next().is_some(),
+        "the note stays"
+    );
+    w.h.key_press(Key::Escape);
+    w.h.run_steps(8);
+    assert!(w.h.query_all_by_label_contains(note).next().is_none());
 }

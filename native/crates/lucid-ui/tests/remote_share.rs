@@ -14,9 +14,19 @@ use lucid_ui::areas::remote::OpenShare;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Requests, ShellEvent,
 };
-use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::audit::{AuditReport, audit_harness, report_card};
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::ToastStack;
+
+/// [`audit_harness`], with the boxes of the notes that say why sharing is off.
+fn audit_noted(h: &Harness<'_, State>) -> AuditReport {
+    for n in h.query_all_by_label("Why sharing is off") {
+        let rect = n.rect();
+        // A group of its own: notes are not rows of one list.
+        report_card(&h.ctx, "share note", rect, &format!("{rect:?}"), None);
+    }
+    audit_harness(h)
+}
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
@@ -71,6 +81,10 @@ struct World {
     /// Overrides the phone link of a live share.
     phone: Option<String>,
     guests: Vec<(&'static str, &'static str)>,
+    /// The status's `relayRefused`, as JSON; a refused relay is not named.
+    refused: Option<&'static str>,
+    /// The status's `shareEnded`.
+    ended: Option<&'static str>,
     /// `error` of a refused start.
     refuse_start: Option<&'static str>,
     /// The path that answers HTTP 500.
@@ -134,6 +148,24 @@ impl World {
     }
 }
 
+impl World {
+    fn status_json(&self) -> String {
+        let relay = if self.refused.is_some() {
+            "null".to_owned()
+        } else {
+            self.relay_json()
+        };
+        let mut out = self.share_json(Some(relay));
+        for (key, value) in [("relayRefused", self.refused), ("shareEnded", self.ended)] {
+            if let Some(v) = value {
+                out.pop();
+                out = format!(r#"{out},"{key}":{v}}}"#);
+            }
+        }
+        out
+    }
+}
+
 fn envelope(data: &str) -> String {
     format!(r#"{{"ok":true,"data":{data}}}"#)
 }
@@ -145,7 +177,9 @@ impl Engine for Fake {
         w.calls.push((call.path.clone(), body.clone()));
         let answer = match call.path.as_str() {
             path if w.broken == Some(path) => Err(EngineError::Failed("HTTP 500".into())),
-            "/api/collab/status" => Ok(envelope(&w.share_json(Some(w.relay_json())))),
+            "/api/modes" => Ok(envelope(r#"{"ui":"agent","fullAuto":{"guests":true}}"#)),
+            "/api/collab/guest-auto" => Ok(envelope(r#"{"guests":false}"#)),
+            "/api/collab/status" => Ok(envelope(&w.status_json())),
             "/api/collab/start" => Ok(if let Some(why) = w.refuse_start {
                 format!(r#"{{"ok":false,"error":"{why}"}}"#)
             } else {
@@ -995,7 +1029,7 @@ fn stills(row: &str, engine: fn() -> Fake, arrange: fn(&mut Harness<'static, Sta
         for (size, tag) in [(WIDE, "wide"), (NARROW, "narrow")] {
             let mut h = harness_at(engine(), theme_id, size);
             arrange(&mut h);
-            let report = audit_harness(&h);
+            let report = audit_noted(&h);
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
             // An open menu lies over the page by design: after the audit.
             if row == "COLLAB-117" {
@@ -1063,4 +1097,235 @@ fn stills_of_the_pill() {
     stills("COLLAB-047", Fake::live, |h| {
         click(h, "Minimize Session Share");
     });
+}
+
+#[test]
+fn a_refused_relay_and_an_ended_share_say_why() {
+    let why = "your organization allows only approved relays";
+    let refused = || {
+        Fake::with(|w| {
+            w.relay = Some("wss://relay.example".into());
+            w.refused = Some(r#""your organization allows only approved relays""#);
+            w.ended = Some(r#""the relay was taken off the approved list""#);
+        })
+    };
+    let mut h = harness_at(refused(), "lucid-dark", NARROW);
+    assert!(has(&h, why));
+    assert!(has(&h, "Enter a relay your organization approves."));
+    assert!(h.query_all_by_label("Relay URL").next().is_some());
+    assert!(h.query_by_label_contains("Sharing stopped: ").is_some());
+    assert!(
+        h.query_by_label_contains("No relay is configured yet")
+            .is_none()
+    );
+    assert!(!has(&h, "Start sharing"));
+    shot(&mut h, "share-refused-dark-after");
+    shot(
+        &mut harness_at(refused(), "lucid-light", NARROW),
+        "share-refused-light-after",
+    );
+    let before = || Fake::with(|_| {});
+    shot(
+        &mut harness_at(before(), "lucid-dark", NARROW),
+        "share-refused-dark-before",
+    );
+    shot(
+        &mut harness_at(before(), "lucid-light", NARROW),
+        "share-refused-light-before",
+    );
+
+    let h = harness(Fake::configured());
+    assert!(h.query_by_label_contains("Sharing stopped").is_none());
+    assert!(!has(&h, "Enter a relay your organization approves."));
+    // A damaged reason fails the whole status: unknown, so no Start.
+    let h = harness(Fake::with(|w| {
+        w.relay = Some("wss://relay.example".into());
+        w.refused = Some("true");
+    }));
+    assert!(!has(&h, "Start sharing"));
+    assert!(
+        h.query_by_label_contains("No relay is configured yet")
+            .is_none()
+    );
+}
+
+/// Saves the frame as `<dir>/<name>.png` when `LUCID_SHOTS` names a directory.
+fn shot(h: &mut Harness<'static, State>, name: &str) {
+    if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+        let png = h.render().expect("render");
+        png.save(format!("{dir}/{name}.png")).expect("save");
+    }
+}
+
+#[test]
+fn the_guest_full_auto_switch_is_pressable_at_every_size() {
+    let name = "Prompts from the edit link follow my full auto";
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let at = format!("{theme_id} {}x{}", size.x, size.y);
+            let engine = Fake::default();
+            lock(&engine.0).relay = Some("wss://relay.example".to_owned());
+            let mut h = harness_at(engine, theme_id, size);
+            open(&mut h);
+            assert!(h.query_by_label(name).is_none(), "{at}: view only");
+            click(&mut h, DRIVE_BOX);
+            h.get_by_label(name).scroll_to_me();
+            h.run();
+            let warning = "Anyone with that link can then run commands on this computer.";
+            assert!(h.query_by_label(warning).is_some(), "{at}");
+            let report = audit_noted(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+            if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+                let png = h.render().expect("render");
+                let shade = theme_id.trim_start_matches("lucid-");
+                png.save(format!("{dir}/share-guest-auto-{shade}-{}.png", size.x))
+                    .expect("save");
+            }
+            h.get_by_label(name).click();
+            h.run();
+            let on = h.get_by_label(name).accesskit_node().toggled();
+            assert_eq!(on, Some(egui::accesskit::Toggled::False), "{at}");
+        }
+    }
+}
+
+fn press_at(h: &mut Harness<'static, State>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(4);
+}
+
+/// Real wheel turns over the dock until the node reading `label` is above the dock's foot.
+fn into_view(h: &mut Harness<'static, State>, label: &str) -> egui::Pos2 {
+    for _ in 0..30 {
+        let at = h.get_by_label(label).rect();
+        let foot = h.get_by_label("Join someone else's session").rect().top();
+        if at.bottom() < foot - 4.0 {
+            return at.center();
+        }
+        let over = h.state().docks[0].center();
+        h.hover_at(over);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -80.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(8);
+    }
+    panic!("{label} never came into view");
+}
+
+/// Each note is inside the dock, on the dock's layer, and nothing overlaps.
+fn notes_on_top(h: &Harness<'static, State>, notes: &[&str], at: &str) {
+    let dock = h.state().docks[0];
+    let title = h
+        .get_by_role_and_label(egui::accesskit::Role::Heading, "Session Share")
+        .rect()
+        .center();
+    for note in notes {
+        let r = h.get_by_label(note).rect();
+        assert!(dock.contains_rect(r), "{at}: {note} {r:?} in {dock:?}");
+        assert_eq!(
+            h.ctx.layer_id_at(r.center()),
+            h.ctx.layer_id_at(title),
+            "{at}: {note}"
+        );
+    }
+    let report = audit_noted(h);
+    assert!(report.is_clean(), "{at}: {report:?}");
+}
+
+/// The refusal and the ended notes where the dock first floats and snapped beside the rail: the
+/// controls under them take real presses and keys, and Esc closes the dock.
+#[test]
+fn ux_share_notes_take_real_input() {
+    const WHY: &str = "your organization allows only approved relays";
+    const ENDED: &str = "Sharing stopped: the relay was taken off the approved list";
+    const ENTER: &str = "Enter a relay your organization approves.";
+    const NO_RELAY: &str = "Enter a self-hosted wss:// URL, or tick the public relay.";
+    let sizes = [
+        Vec2::new(940.0, 600.0),
+        Vec2::new(1320.0, 860.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    let engine = |refused: bool| {
+        Fake::with(|w| {
+            w.relay = Some("wss://relay.example".into());
+            w.ended = Some(r#""the relay was taken off the approved list""#);
+            if refused {
+                w.refused = Some(r#""your organization allows only approved relays""#);
+            }
+        })
+    };
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            for snapped in [false, true] {
+                let at = format!("{theme_id} {size:?} snapped {snapped}");
+                let snap = |h: &mut Harness<'static, State>| {
+                    if !snapped {
+                        return;
+                    }
+                    let dock = h.state().docks[0];
+                    let from = dock.min + egui::vec2(120.0, 20.0);
+                    let to = from + egui::vec2(80.0 - dock.left(), 0.0);
+                    h.drag_at(from);
+                    h.run_steps(1);
+                    h.hover_at(to);
+                    h.run_steps(2);
+                    h.drop_at(to);
+                    h.run_steps(3);
+                    assert_eq!(h.state().docks[0].left(), 66.0, "{at}");
+                };
+
+                let mut h = harness_at(engine(true), theme_id, size);
+                snap(&mut h);
+                notes_on_top(&h, &[ENDED, WHY, ENTER], &at);
+                for name in ["Minimize Session Share", "Close Session Share"] {
+                    h.get_by_label(name);
+                }
+                // A press with nothing chosen answers with the form's own words.
+                let save = into_view(&mut h, "Save relay");
+                press_at(&mut h, save);
+                assert!(h.query_by_label(NO_RELAY).is_some(), "{at}");
+                h.key_press(egui::Key::Escape);
+                h.run_steps(3);
+                assert_eq!(h.state().docks, [], "{at}");
+
+                // A relay that may be used: the ended note stays and Start is still in reach.
+                let e = engine(false);
+                let mut h = harness_at(e.clone(), theme_id, size);
+                snap(&mut h);
+                notes_on_top(&h, &[ENDED], &at);
+                let start = into_view(&mut h, "Start sharing");
+                press_at(&mut h, start);
+                assert_eq!(e.sent("/api/collab/start").len(), 1, "{at}");
+            }
+        }
+    }
+}
+
+/// No note is made up while the answer is out, or when it cannot be read.
+#[test]
+fn ux_share_notes_are_quiet_while_the_status_is_unknown() {
+    let slow = Fake::configured();
+    lock(&slow.0).hold = Some("/api/collab/status");
+    let broken = Fake::with(|w| w.broken = Some("/api/collab/status"));
+    for (engine, says) in [(slow, "Loading\u{2026}"), (broken, "HTTP 500")] {
+        let h = harness(engine);
+        assert!(h.query_by_label_contains(says).is_some(), "{says}");
+        assert!(h.query_by_label_contains("Sharing stopped").is_none());
+        assert!(h.query_by_label_contains("approves").is_none());
+        assert!(!has(&h, "Start sharing"));
+    }
 }

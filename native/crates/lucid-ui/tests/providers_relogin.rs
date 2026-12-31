@@ -41,6 +41,10 @@ struct World {
     accounts_down: bool,
     /// The sign-in does not start.
     oauth_down: bool,
+    /// The chat's mode: `None` is not answered, `Some(true)` full auto.
+    full_auto: Option<bool>,
+    /// The next mode read fails.
+    modes_down: bool,
     auth_reads: usize,
     account_reads: usize,
 }
@@ -146,6 +150,10 @@ impl Engine for Fake {
                 }
                 Some(w.config())
             }
+            "/api/modes" if !w.modes_down => w.full_auto.map(|on| {
+                json!({ "ui": if on { "auto" } else { "agent" },
+                    "fullAuto": { "allowed": true, "accepted": true, "guests": true } })
+            }),
             "/api/asksage" => Some(json!({ "configured": false, "only": false })),
             "/api/managed" => Some(json!({ "asksageOnly": false })),
             _ => None,
@@ -598,6 +606,51 @@ fn providers_relogin_notice_stays_pressable_beside_ask_lucid() {
             );
         }
     }
+}
+
+/// Full auto and a lost sign-in at once: the badge says both in its picture, its name and its
+/// tip. Then the same with the mode not readable any more.
+#[test]
+fn providers_relogin_badge_says_full_auto_and_the_lost_sign_in_together() {
+    let fake = Fake::lost();
+    fake.world().full_auto = Some(true);
+    let mut h = shell_at(&fake, SIZES[0], "lucid-dark");
+    let badge = |h: &Harness<'static, Shell>| {
+        let label = "Model: GPT 6 Sol. Full auto is on. A sign-in is needed";
+        h.query_by_label(label).map(|n| n.rect())
+    };
+    let at = badge(&h).expect("the badge says both");
+    assert!(amber_in_chip(&mut h, "lucid-dark") > 8);
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+    if let Ok(dir) = std::env::var("GAPS_SHOTS") {
+        let img = h.render().expect("render");
+        img.save(format!("{dir}/titlebar-fullauto-signin.png"))
+            .expect("save");
+    }
+    h.hover_at(at.center());
+    for _ in 0..20 {
+        h.step();
+    }
+    assert!(
+        h.query_by_label_contains("A saved sign-in ended: log in again.")
+            .is_some(),
+        "the tip says it"
+    );
+}
+
+#[test]
+fn providers_relogin_badge_says_full_auto_may_be_on_beside_the_lost_sign_in() {
+    let fake = Fake::lost();
+    fake.world().full_auto = Some(true);
+    let mut h = shell(&fake);
+    fake.world().modes_down = true;
+    // A sign-in that lands reads the models, and the mode with them.
+    sign_in(&fake, &mut h);
+    assert!(has(
+        &h,
+        "Model: Claude Opus 5.5. Full auto may be on: the mode could not be read"
+    ));
 }
 
 /// The checklist's four window sizes.

@@ -525,3 +525,10 @@ Intended differences:
 - The popover is redrawn with the window, so its countdown and "seen" age move between reads.
 - "Refresh" drops a read that is still out and asks again.
 - The original hides the cached budget pill once a provider reports; this status bar has no such pill.
+
+## Policy and network list notices
+
+`policyNotes` shows on Overview and Profile; the two start toasts and the skipped email gate are in
+`onboarding/first_run.rs`. Deliberate differences: each card reads `/api/managed` itself, and an answer that is missing
+or unreadable says "Whether a company policy applies could not be read." where the old app shows nothing. A whitelist
+reply with no list says "Your saved network list could not be read." instead of the empty state.

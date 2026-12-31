@@ -18,7 +18,9 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
+use crate::areas::ModeMark;
 use crate::areas::providers::ShowModels;
+use crate::areas::providers::full_auto::{MAY_BE_ON_TIP, ON_TIP, UNREAD_TIP};
 use crate::areas::{AreaCtx, AreaId, LoginDot, ShellEvent};
 
 /// `.titlebar` height.
@@ -286,7 +288,10 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         x += 13.0;
     }
     if let Some(icon) = chip.icon {
-        let tint = if hot {
+        // The bolt and the note are only ever full auto's, in its amber.
+        let tint = if icon == "bolt" || icon == "info" {
+            color(p, "amber-txt")
+        } else if hot {
             color(p, "accent-2")
         } else {
             ink.gamma_multiply(0.85)
@@ -391,15 +396,50 @@ impl Shell {
             self.toggle_sidebar();
         }
         let (id, name) = self.frame.model();
-        let label = format!("Model: {name}");
+        // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
+        let mark = self
+            .areas
+            .iter()
+            .map(|a| a.mode_mark())
+            .find(|m| *m != ModeMark::Off)
+            .unwrap_or_default();
+        let (said, tip, icon) = match mark {
+            ModeMark::Full => (". Full auto is on", Some(ON_TIP), Some("bolt")),
+            ModeMark::UnreadWasFull => (
+                ". Full auto may be on: the mode could not be read",
+                Some(MAY_BE_ON_TIP),
+                Some("info"),
+            ),
+            ModeMark::Unread => (
+                ". The mode could not be read",
+                Some(UNREAD_TIP),
+                Some("info"),
+            ),
+            _ => ("", None, None),
+        };
         let lost = self.requests.login_dot() == LoginDot::Lost;
+        // A lost sign-in is said beside the mode: the dot alone is only a colour.
+        let (login_said, login_tip) = if lost {
+            (
+                ". A sign-in is needed",
+                " A saved sign-in ended: log in again.",
+            )
+        } else {
+            ("", "")
+        };
+        let label = format!("Model: {name}{said}{login_said}");
+        let mut tip = tip.map_or_else(
+            || format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            str::to_owned,
+        );
+        tip.push_str(login_tip);
         let model = chip(
             ui,
             p,
             &Chip {
                 name: &label,
                 text: name,
-                icon: None,
+                icon,
                 dot: Some(if lost {
                     "amber"
                 } else if self.engine.is_running() {
@@ -410,7 +450,7 @@ impl Shell {
                 chevron: true,
                 max_w: bar_w * 0.24,
             },
-            &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            &tip,
         );
         self.model_chip = Some(model.rect);
         self.requests.set_model_chip(model.rect, model.id);

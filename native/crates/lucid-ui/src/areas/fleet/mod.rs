@@ -10,12 +10,13 @@
 //! out: `PORTING.md` in this folder.
 
 mod actions;
+pub(crate) use actions::{RiskBox, RiskPress, risk_dialog};
 pub mod activate;
 mod agents;
 pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 pub(crate) mod allowed;
 pub mod builder;
-mod card_models;
+pub(crate) mod card_models;
 mod dock;
 mod headroom;
 mod lane;

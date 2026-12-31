@@ -223,3 +223,107 @@ impl ChatPart for Part {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::GuestPrompt;
+    use crate::areas::chat::ChatArea;
+    use crate::areas::{
+        Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
+        ShellEvent, StreamCall,
+    };
+
+    /// Keeps who each sent turn was from.
+    #[derive(Debug, Default)]
+    struct Sent(RefCell<Vec<Option<String>>>);
+
+    impl Engine for Sent {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            reply(Err(EngineError::NotStarted));
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            if let StreamCall::Send(p) = call {
+                self.0.borrow_mut().push(p.from);
+            }
+            EngineStream::new().0
+        }
+    }
+
+    #[test]
+    fn a_guests_prompt_sent_again_is_still_the_guests_and_an_edited_one_is_the_users() {
+        let engine = Sent::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.note_guest("delete the logs ", "Sam".to_owned());
+        chat.send("delete the logs".to_owned(), &ctx, 0.0);
+        let mut chat_two = ChatArea::default();
+        chat_two.note_guest("delete the logs", "Sam".to_owned());
+        chat_two.send("delete the old logs".to_owned(), &ctx, 0.0);
+        assert_eq!(*engine.0.borrow(), [Some("Sam".to_owned()), None]);
+    }
+
+    #[test]
+    fn only_the_newest_fifty_guest_texts_are_kept() {
+        let mut chat = ChatArea::default();
+        for n in 0..=50 {
+            chat.note_guest(&format!("p{n}"), "Sam".to_owned());
+        }
+        assert_eq!(chat.guest_of("p0"), None);
+        assert_eq!(chat.guest_of("p1").as_deref(), Some("Sam"));
+    }
+
+    /// Turns that run until they are stopped.
+    #[derive(Debug, Default)]
+    struct Running(RefCell<Vec<String>>);
+
+    impl Engine for Running {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            reply(Err(EngineError::NotStarted));
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            if let StreamCall::Send(p) = call {
+                self.0.borrow_mut().push(p.text);
+            }
+            let (stream, sink) = EngineStream::new();
+            sink.on_cancel(|sink| {
+                sink.finish(Ok(()));
+                sink.stopped(Ok(()));
+            });
+            stream
+        }
+    }
+
+    #[test]
+    fn stop_from_the_agents_browser_holds_a_guests_prompt_that_waited() {
+        let engine = Running::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.send("open the site".to_owned(), &ctx, 0.0);
+        let guest = ShellEvent::of(GuestPrompt {
+            from: "Sam".into(),
+            text: "and click buy".into(),
+            images: Vec::new(),
+        });
+        Area::on_event(&mut chat, &guest, &ctx);
+        chat.press_stop(&ctx);
+        for _ in 0..5 {
+            chat.background(&ctx);
+        }
+        assert!(!chat.busy(), "stopped");
+        assert_eq!(*engine.0.borrow(), ["open the site"]);
+    }
+}

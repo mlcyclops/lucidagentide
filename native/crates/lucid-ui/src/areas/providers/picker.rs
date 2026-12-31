@@ -16,7 +16,6 @@ use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
-use super::ModelsRefreshed;
 use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::hub_signin::{is_paste_flow, show_code_flow};
@@ -31,9 +30,11 @@ use super::picker_families::{
     sort_gov_first_by_level, split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
+use super::{ModelsRefreshed, PromptSent, ProvidersChanged};
 use crate::areas::chat::is_idle;
 use crate::areas::omp_lists::{FRESH_CONFIG, list_is_old};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use crate::areas::{ModeMark, RecoveryEvent};
 
 /// The footer button.
 pub const ADD_PROVIDERS: &str = "Add or manage providers";
@@ -491,7 +492,8 @@ impl PickerScreen {
     }
 
     /// A turn may have ended: a restart that waited for it is due, unless another one runs.
-    pub(crate) fn turn_ended(&self, ctx: &AreaCtx<'_>) {
+    pub(crate) fn turn_ended(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode.read(ctx);
         if self.restart_due {
             self.ask_turn(ctx);
         }
@@ -534,8 +536,32 @@ impl PickerScreen {
 
     /// Lands the re-read and the answer to a pick while the picker is not on screen.
     pub fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode.follow(ctx);
         if self.refreshing || self.restart_due || self.before.is_some() {
             self.drain(ctx);
+        }
+    }
+
+    /// What the title bar says of full auto.
+    pub(crate) fn mode_mark(&self) -> ModeMark {
+        self.mode.mark()
+    }
+
+    /// The mode is the engine's: a session, a folder or an engine that changed asks it again.
+    pub(crate) fn follow_mode(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        // A switch of the model or the account restarts or changes the session: read again too.
+        if event.get::<PromptSent>().is_some()
+            || event.get::<ModelsRefreshed>().is_some()
+            || event.get::<ProvidersChanged>().is_some()
+        {
+            self.mode.read(ctx);
+        }
+        match event {
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => self.mode.read(ctx),
+            ShellEvent::Recovery(RecoveryEvent::EngineReplaced) => self.mode.replaced(ctx),
+            _ => {}
         }
     }
 
@@ -978,9 +1004,9 @@ impl PickerScreen {
             text_field(ui, &mut self.search, "Search models");
         });
         let footer = if self.thinking.is_some() {
-            FOOTER_H + MODE_H + 32.0
+            FOOTER_H + self.mode.height() + 32.0
         } else {
-            FOOTER_H + MODE_H
+            FOOTER_H + self.mode.height()
         };
         let mut over = None;
         let scrolled = ScrollArea::vertical()
@@ -1538,8 +1564,6 @@ fn paint_star(p: &egui::Painter, c: Pos2, on: bool, color: Color32) {
 
 /// Height of the footer under the list.
 const FOOTER_H: f32 = 52.0;
-/// The Mode row with the space above it.
-const MODE_H: f32 = 40.0;
 /// Height of one list line (rows, headers, pending lines); item spacing comes on top.
 const ROW_H: f32 = 22.0;
 /// Accessible name of the Login row toggle (its text carries a chevron).

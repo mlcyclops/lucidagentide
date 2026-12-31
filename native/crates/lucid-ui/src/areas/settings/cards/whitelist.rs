@@ -11,8 +11,10 @@
 
 use crate::areas::settings::form::{after_last_row, clicked_once};
 use egui::Ui;
-use lucid_ui_kit::parts::form::{Span, info_dot, toggle};
-use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state, keyed};
+use lucid_ui_kit::parts::form::{Span, info_dot, note_rich, toggle};
+use lucid_ui_kit::parts::{
+    ButtonKind, NoteTone, TextInput, Tone, badge, badge_icon, empty_state, keyed,
+};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
@@ -273,12 +275,20 @@ impl Whitelist {
         rule(ui);
     }
 
-    fn entries(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, list: &Value) {
-        let entries = list
-            .get("data")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        if entries.is_empty() {
+    fn entries(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        list: &Value,
+        store_unread: Option<&[&str]>,
+    ) {
+        let Some(entries) = list.get("data").and_then(Value::as_array) else {
+            let spans = [Span::T("Your saved network list could not be read.")];
+            note_rich(ui, NoteTone::Warn, "shield", &spans);
+            return;
+        };
+        // Beside the unreadable note, "none yet" would be a false statement.
+        if entries.is_empty() && store_unread.is_none() {
             empty_state(
                 ui,
                 "No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).",
@@ -418,6 +428,40 @@ impl Whitelist {
     }
 }
 
+/// The posture's `unreadable` (ADR-0843): `None` when the store was read. A value that is no list
+/// still counts as unread, with no file to name.
+fn unreadable(posture: &Value) -> Option<Vec<&str>> {
+    match posture.get("unreadable")? {
+        Value::Null => None,
+        Value::Array(a) if a.is_empty() => None,
+        v => Some(
+            v.as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default(),
+        ),
+    }
+}
+
+fn unreadable_note(ui: &mut Ui, files: &[&str]) {
+    let mut spans = vec![Span::T(
+        "Your saved network list could not be read, so every site asks first.",
+    )];
+    if !files.is_empty() {
+        spans.push(Span::T(if files.len() > 1 {
+            " Files: "
+        } else {
+            " File: "
+        }));
+        for (i, f) in files.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::T(", "));
+            }
+            spans.push(Span::C(f));
+        }
+    }
+    note_rich(ui, NoteTone::Warn, "shield", &spans);
+}
+
 impl Card for Whitelist {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
@@ -426,6 +470,10 @@ impl Card for Whitelist {
         let Some(p) = ready(ui, &fetched).and_then(|v| v.get("data").cloned()) else {
             return;
         };
+        let store_unread = unreadable(&p);
+        if let Some(files) = &store_unread {
+            unreadable_note(ui, files);
+        }
         self.toggles(ui, ctx, &p);
         let standby = b(&p, "allowAll") && !b(&p, "managedLocked");
         ui.scope(|ui| {
@@ -433,7 +481,7 @@ impl Card for Whitelist {
                 ui.multiply_opacity(0.55);
             }
             if let Some(v) = ready(ui, &list) {
-                self.entries(ui, ctx, v);
+                self.entries(ui, ctx, v, store_unread.as_deref());
                 self.form(ui, ctx);
             }
         });

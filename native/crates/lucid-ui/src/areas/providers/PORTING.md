@@ -359,3 +359,19 @@ commit in the last column, the one that brought the port in.
 
 - "Back on" is said, and the engine told to forget the displaced model, only once the agent runs it; app.ts takes an accepted call for a switch.
 - A sign-in does not start when the first read of accounts fails; app.ts counts the failed read as "not signed in before".
+
+## Full auto (P-AUTO.FULL2, ADR-0865)
+
+`mode.rs` and `full_auto.rs`. The engine decides; the window shows its answer, and no answer, an unreadable
+one or an engine that is down reads as off. Read again on engine start or replacement, session open or new,
+folder change, turn end and picker open; a failed read is retried 3 times.
+
+Differences from the Electron app:
+
+- Agent opens its two kinds on click and keyboard, not on hover.
+- Share shows the guest switch before a share only with "Let a guest drive this session" ticked, under Start,
+  so that Start stays on screen.
+
+While a goal loop or schedule drives the chat (`switchBlocker`), a mode answer counts only if it equals
+the last confirmed one; else the badge, picker and goal form say it could not be read until the run ends.
+"Run loop" reads the mode again first. The Electron app does neither.

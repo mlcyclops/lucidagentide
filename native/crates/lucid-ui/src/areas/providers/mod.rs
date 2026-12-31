@@ -7,10 +7,11 @@
 use egui::{Rect, Ui};
 
 use self::hub_signin::POLL_EVERY_S;
-use super::{Area, AreaCtx, AreaId, ShellEvent};
+use super::{Area, AreaCtx, AreaId, ModeMark, ShellEvent};
 
 pub mod auth;
 pub mod budgets;
+pub(crate) mod full_auto;
 pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
@@ -28,6 +29,15 @@ pub mod relogin;
 mod relogin_notice;
 mod restore;
 pub mod role_icons;
+
+/// A prompt is on its way: the mode is read again, so that the badge says what the turn runs in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PromptSent;
+
+/// The mode the engine last confirmed as the chat's changed: whether it is full auto, `None` once the
+/// engine that said so is gone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ChatMode(pub(crate) Option<bool>);
 
 /// The title bar model badge was pressed: show the model picker.
 #[derive(Debug, PartialEq, Eq)]
@@ -122,6 +132,10 @@ impl Area for ProvidersArea {
         self.notice.land(ctx);
     }
 
+    fn mode_mark(&self) -> ModeMark {
+        self.picker.mode_mark()
+    }
+
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<ShowModels>().is_some() {
             self.screen = Screen::Models;
@@ -136,6 +150,7 @@ impl Area for ProvidersArea {
             }
             self.notice.read(ctx);
         }
+        self.picker.follow_mode(event, ctx);
         if *event == ShellEvent::TurnEnded {
             self.picker.turn_ended(ctx);
         }

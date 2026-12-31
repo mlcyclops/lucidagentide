@@ -42,6 +42,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
+
+use super::providers::PromptSent;
 use lucid_ui_kit::look::{look, reduced_motion};
 use lucid_ui_kit::markdown::prose::PROSE;
 use lucid_ui_kit::paint::alpha;
@@ -1094,6 +1096,8 @@ impl ChatArea {
         ctx: &AreaCtx<'_>,
         now: f64,
     ) {
+        // The badge says what this turn runs in.
+        ctx.raise(ShellEvent::of(PromptSent));
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();

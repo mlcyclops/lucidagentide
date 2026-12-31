@@ -12,7 +12,9 @@ use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::onboarding::cui::DOD_TITLE;
 use lucid_ui::areas::providers::picker::CONFIG_CACHE_KEY;
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, UiPrefs};
+use lucid_ui::areas::{
+    AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, UiPrefs,
+};
 use lucid_ui::shell::Shell;
 use serde_json::{Value, json};
 
@@ -32,6 +34,8 @@ impl std::fmt::Debug for Held {
 struct World {
     role: Option<String>,
     email_decided: bool,
+    /// `/api/managed` `data` for a computer with a policy problem.
+    policy: Option<&'static str>,
     allow_skip: bool,
     managed_only: bool,
     govcon: Option<bool>,
@@ -150,6 +154,9 @@ impl Fake {
                 }
                 s
             }
+            "/api/managed" if w.policy.is_some() => {
+                serde_json::from_str(w.policy.unwrap_or_default()).expect("policy")
+            }
             "/api/managed" => {
                 json!({ "managed": w.managed_only, "orgName": "", "attribution": null,
                 "asksageOnly": w.managed_only, "locks": [], "mcpCatalog": [] })
@@ -188,6 +195,10 @@ impl Engine for Fake {
         // The window says that somebody is in front of it: nothing of the first start's.
         if call.path == "/api/needed" {
             return reply(Ok(json!({ "ok": true }).to_string()));
+        }
+        // The badge says nothing of a mode that is not full auto.
+        if call.path == "/api/modes" {
+            return reply(Ok(r#"{"ok":true,"data":{"ui":"plan"}}"#.to_owned()));
         }
         let mut w = self.world();
         let path = call.path.clone();
@@ -957,4 +968,118 @@ fn answered_no_gov() -> Fake {
     let fake = answered();
     fake.0.lock().expect("lock").govcon = Some(false);
     fake
+}
+
+#[test]
+fn onboarding_a_damaged_policy_is_said_and_asks_no_email() {
+    let open = |policy| {
+        let fake = Fake::new(|w| {
+            w.policy = policy;
+            w.role = Some("developer".into());
+        });
+        open60(&fake)
+    };
+    let h = open(Some(
+        r#"{"damaged":"/etc/lucid/managed.json","reason":"it is not valid JSON"}"#,
+    ));
+    assert!(has(&h, "The company policy cannot be read"));
+    assert!(has(
+        &h,
+        "/etc/lucid/managed.json (it is not valid JSON). Until it is repaired"
+    ));
+    assert!(!has(&h, "Set your work email"));
+
+    let h = open(Some(r#"{"ignoredVariablePath":"/tmp/mine.json"}"#));
+    assert!(has(&h, "A policy file is not used"));
+    assert!(has(&h, "/tmp/mine.json is not used, because"));
+    assert!(has(&h, "Set your work email"));
+
+    let h = open(None);
+    assert!(!has(&h, "policy"));
+    assert!(has(&h, "Set your work email"));
+}
+
+/// The two start toasts at every size and theme: their buttons are inside the window, apart from
+/// each other and on top, a real press opens Settings, "Close" brings the older toast forward, and
+/// the keyboard reaches them too.
+#[test]
+fn ux_policy_toasts_take_real_input() {
+    const BOTH: &str = r#"{"damaged":"/etc/lucid/managed.json","reason":"it is not valid JSON","ignoredVariablePath":"/tmp/mine.json"}"#;
+    let sizes = [
+        Vec2::new(940.0, 600.0),
+        Vec2::new(1320.0, 860.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            let at = format!("{theme} {size:?}");
+            let open = || {
+                let fake = answered();
+                fake.world().policy = Some(BOTH);
+                let mut shell = Shell::new(Box::new(fake));
+                shell.set_theme(theme);
+                let mut h = Harness::builder()
+                    .with_size(size)
+                    .with_step_dt(1.0 / 60.0)
+                    .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+                h.run_steps(60);
+                h
+            };
+            let mut h = open();
+            if size == sizes[0]
+                && let Ok(dir) = std::env::var("LUCID_SHOTS")
+            {
+                let mut shell = Shell::new(Box::new(answered()));
+                shell.set_theme(theme);
+                let mut before = Harness::builder()
+                    .with_size(size)
+                    .with_step_dt(1.0 / 60.0)
+                    .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+                before.run_steps(60);
+                let short = theme.trim_start_matches("lucid-");
+                for (shown, when) in [(&mut before, "before"), (&mut h, "after")] {
+                    let png = shown.render().expect("render");
+                    png.save(format!("{dir}/policy-toasts-{short}-{when}.png"))
+                        .expect("save");
+                }
+            }
+            assert!(has(&h, "The company policy cannot be read"), "{at}");
+            let names = ["Open Settings", "Close", "Dismiss notification"];
+            let rects = names.map(|n| h.get_by_label(n).rect());
+            for (i, r) in rects.iter().enumerate() {
+                assert!(h.ctx.content_rect().contains_rect(*r), "{at}: {}", names[i]);
+                for other in &rects[i + 1..] {
+                    assert!(!r.intersects(*other), "{at}: {} overlaps", names[i]);
+                }
+            }
+            click_at(&mut h, rects[1].center());
+            h.run_steps(30);
+            // The older toast comes forward with its own buttons.
+            assert!(has(&h, "/tmp/mine.json is not used"), "{at}");
+            assert!(!has(&h, "Until it is repaired"), "{at}");
+
+            let mut h = open();
+            let to_settings = h.get_by_label("Open Settings").rect().center();
+            click_at(&mut h, to_settings);
+            h.run_steps(30);
+            assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings), "{at}");
+            h.key_press(Key::Escape);
+            h.run_steps(8);
+            assert_eq!(h.state().nav().overlay(), None, "{at}");
+
+            let mut h = open();
+            let focused = |h: &Harness<'_, Shell>| h.get_by_label("Open Settings").is_focused();
+            let mut tabs = 0;
+            while !focused(&h) {
+                assert!(tabs < 200, "{at}: Tab never reaches the toast");
+                h.key_press(Key::Tab);
+                h.run_steps(2);
+                tabs += 1;
+            }
+            h.key_press(Key::Enter);
+            h.run_steps(30);
+            assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings), "{at}");
+        }
+    }
 }

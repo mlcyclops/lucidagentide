@@ -242,6 +242,21 @@ impl AreaId {
     }
 }
 
+/// What the title bar's model badge says of full auto ([`Area::mode_mark`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModeMark {
+    /// Nothing to say: the engine confirmed another mode, or there is none yet.
+    #[default]
+    Off,
+    /// The engine confirmed full auto.
+    Full,
+    /// The mode could not be read.
+    Unread,
+    /// Full auto was the last confirmed mode, and it could not be read since.
+    UnreadWasFull,
+}
+
 /// What a feature area draws. One instance per area lives for the life of the window.
 pub trait Area: fmt::Debug {
     /// Which area this is.
@@ -298,6 +313,11 @@ pub trait Area: fmt::Debug {
     /// float that is not a dialog.
     fn floating_dialog(&mut self) -> Option<FloatingDialog> {
         None
+    }
+
+    /// Asked every frame: what the model badge of the title bar says of full auto.
+    fn mode_mark(&self) -> ModeMark {
+        ModeMark::Off
     }
 
     /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
