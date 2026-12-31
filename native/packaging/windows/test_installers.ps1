@@ -1,8 +1,8 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 
-# Tries the built Windows installers on a clean machine with administrator rights (a hosted runner; it installs and
-# removes for real). Never run this on a computer somebody uses.
+# Tries the built Windows installers on one of our Windows runners, with administrator rights: it installs and removes
+# for real, and test_remove.ps1 runs before and after it. Never run this on a computer somebody uses.
 #   test_installers.ps1 -Dir <folder with LucidAgent-Setup.exe and LucidAgent-win-x64.msi> -Released 2.8.4
 # Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start of the new app and its
 # `lucid`; over itself while it runs; the uninstaller; back to the released app. MSI: over the released MSI; removal.
@@ -70,7 +70,11 @@ Write-Host '--- an update that fails: a file of the old app is held'
 Get-Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 # Readable, so that the app starts again, but neither renamed nor removed.
 $held = [IO.File]::Open("$app\resources\app.asar", 'Open', 'Read', 'Read')
-Check ((Run $setup '/S', '--updated', '--force-run') -eq 2) 'Setup says it failed'
+# The app Setup starts again gets the empty home too.
+Use-Blank-Home
+$code = Run $setup '/S', '--updated', '--force-run'
+Use-Real-Home
+Check ($code -eq 2) 'Setup says it failed'
 Check (Wait-Until { Get-Running } 60) 'the installed app is started again'
 Check (Test-Path "$app\resources\app.asar") 'the installed app is whole'
 $held.Close()

@@ -12,8 +12,9 @@ name: Package the Rust app
 #
 # All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
 # newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
-# and Windows machines stay between runs, so the last step deletes the build there. The installers that install for
-# real are tried on clean hosted machines, which are free for this public repository.
+# and Windows machines stay between runs, so the last step deletes the build there. The installers are tried on our own
+# runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora under proot, as a runner can run no
+# container of its own); the Windows test installs for real, one at a time, and removes everything before and after.
 
 on:
   push:
@@ -173,8 +174,12 @@ jobs:
     name: try the Windows installers
     needs: package
     if: ${{ !cancelled() }}
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 45
+    # It installs for real on a machine that stays: one such test at a time.
+    concurrency:
+      group: package-rust-windows-install
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,31 +188,36 @@ jobs:
         with:
           name: lucid-agent-release-windows
           path: release
+      - name: Remove what an earlier test may have left
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
       - name: Install, update, uninstall
         shell: powershell
         run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+      - name: Remove everything the test installed
+        if: always()
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
+      - name: delete the downloaded installers
+        if: always()
+        shell: bash
+        run: rm -rf release
 
   installers-linux:
     name: try the ${{ matrix.kind }}
     needs: package
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    # A fresh container for each job: installing into it is fine.
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 45
-    container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { kind: deb, image: "debian:trixie", old: "lucidagentide-desktop_2.8.4_amd64.deb" }
-          - { kind: rpm, image: "fedora:43", old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
-          - { kind: appimage, image: "ubuntu:24.04", old: "" }
+          - { kind: deb, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: rpm, old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
+          - { kind: appimage, old: "" }
     steps:
-      - name: Tools of the test
-        if: matrix.kind == 'appimage'
-        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xvfb xauth libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1 libegl1 libasound2t64
-      - name: Tools of the test (deb)
-        if: matrix.kind == 'deb'
-        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -215,15 +225,28 @@ jobs:
         with:
           name: lucid-agent-release-linux
           path: release
-      - name: Install, upgrade over the released package, remove
+      - name: The released package, to upgrade from
+        if: matrix.old != ''
         env:
           OLD: ${{ matrix.old }}
         run: |
-          set -e
-          if [ -n "$OLD" ]; then
-            mkdir -p old
-            curl -fsSL -o "old/$OLD" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$ELECTRON_RELEASED/$OLD"
-            sh native/packaging/linux/test_packages.sh release ${{ matrix.kind }} "old/$OLD"
-          else
-            sh native/packaging/linux/test_packages.sh release ${{ matrix.kind }}
-          fi
+          mkdir -p old
+          curl -fsSL -o "old/$OLD" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$ELECTRON_RELEASED/$OLD"
+      - name: Install, upgrade over the released package, remove (deb)
+        if: matrix.kind == 'deb'
+        run: |
+          sudo apt-get update
+          sudo sh native/packaging/linux/test_packages.sh release deb "old/${{ matrix.old }}"
+      - name: Install, upgrade over the released package, remove (rpm, in an unpacked Fedora)
+        if: matrix.kind == 'rpm'
+        run: |
+          sudo apt-get update && sudo apt-get install -y proot jq
+          sh native/packaging/linux/fedora_root.sh "$RUNNER_TEMP/fedora"
+          proot -S "$RUNNER_TEMP/fedora" -b "$PWD:/work" -w /work \
+            /bin/sh native/packaging/linux/test_packages.sh release rpm "old/${{ matrix.old }}"
+      - name: Start it (AppImage)
+        if: matrix.kind == 'appimage'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1 libegl1 libasound2t64
+          sudo sh native/packaging/linux/test_packages.sh release appimage
