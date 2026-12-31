@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "lucid-sessmode-"));
 process.env.LUCID_GUI_SETTINGS_FILE = join(dir, "gui.json");
-const { sessionMode, setSessionMode } = await import("./settings_store.ts");
+const { chatSessionBlocksDocuments, load, save, sessionMode, setGovconCui, setSessionMode } = await import("./settings_store.ts");
 
 beforeEach(() => { try { rmSync(process.env.LUCID_GUI_SETTINGS_FILE!, { force: true }); } catch { /* fresh */ } });
 afterAll(() => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ } });
@@ -23,6 +23,18 @@ describe("sessionMode (ADR-0219)", () => {
   test("FAIL-CLOSED: an unknown session id defaults to 'cui'", () => {
     expect(sessionMode("never-seen")).toBe("cui");
     expect(sessionMode("")).toBe("cui");
+  });
+  test("personal chats can offer a document, but CUI and lockdown cannot", () => {
+    expect(chatSessionBlocksDocuments("personal")).toBe(false);
+    setSessionMode("protected", "cui");
+    expect(chatSessionBlocksDocuments("protected")).toBe(true);
+    expect(chatSessionBlocksDocuments("personal")).toBe(false);
+    setGovconCui(true);
+    expect(chatSessionBlocksDocuments("personal")).toBe(true);
+    setSessionMode("personal", "search");
+    save({ ...load(), govconCui: false, asksageOnly: true });
+    expect(chatSessionBlocksDocuments("personal")).toBe(true);
+    expect(chatSessionBlocksDocuments("")).toBe(true);
   });
   test("persist + read back a Search session; another id is still 'cui'", () => {
     setSessionMode("sess-A", "search");

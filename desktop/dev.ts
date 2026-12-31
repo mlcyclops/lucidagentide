@@ -559,7 +559,7 @@ import { accessCounts, buildShareAwareness, type ShareCounts } from "./collab/sh
 import { recordCollabShareStarted, recordCollabShareStopped, recordCollabGuestJoined, recordCollabGuestLeft, recordCollabAudit } from "./collab/collab_audit.ts"; // P-COLLAB.18 (ADR-0204)
 import { authorizeRelayConnect } from "./managed_config.ts";
 import { collabRelayConfig, setCollabRelay, collabP2PConfig, setCollabP2P } from "./settings_store.ts";
-import { asksageOnly, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
+import { asksageOnly, chatSessionBlocksDocuments, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
 import { embeddingsConfig, setEmbeddingsConfig } from "./settings_store.ts"; // ADR-0221: BYO-embeddings config
 import { judgeFailures, judgmentProvider, noteJudgeFailure, resetJudgeBans, setJudgmentProvider } from "./settings_store.ts"; // P-JEV.1 (ADR-0374): the judgment backend choice; P-JEV.5: the local-judge ledger
 import { jevActive, resolveJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1: the lockdown clamp; P-JEV.2: the Jev-active rule
@@ -6431,8 +6431,8 @@ return Bun.serve({
           mcpCatalog: managedMcpCatalog(mc.config), // P-SETUX.1 (ADR-0616): org-authorized Quick connect list
           mcpListed: managedMcpListed(mc.config),
           // The Rust chat asks again on approval. No local path crosses the engine boundary.
-          chatDocumentsBlocked: mc.damaged || managedWorkspaceRoots(mc.config) !== null || asksageOnly() ||
-            managedAsksageOnly(mc.config) || sessionMode(backend.currentSessionId() ?? "") === "cui",
+          chatDocumentsBlocked: mc.damaged || managedWorkspaceRoots(mc.config) !== null ||
+            managedAsksageOnly(mc.config) || chatSessionBlocksDocuments(backend.currentSessionId() ?? ""),
           damaged: mc.damaged, // P-POLICY.5 (ADR-0844)
           reason: mc.reason,
           ignoredVariablePath: mc.ignoredVariablePath,
