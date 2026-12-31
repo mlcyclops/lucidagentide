@@ -364,6 +364,68 @@ fn an_account_is_not_switched_under_a_running_turn() {
 }
 
 #[test]
+fn typing_the_waiting_prompt_again_stops_its_card() {
+    let engine = Script::new(&[WIRE, DONE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, ("online", false));
+    send(&mut h, "p");
+    assert!(has(&h, "Waiting for a stable connection"));
+    send(&mut h, "p");
+    link(&mut h, ("online", true));
+    for _ in 0..4 {
+        settle(&mut h);
+    }
+    assert_eq!(engine.sent(), ["p", "p"], "the card adds no third");
+}
+
+#[test]
+fn refreshing_providers_waits_for_a_running_turn_and_says_when_it_failed() {
+    let engine = Script::new(&[SILENT]).hold("/api/config/refresh");
+    let mut h = wide(engine.clone());
+    send(&mut h, "first");
+    h.get_by_label("Refresh providers").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Refresh providers").click();
+    settle(&mut h);
+    engine.release("/api/config/refresh", r#"{"ok":false,"error":"no"}"#);
+    settle(&mut h);
+    let said = h.state().requests.take_toasts();
+    assert!(said.iter().any(|t| t.title == "Couldn't refresh providers"));
+    // The second turn has no answer: it keeps running, and a restart would end it.
+    send(&mut h, "second");
+    h.get_by_label("Refresh providers").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Refresh providers").click();
+    settle(&mut h);
+    assert_eq!(engine.posts("/api/config/refresh"), 1);
+    let said = h.state().requests.take_toasts();
+    assert!(said.iter().any(|t| t.title == "A turn is still running"));
+}
+
+#[test]
+fn a_switch_with_a_draft_in_the_way_says_why_nothing_went_out() {
+    let engine = Script::new(&[SILENT]).hold("/api/setConfig");
+    let mut h = wide(engine.clone());
+    send(&mut h, "p");
+    double_click(&mut h, "Claude Sonnet 5.6 & retry");
+    h.get_by_role(Role::MultilineTextInput).focus();
+    settle(&mut h);
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("half a thought");
+    settle(&mut h);
+    engine.release("/api/setConfig", SWITCHED);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["p"]);
+    assert!(
+        h.state()
+            .requests
+            .take_toasts()
+            .iter()
+            .any(|t| t.title == "Switched")
+    );
+}
+
+#[test]
 fn without_another_account_the_card_stays_as_it_was() {
     let mut h = wide(Script::new(&[LIMIT]));
     send(&mut h, "p");
@@ -413,6 +475,27 @@ fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
         !has(&h, "Waiting for a stable connection"),
         "the held card gave way to the turn"
     );
+}
+
+#[test]
+fn a_held_prompt_with_a_skill_command_goes_out_once() {
+    const COMMANDS: &str = r#"{"ok":true,"data":[{"name":"tidy","description":"Tidy","body":"Tidy up.","mode":"skill","spec_version":1,"created_at":0,"updated_at":0}]}"#;
+    let engine = Script::new(&[DONE])
+        .answer("/api/usercommand", COMMANDS)
+        .answer("/api/commands", r#"{"ok":true,"data":[]}"#)
+        .answer("/api/skills", r#"{"ok":true,"data":[]}"#)
+        .answer("/api/skill", r#"{"ok":true,"data":{}}"#)
+        .answer("/api/skill/activated", r#"{"ok":true,"data":{}}"#);
+    let mut h = wide(engine.clone());
+    link(&mut h, ("offline", false));
+    send(&mut h, "fix /tidy the parser");
+    assert_eq!(engine.sent(), [""; 0], "held");
+    link(&mut h, ("online", true));
+    for _ in 0..4 {
+        settle(&mut h);
+    }
+    assert_eq!(engine.sent().len(), 1, "{:?}", engine.sent());
+    assert_eq!(engine.posts("/api/skill"), 1, "the skill is turned on once");
 }
 
 #[test]

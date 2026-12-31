@@ -126,8 +126,8 @@ impl ChatArea {
         self.seq += 1;
         self.stream = None;
         self.turn_id = None;
-        self.turns.clear();
         self.drop_cards();
+        self.turns.clear();
         self.approvals = Approvals::default();
         self.banner = None;
         self.saw_snapshot = false;

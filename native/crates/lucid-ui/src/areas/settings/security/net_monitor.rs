@@ -564,6 +564,13 @@ impl StandbyCard {
         self.phase
     }
 
+    /// The prompt goes out some other way: a waiting card sends nothing any more.
+    pub fn stop(&mut self) {
+        if self.phase == StandbyPhase::Waiting {
+            self.phase = StandbyPhase::Stopped;
+        }
+    }
+
     /// The host resent the prompt.
     pub fn sent(&mut self) {
         self.phase = StandbyPhase::Sent;

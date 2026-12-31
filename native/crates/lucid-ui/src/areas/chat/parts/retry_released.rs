@@ -10,6 +10,7 @@
 use lucid_ui_kit::widgets::ToastOpts;
 
 use super::{ChatArea, ChatPart};
+use crate::areas::chat::cards::Files;
 use crate::areas::chat::events::ChatEvent;
 use crate::areas::chat::goal::LoopStarted;
 use crate::areas::{AreaCtx, ShellEvent};
@@ -62,7 +63,9 @@ impl ChatPart for Part {
             && ctx.engine().is_running()
             && !chat.busy()
             && !chat.composer.is_paused()
-            && !chat.last_prompt.trim().is_empty();
+            && !chat.last_prompt.trim().is_empty()
+            // Its pictures and files would be left behind.
+            && chat.last_files == Files::None;
         let drafting = chat.composer.has_draft();
         let desc = match (idle, drafting) {
             (true, false) => "Re-sending your last message so the agent can try again.",

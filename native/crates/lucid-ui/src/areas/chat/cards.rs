@@ -17,7 +17,6 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::composer::Outgoing;
-use super::composer::slash::Prepared;
 use super::events::ChatEvent;
 use super::turn_end;
 use super::views::common::{PartSize, part_button};
@@ -88,6 +87,14 @@ struct Failed {
     reason: Option<String>,
 }
 
+/// Whether a turn carried pictures or files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Files {
+    #[default]
+    None,
+    Had,
+}
+
 #[derive(Debug)]
 enum Kind {
     /// The model returned nothing.
@@ -126,6 +133,8 @@ pub(super) struct Card {
     prompt: String,
     /// The turn stopped on a usage limit.
     limit: bool,
+    /// The turn carried pictures or files, which a resend cannot take along.
+    files: Files,
     offer: Option<Offer>,
     offer_asked: bool,
     models: Option<ModelConfig>,
@@ -141,6 +150,8 @@ pub(super) struct Card {
 #[derive(Debug, Default)]
 pub(super) struct Cards {
     held: Vec<Held>,
+    /// Account switches still on their way when their card left with its thread.
+    left: Vec<Inbox>,
     /// Automatic resends already spent on one prompt, so a flapping link ends at the model card.
     resent: Option<(String, u32)>,
 }
@@ -156,6 +167,8 @@ impl Cards {
 #[derive(Debug)]
 struct Held {
     text: String,
+    /// What goes to the engine: its "/" commands ran when it was held.
+    wire: String,
     /// `None` once it went out or was given up.
     out: Option<Outgoing>,
     card: StandbyCard,
@@ -229,6 +242,7 @@ impl Card {
             failed,
             prompt,
             limit: false,
+            files: Files::None,
             offer: None,
             offer_asked: false,
             models: None,
@@ -472,24 +486,52 @@ impl Card {
 }
 
 /// Outcome of a resend attempt.
-#[derive(PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sent {
     Yes,
-    No,
+    /// A turn runs, or Send is paused.
+    Busy,
+    /// The user is writing something else.
+    Draft,
+    /// The turn had files; the prompt waits in the composer for them.
+    NeedsFiles,
 }
 
 impl ChatArea {
-    /// Sends `prompt` again, only when nothing the user is doing would be overwritten.
-    fn resend(&mut self, prompt: &str, ctx: &AreaCtx<'_>, now: f64) -> Sent {
-        if prompt.is_empty()
-            || self.busy()
-            || self.composer.is_paused()
-            || self.composer.has_draft()
-        {
-            return Sent::No;
+    /// Sends `prompt` again, only when nothing the user is doing would be overwritten and
+    /// nothing the turn carried would be left behind.
+    fn resend(&mut self, prompt: &str, files: Files, ctx: &AreaCtx<'_>, now: f64) -> Sent {
+        if prompt.is_empty() || self.busy() || self.composer.is_paused() {
+            return Sent::Busy;
+        }
+        if self.composer.has_draft() {
+            return Sent::Draft;
+        }
+        if files == Files::Had {
+            self.composer.set_text(prompt);
+            ctx.toast(
+                ToastOpts::new(
+                    "Not sent again",
+                    "Your message is back in the composer. Add its pictures and files again, then send it.",
+                )
+                .tone(ToastTone::Warn)
+                .timeout(9000.0),
+            );
+            return Sent::NeedsFiles;
         }
         self.send(prompt.to_owned(), ctx, now);
         Sent::Yes
+    }
+
+    /// Stops every waiting stand-by card of `prompt`: it is going out, or waits, already.
+    pub(super) fn stop_waiting_cards(&mut self, prompt: &str) {
+        for card in self.turns.values_mut().filter_map(|v| v.card.as_mut()) {
+            if card.prompt == prompt
+                && let Kind::Standby(s) = &mut card.kind
+            {
+                s.stop();
+            }
+        }
     }
 
     /// A `no-response` event of the live turn: the model card, or the stand-by card when the
@@ -531,6 +573,7 @@ impl ChatArea {
         };
         let mut card = Card::new(kind, failed, prompt);
         card.limit = *usage_limit;
+        card.files = self.last_files;
         if matches!(card.kind, Kind::Silent) {
             card.read(ctx);
         }
@@ -564,6 +607,7 @@ impl ChatArea {
             };
             let mut card = Card::new(Kind::Limit, failed, prompt);
             card.limit = true;
+            card.files = self.last_files;
             card.read(ctx);
             v.card = Some(card);
         }
@@ -586,6 +630,11 @@ impl ChatArea {
                 ctx.raise(ShellEvent::of(ShowModels));
             }
             Press::Refresh => {
+                // The restart would end a running turn.
+                if busy || paused {
+                    ctx.toast(still_running("Nothing was refreshed."));
+                    return;
+                }
                 card.refreshing = true;
                 ctx.toast(
                     ToastOpts::new(
@@ -665,16 +714,27 @@ impl ChatArea {
         ctx: &AreaCtx<'_>,
         now: f64,
     ) {
-        if self.resend(prompt, ctx, now) == Sent::No {
+        let files = self
+            .turns
+            .get(&i)
+            .and_then(|v| v.card.as_ref())
+            .map_or(Files::None, |c| c.files);
+        let sent = self.resend(prompt, files, ctx, now);
+        if matches!(sent, Sent::Busy | Sent::Draft) {
             return;
         }
-        self.cards.resent = Some((prompt.to_owned(), attempts + 1));
-        if let Some(Card {
+        let Some(Card {
             kind: Kind::Standby(s),
             ..
         }) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut())
-        {
+        else {
+            return;
+        };
+        if sent == Sent::Yes {
+            self.cards.resent = Some((prompt.to_owned(), attempts + 1));
             s.sent();
+        } else {
+            s.stop();
         }
     }
 
@@ -691,6 +751,7 @@ impl ChatArea {
             self.tick_card(i, ctx, now);
         }
         self.tick_held(ctx, now);
+        self.tick_left(ctx);
     }
 
     fn tick_card(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
@@ -712,6 +773,15 @@ impl ChatArea {
                     if d.is_some() {
                         ctx.raise(ShellEvent::of(ModelsRefreshed));
                         card.read(ctx);
+                    } else {
+                        ctx.toast(
+                            ToastOpts::new(
+                                "Couldn't refresh providers",
+                                "The engine did not answer. Try again, or restart LUCID.",
+                            )
+                            .tone(ToastTone::Warn)
+                            .timeout(6000.0),
+                        );
                     }
                 }
                 Reply::Switched(d, value, seq) => {
@@ -756,9 +826,16 @@ impl ChatArea {
             _ => None,
         };
         let prompt = card.prompt.clone();
+        let files = card.files;
         // A press answered late sends nothing once another turn ran.
-        if again == Some(self.seq) {
-            self.resend(&prompt, ctx, now);
+        if again == Some(self.seq) && self.resend(&prompt, files, ctx, now) == Sent::Draft {
+            ctx.toast(
+                ToastOpts::new(
+                    "Switched",
+                    "Your draft is unchanged. Send your message again when you are ready.",
+                )
+                .timeout(6000.0),
+            );
         }
         match verdict {
             Some((StandbyEvent::Resend, attempts)) => {
@@ -787,14 +864,22 @@ impl ChatArea {
     }
 
     /// Holds a prompt that cannot leave because the network is gone; true when it did.
-    pub(super) fn hold_offline(&mut self, text: &str, ctx: &AreaCtx<'_>, now: f64) -> bool {
+    pub(super) fn hold_offline(
+        &mut self,
+        text: &str,
+        wire: &str,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) -> bool {
         let offline = effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
         if !offline || !ctx.engine().is_running() {
             return false;
         }
         let out = self.composer.take_outgoing();
+        self.stop_waiting_cards(text);
         self.cards.held.push(Held {
             text: text.to_owned(),
+            wire: wire.to_owned(),
             out: Some(out),
             card: StandbyCard::new(FailureCause::Network, None, 0, now * 1000.0).offline_hold(),
         });
@@ -827,14 +912,9 @@ impl ChatArea {
         let Some(out) = held.out.take() else {
             return;
         };
-        let text = held.text.clone();
-        match self.composer.prepare(&text, ctx) {
-            Prepared::Send(wire) => {
-                self.cards.held[n].card.sent();
-                self.send_out(text, wire, out, None, ctx, now);
-            }
-            _ => self.cards.held[n].out = Some(out),
-        }
+        let (text, wire) = (held.text.clone(), held.wire.clone());
+        held.card.sent();
+        self.send_out(text, wire, out, None, ctx, now);
     }
 
     /// The held prompts and their cards, after the thread.
@@ -889,21 +969,47 @@ impl ChatArea {
     }
 
     /// The thread starts over: its cards go, and a prompt still held returns to the user rather
-    /// than leaving in another thread.
+    /// than leaving in another thread. Call before the turns are cleared.
     pub(super) fn drop_cards(&mut self) {
-        let cards = std::mem::take(&mut self.cards);
+        let mut cards = std::mem::take(&mut self.cards);
+        // An account switch that was pressed still has to be heard of.
+        for card in self.turns.values().filter_map(|v| v.card.as_ref()) {
+            if card.spent {
+                cards.left.push(Arc::clone(&card.inbox));
+            }
+        }
+        self.cards.left = std::mem::take(&mut cards.left);
         for held in cards.held.into_iter().rev() {
             let Some(out) = held.out else { continue };
+            // Asked before its pictures return: text and pictures stay together.
+            let newer = self.composer.has_draft();
             self.give_up_files(out);
             if held.card.phase() == StandbyPhase::Stopped {
                 continue;
             }
-            if self.composer.has_draft() {
+            if newer {
                 restage(&mut self.staged, 0, held.text);
             } else {
                 self.composer.set_text(held.text);
             }
         }
+    }
+
+    /// The account switches whose thread is gone: the model list and the picker hear of them.
+    fn tick_left(&mut self, ctx: &AreaCtx<'_>) {
+        self.cards.left.retain(|inbox| {
+            let replies =
+                std::mem::take(&mut *inbox.lock().unwrap_or_else(PoisonError::into_inner));
+            let answered = !replies.is_empty();
+            if replies
+                .iter()
+                .any(|r| matches!(r, Reply::Account(Some(_), _)))
+            {
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
+                ctx.raise(ShellEvent::of(ModelsRefreshed));
+            }
+            !answered
+        });
     }
 }
 
@@ -921,4 +1027,167 @@ fn still_running(tail: &str) -> ToastOpts {
     )
     .tone(ToastTone::Warn)
     .timeout(6000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::Press;
+    use crate::areas::chat::ChatArea;
+    use crate::areas::chat::composer::attachments::accept_attachment;
+    use crate::areas::chat::parts::guest::GuestPrompt;
+    use crate::areas::chat::parts::retry_released::{BlockReleased, ReleaseAsked};
+    use crate::areas::settings::security::net_status::{NetView, Readiness};
+    use crate::areas::{
+        Area, AreaCtx, Engine, EngineCall, EngineReply, EngineStream, Requests, ShellEvent,
+        StreamCall,
+    };
+
+    const SWITCHED: &str =
+        r#"{"ok":true,"data":[{"id":"model","currentValue":"b/two","options":[]}]}"#;
+
+    /// Who each turn was sent for, and with what words. The first turn gets no response.
+    #[derive(Debug, Default)]
+    struct Turns(RefCell<Vec<(Option<String>, String)>>);
+
+    impl Engine for Turns {
+        fn call(&self, call: EngineCall, reply: EngineReply) {
+            if call.path == "/api/setConfig" {
+                reply(Ok(SWITCHED.to_owned()));
+            }
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            let StreamCall::Send(p) = call else {
+                panic!("not scripted");
+            };
+            let first = self.0.borrow().is_empty();
+            self.0.borrow_mut().push((p.from, p.text));
+            let (stream, sink) = EngineStream::new();
+            if first {
+                sink.push(lucid_api::ChatEvent::from_value(
+                    serde_json::json!({ "type": "no-response", "model": "a/one" }),
+                ));
+            }
+            sink.push(lucid_api::ChatEvent::Done {
+                text: None,
+                model: None,
+                usage_limit: None,
+            });
+            stream
+        }
+    }
+
+    #[test]
+    fn a_prompt_sent_again_keeps_who_wrote_it() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        let prompt = ShellEvent::of(GuestPrompt {
+            from: "Ana".into(),
+            text: "/tidy it".into(),
+            images: Vec::new(),
+        });
+        Area::on_event(&mut chat, &prompt, &ctx);
+        for _ in 0..3 {
+            chat.background(&ctx);
+        }
+        let turn = *chat.turns.keys().next().expect("a turn");
+        chat.card_press(turn, &Press::Switch("b/two".into()), &ctx, 1.0);
+        chat.background(&ctx);
+        let sent = engine.0.borrow();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[1], sent[0]);
+        assert_eq!(sent[1].0.as_deref(), Some("Ana"));
+    }
+
+    fn guest(chat: &mut ChatArea, ctx: &AreaCtx<'_>, text: &str) {
+        let prompt = ShellEvent::of(GuestPrompt {
+            from: "Ana".into(),
+            text: text.into(),
+            images: Vec::new(),
+        });
+        Area::on_event(chat, &prompt, ctx);
+        for _ in 0..3 {
+            chat.background(ctx);
+        }
+    }
+
+    #[test]
+    fn a_released_block_keeps_who_wrote_the_prompt() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        guest(&mut chat, &ctx, "clean up");
+        Area::on_event(&mut chat, &ShellEvent::of(ReleaseAsked), &ctx);
+        Area::on_event(
+            &mut chat,
+            &ShellEvent::of(BlockReleased {
+                tool: "bash".into(),
+            }),
+            &ctx,
+        );
+        let sent = engine.0.borrow();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[1].0.as_deref(), Some("Ana"));
+    }
+
+    fn picture(chat: &mut ChatArea) {
+        let a = accept_attachment(&[], "data:image/png;base64,iVBORw0KGgo=", "img_1", None)
+            .expect("a picture");
+        chat.composer.put_back_images(vec![a]);
+    }
+
+    fn link(q: &Requests, state: &str, stable: bool) {
+        let view = NetView::from_json(&serde_json::json!({ "state": state, "stable": stable }));
+        q.set_net(
+            view.as_ref(),
+            Readiness {
+                engine: true,
+                network: stable,
+                models: true,
+                settings: true,
+            },
+        );
+    }
+
+    #[test]
+    fn a_turn_with_a_picture_is_not_sent_again_without_it() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        picture(&mut chat);
+        chat.send("what is in this".into(), &ctx, 0.0);
+        chat.background(&ctx);
+        let turn = *chat.turns.keys().next().expect("a turn");
+        chat.card_press(turn, &Press::Switch("b/two".into()), &ctx, 1.0);
+        chat.background(&ctx);
+        assert_eq!(engine.0.borrow().len(), 1);
+        assert_eq!(chat.composer.text(), "what is in this");
+        assert!(q.take_toasts().iter().any(|t| t.title == "Not sent again"));
+    }
+
+    #[test]
+    fn a_held_prompt_and_its_picture_come_back_together() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        link(&q, "offline", false);
+        picture(&mut chat);
+        chat.send("look at this".into(), &ctx, 0.0);
+        assert!(!chat.composer.has_draft(), "held with its picture");
+        Area::on_event(&mut chat, &ShellEvent::SessionReset, &ctx);
+        assert_eq!(chat.composer.text(), "look at this");
+        assert!(chat.staged().is_empty());
+        assert_eq!(chat.composer.take_outgoing().images.len(), 1);
+    }
 }

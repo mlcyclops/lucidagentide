@@ -20,6 +20,7 @@ use lucid_ui_kit::audit::audit_harness;
 #[test]
 fn a_dead_agent_offers_restart_and_says_how_it_went() {
     let engine = running(&[&liveness("dead", false)])
+        .on("/api/recovery/recover", Err("boom"))
         .on(
             "/api/recovery/recover",
             Ok(r#"{"ok":true,"data":{"ok":false,"reason":"still down"}}"#),
@@ -36,10 +37,15 @@ fn a_dead_agent_offers_restart_and_says_how_it_went() {
     ));
     assert!(h.query_by_label("Stop command").is_none());
     click(&mut h, "Restart agent");
+    assert_eq!(
+        toasts(&h),
+        toast("The agent did not restart", "The engine did not answer.")
+    );
+    click(&mut h, "Restart agent");
     assert_eq!(toasts(&h), toast("The agent did not restart", "still down"));
     click(&mut h, "Restart agent");
     assert_eq!(toasts(&h), toast("Agent restarted", "Back up."));
-    assert_eq!(engine.bodies("/api/recovery/recover"), ["{}", "{}"]);
+    assert_eq!(engine.bodies("/api/recovery/recover"), ["{}", "{}", "{}"]);
 }
 
 #[test]

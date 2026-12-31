@@ -338,6 +338,8 @@ pub struct Transcript {
     head_note: Option<String>,
     /// What the user's messages are signed with.
     asker: String,
+    /// Something waits under the thread that is not one of its entries.
+    pub(super) holds: bool,
     /// Tells this conversation from every other one drawn in the run. What the user folded is kept
     /// under it, so the next conversation starts with its own folds.
     serial: u64,
@@ -351,6 +353,7 @@ impl Default for Transcript {
             live: None,
             head_note: None,
             asker: "You".to_owned(),
+            holds: false,
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             cull: Cull::default(),
         }
@@ -771,7 +774,8 @@ impl Transcript {
         now: f64,
         hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
     ) -> Option<Download> {
-        if self.entries.is_empty() {
+        // A first prompt held offline stands where the greeting would, laid out as a thread.
+        if self.entries.is_empty() && !self.holds {
             super::hero::ui(ui, EMPTY_TITLE, EMPTY_DETAIL);
             return None;
         }

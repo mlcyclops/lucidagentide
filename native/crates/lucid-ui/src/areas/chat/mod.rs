@@ -211,6 +211,11 @@ pub struct ChatArea {
     /// Stop was pressed and the engine has not answered it yet.
     stopping: bool,
     last_prompt: String,
+    /// That prompt's turn carried pictures or files.
+    last_files: cards::Files,
+    /// Prompts guests wrote and who did, so one that goes out again is still theirs
+    /// (app.ts `guestPrompts`). Edited by the user, it is the user's. The oldest go first.
+    guests: VecDeque<(String, String)>,
     /// A prompt the engine refused, held until a status check gives it back.
     refused: Option<String>,
     /// When to ask `/api/chat/status` again for [`Self::refused`].
@@ -298,6 +303,8 @@ impl Default for ChatArea {
             lost: false,
             stopping: false,
             last_prompt: String::new(),
+            last_files: cards::Files::None,
+            guests: VecDeque::new(),
             refused: None,
             recheck_at: None,
             rechecks: 0,
@@ -1025,7 +1032,13 @@ impl ChatArea {
     /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
-        let wire = match self.composer.prepare(&text, ctx) {
+        // A guest's goes as written: the commands are the user's own.
+        let prepared = if self.guest_of(&text).is_some() {
+            Prepared::Send(text.clone())
+        } else {
+            self.composer.prepare(&text, ctx)
+        };
+        let wire = match prepared {
             Prepared::Send(w) => w,
             Prepared::Done => return,
             Prepared::Rest(rest) => {
@@ -1038,7 +1051,7 @@ impl ChatArea {
             }
         };
         // With no network a send would only manufacture an error that blames the model.
-        if self.hold_offline(&text, ctx, now) {
+        if self.hold_offline(&text, &wire, ctx, now) {
             return;
         }
         // The last turn's files, if it ended before its stream said so.
@@ -1064,6 +1077,16 @@ impl ChatArea {
         }
         self.recovering = false;
         self.settle_files(false);
+        self.stop_waiting_cards(&text);
+        self.last_files = if out.images.is_empty() && out.files.is_empty() {
+            cards::Files::None
+        } else {
+            cards::Files::Had
+        };
+        let from = from.or_else(|| self.guest_of(&text));
+        if let Some(who) = &from {
+            self.note_guest(&text, who.clone());
+        }
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
         let mut prompt = SendPrompt::new(wire)
             .with_images(
@@ -1097,6 +1120,26 @@ impl ChatArea {
             .set_sent_images(out.staged.iter().map(|a| a.data_url.clone()));
         self.sent_images = out.staged;
         self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
+    }
+
+    /// Who wrote `prompt`, when a guest did.
+    fn guest_of(&self, prompt: &str) -> Option<String> {
+        let said = prompt.trim();
+        let found = self.guests.iter().find(|(p, _)| p == said);
+        found.map(|(_, who)| who.clone())
+    }
+
+    fn note_guest(&mut self, prompt: &str, who: String) {
+        let said = prompt.trim();
+        // A prompt of pictures only has no words to know it by; it is not sent again.
+        if said.is_empty() {
+            return;
+        }
+        self.guests.retain(|(p, _)| p != said);
+        self.guests.push_back((said.to_owned(), who));
+        if self.guests.len() > 50 {
+            self.guests.pop_front();
+        }
     }
 
     /// Asks the engine to stop the turn (`cancelChat`); [`Self::on_stopped`] gets its answer.
@@ -1356,16 +1399,8 @@ impl Area for ChatArea {
                     }
                 }
             };
-            if transcript.entries().is_empty() && holds {
-                // A first prompt held offline: the empty thread's greeting makes way for it.
-                download = None;
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add_space(22.0);
-                        hook(ui, Slot::Tail);
-                    });
-            } else if transcript.entries().is_empty() {
+            transcript.holds = holds;
+            if transcript.entries().is_empty() && !holds {
                 download = transcript.ui_with(ui, epoch_ms(), &mut hook);
             } else {
                 // The thread reaches the column's edges (`.chat` has no side padding); the shell keeps
@@ -1816,8 +1851,10 @@ impl ChatArea {
 
     /// pushMidTurn: interject `text` into the running turn (dev.ts `/api/interject`).
     fn steer(&mut self, text: String, at: usize, ctx: &AreaCtx<'_>) {
+        let guest = self.guest_of(&text).is_some();
         let body =
-            serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
+            serde_json::json!({ "target": "master", "text": text, "live": true, "guest": guest })
+                .to_string();
         let (inbox, seq, moves) = (Arc::clone(&self.inbox), self.seq, self.moves);
         ctx.engine().call(
             EngineCall::post("/api/interject", body),
