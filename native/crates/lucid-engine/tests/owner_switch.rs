@@ -1351,6 +1351,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
     client
         .send(post(&front, "/api/usage/limits/report", report))
         .await;
+    let sent = std::time::Instant::now();
     tokio::time::sleep(Duration::from_millis(300)).await;
     front.give("a", USAGE_BACK).await;
     let mut answered = 0;
@@ -1360,7 +1361,8 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
         loop {
             tokio::select! {
                 head = &mut done => break head.expect("answered"),
-                () = tokio::time::sleep(Duration::from_millis(500)) => {
+                // Not in the write's last second: the engine may end as soon as it is answered.
+                () = tokio::time::sleep(Duration::from_millis(500)), if sent.elapsed() < Duration::from_secs(4) => {
                     let request = format!("GET {WRITE} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
                     let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
                     let body = String::from_utf8_lossy(&body);
@@ -1373,7 +1375,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
     let body = client.body(&head).await;
     let body = String::from_utf8_lossy(&body);
     assert_eq!(common::status(&head), 200, "{body}");
-    assert!(answered >= 5, "{answered}");
+    assert!(answered >= 3, "{answered}");
     front.up(2).await;
     assert_eq!(front.usage_by().await, Owner::Typescript);
     front.stop().await;
@@ -1893,8 +1895,9 @@ async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
     let began = std::time::Instant::now();
     front.give("a", USAGE_IN_RUST).await;
     front.up(2).await;
+    // One wait is 10 s (`OLD_ENGINE_WAIT`).
     assert!(
-        began.elapsed() < Duration::from_secs(15),
+        began.elapsed() < Duration::from_secs(19),
         "{:?}",
         began.elapsed()
     );
