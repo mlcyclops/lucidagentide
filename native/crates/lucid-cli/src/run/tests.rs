@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::policy::{APPENDED_POLICY, EngineKind, MASTER_APPENDED_POLICY, cli_master_session};
-use crate::sandbox::{Backend, Resolved};
+use crate::sandbox::{Backend, Resolved, sandbox_disclosure};
 use crate::signals::Caught;
 
 const DEAD: &str = "scanner sidecar unavailable: exited code=1";
@@ -27,6 +27,8 @@ fn bwrap() -> Resolved {
     Resolved {
         backend: Backend::Bwrap("/usr/bin/bwrap".to_owned()),
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     }
 }
 
@@ -49,6 +51,8 @@ struct Rig {
     said: &'static str,
     /// A token file that appears while the session attaches.
     published: Option<PathBuf>,
+    /// Whether the agent starts in a container of Windows.
+    boots: Result<(), &'static str>,
     ended: Result<Ended, &'static str>,
     calls: RefCell<Vec<Launch>>,
     /// What was asked of the machine, in order.
@@ -72,12 +76,15 @@ impl Rig {
             sandbox: Ok(Resolved {
                 backend: Backend::Noop,
                 disclosed: true,
+                required: false,
+                fallback: Vec::new(),
             }),
             proxy: None,
             engine: None,
             refusal: None,
             said: "",
             published: None,
+            boots: Ok(()),
             ended: Ok(Ended::Code(0)),
             calls: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
@@ -142,6 +149,12 @@ impl Rig {
             sandbox: &|_| {
                 note("sandbox");
                 self.sandbox.clone()
+            },
+            grants: &|_| Ok(WindowsGrants::default()),
+            boots: &|launch| {
+                note("boots");
+                assert_eq!(launch.args.last().map(String::as_str), Some("--version"));
+                self.boots.map_err(str::to_owned)
             },
             proxy: &|| {
                 note("proxy");
@@ -539,6 +552,69 @@ fn a_containing_sandbox_wraps_the_argv_and_gets_the_proxy_or_no_network() {
     assert!(!launch.env.contains_key("HTTPS_PROXY"));
 }
 
+/// A helper of Windows that works for its own check.
+fn helper() -> Resolved {
+    Resolved::new(Backend::AppContainer("/repo/bin/helper.exe".to_owned()))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_windows_container_is_tried_with_the_agent_before_the_session_starts_in_it() {
+    let mut rig = Rig::new("windows-container");
+    rig.sandbox = Ok(helper());
+    rig.proxy = Some(SandboxProxy {
+        http_proxy_url: "http://127.0.0.1:4321".to_owned(),
+        resolv_conf_path: None,
+    });
+    let (code, err) = rig.acp(Isolate::No);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        *rig.order.borrow(),
+        ["probe", "watch", "sandbox", "proxy", "boots", "spawn"]
+    );
+    let launch = rig.calls.borrow()[0].clone();
+    assert_eq!(launch.cmd, "/repo/bin/helper.exe");
+    assert!(launch.args.contains(&"--loopback-only".to_owned()));
+    assert_eq!(launch.env["HTTPS_PROXY"], "http://127.0.0.1:4321");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_that_does_not_start_in_its_container_starts_beside_it_only_when_that_is_allowed() {
+    let mut rig = Rig::new("windows-broken");
+    rig.boots = Err("the contained agent runtime exited 1");
+    rig.sandbox = Ok(helper());
+    rig.proxy = Some(SandboxProxy {
+        http_proxy_url: "http://127.0.0.1:4321".to_owned(),
+        resolv_conf_path: None,
+    });
+    let (code, err) = rig.acp(Isolate::No);
+    assert_eq!(code, 0);
+    let why =
+        "the agent could not start inside the AppContainer: the contained agent runtime exited 1";
+    assert!(
+        err.starts_with(&format!(
+            "[lucid acp] [sandbox] not isolated (runtime-probe): {why}\n"
+        )),
+        "{err}"
+    );
+    let (launch, _) = rig.call();
+    assert!(!launch.env.contains_key("HTTPS_PROXY"));
+
+    rig.sandbox = Ok(Resolved {
+        required: true,
+        ..helper()
+    });
+    let (code, err) = rig.acp(Isolate::No);
+    assert_eq!((code, rig.started()), (1, 1), "{err}");
+    assert!(
+        err.contains(&format!(
+            "managed policy requires runtime isolation, but {why}"
+        )),
+        "{err}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_seatbelt_session_gets_a_daemon_folder_of_its_own_and_is_told_when_it_cannot() {
@@ -546,6 +622,8 @@ fn a_seatbelt_session_gets_a_daemon_folder_of_its_own_and_is_told_when_it_cannot
     rig.sandbox = Ok(Resolved {
         backend: Backend::Seatbelt("/usr/bin/sandbox-exec".to_owned()),
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     });
     rig.proxy = Some(SandboxProxy {
         http_proxy_url: "http://127.0.0.1:4321".to_owned(),
@@ -578,6 +656,8 @@ fn a_contained_start_whose_omp_folder_cannot_be_made_starts_nothing_and_says_whi
     rig.sandbox = Ok(Resolved {
         backend: Backend::Bwrap("/usr/bin/bwrap".to_owned()),
         disclosed: false,
+        required: false,
+        fallback: Vec::new(),
     });
     rig.proxy = Some(SandboxProxy {
         http_proxy_url: "http://127.0.0.1:4321".to_owned(),

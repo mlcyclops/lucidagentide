@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::daemon::Daemons;
 use super::folders::dirname;
 use super::tests::{env_of, golden, list, plan_of, text};
+use super::windows::{self, Requirement, Runtimes};
 #[cfg(target_os = "linux")]
 use super::{Backend, Resolved};
 use super::{
@@ -25,9 +26,8 @@ use super::{
 };
 
 pub(super) const EMPTY: &str = "an empty argument list is refused";
-/// Both refuse; the reason of this program is that it starts no Windows sandbox, not that a helper is missing.
-const NO_WINDOWS_SANDBOX: &str = "the refusal on Windows without a helper has its own reason";
-pub(super) const HELPER: &str = "Windows with a lucid-appcontainer helper installed is refused";
+/// The engine never gives the home folder either; only the TypeScript launcher does.
+const HOME_READ: &str = "a Windows container is not given the home folder to read";
 pub(super) const NO_INNER: &str =
     "a bwrap that cannot be tried for want of a `true` program is refused";
 pub(super) const UNTRUSTED: &str =
@@ -283,11 +283,6 @@ fn rank(d: &SandboxDecision) -> u8 {
 fn refusal_kind(reason: &str) -> String {
     let kinds = [
         ("there is no program to start", EMPTY),
-        ("the lucid-appcontainer helper is installed", HELPER),
-        (
-            "this program cannot start a Windows sandbox yet",
-            NO_WINDOWS_SANDBOX,
-        ),
         ("no `true` program", NO_INNER),
         ("was found only at", UNTRUSTED),
         ("which this program does not run", PASSED_OVER),
@@ -357,6 +352,19 @@ pub(super) fn judge(
     }
 }
 
+/// Takes the home folder from what the helper is told to give, and says whether it was there.
+fn without_home(decision: &mut SandboxDecision, home: &str) -> bool {
+    let SandboxDecision::Spawn { plan, .. } = decision else {
+        return false;
+    };
+    let given = ["--home".to_owned(), home.to_owned()];
+    let Some(at) = plan.args.windows(2).position(|w| w == given) else {
+        return false;
+    };
+    plan.args.drain(at..at + 2);
+    true
+}
+
 /// The TypeScript's decision of one case.
 fn decision_of(v: &Value) -> SandboxDecision {
     if v["action"] == "refuse" {
@@ -390,6 +398,7 @@ fn ctx_of(case: &Value) -> SandboxCtx {
         engine_files: None,
         daemons: Daemons::find(&env_of(case), &text(&case["ctx"]["home"])),
         daemon_dir: case["ctx"].get("daemonDir").map(text),
+        windows: super::win_grants::WindowsGrants::default(),
     }
 }
 
@@ -417,10 +426,6 @@ fn rust_decision(case: &Value) -> SandboxDecision {
         "missing" => Located::Missing,
         "relative" => Located::Untrusted(format!("bin/{bin}")),
         "in home" => Located::Untrusted(own(bin)),
-        _ if case["platform"] == "win32" => Located::At {
-            path: format!("C:\\tools\\{bin}.exe"),
-            passed_over: None,
-        },
         "no true" if bin == "true" => Located::Missing,
         "own first, trusted broken" if bin != "true" => trusted(bin, Some(own(bin))),
         "own true first" if bin == "true" => trusted(bin, Some(own(bin))),
@@ -435,13 +440,30 @@ fn rust_decision(case: &Value) -> SandboxDecision {
         "own true first" => false,
         _ => works,
     };
-    let resolution = resolve_backend(&ResolveOpts {
-        platform: &text(&case["platform"]),
-        require_isolation: case["requireIsolation"] == true,
-        locate: &locate,
-        probe: Some(&probe),
-        inner_program: (host == "no true").then_some(&no_inner),
-    });
+    let resolution = if case["platform"] == "win32" {
+        // The helper of the installation, where the TypeScript takes the one on PATH.
+        let found = Runtimes {
+            mxc: Err(None),
+            helper: on_path
+                .then(|| r"C:\tools\lucid-appcontainer.exe".to_owned())
+                .ok_or(None),
+            untrusted: None,
+        };
+        let required = if case["requireIsolation"] == true {
+            Requirement::Isolation
+        } else {
+            Requirement::None
+        };
+        windows::resolve(&found, &|_| Ok(()), &|_| works, required)
+    } else {
+        resolve_backend(&ResolveOpts {
+            platform: &text(&case["platform"]),
+            require_isolation: case["requireIsolation"] == true,
+            locate: &locate,
+            probe: Some(&probe),
+            inner_program: (host == "no true").then_some(&no_inner),
+        })
+    };
     wrap_for_profile(
         &list(&case["argv"]),
         caps_of(case),
@@ -466,7 +488,10 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
     let mut stricter = BTreeSet::new();
     let mut plans = 0;
     for case in cases {
-        let (rust, ts) = (rust_decision(case), decision_of(&case["decision"]));
+        let (rust, mut ts) = (rust_decision(case), decision_of(&case["decision"]));
+        if without_home(&mut ts, &text(&case["ctx"]["home"])) {
+            stricter.insert(HOME_READ.to_owned());
+        }
         if rank(&rust) > 0 && rank(&ts) > 0 {
             plans += 1;
         }
@@ -490,11 +515,10 @@ fn no_case_is_looser_than_the_typescript_and_every_stricter_kind_is_listed() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(looser.is_empty(), "looser={}:\n{shown}", looser.len());
-    assert_eq!(plans, 252, "the cases where both sides start");
+    assert_eq!(plans, 312, "the cases where both sides start");
     let listed: BTreeSet<String> = [
         EMPTY,
-        HELPER,
-        NO_WINDOWS_SANDBOX,
+        HOME_READ,
         NO_INNER,
         UNTRUSTED,
         PASSED_OVER,
@@ -550,8 +574,8 @@ fn linked_layout() -> &'static str {
 }
 
 // Starts over home folders that are on disk, which hold the folder of the engines' token files: what
-// wrap_for_profile decides is what the TypeScript decides, byte for byte. The AppContainer rows have no
-// counterpart here.
+// wrap_for_profile decides is what the TypeScript decides, byte for byte, but for the home folder that no Windows
+// container is given.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
@@ -564,19 +588,20 @@ fn a_start_that_covers_the_engine_folder_is_the_typescripts_byte_for_byte() {
         let backend = match case["backend"].as_str() {
             Some("bwrap") => super::Backend::Bwrap(super::bwrap::PROGRAM.to_owned()),
             Some("seatbelt") => super::Backend::Seatbelt(super::seatbelt::PROGRAM.to_owned()),
-            Some("appcontainer") => continue,
+            Some("appcontainer") => {
+                super::Backend::AppContainer(r"C:\tools\lucid-appcontainer.exe".to_owned())
+            }
             other => panic!("backend {other:?}"),
         };
-        let resolution = Ok(super::Resolved {
-            backend,
-            disclosed: false,
-        });
+        let resolution = Ok(Resolved::new(backend));
         let argv = list(&case["argv"]);
         let rust = wrap_for_profile(&argv, caps_of(case), &ctx_of(case), &resolution);
-        assert_eq!(rust, decision_of(&case["decision"]), "{case}");
+        let mut theirs = decision_of(&case["decision"]);
+        without_home(&mut theirs, &text(&case["ctx"]["home"]));
+        assert_eq!(rust, theirs, "{case}");
         compared += 1;
     }
-    assert_eq!(compared, 35);
+    assert_eq!(compared, 45);
 }
 
 /// The homes of `sandbox_export.ts` whose env files and links decide, made like [`linked_layout`].
@@ -643,10 +668,7 @@ fn with_env_files_and_links_on_disk_no_decision_is_looser_than_the_typescripts()
         } else {
             Backend::Seatbelt("/usr/bin/sandbox-exec".to_owned())
         };
-        let resolution = Ok(Resolved {
-            backend,
-            disclosed: false,
-        });
+        let resolution = Ok(Resolved::new(backend));
         let argv = list(&case["argv"]);
         let rust = wrap_for_profile(&argv, caps_of(case), &ctx_of(case), &resolution);
         let kind = judge(&decision_of(&case["decision"]), &rust, &[])
