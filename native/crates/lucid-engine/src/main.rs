@@ -38,7 +38,11 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_base::repo_root::resolved_repo;
 use lucid_engine::bundled::Bundled;
+use lucid_engine::chat::host::Host;
+use lucid_engine::chat::launch::{self, Launcher};
+use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::incidents::Incidents;
@@ -60,10 +64,13 @@ use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_policy::managed_config::PolicySources;
+use lucid_session::agent_turn::{Command, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::turn_life::{Clocks, Files};
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
@@ -254,6 +261,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
+    // And so does the agent of the chat.
+    let mut _agent = None;
     let mut settings = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
@@ -292,6 +301,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
+            _agent = Some(StopChat(Arc::clone(&chat)));
             let reports = reports_group(&group, &command.folder, &told, link, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
@@ -300,6 +311,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_internal(calls)
                 .with_settings(own)
                 .with_skills(skills)
+                .with_chat(chat)
                 .with_reports(reports);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
@@ -367,6 +379,19 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The engine's vault: beside the settings file that is named, else where it always was. The key's record has its name
+/// from this folder.
+fn vault_of(group: &Config) -> EngineVault {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let state = if var("LUCID_GUI_SETTINGS_FILE").is_some() {
+        settings_file(&group.home, &group.folder, |name| std::env::var_os(name))
+    } else {
+        group.home.join(".omp").join("lucid-gui.json")
+    };
+    let dir = var(VAULT_DIR_ENV).map(|dir| group.folder.join(dir).into_os_string());
+    EngineVault::system(&engine_vault_dir(&state, dir.as_deref()))
+}
+
 /// The group `settings`, for the engine installed in `folder` and told what `told` says.
 fn settings_group(
     group: &Config,
@@ -383,19 +408,15 @@ fn settings_group(
     let old = group.home.join(".omp").join("lucid-gui.json");
     let named = var("LUCID_GUI_SETTINGS_FILE").is_some_and(|f| !f.is_empty());
     let creator = flavor_info(resolve_build_flavor(Some(&group.env), None)).creator_build;
-    // Beside the file that is named, else where it always was: the key's record has its name from this folder.
-    let state = if named { &file } else { &old };
-    let vault = var(VAULT_DIR_ENV).filter(|dir| !dir.is_empty());
-    let vault = vault.map(|dir| folder.join(dir).into_os_string());
     let mut env = group.env.clone();
     env.extend(told.credentials.clone());
     let config = settings::Config {
         home: group.home.clone(),
         settings: file.clone(),
         before: (!named && !creator && file != old).then(|| old.clone()),
-        vault: EngineVault::system(&engine_vault_dir(state, vault.as_deref())),
+        vault: vault_of(group),
         env,
-        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file.clone()),
+        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file),
         policy: PolicySources::from_process(),
         ui_token: told.main_token.clone(),
         settings_token: told.settings_token.clone().ok_or("no settings token")?,
@@ -507,6 +528,62 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// Ends the agent of the group `chat` when dropped.
+struct StopChat(Arc<ChatGroup>);
+
+impl Drop for StopChat {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
+/// The rules for what the agent may do are not here yet, so it may do nothing that has to be asked for.
+struct NothingAllowed;
+
+impl Judge for NothingAllowed {
+    fn judge(&self, _: Request<'_>) -> Verdict {
+        Verdict::Refuse {
+            reason: "this engine cannot ask yet".to_owned(),
+        }
+    }
+
+    fn remember(&self, _: &Command, _: Meaning) {}
+
+    fn record(&self, _: &Decision) {}
+}
+
+/// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files
+/// are.
+fn chat_group(
+    group: &Config,
+    told: &Told,
+    port: u16,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+) -> Arc<ChatGroup> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = launch::Config {
+        home: group.home.clone(),
+        repo: resolved_repo().clone(),
+        env,
+        workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
+        policy: PolicySources::from_process(),
+        public_port: port,
+    };
+    let launcher = Launcher::new(config, vault_of(group), settings, calls, Handle::current());
+    let files = Files::of_engine(&group.home, port);
+    Arc::new(ChatGroup::new(
+        Host::new(launcher),
+        Arc::new(NothingAllowed),
+        Clocks::default(),
+        files,
+        told.main_token.clone(),
+    ))
 }
 
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine

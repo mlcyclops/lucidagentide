@@ -137,6 +137,8 @@ pub struct Ask {
     pub text: String,
     /// What the windows show, when it is something else.
     pub shown: Option<String>,
+    /// What a turn that runs already gets as a note, when it is something else than what is shown.
+    pub note: Option<String>,
     /// More blocks of `session/prompt`: images.
     pub blocks: Vec<Value>,
     /// The window's own id for this request, to find the turn when its reply was lost.
@@ -826,7 +828,8 @@ impl Chat {
             let mut live = locked(&turn.live);
             if live.running() {
                 let window = Turn::attach_to(&mut live);
-                let text = ask.shown.as_ref().unwrap_or(&ask.text);
+                let text = ask.note.as_ref().or(ask.shown.as_ref());
+                let text = text.unwrap_or(&ask.text);
                 return match inner.notes.add(MASTER, text) {
                     Ok(_) => Sent::Added(window),
                     Err(why) => Sent::NotAdded(window, why),

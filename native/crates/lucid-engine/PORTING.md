@@ -453,8 +453,7 @@ would end that.
 
 ## The chat
 
-Not switched over yet: no route of this program leads to `src/chat/`, and the owner table gives the chat to the
-TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `22caf229af05eced4416ac1b3d46d4dac8daef6d`.
+Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `22caf229af05eced4416ac1b3d46d4dac8daef6d`.
 
 `src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
 itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
@@ -465,10 +464,20 @@ the extensions.
 to the TypeScript engine (`/internal/chat/preamble`, `ended`, `usage-limit`), which still keeps the persona, the profile
 and the logs of turns. The first model of a new session (`applyStartupModel`) and Creator mode are not here yet.
 
+`src/chat/routes.rs` answers `/api/chat`, `attach`, `cancel`, `permission` and `status` when the table gives the group
+`chat` to this program, `src/chat/stream.rs` is `ndjsonStream` of `desktop/chat_stream.ts`. What a message is for the
+model, the window and a running turn (`askOfChat` in `desktop/dev.ts`) is asked of the TypeScript engine
+(`/internal/chat/ask`). `bun tests/real_chat.ts` sends the same requests to both owners before the real engine and
+compares every answer. `main.rs` refuses every approval until the rules are here.
+
 On purpose different:
 
 - The settings files for omp are written to `engine-chat` in the start folder's root, so the two engines never write
   the same one.
 - A sandbox that is required and missing refuses the start. TypeScript starts and refuses the shell commands.
 - A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
+- A message that a running turn does not take (too long, or too many wait) is said to the person with the reason.
+  TypeScript drops it without a word.
+- What came since the last write goes to the window in one piece. TypeScript writes one for each event.
+- A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.
 - On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet.

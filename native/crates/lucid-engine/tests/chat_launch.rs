@@ -25,8 +25,11 @@ use std::time::{Duration, Instant};
 use lucid_base::repo_root::RepoResolution;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{Config, Launcher};
+use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::owners::OwnerTable;
+use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::settings::{self, SettingsGroup};
 use lucid_engine::workspace::Workspace;
 use lucid_models::acp::Handlers;
@@ -43,6 +46,7 @@ use tokio::sync::watch;
 use common::{Conn, Folder, HANG, SmallEngine, limit_run, prove, soon, who};
 
 const KEY: &str = "sk-stored-0123456789";
+const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 const LINK: &str = "http://127.0.0.1:1/api/kb/retrieve?t=agents";
 
 /// A home folder with the scripted omp in it, and a small engine that prepares a start.
@@ -78,6 +82,10 @@ async fn helper(
             }),
             "/internal/chat/preamble" => {
                 json!({ "preamble": format!("<for {}/>\n\n", body["session"]) })
+            }
+            "/internal/chat/ask" => {
+                let text = &body["asked"]["text"];
+                json!({ "text": text, "shown": text, "note": text })
             }
             "/internal/chat/usage-limit" => {
                 json!({ "limited": body["error"].as_str().expect("a text").contains("429") })
@@ -326,6 +334,67 @@ async fn say(chat: &Arc<Chat>, text: &str) -> Vec<Value> {
         }
     });
     run.await.expect("no panic")
+}
+
+/// A front door that owns the chat, and its address.
+async fn front(bench: &mut Bench) -> std::net::SocketAddr {
+    let host = Host::new(bench.launcher.take().expect("one chat"));
+    let files = Files::of_engine(&bench.root(), 7);
+    let token = TOKEN.to_owned();
+    let chat = ChatGroup::new(host, Arc::new(AskAll), Clocks::default(), files, token);
+    let owners = OwnerTable::embedded().with_owners(r#"{ "chat": "rust" }"#);
+    let (_, owners) = watch::channel(owners.expect("a table"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("a port");
+    let addr = listener.local_addr().expect("bound");
+    let (_, engine) = watch::channel(EngineState::Down("not needed".to_owned()));
+    let door = FrontDoor::new(addr.port(), engine, owners, Limits::default());
+    tokio::spawn(door.with_chat(Arc::new(chat)).serve(listener));
+    addr
+}
+
+fn post(addr: std::net::SocketAddr, path: &str, token: &str, body: &Value) -> String {
+    let body = body.to_string();
+    let n = body.len();
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lucid-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {n}\r\n\r\n{body}"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_a_running_turn_does_not_take_is_said_to_the_person() {
+    let steps = json!({ "prompts": { "hello": [{ "chunk": "good day" }, { "hang": true }] } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let addr = front(&mut bench).await;
+    let mut first = Conn::open(addr).await;
+    let hello = json!({ "text": "hello" });
+    let refused = first.ask(post(addr, "/api/chat", "another", &hello)).await;
+    assert_eq!(refused.0, 403, "only with the token, as below");
+
+    // The refusal may have ended its connection.
+    let mut first = Conn::open(addr).await;
+    first.send(post(addr, "/api/chat", TOKEN, &hello)).await;
+    let began = soon("the answer", first.until(b"good day")).await;
+    assert!(began.is_some(), "{}", String::from_utf8_lossy(&first.rest));
+    let mut second = Conn::open(addr).await;
+    let long = json!({ "text": "x".repeat(5000) });
+    second.send(post(addr, "/api/chat", TOKEN, &long)).await;
+    let said = soon("the snapshot", second.until(b"turn-snapshot")).await;
+    let said = String::from_utf8(said.expect("a stream")).expect("UTF-8");
+    assert!(said.contains(r#""type":"note""#), "{said}");
+    assert!(said.contains("note too long (5000 chars"), "{said}");
+
+    let stop = json!({});
+    let mut third = Conn::open(addr).await;
+    let stopped = third.ask(post(addr, "/api/chat/cancel", TOKEN, &stop));
+    assert_eq!(stopped.await.0, 200, "stopped");
+    for window in [&mut first, &mut second] {
+        let end = soon("the end", window.until(b"\"done\"")).await;
+        assert!(end.is_some(), "both windows see the end");
+    }
+    let prompts = bench.sent().into_iter();
+    let prompts = prompts.filter(|(m, _)| m == "session/prompt").count();
+    assert_eq!(prompts, 1, "one turn");
 }
 
 /// The settings of a user with one model server of their own.

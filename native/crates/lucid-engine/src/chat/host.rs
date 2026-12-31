@@ -9,26 +9,27 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lucid_models::acp::{AcpClient, RequestOpts};
 use lucid_models::omp_start::Ready;
 use lucid_session::turn_life::{App, Ask, Ended, Prepared};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::launch::{Launcher, array, models_of};
-use crate::internal::{CreatorMode, EndedTurn, Ran};
+use crate::internal::{CallError, ChatAsk, CreatorMode, EndedTurn, Ran};
 use crate::log::log;
 
 /// For omp to change its model.
 const SWITCH: Duration = Duration::from_secs(30);
 
-/// The app around the main chat.
+/// The app around the main chat. A clone is the same one.
+#[derive(Clone)]
 pub struct Host {
-    launcher: Launcher,
+    launcher: Arc<Launcher>,
     /// `configOptions` of the open session, as omp said them last.
-    options: Mutex<Value>,
+    options: Arc<Mutex<Value>>,
 }
 
 impl fmt::Debug for Host {
@@ -43,8 +44,8 @@ impl Host {
     /// Nothing runs yet.
     pub fn new(launcher: Launcher) -> Self {
         Self {
-            launcher,
-            options: Mutex::new(Value::Null),
+            launcher: Arc::new(launcher),
+            options: Arc::default(),
         }
     }
 
@@ -58,6 +59,13 @@ impl Host {
         let option = array(&options).find(|option| option["id"] == "model");
         let set = option.and_then(|o| o["currentValue"].as_str().or(o["value"].as_str()));
         set.unwrap_or_default().to_owned()
+    }
+
+    /// What the message in `body` is to the agent and to the window. Blocks.
+    pub(super) fn ask(&self, body: &Map<String, Value>) -> Result<ChatAsk, CallError> {
+        let model = self.model();
+        let asked = self.launcher.calls().chat_ask(&model, body);
+        self.launcher.runtime().block_on(asked)
     }
 
     /// The model for this turn (`enforceModelPolicy`). No prompt goes to a model that is not permitted.

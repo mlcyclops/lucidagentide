@@ -1,0 +1,278 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The routes of the chat: send, attach, status, stop and the answer to a question (`desktop/dev.ts`, `/api/chat*`).
+
+use std::fmt;
+use std::sync::{Arc, LazyLock};
+
+use hyper::StatusCode;
+use lucid_base::origin_guard::token_valid;
+use lucid_session::agent_turn::Judge;
+use lucid_session::turn_life::{Ask, Chat, Clocks, Files, NoteRefused, Sent, Window};
+use serde_json::{Map, Value, json};
+
+use super::host::Host;
+use super::stream::Lines;
+use crate::internal::ChatAsk;
+use crate::log::log;
+
+/// Images of one message.
+const IMAGES: usize = 6;
+
+/// What a request of the group asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Plan {
+    Send,
+    Attach,
+    Stop,
+    Answer,
+    Status,
+}
+
+/// An answer, by how the TypeScript engine writes it.
+#[derive(Debug)]
+pub(crate) enum Answer {
+    /// `json(..)`: status 200, not to be cached.
+    Json(String),
+    /// `Response.json(..)` with another status.
+    Status(StatusCode, String),
+    /// A line of JSON for each event.
+    Stream(Lines),
+}
+
+impl Answer {
+    fn json(value: &Value) -> Self {
+        Self::Json(value.to_string())
+    }
+
+    fn refused(status: StatusCode, why: &str) -> Self {
+        Self::Status(status, json!({ "ok": false, "error": why }).to_string())
+    }
+
+    /// What the engine says to a request its handler throws on.
+    fn internal_error() -> Self {
+        Self::json(&json!({ "ok": false, "error": "internal error" }))
+    }
+
+    /// A turn that did not begin.
+    fn not_started(why: &str) -> Self {
+        let error = json!({ "type": "error", "message": why });
+        Self::Stream(Lines::of(&[error, json!({ "type": "done" })]))
+    }
+
+    fn watch(window: Window, first: &[Value]) -> Self {
+        match Lines::watch(window, first) {
+            Ok(lines) => Self::Stream(lines),
+            Err(e) => {
+                log(format_args!("chat: nobody can watch the turn: {e}"));
+                Self::internal_error()
+            }
+        }
+    }
+}
+
+/// The group's state.
+pub struct ChatGroup {
+    host: Host,
+    /// Reads and writes nothing before the first request: until then another engine may have the chat.
+    chat: LazyLock<Chat, Box<dyn FnOnce() -> Chat + Send>>,
+    ui_token: String,
+}
+
+impl fmt::Debug for ChatGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChatGroup").finish_non_exhaustive()
+    }
+}
+
+impl ChatGroup {
+    /// The chat of this engine. Nothing runs yet.
+    pub fn new(
+        host: Host,
+        judge: Arc<dyn Judge>,
+        clocks: Clocks,
+        files: Files,
+        ui_token: String,
+    ) -> Self {
+        let app = host.clone();
+        Self {
+            host,
+            chat: LazyLock::new(Box::new(move || {
+                Chat::new(Box::new(app), judge, clocks, files)
+            })),
+            ui_token,
+        }
+    }
+
+    /// What a request of the group asks; `None` for one the group does not have.
+    pub(crate) fn plan(method: &str, path: &str) -> Option<Plan> {
+        Some(match (method, path) {
+            ("POST", "/api/chat") => Plan::Send,
+            ("POST", "/api/chat/attach") => Plan::Attach,
+            ("POST", "/api/chat/cancel") => Plan::Stop,
+            ("POST", "/api/chat/permission") => Plan::Answer,
+            ("GET", "/api/chat/status") => Plan::Status,
+            _ => return None,
+        })
+    }
+
+    /// Whether `token`, the request's `x-lucid-token`, opens the group's routes.
+    pub(crate) fn opens(&self, token: Option<&str>) -> bool {
+        token_valid(token, &self.ui_token)
+    }
+
+    /// Ends the turn and the agent with everything it started. Blocks.
+    pub fn shut_down(&self) {
+        if let Some(chat) = LazyLock::get(&self.chat)
+            && !chat.shut_down()
+        {
+            log(format_args!("chat: the agent may still run"));
+        }
+    }
+
+    /// The answer to `plan`, with the request's `body`. Blocks, but not for a turn.
+    pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
+        if plan == Plan::Status {
+            return self.status();
+        }
+        if plan == Plan::Stop && body.is_empty() {
+            return self.stop(&Map::new());
+        }
+        // Another value than an object has no fields, null and what is not JSON throw.
+        let body = match serde_json::from_slice(body) {
+            Ok(Value::Object(body)) => body,
+            Ok(Value::Null) | Err(_) => return Answer::internal_error(),
+            Ok(_) => Map::new(),
+        };
+        match plan {
+            Plan::Send => self.send(body),
+            Plan::Attach => self.attach(&body),
+            Plan::Stop => self.stop(&body),
+            Plan::Answer => self.permission(&body),
+            Plan::Status => self.status(),
+        }
+    }
+
+    fn status(&self) -> Answer {
+        let turn = self.chat.status(None, None).map(|s| {
+            json!({
+                "turnId": s.turn_id, "sessionId": s.session_id, "startedAt": s.started_at,
+                "running": s.running,
+            })
+        });
+        Answer::json(&json!({ "data": turn }))
+    }
+
+    fn send(&self, mut body: Map<String, Value>) -> Answer {
+        let Ok(request_id) = text(&body, "requestId").map(|id| id.map(str::to_owned)) else {
+            return Answer::refused(StatusCode::BAD_REQUEST, "requestId must be a string");
+        };
+        let blocks = images(body.remove("images"));
+        // Its files, its account and the note on who watches are the TypeScript engine's.
+        let ask = match self.host.ask(&body) {
+            Ok(ChatAsk::Ready { text, shown, note }) => Ask {
+                text,
+                shown: Some(shown),
+                note: Some(note),
+                blocks,
+                request_id,
+            },
+            Ok(ChatAsk::Refused { refused }) => return Answer::not_started(&refused),
+            Err(e) => {
+                log(format_args!("chat: a message was not taken: {e}"));
+                return Answer::not_started("The chat stream failed.");
+            }
+        };
+        match self.chat.send(ask) {
+            Sent::Started(window)
+            | Sent::Added(window)
+            | Sent::NotAdded(window, NoteRefused::Empty) => Answer::watch(window, &[]),
+            Sent::NotAdded(window, why) => {
+                let text = format!("Your message was not added to the running turn: {why}.");
+                Answer::watch(window, &[json!({ "type": "note", "text": text })])
+            }
+        }
+    }
+
+    fn attach(&self, body: &Map<String, Value>) -> Answer {
+        let (turn, request) = match named(body) {
+            Ok(named) => named,
+            Err(refused) => return refused,
+        };
+        match self.chat.attach(turn, request) {
+            Some(window) => Answer::watch(window, &[]),
+            None => Answer::refused(
+                StatusCode::CONFLICT,
+                "The requested chat turn is no longer available. A different turn will not be attached.",
+            ),
+        }
+    }
+
+    fn stop(&self, body: &Map<String, Value>) -> Answer {
+        let (turn, request) = match named(body) {
+            Ok(named) => named,
+            Err(refused) => return refused,
+        };
+        let one = turn.is_some() || request.is_some();
+        if one && self.chat.status(turn, request).is_none() {
+            return Answer::refused(
+                StatusCode::CONFLICT,
+                "The requested chat turn is no longer available. A different turn will not be canceled.",
+            );
+        }
+        self.chat.stop(turn, request);
+        Answer::json(&json!({ "ok": true, "data": { "cancelled": true } }))
+    }
+
+    /// Anything but a choice the question offers allows nothing.
+    fn permission(&self, body: &Map<String, Value>) -> Answer {
+        let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
+        let resolved = match body.get("optionId") {
+            None | Some(Value::Null) => self.chat.answer(id, None),
+            Some(Value::String(choice)) => self.chat.answer(id, Some(choice)),
+            Some(_) => false,
+        };
+        Answer::json(&json!({ "ok": true, "data": { "resolved": resolved } }))
+    }
+}
+
+/// A text of the body, or none. Err: something else.
+fn text<'a>(body: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, ()> {
+    match body.get(name) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(()),
+    }
+}
+
+/// The turn a request names, by its id and by the window's own.
+fn named(body: &Map<String, Value>) -> Result<(Option<&str>, Option<&str>), Answer> {
+    match (text(body, "turnId"), text(body, "requestId")) {
+        (Ok(turn), Ok(request)) => Ok((turn, request)),
+        _ => Err(Answer::refused(
+            StatusCode::BAD_REQUEST,
+            "turnId and requestId must be strings",
+        )),
+    }
+}
+
+/// The images of a message as blocks of `session/prompt`.
+fn images(sent: Option<Value>) -> Vec<Value> {
+    let Some(Value::Array(sent)) = sent else {
+        return Vec::new();
+    };
+    let of = |image: &mut Value, name: &str| match image.get_mut(name).map(Value::take) {
+        Some(Value::String(text)) => Some(text),
+        _ => None,
+    };
+    let images = sent.into_iter().filter_map(|mut image| {
+        let data = of(&mut image, "data")?;
+        Some((data, of(&mut image, "mimeType")?))
+    });
+    images
+        .take(IMAGES)
+        .filter(|(data, mime)| !data.is_empty() && !mime.is_empty())
+        .map(|(data, mime)| json!({ "type": "image", "data": data, "mimeType": mime }))
+        .collect()
+}

@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::bundled::{self, Bundled};
+use crate::chat::routes::{self, ChatGroup};
+use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::incidents::{self, Incidents};
@@ -164,6 +166,8 @@ pub struct FrontDoor {
     /// The group `skills`, for when the table gives it to this program.
     skills: Option<Arc<Skills>>,
     settings: Option<Arc<SettingsGroup>>,
+    /// The group `chat`, for when the table gives it to this program.
+    chat: Option<Arc<ChatGroup>>,
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
@@ -193,6 +197,7 @@ impl FrontDoor {
             voice: None,
             skills: None,
             settings: None,
+            chat: None,
             compare: None,
             bundled: None,
             internal: None,
@@ -269,6 +274,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_settings(mut self, settings: Arc<SettingsGroup>) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    /// Answers the routes of the group `chat` with `chat` when the table gives the group to this program. Without it they
+    /// are answered with 501.
+    #[must_use]
+    pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
+        self.chat = Some(chat);
         self
     }
 
@@ -444,6 +457,7 @@ impl FrontDoor {
                 "incidents",
                 "skills",
                 "settings",
+                "chat",
             ]
             .into_iter()
             .find(|n| *n == g.name())
@@ -488,11 +502,11 @@ impl FrontDoor {
                 .mark(request.headers_mut())
                 .map_err(|_| Refusal::NotServed)?;
         }
-        if owner == Some(Owner::Rust) && name == Some("incidents") {
-            return self.start_incidents(request, &path);
-        }
-        if owner == Some(Owner::Rust) && name == Some("skills") {
-            return self.start_skills(request, &path);
+        match name.filter(|_| owner == Some(Owner::Rust)) {
+            Some("incidents") => return self.start_incidents(request, &path),
+            Some("chat") => return self.start_chat(request, &path),
+            Some("skills") => return self.start_skills(request, &path),
+            _ => {}
         }
         if owner == Some(Owner::Rust) && name == Some("settings") {
             return if lent && self.internal.is_some() {
@@ -627,7 +641,7 @@ impl FrontDoor {
             if let Some(look) = look {
                 voice.follow_share(look);
             }
-            if let Either::Right(passed) = response.body_mut() {
+            if let Either::Right(Either::Left(passed)) = response.body_mut() {
                 passed.clip = clip;
             }
             Ok(response)
@@ -852,6 +866,37 @@ impl FrontDoor {
                 } else {
                     // `Response.json` of the engine.
                     reply(answer.status, "application/json;charset=utf-8", answer.body)
+                }
+            },
+        )))
+    }
+
+    /// A request of the group `chat`, which this program answers. A stream holds no guard once it runs.
+    fn start_chat(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let asked = asked(&request, path);
+        let plan = ChatGroup::plan(asked.method, asked.path);
+        let (Some(chat), Some(plan)) = (self.chat.as_ref(), plan) else {
+            return Err(Refusal::NotServed);
+        };
+        if !chat.opens(asked.token) {
+            return Err(Refusal::Unauthorized);
+        }
+        let chat = Arc::clone(chat);
+        Ok(Started::Own(self.answer_whole(
+            request,
+            "chat",
+            move |body| match chat.answer(plan, body) {
+                routes::Answer::Json(body) => data_reply(Bytes::from(body)),
+                // `Response.json` of the engine.
+                routes::Answer::Status(status, body) => {
+                    reply(status, "application/json;charset=utf-8", body)
+                }
+                routes::Answer::Stream(lines) => {
+                    let mut response = data_reply(Bytes::new());
+                    *response.body_mut() = Either::Right(Either::Right(lines));
+                    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+                    response.headers_mut().insert(header::CONTENT_TYPE, kind);
+                    response
                 }
             },
         )))
@@ -1407,11 +1452,11 @@ impl Exchange {
         drop_connection_headers(&mut parts.headers);
         Ok(Response::from_parts(
             parts,
-            Either::Right(Passed {
+            Either::Right(Either::Left(Passed {
                 body,
                 line: Some(self.line),
                 clip: None,
-            }),
+            })),
         ))
     }
 }
@@ -2080,7 +2125,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Passed>;
+type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

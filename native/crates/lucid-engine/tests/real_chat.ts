@@ -1,0 +1,146 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// The group "chat" before the REAL engine (desktop/dev.ts): the same requests through the public port with the
+// TypeScript engine owning the chat and with this program owning it. Both must give the window the same answers and omp
+// the same prompts. Home, data root and workspace are temporary folders and the agent is the house fake one. Run by hand
+// like real_engine.ts:
+//
+//   unshare -rn sh -c 'ip link set lo up && timeout 300 bun native/crates/lucid-engine/tests/real_chat.ts BINARY'
+
+import { appendFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { check, lucid, until, type Door } from "./real_common.ts";
+
+type Owner = "rust" | "typescript";
+interface Event { type: string; text?: string; [k: string]: unknown }
+
+const PIXEL = { data: "aGk=", mimeType: "image/png" };
+const L = await lucid((root) => {
+  const steps = join(root, "steps.json");
+  const call = { sessionUpdate: "tool_call", toolCallId: "c1", title: "Reading a.txt", kind: "read", status: "pending", rawInput: { path: "a.txt" } };
+  const settled = { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "alpha" } }] };
+  writeFileSync(steps, JSON.stringify({
+    chat: true,
+    models: { offered: ["p/one", "p/two"] },
+    prompts: {
+      hello: [{ thought: "hm" }, { chunk: "good " }, { chunk: "day" }],
+      "with a tool": [{ update: call }, { update: settled }, { chunk: "read it" }],
+      "a long one": [{ chunk: "it begins" }, { hang: true }],
+      "a refusal": [{ error: "the model is away" }],
+      nothing: [],
+    },
+  }));
+  return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "trace") })});`;
+});
+// The Rust side starts only the script of omp's own package.
+const [shim, dist] = [join(L.root, "shim", "bin", "omp"), join(L.root, "omp", "dist")];
+mkdirSync(dist, { recursive: true });
+writeFileSync(join(L.root, "omp", "package.json"), JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version: "19.6.0", type: "module" }));
+renameSync(shim, join(dist, "cli.js"));
+symlinkSync(join(dist, "cli.js"), shim);
+const trace = join(L.root, "trace");
+
+/** What differs between two runs of the same thing: ids, times, and how the text was cut. */
+function same(events: Event[]): unknown[] {
+  const out: Event[] = [];
+  for (const raw of events) {
+    if (raw.type === "ping" || raw.type === "progress" || raw.type === "note" || raw.type === "usage") continue;
+    const event: Event = JSON.parse(JSON.stringify(raw, (key, value: unknown) => /^(turnId|sessionId|startedAt|elapsedMs|ts|at)$/.test(key) ? typeof value : value));
+    const last = out.at(-1);
+    if (last?.type === event.type && (event.type === "token" || event.type === "thinking")) last.text = `${last.text}${event.text}`;
+    else out.push(event);
+  }
+  return out;
+}
+
+const events = (text: string): Event[] => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+
+async function answer(path: string, body?: unknown, method = "POST"): Promise<{ status: number; type: string | null; body: unknown }> {
+  const r = await L.ask(method, path, body);
+  const type = r.headers.get("content-type");
+  const text = await r.text();
+  const read = type?.includes("ndjson") ? same(events(text)) : JSON.parse(text, (key, value: unknown) => /^(turnId|sessionId|startedAt)$/.test(key) ? typeof value : value);
+  return { status: r.status, type, body: read };
+}
+
+/** Reads a stream until an event of `type` came. */
+async function first(r: Response, type: string): Promise<void> {
+  if (!r.body) throw new Error("no body");
+  const reader = r.body.getReader();
+  for (let text = ""; !text.includes(`"type":"${type}"`);) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error(`no ${type}: ${text}`);
+    text += new TextDecoder().decode(value);
+  }
+  await reader.cancel();
+}
+
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; sent: unknown[] }> {
+  writeFileSync(trace, "");
+  const said: Record<string, unknown> = {};
+  const say = (text: string, more: object = {}): Promise<unknown> => answer("/api/chat", { text, ...more });
+  said["status before"] = await answer("/api/chat/status", undefined, "GET");
+  said.hello = await say("hello", { requestId: "r1", images: [PIXEL, { data: 1 }, null, { data: "", mimeType: "image/png" }] });
+  said["status after"] = await answer("/api/chat/status", undefined, "GET");
+  said["attach by request"] = await answer("/api/chat/attach", { requestId: "r1" });
+  said["attach to another"] = await answer("/api/chat/attach", { turnId: "nope" });
+  said["attach to a number"] = await answer("/api/chat/attach", { turnId: 5 });
+  said["stop another"] = await answer("/api/chat/cancel", { requestId: "nope" });
+  said["stop a number"] = await answer("/api/chat/cancel", { turnId: 5 });
+  said["stop nothing"] = await answer("/api/chat/cancel");
+  said["a number for an id"] = await say("hello", { requestId: 5 });
+  said["null"] = await answer("/api/chat", null);
+  said["an answer to nothing"] = await answer("/api/chat/permission", { id: "nope", optionId: "allow_once" });
+  said["too many files"] = await say("hello", { attachments: Array.from({ length: 999 }, (_, i) => `f${i}`) });
+  said["who watches"] = await say("hello", { share: { view: 1, edit: 1 } });
+  said.tool = await say("with a tool");
+  said.refusal = await say("a refusal");
+  said.nothing = await say("nothing");
+
+  // A window that goes leaves the turn alone, one that comes gets all of it, a message on the way is a note.
+  await first(await L.ask("POST", "/api/chat", { text: "a long one", requestId: "long" }), "token");
+  const status = await L.ask("GET", "/api/chat/status").then((r) => r.json());
+  check(`${owner}: the turn runs without its window`, status.data?.running === true, status);
+  const second = L.ask("POST", "/api/chat", { text: "and this" }).then(async (r) => same(events(await r.text())));
+  // The window takes 45 s of silence for a lost connection. The progress view is not in Rust yet.
+  await first(await L.ask("POST", "/api/chat/attach", { requestId: "long" }), owner === "rust" ? "ping" : "progress");
+  const attached = await L.ask("POST", "/api/chat/attach", { requestId: "long" });
+  await until("omp to have the prompt", async () => readFileSync(trace, "utf8").includes("a long one"));
+  await Bun.sleep(300); // the second message is on its way
+  said.stop = await answer("/api/chat/cancel", { requestId: "long" });
+  said["the window that came"] = same(events(await attached.text()));
+  said["the message on the way"] = await second;
+  said["status at the end"] = await answer("/api/chat/status", undefined, "GET");
+
+  const anon = await fetch(new URL(attached.url).origin + "/api/chat/status");
+  said["without the token"] = anon.status;
+  const lines = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const prompts = lines.filter((l) => !l.side && l.method === "session/prompt").map((l) => l.params.prompt);
+  return { said, sent: prompts };
+}
+
+await L.run(async () => {
+  const door: Door = await L.start();
+  const kept: Partial<Record<Owner, { said: Record<string, unknown>; sent: unknown[] }>> = {};
+  for (const owner of ["typescript", "rust"] satisfies Owner[]) {
+    await L.give(door, { chat: owner });
+    // Only an answer of the engine has a date.
+    await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
+    kept[owner] = await scenario(owner);
+  }
+  const [theirs, ours] = [kept.typescript!, kept.rust!];
+  appendFileSync(join(L.root, "log"), JSON.stringify(kept));
+  const wrong = Object.keys(theirs.said).filter((what) => !Bun.deepEquals(theirs.said[what], ours.said[what]));
+  for (const what of wrong) console.log(`${what}\n  typescript ${JSON.stringify(theirs.said[what])}\n  rust       ${JSON.stringify(ours.said[what])}`);
+  for (const what of Object.keys(theirs.said).filter((w) => !wrong.includes(w))) console.log(`  ok  ${what}`);
+  if (!Bun.deepEquals(theirs.sent, ours.sent)) console.log(`sent\n  typescript ${JSON.stringify(theirs.sent)}\n  rust       ${JSON.stringify(ours.sent)}`);
+  check("both say the same", wrong.length === 0, wrong);
+  check("omp gets the same prompts", Bun.deepEquals(theirs.sent, ours.sent));
+  await L.stop(door);
+  const agents = new Set(readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line): number => JSON.parse(line).pid));
+  check("an agent ran", agents.size > 0);
+  await until("the agents to be gone", async () => ![...agents].some(alive));
+});
