@@ -564,7 +564,8 @@ fn char_vault_store_the_credentials_list_leaves_out_scoped_refs() {
 fn char_vault_store_debug_prints_no_secret() {
     let s = Scratch::new("store");
     let v = store(&s.vault(), FakeStore::default());
-    let put = typed("a", "sk-HIDDEN-000009876", VaultKind::Token);
+    // Letters for the last four: times are printed too, and their digits can be any four.
+    let put = typed("a", "sk-HIDDEN-00000qzvk", VaultKind::Token);
     let stored = v.put(&put).unwrap();
     let export = v.export_entries().unwrap();
     let import = ImportEntry::from(&export[0]);
@@ -574,7 +575,7 @@ fn char_vault_store_debug_prints_no_secret() {
         v.get("a")
     );
     assert!(
-        !shown.contains("HIDDEN") && !shown.contains("9876"),
+        !shown.contains("HIDDEN") && !shown.contains("qzvk"),
         "{shown}"
     );
 }
