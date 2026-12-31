@@ -10,7 +10,8 @@ Install
            and Ubuntu libxkbcommon-x11-0, libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
            Install bubblewrap for the sandbox: without it the commands of the agent run without one.
            Web pages will need WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora),
-           webkit2gtk-4.1 (Arch). Everything else works without it.
+           webkit2gtk-4.1 (Arch). Everything else works without it. The agent's own browser window needs bubblewrap
+           and xdg-dbus-proxy as well: its pages are shown in WebKitGTK's sandbox, and it does not open without.
   macOS    macOS 13 or newer, Apple silicon. Move the app to Applications and open it. macOS says that it cannot
            check the app: choose Done, not Move to Trash. Then open System Settings, Privacy & Security, scroll
            down to the line about Lucid Agent (Rust), choose Open Anyway and confirm. This is needed once. On macOS

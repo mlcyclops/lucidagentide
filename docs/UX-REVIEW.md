@@ -57,6 +57,7 @@ Settings as it exists on master and say which ones the rework closes.
 | Plugins flyout tabs | 3 (Premium, Free, Installed) | `plugins_flyout.ts:293` |
 | Creator Studio sections | 3 (Integrations in 6 groups, Recent jobs, Track library) | `creator_studio.ts:83-90`, `288-319` |
 | Knowledge graph header controls | 4 + close (search, Auto, Personal views menu, Data menu) | `app.ts:632-644` |
+| Agent browser row in the chat column (Rust app) | 0, and 1 row with 2 buttons (Close tab, Stop agent) while the agent's browser is open (justified: ADR-R016, the floating pill of the old app without covering a control) | `native/crates/lucid-ui/src/areas/chat/agent_browser.rs` |
 | Toast durations in use | 16 distinct values (1800 to 10000 ms) + never-dismiss | `app.ts` `showToast` calls |
 
 Complexity budget for future PRs: these numbers only go down unless a PR justifies the increase
