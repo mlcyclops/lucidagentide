@@ -17,10 +17,13 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::composer::Outgoing;
+use super::composer::kinds::{StagedAttachment, limits};
+use super::composer::tray::sent_files_ui;
 use super::events::ChatEvent;
+use super::transcript::{SentImage, sent_images_ui};
 use super::turn_end;
 use super::views::common::{PartSize, part_button};
-use super::{ChatArea, restage};
+use super::{ChatArea, guest_key, next_turn};
 use crate::areas::palette::ShowProviders;
 use crate::areas::providers::Screen;
 use crate::areas::providers::auth::{AuthStatus, ProviderAuth};
@@ -100,6 +103,27 @@ pub(super) enum Files {
     Had,
 }
 
+/// Who wrote a prompt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Author {
+    #[default]
+    User,
+    Guest,
+    /// A guest whose share ended while the prompt's turn was the latest: it does not go again by itself.
+    GuestGone,
+}
+
+/// What a pressed model or account switch still has to do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Owed {
+    #[default]
+    Nothing,
+    /// Its answer is awaited, and nothing is sent after it.
+    Answer,
+    /// Its answer is awaited, and the prompt goes again after it.
+    Resend,
+}
+
 #[derive(Debug)]
 enum Kind {
     /// The model returned nothing.
@@ -140,6 +164,7 @@ pub(super) struct Card {
     failed: Failed,
     /// The prompt of the turn, which a retry sends again.
     prompt: String,
+    by: Author,
     /// The turn stopped on a usage limit.
     limit: bool,
     /// The turn carried pictures or files, which a resend cannot take along.
@@ -154,8 +179,8 @@ pub(super) struct Card {
     locals: Vec<LocalProviderRef>,
     /// A switch was pressed: it goes out once.
     spent: bool,
-    /// A model or account switch is out: its answer is owed, and the prompt goes again after it.
-    owed: bool,
+    /// The model or account switch that is out.
+    owed: Owed,
     refreshing: bool,
     inbox: Inbox,
 }
@@ -181,9 +206,13 @@ impl Cards {
 #[derive(Debug)]
 struct Held {
     text: String,
+    by: Author,
+    /// Its pictures and files, as shown under its words.
+    pictures: Vec<SentImage>,
+    files: Vec<StagedAttachment>,
     /// What goes to the engine: its "/" commands ran when it was held.
     wire: String,
-    /// `None` once it went out or was given up.
+    /// What goes along; the message box holds none of it. `None` once it went out or was given up.
     out: Option<Outgoing>,
     card: StandbyCard,
 }
@@ -255,6 +284,7 @@ impl Card {
             kind,
             failed,
             prompt,
+            by: Author::User,
             limit: false,
             files: Files::None,
             offer: None,
@@ -265,7 +295,7 @@ impl Card {
             auth: None,
             locals: Vec::new(),
             spent: false,
-            owed: false,
+            owed: Owed::Nothing,
             refreshing: false,
             inbox: Inbox::default(),
         }
@@ -557,18 +587,26 @@ enum Sent {
 }
 
 impl ChatArea {
-    /// Sends `prompt` again, only when nothing the user is doing would be overwritten and
-    /// nothing the turn carried would be left behind.
-    fn resend(&mut self, prompt: &str, files: Files, ctx: &AreaCtx<'_>, now: f64) -> Sent {
+    /// Sends the prompt of the card at entry `i` again, only when nothing the user is doing would be
+    /// overwritten and nothing the turn carried would be left behind.
+    fn resend(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) -> Sent {
+        let Some(card) = self.turns.get(&i).and_then(|v| v.card.as_ref()) else {
+            return Sent::Busy;
+        };
+        let (prompt, files, by) = (card.prompt.clone(), card.files, card.by);
         // A turn of pictures only has no words, and still has something to say.
-        if (prompt.is_empty() && files == Files::None) || self.busy() || self.composer.is_paused() {
+        if (prompt.is_empty() && files == Files::None)
+            || self.busy()
+            || self.composer.is_paused()
+            || self.waits_for_share(by)
+        {
             return Sent::Busy;
         }
         if self.composer.has_draft() {
             return Sent::Draft;
         }
         if files == Files::Had {
-            self.composer.set_text(prompt);
+            self.composer.set_text(prompt.clone());
             ctx.toast(
                 ToastOpts::new(
                     "Not sent again",
@@ -583,8 +621,49 @@ impl ChatArea {
             );
             return Sent::NeedsFiles;
         }
-        self.send(prompt.to_owned(), ctx, now);
+        self.send(prompt, ctx, now);
         Sent::Yes
+    }
+
+    /// The share is being stopped: a guest's prompt goes out only once that failed.
+    fn waits_for_share(&self, by: Author) -> bool {
+        self.guests_held && by == Author::Guest
+    }
+
+    /// The share ended: no guest's prompt goes out by itself any more. Whether one still would have.
+    pub(super) fn end_guests(&mut self) -> bool {
+        if self.last_author == Author::Guest {
+            self.last_author = Author::GuestGone;
+        }
+        let mut waited = false;
+        let cards = self.turns.values_mut().filter_map(|v| v.card.as_mut());
+        for card in cards.filter(|c| c.by == Author::Guest) {
+            if card.owed == Owed::Resend {
+                card.owed = Owed::Answer;
+                waited = true;
+            }
+            if let Kind::Standby(s) = &mut card.kind
+                && s.phase() == StandbyPhase::Waiting
+            {
+                s.stop();
+                waited = true;
+            }
+        }
+        for held in &mut self.cards.held {
+            if held.by == Author::Guest && held.out.take().is_some() {
+                held.card.stop();
+                waited = true;
+            }
+        }
+        // One that was refused and stands behind the user's draft stays there for Send now.
+        for q in &self.staged {
+            if self.guest_of(&guest_key(&q.text, &q.atts)).is_some()
+                && !self.from_before.iter().any(|b| Arc::ptr_eq(b, q))
+            {
+                self.from_before.push(Arc::clone(q));
+            }
+        }
+        waited
     }
 
     /// Stops every waiting stand-by card of `prompt`: it is going out, or waits, already.
@@ -610,7 +689,8 @@ impl ChatArea {
             .values()
             .filter_map(|v| v.card.as_ref())
             .any(|c| {
-                c.owed || matches!(&c.kind, Kind::Standby(s) if s.phase() == StandbyPhase::Waiting)
+                c.owed == Owed::Resend
+                    || matches!(&c.kind, Kind::Standby(s) if s.phase() == StandbyPhase::Waiting)
             });
         let held = held.then_some(AtRisk::Held);
         held.into_iter()
@@ -618,17 +698,20 @@ impl ChatArea {
             .collect()
     }
 
-    /// The user sends a prompt that is still held: the held one goes, so it is not sent twice,
-    /// and its pictures and files go with this send.
+    /// The user sends a prompt that is still held: the held one goes, so it is not sent twice, and
+    /// its pictures and files go with this send. With other pictures or files in the box, a held one
+    /// that has its own is another prompt and stays.
     pub(super) fn drop_held(&mut self, text: &str) {
-        while let Some(n) = self
-            .cards
-            .held
-            .iter()
-            .position(|h| h.out.is_some() && h.text == text)
-        {
+        let mut n = 0;
+        while let Some(held) = self.cards.held.get(n) {
+            let same = held.out.as_ref().filter(|_| held.text == text);
+            if same.is_none_or(|out| !is_bare(out) && self.composer.draft_atts() > 0) {
+                n += 1;
+                continue;
+            }
             if let Some(out) = self.cards.held.remove(n).out {
-                self.give_up_files(out);
+                self.composer.put_back_images(out.staged);
+                self.composer.tray_mut().restore(&out.files);
             }
         }
     }
@@ -663,14 +746,14 @@ impl ChatArea {
                 Some((p, n)) if *p == prompt => *n,
                 _ => 0,
             };
-            Kind::Standby(StandbyCard::new(
-                cause,
-                reason.clone(),
-                attempts,
-                now * 1000.0,
-            ))
+            let mut wait = StandbyCard::new(cause, reason.clone(), attempts, now * 1000.0);
+            if self.last_author == Author::GuestGone {
+                wait.stop();
+            }
+            Kind::Standby(wait)
         };
         let mut card = Card::new(kind, failed, prompt);
+        card.by = self.last_author;
         card.limit = *usage_limit;
         card.files = self.last_files;
         if matches!(card.kind, Kind::Silent) {
@@ -709,6 +792,7 @@ impl ChatArea {
                 ..Failed::default()
             };
             let mut card = Card::new(Kind::Provider(status), failed, prompt);
+            card.by = self.last_author;
             card.limit = *usage_limit;
             card.files = self.last_files;
             card.read(ctx);
@@ -728,6 +812,7 @@ impl ChatArea {
                 ..Failed::default()
             };
             let mut card = Card::new(Kind::Limit, failed, prompt);
+            card.by = self.last_author;
             card.limit = true;
             card.files = self.last_files;
             card.read(ctx);
@@ -785,7 +870,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
-                card.owed = true;
+                card.owed = Owed::Resend;
                 let body = json!({ "configId": "model", "value": value }).to_string();
                 let value = value.clone();
                 ask(
@@ -814,7 +899,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
-                card.owed = true;
+                card.owed = Owed::Resend;
                 let body = json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
                 ask(
                     &card.inbox,
@@ -824,42 +909,28 @@ impl ChatArea {
                 );
             }
             Press::SendNow => {
-                let prompt = card.prompt.clone();
-                let attempts = match &card.kind {
-                    Kind::Standby(s) => s.attempts,
-                    _ => return,
-                };
-                self.standby_resend(i, &prompt, attempts, ctx, now);
+                if matches!(card.kind, Kind::Standby(_)) {
+                    self.standby_resend(i, ctx, now);
+                }
             }
         }
     }
 
-    fn standby_resend(
-        &mut self,
-        i: usize,
-        prompt: &str,
-        attempts: u32,
-        ctx: &AreaCtx<'_>,
-        now: f64,
-    ) {
-        let files = self
-            .turns
-            .get(&i)
-            .and_then(|v| v.card.as_ref())
-            .map_or(Files::None, |c| c.files);
-        let sent = self.resend(prompt, files, ctx, now);
+    fn standby_resend(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        let sent = self.resend(i, ctx, now);
         if matches!(sent, Sent::Busy | Sent::Draft) {
             return;
         }
         let Some(Card {
             kind: Kind::Standby(s),
+            prompt,
             ..
         }) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut())
         else {
             return;
         };
         if sent == Sent::Yes {
-            self.cards.resent = Some((prompt.to_owned(), attempts + 1));
+            self.cards.resent = Some((prompt.clone(), s.attempts + 1));
             s.sent();
         } else {
             s.stop();
@@ -914,10 +985,10 @@ impl ChatArea {
                     }
                 }
                 Reply::Switched(d, value, seq) => {
-                    card.owed = false;
+                    let resend = std::mem::take(&mut card.owed) == Owed::Resend;
                     if d.is_some_and(|d| ModelConfig::from_json(&d).current == value) {
                         ctx.raise(ShellEvent::of(ModelsRefreshed));
-                        again = Some(seq);
+                        again = resend.then_some(seq);
                     } else {
                         card.spent = false;
                         ctx.toast(
@@ -931,13 +1002,13 @@ impl ChatArea {
                     }
                 }
                 Reply::Account(Some(_), seq) => {
-                    card.owed = false;
+                    let resend = std::mem::take(&mut card.owed) == Owed::Resend;
                     ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                     ctx.raise(ShellEvent::of(ModelsRefreshed));
-                    again = Some(seq);
+                    again = resend.then_some(seq);
                 }
                 Reply::Account(None, _) => {
-                    card.owed = false;
+                    card.owed = Owed::Nothing;
                     card.spent = false;
                     ctx.toast(
                         ToastOpts::new(
@@ -953,15 +1024,11 @@ impl ChatArea {
         card.ask_offer(ctx);
         card.name_account();
         let verdict = match &mut card.kind {
-            Kind::Standby(s) => s
-                .tick(&ctx.net(), OS, now * 1000.0)
-                .map(|e| (e, s.attempts)),
+            Kind::Standby(s) => s.tick(&ctx.net(), OS, now * 1000.0),
             _ => None,
         };
-        let prompt = card.prompt.clone();
-        let files = card.files;
         // A press answered late sends nothing once another turn ran.
-        if again == Some(self.seq) && self.resend(&prompt, files, ctx, now) == Sent::Draft {
+        if again == Some(self.seq) && self.resend(i, ctx, now) == Sent::Draft {
             ctx.toast(
                 ToastOpts::new(
                     "Switched",
@@ -971,10 +1038,8 @@ impl ChatArea {
             );
         }
         match verdict {
-            Some((StandbyEvent::Resend, attempts)) => {
-                self.standby_resend(i, &prompt, attempts, ctx, now);
-            }
-            Some((StandbyEvent::GiveUp, _)) => self.give_up(i, ctx),
+            Some(StandbyEvent::Resend) => self.standby_resend(i, ctx, now),
+            Some(StandbyEvent::GiveUp) => self.give_up(i, ctx),
             None => {}
         }
     }
@@ -1009,9 +1074,20 @@ impl ChatArea {
             return false;
         }
         let out = self.composer.take_outgoing();
+        // They leave the box with it: a newer draft has its own.
+        let ids: Vec<String> = out.files.iter().map(|f| f.id.clone()).collect();
+        self.composer.tray_mut().settle(&ids, true);
         self.stop_waiting_cards(text);
+        let by = match self.guest_of(&guest_key(text, &out.staged)) {
+            Some(_) => Author::Guest,
+            None => Author::User,
+        };
+        let pictures = out.staged.iter().map(|a| a.data_url.clone());
         self.cards.held.push(Held {
             text: text.to_owned(),
+            by,
+            pictures: pictures.map(SentImage::new).collect(),
+            files: out.files.clone(),
             wire: wire.to_owned(),
             out: Some(out),
             card: StandbyCard::new(FailureCause::Network, None, 0, now * 1000.0).offline_hold(),
@@ -1039,14 +1115,22 @@ impl ChatArea {
         if offline || self.busy() || self.composer.is_paused() {
             return;
         }
-        let Some(held) = self.cards.held.get_mut(n) else {
+        if self
+            .cards
+            .held
+            .get(n)
+            .is_none_or(|h| self.waits_for_share(h.by))
+        {
             return;
-        };
+        }
+        let held = &mut self.cards.held[n];
         let Some(out) = held.out.take() else {
             return;
         };
         let (text, wire) = (held.text.clone(), held.wire.clone());
         held.card.sent();
+        // On the bar until the engine took them, as with any send.
+        self.composer.tray_mut().restore_sending(&out.files);
         self.send_out(text, wire, out, None, ctx, now);
     }
 
@@ -1064,7 +1148,14 @@ impl ChatArea {
             ui.push_id(("chat-held", n), |ui| {
                 // As a sent prompt reads, with its card under it.
                 message(ui, Speaker::User, asker, |ui| {
-                    PROSE.label(ui, &h.text, l.txt);
+                    if !h.text.is_empty() {
+                        PROSE.label(ui, &h.text, l.txt);
+                    }
+                    sent_images_ui(ui, &mut h.pictures);
+                    if !h.files.is_empty() {
+                        ui.add_space(8.0);
+                        sent_files_ui(ui, &h.files, limits::RETENTION_DAYS);
+                    }
                 });
                 ui.add_space(THREAD_GAP);
                 message(ui, Speaker::Agent, "LucidAgent", |ui| {
@@ -1086,19 +1177,20 @@ impl ChatArea {
     pub(super) fn held_press(&mut self, press: HeldPress, ctx: &AreaCtx<'_>, now: f64) {
         match press {
             HeldPress::Send(n) => self.send_held(n, ctx, now),
-            // "Stopped waiting": the files and pictures are the user's again.
+            // "Stopped waiting": plain words stay in the thread. Pictures and files are the user's
+            // again, with the words they belong to, and only he sends them.
             HeldPress::Stop(n) => {
-                if let Some(out) = self.cards.held.get_mut(n).and_then(|h| h.out.take()) {
-                    self.give_up_files(out);
+                let Some(held) = self.cards.held.get_mut(n) else {
+                    return;
+                };
+                held.card.stop();
+                if let Some(out) = held.out.take().filter(|out| !is_bare(out)) {
+                    let text = self.cards.held.remove(n).text;
+                    let behind = self.put_back(next_turn(text, out.staged, out.files));
+                    self.from_before.extend(behind);
                 }
             }
         }
-    }
-
-    fn give_up_files(&mut self, out: Outgoing) {
-        let ids = out.files.into_iter().map(|f| f.id).collect();
-        self.composer.settler().settle(ids, false);
-        self.composer.put_back_images(out.staged);
     }
 
     /// The thread starts over: its cards go, and a prompt still held returns to the user rather
@@ -1107,23 +1199,15 @@ impl ChatArea {
         let mut cards = std::mem::take(&mut self.cards);
         // An account switch that was pressed still has to be heard of.
         for card in self.turns.values().filter_map(|v| v.card.as_ref()) {
-            if card.owed {
+            if card.owed != Owed::Nothing {
                 cards.left.push(Arc::clone(&card.inbox));
             }
         }
         self.cards.left = std::mem::take(&mut cards.left);
         for held in cards.held.into_iter().rev() {
-            let Some(out) = held.out else { continue };
-            // Asked before its pictures return: text and pictures stay together.
-            let newer = self.composer.has_draft();
-            self.give_up_files(out);
-            if held.card.phase() == StandbyPhase::Stopped {
-                continue;
-            }
-            if newer {
-                restage(&mut self.staged, 0, held.text);
-            } else {
-                self.composer.set_text(held.text);
+            // Without `out` it was stopped or sent.
+            if let Some(out) = held.out {
+                self.put_back(next_turn(held.text, out.staged, out.files));
             }
         }
     }
@@ -1144,6 +1228,11 @@ impl ChatArea {
             !answered
         });
     }
+}
+
+/// Whether a prompt is its words alone.
+fn is_bare(out: &Outgoing) -> bool {
+    out.staged.is_empty() && out.files.is_empty()
 }
 
 /// A press on a held prompt's card.

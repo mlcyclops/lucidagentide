@@ -320,6 +320,15 @@ pub struct SentImage {
     texture: Option<Option<TextureHandle>>,
 }
 
+impl SentImage {
+    pub(super) fn new(data_url: String) -> Self {
+        Self {
+            data_url,
+            texture: None,
+        }
+    }
+}
+
 impl std::fmt::Debug for SentImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The data URL is the whole picture: its size is enough.
@@ -442,10 +451,7 @@ impl Transcript {
             _ => None,
         });
         if let Some(images) = user {
-            images.extend(data_urls.into_iter().map(|data_url| SentImage {
-                data_url,
-                texture: None,
-            }));
+            images.extend(data_urls.into_iter().map(SentImage::new));
         }
     }
 
@@ -1191,7 +1197,7 @@ fn actions_ui(ui: &mut Ui, id: Id, row: Rect, taken: f32, markdown: &str) -> Opt
 }
 
 /// `.msg-imgs`: the images that went with a prompt, at most 260 px on a side.
-fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
+pub(super) fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
     const SIDE: f32 = 260.0;
     if images.is_empty() {
         return;
