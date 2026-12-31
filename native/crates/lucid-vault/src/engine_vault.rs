@@ -90,6 +90,7 @@ use crate::secret_fallback::resolve;
 pub use crate::vault_types::{Secret, VaultKey, VaultKind, VaultSource, is_env_name};
 
 mod key_store;
+use key_store::NOT_ANSWERED;
 mod lock;
 mod start_mark;
 
@@ -1037,7 +1038,8 @@ impl fmt::Debug for EngineVault {
 }
 
 impl EngineVault {
-    /// The vault in `dir` with this machine's key store and cryptography.
+    /// The vault in `dir` with this machine's key store and cryptography. A key store that does not answer within a
+    /// second is asked on in the background, and the vault is unreadable until it has.
     pub fn system(dir: &Path) -> EngineVault {
         EngineVault {
             dir: resolve(dir),
@@ -1100,6 +1102,7 @@ impl EngineVault {
         if let Some((read, at, seen)) = &self.cache().master {
             let ttl = Duration::from_secs(match read {
                 Err(MasterMiss::Absent) => 5,
+                Err(miss) if miss.is_silent() => 0,
                 _ => 30,
             });
             if read.is_ok() || (*seen == sig && at.elapsed() < ttl) {
@@ -1165,6 +1168,9 @@ impl EngineVault {
                     return Err(VaultError::Refused(
                         "the master key for this vault is missing".to_owned(),
                     ));
+                }
+                Err(miss) if miss.is_silent() => {
+                    return Err(VaultError::Refused(NOT_ANSWERED.to_owned()));
                 }
                 Err(miss) => {
                     return Err(VaultError::Refused(format!(
@@ -1448,6 +1454,12 @@ impl EngineVault {
                 ),
                 Err(e) => status(custody, VaultState::Unreadable, Some(e.to_string())),
             },
+            // It may have the key of this vault: nothing is kept in plain text meanwhile.
+            Err(miss) if miss.is_silent() => status(
+                custody,
+                VaultState::Unreadable,
+                Some(NOT_ANSWERED.to_owned()),
+            ),
             Err(miss) => status(
                 VaultCustody::PlaintextFile,
                 VaultState::Unavailable,
