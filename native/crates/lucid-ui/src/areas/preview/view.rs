@@ -89,6 +89,9 @@ pub(super) enum RowPress {
 const ROW_H: f32 = 35.0;
 /// At this width and below the row has no "+" and "-"; the "..." menu has them.
 pub(super) const TIGHT: f32 = 560.0;
+/// The room the header's bare buttons need, all of them, and what one of them takes of it.
+pub(super) const ALL_TOOLS: f32 = 312.0;
+pub(super) const TOOL_STEP: f32 = 38.0;
 
 /// The tab row (`.preview-tabrow`): tabs, the path field with its buttons, the zoom group and Pan.
 /// Returns the press, the zoom group's rect (the wheel zooms there without Ctrl) and pan mode.

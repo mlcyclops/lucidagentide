@@ -1087,6 +1087,8 @@ impl PreviewArea {
     fn menu_press(&mut self, press: MenuPress, wheel: bool, zoom: f64, ui: &Ui, ctx: &AreaCtx<'_>) {
         match press {
             MenuPress::Browse => self.browse(ctx),
+            MenuPress::Plugins => ctx.open(AreaId::SkillsPlugins),
+            MenuPress::Browser => self.open_outside(ctx),
             MenuPress::WheelZoom => self.wheel_mode(self.tab, !wheel),
             MenuPress::Zoom(step) => self.press(step, zoom),
             MenuPress::ToPhone => super::remote::phone::press(ui.ctx()),
@@ -1531,9 +1533,22 @@ impl Area for PreviewArea {
         let wheel = self.doc().wheel_zoom;
         let zoom = self.zoom();
         let tight_zoom = self.tight.then_some(zoom);
+        let doc = match self.tab {
+            Tab::Yours => &self.yours,
+            Tab::Agent => &self.agent,
+            Tab::AskLucid => &self.ask,
+        };
+        let local = doc::classify(&doc.path) == Target::Local;
+        // The least used go into the menu, so that no button lies on another or on the title.
+        let room = ui.available_width();
+        let moved = menu::Moved {
+            plugins: room < view::ALL_TOOLS,
+            browser: (self.desktop.is_some() && room < view::ALL_TOOLS - view::TOOL_STEP)
+                .then_some(local),
+        };
         let (menu, markup) = (&mut self.menu, &mut self.markup);
         let capturing = self.frames.busy();
-        let more = menu::show(ui, menu, markup, wheel, capturing, tight_zoom);
+        let more = menu::show(ui, menu, markup, wheel, capturing, tight_zoom, moved);
         let icon = |name, label, tip| Button {
             bare,
             ..Button::new(Glyph::Icon(name), label, tip)
@@ -1549,13 +1564,8 @@ impl Area for PreviewArea {
         let pick = pick_button(ui, self.pick.on(), bare, refocus);
         self.pick.drew_button(ui, pick.id);
         let pick = pick.clicked();
-        let doc = match self.tab {
-            Tab::Yours => &self.yours,
-            Tab::Agent => &self.agent,
-            Tab::AskLucid => &self.ask,
-        };
-        let local = doc::classify(&doc.path) == Target::Local;
         let outside = self.desktop.is_some()
+            && moved.browser.is_none()
             && ui
                 .add_enabled_ui(local, |ui| {
                     icon(
@@ -1575,13 +1585,14 @@ impl Area for PreviewArea {
         let reload = icon("refresh", "Reload", "Reload the preview")
             .show(ui)
             .clicked();
-        let plugins = icon(
-            "plugins",
-            "Plugins",
-            "Plugins|Premium LUCID apps and free integrations.",
-        )
-        .show(ui)
-        .clicked();
+        let plugins = !moved.plugins
+            && icon(
+                "plugins",
+                "Plugins",
+                "Plugins|Premium LUCID apps and free integrations.",
+            )
+            .show(ui)
+            .clicked();
         view::name(ui, &doc.name, ctx.palette());
         self.device = picked;
         if self.markup.tool != armed && self.markup.tool != Tool::Off {

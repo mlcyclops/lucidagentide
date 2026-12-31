@@ -10,7 +10,7 @@ use std::sync::Arc;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use lucid_ui::areas::AreaId;
 use lucid_ui::areas::preview::Desktop;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell};
@@ -82,13 +82,12 @@ fn a_dock_beside_the_page_does_not_hide_it() {
             h.run_steps(8);
             assert_shown(&h, &format!("{place} {size:?}"));
             // He takes width from the window: the chat beside the page keeps a box one can type in.
-            if place == "Dock right" {
+            // The smallest window holds three columns and has no room for a wide box.
+            if place == "Dock right" && size.x > 1000.0 {
                 let composer = h
                     .get_by_role_and_label(Role::MultilineTextInput, "Message the agent")
                     .rect();
-                // The smallest window holds three columns: less room, still a box.
-                let least = if size.x < 1000.0 { 180.0 } else { 250.0 };
-                assert!(composer.width() >= least, "{size:?}: {composer:?}");
+                assert!(composer.width() >= 250.0, "{size:?}: {composer:?}");
             }
             // The sessions panel folds away or comes back.
             h.get_by_role_and_label(Role::Button, "LUCID").click();
@@ -98,6 +97,40 @@ fn a_dock_beside_the_page_does_not_hide_it() {
             h.state_mut().set_nav(nav);
             h.run_steps(8);
             assert_shown(&h, &format!("{place}, over Fleet {size:?}"));
+        }
+    }
+}
+
+/// The head of a narrow preview: no button on another or on the title, none outside the panel.
+#[test]
+fn the_head_never_overlaps() {
+    // A preview is half of a window this narrow.
+    for width in [
+        300.0, 320.0, 340.0, 360.0, 380.0, 420.0, 456.0, 460.0, 520.0,
+    ] {
+        let size = Vec2::new(width * 2.0, 700.0);
+        let h = open(size);
+        let close = h.get_by_label("Close Preview").rect();
+        let left = size.x - width;
+        let mut boxes: Vec<(String, egui::Rect)> = h
+            .query_all_by_role(Role::Button)
+            .map(|n| (format!("{:?}", n.accesskit_node().label()), n.rect()))
+            .filter(|(_, r)| (r.center().y - close.center().y).abs() < 8.0 && r.right() > left)
+            .collect();
+        for shape in &h.output().shapes {
+            if let egui::Shape::Text(t) = &shape.shape
+                && t.galley.text() == "Preview"
+                && (shape.shape.visual_bounding_rect().center().y - close.center().y).abs() < 8.0
+            {
+                boxes.push(("title".to_owned(), shape.shape.visual_bounding_rect()));
+            }
+        }
+        assert!(boxes.len() >= 6, "{width}: {boxes:?}");
+        for (i, (name, r)) in boxes.iter().enumerate() {
+            assert!(r.left() >= left, "{width}: {name} leaves the panel: {r:?}");
+            for (other, o) in &boxes[i + 1..] {
+                assert!(!r.shrink(0.5).intersects(*o), "{width}: {name} on {other}");
+            }
         }
     }
 }

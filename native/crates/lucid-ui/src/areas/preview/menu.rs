@@ -41,6 +41,17 @@ pub(super) enum MenuPress {
     Capture,
     /// The zoom steps, where the panel is too narrow for their buttons.
     Zoom(Zoom),
+    /// Buttons the header has no room for.
+    Plugins,
+    Browser,
+}
+
+/// The header's buttons that are in the menu because the header is too narrow for them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Moved {
+    pub(super) plugins: bool,
+    /// "Browser", and whether it can be pressed.
+    pub(super) browser: Option<bool>,
 }
 
 /// The button and, while one of them is the open popup, its menu or the markup tools. `wheel` is
@@ -57,6 +68,7 @@ pub(super) fn show(
     wheel: bool,
     capturing: bool,
     zoom: Option<f64>,
+    moved: Moved,
 ) -> Option<MenuPress> {
     let mut open = *menu == Some(Menu::More);
     let armed = markup.tool != Tool::Off;
@@ -99,6 +111,17 @@ pub(super) fn show(
         }
         if tool::row(ui, icon("phone"), "Send to phone", "", false).clicked() {
             press = Some(MenuPress::ToPhone);
+        }
+        if let Some(local) = moved.browser {
+            let row = ui.add_enabled_ui(local, |ui| {
+                tool::row(ui, icon("link"), "Open in your browser", "", false)
+            });
+            if row.inner.clicked() {
+                press = Some(MenuPress::Browser);
+            }
+        }
+        if moved.plugins && tool::row(ui, icon("plugins"), "Plugins", "", false).clicked() {
+            press = Some(MenuPress::Plugins);
         }
         let state = if wheel { "on" } else { "off" };
         if tool::row(ui, icon("search"), "Wheel zoom", state, wheel).clicked() {
