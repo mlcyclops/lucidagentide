@@ -14,9 +14,19 @@ use lucid_ui::areas::remote::OpenShare;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Requests, ShellEvent,
 };
-use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::audit::{AuditReport, audit_harness, report_card};
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::ToastStack;
+
+/// [`audit_harness`], with the boxes of the notes that say why sharing is off.
+fn audit_noted(h: &Harness<'_, State>) -> AuditReport {
+    for n in h.query_all_by_label("Why sharing is off") {
+        let rect = n.rect();
+        // A group of its own: notes are not rows of one list.
+        report_card(&h.ctx, "share note", rect, &format!("{rect:?}"), None);
+    }
+    audit_harness(h)
+}
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
@@ -1019,7 +1029,7 @@ fn stills(row: &str, engine: fn() -> Fake, arrange: fn(&mut Harness<'static, Sta
         for (size, tag) in [(WIDE, "wide"), (NARROW, "narrow")] {
             let mut h = harness_at(engine(), theme_id, size);
             arrange(&mut h);
-            let report = audit_harness(&h);
+            let report = audit_noted(&h);
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
             // An open menu lies over the page by design: after the audit.
             if row == "COLLAB-117" {
@@ -1168,7 +1178,7 @@ fn the_guest_full_auto_switch_is_pressable_at_every_size() {
             h.run();
             let warning = "Anyone with that link can then run commands on this computer.";
             assert!(h.query_by_label(warning).is_some(), "{at}");
-            let report = audit_harness(&h);
+            let report = audit_noted(&h);
             assert!(report.is_clean(), "{at}: {report:?}");
             if let Ok(dir) = std::env::var("LUCID_SHOTS") {
                 let png = h.render().expect("render");
@@ -1231,7 +1241,7 @@ fn notes_on_top(h: &Harness<'static, State>, notes: &[&str], at: &str) {
             "{at}: {note}"
         );
     }
-    let report = audit_harness(h);
+    let report = audit_noted(h);
     assert!(report.is_clean(), "{at}: {report:?}");
 }
 

@@ -383,7 +383,13 @@ pub(super) fn select(
         .truncate()
         .show_ui(ui, |ui| {
             for c in choices {
-                ui.selectable_value(value, c.value.clone(), &c.label);
+                // egui closes the list on a pointer press only; a pick by the keyboard closes it too.
+                if ui
+                    .selectable_value(value, c.value.clone(), &c.label)
+                    .clicked()
+                {
+                    ui.close();
+                }
             }
         });
     ui.ctx()

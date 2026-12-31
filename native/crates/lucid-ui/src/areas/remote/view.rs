@@ -11,7 +11,6 @@ use egui::{
 };
 use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
 use lucid_relay_client::qr::encode_qr;
-use lucid_ui_kit::audit::report_card;
 use lucid_ui_kit::clip::report_clip;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, box_shadows, mix, paint_icon};
@@ -127,12 +126,17 @@ fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) -> Rect {
     rect
 }
 
+/// The accessible name of [`why_note`]'s box.
+const WHY_NOTE: &str = "Why sharing is off";
+
 /// A note that says why sharing is off: room around it, and a box the spacing audit sees.
 fn why_note(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.add_space(6.0);
     let rect = boxed_note(ui, "shield", add);
-    // A group of its own: notes are not rows of one list.
-    report_card(ui.ctx(), "share note", rect, &format!("{rect:?}"), None);
+    // Named, so that the spacing test finds its box.
+    let id = ui.scope_id().with(("why-note", ui.next_auto_id()));
+    ui.interact(rect, id, Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, WHY_NOTE));
     ui.add_space(6.0);
 }
 

@@ -1416,6 +1416,28 @@ fn sized(engine: &Fake, theme: &str, size: Vec2) -> Harness<'static, Shell> {
 fn point<S>(h: &mut Harness<'static, S>, role: Role, label: &str) {
     h.get_by_role_and_label(role, label).scroll_to_me();
     settle(h);
+    // What is still under a dialog's fold is brought to the middle with the wheel, as a user does; a
+    // control that does not move is in no scrolled list, or at its end.
+    for _ in 0..60 {
+        let window = h.ctx.content_rect();
+        let y = h.get_by_role_and_label(role, label).rect().center().y;
+        if (y - window.center().y).abs() < window.height() * 0.2 {
+            break;
+        }
+        h.hover_at(window.center());
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, if y > window.center().y { -60.0 } else { 60.0 }),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        // egui scrolls smoothly: read the place once it stands.
+        settle(h);
+        if (h.get_by_role_and_label(role, label).rect().center().y - y).abs() < 0.5 {
+            break;
+        }
+    }
     let at = h.get_by_role_and_label(role, label).rect().center();
     h.hover_at(at);
     h.drag_at(at);
@@ -1532,8 +1554,17 @@ fn the_dial_the_schedule_box_and_the_automations_switch_work_by_pointer_at_every
             settle(&mut h);
             shot(&mut h, &format!("goal-dial-{shade}-{}", size.x));
             choose(&mut h, "Schedule", "Daily at\u{2026}");
+            assert!(
+                h.query_by_label("Run once now").is_none(),
+                "{at}: the list closed with the pick"
+            );
             point(&mut h, Role::CheckBox, "Run it in full auto");
             shot(&mut h, &format!("goal-schedule-{shade}-{}", size.x));
+            let ticked = h
+                .get_by_role_and_label(Role::CheckBox, "Run it in full auto")
+                .accesskit_node()
+                .toggled();
+            assert_eq!(ticked, Some(egui::accesskit::Toggled::True), "{at}");
             clean(&h, &format!("{at} form"));
             point(&mut h, Role::Button, "Full auto");
             point(&mut h, Role::Button, "Accept risk and enable");
@@ -1663,4 +1694,21 @@ fn a_refused_schedule_full_auto_is_said() {
     choose(&mut h, "Schedule", "Daily at\u{2026}");
     press(&mut h, "Save automation");
     assert!(has(&h, "Full auto was not turned on for it"));
+}
+
+/// The kinds close when one is picked: the keyboard stays on Agent's segment.
+#[test]
+fn a_picked_kind_leaves_the_focus_on_agents_segment() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press_full_auto(&mut h);
+    assert!(focused(&h, Role::RadioButton, "Full auto"));
 }

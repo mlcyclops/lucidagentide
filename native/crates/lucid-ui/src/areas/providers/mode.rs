@@ -359,7 +359,10 @@ impl ModeSwitch {
     /// Draws the row, Agent's two kinds under it and the risk note over the window.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
-        self.refocus.run(ui);
+        // Not while a change is out: the switch is locked then and takes no focus.
+        if self.asked.is_none() {
+            self.refocus.run(ui);
+        }
         let mut pressed = None;
         let mut retry = false;
         // As high as the switch, so that the label stands beside its middle.
@@ -419,29 +422,8 @@ impl ModeSwitch {
                 }
             },
         );
-        let mut chosen = None;
-        if self.kinds
-            && let (None, Known::Is(on)) = (self.asked, self.known)
-        {
-            let top = ui.cursor().top();
-            // They push the row up under a resting pointer: a second click must not land on Full auto.
-            let rule = settling(ui.ctx(), egui::Id::unique("mode-kinds"), ());
-            chosen = rule
-                .answers(ui, |ui| self.kinds_ui(ui, on))
-                .map(|kind| (on, kind));
-            let h = ui.cursor().top() - top;
-            if (h - self.kinds_h).abs() > 0.5 {
-                self.kinds_h = h;
-                ui.ctx().request_repaint();
-            }
-        }
-        if let Some((on, kind)) = chosen {
-            self.kinds = false;
-            if kind == UiMode::Auto && !self.full.accepted {
-                self.note = self.agent_id.map(RiskNote::opened_by);
-            } else if kind != on {
-                pressed = Some(kind);
-            }
+        if let Some(kind) = self.pick_kind(ui) {
+            pressed = Some(kind);
         }
         if let Some(note) = &mut self.note {
             let answer = note.show(ui.ctx(), ctx);
@@ -460,6 +442,33 @@ impl ModeSwitch {
         if let Some(m) = pressed {
             self.ask(ctx, m);
         }
+    }
+
+    /// Draws Agent's two kinds while they are open; the mode to ask for.
+    fn pick_kind(&mut self, ui: &mut Ui) -> Option<UiMode> {
+        let (true, None, Known::Is(on)) = (self.kinds, self.asked, self.known) else {
+            return None;
+        };
+        let top = ui.cursor().top();
+        // They push the row up under a resting pointer: a second click must not land on Full auto.
+        let rule = settling(ui.ctx(), egui::Id::unique("mode-kinds"), ());
+        let chosen = rule.answers(ui, |ui| self.kinds_ui(ui, on));
+        let h = ui.cursor().top() - top;
+        if (h - self.kinds_h).abs() > 0.5 {
+            self.kinds_h = h;
+            ui.ctx().request_repaint();
+        }
+        let kind = chosen?;
+        self.kinds = false;
+        // The pressed kind is gone with the list: the focus goes back to what opened it.
+        if let Some(id) = self.agent_id {
+            self.refocus.later(ui.ctx(), id);
+        }
+        if kind == UiMode::Auto && !self.full.accepted {
+            self.note = self.agent_id.map(RiskNote::opened_by);
+            return None;
+        }
+        (kind != on).then_some(kind)
     }
 
     /// Agent's two kinds (`.mode-kinds`); the one that was pressed.
