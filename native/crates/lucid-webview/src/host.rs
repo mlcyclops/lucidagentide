@@ -579,6 +579,12 @@ mod native {
                 let (gate, served, allowed) =
                     (Rc::clone(&gate), Arc::clone(&served), allowed.clone());
                 let (asked, expected) = (ticket.clone(), ticket);
+                let held_to = allowed.clone();
+                let told = Say {
+                    views: self.views.clone(),
+                    wake: Arc::clone(&self.wake),
+                    id,
+                };
                 let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
                 let (is_ready, loaded) = (Rc::clone(&ready), Rc::clone(&gate));
                 WebViewBuilder::new()
@@ -591,7 +597,14 @@ mod native {
                     .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
                         serve(request.uri().path(), &allowed, &served, &asked)
                     })
-                    .with_navigation_handler(move |to| gate.navigate(&to) == NavDecision::Allow)
+                    .with_navigation_handler(move |to| {
+                        let ok = gate.navigate(&to) == NavDecision::Allow;
+                        if !ok && elsewhere(&to, &held_to) {
+                            told.views.push(id, Event::Message(refused()));
+                            (told.wake)();
+                        }
+                        ok
+                    })
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
                     .with_download_started_handler(|_, _| false)
                     .with_permission_handler(|_| PermissionResponse::Deny)
@@ -822,6 +835,20 @@ mod native {
         use std::hash::{BuildHasher as _, RandomState};
         let part = || RandomState::new().hash_one(std::time::Instant::now());
         format!("{:016x}{:016x}", part(), part())
+    }
+
+    /// A web address outside what the frame is held to (`frame_src`).
+    fn elsewhere(to: &str, held_to: &str) -> bool {
+        let origin = |s: &str| url::Url::parse(s).ok().map(|u| u.origin());
+        (to.starts_with("http://") || to.starts_with("https://")) && origin(to) != origin(held_to)
+    }
+
+    /// What the panel hears of an address that was not opened.
+    fn refused() -> message::LucidMessage {
+        message::LucidMessage {
+            kind: "host-refused".to_owned(),
+            fields: serde_json::Map::new(),
+        }
     }
 
     /// What the panel hears of a message that was dropped for its size.

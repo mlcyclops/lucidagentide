@@ -29,6 +29,7 @@ const WATCH_S: f64 = 5.0;
 /// Said to the user before the agent's server opens, and over an open one.
 const ASK: &str = "The agent wants to show a server on this computer. Its page can use the network: it can send and receive data like any web page.";
 const NETWORK: &str = "A server on this computer: its page can use the network.";
+const REFUSED: &str = "The page tried to open another address. That was not loaded.";
 const NAMES: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const LOCKED: &str = "CUI lockdown is on, and a local server's page can reach the network";
 const NO_LOCK_ANSWER: &str = "the lockdown settings could not be read";
@@ -329,6 +330,15 @@ pub(super) fn question(ui: &mut Ui, server: &Server, palette: &Palette) -> bool 
 pub(super) fn network_note(ui: &mut Ui, palette: &Palette) {
     strip(ui, palette, |ui, color| {
         ui.add(Label::new(RichText::new(NETWORK).size(12.0).color(color)).wrap());
+        false
+    });
+}
+
+/// Said when the view did not load an address the page or its server went to.
+pub(super) fn refused_note(ui: &mut Ui, palette: &Palette) {
+    strip(ui, palette, |ui, color| {
+        let text = RichText::new(REFUSED).size(12.0).color(color);
+        ui.add(Label::new(text).wrap());
         false
     });
 }

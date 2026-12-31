@@ -594,7 +594,20 @@ impl PreviewArea {
         self.field.clone_from(&doc.path);
     }
 
+    /// Every tab's page gives the keyboard back; a hidden one would take it again when the window
+    /// next comes to the front.
+    fn blur_pages(&self) {
+        for tab in [Tab::Yours, Tab::Agent, Tab::AskLucid] {
+            if let Some(page) = self.page_of(tab) {
+                page.view.blur();
+            }
+        }
+    }
+
     fn switch(&mut self, tab: Tab) {
+        if tab != self.tab {
+            self.blur_pages();
+        }
         if self.pick.tab().is_some_and(|picked| picked != tab) {
             self.stop_pick();
         }
@@ -841,6 +854,11 @@ impl PreviewArea {
             Signal::Shot(For::Pick, png) => self.pick.shot(ui, png),
             Signal::TooLarge => self.frames.too_large(tab, ctx),
             Signal::Copied(text) => ui.ctx().copy_text(text),
+            Signal::Refused => {
+                if let Some(page) = self.doc_of(tab).page() {
+                    page.refused = true;
+                }
+            }
             Signal::Answer(id, result) => {
                 // A capture's reply can be tens of megabytes: it is handed on, not copied.
                 let captured = id.starts_with("cap-");
@@ -1287,10 +1305,8 @@ impl PreviewArea {
             self.pan = Pan::Off;
         }
         // A press that reaches the window is outside the page: the keyboard comes back from it.
-        if ui.input(|i| i.pointer.any_pressed())
-            && let Some(page) = self.page_of(self.tab)
-        {
-            page.view.blur();
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.blur_pages();
         }
         self.pages(ui, ctx);
         let own = self.engine_port;
@@ -1439,6 +1455,10 @@ impl Area for PreviewArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        // What the user let the agent open counts for one conversation.
+        if matches!(event, ShellEvent::SessionOpened { .. }) {
+            self.allowed.clear();
+        }
         if matches!(event, ShellEvent::SessionReset) {
             self.drop_agent();
         } else if let Some(offer) = event.get::<Offer>() {
@@ -1598,6 +1618,9 @@ impl Area for PreviewArea {
             self.allowed.insert(origin);
             self.doc_mut().shown = Shown::Waiting(None);
             ui.ctx().request_repaint();
+        }
+        if self.page_of(self.tab).is_some_and(|page| page.refused) {
+            local::refused_note(ui, ctx.palette());
         }
         self.frames.ui(ui, self.tab, ctx.palette());
         self.pick.ui(ui, &path, ctx.palette(), ctx);

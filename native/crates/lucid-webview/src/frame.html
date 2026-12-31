@@ -91,6 +91,10 @@ html,body{margin:0;height:100%;overflow:hidden}
     if(d.__lucid==='pick-select'){ if(picking){ picking=false; say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); } return; }
     say(d);
   });
+  // Our frame is held to one address: a redirect or a link to another one ends here.
+  document.addEventListener('securitypolicyviolation',function(e){
+    if(e.effectiveDirective==='frame-src') say({__lucid:'host-refused'});
+  });
   window.addEventListener('wheel',wheel,{passive:false,capture:true});
   window.addEventListener('keydown',function(e){
     if(e.key==='Escape') say({__lucid:'host-escape'});

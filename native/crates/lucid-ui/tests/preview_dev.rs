@@ -293,6 +293,23 @@ fn the_agents_local_server_waits_for_the_users_press() {
     click(&mut h, "Agent");
     assert_eq!(loads(&commands(&h)), [], "a new conversation");
     assert!(has(&h, "Open http://127.0.0.1:8000"));
+
+    // Opening another conversation that already exists forgets too.
+    click(&mut h, "Open http://127.0.0.1:8000");
+    h.run_steps(5);
+    commands(&h);
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
+    s.area.on_event(
+        &ShellEvent::SessionOpened {
+            id: "older".to_owned(),
+        },
+        &ctx,
+    );
+    agent(&mut h, "http://127.0.0.1:8000/again");
+    h.run_steps(5);
+    assert_eq!(loads(&commands(&h)), [], "another conversation");
+    assert!(has(&h, "Open http://127.0.0.1:8000"));
 }
 
 #[test]
@@ -799,4 +816,31 @@ fn the_question_fits_and_the_pointer_reaches_open() {
             save(&mut h, "network-note");
         }
     }
+}
+
+/// A page hidden by a tab switch gives the keyboard back too.
+#[test]
+fn a_press_takes_the_keyboard_back_from_hidden_pages_too() {
+    let mut h = dev("lucid-dark", WIDE);
+    let yours = served(&mut h);
+    agent(&mut h, "/tmp/wide.html");
+    h.run_steps(5);
+    click(&mut h, "Agent");
+    commands(&h);
+    click(&mut h, "Mute the preview");
+    let sent = commands(&h);
+    assert!(sent.contains(&Command::Blur(yours)), "{sent:?}");
+}
+
+#[test]
+fn a_refused_address_is_said_in_one_line() {
+    let mut h = dev("lucid-dark", WIDE);
+    open(&mut h, "http://localhost:5173");
+    h.run_steps(5);
+    let id = loads(&commands(&h))[0].0;
+    says(&mut h, id, &json!({"__lucid": "host-refused"}));
+    assert!(has(&h, "tried to open another address"));
+    click(&mut h, "Reload");
+    h.run_steps(5);
+    assert!(!has(&h, "tried to open another address"), "a new load");
 }

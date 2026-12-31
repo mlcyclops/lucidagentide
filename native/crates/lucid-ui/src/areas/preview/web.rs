@@ -205,6 +205,8 @@ pub(super) enum Signal {
     PickToggle,
     /// The page sent a message larger than the view takes.
     TooLarge,
+    /// An address other than the one the panel loaded was not opened.
+    Refused,
     /// The text the view copied, which only the window can put on the clipboard for itself.
     Copied(String),
 }
@@ -218,6 +220,8 @@ pub(super) struct WebPage {
     pan: bool,
     /// The page said it has loaded; what is posted before that is lost.
     pub(super) loaded: bool,
+    /// It went somewhere else and was held.
+    pub(super) refused: bool,
     /// The sound setting the view was told.
     muted: Option<bool>,
     shots: VecDeque<For>,
@@ -239,6 +243,7 @@ impl WebPage {
             grows: 0,
             pan: false,
             loaded: false,
+            refused: false,
             muted: None,
             shots: VecDeque::new(),
             notice: None,
@@ -317,6 +322,7 @@ impl WebPage {
             "host-escape" => Some(Signal::Escape),
             "host-pick" => Some(Signal::PickToggle),
             "host-too-large" => Some(Signal::TooLarge),
+            "host-refused" => Some(Signal::Refused),
             "copied" => Some(Signal::Copied(m.fields.get("text")?.as_str()?.to_owned())),
             "pick-exit" => Some(Signal::PickExit),
             "pick-select" => {
