@@ -7326,3 +7326,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - shipped (fix/ux-web): Preview stays painted after being hidden and lays out a page loaded after it was closed, Escape in the video player, zoom in the "..." menu when narrow, a note for a link beside the page, no white slab around a picture, staged Fleet prompt named at close, notification row, side columns fold at large text zoom, code buttons and headings uncovered.
 - stubbed: nothing. Escape does not close Preview, as in the old window (which closes it only over Visualize, not ported).
 - next: owner review of fix/ux-web on a real desktop.
+- shipped (feat/updater): the Rust app updates itself: new crate `lucid-updater` (https feed of GitHub or a mirror, resumable download checked by size and sha512, Authenticode publisher check, NSIS and AppImage install), the loop in `lucid-app` (4 h and after sleep, Later, agents held or stopped, way back after a bad version), `docs/parity/updates.md`.
+- stubbed: macOS, MSI, deb, rpm and folder installs are told how to update and install nothing; no macOS Help menu item; no differential download; CPU load is not read for the estimate. No real release was installed: the feed tests run against a local server.
+- next: a real upgrade on Windows and an AppImage from a published or mirrored release of two versions.

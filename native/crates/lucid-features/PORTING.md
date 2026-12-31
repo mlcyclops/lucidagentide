@@ -26,6 +26,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
 | `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
+| `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `9ec6726ba8` |
 | `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
 | `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |

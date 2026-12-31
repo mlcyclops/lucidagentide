@@ -1,0 +1,176 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! One GET over HTTPS, redirects followed by hand so that each hop is checked against the feed's hosts.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use http_body_util::{BodyExt as _, Empty};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{ACCEPT, LOCATION, RANGE, USER_AGENT};
+use hyper::{Request, Response, Uri};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::connect::proxy::Tunnel;
+use hyper_util::client::proxy::matcher::Matcher;
+use hyper_util::rt::TokioExecutor;
+use rustls_platform_verifier::BuilderVerifierExt as _;
+use url::Url;
+
+use crate::{Error, Source};
+
+/// How long a server may stay silent: at the connect, before its answer, and between two parts of a body.
+pub(crate) const SILENCE: Duration = Duration::from_secs(60);
+const HOPS: usize = 10;
+
+pub(crate) struct Net {
+    tls: rustls::ClientConfig,
+    /// The system's and the environment's proxy (`HTTPS_PROXY`, the Windows and macOS settings).
+    proxies: Matcher,
+}
+
+impl std::fmt::Debug for Net {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Net").finish_non_exhaustive()
+    }
+}
+
+impl Net {
+    pub(crate) fn new() -> Result<Self, Error> {
+        let client = |e: rustls::Error| Error::Client(e.to_string());
+        #[expect(
+            deprecated,
+            reason = "rustls wants aws-lc for its post-quantum key exchange; that needs a C tool chain, and ring is built already"
+        )]
+        let ring = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(ring)
+            .with_safe_default_protocol_versions()
+            .map_err(client)?
+            .with_platform_verifier()
+            .map_err(client)?
+            .with_no_client_auth();
+        Ok(Self {
+            tls,
+            proxies: Matcher::from_system(),
+        })
+    }
+
+    /// The answer to a GET of `url` from byte `from`, after its redirects: a 2xx or a 416.
+    pub(crate) async fn get(
+        &self,
+        source: &Source,
+        mut url: Url,
+        from: u64,
+    ) -> Result<(Url, Response<Incoming>), Error> {
+        for _ in 0..HOPS {
+            if !source.allows(&url) {
+                return Err(Error::Refused(
+                    url.host_str()
+                        .unwrap_or("an address without a host")
+                        .to_owned(),
+                ));
+            }
+            let answer = tokio::time::timeout(SILENCE, self.send(&url, from))
+                .await
+                .map_err(|_| Error::Offline("it did not answer".to_owned()))??;
+            let status = answer.status();
+            if status.is_redirection() {
+                url = answer
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|l| l.to_str().ok())
+                    .and_then(|l| url.join(l).ok())
+                    .ok_or(Error::Status(status.as_u16()))?;
+                continue;
+            }
+            if status.is_success() || status == hyper::StatusCode::RANGE_NOT_SATISFIABLE {
+                return Ok((url, answer));
+            }
+            return Err(Error::Status(status.as_u16()));
+        }
+        Err(Error::Offline("it redirects without end".to_owned()))
+    }
+
+    async fn send(&self, url: &Url, from: u64) -> Result<Response<Incoming>, Error> {
+        let uri: Uri = url
+            .as_str()
+            .parse()
+            .map_err(|_| Error::Feed("an address in it is not one".to_owned()))?;
+        let mut request = Request::get(uri.clone())
+            .header(USER_AGENT, "LUCID-updater")
+            .header(ACCEPT, "*/*");
+        if from > 0 {
+            request = request.header(RANGE, format!("bytes={from}-"));
+        }
+        let mut http = HttpConnector::new();
+        http.enforce_http(false);
+        http.set_connect_timeout(Some(SILENCE));
+        // Plain http is only ever a mirror on this computer, which no proxy is asked for.
+        let proxy = (url.scheme() == "https")
+            .then(|| self.proxies.intercept(&uri))
+            .flatten();
+        let https = || {
+            HttpsConnectorBuilder::new()
+                .with_tls_config(self.tls.clone())
+                .https_or_http()
+                .enable_http1()
+        };
+        match proxy {
+            Some(proxy) => {
+                let mut tunnel = Tunnel::new(proxy.uri().clone(), http);
+                if let Some(auth) = proxy.basic_auth() {
+                    tunnel = tunnel.with_auth(auth.clone());
+                }
+                let connector: HttpsConnector<_> = https().wrap_connector(tunnel);
+                request_over(connector, request).await
+            }
+            None => request_over(https().wrap_connector(http), request).await,
+        }
+    }
+}
+
+async fn request_over<C>(
+    connector: C,
+    request: hyper::http::request::Builder,
+) -> Result<Response<Incoming>, Error>
+where
+    C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
+{
+    let request = request
+        .body(Empty::<Bytes>::new())
+        .map_err(|e| Error::Feed(e.to_string()))?;
+    Client::builder(TokioExecutor::new())
+        .build(connector)
+        .request(request)
+        .await
+        .map_err(|e| Error::Offline(deepest(&e)))
+}
+
+/// The innermost reason: the outer ones only say "client error".
+fn deepest(e: &dyn std::error::Error) -> String {
+    let mut e = e;
+    while let Some(inner) = e.source() {
+        e = inner;
+    }
+    e.to_string()
+}
+
+/// The next part of `body`, or `None` at its end.
+pub(crate) async fn next(body: &mut Incoming) -> Result<Option<Bytes>, Error> {
+    loop {
+        let frame = tokio::time::timeout(SILENCE, body.frame())
+            .await
+            .map_err(|_| Error::Offline("the transfer stalled".to_owned()))?;
+        match frame {
+            None => return Ok(None),
+            Some(Err(e)) => return Err(Error::Offline(deepest(&e))),
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    return Ok(Some(data));
+                }
+            }
+        }
+    }
+}

@@ -31,6 +31,7 @@ mod prefs;
 mod screens;
 mod session_end;
 mod software_gl;
+mod update;
 mod web;
 
 use std::cell::Cell;
@@ -53,7 +54,6 @@ use lucid_ui::areas::{
 };
 use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
-use lucid_updater as _;
 use lucid_webview::agent::AgentWindow;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -175,14 +175,23 @@ fn relaunch_app(ctx: &egui::Context, relaunch: &RelaunchCell) -> Option<Relaunch
     }
 }
 
-/// What follows the window: free the instance lock, stop the engine, then start the relaunch. A
-/// relaunch that starts earlier finds the lock held, takes itself for a second launch and quits.
-fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
+/// What follows the window: free the instance lock, stop the engine, then install the update the
+/// person chose or start the relaunch. A new process that starts earlier finds the lock held, takes
+/// itself for a second launch and quits.
+fn after_window<L, E>(
+    instance: L,
+    engine: E,
+    install: Option<update::Installing>,
+    relaunch: &RelaunchCell,
+) {
     // The lock first, so that a launch by hand while the engine stops becomes the new primary
     // instead of handing its argv to this exiting process.
     drop(instance);
     drop(engine);
-    if let Some(mut cmd) = lock(relaunch).take()
+    if let Some(install) = install {
+        // The installed version starts itself.
+        install.run();
+    } else if let Some(mut cmd) = lock(relaunch).take()
         && let Err(e) = cmd.spawn()
     {
         // The window is gone by now, so stderr is all that is left to say it on.
@@ -222,6 +231,12 @@ struct App {
     quit_asked: Arc<AtomicBool>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
+    /// The update loop; `None` in a build or install that checks nothing.
+    updater: Option<update::Handle>,
+    /// The install the person chose, run when the window is gone.
+    installing: update::Pending,
+    /// What the failure screen adds when the version that fails was just installed.
+    way_back: Option<String>,
 }
 
 impl App {
@@ -258,6 +273,9 @@ impl App {
                     *lock(&self.old) = run.take_old();
                     self.port = Some(run.port());
                     drop(run);
+                    if self.updater.is_some() {
+                        self.shell.allow_update_checks();
+                    }
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -271,6 +289,8 @@ impl App {
     fn heed(&mut self, ctx: &egui::Context) {
         // The end of the session is not asked about.
         if self.session_over.load(Ordering::SeqCst) {
+            // Nothing installs on a way out that nobody chose it for.
+            drop(update::take(&self.installing));
             self.shell.allow_close();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx.request_repaint();
@@ -281,7 +301,41 @@ impl App {
             ctx.request_repaint();
         }
         self.shell.set_working_agents(self.watch.working());
+        self.hear_updater(ctx);
         self.shell.logic(ctx);
+    }
+
+    /// Passes what the update loop says to the shell, and what was pressed to the loop.
+    fn hear_updater(&mut self, ctx: &egui::Context) {
+        let Some(updater) = &self.updater else {
+            return;
+        };
+        while let Some(told) = updater.told() {
+            match told {
+                update::Told::Card(card) => self.shell.set_update_state(card),
+                update::Told::Notice(text) => self.shell.update_notice(&text),
+                update::Told::Warn(title, text) => self.shell.show_notice(&title, &text),
+                update::Told::Open(url) => {
+                    // The address is the feed's own; a refusal opens nothing.
+                    let _ = opener::open_external_http(&url, &opener::SystemOpener);
+                }
+                update::Told::Install(install) => {
+                    *lock(&self.installing) = Some(install);
+                    // Closing asks about unsent text and a running answer, like any close.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            ctx.request_repaint();
+        }
+        if self.shell.take_stayed() && update::take(&self.installing).is_some() {
+            updater.stayed();
+        }
+        if let Some(index) = self.shell.take_update_choice() {
+            updater.choice(index);
+        }
+        if self.shell.take_update_check() {
+            updater.check();
+        }
     }
 
     /// The shell, with what the watch beside the window has for it.
@@ -364,7 +418,9 @@ impl App {
                     &[FailureChoice::Quit]
                 };
                 let choice = egui::CentralPanel::default()
-                    .show(ui, |ui| screens::failure(ui, &why, offered))
+                    .show(ui, |ui| {
+                        screens::failure(ui, &why, self.way_back.as_deref(), offered)
+                    })
                     .inner;
                 match (choice, &self.wire) {
                     (Some(FailureChoice::Retry), Some(w)) => {
@@ -383,6 +439,9 @@ impl App {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
                 self.draw_shell(ui);
+                if let (Some(updater), Some(w)) = (&self.updater, &self.wire) {
+                    updater.engine_up(&w.engine);
+                }
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
@@ -634,7 +693,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
         {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+            println!("{}", update::running_version());
         }
         return Ok(());
     }
@@ -673,6 +732,16 @@ fn main() -> eframe::Result {
         (Arc::clone(&old), without)
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
+    let way_back = launch.as_ref().ok().and_then(update::way_back);
+    let updater = launch.as_ref().ok().and_then(|l| {
+        let woken = Arc::clone(&ctx_cell);
+        update::Handle::start(l, move || {
+            if let Some(c) = woken.get() {
+                c.request_repaint();
+            }
+        })
+    });
+    let installing = update::Pending::default();
     let ending = Ending::default();
     let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
@@ -717,6 +786,9 @@ fn main() -> eframe::Result {
         session_over,
         quit_asked: Arc::default(),
         restarting: None,
+        updater,
+        installing: Arc::clone(&installing),
+        way_back,
     };
     let r = show(app, ctx_cell, offers_old, &system_end, seat);
     let second = std::env::current_exe().ok().and_then(|exe| {
@@ -727,7 +799,7 @@ fn main() -> eframe::Result {
     if let Some(cmd) = second {
         *lock(&relaunch) = Some(cmd);
     }
-    after_window(instance, end, &relaunch);
+    after_window(instance, end, update::take(&installing), &relaunch);
     #[cfg(windows)]
     if let Err(e) = &r {
         software_gl::no_window(&e.to_string());
@@ -832,6 +904,7 @@ mod tests {
         after_window(
             Held(marker.clone()),
             Held(marker.clone()),
+            None,
             // The window may still hold its side when the event loop returns.
             &Arc::clone(&relaunch),
         );
@@ -923,6 +996,9 @@ mod tests {
             session_over: Arc::default(),
             quit_asked: Arc::default(),
             restarting: None,
+            updater: None,
+            installing: update::Pending::default(),
+            way_back: None,
         }
     }
 

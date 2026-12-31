@@ -26,6 +26,7 @@ pub mod session_metrics;
 pub mod settings_vault;
 mod state_file;
 pub mod turn_progress;
+pub mod update_lanes;
 pub mod vault_destinations;
 pub mod vault_env;
 pub mod vault_env_import;

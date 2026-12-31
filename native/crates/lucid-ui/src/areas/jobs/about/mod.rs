@@ -42,11 +42,14 @@ pub fn rail_about_button(ui: &mut Ui, ctx: &AreaCtx<'_>, card: &UpdateCard) -> R
 /// Shows an updater notice ("You have the latest version") as the "Updates" info toast
 /// (IPC `lucid:updateNotice`, `initUpdateCard`).
 pub fn update_notice_toast(ctx: &AreaCtx<'_>, text: &str) {
-    ctx.toast(
-        ToastOpts::new("Updates", text)
-            .tone(ToastTone::Info)
-            .timeout(6000.0),
-    );
+    ctx.toast(update_notice(text));
+}
+
+/// The toast of [`update_notice_toast`], for the shell between frames.
+pub(crate) fn update_notice(text: &str) -> ToastOpts {
+    ToastOpts::new("Updates", text)
+        .tone(ToastTone::Info)
+        .timeout(6000.0)
 }
 
 /// An open What's new popup.
