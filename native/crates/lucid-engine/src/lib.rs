@@ -26,6 +26,7 @@
 //!   its start.
 
 pub mod bundled;
+pub mod chat;
 pub mod compare;
 pub mod engine;
 #[cfg(all(test, unix))]

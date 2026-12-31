@@ -1,0 +1,729 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! One start of the main agent: `start()` of `desktop/acp_backend.ts` up to the process. Settings, keys, the policy and
+//! the workspace are read again for every start.
+//!
+//! What omp's own SDK has to say (the skills of a workspace) and what another group still owns (the addresses of the
+//! extensions, the accounts) comes from the TypeScript engine, in one call ([`InternalCalls::prepare_agent`]). When it
+//! does not answer, nothing starts.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lucid_base::repo_root::RepoResolution;
+use lucid_cli::data_root::discovery_files;
+use lucid_cli::egress::AuditFile;
+use lucid_cli::policy::MASTER_APPENDED_POLICY;
+use lucid_cli::repo::launcher_bun;
+use lucid_cli::run::trusted_folders;
+use lucid_cli::sandbox::daemon::Daemons;
+use lucid_cli::sandbox::folders::install_folders;
+use lucid_cli::sandbox::{
+    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
+    live_resolution, proxy_child_env, require_isolation, sandbox_disclosure, wrap_for_profile,
+};
+use lucid_cli::start_folder::start_root;
+use lucid_features::vault_env::{EnvSettings, VaultEnv};
+use lucid_features::vault_env_import::{EnvFiles, MATERIALIZED_FILE};
+use lucid_models::acp::ContainedSpawn;
+use lucid_models::local_providers::{LocalProviderDef, provider_env_var};
+use lucid_models::model_roles::{HeavyRoleInput, heavy_role_model, write_model_roles_overlay};
+use lucid_models::omp_start::{
+    Base, Carries, Checked, ConfigOverlays, Environment, Isolation, Launch, Models, Permitted,
+    Ready, Redact, Sandbox, Session, find_omp,
+};
+use lucid_models::result_window::{
+    chat_model_context_window, parse_result_window_setting, resolve_result_window,
+    write_result_window_overlay,
+};
+use lucid_models::short_answers::{Lockdown, Managed, ManagedConfig, ModelFacts, ModelRule};
+use lucid_policy::egress_proxy::{Bind, audit_sink, ensure_egress_proxy};
+use lucid_policy::judgment_policy::write_judgment_overlay;
+use lucid_policy::lockdown_route::EnclaveProviderRef;
+use lucid_policy::managed_config::{PolicySources, load_policy};
+use lucid_settings::change::Object;
+use lucid_vault::engine_vault::EngineVault;
+use lucid_vault::env_name_policy::may_hold_global_env;
+use lucid_vault::meetings_hub::{
+    HubRequest, HubResponse, HubTransport, HubTransportError, MeetingHub,
+};
+use lucid_vault::secret_fallback::HostEnv;
+use lucid_vault::vault_store::VaultStore;
+use serde_json::Value;
+use tokio::runtime::Handle;
+
+use crate::engine::TOKENS;
+use crate::internal::{InternalCalls, PreparedAgent};
+use crate::log::log;
+use crate::settings::{Answer, Asked, SettingsGroup};
+use crate::workspace::Workspace;
+
+/// Variables of this program that LUCID's extensions read. Every other `LUCID_` name stays here.
+const HANDED_ON: [&str; 8] = [
+    "LUCID_DATA_ROOT",
+    "LUCID_RESOURCES",
+    "LUCID_MANAGED_CONFIG",
+    "LUCID_FIPS_REQUIRED",
+    "LUCID_AGENTS_FILE",
+    "LUCID_KSYNC_IDENTITY",
+    "LUCID_KSYNC_JOURNAL",
+    "LUCID_SCANNER_BESIDE",
+];
+/// The settings that go to the `AskSage` extension as variables (`envFor` of `desktop/settings_store.ts`).
+const ASKSAGE: [(&str, &str); 4] = [
+    ("asksageBaseUrl", "ASKSAGE_BASE_URL"),
+    ("asksageDatasets", "ASKSAGE_DATASETS"),
+    ("asksageQueryModel", "ASKSAGE_QUERY_MODEL"),
+    ("asksagePersona", "ASKSAGE_PERSONA"),
+];
+
+/// What the starts are made from.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "built field by field by the program and its tests"
+)]
+pub struct Config {
+    /// The user's home folder.
+    pub home: PathBuf,
+    /// Where LUCID's files are.
+    pub repo: RepoResolution,
+    /// The environment the TypeScript engine gets, with the credentials of its start line.
+    pub env: HashMap<String, String>,
+    /// The current workspace.
+    pub workspace: Workspace,
+    /// Where the organization's policy may come from.
+    pub policy: PolicySources,
+    /// The port the app and the agents know.
+    pub public_port: u16,
+}
+
+/// Without the environment, which holds secrets.
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("home", &self.home)
+            .field("repo", &self.repo.root)
+            .finish_non_exhaustive()
+    }
+}
+
+/// No meeting hub is asked for a start.
+struct NoHub;
+
+impl HubTransport for NoHub {
+    fn send(&self, _: &HubRequest) -> Result<HubResponse, HubTransportError> {
+        Err(HubTransportError)
+    }
+}
+
+/// Makes the starts of the main agent.
+pub struct Launcher {
+    config: Config,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+    runtime: Handle,
+    /// `<data root>/engine-chat`: the folder of the starts and the settings files written for them.
+    folder: PathBuf,
+    providers: Arc<VaultEnv>,
+    secrets: EnvFiles,
+}
+
+impl fmt::Debug for Launcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Launcher")
+            .field("config", &self.config)
+            .field("folder", &self.folder)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Everything read for one start.
+struct Now {
+    values: Object,
+    providers: Vec<LocalProviderDef>,
+    workspace: PathBuf,
+    /// The last chat model, empty when unknown.
+    model: String,
+}
+
+impl Launcher {
+    /// Reads nothing yet. `runtime` serves the proxy of the sandbox and the calls to the TypeScript engine; a start is
+    /// made on a thread outside of it.
+    pub fn new(
+        mut config: Config,
+        vault: EngineVault,
+        settings: Arc<SettingsGroup>,
+        calls: InternalCalls,
+        runtime: Handle,
+    ) -> Self {
+        for token in TOKENS {
+            config
+                .env
+                .retain(|name, _| !name.eq_ignore_ascii_case(token));
+        }
+        let root = start_root(&config.env, &config.home.to_string_lossy(), host_platform());
+        let folder = Path::new(&root).join("engine-chat");
+        let store = Arc::new(VaultStore::new(vault));
+        let host = HostEnv {
+            env: config.env.clone(),
+            ..HostEnv::current()
+        };
+        let read = Arc::clone(&settings);
+        let providers = Arc::new(VaultEnv::new(
+            Arc::clone(&store),
+            Arc::new(MeetingHub::new(Arc::new(NoHub), host.clone(), "")),
+            host.clone(),
+            // Not omp's own file, which the owner of the settings writes: only the keys are of use here.
+            folder.join("models.yml"),
+            move || {
+                let mut out = EnvSettings::default();
+                match values(&read) {
+                    Ok(values) => out.local_providers = local_providers(&values),
+                    Err(e) => log(format_args!("chat: {e}")),
+                }
+                out
+            },
+        ));
+        let secrets = EnvFiles::new(
+            store,
+            Arc::clone(&providers),
+            host,
+            None,
+            Path::new(&root).join(MATERIALIZED_FILE),
+        );
+        Self {
+            config,
+            settings,
+            calls,
+            runtime,
+            folder,
+            providers,
+            secrets,
+        }
+    }
+
+    /// The workspace of now. Blocks.
+    ///
+    /// # Errors
+    /// The settings cannot be read.
+    pub fn workspace(&self) -> Result<PathBuf, String> {
+        self.config
+            .workspace
+            .current()
+            .map_err(|e| format!("the settings cannot be read: {e}"))
+    }
+
+    /// A start in its sandbox. Blocks: not to be called on a thread of the runtime.
+    ///
+    /// # Errors
+    /// Why nothing may start, for the person.
+    pub fn launch(&self) -> Result<Ready, String> {
+        if cfg!(windows) {
+            // `lucid_cli::sandbox` wraps nothing there yet, and the TypeScript engine's starts are contained.
+            return Err("this engine cannot contain the agent on Windows yet".to_owned());
+        }
+        let now = self.now()?;
+        let home = self.config.home.to_string_lossy();
+        let workspace = text(&now.workspace)?;
+        let resolution = live_resolution(&home, &workspace);
+        let prepared = self
+            .runtime
+            .block_on(self.calls.prepare_agent(&now.workspace))
+            .map_err(|e| format!("the agent could not be prepared: {e}"))?;
+        let launch = self.describe(&now, prepared, &resolution)?;
+        let checked = launch.check().map_err(|e| e.to_string())?;
+        let sandbox = if isolates(&resolution) {
+            let wrapped = self.wrap(&launch, &checked, &workspace, &resolution)?;
+            Sandbox::Wrapped {
+                start: wrapped,
+                carries: Carries::Arguments,
+            }
+        } else {
+            let disclosure = sandbox_disclosure(host_platform());
+            log(format_args!("chat: {disclosure}"));
+            Sandbox::Unavailable {
+                reason: resolution.err().unwrap_or(disclosure),
+                isolation: if require_isolation() {
+                    Isolation::Required
+                } else {
+                    Isolation::NotRequired
+                },
+            }
+        };
+        checked.contain(sandbox).map_err(|e| e.to_string())
+    }
+
+    fn now(&self) -> Result<Now, String> {
+        let values = values(&self.settings)?;
+        let model = values.get("lastModel").and_then(Value::as_str);
+        Ok(Now {
+            providers: local_providers(&values),
+            workspace: self.workspace()?,
+            model: model.unwrap_or_default().to_owned(),
+            values,
+        })
+    }
+
+    /// The `data` of a settings route, as the window gets it.
+    fn view(&self, path: &str) -> Result<Value, String> {
+        let asked = Asked {
+            method: "GET",
+            path,
+            vault_nonce: None,
+            vault_auth: None,
+            body: b"",
+        };
+        let route = SettingsGroup::route("GET", path).ok_or("no such setting")?;
+        let Answer::Json(body) = self.settings.answer(route, &asked) else {
+            return Err(format!("{path} cannot be read"));
+        };
+        let mut body: Value =
+            serde_json::from_slice(&body).map_err(|e| format!("{path} cannot be read: {e}"))?;
+        if body["ok"] != true {
+            return Err(format!("{path} cannot be read"));
+        }
+        Ok(body["data"].take())
+    }
+
+    /// The start, before it is checked.
+    fn describe(
+        &self,
+        now: &Now,
+        prepared: PreparedAgent,
+        resolution: &BackendResolution,
+    ) -> Result<Launch, String> {
+        let (rule, offered) = self.model_rule(now)?;
+        let judgment = self.view("/api/judgment")?;
+        let who = self.view("/api/settings")?["attribution"].take();
+        let bans: Vec<String> = array(&judgment["bans"])
+            .filter_map(|ban| Some(ban["label"].as_str()?.to_owned()))
+            .collect();
+        let overlays = self.overlays(now, &rule, &judgment, prepared.skills)?;
+        let keys = self.keys(now);
+        let secrets: BTreeMap<String, String> = self
+            .secrets
+            .workspace_secrets(&now.workspace)
+            .into_iter()
+            .map(|(name, value)| (name, value.expose().to_owned()))
+            .collect();
+        let settings = ASKSAGE.map(|(_, name)| name);
+        let hidden: Vec<String> = keys
+            .keys()
+            .filter(|name| !settings.contains(&name.as_str()))
+            .chain(secrets.keys())
+            .cloned()
+            .collect();
+        let base = Base {
+            bun: launcher_bun(&self.config.env, &self.config.repo.root)
+                .map_err(|e| e.to_string())?,
+            own_folder: self.folder.join("starts"),
+            repo: self.config.repo.clone(),
+            environment: Environment {
+                user: self.user(now, resolution),
+                only: None,
+                keys,
+                lucid: self.lucid(now, prepared.env),
+            },
+        };
+        let model = if rule.restricts() && !offered.contains(&now.model) {
+            offered.first().cloned().unwrap_or_default()
+        } else {
+            now.model.clone()
+        };
+        let identity = |key: &str| who[key].as_str().unwrap_or_default().to_owned();
+        Ok(Launch {
+            omp: self.omp(&base)?,
+            base,
+            session: Session::Chat {
+                instructions: MASTER_APPENDED_POLICY.to_owned(),
+                code_graph: is_on(&now.values, "codeGraphAgent"),
+                secrets,
+            },
+            models: models(&rule, offered, &now.providers)?,
+            overlays,
+            workspace: text(&now.workspace)?,
+            model,
+            identity: identity("identity"),
+            identity_source: identity("source"),
+            judge_local_providers: now
+                .providers
+                .iter()
+                .map(|p| p.omp_provider.clone())
+                .collect(),
+            judge_bans: bans,
+            redact: if hidden.is_empty() {
+                Redact::Nothing {
+                    reason: "no stored key and no secret of the workspace is handed over".into(),
+                }
+            } else {
+                Redact::Names(hidden)
+            },
+            windows_hide: true,
+            max_cost_cents: None,
+        })
+    }
+
+    /// `LUCID_OMP_ONLY` and no other when it is set, else the first one LUCID was tested with.
+    fn omp(&self, base: &Base) -> Result<String, String> {
+        let var = |name: &str| {
+            let value = self.config.env.get(name).map(|v| v.trim());
+            value.filter(|v| !v.is_empty())
+        };
+        if let Some(only) = var("LUCID_OMP_ONLY") {
+            return Ok(only.to_owned());
+        }
+        let found = find_omp(var("LUCID_OMP_BIN"), base).map_err(|e| e.to_string())?;
+        for why in &found.refused {
+            log(format_args!("chat: an omp is not used: {why}"));
+        }
+        Ok(found.resolution.bin)
+    }
+
+    /// The rule for the chat's model, and the models it permits of those omp offered last.
+    fn model_rule(&self, now: &Now) -> Result<(ModelRule, Vec<String>), String> {
+        let loaded = load_policy(&self.config.policy);
+        let managed = loaded
+            .policy
+            .config()
+            .map(|config| {
+                // All the rule is made of; the loader has read the rest.
+                let mut about = Object::new();
+                for key in ["asksageOnly", "models"] {
+                    if let Some(value) = config.get(&[key]) {
+                        about.insert(key.to_owned(), value.into());
+                    }
+                }
+                ManagedConfig::read(&Value::Object(about))
+            })
+            .transpose()?;
+        let enclaves: Vec<_> = now
+            .providers
+            .iter()
+            .map(|p| EnclaveProviderRef {
+                omp_provider: p.omp_provider.clone(),
+                enabled: p.enabled,
+                enclave: p.enclave,
+                base_url: Some(p.base_url.clone()),
+            })
+            .collect();
+        let offered = self.offered(now);
+        let rule = ModelRule::new(ModelFacts {
+            managed: managed
+                .as_ref()
+                .map_or(Managed::NotManaged, Managed::Config),
+            lockdown: if is_on(&now.values, "asksageOnly") {
+                Lockdown::On
+            } else {
+                Lockdown::Off
+            },
+            local_providers: &enclaves,
+            offered: &offered,
+            current: None,
+        });
+        let permitted = rule.permitted();
+        Ok((rule, permitted))
+    }
+
+    /// The models omp offered when it ran last (`omp-catalog.json`), then those of the user's own model servers.
+    // ponytail: with a managed list and before omp ran once, only the user's own servers are known. Ask omp for its
+    // list here when this program writes the catalog.
+    fn offered(&self, now: &Now) -> Vec<String> {
+        let root = self.config.env.get("LUCID_DATA_ROOT");
+        let file = root.map(|root| Path::new(root).join("omp-catalog.json"));
+        let read = file.and_then(|file| std::fs::read(file).ok());
+        let catalog: Value = read
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        if catalog["v"] == 1 {
+            let model = array(&catalog["configOptions"]).find(|option| option["id"] == "model");
+            for option in model.into_iter().flat_map(|m| array(&m["options"])) {
+                // An option, or a group of them.
+                let inner = array(&option["options"]).chain([option]);
+                out.extend(inner.filter_map(|o| Some(o["value"].as_str()?.to_owned())));
+            }
+        }
+        for p in now.providers.iter().filter(|p| p.enabled) {
+            for m in &p.models {
+                let id = format!("{}/{}", p.omp_provider, m.id);
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes the settings files of this start, as `ompConfigs()` does.
+    fn overlays(
+        &self,
+        now: &Now,
+        rule: &ModelRule,
+        judgment: &Value,
+        skills: PathBuf,
+    ) -> Result<ConfigOverlays, String> {
+        let folder = self.folder.join("settings");
+        let failed = |e: std::io::Error| {
+            format!("the agent's settings files cannot be written, so it does not start: {e}")
+        };
+        std::fs::create_dir_all(&folder).map_err(failed)?;
+        let files = ConfigOverlays {
+            judgment: folder.join("lucid-judgment.yml"),
+            model_roles: folder.join("lucid-model-roles.yml"),
+            result_window: folder.join("lucid-result-window.yml"),
+            per_call_model: folder.join("lucid-per-call-model.yml"),
+            skills,
+        };
+        let chain: Vec<String> = array(&judgment["chain"])
+            .filter_map(|judge| Some(judge.as_str()?.to_owned()))
+            .collect();
+        write_judgment_overlay(&files.judgment, &chain).map_err(failed)?;
+        let heavy = heavy_role_model(&HeavyRoleInput {
+            chat_model: &now.model,
+            // With a managed list every role has the chat's model.
+            locked: rule.restricts(),
+            allowed: &|_| true,
+        });
+        write_model_roles_overlay(&files.model_roles, heavy).map_err(failed)?;
+        let setting = now.values.get("resultWindow").unwrap_or(&Value::Null);
+        let window = resolve_result_window(
+            parse_result_window_setting(setting),
+            chat_model_context_window(&now.model, &now.providers),
+        );
+        write_result_window_overlay(&files.result_window, window.as_ref()).map_err(failed)?;
+        let per_call = self.view("/api/per-call-model")?;
+        let per_call = per_call["effective"].as_str().unwrap_or("off");
+        let text = format!(
+            "# Written by LUCID at every omp spawn (P-MODEL.11). Do not edit: Settings > Subagents owns this value.\n\
+             task:\n  perCallModel: {per_call}\n"
+        );
+        std::fs::write(&files.per_call_model, text).map_err(failed)?;
+        Ok(files)
+    }
+
+    /// The stored keys and the `AskSage` settings (`envFor()`), and the keys of the user's own model servers.
+    fn keys(&self, now: &Now) -> BTreeMap<String, String> {
+        let stored = now.values.get("keys").and_then(Value::as_object);
+        let mut out: BTreeMap<String, String> = stored
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, key)| Some((name, key.as_str()?)))
+            .filter(|(name, key)| !key.is_empty() && may_hold_global_env(name))
+            .map(|(name, key)| (name.clone(), key.to_owned()))
+            .collect();
+        for (key, name) in ASKSAGE {
+            let value = match now.values.get(key) {
+                Some(Value::String(one)) => one.clone(),
+                Some(Value::Array(all)) => {
+                    let all: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+                    all.join(",")
+                }
+                // A persona is stored as its number.
+                Some(Value::Number(one)) => one.to_string(),
+                _ => continue,
+            };
+            if !value.is_empty() {
+                out.insert(name.to_owned(), value);
+            }
+        }
+        if let Some(problem) = self.providers.refresh().problem {
+            log(format_args!("chat: the vault cannot be read: {problem}"));
+        }
+        for name in own_servers(&now.providers) {
+            if let Some(key) = self
+                .providers
+                .get(&name)
+                .filter(|_| may_hold_global_env(&name))
+            {
+                out.insert(name, key);
+            }
+        }
+        out
+    }
+
+    /// The user's variables, but for those that something else decides: the key of a model server, which may have moved
+    /// since, and in a sandbox the way to the network and omp's daemon.
+    fn user(&self, now: &Now, resolution: &BackendResolution) -> BTreeMap<String, String> {
+        let mut out: BTreeMap<_, _> = self.config.env.clone().into_iter().collect();
+        for name in own_servers(&now.providers) {
+            out.remove(&name);
+        }
+        if isolates(resolution) {
+            let set = proxy_child_env("");
+            let set = set.iter().map(|(name, _)| name.as_str());
+            for name in set.chain(["OMP_DAEMON_DIR", "OMP_DAEMON_TCP"]) {
+                out.remove(name);
+            }
+        }
+        out
+    }
+
+    /// The variables of LUCID's extensions.
+    fn lucid(&self, now: &Now, prepared: BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut out = prepared;
+        for name in HANDED_ON {
+            if let Some(value) = self.config.env.get(name).filter(|v| !v.is_empty()) {
+                out.insert(name.to_owned(), value.clone());
+            }
+        }
+        let port = self.config.public_port;
+        out.insert("LUCID_DEV_URL".into(), format!("http://127.0.0.1:{port}"));
+        out.insert("LUCID_INTERJECT_TARGET".into(), "master".into());
+        if is_on(&now.values, "developerMode") {
+            out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
+        }
+        out
+    }
+
+    /// The start inside the sandbox of `resolution`, as `lucid` in a terminal makes it.
+    fn wrap(
+        &self,
+        launch: &Launch,
+        checked: &Checked,
+        workspace: &str,
+        resolution: &BackendResolution,
+    ) -> Result<ContainedSpawn, String> {
+        let (env, home) = (&self.config.env, text(&self.config.home)?);
+        let spawn = checked.spawn();
+        let proxy = self.proxy(&home);
+        if proxy.is_none() {
+            log(format_args!("chat: {}", lucid_cli::egress::NETWORK_OFF));
+        }
+        let var = |name: &str| {
+            let set = spawn.env.iter().find(|(known, _)| known == name);
+            set.map(|(_, value)| value.as_str())
+        };
+        let programs: Vec<&str> = [launch.omp.as_str(), launch.base.bun.as_str()]
+            .into_iter()
+            .chain(var("SCANNER_PYTHON"))
+            .collect();
+        let mut read_only = trusted_folders(&programs, var("LUCID_SCANNER_DIR"), &home, workspace);
+        // What this start was told: the agent may write in the home folder, but not there.
+        read_only.push(text(&self.folder)?);
+        let daemons = Daemons::find(env, &home);
+        let backend = resolution.as_ref().map_err(Clone::clone)?;
+        let daemon_dir = backend.backend.cover().and_then(|by| daemons.prepare(by));
+        let ctx = SandboxCtx {
+            workspace: workspace.to_owned(),
+            start_folder: Some(text(&spawn.cwd)?),
+            proxy,
+            install_roots: install_folders(
+                &self.config.repo.root,
+                Some(&launch.base.bun),
+                None,
+                env,
+                &home,
+            ),
+            read_only,
+            hidden: discovery_files(env, &home)
+                .iter()
+                .map(|file| text(file))
+                .collect::<Result<_, _>>()?,
+            engine_files: None,
+            daemons,
+            daemon_dir,
+            home,
+        };
+        let argv: Vec<String> = std::iter::once(&spawn.cmd)
+            .chain(&spawn.args)
+            .cloned()
+            .collect();
+        match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, resolution) {
+            SandboxDecision::Spawn { plan, .. } => Ok(ContainedSpawn {
+                cmd: plan.cmd,
+                args: plan.args,
+                env: plan.env,
+                release: None,
+            }),
+            SandboxDecision::Refuse { reason } => Err(reason),
+            _ => Err("the sandbox gave an answer that is not known here".to_owned()),
+        }
+    }
+
+    /// The proxy of this process, for every contained agent of it.
+    fn proxy(&self, home: &str) -> Option<SandboxProxy> {
+        let file = AuditFile::live(&self.config.env, home);
+        let bind = Bind {
+            dns_port: 53,
+            ..Bind::default()
+        };
+        let started = ensure_egress_proxy(Some(audit_sink(move |a| file.write(a))), bind);
+        let at = self.runtime.block_on(started)?;
+        Some(SandboxProxy {
+            resolv_conf_path: at
+                .resolv_conf_to_bind()
+                .map(|file| file.to_string_lossy().into_owned()),
+            http_proxy_url: at.http_proxy_url,
+        })
+    }
+}
+
+/// Whether this machine has a sandbox to start the agent in.
+fn isolates(resolution: &BackendResolution) -> bool {
+    resolution.as_ref().is_ok_and(|r| r.backend.isolates())
+}
+
+/// The settings with their secrets.
+fn values(settings: &SettingsGroup) -> Result<Object, String> {
+    let mut out = None;
+    // It writes nothing when nothing is changed.
+    settings
+        .change(|values| out = Some(values.clone()))
+        .map_err(|e| format!("the settings cannot be read: {e}"))?;
+    out.ok_or_else(|| "the settings cannot be read".to_owned())
+}
+
+fn local_providers(values: &Object) -> Vec<LocalProviderDef> {
+    let listed = values.get("localProviders").and_then(Value::as_array);
+    let listed = listed.into_iter().flatten();
+    listed.filter_map(LocalProviderDef::from_json).collect()
+}
+
+/// The variables that hold the keys of the user's own model servers.
+fn own_servers(providers: &[LocalProviderDef]) -> impl Iterator<Item = String> + '_ {
+    providers
+        .iter()
+        .map(|p| provider_env_var(&p.omp_provider, &p.id))
+}
+
+/// Who decides about models: with a lock or a list of the organization nobody but them.
+fn models(
+    rule: &ModelRule,
+    permitted: Vec<String>,
+    providers: &[LocalProviderDef],
+) -> Result<Models, String> {
+    if !rule.restricts() {
+        return Ok(Models::Free);
+    }
+    if permitted.is_empty() {
+        return Err(
+            "none of the models known here is permitted by the lockdown or your organization's policy"
+                .to_owned(),
+        );
+    }
+    let addresses = providers.iter().filter(|p| p.enabled);
+    Ok(Models::Managed(Permitted {
+        models: permitted,
+        addresses: addresses
+            .map(|p| (p.omp_provider.clone(), p.base_url.clone()))
+            .collect(),
+        roles: BTreeMap::new(),
+    }))
+}
+
+fn is_on(values: &Object, key: &str) -> bool {
+    values.get(key) == Some(&Value::Bool(true))
+}
+
+fn array(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn text(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} is not a name LUCID can hand on", path.display()))
+}

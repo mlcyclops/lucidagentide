@@ -190,7 +190,7 @@ pub enum Isolate {
 /// session. One that is not absolute, that is not there, or that is the home folder or holds it, is left out.
 /// "Inside" and "holds" are by the system's own path parts, not `path_covered`, which takes `\` for `/`: a
 /// mount added here shows a folder, and on Linux and macOS `/home/u\x` is a neighbour of `/home/u`.
-fn trusted_folders(
+pub fn trusted_folders(
     programs: &[&str],
     sidecar: Option<&str>,
     home: &str,

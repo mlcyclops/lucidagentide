@@ -450,3 +450,19 @@ What differs on purpose:
 Several `lucid-engine-rs` on one folder each compare a change with the file and replace it whole. Two changes in the same
 few milliseconds can still lose the earlier one, as between two TypeScript engines. A lock for the write in the data folder
 would end that.
+
+## The chat
+
+Not switched over yet: no route of this program leads to `src/chat/`, and the owner table gives the chat to the
+TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `22caf229af05eced4416ac1b3d46d4dac8daef6d`.
+
+`src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
+itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
+prepares it (`/internal/agent/prepare`): the skills of the workspace as omp's own SDK finds them, and the addresses for
+the extensions. On purpose different:
+
+- The settings files for omp are written to `engine-chat` in the start folder's root, so the two engines never write
+  the same one.
+- A sandbox that is required and missing refuses the start. TypeScript starts and refuses the shell commands.
+- A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
+- On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet.
