@@ -43,12 +43,12 @@ const SEEN_MAX: usize = 600;
 #[derive(Debug, Default)]
 pub(super) struct Lists {
     /// The session they are of.
-    session: String,
+    pub(super) session: String,
     /// `configOptions`.
     pub(super) options: Value,
     modes: Value,
     /// omp's own mode.
-    mode: String,
+    pub(super) mode: String,
     commands: Value,
     /// The model omp is asked to change to and has not said yet.
     pub(super) next: Option<String>,

@@ -471,7 +471,7 @@ Good to know:
 
 ## The chat
 
-Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `dda5376c97f50a1c851c1f5890ccb5dd6063b450`.
+Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `d916bf3fee894db9cd07153083dfeefa38129aa9`.
 
 `src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
 itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
@@ -498,7 +498,13 @@ Which model a new session starts on depends on the connected accounts, so TypeSc
 `chat` to this program, `src/chat/stream.rs` is `ndjsonStream` of `desktop/chat_stream.ts`. What a message is for the
 model, the window and a running turn (`askOfChat` in `desktop/dev.ts`) is asked of the TypeScript engine
 (`/internal/chat/ask`). `bun tests/real_chat.ts` sends the same requests to both owners before the real engine and
-compares every answer. `main.rs` refuses every approval until the rules are here.
+compares every answer, every card with each answer it offers, what is kept of an answer, and the audit.
+
+`src/chat/approve.rs` says what the agent may do: `Rules` of `lucid-session` over the user's files, the settings and the
+policy, read at every question, and the audit through `/internal/security/event`. Full auto is off while words of a guest
+are in the turn and the user said so (`guestSpoke`). A call omp does not ask about reaches the TypeScript engine, which
+holds the agent's token; it comes here as a `decide` among the events of the turn, and `/internal/chat/answer` takes the
+answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
 
 On purpose different:
 
@@ -516,4 +522,13 @@ On purpose different:
 - How long earlier turns took is read from the end of `lucid-latency.jsonl` when the chat begins. A call that says
   nothing is judged by its silence alone: whether its process works (`call_pulse.ts`) is not looked at yet.
 - The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
-- On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet.
+- On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet. For the same reason no folder is
+  granted for good yet (`can_grant_folders`): the agent hears no, and nobody is asked.
+- The card of a tool without a card of its own names that tool and lists every argument. TypeScript names omp's kind of
+  tool. No card offers what omp would keep by itself ("Always allow"), so every call comes back to the rules. A card for
+  a command that asks every time has no `program`.
+- "Allow for the rest of this turn" covers what starts the same programs and reaches no further. In TypeScript the
+  answer to a command of several parts covers every later command of the turn.
+- A tool that omp asks about because of a folder the user set to ask every time asks. TypeScript lets it run by its mode.
+- The policy is read at every question, TypeScript reads it when it starts.
+- Goals and their dial stay in the TypeScript engine, so no call is decided by one here.

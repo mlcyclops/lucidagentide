@@ -8,7 +8,7 @@
 //! extensions, the accounts) comes from the TypeScript engine, in one call ([`InternalCalls::prepare_agent`]). When it
 //! does not answer, nothing starts.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,9 +44,9 @@ use lucid_models::short_answers::{Lockdown, Managed, ManagedConfig, ModelFacts, 
 use lucid_policy::egress_proxy::{Bind, audit_sink, ensure_egress_proxy};
 use lucid_policy::incident_store::engine_data_root;
 use lucid_policy::judgment_policy::write_judgment_overlay;
-use lucid_policy::lockdown_route::EnclaveProviderRef;
+use lucid_policy::lockdown_route::{EnclaveProviderRef, enclave_host_set};
 use lucid_policy::managed_config::{
-    DangerKind, PolicySources, danger_mode_allowed, load_policy, managed_asksage_only,
+    DangerKind, LoadedPolicy, PolicySources, danger_mode_allowed, load_policy, managed_asksage_only,
 };
 use lucid_settings::change::Object;
 use lucid_vault::engine_vault::EngineVault;
@@ -413,6 +413,24 @@ impl Launcher {
         self.settings.change(edit).map_err(|e| e.to_string())
     }
 
+    /// The organization's policy, read now.
+    pub(super) fn policy(&self) -> LoadedPolicy {
+        load_policy(&self.config.policy)
+    }
+
+    /// While the chat is kept to the locked routes, and `session` is not marked for the public web (`sessionMode`): the
+    /// hosts that count as inside.
+    pub(super) fn inside(&self, session: &str) -> Result<Option<BTreeSet<String>>, String> {
+        let values = self.values()?;
+        let mode = values.get("sessionModes").map(|modes| &modes[session]);
+        if !self.locked(&values) || mode.is_some_and(|mode| mode == "search") {
+            return Ok(None);
+        }
+        let managed = managed_asksage_only(self.policy().policy.config());
+        let enclaves = enclaves(&local_providers(&values));
+        Ok(Some(enclave_host_set(Some(&enclaves), managed)))
+    }
+
     /// Whether the user or the organization keeps the chat to the locked routes (`asksageLocked`).
     pub(super) fn locked(&self, values: &Object) -> bool {
         let loaded = load_policy(&self.config.policy);
@@ -474,15 +492,7 @@ impl Launcher {
                 ManagedConfig::read(&Value::Object(about))
             })
             .transpose()?;
-        let enclaves: Vec<_> = providers
-            .iter()
-            .map(|p| EnclaveProviderRef {
-                omp_provider: p.omp_provider.clone(),
-                enabled: p.enabled,
-                enclave: p.enclave,
-                base_url: Some(p.base_url.clone()),
-            })
-            .collect();
+        let enclaves = enclaves(providers);
         Ok(ModelRule::new(ModelFacts {
             managed: managed
                 .as_ref()
@@ -741,6 +751,18 @@ fn local_providers(values: &Object) -> Vec<LocalProviderDef> {
     let listed = values.get("localProviders").and_then(Value::as_array);
     let listed = listed.into_iter().flatten();
     listed.filter_map(LocalProviderDef::from_json).collect()
+}
+
+fn enclaves(providers: &[LocalProviderDef]) -> Vec<EnclaveProviderRef> {
+    providers
+        .iter()
+        .map(|p| EnclaveProviderRef {
+            omp_provider: p.omp_provider.clone(),
+            enabled: p.enabled,
+            enclave: p.enclave,
+            base_url: Some(p.base_url.clone()),
+        })
+        .collect()
 }
 
 /// The variables that hold the keys of the user's own model servers.

@@ -12,6 +12,7 @@ use lucid_base::health_watch::HealthAction;
 use serde_json::Value;
 
 use super::{ChatEvent, Inner, PENDING_SHOWN, Turn, locked};
+use crate::agent_turn::Turns;
 use crate::session_steps::{StepEventLike, note_step_event};
 use crate::turn_pending::{PendingView, pending_snapshot};
 
@@ -30,6 +31,13 @@ impl Say {
     /// unless it says that something waits. False: no turn runs.
     pub fn event(&self, event: Value) -> bool {
         self.0.upgrade().is_some_and(|chat| chat.app_event(event))
+    }
+
+    /// The turn that runs in omp, for a call omp does not ask about itself ([`Turns::decide`]). None when none runs.
+    pub fn in_omp(&self) -> Option<Turns> {
+        let turn = locked(&self.0.upgrade()?.state).turn.clone()?;
+        let omp = locked(&turn.in_omp).clone()?;
+        Some(omp.turns)
     }
 
     /// The agent still writes the arguments of a call. False: no turn runs.

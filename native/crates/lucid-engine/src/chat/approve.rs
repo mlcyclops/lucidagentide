@@ -1,0 +1,369 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! What the agent of the main chat may do: `permitByMode()`, `askExec()`, `askEgress()`, `webRead()`, `approveCall()`
+//! and `guestSpoke()` of `desktop/acp_backend.ts`.
+//!
+//! The rules are those of `lucid_session::agent_turn::Rules`, read from the user's files, the settings and the
+//! organization's policy at every question. The agent asks the TypeScript engine about the calls omp does not ask about,
+//! with a token of that engine; it hands them on among the events of the turn and gets the answer back.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use lucid_base::build_flavor::OmpMode;
+use lucid_policy::egress_policy::{EgressChoice, load_egress, record_egress_at};
+use lucid_policy::exec_policy::{ExecStore, clamp_exec, load_exec, update_exec};
+use lucid_policy::gate_audit::gate_deny_reason;
+use lucid_policy::managed_config::{DangerKind, ManagedConfig, danger_mode_allowed};
+use lucid_policy::network_whitelist::{WhitelistContext, load_whitelist};
+use lucid_session::agent_turn::{
+    Decided, Decision, Network, Policy, Rules, Site, Turns, WebRule, WebTarget,
+};
+use lucid_session::turn_life::Ask;
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio::task::AbortHandle;
+
+use super::beside::{locked, text};
+use super::config::Chosen;
+use super::host::Host;
+use crate::internal::{CallAnswer, GateDecision, GateKind};
+use crate::log::log;
+
+/// What the agent reads when a call it was asked about may not run.
+const NOT_ANSWERED: &str = "the turn ended before anybody answered";
+
+/// The names of `Command::reach` (`RiskTier`).
+const TIERS: [&str; 5] = ["T0", "T1", "T2", "T3", "T4"];
+
+/// What the calls are decided with that omp does not ask about, and whose words the turn holds.
+#[derive(Default)]
+pub(super) struct Approvals {
+    /// Somebody else than the user speaks in this turn, and full auto is not for them.
+    guest: AtomicBool,
+    /// The calls that wait, by the id the TypeScript engine gave them.
+    waiting: std::sync::Mutex<HashMap<String, AbortHandle>>,
+    /// Addresses a person allowed in this turn.
+    opened: std::sync::Mutex<HashSet<String>>,
+    /// One question about an address at a time.
+    one: tokio::sync::Mutex<()>,
+}
+
+impl Approvals {
+    pub(super) fn turn_began(&self) {
+        locked(&self.opened).clear();
+    }
+}
+
+fn file(host: &Host, name: &str) -> PathBuf {
+    host.launcher.home().join(".omp").join(name)
+}
+
+impl Policy for Host {
+    fn confined(&self, session: &str) -> Option<BTreeSet<String>> {
+        self.launcher.inside(session).unwrap_or_else(|e| {
+            log(format_args!("chat: no public site is opened: {e}"));
+            Some(BTreeSet::new())
+        })
+    }
+
+    /// The window of a turn may be gone for a while; its questions wait for it as long as they wait for a person.
+    fn person(&self, _: &str) -> bool {
+        true
+    }
+
+    fn asks_all(&self, _: &str) -> bool {
+        self.lists().chosen == Chosen::Ask
+    }
+
+    fn context(&self, _: &str) -> WhitelistContext {
+        WhitelistContext {
+            project: Some(self.launcher.last().0.to_string_lossy().into_owned()),
+            r#loop: Some(false),
+        }
+    }
+
+    fn full_auto(&self, _: &str, kind: DangerKind) -> bool {
+        let chosen = {
+            let lists = self.lists();
+            lists.chosen == Chosen::FullAuto && lists.mode != OmpMode::Plan.as_str()
+        };
+        chosen
+            && !self.approvals.guest.load(Ordering::SeqCst)
+            && danger_mode_allowed(kind, self.launcher.policy().policy.config())
+    }
+
+    fn commands(&self) -> ExecStore {
+        let managed = self.launcher.policy();
+        let managed = managed.policy.config().and_then(ManagedConfig::exec_policy);
+        clamp_exec(&load_exec(&file(self, "lucid-exec.json")), managed.as_ref())
+    }
+
+    fn network(&self) -> Network {
+        let managed = self.launcher.policy();
+        Network {
+            managed: managed
+                .policy
+                .config()
+                .and_then(ManagedConfig::egress_policy),
+            whitelist: load_whitelist(&file(self, "lucid-whitelist.json")),
+            hosts: load_egress(&file(self, "lucid-egress.json")),
+        }
+    }
+
+    fn keep_program(&self, program: &str) -> io::Result<()> {
+        update_exec(&file(self, "lucid-exec.json"), |store| {
+            let mut store = store.clone();
+            if !store.allow_programs.iter().any(|p| p == program) {
+                store.allow_programs.push(program.to_owned());
+            }
+            store
+        })
+    }
+
+    fn keep_everything(&self) -> io::Result<()> {
+        update_exec(&file(self, "lucid-exec.json"), |store| ExecStore {
+            danger_mode: true,
+            ..store.clone()
+        })
+    }
+
+    fn keep_site(&self, site: &Site, choice: EgressChoice) -> io::Result<()> {
+        record_egress_at(
+            &file(self, "lucid-egress.json"),
+            &file(self, "lucid-whitelist.json"),
+            &site.address,
+            choice,
+            site.remember,
+        )
+    }
+
+    fn record(&self, decision: &Decision) {
+        if let Some(of) = audited(decision) {
+            self.audit(of);
+        }
+    }
+}
+
+/// How a person's question ended, for the audit; None for what the rules decided without one.
+fn how_it_ended(decision: &Decision) -> Option<String> {
+    Some(match &decision.how {
+        Decided::Person(choice) if !decision.allowed => gate_deny_reason(Some(choice), false),
+        Decided::Person(choice) => choice.rsplit(':').next()?.to_owned(),
+        Decided::NoAnswer => gate_deny_reason(None, true),
+        Decided::Stopped | Decided::NoTurn | Decided::TakenBack => gate_deny_reason(None, false),
+        Decided::NotSaved(why) => format!("not saved ({why})"),
+        _ => return None,
+    })
+}
+
+fn audited(decision: &Decision) -> Option<GateDecision> {
+    let question = decision.question.as_ref()?;
+    let of = |kind, severity, tool: &str, tier, reason: String| GateDecision {
+        kind,
+        decision: if decision.allowed { "allow" } else { "block" },
+        severity,
+        tool: tool.to_owned(),
+        tier,
+        reason: start(&reason, 200),
+        session_id: None,
+    };
+    if let Decided::Rule(why) = &decision.how {
+        // Only the lockdown of a session refuses by itself.
+        let refused = !decision.allowed && question.grant.is_none();
+        let tool = "egress-lockdown-cui";
+        let reason = format!("{why} · {}", question.tool.as_deref().unwrap_or_default());
+        return refused.then(|| of(GateKind::Egress, "high", tool, None, reason));
+    }
+    let how = how_it_ended(decision)?;
+    if let Some(command) = &question.command {
+        let severity = match decision.how {
+            _ if command.always_ask => "critical",
+            Decided::Person(_) | Decided::NotSaved(_) => "medium",
+            _ => "high",
+        };
+        let tool = command.program.as_deref().unwrap_or("shell");
+        let reason = format!("{how} · {}", command.reason);
+        let tier = Some(TIERS[usize::from(command.reach.min(4))]);
+        return Some(of(GateKind::Exec, severity, tool, tier, reason));
+    }
+    let site = question.site.as_ref()?;
+    let tool = if site.local_file {
+        "egress-local-file"
+    } else {
+        "egress"
+    };
+    let reason = format!("{how} · {}", site.address);
+    Some(of(GateKind::Egress, "medium", tool, None, reason))
+}
+
+/// The start of `text`, of at most `max` UTF-16 units.
+fn start(text: &str, max: usize) -> String {
+    let mut units = 0;
+    text.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= max
+        })
+        .collect()
+}
+
+impl Host {
+    /// The rules of the chat.
+    pub(super) fn rules(&self) -> Rules<Self> {
+        Rules(self.clone())
+    }
+
+    /// A turn begins with the words of `ask`.
+    pub(super) fn turn_of(&self, ask: &Ask) {
+        self.approvals.guest.store(false, Ordering::SeqCst);
+        if ask.guest {
+            self.guest_spoke();
+        }
+    }
+
+    /// A guest's words are about to reach the agent. When the user turned full auto off for those, or the settings
+    /// cannot be read, this turn asks as Agent does.
+    pub(super) fn guest_spoke(&self) {
+        let values = self.launcher.values();
+        if values.map_or(true, |v| {
+            v.get("guestFullAuto") == Some(&Value::Bool(false))
+        }) {
+            self.approvals.guest.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn audit(&self, mut decision: GateDecision) {
+        let session = self.lists().session.clone();
+        decision.session_id = (!session.is_empty()).then_some(session);
+        let calls = self.launcher.calls().clone();
+        self.launcher.runtime().spawn(async move {
+            if let Err(e) = calls.record_decision(&decision).await {
+                log(format_args!("chat: a decision is not in the audit: {e}"));
+            }
+        });
+    }
+
+    /// A call of the agent that omp does not ask about, in the turn of `session` that `turns` has now.
+    pub(super) fn decide(&self, session: &str, turns: Option<Turns>, event: Value) {
+        let id = text(&event, "id").to_owned();
+        let (host, session) = (self.clone(), session.to_owned());
+        let key = id.clone();
+        let mut waiting = locked(&self.approvals.waiting);
+        let task = self.launcher.runtime().spawn(async move {
+            let (allow, reason) = match &turns {
+                None => (false, NOT_ANSWERED.to_owned()),
+                Some(turns) if event["targets"].is_array() => {
+                    match host.web_read(&session, turns, &event).await {
+                        Ok(()) => (true, String::new()),
+                        Err(why) => (false, why),
+                    }
+                }
+                Some(turns) => host.approve_call(&session, turns, &event).await,
+            };
+            let any_site = allow && event["targets"].is_array() && host.rules().any_site(&session);
+            locked(&host.approvals.waiting).remove(&id);
+            let answer = CallAnswer {
+                id: &id,
+                allow,
+                reason: &reason,
+                any_site,
+            };
+            if let Err(e) = host.launcher.calls().chat_answer(&answer).await {
+                log(format_args!("chat: the agent did not hear an answer: {e}"));
+            }
+        });
+        waiting.insert(key, task.abort_handle());
+    }
+
+    /// The agent gave the call `id` up.
+    pub(super) fn given_up(&self, turns: Option<Turns>, id: &str) {
+        let task = locked(&self.approvals.waiting).remove(id);
+        if let Some(task) = task {
+            task.abort();
+            if let Some(turns) = turns {
+                turns.take_back(id);
+            }
+        }
+    }
+
+    async fn approve_call(&self, session: &str, turns: &Turns, event: &Value) -> (bool, String) {
+        let tool = text(event, "tool");
+        let (done, answer) = oneshot::channel();
+        turns.decide(
+            session,
+            text(event, "id"),
+            (tool, &event["input"]),
+            |allow| {
+                let _ = done.send(allow);
+            },
+        );
+        if answer.await == Ok(true) {
+            return (true, String::new());
+        }
+        let why = "call was not allowed. Go on without it, or ask the user";
+        (false, format!("this {tool} {why}"))
+    }
+
+    /// All the addresses of `event`, or why one of them may not be opened (`WebReads` of
+    /// `desktop/web_read_policy.ts`).
+    async fn web_read(&self, session: &str, turns: &Turns, event: &Value) -> Result<(), String> {
+        let rules = self.rules();
+        for target in super::launch::array(&event["targets"]) {
+            let url = text(target, "url");
+            let target = WebTarget {
+                url,
+                direct: target["direct"] == true,
+            };
+            if self.to_ask(&rules, session, target)?.is_none() {
+                continue;
+            }
+            let _one = self.approvals.one.lock().await;
+            // "Always allow this site" answered those behind it.
+            let Some(site) = self.to_ask(&rules, session, target)? else {
+                continue;
+            };
+            let (done, answer) = oneshot::channel();
+            let id = text(event, "id");
+            turns.ask_site(session, id, text(event, "tool"), site, |allow| {
+                let _ = done.send(allow);
+            });
+            if answer.await != Ok(true) {
+                let url = start(url, 200);
+                return Err(format!(
+                    "opening {url} was not allowed. Go on without it, or ask the user"
+                ));
+            }
+            locked(&self.approvals.opened).insert(url.to_owned());
+        }
+        Ok(())
+    }
+
+    fn to_ask(
+        &self,
+        rules: &Rules<Self>,
+        session: &str,
+        target: WebTarget<'_>,
+    ) -> Result<Option<Site>, String> {
+        match rules.web_read(session, target) {
+            WebRule::Allow => Ok(None),
+            WebRule::Ask(_) if locked(&self.approvals.opened).contains(target.url) => Ok(None),
+            WebRule::Ask(site) => Ok(Some(site)),
+            WebRule::Refuse(why) => {
+                self.audit(GateDecision {
+                    kind: GateKind::Egress,
+                    decision: "block",
+                    severity: "high",
+                    tool: "web-read".to_owned(),
+                    tier: None,
+                    reason: start(&format!("{}: {why}", target.url), 200),
+                    session_id: None,
+                });
+                Err(why)
+            }
+        }
+    }
+}

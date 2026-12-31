@@ -9,7 +9,6 @@ use std::sync::{Arc, LazyLock};
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
-use lucid_session::agent_turn::Judge;
 use lucid_session::turn_life::{Ask, Chat, Clocks, Files, NoteRefused, Sent, Window};
 use serde_json::{Map, Value, json};
 
@@ -112,18 +111,13 @@ impl fmt::Debug for ChatGroup {
 
 impl ChatGroup {
     /// The chat of this engine. Nothing runs yet.
-    pub fn new(
-        host: Host,
-        judge: Arc<dyn Judge>,
-        clocks: Clocks,
-        files: Files,
-        ui_token: String,
-    ) -> Self {
+    pub fn new(host: Host, clocks: Clocks, files: Files, ui_token: String) -> Self {
         let app = host.clone();
         Self {
             host,
             chat: LazyLock::new(Box::new(move || {
                 app.restore();
+                let judge = Arc::new(app.rules());
                 Chat::new(Box::new(app), judge, clocks, files)
             })),
             ui_token,
@@ -235,6 +229,11 @@ impl ChatGroup {
             return Answer::refused(StatusCode::BAD_REQUEST, "requestId must be a string");
         };
         let blocks = images(body.remove("images"));
+        // Who speaks over the edit link of a shared session.
+        let guest = body
+            .get("from")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.trim().is_empty());
         // Its files, its account and the note on who watches are the TypeScript engine's.
         let ask = match self.host.ask(&body) {
             Ok(ChatAsk::Ready { text, shown, note }) => Ask {
@@ -243,6 +242,7 @@ impl ChatGroup {
                 note: Some(note),
                 blocks,
                 request_id,
+                guest,
             },
             Ok(ChatAsk::Refused { refused }) => return Answer::not_started(&refused),
             Err(e) => {
@@ -250,6 +250,9 @@ impl ChatGroup {
                 return Answer::not_started("The chat stream failed.");
             }
         };
+        if guest {
+            self.host.guest_spoke();
+        }
         match self.chat.send(ask) {
             Sent::Started(window)
             | Sent::Added(window)

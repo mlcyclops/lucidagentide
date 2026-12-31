@@ -52,11 +52,11 @@ pub(super) struct Beside {
     unset: Mutex<Option<String>>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
@@ -127,6 +127,7 @@ fn progress_json(view: &ProgressView) -> Option<Value> {
 impl Host {
     /// A turn is about to run in `session`.
     pub(super) fn turn_began(&self, session: &str, say: Say) {
+        self.approvals.turn_began();
         for name in std::mem::take(&mut *locked(&self.beside.left_out)) {
             say.event(json!({ "type": "extension-left-out", "name": part_label(&name) }));
         }
@@ -134,15 +135,23 @@ impl Host {
             say.event(json!({ "type": "note", "text": note }));
         }
         let (calls, session) = (self.launcher.calls().clone(), session.to_owned());
+        let host = self.clone();
         let listens = self.launcher.runtime().spawn(async move {
             loop {
                 match calls.chat_events(&session).await {
                     Ok(events) => {
                         for event in events {
-                            let taken = if event["type"] == "beat" {
-                                say.beat()
-                            } else {
-                                say.event(event)
+                            let taken = match text(&event, "type") {
+                                "beat" => say.beat(),
+                                "decide" => {
+                                    host.decide(&session, say.in_omp(), event);
+                                    true
+                                }
+                                "decide-gone" => {
+                                    host.given_up(say.in_omp(), text(&event, "id"));
+                                    true
+                                }
+                                _ => say.event(event),
                             };
                             if !taken {
                                 return;

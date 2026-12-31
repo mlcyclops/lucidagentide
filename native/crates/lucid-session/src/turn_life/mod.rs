@@ -191,6 +191,8 @@ pub struct Ask {
     pub blocks: Vec<Value>,
     /// The window's own id for this request, to find the turn when its reply was lost.
     pub request_id: Option<String>,
+    /// Somebody else than the user asks, over the edit link of a shared session.
+    pub guest: bool,
 }
 
 impl Ask {
@@ -986,13 +988,6 @@ impl Chat {
         }
         turn.stop();
         true
-    }
-
-    /// The turn that runs in omp, for a call omp does not ask about itself ([`Turns::decide`]). None when none runs.
-    pub fn in_omp(&self) -> Option<Turns> {
-        let turn = self.turn()?;
-        let omp = locked(&turn.in_omp).clone()?;
-        Some(omp.turns)
     }
 
     /// Give a person's answer to a question of the turn that runs, as

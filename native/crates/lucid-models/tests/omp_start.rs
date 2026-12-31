@@ -140,6 +140,9 @@ fn each_kind_of_session_names_its_parts_and_settings() {
         .windows(2)
         .any(|a| a == ["--approval-mode", "always-ask"]);
     assert!(asks, "every tool that writes or runs asks: {args:?}");
+    // Without a way to ask LUCID, a sub-agent's commands stay refused.
+    let desktop = |args: &[String]| args.iter().any(|a| a.ends_with("acp_desktop.yml"));
+    assert!(!desktop(&args), "{args:?}");
 
     launch.models = managed();
     let last_ones = [

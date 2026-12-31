@@ -18,6 +18,7 @@ use lucid_models::omp_start::Ready;
 use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared, Say, Standing};
 use serde_json::{Map, Value};
 
+use super::approve::Approvals;
 use super::beside::Beside;
 use super::config::{Chosen, Lists};
 use super::launch::{Launcher, models_of};
@@ -32,6 +33,7 @@ pub struct Host {
     /// Held while they are written down.
     pub(super) keeping: Arc<Mutex<()>>,
     pub(super) beside: Arc<Beside>,
+    pub(super) approvals: Arc<Approvals>,
 }
 
 impl fmt::Debug for Host {
@@ -50,6 +52,7 @@ impl Host {
             lists: Arc::default(),
             keeping: Arc::default(),
             beside: Arc::default(),
+            approvals: Arc::default(),
         }
     }
 
@@ -108,7 +111,8 @@ impl App for Host {
         self.updated(session, update);
     }
 
-    fn prepare(&self, client: &AcpClient, session: &str, _: &Ask) -> Result<Prepared, String> {
+    fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String> {
+        self.turn_of(ask);
         let creator = {
             let lists = self.lists();
             if let Some(why) = lists.not_in_mode {

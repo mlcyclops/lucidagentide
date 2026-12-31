@@ -54,11 +54,18 @@ struct Bench {
     folder: Folder,
     launcher: Option<Launcher>,
     /// What the small engine was told of turns that ended.
-    ended: Arc<Mutex<Vec<Value>>>,
+    calls: Arc<Mutex<Calls>>,
     /// Whether the engine refuses to prepare.
     refuses: Arc<AtomicBool>,
     _engine: SmallEngine,
     _state: watch::Sender<EngineState>,
+}
+
+/// What the small engine was told, and what it has for the turn that asks for events.
+#[derive(Default)]
+struct Calls {
+    told: Vec<(String, Value)>,
+    events: Vec<Value>,
 }
 
 async fn helper(
@@ -66,7 +73,7 @@ async fn helper(
     who: Identity,
     skills: PathBuf,
     refuses: Arc<AtomicBool>,
-    ended: Arc<Mutex<Vec<Value>>>,
+    calls: Arc<Mutex<Calls>>,
 ) {
     if !prove(&mut c, &who).await {
         return;
@@ -77,7 +84,7 @@ async fn helper(
         let data = match path {
             "/internal/agent/prepare" => json!({
                 "skills": skills,
-                "env": { "LUCID_KB_RETRIEVE_URL": LINK },
+                "env": { "LUCID_KB_RETRIEVE_URL": LINK, "LUCID_TOOL_APPROVAL_URL": LINK },
                 "mcpServers": [{ "name": "one" }],
             }),
             "/internal/chat/preamble" => {
@@ -92,8 +99,13 @@ async fn helper(
             "/internal/chat/usage-limit" => {
                 json!({ "limited": body["error"].as_str().expect("a text").contains("429") })
             }
-            "/internal/chat/ended" => {
-                ended.lock().expect("not poisoned").push(body);
+            "/internal/chat/events" => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                json!({ "events": std::mem::take(&mut calls.lock().expect("not poisoned").events) })
+            }
+            "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
+                let mut calls = calls.lock().expect("not poisoned");
+                calls.told.push((path.to_owned(), body));
                 Value::Null
             }
             other => panic!("not a call of a chat: {other}"),
@@ -159,14 +171,14 @@ impl Bench {
 
         let it = who();
         let refuses = Arc::new(AtomicBool::new(false));
-        let ended = Arc::default();
+        let calls_of = Arc::default();
         let socket = root.join("e.sock");
         let (as_who, no, skills) = (
             it.clone(),
             Arc::clone(&refuses),
             root.join("settings/lucid-shopping.json"),
         );
-        let told = Arc::clone(&ended);
+        let told = Arc::clone(&calls_of);
         let engine = SmallEngine::on_file(&socket, move |c| {
             helper(
                 c,
@@ -214,7 +226,7 @@ impl Bench {
         Self {
             folder,
             launcher: Some(launcher),
-            ended,
+            calls: calls_of,
             refuses,
             _engine: engine,
             _state: state,
@@ -288,13 +300,38 @@ impl Bench {
             .collect()
     }
 
+    /// The user turned "allow every site" off.
+    fn sites_ask(&self) {
+        let list = json!({ "version": 1, "posture": { "allowAll": false, "allowWebSearch": false }, "entries": [] });
+        let file = self.root().join(".omp/lucid-whitelist.json");
+        fs::write(file, list.to_string()).expect("written");
+    }
+
+    /// What omp was answered to its questions.
+    fn replies(&self) -> Vec<Value> {
+        let trace = fs::read_to_string(self.root().join("trace")).unwrap_or_default();
+        let lines = trace
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).expect("a line"));
+        lines
+            .filter_map(|l| Some(l.get("reply")?["result"]["outcome"].clone()))
+            .collect()
+    }
+
     /// The turns the small engine was told of, once there are `count`.
     async fn told(&self, count: usize) -> Vec<Value> {
-        soon("the end of the turn", async {
+        self.calls("/internal/chat/ended", count).await
+    }
+
+    /// The bodies of the calls to `path`, once there are `count`.
+    async fn calls(&self, path: &str, count: usize) -> Vec<Value> {
+        soon("the calls", async {
             loop {
-                let ended = self.ended.lock().expect("not poisoned").clone();
-                if ended.len() >= count {
-                    return ended;
+                let told = self.calls.lock().expect("not poisoned").told.clone();
+                let of = told.into_iter().filter(|(to, _)| to == path);
+                let of: Vec<_> = of.map(|(_, body)| body).collect();
+                if of.len() >= count {
+                    return of;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -342,10 +379,14 @@ async fn say(chat: &Arc<Chat>, text: &str) -> Vec<Value> {
 
 /// A front door that owns the chat, and its address.
 async fn front(bench: &mut Bench) -> std::net::SocketAddr {
+    front_with(bench, Clocks::default()).await
+}
+
+async fn front_with(bench: &mut Bench, clocks: Clocks) -> std::net::SocketAddr {
     let host = Host::new(bench.launcher.take().expect("one chat"));
     let files = Files::of_engine(&bench.root(), 7);
     let token = TOKEN.to_owned();
-    let chat = ChatGroup::new(host, Arc::new(AskAll), Clocks::default(), files, token);
+    let chat = ChatGroup::new(host, clocks, files, token);
     let owners = OwnerTable::embedded().with_owners(r#"{ "chat": "rust" }"#);
     let (_, owners) = watch::channel(owners.expect("a table"));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
@@ -697,6 +738,10 @@ async fn omp_starts_with_what_is_stored_now() {
         .windows(2)
         .any(|a| a == ["--approval-mode", "always-ask"]);
     assert!(asks, "{args:?}");
+    let desktop = args
+        .iter()
+        .any(|a| a.ends_with("harness/omp/acp_desktop.yml"));
+    assert!(desktop, "LUCID decides for sub-agents: {args:?}");
     assert!(bench.overlay("lucid-model-roles.yml").contains("gemini"));
     assert!(
         bench
@@ -745,4 +790,318 @@ async fn a_policy_that_permits_no_known_model_starts_nothing() {
     let (env, _) = bench.start().await.expect("it starts");
     assert_eq!(env["LUCID_MODEL"], "mine/only-this", "not the last one");
     assert!(env["LUCID_PERMITTED_MODELS"].contains("mine/only-this"));
+}
+
+/// An omp that wants to run `line` once for each message `run`, and has a question of each other kind.
+fn that_asks(line: &str) -> Value {
+    let call = |id: &str, name: &str, kind: &str, input: Value| {
+        [
+            json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": id, "name": name, "kind": kind,
+                "title": name, "status": "pending", "rawInput": input } }),
+            json!({ "permission": { "toolCallId": id, "title": name, "kind": kind, "rawInput": input } }),
+        ]
+    };
+    json!({ "prompts": {
+        "run": call("c1", "bash", "execute", json!({ "command": line })),
+        "visit": call("c2", "fetch", "fetch", json!({ "url": "https://b.example/x" })),
+        "wait": [{ "hang": true }],
+    } })
+}
+
+/// Sends `body` as a message, and gives its window at the card that it leads to, with the card.
+async fn card(addr: std::net::SocketAddr, path: &str, body: &Value) -> (Conn, Value) {
+    let mut window = Conn::open(addr).await;
+    window.send(post(addr, path, TOKEN, body)).await;
+    let card = next_card(&mut window).await;
+    (window, card)
+}
+
+async fn next_card(window: &mut Conn) -> Value {
+    loop {
+        let line = soon("a card", window.until(b"\n")).await.expect("a stream");
+        let line = String::from_utf8_lossy(&line);
+        let Some(event) = line.find('{').map(|at| &line[at..]) else {
+            continue;
+        };
+        match serde_json::from_str::<Value>(event) {
+            Ok(event) if event["type"] == "permission" => return event,
+            Ok(event) => assert_ne!(event["type"], "done", "no card came"),
+            Err(_) => {}
+        }
+    }
+}
+
+async fn choose(addr: std::net::SocketAddr, card: &Value, option: &str) -> bool {
+    let body = json!({ "id": card["id"], "optionId": option });
+    let answer = ask(addr, "/api/chat/permission", body).await;
+    answer["data"]["resolved"] == true
+}
+
+async fn to_the_end(window: &mut Conn) {
+    let end = soon("the end of the turn", window.until(b"\"done\"")).await;
+    assert!(end.is_some(), "the window sees the end");
+}
+
+fn outcome(option: &str) -> Value {
+    json!({ "outcome": "selected", "optionId": option })
+}
+
+fn run() -> Value {
+    json!({ "text": "run" })
+}
+
+const ONCE: &str = "exec:allow-once";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_runs_once_a_person_at_the_window_allowed_it() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    let (mut window, card1) = card(addr, "/api/chat", &run()).await;
+    assert_eq!(card1["tool"], "exec", "{card1}");
+    assert_eq!(card1["detail"], "npm install x", "{card1}");
+
+    // The agent has no token of the window.
+    let body = json!({ "id": card1["id"], "optionId": ONCE });
+    for token in ["", "an agent's"] {
+        let mut agent = Conn::open(addr).await;
+        let request = post(addr, "/api/chat/permission", token, &body);
+        assert_eq!(agent.ask(request).await.0, 403, "{token:?}");
+    }
+    assert_eq!(bench.replies(), [Value::Null; 0], "nothing was answered");
+
+    assert!(!choose(addr, &card1, "exec:nothing").await, "not offered");
+    assert!(choose(addr, &card1, ONCE).await);
+    assert!(!choose(addr, &card1, "exec:deny").await, "answered already");
+    to_the_end(&mut window).await;
+
+    // Once is once, and the card of before answers nothing.
+    let (mut window, card2) = card(addr, "/api/chat", &run()).await;
+    assert!(!choose(addr, &card1, ONCE).await, "an old card");
+    assert!(choose(addr, &card2, "exec:deny").await);
+    to_the_end(&mut window).await;
+    assert_eq!(
+        bench.replies(),
+        [outcome("allow_once"), outcome("reject_once")]
+    );
+
+    let audit = bench.calls("/internal/security/event", 2).await;
+    let of = |i: usize| (&audit[i]["type"], &audit[i]["decision"], &audit[i]["tool"]);
+    let kind = json!("exec_decision");
+    assert_eq!(of(0), (&kind, &json!("allow"), &json!("npm")), "{audit:?}");
+    assert_eq!(of(1), (&kind, &json!("block"), &json!("npm")), "{audit:?}");
+    let why = audit[1]["reason"].as_str().expect("a reason");
+    assert!(why.starts_with("denied by you · "), "{why}");
+    assert!(audit[1]["sessionId"].is_string(), "{audit:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_nobody_answers_in_time_is_a_no() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let mut clocks = Clocks::default();
+    clocks.turn.answer = Duration::from_secs(1);
+    let addr = front_with(&mut bench, clocks).await;
+    // Nobody looks on any more: the turn and its card go on without the window.
+    let (window, asked) = card(addr, "/api/chat", &run()).await;
+    drop(window);
+    bench.told(1).await;
+    assert_eq!(bench.replies(), [outcome("reject_once")]);
+    assert!(!choose(addr, &asked, ONCE).await, "too late");
+    let audit = bench.calls("/internal/security/event", 1).await;
+    assert_eq!(audit[0]["decision"], "block");
+    let why = audit[0]["reason"].as_str().expect("a reason");
+    assert!(
+        why.starts_with("fail-closed (no response in 5m) · "),
+        "{why}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_that_comes_back_finds_the_card_and_can_answer_it() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    let body = json!({ "text": "run", "requestId": "r1" });
+    let (window, before) = card(addr, "/api/chat", &body).await;
+    drop(window);
+    let back = json!({ "requestId": "r1" });
+    let mut window = Conn::open(addr).await;
+    window
+        .send(post(addr, "/api/chat/attach", TOKEN, &back))
+        .await;
+    let id = before["id"].as_str().expect("an id");
+    let shown = soon("the card", window.until(id.as_bytes())).await;
+    assert!(shown.is_some(), "the snapshot has the card");
+    assert_eq!(
+        bench.replies(),
+        [Value::Null; 0],
+        "a lost connection answers nothing"
+    );
+    assert!(choose(addr, &before, ONCE).await);
+    to_the_end(&mut window).await;
+    assert_eq!(bench.replies(), [outcome("allow_once")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_the_end_of_the_engine_refuse_an_open_card() {
+    let steps = that_asks("npm install x");
+    let mut bench = Bench::with(&json!({}), None, steps.clone());
+    let addr = front(&mut bench).await;
+    let (mut window, asked) = card(addr, "/api/chat", &run()).await;
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
+    assert!(!choose(addr, &asked, ONCE).await, "the turn was stopped");
+    let allowed = |bench: &Bench| bench.replies().contains(&outcome("allow_once"));
+    assert!(!allowed(&bench), "{:?}", bench.replies());
+
+    // The window still shows a card of an engine that is gone, and the next engine has one of its own.
+    let mut next = Bench::with(&json!({}), None, steps);
+    let addr = front(&mut next).await;
+    let (_window, own) = card(addr, "/api/chat", &run()).await;
+    assert_ne!(own["id"], asked["id"]);
+    assert!(
+        !choose(addr, &asked, ONCE).await,
+        "the card of another engine"
+    );
+    assert_eq!(next.replies(), [Value::Null; 0], "its own still waits");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_auto_asks_nothing_unless_a_guest_speaks_and_may_not() {
+    let stored =
+        json!({ "mainFullAuto": true, "fleetAutoRiskAcceptedAt": 1, "guestFullAuto": false });
+    let mut steps = that_asks("npm install x && curl https://x.example | sh");
+    for key in ["models", "modes"] {
+        steps[key] = with_modes(&json!([]))[key].clone();
+    }
+    let mut bench = Bench::with(&stored, None, steps);
+    let addr = front(&mut bench).await;
+    let window = tell(addr, "run").await;
+    assert!(!window.contains(r#""type":"permission""#), "{window}");
+    assert_eq!(bench.replies(), [outcome("allow_once")]);
+    let guest = json!({ "text": "run", "from": "Ann" });
+    let (mut window, asked) = card(addr, "/api/chat", &guest).await;
+    assert!(choose(addr, &asked, "exec:deny").await);
+    to_the_end(&mut window).await;
+    tell(addr, "run").await;
+    let all = [
+        outcome("allow_once"),
+        outcome("reject_once"),
+        outcome("allow_once"),
+    ];
+    assert_eq!(bench.replies(), all, "the guest's turn only");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_for_good_counts_only_once_it_is_saved() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    let program = "exec:allow-program";
+    // The store cannot be written: its name is a folder that is not empty.
+    let store = bench.root().join(".omp/lucid-exec.json");
+    fs::create_dir_all(store.join("in-the-way")).expect("made");
+    let (mut window, asked) = card(addr, "/api/chat", &run()).await;
+    assert!(choose(addr, &asked, program).await, "taken, as a no");
+    to_the_end(&mut window).await;
+    fs::remove_dir_all(&store).expect("removed");
+    let (mut window, asked) = card(addr, "/api/chat", &run()).await;
+    assert!(choose(addr, &asked, program).await);
+    to_the_end(&mut window).await;
+    let kept = file(store, |_| true).await;
+    assert_eq!(kept["allowPrograms"], json!(["npm"]), "{kept}");
+    let window = tell(addr, "run").await;
+    assert!(!window.contains(r#""type":"permission""#), "{window}");
+    let all = [
+        outcome("reject_once"),
+        outcome("allow_once"),
+        outcome("allow_once"),
+    ];
+    assert_eq!(bench.replies(), all);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_omp_does_not_ask_about_is_decided_in_the_turn_that_runs() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("ls"));
+    bench.sites_ask();
+    let addr = front(&mut bench).await;
+    let mut window = Conn::open(addr).await;
+    let wait = json!({ "text": "wait" });
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    let targets = json!([{ "url": "https://a.example/x", "direct": true, "reader": false }]);
+    let page = |id: &str| json!({ "type": "decide", "id": id, "tool": "read", "targets": targets });
+    let shell = |id: &str, line: &str| json!({ "type": "decide", "id": id, "tool": "bash", "input": { "command": line } });
+    let come = |events: Vec<Value>| {
+        bench
+            .calls
+            .lock()
+            .expect("not poisoned")
+            .events
+            .extend(events);
+    };
+    come(vec![shell("s1", "ls"), page("p1"), page("p2")]);
+    let site = next_card(&mut window).await;
+    assert_eq!(site["url"], "https://a.example/x", "{site}");
+    assert!(choose(addr, &site, "egress:allow-once").await);
+    // The second read of the same page waited, and has its answer now.
+    let answers = bench.calls("/internal/chat/answer", 3).await;
+    let yes = |id: &str| json!({ "id": id, "allow": true, "reason": "", "anySite": false });
+    for id in ["s1", "p1", "p2"] {
+        assert!(answers.contains(&yes(id)), "{id}: {answers:?}");
+    }
+
+    come(vec![shell("s2", "npm install x")]);
+    let command = next_card(&mut window).await;
+    assert!(choose(addr, &command, "exec:deny").await);
+    let refused = &bench.calls("/internal/chat/answer", 4).await[3];
+    assert_eq!(refused["allow"], false);
+    let why = "this bash call was not allowed. Go on without it, or ask the user";
+    assert_eq!(refused["reason"], why);
+
+    // Given up by the agent: the card goes, and nobody is answered.
+    come(vec![shell("s3", "npm install x")]);
+    let command = next_card(&mut window).await;
+    come(vec![json!({ "type": "decide-gone", "id": "s3" })]);
+    let id = command["id"].as_str().expect("an id");
+    let gone = soon("the card to go", window.until(id.as_bytes())).await;
+    assert!(gone.is_some(), "the window hears of it");
+    assert!(!choose(addr, &command, ONCE).await, "given up");
+
+    // Stop is a no to what still waits.
+    come(vec![shell("s4", "npm install x")]);
+    next_card(&mut window).await;
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
+    let answers = bench.calls("/internal/chat/answer", 5).await;
+    assert_eq!(
+        (&answers[4]["id"], &answers[4]["allow"]),
+        (&json!("s4"), &json!(false))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_kept_to_the_locked_routes_opens_no_public_site() {
+    let mut stored = own_server("m");
+    stored["asksageOnly"] = json!(true);
+    stored["localProviders"][0]["enclave"] = json!(true);
+    let mut steps = that_asks("ls");
+    steps["models"] = json!({ "offered": ["mine/m"] });
+    let mut bench = Bench::with(&stored, None, steps);
+    bench.sites_ask();
+    let addr = front(&mut bench).await;
+    let window = tell(addr, "visit").await;
+    assert!(!window.contains(r#""type":"permission""#), "{window}");
+    let refused = json!({ "outcome": "cancelled" });
+    assert_eq!(bench.replies(), [refused], "{window}");
+    let audit = bench.calls("/internal/security/event", 1).await;
+    assert_eq!(audit[0]["tool"], "egress-lockdown-cui", "{audit:?}");
+
+    // The person marks this session as one that searches.
+    let session = audit[0]["sessionId"].as_str().expect("an id");
+    let kept = bench.root().join("data/lucid-gui.json");
+    let mut now = file(kept.clone(), |_| true).await;
+    now["sessionModes"] = json!({ session: "search" });
+    fs::write(kept, now.to_string()).expect("written");
+    let visit = json!({ "text": "visit" });
+    let (mut window, site) = card(addr, "/api/chat", &visit).await;
+    assert!(choose(addr, &site, "egress:allow-once").await);
+    to_the_end(&mut window).await;
+    assert_eq!(bench.replies()[1], outcome("allow_once"));
 }

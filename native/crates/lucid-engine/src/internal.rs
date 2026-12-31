@@ -96,6 +96,51 @@ pub enum ReachoutKind {
     ReportPrList,
 }
 
+/// What the agent wanted to do, for the audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum GateKind {
+    /// It wanted to run a command or code.
+    #[serde(rename = "exec_decision")]
+    Exec,
+    /// It wanted to reach a site, or to open a file in the browser.
+    #[serde(rename = "egress_decision")]
+    Egress,
+}
+
+/// A decision about a call of the agent, for the audit. Never the command itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GateDecision {
+    #[serde(rename = "type")]
+    pub(crate) kind: GateKind,
+    /// `allow` or `block`.
+    pub(crate) decision: &'static str,
+    /// `critical`, `high` or `medium`.
+    pub(crate) severity: &'static str,
+    /// The program, or what kind of reach.
+    pub(crate) tool: String,
+    /// The risk of a command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) tier: Option<&'static str>,
+    /// At most 300 UTF-16 units.
+    pub(crate) reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) session_id: Option<String>,
+}
+
+/// The answer to a call the agent asked the TypeScript engine about.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CallAnswer<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) allow: bool,
+    /// Why not, for the agent.
+    pub(crate) reason: &'a str,
+    /// Every site is open, so it does not matter where one leads.
+    pub(crate) any_site: bool,
+}
+
 /// How a `/` command runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -499,6 +544,18 @@ impl InternalCalls {
         let body = Reachout { kind, tool, reason };
         let what = "a report's reach-out".into();
         self.record("/internal/security/event", what, &body).await
+    }
+
+    /// Puts a decision about a call of the agent into the audit. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_decision(&self, decision: &GateDecision) -> Result<(), CallError> {
+        let what = format!("a decision about {}", decision.tool);
+        self.record("/internal/security/event", what.into(), decision)
+            .await
+    }
+
+    /// Answers a call that came as a `decide` among the events of a turn.
+    pub(crate) async fn chat_answer(&self, answer: &CallAnswer<'_>) -> Result<(), CallError> {
+        self.done("/internal/chat/answer", answer).await
     }
 
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].

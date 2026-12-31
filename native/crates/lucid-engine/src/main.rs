@@ -65,7 +65,6 @@ use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_policy::managed_config::PolicySources;
-use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Verdict};
 use lucid_session::turn_life::{Clocks, Files};
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
@@ -542,23 +541,6 @@ impl Drop for StopChat {
     }
 }
 
-/// The rules for what the agent may do are not here yet, so it may do nothing that has to be asked for.
-struct NothingAllowed;
-
-impl Judge for NothingAllowed {
-    fn judge(&self, _: Request<'_>) -> Verdict {
-        Verdict::Refuse {
-            reason: "this engine cannot ask yet".to_owned(),
-        }
-    }
-
-    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
-        Err("this engine keeps no answers yet".to_owned())
-    }
-
-    fn record(&self, _: &Decision) {}
-}
-
 /// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files
 /// are.
 fn chat_group(
@@ -584,7 +566,6 @@ fn chat_group(
     let files = Files::of_engine(&group.home, port);
     Arc::new(ChatGroup::new(
         Host::new(launcher),
-        Arc::new(NothingAllowed),
         Clocks::default(),
         files,
         told.main_token.clone(),

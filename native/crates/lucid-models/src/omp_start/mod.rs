@@ -564,6 +564,11 @@ impl Launch {
         self.base.outside_omp(written.map(PathBuf::as_path))?;
         let mut files = STATIC.map(|name| parts.join(name)).to_vec();
         files.extend(written.map(Clone::clone));
+        // omp asks by its mode only where LUCID decides about the calls of sub-agents (`desktopConfigs()`).
+        let decides = self.base.environment.lucid.get("LUCID_TOOL_APPROVAL_URL");
+        if decides.is_some_and(|url| !url.is_empty()) {
+            files.push(parts.join("acp_desktop.yml"));
+        }
         if let Models::Managed(_) = self.models {
             files.push(parts.join("native_managed_models.yml"));
         }
