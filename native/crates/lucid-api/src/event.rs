@@ -41,6 +41,8 @@ pub enum ChatEvent {
         model: Option<String>,
         /// The turn died of a provider usage limit after output.
         usage_limit: Option<bool>,
+        /// The provider refused the request with this HTTP status; the reply is its error.
+        provider_status: Option<u16>,
     },
     /// A turn failed before or while running (terminal).
     Error(String),
@@ -160,6 +162,7 @@ enum Known {
         text: Option<String>,
         model: Option<String>,
         usage_limit: Option<bool>,
+        provider_status: Option<u16>,
     },
     Error {
         message: String,
@@ -183,10 +186,12 @@ impl ChatEvent {
                 text,
                 model,
                 usage_limit,
+                provider_status,
             }) => Self::Done {
                 text,
                 model,
                 usage_limit,
+                provider_status,
             },
             Ok(Known::Error { message }) => Self::Error(message),
             Ok(Known::LaneError { message }) => Self::LaneError(message),
@@ -200,6 +205,7 @@ impl ChatEvent {
             text: text.map(str::to_owned),
             model: None,
             usage_limit: None,
+            provider_status: None,
         }
     }
 }

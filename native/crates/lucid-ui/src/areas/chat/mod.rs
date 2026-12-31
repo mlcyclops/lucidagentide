@@ -764,7 +764,7 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
-            self.on_done_card(i, e, ctx);
+            self.on_done_card(i, e, ctx, now);
         }
     }
 

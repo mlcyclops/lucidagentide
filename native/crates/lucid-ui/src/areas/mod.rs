@@ -754,6 +754,11 @@ impl<'a> AreaCtx<'a> {
         self.requests.restoring.set(on);
     }
 
+    /// Whether the conversation said a turn runs now.
+    pub(crate) fn turn_running(&self) -> bool {
+        self.requests.turn() == Some(true)
+    }
+
     /// Tells the shell whether a turn runs in the conversation, drawn or not.
     #[expect(clippy::fn_params_excessive_bools, reason = "a flag being set")]
     pub(crate) fn turn_runs(&self, runs: bool) {

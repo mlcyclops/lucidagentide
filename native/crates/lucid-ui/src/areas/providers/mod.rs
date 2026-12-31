@@ -84,6 +84,8 @@ const TABS: &[(Screen, &str)] = &[
 #[derive(Debug, Default)]
 pub struct ProvidersArea {
     screen: Screen,
+    /// The pass the area's window was last drawn in.
+    drawn: Option<u64>,
     hub: hub_ui::HubUi,
     picker: picker::PickerScreen,
     notice: relogin_notice::ReloginNotice,
@@ -160,6 +162,7 @@ impl Area for ProvidersArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.drawn = Some(ui.ctx().cumulative_pass_nr());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for &(s, label) in TABS {
@@ -198,8 +201,11 @@ impl Area for ProvidersArea {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }
-        // The open picker leads with the same Login, so the notice steps aside.
-        let press = if self.picker.on_screen(ui.ctx().cumulative_pass_nr()) {
+        // The providers window says it itself, and its picker leads with the same Login: the notice steps
+        // aside, not half under the window.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let shown = self.drawn.is_some_and(|p| pass <= p + 1);
+        let press = if shown || self.picker.on_screen(pass) {
             self.notice.hidden();
             None
         } else {

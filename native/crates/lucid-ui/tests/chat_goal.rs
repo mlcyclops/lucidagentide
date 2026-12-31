@@ -369,6 +369,7 @@ fn a_loop_out_of_the_thread_can_be_stopped_and_gets_no_staged_prompt() {
         text: None,
         model: None,
         usage_limit: None,
+        provider_status: None,
     });
     round.finish(Ok(()));
     settle(&mut h);

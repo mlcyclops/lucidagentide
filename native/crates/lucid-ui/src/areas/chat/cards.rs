@@ -21,6 +21,8 @@ use super::events::ChatEvent;
 use super::turn_end;
 use super::views::common::{PartSize, part_button};
 use super::{ChatArea, restage};
+use crate::areas::palette::ShowProviders;
+use crate::areas::providers::Screen;
 use crate::areas::providers::auth::{AuthStatus, ProviderAuth};
 use crate::areas::providers::hub::{configured_provider_count, provider_configured};
 use crate::areas::providers::picker::ModelConfig;
@@ -47,6 +49,8 @@ enum Reply {
     Auth(Option<Json>),
     Locals(Option<Json>),
     Offer(Option<Offer>),
+    /// `/api/accounts`: the name of the account in use.
+    Accounts(Option<Json>),
     /// `/api/setConfig` for the model, and the send counter at the press.
     Switched(Option<Json>, String, u64),
     /// `/api/accounts/switch`, and the send counter at the press.
@@ -108,6 +112,8 @@ enum Kind {
     Standby(StandbyCard),
     /// A usage limit mid-run: only the offer, once there is one.
     Limit,
+    /// The provider refused the request with this status; its words are the reply above.
+    Provider(u16),
 }
 
 /// What a press on a card asks.
@@ -116,6 +122,8 @@ pub(super) enum Press {
     Restart,
     Switch(String),
     Pick,
+    /// "Open Providers".
+    Providers,
     Refresh,
     Account,
     SendNow,
@@ -138,6 +146,9 @@ pub(super) struct Card {
     files: Files,
     offer: Option<Offer>,
     offer_asked: bool,
+    /// The name of the account in use, for a refusal.
+    account: Option<String>,
+    accounts: Option<Json>,
     models: Option<ModelConfig>,
     auth: Option<AuthStatus>,
     locals: Vec<LocalProviderRef>,
@@ -248,6 +259,8 @@ impl Card {
             files: Files::None,
             offer: None,
             offer_asked: false,
+            account: None,
+            accounts: None,
             models: None,
             auth: None,
             locals: Vec::new(),
@@ -311,6 +324,24 @@ impl Card {
         );
     }
 
+    /// The name of the account in use at the provider of the refused model, once both are known.
+    fn name_account(&mut self) {
+        let (Kind::Provider(_), Some(accounts), Some(auth)) =
+            (&self.kind, &self.accounts, &self.auth)
+        else {
+            return;
+        };
+        let used = provider_of(auth, &self.failed.model).and_then(|p| {
+            accounts[&p.id]
+                .as_array()?
+                .iter()
+                .find(|a| a["active"] == true)?["name"]
+                .as_str()
+                .map(str::to_owned)
+        });
+        self.account = used;
+    }
+
     fn options(&self) -> Vec<ModelOption> {
         self.models
             .iter()
@@ -349,7 +380,7 @@ impl Card {
                     .then_some(Press::Restart);
             }
             Kind::Limit if self.offer.is_none() => return None,
-            Kind::Silent | Kind::Limit => {}
+            Kind::Silent | Kind::Limit | Kind::Provider(_) => {}
         }
         self.silent_ui(ui)
     }
@@ -358,9 +389,15 @@ impl Card {
         let l = look(ui.ctx());
         let mut press = None;
         let limit_only = matches!(self.kind, Kind::Limit);
+        let refused = match self.kind {
+            Kind::Provider(status) => Some(status),
+            _ => None,
+        };
         boxed(ui, &l.no_response, Some(l.amber), |ui| {
             ui.set_min_width(ui.available_width());
-            let (head, body) = if limit_only {
+            let (head, body) = if let Some(status) = refused {
+                turn_end::refusal(&self.failed.model, self.account.as_deref(), status)
+            } else if limit_only {
                 ("Usage limit reached".to_owned(), String::new())
             } else {
                 turn_end::no_response(
@@ -392,7 +429,7 @@ impl Card {
                     let label = format!("Continue on {}", o.to_name);
                     let r = part_button(ui, &l.button, Some(("refresh", 12.0)), &label, PartSize::Fit);
                     let tip = format!(
-                        "Switch account and retry|Makes {} the account in use and re-sends your last message. Switch back any time in Settings > Providers.",
+                        "Switch account and retry|Makes {} the account in use and sends your last message again, in this chat. Switch back any time in Settings > Providers.",
                         o.to_name
                     );
                     if tooltip(r, &tip).clicked() {
@@ -405,6 +442,21 @@ impl Card {
             }
             ui.add_space(8.0);
             ROW.line(1.5).label(ui, &body, l.txt_2);
+            if refused.is_some() {
+                ui.add_space(10.0);
+                if part_button(
+                    ui,
+                    &l.button,
+                    Some(("sliders", 12.0)),
+                    "Open Providers",
+                    PartSize::Fit,
+                )
+                .clicked()
+                {
+                    press = Some(Press::Providers);
+                }
+                return;
+            }
             ui.add_space(10.0);
             self.switch_buttons(ui, &mut press);
             if part_button(
@@ -628,9 +680,12 @@ impl ChatArea {
 
     /// The `done` of the turn at entry `i`: a usage limit mid-run gets the offer; an answer ends
     /// the resend budget.
-    pub(super) fn on_done_card(&mut self, i: usize, e: &ChatEvent, ctx: &AreaCtx<'_>) {
+    pub(super) fn on_done_card(&mut self, i: usize, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let ChatEvent::Done {
-            model, usage_limit, ..
+            model,
+            usage_limit,
+            provider_status,
+            ..
         } = e
         else {
             return;
@@ -643,6 +698,26 @@ impl ChatArea {
             return;
         }
         self.cards.resent = None;
+        // A refusal is not a finished answer: say so, and whose it was.
+        if let Some(status) = *provider_status {
+            v.hud.refuse(now);
+            let failed = Failed {
+                model: model.clone().unwrap_or_default(),
+                ..Failed::default()
+            };
+            let mut card = Card::new(Kind::Provider(status), failed, prompt);
+            card.limit = *usage_limit;
+            card.files = self.last_files;
+            card.read(ctx);
+            ask(
+                &card.inbox,
+                ctx,
+                EngineCall::get("/api/accounts"),
+                Reply::Accounts,
+            );
+            v.card = Some(card);
+            return;
+        }
         // The offer names the provider of the model the turn ran on, not the picker's.
         if let Some(model) = model.as_ref().filter(|_| *usage_limit) {
             let failed = Failed {
@@ -668,6 +743,10 @@ impl ChatArea {
                 if let Some(v) = self.turns.get_mut(&i) {
                     v.hud.restart(ctx, now);
                 }
+            }
+            Press::Providers => {
+                ctx.open(AreaId::Providers);
+                ctx.raise(ShellEvent::of(ShowProviders(Screen::Hub)));
             }
             Press::Pick => {
                 ctx.open(AreaId::Providers);
@@ -814,6 +893,7 @@ impl ChatArea {
                 Reply::Locals(Some(d)) => card.locals = locals_of(&d),
                 Reply::Config(None) | Reply::Auth(None) | Reply::Locals(None) => {}
                 Reply::Offer(o) => card.offer = o,
+                Reply::Accounts(d) => card.accounts = d,
                 Reply::Refreshed(d) => {
                     card.refreshing = false;
                     if d.is_some() {
@@ -868,6 +948,7 @@ impl ChatArea {
             }
         }
         card.ask_offer(ctx);
+        card.name_account();
         let verdict = match &mut card.kind {
             Kind::Standby(s) => s
                 .tick(&ctx.net(), OS, now * 1000.0)
@@ -1144,6 +1225,7 @@ mod tests {
                 text: None,
                 model: None,
                 usage_limit: None,
+                provider_status: None,
             });
             stream
         }

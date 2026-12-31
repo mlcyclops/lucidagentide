@@ -6664,6 +6664,9 @@ return Bun.serve({
         const prov = providerById(String(b.providerId ?? ""));
         const accountId = String(b.accountId ?? "");
         if (!prov) return json({ ok: false, error: "unknown provider" });
+        // The restart below would end the running answer.
+        const busy = backend.switchBlocker();
+        if (busy) return json({ ok: false, error: `Wait for it to finish, or stop it: ${busy}.` });
         if (accountId.startsWith("oauth:")) {
           // Disconnect ONE identity: rows (token blob included) gone; other accounts untouched.
           const idk = accountId.slice("oauth:".length);
@@ -6678,7 +6681,7 @@ return Bun.serve({
           if (rec?.key && (loadSettings().keys ?? {})[prov.env] === rec.key) setKey(prov.env, "");
         }
         removeAccount(prov.id, accountId);
-        try { await settingsSaved(); } finally { backend.restart(); } // the credential is gone either way
+        try { await settingsSaved(); } finally { backend.restartKeepingSession(); } // the credential is gone either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       if (p === "/api/accounts/switch" && req.method === "POST") {
@@ -6688,6 +6691,8 @@ return Bun.serve({
         if (!prov) return json({ ok: false, error: "unknown provider" });
         const view = (accountsSnapshot()[prov.id] ?? []).find((a) => a.id === accountId);
         if (!view) return json({ ok: false, error: "unknown account" });
+        const busy = backend.switchBlocker();
+        if (busy) return json({ ok: false, error: `Wait for it to finish, or stop it: ${busy}.` });
         if (view.kind === "oauth") {
           // Stored OAuth outranks an env key in omp, so unparking the identity is sufficient.
           const idk = accountId.slice("oauth:".length);
@@ -6704,7 +6709,7 @@ return Bun.serve({
           if (rec?.key) setKey(prov.env, rec.key); // legacy slot already holds its own key
         }
         setActiveAccount(prov.id, accountId);
-        try { await settingsSaved(); } finally { backend.restart(); } // the credential has changed either way
+        try { await settingsSaved(); } finally { backend.restartKeepingSession(); } // the credential has changed either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       // P-IMG.1 (ADR-0208): "Send to preview" for a chat image. Validate the image through the strict gate,

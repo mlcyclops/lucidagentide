@@ -365,6 +365,7 @@ mod tests {
                     text: None,
                     model: None,
                     usage_limit: None,
+                    provider_status: None,
                 });
                 sink.finish(Ok(()));
             }

@@ -537,6 +537,18 @@ describe.if(ALONE)("omp", () => {
     expect(events().some((e) => e.text?.includes("was restarted"))).toBe(false); // the agent of a new session held nothing
   }, 30_000);
 
+  test("a restart for another account goes on in the same conversation", async () => {
+    const backend = engine(100);
+    expect(await ask(backend, "one")).toContain("1 prompts");
+    const id = backend.currentSessionId();
+    backend.restartKeepingSession(); // the account in use changed: a new process, the same chat
+    expect(backend.currentSessionId()).toBe(id);
+    expect(await ask(backend, "two")).toContain("2 prompts");
+    expect(backend.currentSessionId()).toBe(id);
+    expect(count("session/resume")).toBe(1);
+    expect(notes.filter((n) => n.includes("does not know"))).toEqual([]);
+  }, 30_000);
+
   test("opening another session does not open the one that is left first", async () => {
     const backend = engine(100);
     await ask(backend, "a");

@@ -77,7 +77,7 @@ impl Judgment {
                     } else if arr(next, "chain").is_empty() {
                         "No judge model: the chat model answers the one pick omp cannot skip."
                     } else {
-                        "omp restarts with it; the next turn uses it."
+                        "The agent restarts with it; the next turn uses it."
                     };
                     ctx.toast(
                         ToastOpts::new(format!("Judgment backend: {}", s(next, "effective")), desc)

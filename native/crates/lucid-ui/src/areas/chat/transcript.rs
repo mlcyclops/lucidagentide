@@ -1270,6 +1270,7 @@ mod tests {
             text: Some("Hello!".into()),
             model: None,
             usage_limit: false,
+            provider_status: None,
         });
         assert_eq!(turn(&t, 1).text(), "Hello!");
         assert!(!t.is_running());
@@ -1284,6 +1285,7 @@ mod tests {
             text: None,
             model: None,
             usage_limit: false,
+            provider_status: None,
         });
         t.refresh_layout();
         let (g, p) = (turn(&t, 1).generation(), turn(&t, 1).parses());
