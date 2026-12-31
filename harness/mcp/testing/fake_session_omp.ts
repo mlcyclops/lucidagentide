@@ -10,7 +10,7 @@
 // process and "[echo]" answers with it.
 //
 // It says what it has open through LUCID's own part in omp (harness/omp/open_work_extension.ts), fed with the jobs and
-// turns of this stand-in. FAKE_SILENT=1: an omp that cannot say. FAKE_REFUSES: a model or thinking level it does not take.
+// turns of this stand-in. FAKE_SILENT=1: an omp that cannot say. FAKE_REFUSES: a model, thinking level or mode it does not take.
 
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -88,7 +88,7 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
   const s = open.get(id);
   if (!s) throw new Error(`ACP session not found: ${id}`);
   if (method === "session/close") { open.delete(id); return {}; }
-  if (method === "session/set_mode") { s.mode = p.modeId!; return {}; }
+  if (method === "session/set_mode") { if (process.env.FAKE_REFUSES === p.modeId) throw new Error(`unknown mode: ${p.modeId}`); s.mode = p.modeId!; return {}; }
   if (method === "session/set_config_option") {
     await Bun.sleep(Number(process.env.FAKE_CONFIG_MS ?? 0));
     const what = p.configId as "model" | "thinking";

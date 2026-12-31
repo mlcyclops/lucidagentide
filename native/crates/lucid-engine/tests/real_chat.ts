@@ -101,6 +101,9 @@ async function choices(said: Record<string, unknown>): Promise<void> {
   said["another model"] = await answer("/api/setConfig", { configId: "model", value: "p/two" });
   said["the list with it"] = await get("/api/config");
   await until("the model to be remembered", async () => (await L.ask("GET", "/api/model/last").then((r) => r.json())).data === "p/two");
+  said["a model omp refuses"] = await answer("/api/setConfig", { configId: "model", value: "p/gone" });
+  said["a number for a model"] = await answer("/api/setConfig", { configId: "model", value: 5 });
+  said["a mode omp refuses"] = await answer("/api/modes", { modeId: "nope" });
   said["the model back"] = await answer("/api/setConfig", { configId: "model", value: "p/one" });
   await until("the model to be remembered", async () => (await L.ask("GET", "/api/model/last").then((r) => r.json())).data === "p/one");
   // TypeScript opens another session here, and this program goes on with the same one (chat_launch.rs).

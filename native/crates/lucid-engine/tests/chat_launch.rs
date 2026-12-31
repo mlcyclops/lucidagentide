@@ -462,6 +462,7 @@ async fn what_omp_does_not_take_is_said_and_nothing_shows_it() {
     ] {
         let mode = ask(addr, path, body).await;
         assert_eq!(mode["ok"], false, "{mode}");
+        assert_eq!(mode["data"]["ui"], "agent", "what holds: {mode}");
     }
     let back = ask(addr, "/api/uimode", json!({ "uiMode": "agent" })).await;
     assert_eq!(back["data"]["ui"], "agent", "{back}");

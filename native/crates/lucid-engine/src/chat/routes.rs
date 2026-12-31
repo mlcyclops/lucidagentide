@@ -69,6 +69,9 @@ impl Answer {
         match made {
             Ok(data) => Self::json(&json!({ "ok": true, "data": data })),
             Err(NotMade::Refused(why)) => Self::json(&json!({ "ok": false, "error": why })),
+            Err(NotMade::NotTaken(why, now)) => {
+                Self::json(&json!({ "ok": false, "error": why, "data": now }))
+            }
             Err(NotMade::Broken(why)) => {
                 log(format_args!("chat: {why}"));
                 Self::internal_error()

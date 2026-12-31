@@ -591,6 +591,17 @@ describe.if(ALONE)("omp", () => {
     expect(await ask(backend, "c")).toBe("fake/one low default: 2 prompts");
   }, 30_000);
 
+  test("a model or a mode omp refuses is an error, and what held before still holds", async () => {
+    process.env.FAKE_REFUSES = "fake/two";
+    const backend = engine(5_000);
+    await expect(backend.setConfig("model", "fake/two")).rejects.toThrow("The agent did not take the change: unknown model: fake/two");
+    expect(backend.activeModelName()).toBe("fake/one");
+    process.env.FAKE_REFUSES = "plan";
+    backend.restart(); // the next omp has the new variable
+    await expect(backend.setUiMode("plan")).rejects.toThrow("The agent did not take the change");
+    expect((await backend.getModes()).ui).toBe("agent");
+  }, 30_000);
+
   test("a model the new process does not take is told once, with the one the chat goes on with", async () => {
     process.env.FAKE_FORGETS = "1";
     const backend = engine(5_000);
@@ -610,6 +621,7 @@ describe.if(ALONE)("omp", () => {
     const backend = engine(5_000);
     for (const next of [() => backend.newSession(), () => backend.setConfig("model", "fake/one")]) {
       delete process.env.FAKE_REFUSES;
+      backend.restart(); // an omp that takes the model again
       await backend.newSession();
       await ask(backend, "one");
       await backend.setConfig("model", "fake/two");

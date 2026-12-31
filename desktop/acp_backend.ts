@@ -634,6 +634,11 @@ function errText(e: unknown): string {
   return String(e).slice(0, 200);
 }
 
+/** omp refused a change the user made. The message is for the user. */
+export class NotTaken extends Error {
+  constructor(why: unknown) { super(`The agent did not take the change: ${errText(why)}`); }
+}
+
 /** P-ASKLUCID.SPEED1: where a side completion is, for a caller that shows it: behind another one, opening its
  *  throwaway session, or receiving the answer's first text. */
 export type CompletePhase = "queued" | "starting" | "writing";
@@ -2072,8 +2077,8 @@ class Backend {
   /** Switch the ACP session mode via session/set_mode (canonical; emits current_mode_update). */
   async setMode(modeId: string): Promise<{ available: any[]; current: string }> {
     await this.ensureSession();
-    await this.acp!.request("session/set_mode", { sessionId: this.sessionId, modeId }).catch(() => {});
-    this.currentModeId = modeId; // optimistic; current_mode_update will confirm/correct
+    await this.acp!.request("session/set_mode", { sessionId: this.sessionId, modeId }).catch((e: unknown) => { throw new NotTaken(e); });
+    this.currentModeId = modeId;
     return { available: this.availableModes, current: this.currentModeId };
   }
   /** P-ACP.3: set the composer's Plan/Ask/Agent. Plan→omp `plan`; Agent/Ask→omp `default`, with
@@ -2319,12 +2324,14 @@ class Backend {
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
     const sid = this.sessionId;
-    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch(() => null);
+    let refused: NotTaken | null = null;
+    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch((e: unknown) => { refused = new NotTaken(e); return null; });
     // A late answer for a session that is no longer the open one says nothing about the open one.
     if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
     if (r) this.unset = null; // the user chose since
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
+    if (refused) throw refused;
     return this.configOptions;
   }
   /** The live ACP session id (matches the omp on-disk session id), or null when fresh.

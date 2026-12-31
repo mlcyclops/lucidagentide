@@ -132,6 +132,8 @@ impl Lists {
 pub(super) enum NotMade {
     /// The user reads this.
     Refused(String),
+    /// omp refused it: why, and what holds now.
+    NotTaken(String, Value),
     /// Something else is wrong, which the log says.
     Broken(String),
 }
@@ -142,8 +144,12 @@ impl From<String> for NotMade {
     }
 }
 
-fn not_taken(e: &AcpError) -> NotMade {
-    NotMade::Refused(format!("The agent did not take the change: {e}"))
+fn not_taken(e: &AcpError, now: Value) -> NotMade {
+    let why = match e {
+        AcpError::Agent(e) => e.message.clone(),
+        e => e.to_string(),
+    };
+    NotMade::NotTaken(format!("The agent did not take the change: {why}"), now)
 }
 
 fn list(value: &Value) -> Value {
@@ -498,10 +504,14 @@ impl Host {
 
     /// `/api/setConfig`.
     pub(super) fn choose(&self, chat: &Chat, id: &str, value: &str) -> Result<Value, NotMade> {
-        chat.in_session(|client, session| self.set_option(client, session, id, value))?
-            .map_err(|e| not_taken(&e))?;
+        let taken =
+            chat.in_session(|client, session| self.set_option(client, session, id, value))?;
         self.keep();
-        Ok(list(&self.lists().options))
+        let now = list(&self.lists().options);
+        match taken {
+            Ok(()) => Ok(now),
+            Err(e) => Err(not_taken(&e, now)),
+        }
     }
 
     /// `GET /api/modes`.
@@ -525,8 +535,9 @@ impl Host {
 
     /// `POST /api/modes`: omp's own mode.
     pub(super) fn omp_mode(&self, chat: &Chat, mode: &str) -> Result<Value, NotMade> {
-        chat.in_session(|client, session| self.set_mode(client, session, mode))?
-            .map_err(|e| not_taken(&e))?;
+        if let Err(e) = chat.in_session(|client, session| self.set_mode(client, session, mode))? {
+            return Err(not_taken(&e, self.mode_answer()?));
+        }
         let lists = self.lists();
         Ok(json!({ "available": list(&lists.modes), "current": lists.mode }))
     }
@@ -569,8 +580,9 @@ impl Host {
                 UiMode::Agent | UiMode::Plan => Chosen::Agent,
             };
         }
-        chat.in_session(|client, session| self.set_mode(client, session, to))?
-            .map_err(|e| not_taken(&e))?;
+        if let Err(e) = chat.in_session(|client, session| self.set_mode(client, session, to))? {
+            return Err(not_taken(&e, self.mode_answer()?));
+        }
         if full_auto {
             self.launcher.change(|values| {
                 values.insert("mainFullAuto".into(), json!(true));
@@ -623,7 +635,7 @@ fn limit() -> RequestOpts {
 impl fmt::Debug for NotMade {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(why) | Self::Broken(why) => f.write_str(why),
+            Self::Refused(why) | Self::NotTaken(why, _) | Self::Broken(why) => f.write_str(why),
         }
     }
 }

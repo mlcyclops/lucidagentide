@@ -135,7 +135,7 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, NotTaken, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
@@ -2876,6 +2876,13 @@ function clientError(e: unknown, generic: string): string {
   console.error(`[dev] ${generic}:`, e);
   if (e instanceof SettingsNotSaved) return e.message; // written for the user
   return generic;
+}
+
+const modesView = async () => ({ ...await backend.getModes(), fullAuto: fullAutoView() });
+/** The answer when omp refused a change: why, and as `data` what holds now. */
+async function notTaken(e: unknown, now: () => unknown): Promise<Response> {
+  if (e instanceof NotTaken) return json({ ok: false, error: e.message, data: await now() });
+  throw e;
 }
 
 // Typed read of a POST JSON body. Bun types `req.json()` as `unknown`; this helper is the single
@@ -7637,12 +7644,12 @@ return Bun.serve({
         return json({ ok: true, data: exportCuiArchive({ dest: typeof b.dest === "string" ? b.dest : undefined, reviewer: typeof b.reviewer === "string" ? b.reviewer : undefined, designation: typeof b.designation === "object" && b.designation ? b.designation : undefined }) });
       }
       if (p === "/api/personal/exports") return json({ ok: true, data: exportHistory() });
-      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId: string; value: string }>(req); const data = await backend.setConfig(configId, value); if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
+      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
       // P-ACP.2 (ADR-0027): ACP session modes (Plan / Agent). GET lists them + the active one;
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
-        if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); return json({ ok: true, data: await backend.setMode(String(b.modeId ?? "default")) }); }
-        return json({ ok: true, data: { ...await backend.getModes(), fullAuto: fullAutoView() } });
+        if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); const data = await backend.setMode(String(b.modeId ?? "default")).catch((e) => notTaken(e, modesView)); return data instanceof Response ? data : json({ ok: true, data }); }
+        return json({ ok: true, data: await modesView() });
       }
       // P-ACP.3: the composer's 3-way Plan/Ask/Agent. Ask = omp `default` + per-tool approval prompts.
       if (p === "/api/uimode" && req.method === "POST") {
@@ -7657,7 +7664,8 @@ return Bun.serve({
         } else if (loadSettings().mainFullAuto) {
           const s = loadSettings(); s.mainFullAuto = false; saveSettings(s); // off is kept before the session answers, on after
         }
-        const modes = await backend.setUiMode(m);
+        const modes = await backend.setUiMode(m).catch((e) => notTaken(e, modesView));
+        if (modes instanceof Response) return modes;
         if (m === "auto") {
           const s = loadSettings();
           s.mainFullAuto = true;

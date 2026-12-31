@@ -486,7 +486,6 @@ On purpose different:
   TypeScript drops it without a word.
 - "Refresh models" starts a new omp and goes on with the same conversation, model, mode and thinking. TypeScript opens
   a new session.
-- A mode or a model that omp refuses is an error to the window. TypeScript shows the mode as if it were set.
 - When a new omp does not go back to Plan mode, no message goes to it until the user chooses the mode again.
 - What came in the 4 ms after a write goes to the window in one piece. TypeScript writes one for each event. An answer
   of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
