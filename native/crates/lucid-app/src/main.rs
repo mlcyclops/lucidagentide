@@ -658,16 +658,73 @@ fn shells(
     }
 }
 
-fn main() -> eframe::Result {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
-        {
-            println!("{APP_VERSION}");
+/// `--version` and `--check-install`: answers on the terminal and opens nothing.
+fn asked_only() -> Option<eframe::Result> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
+            {
+                println!("{APP_VERSION}");
+            }
+            Some(Ok(()))
         }
-        return Ok(());
+        Some("--check-install") => Some(check_install()),
+        _ => None,
     }
-    if std::env::args().nth(1).as_deref() == Some("--check-install") {
-        return check_install();
+}
+
+/// Makes this the one window of its data folder, takes the `lucid://` link of the command line and what a release
+/// registers. `Break`: another window has it, and got the link.
+fn first_start(
+    launch: Option<&Launch>,
+    ctx: &Arc<OnceLock<egui::Context>>,
+) -> ControlFlow<(), (Option<single_instance::InstanceLock>, Receiver<String>)> {
+    let (links, arriving) = mpsc::channel();
+    links::queue(&std::env::args().collect::<Vec<_>>(), &links);
+    let instance = match launch {
+        Some(l) => single_instance(l, ctx, &links)?,
+        None => None,
+    };
+    if let Some(l) = launch
+        && l.claims_links()
+    {
+        claim_links(l);
+    }
+    #[cfg(target_os = "macos")]
+    links::apple::watch(links);
+    ControlFlow::Continue((instance, arriving))
+}
+
+/// What an installed release takes for itself at each start: `lucid://` links, and on Windows the `lucid` command.
+fn claim_links(l: &Launch) {
+    #[cfg(windows)]
+    if let Some(package) = &l.package
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        cli_forwarder::install(std::path::Path::new(&local), &package.resources);
+    }
+    // Only Windows needs the launch.
+    #[cfg(not(windows))]
+    let _ = l;
+    // `reg.exe` and `xdg-settings` take their time.
+    std::thread::spawn(|| {
+        let _ = deep_link::register_protocol_client(
+            deep_link::AUTH_PROTOCOL,
+            "lucidagentide-desktop.desktop",
+            None,
+        );
+    });
+}
+
+/// A release's window id: the name of its menu entry.
+fn window_id(l: &Launch) -> Option<&'static str> {
+    let release = l.package.as_ref()?.channel == packaged::Channel::Release;
+    release.then_some("lucidagentide-desktop")
+}
+
+fn main() -> eframe::Result {
+    if let Some(answer) = asked_only() {
+        return answer;
     }
     lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
@@ -686,35 +743,10 @@ fn main() -> eframe::Result {
         ));
         return Ok(());
     }
-    let (links, arriving_links) = mpsc::channel();
-    links::queue(&std::env::args().collect::<Vec<_>>(), &links);
-    let instance = match &launch {
-        Ok(l) => match single_instance(l, &ctx_cell, &links) {
-            ControlFlow::Break(()) => return Ok(()),
-            ControlFlow::Continue(lock) => lock,
-        },
-        Err(_) => None,
+    let (instance, arriving_links) = match first_start(launch.as_ref().ok(), &ctx_cell) {
+        ControlFlow::Break(()) => return Ok(()),
+        ControlFlow::Continue(first) => first,
     };
-    if let Ok(l) = &launch
-        && l.claims_links()
-    {
-        #[cfg(windows)]
-        if let Some(package) = &l.package
-            && let Some(local) = std::env::var_os("LOCALAPPDATA")
-        {
-            cli_forwarder::install(std::path::Path::new(&local), &package.resources);
-        }
-        // `reg.exe` and `xdg-settings` take their time.
-        std::thread::spawn(|| {
-            let _ = deep_link::register_protocol_client(
-                deep_link::AUTH_PROTOCOL,
-                "lucidagentide-desktop.desktop",
-                None,
-            );
-        });
-    }
-    #[cfg(target_os = "macos")]
-    links::apple::watch(links);
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let old = web::Engine::default();
     let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
@@ -723,12 +755,7 @@ fn main() -> eframe::Result {
         (Arc::clone(&old), without)
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
-    let window_id = launch
-        .as_ref()
-        .ok()
-        .and_then(|l| l.package.as_ref())
-        .filter(|p| p.channel == packaged::Channel::Release)
-        .map(|_| "lucidagentide-desktop");
+    let window_id = launch.as_ref().ok().and_then(window_id);
     let ending = Ending::default();
     let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
