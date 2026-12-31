@@ -1250,12 +1250,16 @@ fn field_id() -> Id {
     Id::unique("lucid-preview-path")
 }
 
+/// The Pick button is to take the focus.
+#[derive(Clone, Copy)]
+struct Refocus;
+
 /// The Pick button (`pickButtonHtml`); true when it was pressed.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a private helper of the head"
 )]
-fn pick_button(ui: &mut Ui, on: bool, bare: bool) -> bool {
+fn pick_button(ui: &mut Ui, on: bool, bare: bool, refocus: Option<Refocus>) -> bool {
     let pick_tip = if cfg!(target_os = "macos") {
         "Pick element · ⌘⇧C|Hover the page and click an element to attach its selector, HTML, \
              styles and a screenshot to the chat. Pick as many as you like; Esc stops."
@@ -1263,13 +1267,16 @@ fn pick_button(ui: &mut Ui, on: bool, bare: bool) -> bool {
         "Pick element · Ctrl+Shift+C|Hover the page and click an element to attach its selector, \
              HTML, styles and a screenshot to the chat. Pick as many as you like; Esc stops."
     };
-    Button {
+    let response = Button {
         bare,
         on,
         ..Button::new(Glyph::Svg(PICK_SVG), "Pick", pick_tip)
     }
-    .show(ui)
-    .clicked()
+    .show(ui);
+    if refocus.is_some() {
+        response.request_focus();
+    }
+    response.clicked()
 }
 
 /// The speaker (`#prevMute`); true when it was pressed.
@@ -1381,7 +1388,8 @@ impl Area for PreviewArea {
         )
         .show(ui)
         .clicked();
-        let pick = pick_button(ui, self.pick.on(), bare);
+        let refocus = self.pick.take_refocus().then_some(Refocus);
+        let pick = pick_button(ui, self.pick.on(), bare, refocus);
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,

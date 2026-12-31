@@ -108,6 +108,8 @@ pub(super) struct Pick {
     card: Option<Card>,
     /// The id of the question that re-arms a reloaded page.
     rearm: Option<String>,
+    /// The card closed, so the focus goes back to the Pick button.
+    refocus: bool,
 }
 
 impl Default for Pick {
@@ -119,6 +121,7 @@ impl Default for Pick {
             shooting: None,
             card: None,
             rearm: None,
+            refocus: false,
         }
     }
 }
@@ -326,9 +329,20 @@ impl Pick {
         }
     }
 
+    /// Whether the Pick button gets the focus now, after its card closed.
+    pub(super) fn take_refocus(&mut self) -> bool {
+        std::mem::take(&mut self.refocus)
+    }
+
+    fn close_card(&mut self) -> Option<Card> {
+        let card = self.card.take();
+        self.refocus |= card.is_some();
+        card
+    }
+
     /// Esc, from the window or from the page.
     pub(super) fn escape(&mut self, page: Option<&WebPage>) {
-        if self.card.take().is_none() {
+        if self.close_card().is_none() {
             self.stop(page);
         }
     }
@@ -403,12 +417,15 @@ impl Pick {
         if attach {
             self.attach(path, ctx);
         } else if close {
-            self.card = None;
+            self.close_card();
+        }
+        if attach || close {
+            ui.ctx().request_repaint();
         }
     }
 
     fn attach(&mut self, path: &str, ctx: &AreaCtx<'_>) {
-        let Some(card) = self.card.take() else {
+        let Some(card) = self.close_card() else {
             return;
         };
         self.count += 1;
