@@ -57,6 +57,8 @@ struct Told {
     recoveries: Vec<Recovery>,
     /// The answer and the error of each turn.
     ended: Vec<(String, Option<String>)>,
+    /// How often a guest's words went to omp.
+    guests: usize,
 }
 
 struct Around {
@@ -107,6 +109,9 @@ impl App for Around {
             preamble: "<rules/>\n\n".into(),
             model: "p/chat".into(),
         })
+    }
+    fn guest_spoke(&self) {
+        self.told.lock().expect("told").guests += 1;
     }
     fn began(&self, _: &str, say: Say) {
         *self.say.lock().expect("say") = Some(say);
@@ -498,7 +503,7 @@ fn a_text_sent_into_a_running_turn_is_a_note_and_never_lost() {
     };
     assert_eq!(bench.chat.note("and this"), Ok(2));
     // omp's extension fetches them after a tool.
-    assert_eq!(bench.chat.notes().drain(MASTER), ["also this", "and this"]);
+    assert_eq!(bench.chat.hand_over_notes(), ["also this", "and this"]);
     for i in 0..8 {
         assert_eq!(bench.chat.note(&format!("note {i}")), Ok(i + 1));
     }
@@ -581,6 +586,38 @@ fn a_turn_whose_omp_died_ends_and_the_next_one_goes_on_in_the_same_session() {
 }
 
 #[test]
+fn a_guest_speaks_in_the_turn_that_gets_the_words() {
+    let bench = Bench::plain(&json!({
+        "go": [{ "chunk": "working" }, { "file": "on" }], "next": [{ "chunk": "a" }], "last": [{ "chunk": "b" }],
+    }));
+    let guests = || bench.told.lock().expect("told").guests;
+    let guest = |text: &str| Ask {
+        guest: true,
+        ..Ask::new(text)
+    };
+    let window = bench.start("go");
+    read_to(&window, is_text("working"));
+    let Sent::Added(_) = bench.chat.send(guest("one")) else {
+        panic!("the turn runs")
+    };
+    assert_eq!(guests(), 0, "omp does not have it yet");
+    assert_eq!(bench.chat.hand_over_notes(), ["one"]);
+    assert_eq!(guests(), 1);
+    let Sent::Added(_) = bench.chat.send(guest("two")) else {
+        panic!("the turn runs")
+    };
+    bench.signal("on");
+    rest(&window);
+    assert_eq!(guests(), 1);
+    // The next turn is the user's and carries what the guest wrote.
+    bench.say("next");
+    assert!(bench.prompts()[1].contains("two"), "{:?}", bench.prompts());
+    assert_eq!(guests(), 2);
+    bench.say("last");
+    assert_eq!(guests(), 2);
+}
+
+#[test]
 fn a_note_in_a_prompt_that_got_nowhere_waits_again() {
     let bench = Bench::plain(&json!({
         "go": [{ "chunk": "a" }], "dies": [{ "exit": 3 }], "again": [{ "chunk": "b" }],
@@ -654,7 +691,7 @@ fn a_silent_turn_is_asked_first() {
     };
     read_to(&window, asked);
     until("the note", || bench.chat.notes().count(MASTER) == 1);
-    assert_eq!(bench.chat.notes().drain(MASTER), [HEALTH_PROBE_NOTE]);
+    assert_eq!(bench.chat.hand_over_notes(), [HEALTH_PROBE_NOTE]);
     // Asked a moment ago, so nothing more for now, however long it stays silent.
     let slow = |e: &ChatEvent| matches!(e, ChatEvent::Turn(TurnEvent::Slow { .. }));
     for _ in 0..4 {
@@ -1360,7 +1397,7 @@ fn a_note_taken_for_a_prompt_that_stop_kept_back_waits_again() {
     assert_eq!(done(&bench.say("go")), "");
     assert_eq!(bench.prompts().len(), 0);
     until("the end", || bench.turns_ended() == 1);
-    assert_eq!(bench.chat.notes().drain(MASTER), ["remember"]);
+    assert_eq!(bench.chat.hand_over_notes(), ["remember"]);
 }
 
 #[test]

@@ -250,9 +250,6 @@ impl ChatGroup {
                 return Answer::not_started("The chat stream failed.");
             }
         };
-        if guest {
-            self.host.guest_spoke();
-        }
         match self.chat.send(ask) {
             Sent::Started(window)
             | Sent::Added(window)

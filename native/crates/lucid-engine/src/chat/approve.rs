@@ -22,7 +22,6 @@ use lucid_policy::network_whitelist::{WhitelistContext, load_whitelist};
 use lucid_session::agent_turn::{
     Decided, Decision, Network, Policy, Rules, Site, Turns, WebRule, WebTarget,
 };
-use lucid_session::turn_life::Ask;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -55,6 +54,7 @@ pub(super) struct Approvals {
 impl Approvals {
     pub(super) fn turn_began(&self) {
         locked(&self.opened).clear();
+        self.guest.store(false, Ordering::SeqCst);
     }
 }
 
@@ -217,17 +217,9 @@ impl Host {
         Rules(self.clone())
     }
 
-    /// A turn begins with the words of `ask`.
-    pub(super) fn turn_of(&self, ask: &Ask) {
-        self.approvals.guest.store(false, Ordering::SeqCst);
-        if ask.guest {
-            self.guest_spoke();
-        }
-    }
-
     /// A guest's words are about to reach the agent. When the user turned full auto off for those, or the settings
-    /// cannot be read, this turn asks as Agent does.
-    pub(super) fn guest_spoke(&self) {
+    /// cannot be read, this turn asks as Agent does from here on.
+    pub(super) fn a_guest_speaks(&self) {
         let values = self.launcher.values();
         if values.map_or(true, |v| {
             v.get("guestFullAuto") == Some(&Value::Bool(false))

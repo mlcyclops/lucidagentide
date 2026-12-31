@@ -111,8 +111,7 @@ impl App for Host {
         self.updated(session, update);
     }
 
-    fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String> {
-        self.turn_of(ask);
+    fn prepare(&self, client: &AcpClient, session: &str, _: &Ask) -> Result<Prepared, String> {
         let creator = {
             let lists = self.lists();
             if let Some(why) = lists.not_in_mode {
@@ -137,6 +136,10 @@ impl App for Host {
             }),
             model,
         })
+    }
+
+    fn guest_spoke(&self) {
+        self.a_guest_speaks();
     }
 
     fn began(&self, session: &str, say: Say) {

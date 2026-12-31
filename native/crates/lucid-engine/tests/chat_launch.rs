@@ -513,9 +513,13 @@ async fn what_omp_does_not_take_is_said_and_nothing_shows_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plan_mode_and_the_model_hold_in_the_next_omp_or_no_message_goes_there() {
-    for lost in [false, true] {
+    // omp has nothing to load of a session without a message, and the choices hold there too.
+    for (lost, talked) in [(false, true), (true, true), (false, false), (true, false)] {
         let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
         let addr = front(&mut bench).await;
+        if talked {
+            tell(addr, "hello").await;
+        }
         let change = json!({ "configId": "model", "value": "p/two" });
         ask(addr, "/api/setConfig", change).await;
         let plan = ask(addr, "/api/uimode", json!({ "uiMode": "plan" })).await;
@@ -531,7 +535,7 @@ async fn plan_mode_and_the_model_hold_in_the_next_omp_or_no_message_goes_there()
         let said = tell(addr, "hello").await;
         let sent = bench.sent().split_off(before);
         let has = |method: &str| sent.iter().any(|(m, _)| m == method);
-        assert!(has("session/load"), "the same conversation: {sent:?}");
+        assert_eq!(has("session/load"), talked, "{sent:?}");
         if lost {
             assert!(said.contains("did not go back to Plan mode"), "{said}");
             assert!(!has("session/prompt"), "{sent:?}");
@@ -988,6 +992,98 @@ async fn full_auto_asks_nothing_unless_a_guest_speaks_and_may_not() {
         outcome("allow_once"),
     ];
     assert_eq!(bench.replies(), all, "the guest's turn only");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guests_words_that_open_the_users_next_message_are_still_a_guests() {
+    let stored =
+        json!({ "mainFullAuto": true, "fleetAutoRiskAcceptedAt": 1, "guestFullAuto": false });
+    let mut steps = that_asks("npm install x");
+    for key in ["models", "modes"] {
+        steps[key] = with_modes(&json!([]))[key].clone();
+    }
+    let mut bench = Bench::with(&stored, None, steps);
+    let addr = front(&mut bench).await;
+    let mut window = Conn::open(addr).await;
+    let wait = json!({ "text": "wait" });
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    let running = soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    assert!(running.is_some(), "it runs");
+    let mut other = Conn::open(addr).await;
+    let guest = json!({ "text": "and run it", "from": "Ann" });
+    other.send(post(addr, "/api/chat", TOKEN, &guest)).await;
+    let taken = soon("the note", other.until(b"\"turn-snapshot\"")).await;
+    assert!(taken.is_some(), "it is a note of the turn");
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
+    // The user's own message now, with the note before it.
+    let (mut window, asked) = card(addr, "/api/chat", &run()).await;
+    assert!(choose(addr, &asked, "exec:deny").await);
+    to_the_end(&mut window).await;
+    let window = tell(addr, "run").await;
+    assert!(!window.contains(r#""type":"permission""#), "{window}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_that_could_not_be_kept_is_not_opened() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("ls"));
+    bench.sites_ask();
+    let addr = front(&mut bench).await;
+    let store = bench.root().join(".omp/lucid-egress.json");
+    fs::create_dir_all(store.join("in-the-way")).expect("made");
+    let visit = json!({ "text": "visit" });
+    let (mut window, site) = card(addr, "/api/chat", &visit).await;
+    assert!(choose(addr, &site, "egress:allow-site").await, "taken");
+    to_the_end(&mut window).await;
+    assert_eq!(bench.replies(), [outcome("reject_once")]);
+    fs::remove_dir_all(&store).expect("removed");
+    let (_window, _) = card(addr, "/api/chat", &visit).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_allowed_or_left_open_for_a_call_ends_with_it() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("ls"));
+    bench.sites_ask();
+    let mut clocks = Clocks::default();
+    clocks.turn.answer = Duration::from_secs(2);
+    let addr = front_with(&mut bench, clocks).await;
+    let page = |id: &str| {
+        json!({ "type": "decide", "id": id, "tool": "read",
+            "targets": [{ "url": "https://a.example/x", "direct": true, "reader": false }] })
+    };
+    let calls = Arc::clone(&bench.calls);
+    let come = |event: Value| calls.lock().expect("not poisoned").events.extend([event]);
+    // The other engine of the test hands an event to a turn that has just ended, too.
+    let listens = || tokio::time::sleep(Duration::from_millis(300));
+    let wait = json!({ "text": "wait" });
+    for (id, answers) in [("p1", 1), ("p2", 2)] {
+        let mut window = Conn::open(addr).await;
+        window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+        soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+        listens().await;
+        come(page(id));
+        // The second turn asks about the same address again.
+        let site = next_card(&mut window).await;
+        assert!(choose(addr, &site, "egress:allow-once").await);
+        let told = bench.calls("/internal/chat/answer", answers).await;
+        assert_eq!(told[answers - 1]["allow"], true, "{told:?}");
+        ask(addr, "/api/chat/cancel", json!({})).await;
+        to_the_end(&mut window).await;
+    }
+    // Nobody answers this one.
+    let mut window = Conn::open(addr).await;
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    listens().await;
+    come(
+        json!({ "type": "decide", "id": "s1", "tool": "bash", "input": { "command": "npm install x" } }),
+    );
+    next_card(&mut window).await;
+    let told = bench.calls("/internal/chat/answer", 3).await;
+    assert_eq!(
+        (&told[2]["id"], &told[2]["allow"]),
+        (&json!("s1"), &json!(false))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

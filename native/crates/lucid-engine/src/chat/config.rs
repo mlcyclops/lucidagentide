@@ -277,7 +277,7 @@ impl Host {
         // What was chosen for this session, when an omp had it before.
         let (shown, model, thinking) = {
             let mut lists = self.lists();
-            let before = if lists.session == session {
+            let before = if lists.session == session || how == Opened::InPlace {
                 (
                     lists.mode.clone(),
                     lists.next.take().unwrap_or_else(|| lists.model()),

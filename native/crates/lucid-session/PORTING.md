@@ -266,7 +266,7 @@ The cases are a table, `diff/agent_turn_cases.json`, which both versions run aga
 | TS | Rust |
 | --- | --- |
 | `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
-| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too; its `detail` is `argumentText` of desktop/tool_approval.ts (8eef24d6e94f0228daa468071ce69ce8419af359), with the folder and the variables a call sets on lines of their own |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too; its `detail` is `argumentText` of desktop/tool_approval.ts (8eef24d6e94f0228daa468071ce69ce8419af359), except that an argument stands alone only when it is the only one that could pass for what runs. Otherwise every argument has its name, on lines of their own. The folder and the variables a call sets follow; a text of several lines is then marked with bars |
 | `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
 | `cancel()` | `Turns::stop()` |
 | `approveCall`, `askEgress` for a page read without the browser | `Turns::decide`, `Turns::ask_site`, `Turns::take_back`: a call omp does not ask about itself |
@@ -280,11 +280,11 @@ What holds:
 - State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
 - omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined. The form that asks whether a plan may start is a person's.
 - A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
-- A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
+- A command is shown whole up to 64 KiB. A longer one can only be refused. Any other text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
 - A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
 - A button says what its kind does. omp is answered for one call at a time. An option that omp would keep for later calls is neither offered nor sent, so every call comes back to the rule.
 - Allowing a command tells omp to allow this one call. The command shown is the one in the request.
-- "For the rest of this turn" covers the commands that start only programs of the allowed one and reach no further than it did (the rating's tier). When the programs of a command cannot be told it covers that very call again, and for a command that always asks it covers that call.
+- "For the rest of this turn" covers the commands that start only programs of the allowed one and reach no further than it did (the rating's tier). When the programs of a command cannot be told it covers that very call again, and for a command that always asks it covers that call. It holds for the same folder and the same variables only. In TypeScript an answer for a compound command covers every command of that folder (ADR-0873).
 - The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
 - An answer that counts for longer than the turn is saved before omp hears of it, while the turn can end or be stopped. When it cannot be saved the call is refused and the window gets a `note`.
 - `answer` is true when omp was told, or the site of a call was allowed and the call itself is asked about next. The log says allowed only then.
@@ -342,6 +342,8 @@ What holds:
 - The replay of `session/load` comes before its reply, while no turn runs, and reaches no window.
 - No omp starts beside one whose end is not confirmed, nor beside the omp of an engine that crashed: that one gets two seconds to end by itself and is then ended, when its process number and the time it began are the ones the engine wrote down. Another session is closed before one is opened.
 - While a turn runs it is in one file, for this user only: a call before omp may start it, a text before a window gets it. After a crash the next engine shows the turn under its old ids as far as it came, writes it to the log once, and tells the agent with the next prompt. A torn line in this file or in the log spoils only itself.
+- A guest speaks from the moment omp gets the words: with the prompt, with a note that a prompt carries, or with a note that omp fetches. The guest rule then holds to the end of that turn.
+- A session without a message is not on omp's disk. The next omp opens a new one in its place, with the mode, model and thinking the person chose (`Opened::InPlace`).
 - A text sent into a running turn that eight waiting notes leave no room for comes back as `Sent::NotAdded`. A note in a prompt that died before any answer waits for the next one.
 - A record in the log has `turnId` in addition.
 

@@ -56,7 +56,7 @@ pub use beside::{Say, Standing};
 pub use event::{ChatEvent, to_json};
 pub use last_session::{LastSession, is_session_id, read_last_session, write_last_session};
 pub use live::{Health, Held, Keep, OpenCall, RESTART_MARKER, Resting};
-pub use notes::{CARRIED_MARKER, NoteRefused, Notes};
+pub use notes::{CARRIED_MARKER, Note, NoteRefused, Notes};
 pub use window::{Next, Window};
 
 use crate::agent_turn::{
@@ -118,6 +118,9 @@ pub trait App: Send + Sync {
     /// Why this turn may not run, for the person.
     fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String>;
 
+    /// Words of somebody else than the user are about to go to omp, in the turn that runs.
+    fn guest_spoke(&self) {}
+
     /// A turn has its session and is about to run. `say` shows events in it.
     fn began(&self, _session: &str, _say: Say) {}
 
@@ -162,10 +165,12 @@ pub trait App: Send + Sync {
 
 /// How omp got the chat's session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::exhaustive_enums, reason = "one or the other")]
+#[expect(clippy::exhaustive_enums, reason = "an app treats each in its own way")]
 pub enum Opened {
     /// It is new.
     New,
+    /// It is new to omp. The person sees the session of the omp before, which had no message yet.
+    InPlace,
     /// It was read from disk.
     Loaded,
 }
@@ -429,6 +434,8 @@ struct State {
     starts: Starts,
     /// The session had no prompt yet, so omp has not written it down and cannot open it again.
     fresh: bool,
+    /// The next new session stands in for such a one.
+    in_place: bool,
     /// Where the last prompt went: the agent is told when the next goes to another process.
     prompted: Option<Prompted>,
     first_prompt: Option<FirstPrompt>,
@@ -449,6 +456,7 @@ impl State {
     fn forget_fresh(&mut self) {
         if std::mem::take(&mut self.fresh) {
             self.session = None;
+            self.in_place = true;
         }
     }
 }
@@ -837,7 +845,7 @@ impl Inner {
         {
             let mut state = locked(&self.state);
             state.session = Some(session.to_owned());
-            state.fresh = how == Opened::New;
+            state.fresh = how != Opened::Loaded;
         }
         write_last_session(
             &self.files.last_session,
@@ -863,7 +871,13 @@ impl Inner {
             .map_err(|e| e.to_string())?;
         let id = reply["sessionId"].as_str().or(reply["id"].as_str());
         let id = id.ok_or("the agent opened no session")?;
-        self.opened(omp, id, &reply, Opened::New);
+        let in_place = std::mem::take(&mut locked(&self.state).in_place);
+        let how = if in_place {
+            Opened::InPlace
+        } else {
+            Opened::New
+        };
+        self.opened(omp, id, &reply, how);
         Ok(id.to_owned())
     }
 }
@@ -960,7 +974,11 @@ impl Chat {
                 }
                 let text = ask.note.as_ref().or(ask.shown.as_ref());
                 let text = text.unwrap_or(&ask.text);
-                return match inner.notes.add(MASTER, text) {
+                let note = Note {
+                    text: text.clone(),
+                    guest: ask.guest,
+                };
+                return match inner.notes.add(MASTER, note) {
                     Ok(_) => Sent::Added(window),
                     Err(why) => Sent::NotAdded(window, why),
                 };
@@ -1066,7 +1084,14 @@ impl Chat {
         self.inner.notes.add(MASTER, text)
     }
 
-    /// The notes, for omp's extension that fetches them and for the lanes.
+    /// The notes for the chat's omp, which reads them after a tool.
+    pub fn hand_over_notes(&self) -> Vec<String> {
+        let notes = self.inner.notes.drain(MASTER);
+        self.inner.spoken(&notes);
+        notes.into_iter().map(|note| note.text).collect()
+    }
+
+    /// The notes that wait.
     pub fn notes(&self) -> &Notes {
         &self.inner.notes
     }

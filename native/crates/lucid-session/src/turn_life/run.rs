@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Say, Turn, epoch_ms, event, left_to_user, live,
-    locked, notes, recovering, unavailable,
+    Ask, ChatEvent, Ended, Inner, Live, MASTER, Note, Say, Turn, epoch_ms, event, left_to_user,
+    live, locked, notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
 use crate::session_steps::{begin_step_turn, end_step_turn, note_step_event};
@@ -225,6 +225,13 @@ impl Inner {
         }
     }
 
+    /// omp gets these notes now, so whoever wrote them speaks in this turn.
+    pub(super) fn spoken(&self, notes: &[Note]) {
+        if notes.iter().any(|note| note.guest) {
+            self.app.guest_spoke();
+        }
+    }
+
     /// The model, the notes that go along, and the blocks of the prompt. From here on the turn is on
     /// disk.
     fn first_prompt(
@@ -233,7 +240,7 @@ impl Inner {
         omp: &Live,
         session: &str,
         ask: &Ask,
-    ) -> Result<(String, Vec<String>, Vec<Value>), String> {
+    ) -> Result<(String, Vec<Note>, Vec<Value>), String> {
         let prepared = self.app.prepare(omp.client(), session, ask)?;
         let cut = {
             let mut state = locked(&self.state);
@@ -242,8 +249,12 @@ impl Inner {
         };
         let restarted = self.restarted(omp.number, session);
         let notes = self.notes.carry(MASTER);
+        if ask.guest {
+            self.app.guest_spoke();
+        }
+        self.spoken(&notes);
         let mut before: Vec<_> = cut.iter().map(Cut::note).collect();
-        before.extend(notes.iter().cloned());
+        before.extend(notes.iter().map(|note| note.text.clone()));
         let mut carried = notes::carried(&before);
         if !carried.is_empty() {
             carried.push_str("\n\n");
@@ -291,7 +302,7 @@ impl Inner {
         turn: &Arc<Turn>,
         ask: &Ask,
         model: &mut String,
-        notes: &mut Vec<String>,
+        notes: &mut Vec<Note>,
     ) -> Outcome {
         let failed = |error: String| Outcome {
             error: Some(error),
@@ -449,7 +460,7 @@ impl Inner {
         Some((round, end))
     }
 
-    fn end(&self, turn: &Turn, ask: &Ask, model: &str, notes: Vec<String>, outcome: &Outcome) {
+    fn end(&self, turn: &Turn, ask: &Ask, model: &str, notes: Vec<Note>, outcome: &Outcome) {
         let error = outcome.error.as_deref();
         let (id, session, answer, started_at) = {
             let live = locked(&turn.live);

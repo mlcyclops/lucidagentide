@@ -26,12 +26,18 @@ impl Drop for Folder {
     }
 }
 
+/// The words of the notes that wait for `target`, which are gone from there then.
+fn texts(notes: &Notes, target: &str) -> Vec<String> {
+    let waiting = notes.drain(target).into_iter();
+    waiting.map(|note| note.text).collect()
+}
+
 #[test]
 fn ts_interject_a_note_is_trimmed_and_reported_pending() {
     let notes = Notes::default();
     assert_eq!(notes.add("master", "  focus on the parser  "), Ok(1));
     assert_eq!(notes.count("master"), 1);
-    assert_eq!(notes.drain("master"), ["focus on the parser"]);
+    assert_eq!(texts(&notes, "master"), ["focus on the parser"]);
 }
 
 #[test]
@@ -50,24 +56,22 @@ fn ts_interject_refuses_empty_notes_and_a_missing_target() {
 #[test]
 fn ts_interject_accepts_4000_characters_and_refuses_4001_after_the_trim() {
     let notes = Notes::default();
-    assert_eq!(notes.add("master", &"x".repeat(4000)), Ok(1));
-    let over = notes
-        .add("master", &"y".repeat(4001))
-        .expect_err("too long");
+    assert_eq!(notes.add("master", "x".repeat(4000)), Ok(1));
+    let over = notes.add("master", "y".repeat(4001)).expect_err("too long");
     assert_eq!(over.to_string(), "note too long (4001 chars; max 4000)");
     assert_eq!(
-        notes.add("master", &format!("  {}  ", "z".repeat(4000))),
+        notes.add("master", format!("  {}  ", "z".repeat(4000))),
         Ok(2)
     );
     // Counted as JavaScript does.
-    assert!(notes.add("master", &"\u{1f600}".repeat(2001)).is_err());
+    assert!(notes.add("master", "\u{1f600}".repeat(2001)).is_err());
 }
 
 #[test]
 fn ts_interject_eight_wait_per_target_and_draining_makes_room() {
     let notes = Notes::default();
     for i in 0..8 {
-        assert_eq!(notes.add("lane-1", &format!("note {i}")), Ok(i + 1));
+        assert_eq!(notes.add("lane-1", format!("note {i}")), Ok(i + 1));
     }
     let ninth = notes.add("lane-1", "one too many").expect_err("full");
     let words = "8 earlier notes are still waiting for the agent's next tool step";
@@ -87,10 +91,10 @@ fn ts_interject_drains_in_order_once_and_only_its_target() {
     ] {
         notes.add(target, note).expect("queued");
     }
-    assert_eq!(notes.drain("lane-a"), ["for a"]);
-    assert_eq!(notes.drain("master"), ["first", "second"]);
-    assert_eq!(notes.drain("master"), [""; 0]);
-    assert_eq!(notes.drain("never-seen"), [""; 0]);
+    assert_eq!(texts(&notes, "lane-a"), ["for a"]);
+    assert_eq!(texts(&notes, "master"), ["first", "second"]);
+    assert_eq!(texts(&notes, "master"), [""; 0]);
+    assert_eq!(texts(&notes, "never-seen"), [""; 0]);
 }
 
 #[test]

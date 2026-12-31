@@ -140,6 +140,7 @@ impl Inner {
         let mut state = locked(&self.state);
         state.forget_turn();
         state.left = false;
+        state.in_place = false;
     }
 
     /// Whether the window is told that a change ended the conversation.
@@ -225,6 +226,7 @@ impl Chat {
             match keep {
                 Keep::Session => state.why = "because the account in use changed",
                 Keep::Nothing => {
+                    state.in_place = false;
                     let session = state.session.take();
                     let last = state
                         .prompted
