@@ -219,6 +219,7 @@ pub(super) enum Signal {
 
 /// One page in its web view.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub(super) struct WebPage {
     pub(super) view: View,
     /// It is of a server on this computer.
