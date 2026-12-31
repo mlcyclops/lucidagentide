@@ -216,6 +216,7 @@ mod native {
         /// The calls a restarted view needs again.
         layout: Option<Value>,
         pan: Option<Value>,
+        mute: Option<Value>,
         /// The `frame-src` this view was built with.
         allowed: String,
         loads: u64,
@@ -469,6 +470,11 @@ mod native {
                                 open.layout = Some(call);
                             } else if call.get("pan").is_some() {
                                 open.pan = Some(call);
+                            } else if let Some(on) = call.get("mute").and_then(Value::as_bool) {
+                                // The frame tells a page the app serves; the view itself silences
+                                // every other page.
+                                silence(&open.web, on);
+                                open.mute = Some(call);
                             }
                         }
                     }
@@ -528,13 +534,17 @@ mod native {
             let mut open = match old {
                 Some(open) if open.allowed == allowed => open,
                 old => {
-                    let (layout, pan) = old.map_or((None, None), |o| (o.layout, o.pan));
+                    let (layout, pan, mute) =
+                        old.map_or((None, None, None), |o| (o.layout, o.pan, o.mute));
                     match self.start(window, id, allowed) {
                         Ok(mut open) => {
-                            for call in [&layout, &pan].into_iter().flatten() {
+                            for call in [&layout, &pan, &mute].into_iter().flatten() {
                                 open.call(call);
                             }
-                            (open.layout, open.pan) = (layout, pan);
+                            if let Some(on) = mute.as_ref().and_then(|m| m["mute"].as_bool()) {
+                                silence(&open.web, on);
+                            }
+                            (open.layout, open.pan, open.mute) = (layout, pan, mute);
                             open
                         }
                         Err(why) => {
@@ -614,6 +624,7 @@ mod native {
                 waiting: Vec::new(),
                 layout: None,
                 pan: None,
+                mute: None,
                 allowed,
                 loads: 0,
                 bounds: None,
@@ -700,6 +711,7 @@ mod native {
                 waiting: Vec::new(),
                 layout: None,
                 pan: None,
+                mute: None,
                 allowed: String::new(),
                 loads: 0,
                 bounds: None,
@@ -754,6 +766,43 @@ mod native {
             );
         }
     }
+
+    /// Turns the sound of everything the view plays off or on.
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(web: &WebView, on: bool) {
+        use webkit2gtk::WebViewExt as _;
+        use wry::WebViewExtUnix as _;
+        web.webview().set_is_muted(on);
+    }
+
+    /// Turns the sound of everything the view plays off or on.
+    #[cfg(windows)]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(web: &WebView, on: bool) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+        use windows::core::Interface as _;
+        use wry::WebViewExtWindows as _;
+        if let Ok(view) = web.webview().cast::<ICoreWebView2_8>() {
+            // SAFETY: called on the thread that made the view.
+            let _ = unsafe { view.SetIsMuted(on) };
+        }
+    }
+
+    /// wry has no call for it on this system: only a page the app serves is silenced, by its own
+    /// script.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(_web: &WebView, _on: bool) {}
 
     fn rect(b: Bounds) -> wry::Rect {
         wry::Rect {

@@ -1,0 +1,409 @@
+{
+ "plan": [
+  {
+   "index": 0,
+   "tMs": 0
+  },
+  {
+   "index": 1,
+   "tMs": 33
+  },
+  {
+   "index": 2,
+   "tMs": 67
+  },
+  {
+   "index": 3,
+   "tMs": 100
+  },
+  {
+   "index": 4,
+   "tMs": 133
+  },
+  {
+   "index": 5,
+   "tMs": 167
+  },
+  {
+   "index": 6,
+   "tMs": 200
+  },
+  {
+   "index": 7,
+   "tMs": 233
+  },
+  {
+   "index": 8,
+   "tMs": 267
+  },
+  {
+   "index": 9,
+   "tMs": 300
+  },
+  {
+   "index": 10,
+   "tMs": 333
+  },
+  {
+   "index": 11,
+   "tMs": 367
+  },
+  {
+   "index": 12,
+   "tMs": 400
+  },
+  {
+   "index": 13,
+   "tMs": 433
+  },
+  {
+   "index": 14,
+   "tMs": 467
+  },
+  {
+   "index": 15,
+   "tMs": 500
+  },
+  {
+   "index": 16,
+   "tMs": 533
+  },
+  {
+   "index": 17,
+   "tMs": 567
+  },
+  {
+   "index": 18,
+   "tMs": 600
+  },
+  {
+   "index": 19,
+   "tMs": 633
+  },
+  {
+   "index": 20,
+   "tMs": 667
+  },
+  {
+   "index": 21,
+   "tMs": 700
+  },
+  {
+   "index": 22,
+   "tMs": 733
+  },
+  {
+   "index": 23,
+   "tMs": 767
+  },
+  {
+   "index": 24,
+   "tMs": 800
+  },
+  {
+   "index": 25,
+   "tMs": 833
+  },
+  {
+   "index": 26,
+   "tMs": 867
+  },
+  {
+   "index": 27,
+   "tMs": 900
+  },
+  {
+   "index": 28,
+   "tMs": 933
+  },
+  {
+   "index": 29,
+   "tMs": 967
+  },
+  {
+   "index": 30,
+   "tMs": 1000
+  },
+  {
+   "index": 31,
+   "tMs": 1033
+  },
+  {
+   "index": 32,
+   "tMs": 1067
+  },
+  {
+   "index": 33,
+   "tMs": 1100
+  },
+  {
+   "index": 34,
+   "tMs": 1133
+  },
+  {
+   "index": 35,
+   "tMs": 1167
+  },
+  {
+   "index": 36,
+   "tMs": 1200
+  },
+  {
+   "index": 37,
+   "tMs": 1233
+  },
+  {
+   "index": 38,
+   "tMs": 1267
+  },
+  {
+   "index": 39,
+   "tMs": 1300
+  },
+  {
+   "index": 40,
+   "tMs": 1333
+  },
+  {
+   "index": 41,
+   "tMs": 1367
+  },
+  {
+   "index": 42,
+   "tMs": 1400
+  },
+  {
+   "index": 43,
+   "tMs": 1433
+  },
+  {
+   "index": 44,
+   "tMs": 1467
+  },
+  {
+   "index": 45,
+   "tMs": 1500
+  },
+  {
+   "index": 46,
+   "tMs": 1533
+  },
+  {
+   "index": 47,
+   "tMs": 1567
+  },
+  {
+   "index": 48,
+   "tMs": 1600
+  },
+  {
+   "index": 49,
+   "tMs": 1633
+  },
+  {
+   "index": 50,
+   "tMs": 1667
+  },
+  {
+   "index": 51,
+   "tMs": 1700
+  },
+  {
+   "index": 52,
+   "tMs": 1733
+  },
+  {
+   "index": 53,
+   "tMs": 1767
+  },
+  {
+   "index": 54,
+   "tMs": 1800
+  },
+  {
+   "index": 55,
+   "tMs": 1833
+  },
+  {
+   "index": 56,
+   "tMs": 1867
+  },
+  {
+   "index": 57,
+   "tMs": 1900
+  },
+  {
+   "index": 58,
+   "tMs": 1933
+  },
+  {
+   "index": 59,
+   "tMs": 1967
+  }
+ ],
+ "images": [
+  {
+   "w": 5,
+   "h": 3,
+   "seed": 1,
+   "fingerprint": "5x3:60:187e0522e4d82672",
+   "signature": "AgICAgICAgsLCwsLCxoaGhoaGhovLy8vLy9KSkpKSkoCAgICAgICCwsLCwsLGhoaGhoaGi8vLy8vL0pKSkpKSgICAgICAgILCwsLCwsaGhoaGhoaLy8vLy8vSkpKSkpKAgICAgICAgsLCwsLCxoaGhoaGhovLy8vLy9KSkpKSkoCAgICAgICCwsLCwsLGhoaGhoaGi8vLy8vL0pKSkpKSgICAgICAgILCwsLCwsaGhoaGhoaLy8vLy8vSkpKSkpKbGxsbGxsbJOTk5OTk8HBwcHBwcEBAQEBAQECAgICAgJsbGxsbGxsk5OTk5OTwcHBwcHBwQEBAQEBAQICAgICAmxsbGxsbGyTk5OTk5PBwcHBwcHBAQEBAQEBAgICAgICbGxsbGxsbJOTk5OTk8HBwcHBwcEBAQEBAQECAgICAgJsbGxsbGxsk5OTk5OTwcHBwcHBwQEBAQEBAQICAgICAmxsbGxsbGyTk5OTk5PBwcHBwcHBAQEBAQEBAgICAgICCgoKCgoKChgYGBgYGCwsLCwsLCxGRkZGRkZnZ2dnZ2cKCgoKCgoKGBgYGBgYLCwsLCwsLEZGRkZGRmdnZ2dnZwoKCgoKCgoYGBgYGBgsLCwsLCwsRkZGRkZGZ2dnZ2dnCgoKCgoKChgYGBgYGCwsLCwsLCxGRkZGRkZnZ2dnZ2cKCgoKCgoKGBgYGBgYLCwsLCwsLEZGRkZGRmdnZ2dnZwoKCgoKCgoYGBgYGBgsLCwsLCwsRkZGRkZGZ2dnZ2dn"
+  },
+  {
+   "w": 64,
+   "h": 40,
+   "seed": 2,
+   "fingerprint": "64x40:10240:875513718bb3806d",
+   "signature": "DC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplzDC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplzDC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplzDC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplzDC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplzDC9rwAQYRoxtCChhsgQTPoFiBiJXpXgPNnbOBB1OmXMML2vABBhGjG0IKGGyBBM+gWIGIleleA82ds4EHU6Zcwwva8AEGEaMbQgoYbIEEz6BYgYiV6V4DzZ2zgQdTplz"
+  },
+  {
+   "w": 33,
+   "h": 19,
+   "seed": 3,
+   "fingerprint": "33x19:2508:b236d90e084e039e",
+   "signature": "ChktSGmQvfEBCRYqRGSKt+kBBxQnQF+EsOEGBhIkPGyp2gUFECE4Vnmj0woEDh40UXScywYDDBsxTW6WxAMCEi1IaZC98QEJFipEZIq36QEHFCdAX4Sw4QYGEiQ8Wn/CBQUQIThWeaPTCgQOHjRRdJzLBgMMGzFNbpbEAwIKGTtpkL3xAQkWKkRkirfpAQcUJ0BfhLDhBgYSJDxaf6naBRAhOFZ5o9MKBA4eNFF0nMsGAwwbMU1ulsQDAgoZLUh9vfEBCRYqRGSKt+kBBxQnQF+EsOEGBhIkPFp/qdoFBRg4Vnmj0woEDh40UXScywYDDBsxTW6WxAMCChktSGmQ1wEJFipEZIq36QEHFCdAX4Sw4QYGEiQ8Wn+p2gUFECFHeaPTCgQOHjRRdJzLBgMMGzFNbpbEAwIKGS1IaZC98QUWKkRkirfpAQcUJ0BfhLDhBgYSJDxaf6naBQUQIThWjtMKBA4eNFF0nMsGAwwbMU1ulsQDAgoZLUhpkL3xAQkgRGSKt+kBBxQnQF+EsOEGBhIkPFp/qdoFBRAhOFZ5o24EDh40UXScywYDDBsxTW6WxAMCChktSGmQvfEBCRYqVIq36QEHFCdAX4Sw4QYGEiQ8Wn+p2gUFECE4Vnmj0woJHjRRdJzLBgMMGzFNbpbEAwIKGS1IaZC98QEJFipEZKDpAQcUJ0BfhLDhBgYSJDxaf6naBQUQIThWeaPTCgQOKSxEYoYzRF5+GylAXYAvQFp5GSc8WXujPVZ0GiQ5VHVs"
+  },
+  {
+   "w": 1,
+   "h": 1,
+   "seed": 0,
+   "fingerprint": "1x1:4:4175df42aad3db02",
+   "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+ ],
+ "runs": [
+  {
+   "name": "driven-first",
+   "driven": true,
+   "seeds": "distinct",
+   "jitter": false,
+   "baseline": null,
+   "verdict": {
+    "ok": true,
+    "error": "",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": null,
+    "changedPixels": null,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat"
+   }
+  },
+  {
+   "name": "sampled-first",
+   "driven": false,
+   "seeds": "distinct",
+   "jitter": false,
+   "baseline": null,
+   "verdict": {
+    "ok": true,
+    "error": "",
+    "driven": false,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": null,
+    "changedPixels": null,
+    "note": "This page exposed no window.lucidRenderAt, so it was SAMPLED on its own clock: repeats and differences here are the page's timing, not evidence about determinism. Add the hook to make this capture reproducible. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat"
+   }
+  },
+  {
+   "name": "stuck",
+   "driven": true,
+   "seeds": "same",
+   "jitter": false,
+   "baseline": null,
+   "verdict": {
+    "ok": false,
+    "error": "6 of 6 captured frames repeat in 1 run (frames 0-5), which reads either as a genuinely static scene or as a scene animating off the wall clock instead of the supplied tMs, and this capture cannot tell those two apart",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": null,
+    "changedPixels": null,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. 6 of 6 captured frames repeat in 1 run (frames 0-5), which reads either as a genuinely static scene or as a scene animating off the wall clock instead of the supplied tMs, and this capture cannot tell those two apart"
+   }
+  },
+  {
+   "name": "matches-exact",
+   "driven": true,
+   "seeds": "distinct",
+   "jitter": false,
+   "baseline": "distinct",
+   "verdict": {
+    "ok": true,
+    "error": "",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": "exact",
+    "changedPixels": 0,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat It matches the stored baseline."
+   }
+  },
+  {
+   "name": "differs-exact",
+   "driven": true,
+   "seeds": "distinct",
+   "jitter": false,
+   "baseline": "shifted",
+   "verdict": {
+    "ok": false,
+    "error": "This capture differs from its baseline.",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": "exact",
+    "changedPixels": 0,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat It DIFFERS from the stored baseline: frame 0 differs: A \"64x36:9216:15c56aa15e0687a1\" vs B \"64x36:9216:aad7c0f16bb507a1\""
+   }
+  },
+  {
+   "name": "matches-signature",
+   "driven": true,
+   "seeds": "distinct",
+   "jitter": true,
+   "baseline": "distinct",
+   "verdict": {
+    "ok": true,
+    "error": "",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": "signature",
+    "changedPixels": 1,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat It matches the stored baseline. Compared by 32x18 luminance signature at a tolerance of 3 measured from this platform's own readback jitter, because it does not repeat a byte-identical render."
+   }
+  },
+  {
+   "name": "differs-signature",
+   "driven": true,
+   "seeds": "distinct",
+   "jitter": true,
+   "baseline": "shifted",
+   "verdict": {
+    "ok": false,
+    "error": "This capture differs from its baseline.",
+    "driven": true,
+    "width": 64,
+    "height": 36,
+    "frames": 6,
+    "inconclusive": false,
+    "method": "signature",
+    "changedPixels": 1,
+    "note": "This scene was driven at LUCID's own times, so an identical second pass is a real reproducibility result. all 6 planned frames were fingerprinted, every fingerprint is well formed, and no 3 consecutive frames repeat It DIFFERS from the stored baseline: frame 0 differs: 486 of 576 cells moved more than the measured tolerance of 3, up to 114, first at cell 1 Compared by 32x18 luminance signature at a tolerance of 3 measured from this platform's own readback jitter, because it does not repeat a byte-identical render."
+   }
+  }
+ ]
+}

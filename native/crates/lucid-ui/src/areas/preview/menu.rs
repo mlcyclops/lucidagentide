@@ -5,7 +5,7 @@
 //! on any item and on Escape, which gives the focus back to the button.
 
 use egui::{Key, Rect, Ui};
-use lucid_ui_kit::widgets::Popover;
+use lucid_ui_kit::widgets::{Popover, tooltip};
 
 use super::markup::{Markup, Tool};
 use super::tool::{self, Glyph};
@@ -35,10 +35,12 @@ pub(super) enum MenuPress {
     ToPhone,
     /// Turn "Wheel zoom" on or off.
     WheelZoom,
+    /// Step an animated scene through fixed times and judge the frames.
+    Capture,
 }
 
 /// The button and, while one of them is the open popup, its menu or the markup tools. `wheel` is
-/// whether the plain wheel zooms the shown tab.
+/// whether the plain wheel zooms the shown tab, `capturing` whether frames are being captured.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a plain on/off that every caller has as a bool"
@@ -48,6 +50,7 @@ pub(super) fn show(
     menu: &mut Option<Menu>,
     markup: &mut Markup,
     wheel: bool,
+    capturing: bool,
 ) -> Option<MenuPress> {
     let mut open = *menu == Some(Menu::More);
     let armed = markup.tool != Tool::Off;
@@ -57,7 +60,7 @@ pub(super) fn show(
         ..tool::Tool::new(
             Glyph::Icon("more"),
             "More preview actions",
-            "More|Browse, markup, send to phone and wheel zoom.",
+            "More|Browse, markup, capture frames, send to phone and wheel zoom.",
         )
     }
     .show(ui);
@@ -78,6 +81,15 @@ pub(super) fn show(
         }
         if tool::row(ui, icon("markup"), "Markup tools", "", armed).clicked() {
             tools = true;
+        }
+        let state = if capturing { "running" } else { "" };
+        let row = tool::row(ui, icon("play"), "Capture frames", state, capturing);
+        let tip = "Capture frames|Step an animated scene through a FIXED timestep and audit it: the \
+                   same times must paint the same pixels. Needs the scene to define \
+                   window.lucidRenderAt(tMs); without it LUCID can only sample the page's own \
+                   clock and says so.";
+        if tooltip(row, tip).clicked() && !capturing {
+            press = Some(MenuPress::Capture);
         }
         if tool::row(ui, icon("phone"), "Send to phone", "", false).clicked() {
             press = Some(MenuPress::ToPhone);

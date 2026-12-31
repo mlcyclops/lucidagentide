@@ -8,11 +8,41 @@ html,body{margin:0;height:100%;overflow:hidden}
 #pan{position:absolute;inset:0;cursor:grab;touch-action:none;user-select:none}
 #pan[hidden]{display:none}
 #pan.dragging{cursor:grabbing}
-</style></head><body><div id="view" tabindex="0"><div id="stage"></div></div><div id="pan" hidden></div><script>
+.pick{position:absolute;pointer-events:none;box-sizing:border-box;z-index:1}
+#pickbox{border:2px solid #4f8cff;background:rgb(79 140 255/.14);border-radius:2px}
+#picktag{background:#14171f;color:#fff;font:600 11px/16px ui-monospace,monospace;padding:1px 6px;border-radius:4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.pick[hidden]{display:none}
+</style></head><body><div id="view" tabindex="0"><div id="stage"><div id="pickbox" class="pick" hidden></div><div id="picktag" class="pick" hidden></div></div></div><div id="pan" hidden></div><script>
 'use strict';
 (function(){
   var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1;
+  var box=document.getElementById('pickbox'), tag=document.getElementById('picktag'), picking=false, muted=false;
   function say(m){ window.ipc.postMessage(JSON.stringify(m)); }
+  function tellMute(){ if(page&&page.contentWindow) page.contentWindow.postMessage({__lucid:'preview-mute',on:muted},'*'); }
+  function unpick(){ box.hidden=true; tag.hidden=true; }
+  function num(v){ return typeof v==='number'&&isFinite(v)?v:0; }
+  // The element's rect is in the page's own pixels, and the stage is zoomed with the page.
+  function place(r){
+    var x=num(r&&r.x), y=num(r&&r.y), w=Math.max(0,num(r&&r.w)), h=Math.max(0,num(r&&r.h));
+    box.style.left=x+'px'; box.style.top=y+'px'; box.style.width=w+'px'; box.style.height=h+'px';
+    return {x:x,y:y,w:w,h:h};
+  }
+  function hover(d){
+    var r=place(d.rect);
+    box.hidden=false; tag.hidden=false;
+    tag.textContent=String(d.label||'').slice(0,80)+'  '+Math.round(r.w)+' x '+Math.round(r.h);
+    tag.style.left=Math.max(0,Math.min(r.x,stage.clientWidth-tag.offsetWidth))+'px';
+    tag.style.top=(r.y>=tag.offsetHeight+4?r.y-tag.offsetHeight-2:Math.min(r.y+r.h+2,stage.clientHeight-tag.offsetHeight))+'px';
+  }
+  // Where the picked element shows in this view, for the photograph: what the page says about that is ignored.
+  function shown(rect){
+    place(rect); box.hidden=false;
+    var b=box.getBoundingClientRect(), v=view.getBoundingClientRect();
+    var l=Math.max(b.left,v.left,0), t=Math.max(b.top,v.top,0);
+    var rt=Math.min(b.right,v.right,window.innerWidth), bt=Math.min(b.bottom,v.bottom,window.innerHeight);
+    unpick();
+    return {x:l,y:t,w:Math.max(0,rt-l),h:Math.max(0,bt-t),vw:window.innerWidth};
+  }
   function wheel(e){
     if(!(e.ctrlKey||e.metaKey)) return;
     e.preventDefault(); e.stopPropagation();
@@ -23,10 +53,13 @@ html,body{margin:0;height:100%;overflow:hidden}
       var f=document.createElement('iframe');
       if(m.frame.sandbox!==null) f.setAttribute('sandbox',m.frame.sandbox);
       f.setAttribute('allow',''); f.referrerPolicy='no-referrer'; f.title='Preview';
-      f.addEventListener('load',function(){ say({__lucid:'host-loaded'}); });
+      f.addEventListener('load',function(){ unpick(); tellMute(); say({__lucid:'host-loaded'}); });
       f.src=m.frame.src;
-      stage.replaceChildren(f); page=f;
+      if(page) page.remove();
+      stage.insertBefore(f,box); page=f; unpick();
     }
+    if(typeof m.mute==='boolean'){ muted=m.mute; tellMute(); }
+    if(typeof m.pick==='boolean'){ picking=m.pick; unpick(); }
     if(m.layout){
       var L=m.layout, cx=(view.scrollLeft+view.clientWidth/2)/zoom, cy=(view.scrollTop+view.clientHeight/2)/zoom;
       document.body.className=L.device?'device':''; document.body.style.background=L.ground;
@@ -40,10 +73,16 @@ html,body{margin:0;height:100%;overflow:hidden}
   window.addEventListener('message',function(e){
     var d=e.data;
     if(!page||e.source!==page.contentWindow||!d||typeof d.__lucid!=='string'||d.__lucid.indexOf('host-')===0) return;
+    if(d.__lucid==='preview-mute-ready'){ tellMute(); return; }
+    if(d.__lucid==='pick-hover'){ if(picking) hover(d); return; }
+    if(d.__lucid==='pick-select'){ if(picking) say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); return; }
     say(d);
   });
   window.addEventListener('wheel',wheel,{passive:false,capture:true});
-  window.addEventListener('keydown',function(e){ if(e.key==='Escape') say({__lucid:'host-escape'}); });
+  window.addEventListener('keydown',function(e){
+    if(e.key==='Escape') say({__lucid:'host-escape'});
+    if((e.ctrlKey||e.metaKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='c'){ e.preventDefault(); say({__lucid:'host-pick'}); }
+  });
   var held=null, x=0, y=0;
   pan.addEventListener('pointerdown',function(e){
     if(e.button!==0||!e.isPrimary||held!==null) return;

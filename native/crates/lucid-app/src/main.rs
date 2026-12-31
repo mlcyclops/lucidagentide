@@ -192,6 +192,8 @@ struct App {
     shell: Shell,
     /// The engine of the old window, once it runs.
     old: web::Engine,
+    /// The port of the engine, once it runs: the Preview never shows it as a page.
+    port: Option<u16>,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -240,7 +242,10 @@ impl App {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
                     self.shell.type_ahead(mem::take(&mut self.typed));
-                    *lock(&self.old) = lock(&w.run).take_old();
+                    let mut run = lock(&w.run);
+                    *lock(&self.old) = run.take_old();
+                    self.port = Some(run.port());
+                    drop(run);
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -294,6 +299,9 @@ impl App {
             Phase::Ready => {
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
+                }
+                if let Some(port) = self.port {
+                    lucid_ui::areas::preview::set_engine_port(&ctx, port);
                 }
                 self.shell.ui(ui);
                 if let Some(w) = &self.wire {
@@ -565,6 +573,7 @@ fn main() -> eframe::Result {
     let relaunch = RelaunchCell::default();
     let app = App {
         old,
+        port: None,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
         make_shell: Box::new(make_shell),

@@ -255,6 +255,24 @@ impl View {
         self.call(json!({ "pan": on }));
     }
 
+    /// Silences what the page plays (`preview_mute.ts`).
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub fn mute(&self, on: bool) {
+        self.call(json!({ "mute": on }));
+    }
+
+    /// Draws the outline of the element the user is picking, or takes it away.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub fn pick(&self, on: bool) {
+        self.call(json!({ "pick": on }));
+    }
+
     /// Moves the page by this many points.
     pub fn scroll(&self, x: f32, y: f32) {
         self.call(json!({ "scroll": [x, y] }));

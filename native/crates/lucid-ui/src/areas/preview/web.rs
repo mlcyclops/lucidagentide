@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 use super::desktop::place_of;
 use super::device::{self, Device};
 use super::doc::Loaded;
+use super::pick::Shown;
 use super::view::Picture;
 use super::{Inbox, gate, notice};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -113,15 +114,18 @@ pub(super) fn fetch(target: &str, kind: PreviewKind, ctx: &AreaCtx<'_>, inbox: &
     );
 }
 
+/// What a site the egress rules do not allow gets.
+pub(super) fn not_approved(url: &str) -> Loaded {
+    Loaded::Message(format!(
+        "Remote site not approved for preview: {url}. Ask the agent to visit it - you'll get an \
+         egress approval prompt, then it can preview here."
+    ))
+}
+
 /// Asks the engine whether the site at `url` is approved, and loads it if so (`canPreviewRemote`).
 pub(super) fn fetch_remote(url: &str, ctx: &AreaCtx<'_>, inbox: &Inbox) {
     let shown = url.to_owned();
-    let refused = |url: &str| {
-        Loaded::Message(format!(
-            "Remote site not approved for preview: {url}. Ask the agent to visit it - you'll get an \
-             egress approval prompt, then it can preview here."
-        ))
-    };
+    let refused = not_approved;
     let Some(address) = external_http_url(url).filter(|u| u.starts_with("https://")) else {
         put(inbox, refused(url));
         return;
@@ -170,6 +174,8 @@ pub(super) enum For {
     Agent,
     /// The still that markup is drawn on.
     Markup,
+    /// The element the user picked.
+    Pick,
 }
 
 /// What a page had to say that concerns the panel.
@@ -191,6 +197,12 @@ pub(super) enum Signal {
     Shot(For, Result<Vec<u8>, String>),
     /// A link was pressed: the message, still to be checked.
     Link(LucidMessage),
+    /// An element was picked: the page's words about it, and where our frame shows it.
+    Picked(Value, Shown),
+    /// Esc was pressed in the page while picking.
+    PickExit,
+    /// Ctrl+Shift+C was pressed in the frame around the page.
+    PickToggle,
 }
 
 /// One page in its web view.
@@ -202,6 +214,8 @@ pub(super) struct WebPage {
     pan: bool,
     /// The page said it has loaded; what is posted before that is lost.
     pub(super) loaded: bool,
+    /// The sound setting the view was told.
+    muted: Option<bool>,
     shots: VecDeque<For>,
     /// What went wrong in the page.
     pub(super) notice: Option<notice::Notice>,
@@ -221,6 +235,7 @@ impl WebPage {
             grows: 0,
             pan: false,
             loaded: false,
+            muted: None,
             shots: VecDeque::new(),
             notice: None,
             still: None,
@@ -235,6 +250,14 @@ impl WebPage {
         Self {
             pan,
             ..Self::on(view)
+        }
+    }
+
+    /// Turns the page's sound off or on; nothing is sent when it already is so.
+    pub(super) fn mute(&mut self, on: bool) {
+        if self.muted != Some(on) {
+            self.muted = Some(on);
+            self.view.mute(on);
         }
     }
 
@@ -284,6 +307,13 @@ impl WebPage {
                 Some(Signal::Wheel(delta * unit))
             }
             "host-escape" => Some(Signal::Escape),
+            "host-pick" => Some(Signal::PickToggle),
+            "pick-exit" => Some(Signal::PickExit),
+            "pick-select" => {
+                let shown = Shown::of(m.fields.get("shown").unwrap_or(&Value::Null));
+                let detail = m.fields.remove("detail").unwrap_or_default();
+                Some(Signal::Picked(detail, shown))
+            }
             "inspect-result" => {
                 let id = m.fields.get("id")?.as_str()?.to_owned();
                 let result = m.fields.remove("result").unwrap_or_default();

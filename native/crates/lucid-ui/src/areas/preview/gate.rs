@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::Web;
 use super::doc::{self, Target};
+use super::local::{self, Checked};
 use crate::areas::{AreaCtx, EngineCall};
 use crate::preview_curtain::{
     CurtainInput, CurtainProbe, CurtainVerdict, PROBE_RETRY_MS, classify_curtain, should_reprobe,
@@ -45,6 +46,8 @@ pub(super) struct Gate {
     inbox: Arc<Mutex<Option<CurtainProbe>>>,
     /// The egui time of the next probe.
     retry_at: Option<f64>,
+    /// A server on this computer has its own check.
+    local: Option<local::Check>,
 }
 
 impl Gate {
@@ -56,6 +59,7 @@ impl Gate {
             attempt: 0,
             inbox: Arc::default(),
             retry_at: None,
+            local: None,
         };
         gate.ask(ctx);
         gate
@@ -63,13 +67,18 @@ impl Gate {
 
     /// Seconds until the next probe is due, for the repaint that sends it.
     pub(super) fn due_in(&self, now: f64) -> Option<f64> {
-        self.retry_at.map(|at| (at - now).max(0.0))
+        match &self.local {
+            Some(check) => check.due_in(now),
+            None => self.retry_at.map(|at| (at - now).max(0.0)),
+        }
     }
 
     fn ask(&mut self, ctx: &AreaCtx<'_>) {
         self.inbox = Arc::default();
         let reply_to = Arc::clone(&self.inbox);
-        if doc::classify(&self.path) == Target::Remote {
+        if let Some(server) = local::server(&self.path) {
+            self.local = Some(local::Check::new(server, None, ctx));
+        } else if doc::classify(&self.path) == Target::Remote {
             // Never fetched from here: only whether the site is approved is asked.
             let https = self.path.to_ascii_lowercase().starts_with("https://");
             let path = format!(
@@ -117,10 +126,21 @@ impl Gate {
         );
     }
 
-    /// Moves the gate on.
-    pub(super) fn poll(&mut self, web: Web, ctx: &AreaCtx<'_>) -> Step {
+    /// Moves the gate on. `own` is this window's engine port.
+    pub(super) fn poll(&mut self, web: Web, own: Option<u16>, ctx: &AreaCtx<'_>) -> Step {
         if web == Web::None && doc::classify(&self.path) == Target::Remote {
             return refused(CurtainVerdict::Error, NEEDS_WEB_VIEW);
+        }
+        if let Some(check) = &mut self.local {
+            return match check.poll(own, ctx) {
+                Checked::Wait => Step::Wait,
+                Checked::Ready => Step::Through,
+                Checked::NotApproved => refused(
+                    CurtainVerdict::Error,
+                    "the site is not approved for preview",
+                ),
+                Checked::Refused(why) | Checked::Down(why) => refused(CurtainVerdict::Error, &why),
+            };
         }
         if let Some(at) = self.retry_at {
             if ctx.time() >= at {

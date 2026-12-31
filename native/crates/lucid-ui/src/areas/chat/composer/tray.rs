@@ -325,6 +325,8 @@ pub struct PickedFile {
     pub rel: Option<String>,
     /// Size.
     pub size: u64,
+    /// The bytes of a file that is nowhere on disk, and the label of its chip.
+    held: Option<(std::sync::Arc<[u8]>, Option<String>)>,
 }
 
 impl PickedFile {
@@ -339,7 +341,20 @@ impl PickedFile {
             path: Some(path.to_owned()),
             rel: None,
             size: meta.len(),
+            held: None,
         })
+    }
+
+    /// A file the app made itself (a picked element), with `label` on its chip when given.
+    #[must_use]
+    pub(crate) fn held(name: String, bytes: std::sync::Arc<[u8]>, label: Option<String>) -> Self {
+        Self {
+            name,
+            path: None,
+            rel: None,
+            size: n64(bytes.len()),
+            held: Some((bytes, label)),
+        }
     }
 
     /// The bytes of the file.
@@ -347,6 +362,9 @@ impl PickedFile {
     /// # Errors
     /// The file could not be read.
     pub fn read(&self) -> std::io::Result<Vec<u8>> {
+        if let Some((bytes, _)) = &self.held {
+            return Ok(bytes.to_vec());
+        }
         match &self.path {
             Some(p) => std::fs::read(p),
             None => Err(std::io::ErrorKind::NotFound.into()),
@@ -356,6 +374,10 @@ impl PickedFile {
     /// At most `max + 1` bytes of the file, so a caller can tell it is over `max`.
     fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
         use std::io::Read as _;
+        if let Some((bytes, _)) = &self.held {
+            let take = usize::try_from(max.saturating_add(1)).unwrap_or(usize::MAX);
+            return Ok(bytes.iter().copied().take(take).collect());
+        }
         let p = self.path.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
         let mut out = Vec::new();
         std::fs::File::open(p)?
@@ -667,7 +689,10 @@ impl Tray {
                 let key = self.next_key();
                 self.items.push(TrayItem {
                     key: key.clone(),
-                    view: view_of_name(&f.name, f.size, f.source().as_deref()),
+                    view: ChipView {
+                        display: f.held.as_ref().and_then(|(_, label)| label.clone()),
+                        ..view_of_name(&f.name, f.size, f.source().as_deref())
+                    },
                     staged: None,
                 });
                 self.queue.push_back((key, f));
@@ -801,7 +826,9 @@ impl Tray {
             .flatten();
         if let Some(a) = staged {
             let src = item.view.source_path.take();
+            let display = item.view.display.take();
             item.view = view_of_staged(&a, ChipState::Ready);
+            item.view.display = display;
             if item.view.source_path.is_none() {
                 item.view.source_path = src;
             }
