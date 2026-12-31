@@ -349,7 +349,7 @@ fn forgets_after(event: &ShellEvent) {
     agent(&mut h, "http://127.0.0.1:8000/again");
     h.run_steps(5);
     assert_eq!(loads(&commands(&h)), [], "a new conversation");
-    assert!(has(&h, "Open http://127.0.0.1:8000"));
+    assert!(has(&h, "Open http://127.0.0.1:8000"), "asked again");
 }
 
 /// The button went down on one server's name. The agent names another before it comes up.
