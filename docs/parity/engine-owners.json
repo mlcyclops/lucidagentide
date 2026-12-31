@@ -383,6 +383,24 @@
       ]
     },
     {
+      "name": "fleet-boards",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "GET /api/fleet/boards",
+        "POST /api/fleet/boards/agents",
+        "POST /api/fleet/boards/create",
+        "POST /api/fleet/boards/layout",
+        "POST /api/fleet/boards/move",
+        "POST /api/fleet/boards/prune",
+        "POST /api/fleet/boards/remove",
+        "POST /api/fleet/boards/rename"
+      ],
+      "files": [
+        { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] }
+      ]
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -502,14 +520,6 @@
         "POST /api/engine/shutdown",
         "POST /api/fleet/answer",
         "POST /api/fleet/auto",
-        "GET /api/fleet/boards",
-        "POST /api/fleet/boards/agents",
-        "POST /api/fleet/boards/create",
-        "POST /api/fleet/boards/layout",
-        "POST /api/fleet/boards/move",
-        "POST /api/fleet/boards/prune",
-        "POST /api/fleet/boards/remove",
-        "POST /api/fleet/boards/rename",
         "POST /api/fleet/cancel",
         "POST /api/fleet/commit-install",
         "POST /api/fleet/demote",
@@ -740,7 +750,6 @@
         { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
-        { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] },
         { "file": "omp:lucid-fleet-goal.json", "by": ["desktop/fleet_goal.ts"] },
         { "file": "omp:lucid-fleet-lanes.jsonl", "by": ["desktop/timeline.ts"] },
         { "file": "data:lane-holders/**", "by": ["desktop/lane_holder.ts", "harness/omp/engine_endpoint.ts"] },
