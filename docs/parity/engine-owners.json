@@ -456,7 +456,7 @@
     {
       "name": "git-ai",
       "step": 2,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/git-ai/**",
         "ANY /api/git-ai/commit",
