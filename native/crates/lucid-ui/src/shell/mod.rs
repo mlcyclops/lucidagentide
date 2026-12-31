@@ -938,6 +938,7 @@ impl Shell {
             .response
             .rect;
         avoid.push(rail);
+        self.frame.fit(ui.ctx().content_rect().width());
         let sidebar = self.sidebar(ui, palette);
         let main = self.nav.main();
         let (side, inspector) = if form(main) == Form::Side {

@@ -984,8 +984,14 @@ fn entry_ui(
             return actions_ui(ui, id, row, 0.0, text);
         }
         Entry::Assistant(t) => {
+            let heading = t.text.trim_start().starts_with('#');
             let row = ui.scope(|ui| {
                 message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                    // In a narrow column the buttons at the top right would lie on a heading, so
+                    // they get a line of their own.
+                    if heading && ui.available_width() < NARROW_REPLY {
+                        ui.add_space(ACTIONS_LINE);
+                    }
                     turn_ui(ui, at, t, after, now, hook);
                 });
             });
@@ -1105,6 +1111,11 @@ fn scroll_keys(ui: &Ui) {
         ui.scroll_with_delta(vec2(0.0, y));
     }
 }
+
+/// Under this text width a reply that opens with a heading starts below its action buttons.
+const NARROW_REPLY: f32 = 560.0;
+/// The buttons' height.
+const ACTIONS_LINE: f32 = 27.0;
 
 /// `.msg-actions`: Copy markdown and Save as .md at the message's top right, seen while the pointer
 /// is over the message or one of them has the focus; `taken` of the right edge is another's.

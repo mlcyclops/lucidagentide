@@ -7318,3 +7318,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
 - **stubbed:** nothing in the browser or layout fixes.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+- shipped (fix/ux-web): Preview stays painted after being hidden and lays out a page loaded after it was closed, Escape in the video player, zoom in the "..." menu when narrow, a note for a link beside the page, no white slab around a picture, staged Fleet prompt named at close, notification row, side columns fold at large text zoom, code buttons and headings uncovered.
+- stubbed: nothing. Escape does not close Preview, as in the old window (which closes it only over Visualize, not ported).
+- next: owner review of fix/ux-web on a real desktop.

@@ -14,7 +14,7 @@ import { AttentionCenter, loadAttentionInbox } from "./attention_center.ts";
 import { handleAttentionRoutes } from "./attention_routes.ts";
 
 const T0 = 5_000_000;
-const lane = (id: string, status: string, extra: Partial<AttentionLane> = {}): AttentionLane => ({ id, name: `Agent ${id.slice(-1)}`, status, turns: 0, createdAt: T0 + 1, ...extra });
+const lane = (id: string, status: string, extra: Partial<AttentionLane> = {}): AttentionLane => ({ id, name: `Agent ${id.slice(-1)}`, status, turns: 1, createdAt: T0 + 1, ...extra });
 
 function center(max?: number): { c: AttentionCenter; tick: () => number } {
   let now = T0;

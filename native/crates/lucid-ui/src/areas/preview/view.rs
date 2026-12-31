@@ -87,6 +87,8 @@ pub(super) enum RowPress {
 
 /// The row's height: a tab's text with `padding: 7px 14px`, and the line below.
 const ROW_H: f32 = 35.0;
+/// At this width and below the row has no "+" and "-"; the "..." menu has them.
+pub(super) const TIGHT: f32 = 560.0;
 
 /// The tab row (`.preview-tabrow`): tabs, the path field with its buttons, the zoom group and Pan.
 /// Returns the press, the zoom group's rect (the wheel zooms there without Ctrl) and pan mode.
@@ -106,7 +108,7 @@ pub(super) fn row(
         Stroke::new(1.0, color("line-soft")),
     );
     // `@container (max-width: 640px)` and `(max-width: 560px)`.
-    let (bare, tight) = (all.width() <= 640.0, all.width() <= 560.0);
+    let (bare, tight) = (all.width() <= 640.0, all.width() <= TIGHT);
     let (side, gap, pad) = match (bare, tight) {
         // `gap: 5px`, widened to the least room two buttons keep here.
         (_, true) => (6.0, 6.0, 8.0),
@@ -399,11 +401,11 @@ pub(super) struct At {
 
 /// Draws the document at `zoom`. `load` numbers the opened files, so each starts at the top.
 pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64, at: At) {
-    // A document is a dark page and a picture a white one, whatever the app theme.
+    // A document is a dark page whatever the app theme. A picture is white only under itself, for
+    // one with see-through parts; around it the panel shows.
     let paper = match page {
         Page::Markdown(_) | Page::Text(_) => Some(PAGE),
-        Page::Image(_) => Some(Color32::WHITE),
-        Page::Note(_) => None,
+        Page::Image(_) | Page::Note(_) => None,
     };
     if let Some(paper) = paper {
         ui.painter()
@@ -444,9 +446,14 @@ fn document(
     if let Page::Image(Picture(texture)) = page {
         // `img{max-width:100%}`, then the zoom.
         let natural = texture.resolution_vec2();
-        let base = natural * (device.unwrap_or(width) / natural.x.max(1.0)).min(1.0);
-        ui.add(Image::from_texture(texture).fit_to_exact_size(base * zoom))
-            .on_hover_text(format!("{} \u{d7} {}", natural.x, natural.y));
+        // Whole points: a fraction over the panel's width would bring a scroll bar.
+        let base = natural * (device.unwrap_or(width.floor()) / natural.x.max(1.0)).min(1.0);
+        ui.add(
+            Image::from_texture(texture)
+                .fit_to_exact_size(base * zoom)
+                .bg_fill(Color32::WHITE),
+        )
+        .on_hover_text(format!("{} \u{d7} {}", natural.x, natural.y));
         return;
     }
     let style = ui.style_mut();

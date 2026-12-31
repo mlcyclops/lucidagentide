@@ -321,13 +321,14 @@ fn findings<S>(h: &Harness<'static, S>) -> Vec<String> {
     report.violations.into_iter().map(|v| v.message).collect()
 }
 
-/// At 420x340 with both panels open the chat column is about 40px. The shell alone has audit
-/// findings there, and the pill adds none.
+/// At 420x340 with the sessions opened over the narrow window's fold, the chat column is about
+/// 40px. The shell alone has audit findings there, and the pill adds none.
 #[test]
 fn in_the_small_window_both_buttons_stay_whole_and_on_top() {
     for theme in THEMES {
         let engine = FakeEngine::default();
         let mut h = shell(&engine, theme, SMALL_WINDOW);
+        click(&mut h, "LUCID");
         let without = findings(&h);
         println!("{theme} {SMALL_WINDOW:?}, shell alone: {without:#?}");
         show(&mut h, Some(page("Example docs", 0)));
@@ -352,13 +353,12 @@ fn in_the_small_window_both_buttons_stay_whole_and_on_top() {
     }
 }
 
-/// With the sessions panel away the small window has a usable column: the buttons stand side by
-/// side and the label, with no room for letters, is gone.
+/// The small window folds the sessions panel away, which leaves a usable column: the buttons stand
+/// side by side and the label, with no room for letters, is gone.
 #[test]
 fn in_the_small_window_without_the_sessions_panel_the_buttons_are_side_by_side() {
     let engine = FakeEngine::default();
     let mut h = shell(&engine, "lucid-dark", SMALL_WINDOW);
-    click(&mut h, "Collapse panel");
     let without = findings(&h);
     show(&mut h, Some(page("Example docs", 0)));
     assert_eq!(findings(&h), without, "nothing from the pill");

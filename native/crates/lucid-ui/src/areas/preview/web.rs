@@ -197,6 +197,8 @@ pub(super) enum Signal {
     Shot(For, Result<Vec<u8>, String>),
     /// A link was pressed: the message, still to be checked.
     Link(LucidMessage),
+    /// A link to a file beside the page was pressed, which is not followed: its `href`, for showing only.
+    LocalLink(String),
     /// An element was picked: the page's words about it, and where our frame shows it.
     Picked(Value, Shown),
     /// Esc was pressed in the page while picking.
@@ -336,6 +338,10 @@ impl WebPage {
                 Some(Signal::Answer(id, result))
             }
             "preview-external-link" => Some(Signal::Link(m)),
+            "preview-local-link" => {
+                let href = m.fields.get("href")?.as_str()?;
+                Some(Signal::LocalLink(href.chars().take(120).collect()))
+            }
             "preview-health" => {
                 self.notice = notice::Notice::of(&m.fields);
                 None

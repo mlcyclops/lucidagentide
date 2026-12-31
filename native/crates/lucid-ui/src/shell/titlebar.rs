@@ -33,6 +33,7 @@ const CHIP_H: f32 = 24.0;
 /// The search field: `min(340px, 50%)` of the free room by 28; an icon under 200 px of room, gone
 /// under 40.
 const SEARCH: (f32, f32) = (340.0, 28.0);
+const SEARCH_ICON_ROOM: f32 = 40.0;
 /// `.win-ctrls button`, and the dead strip before Close.
 const WIN_BUTTON: (f32, f32) = (30.0, 26.0);
 const CLOSE_GAP: f32 = 12.0;
@@ -362,8 +363,14 @@ impl Shell {
         let short = used + GAP + self.bar_end_w > right;
         let end = right - self.bar_end_w + if short { words } else { 0.0 };
         // The areas' chips take what is left, and leave the bar when that is too little.
+        // The chips leave the search its icon in a folded (narrow or zoomed) window.
+        let kept = if self.frame.folded() {
+            GAP + SEARCH_ICON_ROOM
+        } else {
+            0.0
+        };
         let used = ui
-            .scope_builder(row(used + GAP, end - GAP), |ui| {
+            .scope_builder(row(used + GAP, end - GAP - kept), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                     .with_prefs(self.prefs.as_ref());
@@ -463,7 +470,7 @@ impl Shell {
     /// `.tb-search`, centered in the room between the two groups.
     fn search_field(&mut self, ui: &Ui, p: &Palette, bar: Rect, (from, to): (f32, f32)) {
         let room = to - from;
-        if room <= 40.0 {
+        if room < SEARCH.1 {
             return;
         }
         let small = room <= 200.0;

@@ -21,6 +21,7 @@ fn lane(id: &str, status: &str) -> AttentionLane {
         id: id.into(),
         name: format!("Agent {}", &id[id.len() - 1..]),
         status: status.into(),
+        turns: 1,
         created_at: Some(ms(T0 + 1)),
         ..AttentionLane::default()
     }

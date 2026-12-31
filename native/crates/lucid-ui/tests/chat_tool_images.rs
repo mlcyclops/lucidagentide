@@ -27,8 +27,8 @@ use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
-const PICTURE: &str = "generated image";
-const NOTICE: &str = "generated image (cannot be shown)";
+const PICTURE: &str = "image from a tool";
+const NOTICE: &str = "image from a tool (cannot be shown)";
 
 /// Answers `/api/chat` with one turn; `/api/preview/image` and the Preview panel's read of the
 /// saved page when the test says how; nothing else.

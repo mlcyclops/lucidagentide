@@ -139,3 +139,29 @@ describe("injectPreviewShim (P-PREVIEW.13)", () => {
     expect(/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon/.test(PREVIEW_SHIM_JS)).toBe(false);
   });
 });
+
+describe("links in a previewed page", () => {
+  // Runs the shim against a stand-in window and clicks one link.
+  function click(href: string): unknown[] {
+    const sent: unknown[] = [];
+    let onClick: ((e: unknown) => void) | undefined;
+    const window = {
+      location: new URL("http://127.0.0.1:1/api/preview/serve?path=a.html"),
+      parent: { postMessage: (m: unknown) => sent.push(m) },
+      localStorage: { setItem() {}, removeItem() {} },
+      sessionStorage: { setItem() {}, removeItem() {} },
+      addEventListener: (type: string, f: (e: unknown) => void) => { if (type === "click") onClick = f; },
+    };
+    const document = { baseURI: window.location.href, querySelector: () => null, addEventListener() {} };
+    new Function("window", "document", PREVIEW_SHIM_JS)(window, document);
+    const a = { getAttribute: (n: string) => (n === "href" ? href : null) };
+    onClick?.({ type: "click", button: 0, target: { closest: () => a }, preventDefault() {}, stopImmediatePropagation() {} });
+    return sent;
+  }
+
+  test("a file beside the page is told to the host, a fragment and a website as before", () => {
+    expect(click("two.html")).toEqual([{ __lucid: "preview-local-link", href: "two.html" }]);
+    expect(click("#part")).toEqual([]);
+    expect(click("https://example.com/")).toEqual([{ __lucid: "preview-external-link", url: "https://example.com/" }]);
+  });
+});

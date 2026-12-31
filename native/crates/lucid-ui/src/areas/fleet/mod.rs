@@ -222,7 +222,12 @@ impl Area for FleetArea {
             named.next().unwrap_or_default()
         };
         let drafts = self.fleet.lanes.unsent();
-        drafts.map(|id| AtRisk::FleetAgent(name(id))).collect()
+        let lanes = self.fleet.last.as_ref().map_or(&[][..], |s| &s.lanes);
+        let staged = self.fleet.lanes.has_staged(lanes).then_some(AtRisk::Staged);
+        drafts
+            .map(|id| AtRisk::FleetAgent(name(id)))
+            .chain(staged)
+            .collect()
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {

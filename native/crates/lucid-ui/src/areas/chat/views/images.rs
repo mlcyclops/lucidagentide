@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Images a tool produced (`renderToolImages` in app.ts): a card titled "Generated image" (or the
-//! tool's title) with each picture, at most 360 px on a side, over its Download and "Send to
+//! Images a tool produced (`renderToolImages` in app.ts): a card titled "Image from a tool" (or the
+//! tool's title; a tool may only have read the picture) with each picture, at most 360 px on a side, over its Download and "Send to
 //! preview" buttons. Download saves into the user's Downloads folder. "Send to preview", or a press
 //! on the picture, shows it in the Preview panel.
 
@@ -52,8 +52,8 @@ pub fn accept(images: &[ToolImage]) -> Vec<ChatImage> {
 pub fn card_title(title: Option<&str>, count: usize) -> String {
     match title.filter(|t| !t.is_empty()) {
         Some(t) => t.to_owned(),
-        None if count > 1 => format!("{count} generated images"),
-        None => "Generated image".to_owned(),
+        None if count > 1 => format!("{count} images from a tool"),
+        None => "Image from a tool".to_owned(),
     }
 }
 
@@ -158,7 +158,7 @@ fn tile(ui: &mut Ui, im: &mut ChatImage) -> Option<Dest> {
                     .fit_to_exact_size(size)
                     .corner_radius(8)
                     .bg_fill(ui.visuals().extreme_bg_color)
-                    .alt_text("generated image")
+                    .alt_text("image from a tool")
                     .sense(Sense::CLICK),
             );
             let image = tooltip(
@@ -170,7 +170,7 @@ fn tile(ui: &mut Ui, im: &mut ChatImage) -> Option<Dest> {
             }
         } else {
             let notice = match shown {
-                Shown::Broken => "generated image (cannot be shown)",
+                Shown::Broken => "image from a tool (cannot be shown)",
                 Shown::Decoding | Shown::Ready(_) => "Loading image\u{2026}",
             };
             CAPTION.line_label(ui, notice, l.txt_3);

@@ -31,6 +31,8 @@ const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
 const INSPECTOR_W_KEY: &str = "lucid.inspector-w";
 const ZOOM_KEY: &str = "lucid.zoom";
 
+/// Below this window width in points the side columns fold. The smallest window at 100% is 870.
+const FOLD_BELOW: f32 = 760.0;
 /// Default widths and drag ranges (`--sidebar-w`, `--inspector-w`, `initResize`).
 pub(super) const SIDEBAR_W: (f32, f32, f32) = (236.0, 180.0, 520.0);
 pub(super) const INSPECTOR_W: (f32, f32, f32) = (440.0, 300.0, 720.0);
@@ -78,6 +80,9 @@ pub(super) struct Frame {
     /// Read from the preferences on the first frame.
     loaded: bool,
     pub(super) sidebar: Pane,
+    /// `Some` while the window is too narrow in points (a small window, or text zoom) for the
+    /// side columns; the value says whether the sessions were opened by hand meanwhile.
+    folded: Option<bool>,
     pub(super) inspector: Inspector,
     pub(super) inspector_w: f32,
     zoom: f32,
@@ -129,6 +134,7 @@ impl Default for Frame {
                 open: true,
                 width: SIDEBAR_W.0,
             },
+            folded: None,
             inspector: Inspector::Rail(Tab::Memory),
             inspector_w: INSPECTOR_W.0,
             zoom: 1.0,
@@ -203,9 +209,35 @@ impl Frame {
         reason = "a plain on/off that every caller has as a bool"
     )]
     pub(super) fn show_sidebar(&mut self, open: bool, prefs: &dyn UiPrefs) {
-        if self.sidebar.open != open {
+        // A folded window keeps the user's choice for when it is wide again.
+        if let Some(peek) = &mut self.folded {
+            *peek = open;
+        } else if self.sidebar.open != open {
             self.sidebar.open = open;
             let _ = prefs.set(SIDEBAR_KEY, if open { "0" } else { "1" });
+        }
+    }
+
+    /// Whether the window is too narrow for the side columns.
+    pub(super) fn folded(&self) -> bool {
+        self.folded.is_some()
+    }
+
+    /// Whether the sessions sidebar is drawn.
+    pub(super) fn sidebar_shown(&self) -> bool {
+        self.folded.unwrap_or(self.sidebar.open)
+    }
+
+    /// Folds or unfolds the side columns for a window `width` points wide. On the way in the
+    /// sessions hide and an open inspector goes back to its rail; both may be opened again.
+    pub(super) fn fit(&mut self, width: f32) {
+        let narrow = width < FOLD_BELOW;
+        if narrow == self.folded.is_some() {
+            return;
+        }
+        self.folded = narrow.then_some(false);
+        if narrow {
+            self.inspector = Inspector::Rail(self.inspector.tab());
         }
     }
 

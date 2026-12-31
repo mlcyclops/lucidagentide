@@ -238,6 +238,8 @@ impl View {
 
     /// Shows `source` instead. What the old page still had to say is dropped.
     pub fn load(&mut self, source: Source) {
+        // The host may have closed the view meanwhile and makes a new one, which has no layout.
+        self.layout = None;
         let mut q = self.views.lock();
         if let Some(events) = q.events.get_mut(&self.id) {
             events.clear();
@@ -391,6 +393,28 @@ mod tests {
         layout.zoom = 1.1;
         view.lay_out(layout);
         assert_eq!(views.take_commands().len(), 1);
+    }
+
+    #[test]
+    fn a_page_loaded_into_a_view_gets_its_layout_again() {
+        let views = Views::default();
+        let mut view = views.open(page());
+        let layout = Layout {
+            width: 100.0,
+            height: 50.0,
+            zoom: 1.0,
+            device: false,
+            ground: [0, 0, 0],
+        };
+        view.lay_out(layout);
+        views.take_commands();
+        // The host closes a view whose panel was put away; the next page is in a new one.
+        view.load(page());
+        view.lay_out(layout);
+        assert!(matches!(
+            views.take_commands().as_slice(),
+            [Command::Load(..), Command::Call(..)]
+        ));
     }
 
     #[test]

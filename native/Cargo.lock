@@ -3475,6 +3475,7 @@ dependencies = [
 name = "lucid-webview"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "block2 0.6.2",
  "gdkx11",
  "glib-unix",
@@ -3491,6 +3492,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "url",
  "webkit2gtk",
  "webview2-com",

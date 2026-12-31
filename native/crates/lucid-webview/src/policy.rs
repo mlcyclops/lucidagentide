@@ -36,9 +36,13 @@ const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-e
 /// The type of the app's own document that plays one file of the engine in a `<video>` or `<audio>`.
 pub const MEDIA_PAGE: &str = "text/html; profile=media-player";
 
-/// What [`MEDIA_PAGE`] may do: load media from this machine, which is where the engine is. No code of a page
-/// runs; `allow-scripts` is for the media controls of `WebKit`, which are scripts of its own.
+/// The one script of a [`MEDIA_PAGE`]: the player holds the keyboard after a click in it, so Escape is told from there.
+pub const MEDIA_SCRIPT: &str = "addEventListener('keydown',function(e){if(e.key==='Escape')parent.postMessage({__lucid:'media-escape'},'*')})";
+
+/// What [`MEDIA_PAGE`] may do: load media from this machine, which is where the engine is. No code runs but
+/// [`MEDIA_SCRIPT`], named by its hash; `allow-scripts` is for it and for the media controls of `WebKit`.
 const MEDIA_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; \
+    script-src 'sha256-n9N//Vft/nPiU+daiKZP/if5E2iMuPGnCH5fqaxIMw8='; \
     media-src http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; \
     sandbox allow-scripts";
 
@@ -113,9 +117,19 @@ mod tests {
         let csp = content_csp(MEDIA_PAGE);
         assert!(csp.contains("default-src 'none';"), "{csp}");
         assert!(csp.contains("media-src http://127.0.0.1:*"), "{csp}");
-        for part in ["script-src", "connect-src", "allow-same-origin"] {
+        for part in ["connect-src", "allow-same-origin", "'unsafe-eval'"] {
             assert!(!csp.contains(part), "{part}: {csp}");
         }
+        // The only script that runs is the one the hash names.
+        let hash = {
+            use base64::Engine as _;
+            use sha2::Digest as _;
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(MEDIA_SCRIPT))
+        };
+        assert!(
+            csp.contains(&format!("script-src 'sha256-{hash}';")),
+            "{csp}"
+        );
     }
 
     #[test]
