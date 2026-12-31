@@ -118,6 +118,8 @@ pub(crate) struct MemoryVault {
     pub(crate) set_aside: AtomicU32,
     /// How often it was asked for anything while it could not be decrypted.
     pub(crate) asked: AtomicU32,
+    /// This machine can keep none.
+    pub(crate) absent: AtomicBool,
 }
 
 impl MemoryVault {
@@ -154,7 +156,7 @@ impl MemoryVault {
     }
 
     fn open(&self) -> Result<(), VaultError> {
-        if self.locked.load(Ordering::SeqCst) {
+        if self.locked.load(Ordering::SeqCst) || self.absent.load(Ordering::SeqCst) {
             Err(VaultError("no key store".into()))
         } else {
             Ok(())
@@ -163,6 +165,9 @@ impl MemoryVault {
 }
 
 impl Vault for MemoryVault {
+    fn is_there(&self) -> bool {
+        !self.absent.load(Ordering::SeqCst)
+    }
     fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
         self.open()?;
         if self.unreadable.load(Ordering::SeqCst) {

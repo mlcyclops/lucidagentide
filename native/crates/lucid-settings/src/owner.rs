@@ -284,6 +284,9 @@ impl Owner {
     }
 
     fn save_in(&self, writing: &MutexGuard<'_, ()>, settings: Settings) -> Result<(), SaveError> {
+        if settings.changes_a_secret() && !self.vault.is_there() {
+            return self.save_plain(writing, settings);
+        }
         let (loaded, taken) = settings.take_out()?;
         let changes = diff(&loaded, &taken.file);
         // The secrets the file itself still holds move first, so that an old one cannot go over a new one.
@@ -333,6 +336,20 @@ impl Owner {
         Ok(())
     }
 
+    /// [`Self::save_in`] on a machine without a vault.
+    fn save_plain(
+        &self,
+        writing: &MutexGuard<'_, ()>,
+        settings: Settings,
+    ) -> Result<(), SaveError> {
+        let (loaded, wanted) = settings.keep_in()?;
+        let (mut file, bytes) = self.current(writing)?;
+        for change in diff(&loaded, &wanted) {
+            change.apply(&mut file);
+        }
+        file::write(&self.path, bytes.as_deref(), &file, &|| true, &*self.log).map_err(Into::into)
+    }
+
     /// After a save that could not write the file: each name gets back what it held `before`, where it still holds
     /// what that save `stored`. Someone else may have stored a newer secret meanwhile, so the vault is read,
     /// compared and written in one step.
@@ -356,7 +373,7 @@ impl Owner {
         _writing: &MutexGuard<'_, ()>,
     ) -> Result<(Object, Option<Vec<u8>>), FileError> {
         let (file, bytes) = file::read_and_repair(&self.path, self.clock.wall_ms(), &*self.log)?;
-        if !has_plain(&file) {
+        if !has_plain(&file) || !self.vault.is_there() {
             return Ok((file, bytes));
         }
         match self.move_secrets(&file) {

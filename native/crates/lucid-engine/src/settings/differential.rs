@@ -9,12 +9,13 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::fips_crypto::FipsCrypto;
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::usage::js;
@@ -64,11 +65,16 @@ impl Drop for Lucid {
 #[derive(Default)]
 pub(super) struct Counted {
     pub(super) restarts: AtomicUsize,
+    pub(super) reloads: AtomicUsize,
 }
 
 impl Agent for Arc<Counted> {
     fn restart(&self) {
         self.restarts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn reload_credentials(&self) {
+        self.reloads.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -78,7 +84,7 @@ pub(super) struct Begin {
     pub(super) settings: Value,
     pub(super) policy: Option<Value>,
     /// Files below the home folder.
-    pub(super) files: Vec<(&'static str, String)>,
+    pub(super) files: Vec<(String, String)>,
     pub(super) env: Vec<(&'static str, &'static str)>,
 }
 
@@ -173,9 +179,15 @@ impl Lucid {
         )
     }
 
-    /// `text` with nothing in it that names this folder.
+    /// `text` with nothing in it that names this folder or that is another on every run.
     fn neutral(&self, text: &str) -> String {
-        text.replace(&*self.0.to_string_lossy(), "<root>")
+        // A time below another key is the one the case gave.
+        static MADE: LazyLock<Regex> = LazyLock::new(|| {
+            let made = r#"\b(lp_[a-z0-9_]+_)[0-9a-z]{8}\b|\b(mcp-|agent-)[0-9a-f]{8}\b|("(?:cre|upd)atedAt": ?)1[0-9]{12}\b"#;
+            Regex::new(made).expect("a valid pattern")
+        });
+        let text = text.replace(&*self.0.to_string_lossy(), "<root>");
+        MADE.replace_all(&text, "${1}${2}${3}0").into_owned()
     }
 }
 
@@ -482,9 +494,15 @@ fn how_it_listens_and_speaks() {
         get(path),
     ]);
     let files = vec![
-        (".omp/voice_endpoints/a.json", endpoint("a", 5).to_string()),
-        (".omp/voice_endpoints/b.txt", "no".to_owned()),
-        (".omp/voice_endpoints/c.json", "{broken".to_owned()),
+        (
+            ".omp/voice_endpoints/a.json".to_owned(),
+            endpoint("a", 5).to_string(),
+        ),
+        (".omp/voice_endpoints/b.txt".to_owned(), "no".to_owned()),
+        (
+            ".omp/voice_endpoints/c.json".to_owned(),
+            "{broken".to_owned(),
+        ),
     ];
     same(
         &Begin {
@@ -553,4 +571,282 @@ fn who_judges() {
             &requests,
         );
     }
+}
+
+#[test]
+fn servers_and_agents() {
+    let (mcp, agents) = ("/api/mcp", "/api/agents");
+    let requests = [
+        get(mcp),
+        post(
+            mcp,
+            &json!({ "name": " Wiki ", "url": " https://w.example/mcp ", "transport": "sse", "token": " made-up-token " }),
+        ),
+        post(mcp, &json!({ "id": "b", "url": 5, "enabled": false })),
+        post(mcp, &json!({ "id": "b", "name": "B", "token": "abc" })),
+        post(mcp, &json!({ "id": "b", "name": "B" })),
+        post("/api/mcp/toggle", &json!({ "id": "b", "enabled": 1 })),
+        post("/api/mcp/toggle", &json!({ "id": "nobody" })),
+        get(mcp),
+        post("/api/mcp/remove", &json!({ "id": "b" })),
+        post("/api/mcp/remove", &json!({})),
+        get(agents),
+        post(
+            agents,
+            &json!({ "name": " Her ", "kind": "hermes", "command": " run ", "args": " a  b\tc ", "cwd": "/w", "permissionPolicy": "allow", "remoteUrl": "ws://x" }),
+        ),
+        post(
+            agents,
+            &json!({ "id": "x", "kind": "else", "command": "c", "args": ["1", 2, null], "enabled": false }),
+        ),
+        post(agents, &json!({ "id": "x", "name": "X" })),
+        post(
+            "/api/agents/toggle",
+            &json!({ "id": "x", "enabled": false }),
+        ),
+        get(agents),
+        post("/api/agents/remove", &json!({ "id": "x" })),
+        post("/api/agents/remove", &json!({ "id": "nobody" })),
+        get(agents),
+    ];
+    let token = "made-up-old-token";
+    let settings = json!({ "mcpServers": [{ "id": "old", "name": "Old", "transport": "http", "url": "https://o.example", "token": token, "enabled": true }] });
+    let agents = json!({ "agents": [{ "id": "o", "name": "O", "kind": "acp", "command": "c", "args": [], "enabled": true }] });
+    let files = vec![(".omp/lucid-agents.json".to_owned(), agents.to_string())];
+    same(&Begin::default(), &requests);
+    same(
+        &Begin {
+            settings,
+            files,
+            ..Begin::default()
+        },
+        &requests,
+    );
+}
+
+#[test]
+fn the_picture_behind_the_chat() {
+    let path = "/api/chat-bg";
+    let requests = [
+        get(path),
+        post(path, &json!({ "mode": "ambient" })),
+        post(
+            path,
+            &json!({ "image": "data:image/png;base64,AA==", "mode": "ambient", "opacity": 0.5 }),
+        ),
+        post(path, &json!({ "opacity": 7 })),
+        post(path, &json!({ "opacity": null, "mode": 5, "image": 5 })),
+        post(
+            path,
+            &json!({ "mode": "flashlight", "image": "i".repeat(12 * 1024 * 1024 + 1) }),
+        ),
+        post(path, &json!({ "image": "" })),
+        ("POST", path, Some("null".to_owned())),
+    ];
+    same(&Begin::default(), &requests);
+}
+
+fn provider(id: &str, url: &str) -> Value {
+    json!({ "id": id, "name": format!(" {id} "), "ompProvider": id, "baseUrl": url, "api": "openai-completions", "authKind": "none", "zone": "internal", "models": [{ "id": "m", "name": " ", "contextWindow": 32000, "reasoning": false, "supportsTools": false, "extra": 1 }], "createdAt": 5, "updatedAt": 6, "apiKey": "made-up" })
+}
+
+#[test]
+fn models_the_user_serves() {
+    let path = "/api/local-providers";
+    let add = |provider: Value| post(path, &json!({ "provider": provider }));
+    let with = |changes: Value| {
+        let mut out = provider("p", "http://10.0.0.1:8000/v1");
+        for (key, value) in changes.as_object().expect("changes") {
+            out[key] = value.clone();
+        }
+        add(out)
+    };
+    let keyed =
+        json!({ "authKind": "bearer", "vaultRef": "BOX_KEY", "baseUrl": "https://a.example/v1" });
+    let moved =
+        json!({ "authKind": "bearer", "vaultRef": "BOX_KEY", "baseUrl": "https://b.example/v1" });
+    let confirm = |origin: &str, vault_ref: &str| {
+        let mut out = provider("p", "https://b.example/v1");
+        out["authKind"] = json!("bearer");
+        out["vaultRef"] = json!("BOX_KEY");
+        post(
+            path,
+            &json!({ "provider": out, "confirmOrigin": origin, "confirmVaultRef": vault_ref }),
+        )
+    };
+    let requests = [
+        get(path),
+        with(json!({})),
+        with(
+            json!({ "enabled": false, "enclave": true, "models": [{ "id": "g", "compat": { "thinkingFormat": "qwen", "x": 1 }, "reasoning": true, "vision": true, "maxTokens": 9 }] }),
+        ),
+        with(json!({ "enclave": true, "zone": "external" })),
+        with(json!({ "enclave": "yes" })),
+        with(json!({ "ompProvider": "openai" })),
+        with(json!({ "ompProvider": "asksage-x" })),
+        with(json!({ "models": [] })),
+        with(json!({ "models": [{ "id": "m", "contextWindow": 1.5 }] })),
+        with(json!({ "models": [{ "id": "m", "contextWindow": null }] })),
+        with(json!({ "models": [{ "id": "m" }, { "id": "m" }] })),
+        with(json!({ "authKind": "x" })),
+        with(json!({ "api": "x" })),
+        with(json!({ "zone": "x" })),
+        with(json!({ "name": "" })),
+        with(json!({ "name": 5 })),
+        with(json!({ "headerName": null, "name": "sk-ant-REDACTED" })),
+        post(path, &json!({})),
+        with(keyed),
+        with(moved),
+        confirm("https://c.example", "BOX_KEY"),
+        confirm("https://b.example", "BOX"),
+        confirm("https://b.example", "BOX_KEY"),
+        with(json!({ "authKind": "bearer", "vaultRef": "lpkey_p" })),
+        with(json!({})),
+        add(provider("q", "http://127.0.0.1:1/")),
+        post(
+            "/api/local-providers/enable",
+            &json!({ "id": "q", "enabled": 0 }),
+        ),
+        post("/api/local-providers/enable", &json!({ "id": 5 })),
+        post("/api/local-providers/delete", &json!({ "id": "p" })),
+        post("/api/local-providers/delete", &json!({})),
+        get(path),
+    ];
+    same(&Begin::default(), &requests);
+}
+
+fn served(id: &str) -> Value {
+    json!({ "kind": "lucid-model-endpoint", "version": 1, "id": id, "label": "Box", "baseUrl": "http://127.0.0.1:8000/v1/", "auth": { "kind": "none" }, "models": [{ "id": "glm-5.3-flash", "contextWindow": 1000 }, { "id": "x/y", "reasoning": true, "supportsTools": true }] })
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "a list of files and requests")]
+fn endpoints_another_program_offers() {
+    let with = |id: &str, changes: Value| {
+        let mut out = served(id);
+        for (key, value) in changes.as_object().expect("changes") {
+            out[key] = value.clone();
+        }
+        out
+    };
+    let key = json!({ "kind": "bearer", "credentialName": "BOX_KEY" });
+    let cases = [
+        ("a-open", json!({})),
+        (
+            "b-key",
+            json!({ "baseUrl": "https://api.example:8443/v1", "auth": key, "zone": "internal", "label": "  Key box ", "engine": "vllm", "transport": { "kind": "ssh-forward", "command": "ssh", "note": "a\u{202e}b" }, "exportedAt": 5.0, "source": "s".repeat(90) }),
+        ),
+        (
+            "c-lan",
+            json!({ "baseUrl": "http://192.168.1.4:1/v1", "zone": "external", "models": [{ "id": "qwen3.8-27b", "reasoning": false }, { "id": "z", "compat": { "thinkingFormat": "zai" } }] }),
+        ),
+        (
+            "d-head",
+            json!({ "baseUrl": "https://[fd00::1]/v1", "auth": { "kind": "apikey", "credentialName": "BOX_KEY", "headerName": "x-key" } }),
+        ),
+        ("e1", json!({ "auth": key, "baseUrl": "http://10.0.0.1" })),
+        ("e2", json!({ "auth": { "kind": "bearer" } })),
+        (
+            "e3",
+            json!({ "auth": { "kind": "bearer", "credentialName": "sk-made-up" } }),
+        ),
+        (
+            "e4",
+            json!({ "auth": { "kind": "apikey", "credentialName": "BOX_KEY", "headerName": "a b" } }),
+        ),
+        ("e5", json!({ "accessToken": 1 })),
+        (
+            "e6",
+            json!({ "models": [{ "id": "m", "deep": { "clientSecret": 1 } }] }),
+        ),
+        ("e7", json!({ "maxTokens": 1, "version": 2 })),
+        ("e8", json!({ "baseUrl": "ftp://x" })),
+        ("e9", json!({ "baseUrl": "http://u:p@h/" })),
+        ("f1", json!({ "baseUrl": "no url \u{7}" })),
+        ("f2", json!({ "label": "a\u{200b}" })),
+        ("f3", json!({ "api": ["x", null, 1.0] })),
+        ("f4", json!({ "zone": "moon" })),
+        ("f5", json!({ "models": [{ "id": "a,b" }] })),
+        ("f6", json!({ "models": [] })),
+        ("f7", json!({ "auth": [] })),
+        (
+            "f8",
+            json!({ "baseUrl": "http://169.254.1.1/", "models": [{ "id": "m" }, { "id": "m" }] }),
+        ),
+        (
+            "f9",
+            json!({ "baseUrl": "http://localhost", "HTTPToken": 1 }),
+        ),
+    ];
+    let mut files: Vec<_> = cases
+        .into_iter()
+        .map(|(id, changes)| {
+            (
+                format!(".omp/model_endpoints/{id}.json"),
+                with(id, changes).to_string(),
+            )
+        })
+        .collect();
+    files.push((
+        ".omp/model_endpoints/other-name.json".to_owned(),
+        served("name").to_string(),
+    ));
+    files.push((
+        ".omp/model_endpoints/broken.json".to_owned(),
+        "{".to_owned(),
+    ));
+    files.push((
+        ".omp/model_endpoints/large.json".to_owned(),
+        " ".repeat(256_001),
+    ));
+    files.push((".omp/model_endpoints/dir.json/x".to_owned(), String::new()));
+    files.push((".omp/model_endpoints/no.txt".to_owned(), String::new()));
+    let (all, add) = ("/api/model-endpoints", "/api/model-endpoints/add");
+    let yes = |id: &str, origin: &str, vault_ref: &str| {
+        post(
+            add,
+            &json!({ "id": id, "confirmOrigin": origin, "confirmVaultRef": vault_ref }),
+        )
+    };
+    let mut requests = vec![get(all)];
+    for id in ["a-open", "a-open", "b-key", "c-lan", "d-head", "nobody"] {
+        requests.push(post(add, &json!({ "id": id })));
+    }
+    requests.extend([
+        yes("b-key", "https://api.example", "BOX_KEY"),
+        yes("b-key", "https://api.example:8443", "BOX_KEY"),
+        yes("d-head", "https://[fd00::1]", "BOX_KEY"),
+        post(add, &json!({ "id": 5 })),
+        get(all),
+        get("/api/local-providers"),
+        post(
+            "/api/local-providers/enable",
+            &json!({ "id": "old", "enabled": false }),
+        ),
+    ]);
+    same(
+        &Begin {
+            files: files.clone(),
+            ..Begin::default()
+        },
+        &requests,
+    );
+    // Providers that were added from other versions of these files.
+    let mut keyed = provider("old", "https://old.example/v1");
+    keyed["ompProvider"] = json!("b_key");
+    keyed["vaultRef"] = json!("OLD_KEY");
+    let mut open = provider("old2", "http://127.0.0.1:8000/v1");
+    open["ompProvider"] = json!("a_open");
+    open["enclave"] = json!(true);
+    open["vaultRef"] = json!("OLD_KEY");
+    let same_url = provider("old3", "HTTP://192.168.1.4:1/v1/");
+    let settings = json!({ "localProviders": [keyed, open, same_url] });
+    same(
+        &Begin {
+            settings,
+            files,
+            ..Begin::default()
+        },
+        &requests,
+    );
 }

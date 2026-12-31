@@ -3,7 +3,7 @@
 
 //! Secrets live in the engine's vault; the file and the messages only name them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -67,6 +67,12 @@ pub trait Vault: Send + Sync {
     /// When the vault cannot be read, and then `change` is not called and nothing is written; or when nothing was
     /// stored.
     fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError>;
+
+    /// Whether this machine can keep a vault at all. Without one the settings file, which only its user can read,
+    /// holds the secrets. A vault that is there and cannot be read is not that case.
+    fn is_there(&self) -> bool {
+        true
+    }
 }
 
 /// An entry that may have a secret.
@@ -279,6 +285,32 @@ pub(crate) struct TakenOut {
     pub entries: Vec<(String, Option<Secret>)>,
     /// Changed `keys`; `None` for a removed one.
     pub keys: Vec<(String, Option<Secret>)>,
+}
+
+/// `now` as a file that holds its secrets itself: `taken` is what [`take_out`] made of it. A secret that it did not leave
+/// to its entry stays out.
+pub(crate) fn with_plain(now: &Object, taken: &TakenOut) -> Object {
+    let mut kept = HashSet::new();
+    each(&mut only_secrets(&taken.file), |place, entry| {
+        let name = name_of(&place, entry);
+        if text(entry.get(place.field)).is_some()
+            || taken
+                .entries
+                .iter()
+                .any(|(new, _)| Some(new) == name.as_ref())
+        {
+            kept.insert(owned(&place));
+        }
+    });
+    let mut out = now.clone();
+    each(&mut out, |place, entry| {
+        if kept.contains(&owned(&place)) {
+            entry.shift_remove(place.named_by);
+        } else if entry.shift_remove(place.field).is_some() {
+            entry.insert(place.named_by.to_owned(), json!(""));
+        }
+    });
+    out
 }
 
 /// An entry without an id has a secret that cannot be named.

@@ -8,6 +8,7 @@
 //! Every route takes the UI token in its header only. An answer is what the TypeScript engine gives, but for a setting
 //! that could not be saved: that says so, where the original says "internal error".
 
+mod chat_background;
 #[cfg(all(test, unix))]
 mod differential;
 mod host_name;
@@ -15,6 +16,7 @@ mod judgment;
 mod policy;
 mod profile;
 mod providers;
+mod servers;
 #[cfg(all(test, unix))]
 mod tests;
 mod voice;
@@ -22,6 +24,7 @@ mod voice_endpoint;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -83,12 +86,23 @@ impl fmt::Debug for Config {
 pub(crate) trait Agent: Send + Sync {
     /// Restarts the agent program, so that it starts with what is stored now.
     fn restart(&self);
+
+    /// Makes the TypeScript engine read the stored credentials again, for itself and what it starts.
+    fn reload_credentials(&self);
 }
 
 impl Agent for InternalCalls {
     fn restart(&self) {
         if let Err(e) = Handle::current().block_on(self.restart_agent()) {
             log(format_args!("settings: the agent was not restarted: {e}"));
+        }
+    }
+
+    fn reload_credentials(&self) {
+        if let Err(e) = Handle::current().block_on(InternalCalls::reload_credentials(self)) {
+            log(format_args!(
+                "settings: the credentials were not read again: {e}"
+            ));
         }
     }
 }
@@ -132,6 +146,8 @@ pub(crate) enum Stop {
     Unusable,
     /// The settings could not be read or written. Nothing was changed.
     Settings(SaveError),
+    /// As much for a file of its own.
+    File(io::Error),
 }
 
 impl From<SaveError> for Stop {
@@ -147,22 +163,27 @@ impl From<FileError> for Stop {
 }
 
 impl Stop {
-    fn answer(self) -> Answer {
-        let error = match self {
+    /// What the user is told. The log has the rest.
+    fn text(self) -> &'static str {
+        match self {
             Self::Unusable => "internal error",
+            Self::Settings(SaveError::Vault(e)) => {
+                log(format_args!("settings: {e}"));
+                "Nothing was saved: the vault that keeps your keys cannot be used. The old value is still in place."
+            }
             Self::Settings(e) => {
                 log(format_args!("settings: {e}"));
-                match e {
-                    SaveError::Vault(_) => {
-                        "Nothing was saved: the vault that keeps your keys cannot be used. The old value is still in place."
-                    }
-                    _ => {
-                        "Nothing was saved: the settings file cannot be read or written. The old value is still in place."
-                    }
-                }
+                "Nothing was saved: the settings file cannot be read or written. The old value is still in place."
             }
-        };
-        json_answer(&json!({ "ok": false, "error": error }))
+            Self::File(e) => {
+                log(format_args!("settings: {e}"));
+                "Nothing was saved: the file cannot be read or written. The old value is still in place."
+            }
+        }
+    }
+
+    fn answer(self) -> Answer {
+        refused(self.text())
     }
 }
 
@@ -280,6 +301,18 @@ impl SettingsGroup {
             (_, "/api/ui/prefs") => profile::ui_prefs,
             (_, "/api/codegraph/agent") => profile::codegraph_agent,
             (_, "/api/result-window") => providers::result_window,
+            (_, "/api/mcp") => servers::mcp,
+            ("POST", "/api/mcp/remove") => servers::mcp_remove,
+            ("POST", "/api/mcp/toggle") => servers::mcp_toggle,
+            (_, "/api/agents") => servers::agents,
+            ("POST", "/api/agents/remove") => servers::agents_remove,
+            ("POST", "/api/agents/toggle") => servers::agents_toggle,
+            (_, "/api/chat-bg") => chat_background::chat_background,
+            (_, "/api/local-providers") => providers::local_providers,
+            ("POST", "/api/local-providers/delete") => providers::local_providers_delete,
+            ("POST", "/api/local-providers/enable") => providers::local_providers_enable,
+            (_, "/api/model-endpoints") => providers::model_endpoints,
+            ("POST", "/api/model-endpoints/add") => providers::model_endpoints_add,
             (_, "/api/voice-settings") => voice::settings,
             (_, "/api/voice/endpoints") => voice::endpoints,
             ("POST", "/api/voice/endpoints/import") => voice::import,

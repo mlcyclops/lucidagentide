@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use lucid_settings::owner::Owner;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
-use lucid_vault::engine_vault::{VaultDelta, VaultEntries, VaultSource};
+use lucid_vault::engine_vault::{VaultDelta, VaultEntries, VaultSource, VaultState};
 use lucid_vault::vault_store::VaultStore;
 use serde_json::Value;
 
@@ -80,6 +80,10 @@ impl Vault for SettingsVault {
             .vault()
             .mutate_readable(|entries| delta(&change(&secrets(entries))));
         written.map(drop).map_err(|e| VaultError(e.to_string()))
+    }
+
+    fn is_there(&self) -> bool {
+        self.0.vault().status().state != VaultState::Unavailable
     }
 }
 

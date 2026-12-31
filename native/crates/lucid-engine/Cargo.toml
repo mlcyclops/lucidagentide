@@ -58,6 +58,7 @@ socket2 = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+regex = "1"
 lucid-shell.workspace = true
 socket2 = "0.6"
 tokio = { workspace = true, features = ["test-util"] }
