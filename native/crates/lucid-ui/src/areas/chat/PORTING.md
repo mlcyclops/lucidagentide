@@ -98,7 +98,11 @@ candidate: make it pub there and delete the copy.
   Downloads folder, never overwriting). It is decoded on a thread of its own, one at a time, into a
   texture of at most 720 px that is freed with the conversation. Broken data, a format other than
   PNG, JPEG, GIF or WebP, or more than 48 million pixels reads "generated image (cannot be shown)".
-  A GIF shows its first frame. "Send to preview" and the click that opens it there are not ported.
+  A GIF shows its first frame only.
+- "Send to preview" under a picture, or a press on the picture, posts it to `POST /api/preview/image`
+  (the engine writes the page) and hands the path to Preview's user tab (`parts/preview.rs`). The
+  picture itself takes no keyboard focus, as the old app's `<img>`. A build without web views shows
+  Preview's "needs the web view" line for that page.
 
 ## PR 7: attachments
 
@@ -112,10 +116,11 @@ candidate: make it pub there and delete the copy.
 - Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
   or back in the tray, ready, when the send fails.
 
-File reading and base64 encoding happen synchronously on the UI thread when a file starts staging
-(TS reads with the async `FileReader`). Each read stops one byte past the policy limit, so a frame
-holds at most one file of that size. Upgrade path: read and encode on a worker thread and post the
-result to the tray inbox, as the engine replies already are.
+Image files, folder walks and files over 1 MiB are read on threads of their own (TS reads with the
+async `FileReader`); a send waits for them (the "Files are still being scanned" toast), and a folder
+being read shows a line with Cancel. Each read stops one byte past the limit. Files of 1 MiB or less
+and pasted images are still encoded on the UI thread; upgrade path: the same `off_thread` helper
+(`composer/tray.rs`). Ask Lucid reads every dropped or picked file off the UI thread.
 
 ## PR 8: timeline
 
@@ -270,7 +275,7 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 - CHAT-037: done, tests/chat_attach.rs::ask_lucid_menu_is_reduced, tests/chat_attach.rs::images_go_to_the_strip
 - CHAT-038: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, chat/images.rs::extract_caps_count, chat/images/pictures.rs::a_picture_that_claims_too_many_pixels_is_not_decoded
 - CHAT-039: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, tests/chat_views.rs::settled_turn_views
-- CHAT-040: left, page builder done (chat/images.rs::preview_embeds_validated_image); nothing opens it in the Preview area yet
+- CHAT-040: done, tests/chat_tool_images.rs::send_to_preview_and_a_press_on_the_picture_open_it_in_preview, tests/chat_tool_images.rs::a_picture_the_engine_does_not_take_says_so_and_opens_nothing (the engine builds the page)
 - CHAT-179: done, tests/chat_views.rs::settled_turn_views
 - CHAT-180: done, tests/chat_views.rs::settled_turn_views
 - CHAT-181: done, tests/chat_views.rs::settled_turn_views
@@ -483,21 +488,32 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 
 `links.rs` is `openAppLink` and `openChatFile`: a link with no scheme goes to `POST /api/chat/file-link`
 and only the engine's answer opens something (Preview's user tab, the Editor, the player, or
-"Couldn't open the file" with the engine's reason). A link with a scheme goes to `open_external`.
+"Couldn't open the file" with the engine's reason). A link to the engine's own origin does nothing, as in
+the old app; every other link with a scheme goes to `open_external`.
 `media_player.rs` is `playChatMedia`. Tests: `tests/chat_links.rs`.
 
 Differences from the old app:
 
 - The player is the system web view loading the engine's `/api/chat/media` (token as `?t=`, frame with
-  no sandbox grant). The frame is not the app's document, so it does not autoplay: press play. A file the
-  web view cannot decode shows as its own page says; there is no "Couldn't play the file" toast for it.
-  No web view has been watched playing media in the built app yet.
-- A window without web views (a Linux build without WebKitGTK, or a view that did not start) offers
-  "Open in system player". Before it opens, the path must still be exactly the file the engine named,
-  the rule `/api/chat/media` applies to files outside the workspace.
+  no sandbox grant). The frame is not the app's document, so it does not autoplay: press play. No web view
+  has been watched playing media in the built app yet.
+- The old `<video>` reports `error`; a frame around the file reports nothing. A file the web view cannot
+  decode, or one the engine refuses, shows as the web view draws it, with "Open in system player" under
+  it. A file outside the workspace that is not on disk closes the dialog with "Couldn't play the file".
+- "Open in system player" stands under the page, and alone in a window without web views (a Linux build
+  without WebKitGTK, or a view that did not start). Before it opens, the path must still be exactly the
+  file the engine named, the rule `/api/chat/media` applies to files outside the workspace. The check and
+  the system's opener run on a thread of their own. On Windows the opener is `ShellExecuteW` (not run on
+  Windows yet).
+- Esc closes the dialog, from the window or from the page around the media. After a press inside the
+  media itself the keyboard is in the file's own frame, which says nothing to the app: Esc does not close
+  then, Close does.
+- The old `<video>` has `controlslist="nodownload noremoteplayback"`. The frame has neither: the host
+  denies downloads, and the web view may offer casting or AirPlay.
+- The web view shows no right-press menu of its own, in this and every other view.
 - Main only: no `laneId`, since lane turns are not in this area.
-- A new session or workspace drops a pending link, question and player (app.ts drops them on a change of
-  folder or prompt target).
+- A new session or workspace drops a pending link, question (its toast too) and player (app.ts drops them
+  on a change of folder or prompt target).
 - No "Save or discard your editor changes first.": the Editor asks before it replaces unsaved text and
   Preview does not discard it.
 - A refused `mailto:` or other non-http link says "Link not opened"; the old app says nothing.

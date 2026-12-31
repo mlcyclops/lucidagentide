@@ -14,7 +14,10 @@ pub mod kinds;
 pub(super) mod slash;
 pub mod tray;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use egui::{
     Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder,
@@ -31,7 +34,9 @@ use self::attachments::{
 };
 use self::kinds::StagedAttachment;
 use self::slash::{Prepared, SkillChip, Slash};
-use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
+use self::tray::{
+    AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of, off_thread,
+};
 use super::super::{AreaCtx, AreaId};
 use crate::areas::settings::form::clicked_once;
 
@@ -130,6 +135,8 @@ pub struct Composer {
     tray: Tray,
     menu: PlusMenu,
     images: Vec<Attachment>,
+    /// Images being read off the UI thread, by name, in the order they were added.
+    loading: VecDeque<(String, Receiver<Option<String>>)>,
     img_seq: u64,
     had_focus: bool,
     policy_asked: bool,
@@ -154,6 +161,7 @@ impl Composer {
             tray: Tray::new(),
             menu,
             images: Vec::new(),
+            loading: VecDeque::new(),
             img_seq: 0,
             had_focus: false,
             policy_asked: false,
@@ -237,26 +245,45 @@ impl Composer {
         self.tray.settler()
     }
 
-    /// Stages an image file into the strip (`stageImageFiles`, `addPastedImage`): toasts
-    /// "Image attached", "Couldn't attach image" or "Image too large".
-    fn stage_image(&mut self, f: &PickedFile, ctx: &AreaCtx<'_>) {
-        if usize::try_from(f.size).map_or(true, |s| s > MAX_ATTACHMENT_BYTES) {
-            let name = if f.name.is_empty() { "image" } else { &f.name };
-            ctx.toast(
-                ToastOpts::new("Image too large", format!("{name} exceeds the limit."))
-                    .tone(ToastTone::Warn),
-            );
-            return;
+    /// Starts reading the image files the tray routed here (`stageImageFiles`): one that is over
+    /// the limit toasts "Image too large" at once, the rest are read and encoded off the UI thread.
+    fn read_images(&mut self, ctx: &AreaCtx<'_>) {
+        let mut files = self.tray.take_images();
+        files.retain(|f| {
+            let fits = usize::try_from(f.size).is_ok_and(|s| s <= MAX_ATTACHMENT_BYTES);
+            if !fits {
+                let name = if f.name.is_empty() { "image" } else { &f.name };
+                ctx.toast(
+                    ToastOpts::new("Image too large", format!("{name} exceeds the limit."))
+                        .tone(ToastTone::Warn),
+                );
+            }
+            fits
+        });
+        let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+        let reads = off_thread(files, |f| image_url(&f));
+        self.loading.extend(names.into_iter().zip(reads));
+    }
+
+    /// Puts the images that have been read on the strip, in order (`addPastedImage`): toasts
+    /// "Image attached" or "Couldn't attach image".
+    fn land_images(&mut self, ctx: &AreaCtx<'_>) {
+        while let Some((_, read)) = self.loading.front() {
+            let url = match read.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                read => read.ok().flatten(),
+            };
+            let Some((name, _)) = self.loading.pop_front() else {
+                return;
+            };
+            match url {
+                Some(url) => self.put_image(&url, Some(&name), ctx),
+                None => ctx.toast(
+                    ToastOpts::new("Couldn't attach image", "The file could not be read.")
+                        .tone(ToastTone::Warn),
+                ),
+            }
         }
-        let Ok(bytes) = f.read() else {
-            ctx.toast(
-                ToastOpts::new("Couldn't attach image", "The file could not be read.")
-                    .tone(ToastTone::Warn),
-            );
-            return;
-        };
-        let url = format!("data:{};base64,{}", mime_of(&f.name), base64(&bytes));
-        self.put_image(&url, Some(&f.name), ctx);
     }
 
     /// An image pasted from the clipboard (`addPastedImage`), sent on as a PNG.
@@ -309,15 +336,25 @@ impl Composer {
 
     /// Hands `files` to the bar as a pick or drop would (images to the strip, the rest staged).
     pub fn add_files(&mut self, files: Vec<PickedFile>, from: AddFrom, ctx: &AreaCtx<'_>) {
-        self.tray.set_image_count(self.images.len());
+        self.tray.set_image_count(self.image_count());
         self.tray.add(files, from, ctx.engine());
         self.land(ctx);
     }
 
+    /// Images on the strip and on their way to it.
+    fn image_count(&self) -> usize {
+        self.images.len() + self.loading.len()
+    }
+
+    /// Whether something added is not yet on the bar, ready to go: a folder or an image being
+    /// read, or a file being scanned.
+    pub(in super::super) fn is_staging(&self) -> bool {
+        self.tray.pending() > 0 || !self.loading.is_empty() || self.menu.is_reading()
+    }
+
     fn land(&mut self, ctx: &AreaCtx<'_>) {
-        for f in self.tray.take_images() {
-            self.stage_image(&f, ctx);
-        }
+        self.read_images(ctx);
+        self.land_images(ctx);
         for note in self.tray.take_notes() {
             ctx.toast(
                 ToastOpts::new("Folder added", note)
@@ -391,7 +428,7 @@ impl Composer {
             self.tray.ensure_policy(engine);
         }
         self.had_focus = focused;
-        self.tray.set_image_count(self.images.len());
+        self.tray.set_image_count(self.image_count());
         if self.tray.drain(engine) || self.tray.has_replies() {
             ui.ctx().request_repaint();
         }
@@ -426,10 +463,10 @@ impl Composer {
         if let Some(PlusEvent::Add(files, from)) = self.menu.path_ui(ui, ctx) {
             self.add_files(files, from, ctx);
         }
-        // A large file is read on its own thread: keep drawing until it lands.
-        if self.tray.pending() > 0 {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
+        // Folders, images and large files are read on threads of their own: keep drawing until
+        // they land.
+        if self.is_staging() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if !running
             && let Some(s) = &mut self.slash
@@ -460,10 +497,11 @@ impl Composer {
         act
     }
 
-    /// Whether a prompt may leave now (app.ts `send()`): not while a file is still being scanned,
-    /// nor while Send is paused ([`Composer::pause`]). A refusal says why in a toast.
+    /// Whether a prompt may leave now (app.ts `send()`): not while something added is still being
+    /// read or scanned, nor while Send is paused ([`Composer::pause`]). A refusal says why in a
+    /// toast.
     pub fn may_send(&self, ctx: &AreaCtx<'_>) -> bool {
-        let (title, desc) = if self.tray.pending() > 0 {
+        let (title, desc) = if self.is_staging() {
             (
                 "Files are still being scanned",
                 "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
@@ -546,8 +584,11 @@ impl Composer {
 
     /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).
     pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
+        if self.paused || self.is_staging() {
+            return None;
+        }
         let text = self.text.trim();
-        if self.paused || !self.slash.as_mut()?.ready(text, ctx) {
+        if !self.slash.as_mut()?.ready(text, ctx) {
             return None;
         }
         let text = text.to_owned();
@@ -639,16 +680,16 @@ impl Composer {
         &self.text
     }
 
-    /// Images on the strip plus files on the tray (staging or ready).
+    /// Images on the strip (or on their way to it) plus files on the tray (staging or ready).
     #[must_use]
     pub fn draft_atts(&self) -> usize {
-        self.images.len() + self.tray.count()
+        self.image_count() + self.tray.count()
     }
 
-    /// app.ts composerHasDraft: text, images or files the user is putting together.
+    /// app.ts composerHasDraft: text, images, files or a folder the user is putting together.
     #[must_use]
     pub fn has_draft(&self) -> bool {
-        !self.text.trim().is_empty() || self.draft_atts() > 0
+        !self.text.trim().is_empty() || self.draft_atts() > 0 || self.menu.is_reading()
     }
 
     /// Replaces the prompt.
@@ -693,7 +734,7 @@ impl Composer {
         self.field_ui(ui, self.box_rect);
         // Staged images or files are a prompt too (app.ts send: text, images or files). Read after
         // the field, so this frame's typing counts (app.ts: Send disabled when empty).
-        let has = !self.images.is_empty() || self.tray.count() > 0 || !self.text.trim().is_empty();
+        let has = self.has_draft();
         let pressed = ui
             .scope_builder(UiBuilder::new().max_rect(send), |ui| {
                 self.send_ui(ui, running, has)
@@ -803,6 +844,18 @@ impl Composer {
 const BOX_H: f32 = 54.5;
 /// `.send-btn`.
 const SEND: f32 = 36.0;
+
+/// The data URL of an image file, read no further than one byte past the limit (a larger one is
+/// then refused); `None` when it cannot be read. Runs off the UI thread.
+fn image_url(f: &PickedFile) -> Option<String> {
+    let limit = u64::try_from(MAX_ATTACHMENT_BYTES).unwrap_or(u64::MAX);
+    let bytes = f.read_max(limit).ok()?;
+    Some(format!(
+        "data:{};base64,{}",
+        mime_of(&f.name),
+        base64(&bytes)
+    ))
+}
 
 /// `image` as a PNG file.
 fn png_of(image: &egui::ColorImage) -> Option<Vec<u8>> {

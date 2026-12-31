@@ -161,8 +161,8 @@ impl FileDialogs for AppDialogs {
     fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
         let done = Arc::clone(&self.done);
         let ctx = Arc::clone(&self.ctx);
-        // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
-        // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
+        // Off the UI thread on every system. On macOS rfd sends the panel to the main queue while
+        // NSApp runs (`run_on_main`), which winit's event loop does, and this thread waits for it.
         std::thread::spawn(move || {
             let r = guarded(|| {
                 unavailable(&dialog, can_show_dialog()).unwrap_or_else(|| run(&RfdDialogs, dialog))

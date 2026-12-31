@@ -44,6 +44,8 @@ impl Menu {
 struct Thread {
     /// Where the conversation was drawn, in the last pass.
     place: Option<(LayerId, Rect)>,
+    /// It was drawn in this pass.
+    drawn: bool,
     /// A drag or a multi-click selected text, and no press since has dropped it.
     highlighted: bool,
     /// The selected text, as egui last settled it.
@@ -57,6 +59,15 @@ struct Thread {
     /// Menus opened so far. Each has an id of its own, so the click that opens one does not close it
     /// as the click outside the one before.
     opened: u64,
+}
+
+/// Whether the text field with the focus has text selected. A field keeps its focus through a drag on the thread,
+/// so the focus alone does not say whose selection settled.
+fn field_has_selection(ctx: &Context) -> bool {
+    ctx.memory(egui::Memory::focused)
+        .and_then(|id| egui::text_edit::TextEditState::load(ctx, id))
+        .and_then(|state| state.cursor.char_range())
+        .is_some_and(|range| range.primary != range.secondary)
 }
 
 fn selecting(ctx: &Context) -> bool {
@@ -125,7 +136,14 @@ impl Plugin for Thread {
         self.highlighted |= made;
     }
 
-    fn output_hook(&mut self, _ctx: &Context, output: &mut FullOutput) {
+    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
+        if !std::mem::take(&mut self.drawn) {
+            self.place = None;
+        }
+        // A text field settles its selection the same way; that one is not the conversation's.
+        if field_has_selection(ctx) {
+            return;
+        }
         for command in &output.platform_output.commands {
             if let OutputCommand::TextSelectionSettled(text) = command {
                 self.selected.clone_from(text);
@@ -141,6 +159,7 @@ pub(super) fn right_click(ui: &Ui) -> Option<Pos2> {
     let thread = ctx.plugin_or_default::<Thread>();
     let mut thread = thread.lock();
     thread.place = Some((ui.layer_id(), ui.clip_rect()));
+    thread.drawn = true;
     let at = thread.clicked.take().or_else(|| {
         ui.input(|i| {
             i.pointer

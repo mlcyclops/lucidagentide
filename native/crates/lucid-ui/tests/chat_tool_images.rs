@@ -1,13 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! CHAT-038, CHAT-039, APPC-119: the pictures a tool produced are drawn in the thread, bounded, with a
-//! notice where one cannot be shown, and Download saves the file. Driven with real input.
+//! CHAT-038, CHAT-039, CHAT-040, APPC-119 to APPC-124: the pictures a tool produced are drawn in the
+//! thread, bounded, with a notice where one cannot be shown; Download saves the file, and "Send to
+//! preview" or a press on the picture shows it in the Preview panel. Driven with real input.
+//!
+//! `LUCID_SHOTS=<folder>` keeps a picture of the card.
 
 mod chat_fake;
 
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -26,9 +30,16 @@ const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
 const PICTURE: &str = "generated image";
 const NOTICE: &str = "generated image (cannot be shown)";
 
-/// Answers `/api/chat` with one turn and nothing else.
+/// Answers `/api/chat` with one turn; `/api/preview/image` and the Preview panel's read of the
+/// saved page when the test says how; nothing else.
 #[derive(Debug, Clone)]
-struct OneTurn(String);
+struct OneTurn {
+    turn: String,
+    /// The body of `/api/preview/image`'s answer.
+    saves: Option<&'static str>,
+    /// Path and body of the preview calls.
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+}
 
 impl OneTurn {
     /// A turn whose tool produced these images.
@@ -39,16 +50,46 @@ impl OneTurn {
             .collect();
         let image = serde_json::json!({ "type": "tool-image", "images": images });
         let done = serde_json::json!({ "type": "done", "text": "ok" });
-        Self(format!("{image}\n{done}\n"))
+        Self {
+            turn: format!("{image}\n{done}\n"),
+            saves: None,
+            calls: Arc::default(),
+        }
+    }
+
+    /// The preview calls to `path`, their bodies (the whole path for a read).
+    fn preview_calls(&self, path: &str) -> Vec<String> {
+        let calls = self.calls.lock().expect("calls");
+        calls
+            .iter()
+            .filter(|(p, _)| p.split('?').next() == Some(path))
+            .map(|(p, body)| if body.is_empty() { p } else { body }.clone())
+            .collect()
     }
 }
 
 impl Engine for OneTurn {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         if call.path == "/api/chat" {
-            reply(Ok(self.0.clone()));
-        } else {
-            reply(Err(EngineError::NotStarted));
+            return reply(Ok(self.turn.clone()));
+        }
+        let Some(saves) = self
+            .saves
+            .filter(|_| call.path.starts_with("/api/preview/"))
+        else {
+            return reply(Err(EngineError::NotStarted));
+        };
+        self.calls
+            .lock()
+            .expect("calls")
+            .push((call.path.clone(), call.body.clone().unwrap_or_default()));
+        match call.path.split('?').next() {
+            Some("/api/preview/image") => reply(Ok(saves.to_owned())),
+            Some("/api/preview/file") => reply(Ok(serde_json::json!({ "ok": true, "data": {
+                "kind": "html", "label": "img_1.html", "html": "", "mime": "text/html"
+            } })
+            .to_string())),
+            _ => reply(Err(EngineError::NotStarted)),
         }
     }
 
@@ -105,7 +146,12 @@ fn direct(urls: &[&str]) -> Harness<'static, Direct> {
 
 /// The whole window at `size`, after the same turn.
 fn shell(urls: &[&str], theme: &str, size: Vec2) -> Harness<'static, Shell> {
-    let mut shell = Shell::new(Box::new(OneTurn::with(urls)));
+    window(OneTurn::with(urls), theme, size)
+}
+
+/// The whole window at `size` over `engine`, after its turn.
+fn window(engine: OneTurn, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine));
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
@@ -137,6 +183,87 @@ fn until<S>(h: &mut Harness<'static, S>, label: &str, count: usize) {
 
 fn rects<S>(h: &Harness<'static, S>, label: &str) -> Vec<Rect> {
     h.query_all_by_label(label).map(|n| n.rect()).collect()
+}
+
+fn shot<S>(h: &mut Harness<'static, S>, name: &str) {
+    if let Ok(folder) = std::env::var("LUCID_SHOTS") {
+        h.render()
+            .expect("render")
+            .save(format!("{folder}/{name}.png"))
+            .expect("save");
+    }
+}
+
+/// The engine's answer for a saved picture.
+const SAVED: &str = r#"{"ok":true,"data":{"path":"/work/.omp/images/img_1.html"}}"#;
+
+/// The three ways a picture is asked into the Preview panel.
+enum Way {
+    Button,
+    Keys,
+    Picture,
+}
+
+#[test]
+fn send_to_preview_and_a_press_on_the_picture_open_it_in_preview() {
+    let picture = url(&png(640, 360));
+    for way in [Way::Button, Way::Keys, Way::Picture] {
+        let engine = OneTurn {
+            saves: Some(SAVED),
+            ..OneTurn::with(&[&picture])
+        };
+        let mut h = window(engine.clone(), "lucid-dark", Vec2::new(1320.0, 860.0));
+        until(&mut h, PICTURE, 1);
+        match way {
+            Way::Button => h.get_by_label("Send to preview").click(),
+            Way::Keys => {
+                h.get_by_label("Send to preview").focus();
+                h.run_steps(2);
+                h.key_press(Key::Enter);
+            }
+            Way::Picture => h.get_by_label(PICTURE).click(),
+        }
+        h.run_steps(8);
+        assert_eq!(
+            engine.preview_calls("/api/preview/image"),
+            [serde_json::json!({ "dataUrl": picture }).to_string()]
+        );
+        assert_eq!(
+            engine.preview_calls("/api/preview/file"),
+            ["/api/preview/file?path=%2Fwork%2F.omp%2Fimages%2Fimg_1.html"],
+            "the saved page is opened"
+        );
+        if matches!(way, Way::Button) {
+            shot(&mut h, "sent");
+        }
+        // The panel is in front with the page (this window has no web view, which it says).
+        assert!(
+            h.query_by_label_contains("img_1.html is a web page")
+                .is_some()
+        );
+        assert!(h.query_by_label_contains("Sent to preview").is_some());
+    }
+}
+
+#[test]
+fn a_picture_the_engine_does_not_take_says_so_and_opens_nothing() {
+    let engine = OneTurn {
+        saves: Some(r#"{"ok":false,"error":"not a valid PNG, JPEG, WebP or GIF image"}"#),
+        ..OneTurn::with(&[&url(&png(64, 64))])
+    };
+    let mut h = window(engine.clone(), "lucid-light", NARROW);
+    until(&mut h, PICTURE, 1);
+    h.get_by_label("Send to preview").click();
+    h.run_steps(8);
+    assert!(
+        h.query_by_label_contains("Couldn't open in preview")
+            .is_some()
+    );
+    assert!(h.query_by_label_contains("Sent to preview").is_none());
+    assert_eq!(
+        engine.preview_calls("/api/preview/file"),
+        Vec::<String>::new()
+    );
 }
 
 fn downloads(tag: &str) -> PathBuf {
@@ -198,12 +325,17 @@ fn several_pictures_wrap_inside_a_narrow_window() {
     until(&mut h, PICTURE, 5);
     let pictures = rects(&h, PICTURE);
     let buttons = rects(&h, "Download");
+    let previews = rects(&h, "Send to preview");
     assert_eq!(pictures[1].size(), Vec2::new(120.0, 360.0), "a tall one");
     assert_eq!(pictures[3].size(), Vec2::new(8.0, 8.0), "not enlarged");
+    for (d, p) in buttons.iter().zip(&previews) {
+        assert_eq!(d.top(), p.top(), "one row of buttons");
+    }
     let tiles: Vec<Rect> = pictures
         .iter()
         .zip(&buttons)
-        .map(|(p, b)| p.union(*b))
+        .zip(&previews)
+        .map(|((p, d), s)| p.union(*d).union(*s))
         .collect();
     for (i, a) in tiles.iter().enumerate() {
         assert!(a.left() >= 0.0 && a.right() <= NARROW.x, "{i}: {a:?}");
@@ -231,6 +363,7 @@ fn the_card_is_clean_and_reachable_in_every_window() {
             assert!(report.is_clean(), "{theme} {size}: {report:?}");
             let picture = h.get_by_label(PICTURE).rect();
             assert!(picture.right() <= size.x, "{theme} {size}: {picture:?}");
+            shot(&mut h, &format!("card-{theme}-{}x{}", size.x, size.y));
             // The pointer reaches the button: nothing lies over it. (A press would write into the
             // user's own Downloads folder.)
             let last = h.get_all_by_label("Download").last().expect("a button");
@@ -238,6 +371,13 @@ fn the_card_is_clean_and_reachable_in_every_window() {
             h.run_steps(8);
             assert!(
                 h.query_by_label("Download this image to your machine")
+                    .is_some(),
+                "{theme} {size}"
+            );
+            h.get_by_label(PICTURE).hover();
+            h.run_steps(8);
+            assert!(
+                h.query_by_label("Open in the preview panel for markup")
                     .is_some(),
                 "{theme} {size}"
             );

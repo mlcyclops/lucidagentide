@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Images a tool produced (`renderToolImages` in app.ts): a card titled "Generated image" (or the
-//! tool's title) with each picture, at most 360 px on a side, over its Download button. Download saves
-//! into the user's Downloads folder.
+//! tool's title) with each picture, at most 360 px on a side, over its Download and "Send to
+//! preview" buttons. Download saves into the user's Downloads folder. "Send to preview", or a press
+//! on the picture, shows it in the Preview panel.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use egui::{Align, Image, Layout, Ui, vec2};
+use egui::{Align, CursorIcon, Image, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::parts::{Button, ButtonKind};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE};
+use lucid_ui_kit::widgets::tooltip;
 
 use super::super::events::ToolImage;
 use super::super::images::pictures::{Picture, SHOWN_SIDE, Shown};
@@ -54,16 +57,29 @@ pub fn card_title(title: Option<&str>, count: usize) -> String {
     }
 }
 
-/// A Download request: which image (or text), saved under which name.
+/// Where a press on a picture card sends the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Dest {
+    /// Saved into the Downloads folder.
+    Downloads,
+    /// Shown in the Preview panel, to mark up.
+    Preview,
+}
+
+/// A press on a picture card (or a reply's Save): which image (or text), where it goes and under
+/// which name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Download {
     /// The image data URL.
-    pub data_url: String,
+    pub data_url: Arc<str>,
     /// The file name.
     pub file_name: String,
     /// What to write instead of an image's bytes (a message saved as markdown).
     pub text: Option<String>,
+    /// Saved, or shown.
+    pub dest: Dest,
 }
 
 impl Download {
@@ -71,14 +87,15 @@ impl Download {
     #[must_use]
     pub fn markdown(file_name: &str, markdown: &str) -> Self {
         Self {
-            data_url: String::new(),
+            data_url: "".into(),
             file_name: file_name.to_owned(),
             text: Some(markdown.to_owned()),
+            dest: Dest::Downloads,
         }
     }
 }
 
-/// Draws the card; returns the Download pressed this frame.
+/// Draws the card; returns what was pressed this frame.
 pub fn images_ui(ui: &mut Ui, title: &str, images: &mut [ChatImage]) -> Option<Download> {
     let mut out = None;
     let l = look(ui.ctx());
@@ -95,15 +112,16 @@ pub fn images_ui(ui: &mut Ui, title: &str, images: &mut [ChatImage]) -> Option<D
         ui.allocate_ui_with_layout(row, layout, |ui| {
             ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             for (i, im) in images.iter_mut().enumerate() {
-                if tile(ui, im) {
+                if let Some(dest) = tile(ui, im) {
                     out = Some(Download {
-                        data_url: im.data_url.as_ref().to_owned(),
+                        data_url: Arc::clone(&im.data_url),
                         file_name: image_file_name(
                             im.mime_type,
                             i64::try_from(i).unwrap_or(0),
                             STEM,
                         ),
                         text: None,
+                        dest,
                     });
                 }
             }
@@ -112,12 +130,10 @@ pub fn images_ui(ui: &mut Ui, title: &str, images: &mut [ChatImage]) -> Option<D
     out
 }
 
-/// One picture over its Download button (`.tool-img-fig`); true when Download was pressed.
-fn tile(ui: &mut Ui, im: &mut ChatImage) -> bool {
-    /// What a tile without a picture takes.
-    const NOTICE_WIDTH: f32 = 240.0;
-    /// No tile is narrower than its button.
-    const BUTTON_WIDTH: f32 = 120.0;
+/// One picture over its buttons (`.tool-img-fig`); where it was asked to go, if anywhere.
+fn tile(ui: &mut Ui, im: &mut ChatImage) -> Option<Dest> {
+    /// What a tile takes at least: its two buttons side by side, or the notice.
+    const BAR_WIDTH: f32 = 240.0;
     let l = look(ui.ctx());
     let shown = im.picture.show(ui.ctx(), &im.data_url);
     let picture = match shown {
@@ -130,18 +146,28 @@ fn tile(ui: &mut Ui, im: &mut ChatImage) -> bool {
         Shown::Decoding | Shown::Broken => None,
     };
     // The width is said up front, so that the row knows when to wrap.
-    let width = picture.map_or(NOTICE_WIDTH, |(_, size)| size.x.max(BUTTON_WIDTH));
-    let mut pressed = false;
+    let width = picture.map_or(BAR_WIDTH, |(_, size)| size.x.max(BAR_WIDTH));
+    let width = width.min(ui.max_rect().width());
+    let mut pressed = None;
     ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if let Some((id, size)) = picture {
-            ui.add(
+            // Pointer only, as the old app's picture: keys reach "Send to preview".
+            let image = ui.add(
                 Image::new((id, size))
                     .fit_to_exact_size(size)
                     .corner_radius(8)
                     .bg_fill(ui.visuals().extreme_bg_color)
-                    .alt_text("generated image"),
+                    .alt_text("generated image")
+                    .sense(Sense::CLICK),
             );
+            let image = tooltip(
+                image.on_hover_cursor(CursorIcon::ZoomIn),
+                "Open in the preview panel for markup",
+            );
+            if image.clicked() {
+                pressed = Some(Dest::Preview);
+            }
         } else {
             let notice = match shown {
                 Shown::Broken => "generated image (cannot be shown)",
@@ -149,11 +175,22 @@ fn tile(ui: &mut Ui, im: &mut ChatImage) -> bool {
             };
             CAPTION.line_label(ui, notice, l.txt_3);
         }
-        let save = Button::new("Download")
-            .kind(ButtonKind::Default)
-            .icon("download")
-            .tip("Download this image to your machine");
-        pressed = ui.add(save).clicked();
+        ui.horizontal_wrapped(|ui| {
+            let save = Button::new("Download")
+                .kind(ButtonKind::Default)
+                .icon("download")
+                .tip("Download this image to your machine");
+            if ui.add(save).clicked() {
+                pressed = Some(Dest::Downloads);
+            }
+            let show = Button::new("Send to preview")
+                .kind(ButtonKind::Ok)
+                .icon("markup")
+                .tip("Open in the Preview panel to mark up + iterate");
+            if ui.add(show).clicked() {
+                pressed = Some(Dest::Preview);
+            }
+        });
     });
     pressed
 }
@@ -250,9 +287,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lucid-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let d = Download {
-            data_url: "data:image/png;base64,aGVsbG8=".to_owned(),
+            data_url: "data:image/png;base64,aGVsbG8=".into(),
             file_name: "lucid-image-1.png".into(),
             text: None,
+            dest: Dest::Downloads,
         };
         let a = save(&dir, &d).expect("first");
         let b = save(&dir, &d).expect("second");

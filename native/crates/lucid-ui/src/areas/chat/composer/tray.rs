@@ -11,7 +11,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use egui::accesskit::Role;
@@ -354,7 +354,7 @@ impl PickedFile {
     }
 
     /// At most `max + 1` bytes of the file, so a caller can tell it is over `max`.
-    fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
+    pub(super) fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
         use std::io::Read as _;
         let p = self.path.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
         let mut out = Vec::new();
@@ -410,6 +410,30 @@ pub fn folder_files(dir: &Path, cap: usize) -> Vec<PickedFile> {
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
+}
+
+/// Runs `work` over `items`, one after another on a thread of their own, so that the UI thread does
+/// not wait for a disk. Each answer comes on its own channel, in the items' order.
+pub(crate) fn off_thread<T: Send + 'static, R: Send + 'static>(
+    items: Vec<T>,
+    work: fn(T) -> R,
+) -> Vec<mpsc::Receiver<R>> {
+    let (jobs, answers): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .map(|item| {
+            let (tx, rx) = mpsc::channel();
+            ((item, tx), rx)
+        })
+        .unzip();
+    if !jobs.is_empty() {
+        std::thread::spawn(move || {
+            for (item, tx) in jobs {
+                // Nobody waits any more when the bar or the file was taken away.
+                _ = tx.send(work(item));
+            }
+        });
+    }
+    answers
 }
 
 /// How files reach the tray.

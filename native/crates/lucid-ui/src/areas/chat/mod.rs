@@ -68,7 +68,7 @@ use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
 use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning};
-use self::views::images::{Download, downloads_dir, save};
+use self::views::images::{Dest, Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
 use super::context_meter::share_usage;
@@ -1401,8 +1401,12 @@ impl Area for ChatArea {
         for url in urls {
             self.each_part(|p, _| p.on_link(&url, ui, ctx));
         }
-        if let Some(d) = download {
-            self.download(&d, ctx);
+        match download {
+            Some(d) if d.dest == Dest::Preview => {
+                ctx.raise(ShellEvent::of(parts::preview::SendToPreview(d.data_url)));
+            }
+            Some(d) => self.download(&d, ctx),
+            None => {}
         }
     }
 

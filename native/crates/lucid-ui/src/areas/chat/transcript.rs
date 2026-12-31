@@ -968,7 +968,11 @@ fn entry_ui(
                     sent_images_ui(ui, images);
                 });
             });
-            return actions_ui(ui, id, row.response.rect, 0.0, text);
+            // Wider than the text by the two buttons, so they stand beside a short message and not on it.
+            // No farther: the thread's right edge is where the staged prompts stand.
+            let mut row = row.response.rect;
+            row.max.x = (row.max.x + 68.0).min(ui.max_rect().right());
+            return actions_ui(ui, id, row, 0.0, text);
         }
         Entry::Assistant(t) => {
             let row = ui.scope(|ui| {

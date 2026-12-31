@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! P-IMG.1 (ADR-0208): strict image data URL primitives (port of `desktop/renderer/image_data_url.ts`) and
-//! the pure image core of `chat_images.ts`: lifting validated images out of an untrusted tool result, safe
-//! download names, and the self-contained preview wrapper. Every image passes one gate,
-//! [`parse_image_data_url`]: only `image/(png|jpeg|jpg|webp|gif)`, base64, and the base64 alphabet. SVG is
-//! excluded (script).
+//! the pure image core of `chat_images.ts`: lifting validated images out of an untrusted tool result and
+//! safe download names (the preview page is built by the engine, `POST /api/preview/image`). Every image
+//! passes one gate, [`parse_image_data_url`]: only `image/(png|jpeg|jpg|webp|gif)`, base64, and the base64
+//! alphabet. SVG is excluded (script).
 
 use std::sync::Arc;
 
@@ -210,26 +210,6 @@ pub fn image_file_name(mime_type: &str, idx: i64, stem: &str) -> String {
     format!("{safe}-{}.{ext}", idx.max(0) + 1)
 }
 
-/// A self-contained preview-panel page showing the image on a checkerboard, embedded as a `data:` URI
-/// re-serialized from validated parts. Empty for a URL that fails the image gate.
-#[must_use]
-pub fn preview_image_html(data_url: &str) -> String {
-    let Some(p) = parse_image_data_url(data_url) else {
-        return String::new();
-    };
-    let safe = format!("data:{};base64,{}", p.mime_type, p.base64);
-    format!(
-        r#"<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  html,body{{margin:0;height:100%;background:#111 repeating-conic-gradient(#1b1b1b 0% 25%, #141414 0% 50%) 0/24px 24px}}
-  .wrap{{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}}
-  img{{max-width:100%;max-height:100%;object-fit:contain;image-rendering:auto;box-shadow:0 2px 24px rgba(0,0,0,.5);border-radius:6px}}
-</style></head>
-<body><div class="wrap"><img src="{safe}" alt="generated image"></div></body></html>"#
-    )
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -389,16 +369,6 @@ mod tests {
         let name = image_file_name("image/png", 0, "../../etc/passwd");
         assert!(!name.contains('/') && !name.contains(".."));
         assert_eq!(name, "etc-passwd-1.png");
-    }
-
-    #[test]
-    fn preview_embeds_validated_image() {
-        let html = preview_image_html(&png_url());
-        assert!(html.contains("<img") && html.contains(&png_url()));
-        assert!(html.to_lowercase().contains("<!doctype html>"));
-        assert!(!html.to_lowercase().contains("<script"));
-        assert_eq!(preview_image_html("data:image/svg+xml;base64,PHN2Zz4="), "");
-        assert_eq!(preview_image_html("javascript:alert(1)"), "");
     }
 
     #[test]

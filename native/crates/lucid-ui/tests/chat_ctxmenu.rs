@@ -459,6 +459,39 @@ fn double_clicked_word_is_offered_for_copy() {
     assert_eq!(pick(&mut h, "Copy Ctrl+C").copied, ["Last"]);
 }
 
+/// A selection made in the message box afterwards is not what "Copy" on the thread gives.
+#[test]
+fn a_selection_in_a_field_does_not_replace_the_one_on_the_thread() {
+    let mut h = answered("lucid-dark", WIDE);
+    let line = h.get_by_label("Alpha bravo charlie delta echo.").rect();
+    let from = line.left_center() + vec2(1.0, 0.0);
+    drag(&mut h, from, from + vec2(120.0, 0.0));
+    h.event(Event::Copy);
+    let on_thread = frames(&mut h).copied;
+    write(&mut h, "typed words");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    right_click(&mut h, from + vec2(30.0, 0.0));
+    if has(&h, "Copy Ctrl+C") {
+        assert_eq!(pick(&mut h, "Copy Ctrl+C").copied, on_thread);
+    }
+}
+
+/// The hover buttons of a short prompt stand at the thread's right edge, clear of its text.
+#[test]
+fn hover_buttons_stay_clear_of_a_short_prompt() {
+    for size in SIZES {
+        let mut h = answered("lucid-dark", size);
+        let prompt = h.get_by_label("question").rect();
+        h.event(Event::PointerMoved(prompt.center()));
+        h.run();
+        for button in h.query_all_by_label("Copy markdown") {
+            let rect = button.rect();
+            assert!(!rect.intersects(prompt), "{size:?}: {rect:?} {prompt:?}");
+        }
+    }
+}
+
 /// Both menus at every window size in both themes: inside the window, each row the topmost thing at
 /// its center, no overlap.
 #[test]
