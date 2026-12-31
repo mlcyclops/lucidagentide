@@ -401,6 +401,28 @@
       ]
     },
     {
+      "name": "folders",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/fs/list",
+        "POST /api/fs/pickfolder"
+      ],
+      "files": []
+    },
+    {
+      "name": "goal-reads",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/goal/reports",
+        "ANY /api/goal/resumable",
+        "ANY /api/goal/scopes",
+        "ANY /api/goal/stats"
+      ],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -552,17 +574,11 @@
         "ANY /api/fleet/transcript",
         "GET /api/fleet/update-check",
         "POST /api/fleet/watch",
-        "ANY /api/fs/list",
-        "POST /api/fs/pickfolder",
         "POST /api/frame-ticket",
         "POST /api/git/exec",
         "POST /api/goal",
         "POST /api/goal/cancel",
         "POST /api/goal/preflight",
-        "ANY /api/goal/reports",
-        "ANY /api/goal/resumable",
-        "ANY /api/goal/scopes",
-        "ANY /api/goal/stats",
         "ANY /api/health",
         "POST /api/image/edit",
         "GET /api/image/edited",
