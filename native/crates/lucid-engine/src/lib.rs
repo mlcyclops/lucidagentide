@@ -13,7 +13,7 @@
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
 //! the group `reports`, and [`compare`] runs a group beside its owner before it changes hands. A group whose answers
 //! need nothing the front door holds is a [`local::Local`]: [`boards`] is the group `fleet-boards`,
-//! [`folders`] the group `folders`, [`goals`] the group `goal-reads` [`codegraph`] the group `code-graph` and
+//! [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
 //! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`.
 //!
 //! What it keeps to:

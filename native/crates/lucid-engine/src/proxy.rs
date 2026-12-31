@@ -833,7 +833,6 @@ impl FrontDoor {
         }))
     }
 
-    /// A request of a group that answers on its own.
     /// A request of a group that answers on its own: checked for the UI token, then answered here, or passed on when
     /// it is a lent route.
     fn start_group(

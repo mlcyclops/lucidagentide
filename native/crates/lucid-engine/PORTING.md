@@ -271,6 +271,10 @@ The built-in table gives it to this program. It answers `/api/goal/reports`, `re
 loop files of the current workspace; the loop and the moves of reports are the TypeScript engine's. `scopes` runs git
 under host git's rules, with the saved key names the TypeScript engine gives (`GET /api/vault/list`).
 
+Differences: on a repository that borrows objects from outside itself (a `--shared` or `--reference` clone) this program
+does not run git (`lucid-workspace/PORTING.md`): `scopes` gives empty lists and says why in the log. The TypeScript
+engine lists its branches.
+
 ## The group `code-graph`
 
 The built-in table gives it to this program. It answers `/api/codegraph` on the current workspace with
@@ -293,7 +297,8 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 `lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
 `POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
 
-When the vault cannot be read, a change of the receipts is refused.
+When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
+the TypeScript engine.
 
 ## The group `git-ai`
 
@@ -304,6 +309,15 @@ is asked of `GET /api/fleet/status`. `POST /api/git-ai/draft` asks a model and i
 
 Differences: the output of a hook that refused a commit is kept by this program, so it does not survive a change of the
 owner. While the TypeScript engine is down, status and commit answer 500.
+
+On a repository that borrows objects from outside itself (a `--shared` or `--reference` clone) this program does not run
+git (`lucid-workspace/PORTING.md`): status and commit refuse with the reason, where the TypeScript engine works.
+
+Kept as they are, also known: a hook that runs longer than 180 s is reported as a rejected commit, as by the TypeScript
+engine, even where git had already made the commit.
+
+Kept as they are, also known: the 500 of a status or commit without the TypeScript engine does not say that the engine
+is restarting.
 
 ## The group `incidents`
 

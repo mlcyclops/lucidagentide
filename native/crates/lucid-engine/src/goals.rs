@@ -18,6 +18,7 @@ use lucid_workspace::host_git::{HostGit, HostGitOptions};
 use serde_json::{Map, Value, json};
 
 use crate::local::{Asked, Asker, Local, Outcome, number};
+use crate::log::log;
 use crate::usage::git_exe;
 use crate::workspace::Workspace;
 
@@ -108,7 +109,7 @@ impl GoalReads {
     }
 
     /// `loopScopes()`: the branches and worktrees a loop may be scoped to. A git that is not there, fails or is not
-    /// run on this repository gives empty lists.
+    /// run on this repository gives empty lists; the last is said in the log.
     fn scopes(&self, workspace: &Path) -> Outcome {
         let names = self.asker.saved_key_names().and_then(|saved| {
             self.workspace
@@ -130,7 +131,8 @@ impl GoalReads {
                 self.home.to_str(),
             ),
         };
-        let lines = |args: &[&str]| -> Vec<String> {
+        let mut refused = None;
+        let mut lines = |args: &[&str]| -> Vec<String> {
             let ran = git.run(
                 workspace,
                 args,
@@ -141,6 +143,7 @@ impl GoalReads {
                 },
             );
             if !ran.ok || ran.capped {
+                refused = ran.refused;
                 return Vec::new();
             }
             ran.out
@@ -160,6 +163,9 @@ impl GoalReads {
             .filter_map(|l| l.strip_prefix("worktree "))
             .map(|w| w.trim().to_owned())
             .collect();
+        if let Some(why) = refused {
+            log(format_args!("/api/goal/scopes gives empty lists: {why}"));
+        }
         Outcome::data(&json!({ "current": current, "branches": branches, "worktrees": worktrees }))
     }
 }

@@ -182,6 +182,18 @@ fn workspace(at: &Path) {
 }
 
 #[tokio::test]
+async fn a_repository_git_is_not_run_on_has_no_scopes() {
+    let (home, place) = (Folder::new(), Folder::new());
+    workspace(&place.0.join("ws"));
+    git(&place.0, &["clone", "-q", "--shared", "ws", "clone"]);
+    let front = front(&home, &place.0.join("clone")).await;
+    let (status, body) = get(&front, "/api/goal/scopes", TOKEN).await;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    let none = json!({ "ok": true, "data": { "current": "", "branches": [], "worktrees": [] } });
+    assert_eq!((status, body), (200, none));
+}
+
+#[tokio::test]
 async fn every_read_is_that_of_typescript() {
     let (home, place) = (Folder::new(), Folder::new());
     let ws = place.0.join("ws");
