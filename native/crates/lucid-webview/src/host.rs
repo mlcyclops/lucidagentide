@@ -161,8 +161,8 @@ mod agent;
 #[cfg(all(windows, web_host))]
 #[path = "host/frames_windows.rs"]
 mod frames_windows;
-// Only macOS asks the page first. Its tests run everywhere.
-#[cfg(any(test, target_os = "macos"))]
+// Windows gives input at once. The tests run everywhere.
+#[cfg(any(test, target_os = "macos", all(target_os = "linux", web_host)))]
 #[path = "host/in_turn.rs"]
 mod in_turn;
 #[cfg(all(target_os = "linux", web_host))]

@@ -924,7 +924,8 @@ Promise.race([worker, none]).then((v) => document.body.dataset.worker = v);
                         ClientMessageEvent::new(32, window, protocols, [delete, 0, 0, 0, 0]);
                     x.send_event(false, window, EventMask::NO_EVENT, event)
                         .expect("sent");
-                    x.flush().expect("sent");
+                    // A round trip: the server may drop what a client sent just before it left.
+                    x.get_input_focus().expect("asked").reply().expect("there");
                     return;
                 }
                 let inside = x.query_tree(window).expect("asked").reply();
