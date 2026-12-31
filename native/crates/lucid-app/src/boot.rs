@@ -1144,7 +1144,13 @@ impl EngineRun {
         self.book.claim(None);
         self.book.ledger.clean = true;
         self.book.write();
-        self.end(QUIT_BUDGET);
+        let stopped = self.end(QUIT_BUDGET);
+        // A logout takes the engine along, stopped or not. A Dock Quit does not: one that would
+        // not stop must be looked for at the next start.
+        if !stopped && cfg!(target_os = "macos") {
+            self.book.ledger.clean = false;
+            self.book.write();
+        }
     }
 
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
@@ -1216,7 +1222,14 @@ impl Drop for EndOnDrop {
     not(any(windows, target_os = "macos", test)),
     expect(dead_code, reason = "unix hears signals and returns from `main`")
 )]
-pub(crate) fn session_ends(run: &OnceLock<Arc<Mutex<EngineRun>>>) {
+pub(crate) fn session_ends(run: &OnceLock<Arc<Mutex<EngineRun>>>, ending: &AtomicBool) {
+    // First: a start or a health wait under way gives up, and lets go of the run.
+    ending.store(true, Ordering::SeqCst);
+    // A start under way has not put its run there yet.
+    let until = Instant::now() + START_PATIENCE;
+    while run.get().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     if let Some(run) = run.get() {
         lock(run).session_ends();
     }
@@ -1226,6 +1239,9 @@ pub(crate) fn session_ends(run: &OnceLock<Arc<Mutex<EngineRun>>>) {
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// How long a session's end waits for a start under way.
+const START_PATIENCE: Duration = Duration::from_secs(3);
 
 /// How long the end of the run waits for omp's helpers.
 const HELPERS_WAIT: Duration = Duration::from_secs(2);
@@ -1966,7 +1982,17 @@ mod tests {
         let root = ShortFolder::new().expect("a folder");
         let (l, run) = started(root.path());
         assert!(!clean(&l), "a run in progress");
-        session_ends(&run);
+        // As during a start: the run is put there a moment later.
+        let (late, ending) = (Arc::new(OnceLock::new()), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                let run = Arc::clone(run.get().expect("set above"));
+                assert!(late.set(run).is_ok(), "empty");
+            });
+            session_ends(&late, &ending);
+        });
+        assert!(ending.load(Ordering::SeqCst), "waits give up");
         assert!(clean(&l), "the session's end");
     }
 

@@ -1310,9 +1310,11 @@ impl Shell {
             (resp.inner, resp.response.layer_id)
         };
         // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3). A dialog that opens
-        // over him stays over him: its buttons may lie under his panel. Opened over a dialog, he
-        // is above it, as every newly shown layer is.
-        if id != AreaId::AskLucid || Self::dialog_up(ui).is_none() {
+        // over him or over the Editor stays over them: their panels would cover its buttons.
+        // Opened over a dialog, they are above it, as every newly shown layer is. An area's own
+        // dialog goes on asking, to stay above the Editor. Nothing asks over the close question.
+        let under_a_dialog = layer != "lucid-prompt" && Self::dialog_up(ui).is_some();
+        if !self.close.is_asking() && !under_a_dialog {
             ui.ctx().move_to_top(layer_id);
         }
         (shown.inner, Some(shown.response.rect))

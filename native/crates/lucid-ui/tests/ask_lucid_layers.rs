@@ -69,7 +69,7 @@ fn places(h: &Harness<'static, Shell>) -> (usize, usize) {
         let at = |id: Id| {
             order
                 .iter()
-                .position(|l| l.order == Order::Foreground && l.id == id)
+                .position(|l| l.order >= Order::Foreground && l.id == id)
         };
         let dialog = m.top_modal_layer().expect("a dialog is up");
         (

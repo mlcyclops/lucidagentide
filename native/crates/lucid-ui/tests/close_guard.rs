@@ -254,7 +254,7 @@ fn asks_about_ask_lucid(h: &mut Harness<'static, Shell>, at: &str) {
         h.ctx.layer_id_at(h.get_by_label(button).rect().center())
     };
     let own = Some(egui::LayerId::new(
-        egui::Order::Foreground,
+        egui::Order::Debug,
         egui::Id::unique("lucid-close-guard"),
     ));
     for button in ["Stay", "Close anyway"] {
@@ -317,6 +317,10 @@ fn a_hidden_window_is_held_and_asks_when_shown() {
     }
     h.run_steps(3);
     assert!(says(&h, DRAFT));
+    assert!(h.get_by_label("Stay").is_focused(), "with its ring");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(asks(&h), 0, "Enter is Stay");
 }
 
 /// A second prompt sent mid-turn is in neither the box nor the thread: first in the

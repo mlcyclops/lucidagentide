@@ -640,7 +640,7 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
-    let run = Arc::clone(&ending.run);
+    let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
     let session_over = heed_session_end(&ctx_cell);
     let (thread, arriving, failed) = match launch {
@@ -677,7 +677,7 @@ fn main() -> eframe::Result {
         quit_asked: Arc::default(),
         restarting: None,
     };
-    let r = show(app, ctx_cell, offers_old, &run);
+    let r = show(app, ctx_cell, offers_old, &system_end);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -699,12 +699,12 @@ fn show(
     app: App,
     ctx_cell: Arc<OnceLock<egui::Context>>,
     offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
-    // The run the system's end of the session stops; unix hears signals instead.
+    // What the system's end of the session stops; unix hears signals instead.
     #[cfg_attr(
         not(any(windows, target_os = "macos")),
         expect(unused_variables, reason = "Windows and macOS end it from the window")
     )]
-    run: &Arc<OnceLock<Shared<EngineRun>>>,
+    ending: &Ending,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -725,19 +725,21 @@ fn show(
             #[cfg(target_os = "macos")]
             {
                 let (asked, ctx) = (Arc::clone(&app.quit_asked), cc.egui_ctx.clone());
-                let run = Arc::clone(run);
+                let ending = ending.clone();
                 mac_menu::heed(
                     move || {
                         asked.store(true, Ordering::SeqCst);
                         ctx.request_repaint();
                     },
-                    move || boot::session_ends(&run),
+                    move || boot::session_ends(&ending.run, &ending.flag),
                 );
             }
             #[cfg(windows)]
             {
-                let run = Arc::clone(run);
-                session_end::heed_windows(cc, move || boot::session_ends(&run));
+                let ending = ending.clone();
+                session_end::heed_windows(cc, move || {
+                    boot::session_ends(&ending.run, &ending.flag);
+                });
             }
             Ok(Box::new(web::Window::new(&cc.egui_ctx, offers_old, app)))
         }),

@@ -5,7 +5,7 @@
 //! reaches the window as `close_requested`: the title bar's button, Alt+F4, the window manager and
 //! Cmd+Q (the app turns it into a close). The answer needs no engine, so a hung one holds nothing.
 
-use egui::{Context, Id, Key, Modifiers, Ui, ViewportCommand};
+use egui::{Context, Id, Key, LayerId, Modifiers, Order, Ui, ViewportCommand};
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, dialog_header};
 
 /// Work that closing the window would lose.
@@ -166,15 +166,18 @@ impl CloseGuard {
     /// so that Enter loses nothing.
     pub(super) fn ui(&mut self, ui: &mut Ui) {
         let Self::Asking(q) = self else { return };
-        let (opener, focused) = (q.opener, q.focused);
+        let opener = q.opener;
         let mut open = true;
-        let pressed = Dialog::new(Id::unique("lucid-close-guard"), TITLE)
+        let layer = LayerId::new(Order::Debug, Id::unique("lucid-close-guard"));
+        let pressed = Dialog::new(layer.id, TITLE)
+            .over_everything()
             .show(ui.ctx(), &mut open, |ui| {
                 dialog_header(ui, "close", TITLE, &q.words);
-                buttons(ui, focused)
+                buttons(ui, &mut q.focused)
             })
             .flatten();
-        q.focused = Focused::Yes;
+        // Over a tooltip-high layer too, such as a toast's, whatever else asks for the top.
+        ui.ctx().move_to_top(layer);
         if pressed == Some(Choice::Close) {
             *self = Self::Allowed;
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -192,7 +195,7 @@ enum Choice {
 
 /// `.modal-actions`, as [`lucid_ui_kit::parts::dialog_actions`] draws it, but "Stay" takes the
 /// keyboard when the dialog opens.
-fn buttons(ui: &mut Ui, focused: Focused) -> Option<Choice> {
+fn buttons(ui: &mut Ui, focused: &mut Focused) -> Option<Choice> {
     const GAP: f32 = 9.0;
     let close = Button::new("Close anyway")
         .kind(ButtonKind::Danger)
@@ -206,8 +209,10 @@ fn buttons(ui: &mut Ui, focused: Focused) -> Option<Choice> {
         let close = ui.add(close);
         ui.add_space(GAP);
         let stay = ui.add(stay);
-        if focused == Focused::NotYet {
+        // Not in the unseen first pass of a new dialog: nothing keeps the focus there.
+        if *focused == Focused::NotYet && !ui.is_sizing_pass() {
             stay.request_focus();
+            *focused = Focused::Yes;
         }
         if close.clicked() {
             Some(Choice::Close)
