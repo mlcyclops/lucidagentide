@@ -43,6 +43,7 @@ use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandO
 use lucid_engine::folders::Folders;
 use lucid_engine::goals::GoalReads;
 use lucid_engine::boards::FleetBoards;
+use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::local::Local;
 use lucid_engine::internal::InternalCalls;
@@ -408,7 +409,8 @@ fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
             folder,
             PolicySources::from_process(),
         )),
-        Arc::new(GoalReads::new(&group.home, folder, settings, env)),
+        Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
+        Arc::new(CodeGraphs::new(&group.home, folder, settings)),
     ]
 }
 

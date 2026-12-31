@@ -13,7 +13,7 @@
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
 //! the group `reports`, and [`compare`] runs a group beside its owner before it changes hands. A group whose answers
 //! need nothing the front door holds is a [`local::Local`]: [`boards`] is the group `fleet-boards`,
-//! [`folders`] the group `folders` and [`goals`] the group `goal-reads`.
+//! [`folders`] the group `folders`, [`goals`] the group `goal-reads` and [`codegraph`] the group `code-graph`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -29,6 +29,7 @@
 
 pub mod boards;
 pub mod bundled;
+pub mod codegraph;
 pub mod compare;
 pub mod engine;
 pub mod folders;
