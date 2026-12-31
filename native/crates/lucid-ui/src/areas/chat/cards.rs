@@ -142,6 +142,8 @@ pub(super) struct Card {
     locals: Vec<LocalProviderRef>,
     /// A switch was pressed: it goes out once.
     spent: bool,
+    /// An account switch is out and its answer still owed.
+    switching: bool,
     refreshing: bool,
     inbox: Inbox,
 }
@@ -249,6 +251,7 @@ impl Card {
             auth: None,
             locals: Vec::new(),
             spent: false,
+            switching: false,
             refreshing: false,
             inbox: Inbox::default(),
         }
@@ -501,7 +504,8 @@ impl ChatArea {
     /// Sends `prompt` again, only when nothing the user is doing would be overwritten and
     /// nothing the turn carried would be left behind.
     fn resend(&mut self, prompt: &str, files: Files, ctx: &AreaCtx<'_>, now: f64) -> Sent {
-        if prompt.is_empty() || self.busy() || self.composer.is_paused() {
+        // A turn of pictures only has no words, and still has something to say.
+        if (prompt.is_empty() && files == Files::None) || self.busy() || self.composer.is_paused() {
             return Sent::Busy;
         }
         if self.composer.has_draft() {
@@ -512,7 +516,11 @@ impl ChatArea {
             ctx.toast(
                 ToastOpts::new(
                     "Not sent again",
-                    "Your message is back in the composer. Add its pictures and files again, then send it.",
+                    if prompt.is_empty() {
+                        "Add its pictures and files again, then send them."
+                    } else {
+                        "Your message is back in the composer. Add its pictures and files again, then send it."
+                    },
                 )
                 .tone(ToastTone::Warn)
                 .timeout(9000.0),
@@ -530,6 +538,21 @@ impl ChatArea {
                 && let Kind::Standby(s) = &mut card.kind
             {
                 s.stop();
+            }
+        }
+    }
+
+    /// The user sends a prompt that is still held: the held one goes, so it is not sent twice,
+    /// and its pictures and files go with this send.
+    pub(super) fn drop_held(&mut self, text: &str) {
+        while let Some(n) = self
+            .cards
+            .held
+            .iter()
+            .position(|h| h.out.is_some() && h.text == text)
+        {
+            if let Some(out) = self.cards.held.remove(n).out {
+                self.give_up_files(out);
             }
         }
     }
@@ -687,6 +710,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
+                card.switching = true;
                 let body = json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
                 ask(
                     &card.inbox,
@@ -801,11 +825,13 @@ impl ChatArea {
                     }
                 }
                 Reply::Account(Some(_), seq) => {
+                    card.switching = false;
                     ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                     ctx.raise(ShellEvent::of(ModelsRefreshed));
                     again = Some(seq);
                 }
                 Reply::Account(None, _) => {
+                    card.switching = false;
                     card.spent = false;
                     ctx.toast(
                         ToastOpts::new(
@@ -974,7 +1000,7 @@ impl ChatArea {
         let mut cards = std::mem::take(&mut self.cards);
         // An account switch that was pressed still has to be heard of.
         for card in self.turns.values().filter_map(|v| v.card.as_ref()) {
-            if card.spent {
+            if card.switching {
                 cards.left.push(Arc::clone(&card.inbox));
             }
         }
@@ -1176,6 +1202,22 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_of_pictures_only_says_why_it_is_not_sent_again() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        picture(&mut chat);
+        chat.send(String::new(), &ctx, 0.0);
+        chat.background(&ctx);
+        let turn = *chat.turns.keys().next().expect("a turn");
+        chat.card_press(turn, &Press::Switch("b/two".into()), &ctx, 1.0);
+        chat.background(&ctx);
+        assert_eq!(engine.0.borrow().len(), 1);
+        assert!(q.take_toasts().iter().any(|t| t.title == "Not sent again"));
+    }
+
+    #[test]
     fn a_held_prompt_and_its_picture_come_back_together() {
         let engine = Turns::default();
         let q = Requests::default();
@@ -1189,5 +1231,47 @@ mod tests {
         assert_eq!(chat.composer.text(), "look at this");
         assert_eq!(chat.staged().len(), 0);
         assert_eq!(chat.composer.take_outgoing().images.len(), 1);
+    }
+
+    #[test]
+    fn a_guests_pictures_that_were_refused_are_still_the_guests() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        let prompt = ShellEvent::of(GuestPrompt {
+            from: "Ana".into(),
+            text: String::new(),
+            images: vec!["data:image/png;base64,iVBORw0KGgo=".into()],
+        });
+        Area::on_event(&mut chat, &prompt, &ctx);
+        for _ in 0..3 {
+            chat.background(&ctx);
+        }
+        // As a refused send does it: the pictures land on the user's strip.
+        let back = accept_attachment(&[], "data:image/png;base64,iVBORw0KGgo=", "img_9", None)
+            .expect("a picture");
+        chat.composer.put_back_images(vec![back]);
+        chat.send(String::new(), &ctx, 0.0);
+        let sent = engine.0.borrow();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[1].0.as_deref(), Some("Ana"));
+    }
+
+    #[test]
+    fn a_guests_prompt_held_offline_is_still_the_guests_when_it_goes() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        guest(&mut chat, &ctx, "look at it");
+        link(&q, ("offline", false));
+        chat.send("look at it".into(), &ctx, 0.0);
+        assert_eq!(engine.0.borrow().len(), 1, "held");
+        link(&q, ("online", true));
+        chat.background(&ctx);
+        let sent = engine.0.borrow();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[1].0.as_deref(), Some("Ana"));
     }
 }

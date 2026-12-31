@@ -167,6 +167,18 @@ impl TurnView {
     }
 }
 
+/// What a guest's prompt is known by: its words, or with none, its first picture.
+fn guest_key(text: &str, pictures: &[Attachment]) -> String {
+    match pictures.first() {
+        Some(first) if text.trim().is_empty() => {
+            let mut h = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&first.data_url, &mut h);
+            format!("picture:{:016x}", std::hash::Hasher::finish(&h))
+        }
+        _ => text.trim().to_owned(),
+    }
+}
+
 /// The egui id of the message box.
 pub(crate) fn message_box() -> egui::Id {
     egui::Id::unique(ComposerOpts::default().id_salt)
@@ -1083,9 +1095,10 @@ impl ChatArea {
         } else {
             cards::Files::Had
         };
-        let from = from.or_else(|| self.guest_of(&text));
+        let key = guest_key(&text, &out.staged);
+        let from = from.or_else(|| self.guest_of(&key));
         if let Some(who) = &from {
-            self.note_guest(&text, who.clone());
+            self.note_guest(key, who.clone());
         }
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
         let mut prompt = SendPrompt::new(wire)
@@ -1129,9 +1142,8 @@ impl ChatArea {
         found.map(|(_, who)| who.clone())
     }
 
-    fn note_guest(&mut self, prompt: &str, who: String) {
-        let said = prompt.trim();
-        // A prompt of pictures only has no words to know it by; it is not sent again.
+    fn note_guest(&mut self, key: String, who: String) {
+        let said = key.trim();
         if said.is_empty() {
             return;
         }
@@ -1534,6 +1546,7 @@ impl Area for ChatArea {
             Some(ComposerAction::Send(text)) => {
                 // Sent, not re-staged: an Update's old slot no longer applies.
                 self.restage_before = None;
+                self.drop_held(&text);
                 self.send(text, ctx, now);
                 self.drain(ctx, now);
             }

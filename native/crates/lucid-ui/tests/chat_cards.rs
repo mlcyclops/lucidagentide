@@ -426,6 +426,21 @@ fn a_switch_with_a_draft_in_the_way_says_why_nothing_went_out() {
 }
 
 #[test]
+fn typing_a_held_prompt_again_sends_it_once() {
+    let engine = Script::new(&[DONE, DONE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, ("offline", false));
+    send(&mut h, "p");
+    link(&mut h, ("online", false));
+    send(&mut h, "p");
+    link(&mut h, ("online", true));
+    for _ in 0..4 {
+        settle(&mut h);
+    }
+    assert_eq!(engine.sent(), ["p"]);
+}
+
+#[test]
 fn without_another_account_the_card_stays_as_it_was() {
     let mut h = wide(Script::new(&[LIMIT]));
     send(&mut h, "p");
