@@ -95,7 +95,9 @@ impl Engine for Script {
                 return stream;
             }
             Some(Turn::NoAccount) => {
-                event(serde_json::json!({ "type": "error", "message": super::NO_ACCOUNT }));
+                event(
+                    serde_json::json!({ "type": "error", "message": "No xAI account is in use." }),
+                );
                 return stream;
             }
             Some(Turn::NoResponse) => {

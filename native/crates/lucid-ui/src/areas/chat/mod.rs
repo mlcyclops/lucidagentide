@@ -74,7 +74,7 @@ use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
 use self::turn_end::{
-    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NO_ACCOUNT, NOT_SENT_BUSY, Reasoning,
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning, SEND_REFUSED_BUSY,
 };
 use self::views::images::{Dest, Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
@@ -801,14 +801,13 @@ impl ChatArea {
                 }
                 true
             }
-            // Before any snapshot: no account to send with (`noAccountInUse` in provider_error.ts).
-            ChatEvent::Error(why) if !self.saw_snapshot && why.ends_with(NO_ACCOUNT) => {
-                self.not_sent(format!("Not sent: {why}"), ctx, now);
-                true
-            }
             // Before any snapshot: the engine refused the send.
-            ChatEvent::Error(_) if !self.saw_snapshot => {
-                self.refused_send(ctx, now);
+            ChatEvent::Error(why) if !self.saw_snapshot => {
+                if why == SEND_REFUSED_BUSY {
+                    self.refused_send(ctx, now);
+                } else {
+                    self.not_sent(format!("Not sent: {why}"), ctx, now);
+                }
                 true
             }
             _ => false,

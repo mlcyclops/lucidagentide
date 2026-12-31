@@ -72,7 +72,7 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
   `text`, `set_text`. Enter sends, Shift+Enter is a newline, the field grows to 3 rows then scrolls.
 - A turn goes out with `Engine::stream` (`StreamCall::Send`) and the area polls the `EngineStream`
   each frame, so tokens and approval asks show while the turn runs. `lucid_api` reads the NDJSON
-  (`stream_ndjson`): it stops at the first terminal event, re-attaches after a drop and says so with
+  (`stream_ndjson`): it stops at the first terminal event (behind an `error` it still takes a `done`), re-attaches after a drop and says so with
   `connection` events.
 
 
